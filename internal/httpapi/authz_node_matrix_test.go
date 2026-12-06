@@ -146,6 +146,7 @@ var authzNodeReceipts = map[string]string{
 	"resume-disposal-execution":                 "the retirement copy disposal's execution",
 	"resume-disposal-result":                    "the retirement copy disposal's receipt",
 	"refusal-result":                            "a prelaunch refusal observation of the resume retirement's resume",
+	"damage-observation":                        "a D1 damage diagnosis of the resume retirement's resume (CKP-10 S1)",
 	"abort-result":                              "the abort of that resume and its receipt",
 	"ordinary-recovery-execution":               "the ordinary recovery's execution",
 	"ordinary-recovery-result":                  "the ordinary recovery's receipt",
@@ -309,6 +310,13 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/checkpoints/resume-complete", Body: `{receipt}`, Resource: "transition-checkpoint", Receipt: "resume-result"},
 	{Path: "/v1/nodes/checkpoints/refusal-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/refusal-observed", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "refusal-result"},
+	// CKP-10 S1: the damage probe of the transition's resume, and a damage
+	// diagnosis of the resume retirement's resume. The other node is refused
+	// at checkpointNode (403, the unknown answer); the victim's own node
+	// reaches the record and is refused there (409: not a pre-claim resume,
+	// or no pending probe).
+	{Path: "/v1/nodes/checkpoints/damage-probe", Body: bodyOp, Resource: "transition-resume"},
+	{Path: "/v1/nodes/checkpoints/damage-observed", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "damage-observation"},
 	// A valid transition report of the victim transition's own resume
 	// attempt (CKP-12 remainder): the victim's node records it (200), the
 	// other node is refused at checkpointNode exactly like the same report

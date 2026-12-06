@@ -74,7 +74,7 @@ func (c *Client) observeFailedCheckpoint(ctx context.Context, command machines.C
 	if err := c.post(call, "/v1/nodes/checkpoints/recovery-probe", map[string]string{"operation_id": command.OperationID, "command_sha256": command.SHA256()}, &request, true); err != nil {
 		var rejected *RequestError
 		if c.checkpointRefusalObserver != nil && errors.As(err, &rejected) && rejected.Status == http.StatusConflict {
-			return c.observePrelaunchRefusal(call, command)
+			return c.observePrelaunchRefusalOrDamage(ctx, call, command)
 		}
 		return err
 	}

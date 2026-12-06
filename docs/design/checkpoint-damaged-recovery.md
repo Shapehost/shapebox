@@ -1,8 +1,8 @@
 # Damaged checkpoint recovery and operator disposal (design, CKP-10)
 
-Status: **Proposed.** Design only: this PR changes no code, migration, wire format or
-on-disk format. Several decisions belong to the human owner; §6 lists them, and every
-section that depends on one says so with **HUMAN**.
+Status: **Accepted, in progress.** Slices S0 and S1 are built (§7.3). Every §6 question
+except Q10 is decided by the owner (2026-12-04 to 2026-12-06, §6); a **HUMAN** mark below
+names a point that one of those answers now settles. Q2 removes slice S7 for beta.
 
 Base: `codex/network-retention-integration` at `3a9bf087`. Every `path:line` citation is
 against that commit.
@@ -36,7 +36,7 @@ This design proposes:
    equal the CP-pinned manifest's root and data digests. They can come from the source
    owner's retained disks, which are a separate copy, or from the checkpoint copy. If no
    authentic disk pair exists, the machine enters a tenant-visible **checkpoint lost**
-   state. From there the tenant can delete it or, if the human owner allows it, reset it.
+   state. From there the tenant can delete it (Q2: no reset in beta).
    **Re-capture** is rejected for every class: the RAM it would capture died when the
    source exited.
 3. **Two disposal paths for the held bytes** (§3.3).
@@ -179,8 +179,8 @@ Under the helper lifecycle lock, with the same lock order as claim, the helper p
 
 The diagnosis can never authorize a claim, a launch, a removal or a release. It may run
 again: it is not single-use, and each run gets a new challenge. **A D5 is diagnosed at
-least twice** (proposed: 3 diagnoses at least 10 minutes apart, **HUMAN** for the
-numbers). It is classed as persistent only if every diagnosis reports `unreadable` for
+least twice** (3 diagnoses at least 10 minutes apart, **HUMAN**, decided as Q4e on 2026-12-06,
+configurable). It is classed as persistent only if every diagnosis reports `unreadable` for
 the same object and the same errno class. Until then the machine stays held.
 
 The CP stores each accepted diagnosis in `checkpoint_damage_diagnoses`, bounded at 64 KiB
@@ -257,7 +257,7 @@ about the RAM, which is lost in every class.
 |---|---|---|
 | Cold restart from the last good disk | The existing cold recovery ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md)), driven by the damage fence instead of an abort, and sourced from the authentic pair of §2.3. A fresh owner, assignment and workspace; generation + 1; RAM and processes lost; crash-consistent disks; the tenant gives an explicit acknowledgment The option offered first whenever an authentic pair exists and the fenced checkpoint is the machine's current checkpoint. It is never started automatically, and never offered for a superseded checkpoint (D8(b), D8(c)), where it would roll the machine back to older disks |
 | Re-capture | A fresh checkpoint of the original runtime | **Rejected for every class.** Every held class is found after the source exit (ownership `source_exited`), so the RAM it would capture no longer exists. After a cold restart the tenant can suspend the new incarnation normally, but only once lifecycle parity for v6 cold-recovered machines lands ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md): "CP rejects subsequent Start and Suspend") |
-| Checkpoint lost with machine reset | Tenant-visible `checkpoint_lost`. The tenant either deletes the machine, or resets it to fresh template disks with an explicit acknowledgment that disk data is lost (**HUMAN**: whether reset is offered at all) | Only when no authentic pair exists |
+| Checkpoint lost with machine reset | Tenant-visible `checkpoint_lost`. The tenant either deletes the machine, or resets it to fresh template disks with an explicit acknowledgment that disk data is lost (**HUMAN**, decided as Q2: reset is not offered in beta) | Only when no authentic pair exists |
 | Operator disposal | A platform operator removes held bytes that no typed tenant path can prove, using a plan and an apply (§5) | Tamper-signal classes and legacy checkpoints, after the tenant's choice |
 
 ### 3.2 Choice per class
@@ -351,7 +351,7 @@ path for typed collection.
 | Project writer | `checkpoint-damage-fence` (`vmctl checkpoint-damage-fence`) | Accepted diagnosis; machine `resuming` or a stuck D8 operation |
 | Project writer | `checkpoint-cold-recover --source=owner-disks\|checkpoint-disks --acknowledge-process-loss` | Fence complete and not `superseded`; the fenced checkpoint is the machine's current checkpoint; the diagnosis shows the named source is authentic |
 | Project writer | `checkpoint-delete` | Fence complete. Runs the typed damaged collection, or stops at `awaiting_operator_disposal` for D4, D6 and D7 |
-| Project writer | `checkpoint-reset --acknowledge-disk-loss` (**HUMAN**: offered at all?) | `checkpoint_lost` |
+| Project writer | `checkpoint-reset --acknowledge-disk-loss` (**HUMAN**, decided as Q2: not in beta) | `checkpoint_lost` |
 | Platform operator | `checkpoint-damage-dispose plan` / `apply` (§5) | §5.1 |
 
 ### 4.2 States
@@ -363,7 +363,7 @@ extended per migration, for example `migrations/0037_checkpoint_prelaunch.sql:3`
   and delete actions.
 - `checkpoint_lost`: no authentic pair exists. Delete, and optionally reset, are offered.
 - `awaiting_operator_disposal`: the tenant has deleted or recovered, but the bytes wait
-  for an operator. The machine is billed **HUMAN**-defined (proposed: it is not charged
+  for an operator. The machine is billed as **HUMAN** Q7 decided on 2026-12-05 (it is not charged
   to the tenant's quota once the tenant's own data path is closed. The operator's hold is
   charged to a platform account instead. This needs the accounting split in S5).
   Machine delete stays refused while a checkpoint hold remains, as today
@@ -389,8 +389,8 @@ A REV_S3 web UI and CLI show unknown states through the default branch with no a
 - When an operator applies a disposal that touches the tenant's checkpoint, a second
   event `machine.checkpoint_disposed` carries the receipt hash and time.
 
-**HUMAN** decides whether data loss is visible to the tenant at all. The proposed
-default is yes, always, and §6 Q1 states the alternative.
+**HUMAN** decided (Q1, 2026-12-05) that data loss is always visible to the tenant,
+with the class-level reason and the disposal receipt hash.
 
 ## 5. Safety rules for the new destructive operator action
 
@@ -440,10 +440,10 @@ and teardown tools (plan hash → receipt hash).
   explicitly retained (manifest copy, ownership journal, receipts, and the source pair if
   it is still a candidate), the CP holds it would release, and `PlanSHA256`
   (domain-separated).
-- The plan expires after a short window (proposed 15 minutes, **HUMAN**). The CP stores
+- The plan expires after a short window (15 minutes, **HUMAN**, decided as Q4c, configurable). The CP stores
   it immutably.
 
-**Approve** (**HUMAN**: whether this is required): a second platform administrator,
+**Approve** (**HUMAN**, decided as Q3: required for D4 and D7): a second platform administrator,
 different from the planner, approves the exact `PlanSHA256`. With a one-person rule, the
 planner's own apply is the approval.
 
@@ -470,7 +470,7 @@ receipt's `CompletedAt`.
 The CP keeps immutable rows: diagnosis, fence command and receipt, plan, approvals
 (actor, time, reason), every grant issued (at most 16 per disposal, as in the resume
 disposal), and the receipt. All of them stay queryable by operators for the retention
-period (**HUMAN**).
+period (**HUMAN**, decided as Q4d: at least 1 year and for the life of the machine row).
 
 The receipt binds:
 
@@ -513,21 +513,38 @@ outside the owner root, no grant secrets and no CKP-12 messages.
 - A downgrade to REV_S3 after a fence or intent is written makes the helper's projection
   refuse (§2.2). Recovery then needs the newer helper.
 
-## 6. Open questions for the human owner
+## 6. Questions for the human owner
 
 Q3, Q5, Q6 and Q8 are **security-design decisions**: they set who may destroy evidence,
 what a tamper signal triggers, and which bytes may boot a tenant's machine. Q1, Q2, Q4
 and Q7 are product, retention and accounting decisions.
 
+**Decisions.** Q1, Q2, Q4(a)–(d) and Q7 were decided on 2026-12-05 as recommended
+([decisions brief](../decisions-brief.md) S4, batch A, which also covers
+[CKP-101](../security/findings-register.md#ckp-101)), and Q6 the same day (brief S5,
+batch C). Q3, Q5 and Q8 were decided on 2026-12-06 ("Accept all three (Recommended)",
+brief S5), and Q4(e) the same day ("3 diagnoses, 10 min apart (Recommended)"). Q9 was
+decided on 2026-12-04. Q10 is open. Each answer follows its question below. The Q4
+periods are control-plane configuration with the decided values as defaults
+([checkpoint damage](../operator/checkpoint-damage.md#configuration)).
+
 1. **Tenant visibility of data loss.** Should the tenant always see `checkpoint_damaged`
    and `checkpoint_lost` with a class-level reason (proposed), or a generic
    `recovery_required` without a reason? Should a tenant be told when an operator
    disposes of their checkpoint bytes (proposed: yes, with the receipt hash)?
+   **Decided 2026-12-05: as proposed.** The tenant sees the class-level reason (§4.3)
+   and the disposal receipt hash. S1 holds the class-to-reason mapping
+   (`checkpoint.DamageTenantReason`) for S2.
 2. **Reset.** Should `checkpoint-reset` (fresh template disks, disk data lost) be offered
    at all, or is delete the only exit from `checkpoint_lost`?
+   **Decided 2026-12-05: no reset in beta.** Delete is the only exit from
+   `checkpoint_lost`; slice S7 is not built for beta and can be added later. No reset
+   route exists.
 3. **Two-person rule.** Does operator disposal need a second, distinct platform
    administrator to approve the exact plan hash (proposed: yes for D4 and D7, no for D6
    legacy), or is one person enough for every class?
+   **Decided 2026-12-06: as proposed.** A second, distinct platform administrator must
+   confirm the destructive D4 and D7 actions; D6 needs one. Slice S5 builds it.
 4. **Retention periods.**
    - (a) Minimum time a fenced damaged checkpoint is kept before typed collection or
      disposal may run (proposed: none for typed, 7 days for operator).
@@ -537,17 +554,36 @@ and Q7 are product, retention and accounting decisions.
    - (d) Retention of diagnoses, plans and receipts (proposed: for the life of the
      machine row, and at least 1 year).
    - (e) D5 persistence (proposed: 3 diagnoses at least 10 minutes apart).
+
+   **Decided: (a)–(d) on 2026-12-05 and (e) on 2026-12-06, all as proposed.** S1 makes
+   them configuration (`checkpoint_damage`) with these defaults and bounds, applies (e)
+   (`checkpoint.DamageD5Persistent`) and records at most one diagnosis per checkpoint
+   per (e)'s spacing. (a)–(c) act in S5; (d) holds because nothing deletes a diagnosis.
 5. **Security process.** Should D4 or D7 (a substituted inode or directory, or invalid
    provenance) open a security incident and put the node into maintenance mode until
    reviewed? Until that review, may the tenant still cold-restart from the source owner's
    pair (proposed: yes, because the source pair is authenticated by content and is outside
    the suspect directory), or must the tenant wait for the security process?
+   **Decided 2026-12-06: as proposed.** A D4 or D7 opens a security incident and puts the
+   node into maintenance mode; a cold restart from the source owner's pair stays allowed
+   (`checkpoint.DamageRecoverySource` offers only that pair for D4 and D7). The incident
+   and maintenance steps come with the fence (S2) and S5.
 6. **Old-boot cold recovery (S6b).** May an authentic disk pair from a pre-reboot
    checkpoint boot a fresh owner on the new boot? This relaxes the same-boot binding of
    cold recovery. It needs a security review against the
    [multi-generation contract](multi-generation-reboot-contract.md) §9.
+   **Decided 2026-12-05: no old-boot recovery** until the reboot contract review. S6b
+   waits; the reason `old_boot_checkpoint` is reserved and produced by nothing.
 7. **Quota while awaiting an operator.** Is a checkpoint in
    `awaiting_operator_disposal` charged to the tenant's quota or to a platform account?
+   **Decided 2026-12-05: a platform account**, so tenants do not pay for an operator
+   queue. No billing exists; the charge is the project quota
+   (`internal/machines/store.go` `usageWhere`, which counts unreleased
+   `machine_checkpoint_reservations`). The state `awaiting_operator_disposal` does not
+   exist before S2, so the attribution (charged to a platform account instead of the
+   project's quota, with the reservation row left unreleased, §4.2) is S5's accounting
+   split, built with the operator disposal that first reaches that state; S5 designs
+   how the platform account is represented.
 8. **Source owner pair as a recovery source.** Is a content match against the manifest
    (§2.3) sufficient authentication for the source owner's disks, given that their only
    other binding is the sealed inode identity from launch time? The alternative is to
@@ -557,6 +593,9 @@ and Q7 are product, retention and accounting decisions.
    then authenticates it. That neither adopts nor backfills provenance, which
    [checkpoint-integrity-recovery.md](../checkpoint-integrity-recovery.md) forbids, but it
    does let a pre-`40888a01` checkpoint copy boot a fresh owner.
+   **Decided 2026-12-06: as proposed.** A content match is enough for existing
+   checkpoints, both the source owner's pair and a D6 checkpoint copy; a disk-seal digest
+   recorded at source exit is a later slice for new checkpoints (a new on-disk record).
 
 9. **Strict paths and provenance identity** (S0 finding, security). Should a resume claim, a
    retirement and the strict verifier refuse a checkpoint whose provenance exists but whose
@@ -638,7 +677,7 @@ decisions they depend on.
 | S5 | Operator disposal: plan, approve and apply, forensic hold, accounting split | Q3, Q4, Q5, Q7 |
 | S6a | Reboot inventory: accept integrity-marked or damage-marked receipts and the typed `damaged_checkpoint` node | none beyond S4/S5 |
 | S6b | Old-boot cold recovery | Q6 (security review) |
-| S7 | `checkpoint-reset` | Q2 |
+| S7 | `checkpoint-reset` | Q2: **not built for beta** (delete is the only exit) |
 
 **S0 status (C7 of the [M5 exit-gate audit](../reports/m5-exit-gate-audit-2026-11-30.md)).** S0 is built
 at `65500b6f` + this PR, with no migration and no wire change:
@@ -665,6 +704,38 @@ The corpus found two gaps in §1.2, now Q9 and Q10:
   is the only kind the strict paths accept.
 - The class function gives no class to a damaged `.ownership.json`. It returns `unclassified`,
   which stays held with no path.
+
+**S1 status (2026-12-06).** S1 is built by [#988](https://github.com/ccycv/agents-cloud/pull/988), with migration `0093` and two new node routes and
+one new helper route:
+- **Reader.** `checkpoint.Reader.DiagnoseDamage` (`internal/checkpoint/damage_reader.go`)
+  observes the seven objects and the directory under the store lock, opening every name
+  without following links. It reads, never writes, never backfills provenance. Two notes on
+  §2.1: a name that is not a regular file (a symbolic link, a FIFO, a directory) is
+  `substituted` with its identity and no digest, which the S0 DTO now allows; and without a
+  usable provenance record the reader cannot see an identity-preserving substitution, so the
+  corpus kind `corrupt-provenance-and-replace-state` reports only the provenance (D7 either
+  way). Every corpus kind is diagnosed with exactly its named states and class.
+- **Source pair.** The helper observes the source start's retained `root.ext4` and
+  `data.ext4` against the identities its prepared ownership sealed, the runtime owner, mode,
+  size and full digest (§2.3), and reports `matches`, `differs`, `missing` or `unreadable`.
+- **Probe and record.** The trigger is `resume_preclaim` only: after the helper answers a
+  refusal probe with no observation, the node asks for a damage probe (scope
+  `linux_checkpoint_damage_probe`, bound like the refusal probe's grant), the helper
+  diagnoses under the lifecycle lock, and the control plane records the diagnosis once in
+  the append-only `checkpoint_damage_diagnoses` (no UPDATE, DELETE or TRUNCATE), at most one
+  per checkpoint per D5 spacing and 64 per checkpoint. The other triggers bind other
+  commands and come with S2 and S4. The diagnosis changes no checkpoint, machine or hold.
+- **Operator read.** `GET /v1/recovery/checkpoint-damage/{machine}`, platform
+  administrators only ([checkpoint damage](../operator/checkpoint-damage.md)). It adds, per
+  checkpoint, the Q4e persistence, the §2.3 recovery source and the Q1 tenant notice that S2
+  will show.
+- **Decisions as code.** The Q4 periods are configuration (`checkpoint_damage`) with the
+  decided defaults; the class-to-reason mapping, the recovery source (with Q5 and Q8) and the
+  D5 rule are pure functions in `internal/checkpoint/damage_policy.go` for S2 and S5.
+
+Not built in S1: the fence and tenant states (S2), cold restart (S3), typed damaged
+collection (S4), operator disposal with the second administrator, forensic hold and the
+platform-account attribution (S5), and the D5 injector.
 
 ### 7.4 Test plan per slice
 

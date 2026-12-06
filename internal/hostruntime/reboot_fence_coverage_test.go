@@ -34,7 +34,7 @@ var nonOwnerLockSites = map[string]string{
 	// Every store mutation additionally requires a checkpoint.OwnerLock that
 	// the kernel proves is the held owner workspace lock (CKP-16; see
 	// TestCheckpointStoreOwnerLockSources).
-	"internal/checkpoint/store.go:Reader.withLockedAfter":   "nested checkpoint-artifacts store lock inside an owner workspace; mutations also prove the owner lock",
+	"internal/checkpoint/store.go:Reader.withStoreLock":     "nested checkpoint-artifacts store lock inside an owner workspace; mutations also prove the owner lock",
 	"internal/androidorientation/store_linux.go:Store.lock": "Android orientation state file",
 	"internal/androidruntime/startup_linux.go:Run":          "Android runtime startup lock file",
 	// OPS-03 scheduled control-plane backup (control-plane-recovery

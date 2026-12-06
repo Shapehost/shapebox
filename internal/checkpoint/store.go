@@ -154,6 +154,17 @@ func (s *Reader) withLocked(ctx context.Context, fn func(int) error) error {
 // withLockedAfter is withLocked with check, when set, run after the store lock
 // is taken and before the sweep and fn.
 func (s *Reader) withLockedAfter(ctx context.Context, check func() error, fn func(int) error) error {
+	return s.withStoreLock(ctx, check, true, fn)
+}
+
+// withLockedNoSweep takes the store lock like withLocked but leaves orphan
+// temporaries in place: a diagnosis (CKP-10 S1) changes nothing at all,
+// including the residue of a writer that died.
+func (s *Reader) withLockedNoSweep(ctx context.Context, fn func(int) error) error {
+	return s.withStoreLock(ctx, nil, false, fn)
+}
+
+func (s *Reader) withStoreLock(ctx context.Context, check func() error, sweep bool, fn func(int) error) error {
 	if ctx == nil {
 		return ErrStore
 	}
@@ -194,8 +205,10 @@ func (s *Reader) withLockedAfter(ctx context.Context, check func() error, fn fun
 			return e
 		}
 	}
-	if e := sweepOrphanTemps(s.fd); e != nil {
-		return e
+	if sweep {
+		if e := sweepOrphanTemps(s.fd); e != nil {
+			return e
+		}
 	}
 	return fn(s.fd)
 }

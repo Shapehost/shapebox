@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"time"
@@ -32,6 +33,9 @@ type Store struct {
 	// (SNP-06/SNP-13 S3); false is "off", the default. See
 	// publication_credential_holders.go.
 	collectorHoldersEnforce bool
+	// damagePolicy is the CKP-10 periods (nil: the decided defaults); see
+	// checkpoint_damage.go.
+	damagePolicy *checkpoint.DamagePolicy
 }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }

@@ -77,6 +77,11 @@ var rebootFenceExemptTables = map[string]string{
 	// its own failed attempt. The only writer goes through checkpointNode,
 	// which already refuses a reboot-fenced machine.
 	"checkpoint_resume_failures": "typed diagnostic cause of a failed resume attempt; evidence only, grants and changes nothing",
+	// Damage probes and diagnoses (0093, CKP-10 S1) are a node's read-only
+	// diagnosis of its own pre-claim resume's checkpoint. Both writers go
+	// through checkpointNode, which refuses a reboot-fenced machine.
+	"checkpoint_damage_probes":    "pending read-only damage probe challenge; grants only an observation, changes nothing",
+	"checkpoint_damage_diagnoses": "read-only damage diagnosis of a checkpoint; evidence only, grants and changes nothing",
 	// Dead-VMM observations (0077, INS-40) are a node's typed exit class of
 	// its own machine's current incarnation. The only writer calls
 	// rebootUnfenced, which refuses a reboot-fenced machine.
