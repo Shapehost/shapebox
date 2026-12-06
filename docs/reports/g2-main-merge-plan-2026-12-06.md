@@ -62,10 +62,12 @@ Open pull requests that target the integration branch on 6 December:
 | [#697](https://github.com/ccycv/agents-cloud/pull/697) | GOV-01 hosted CI (`.github/workflows/ci.yml`, `docs/ci.md`, register edit). 11 hosted checks green, but at a head **2292 commits behind** the integration branch | **Yes, recommended**: land it first (§4.1) |
 | this plan's docs PR | `docs/reports/g2-main-merge-plan-2026-12-06.md` only | Yes, if merged before the freeze |
 | [#772](https://github.com/ccycv/agents-cloud/pull/772) | BRW-31 PTY cgroup kill, **draft**, product code | **No.** Retarget it to `main` after G2 |
-| #511, #559, #608 | M5 G9 `REV_T*` helper-pair build markers, "DO NOT MERGE" | **Never.** Recommend the coordinator closes them unmerged now that M5 is complete (they stay as records) |
+| #511, #559, #608 | M5 G9 `REV_T*` helper-pair build markers, "DO NOT MERGE" | **Never.** The coordinator closed all three unmerged on 6 December (17:40Z); their branches are kept as records |
+| #974–#982 (and later) | Product fixes and docs opened on 6 December (two drafts: #976, #979) | Only if merged before the freeze; anything later reaches `main` through the post-freeze sync (§4.5) |
 
 Rule: **the candidate is the integration tip once #697 and this plan PR have merged** and no other
-PR is in flight. The coordinator records it at that moment:
+PR is being merged at that moment. The coordinator decides which of the other open PRs land
+before the freeze. The coordinator records it at that moment:
 
 ```sh
 git fetch origin
@@ -105,7 +107,12 @@ non-test source, tests (`_test.go`, `scripts/lab/test_*.py`), docs (`.md`) and d
 JSON, PNG, APK). `internal/hostruntime` is split by file prefix: `checkpoint_*` and `ordinary_*`
 go to A2, every other file to A1. Register counts come from mapping each of the 675 rows to one
 area: by group, with the explicit moves named in each area (counts at the candidate:
-140 open, 50 needs-lab-evidence, 56 accepted, 429 fixed).
+140 open, 50 needs-lab-evidence, 56 accepted, 429 fixed). A row named explicitly in an area
+belongs there; every other row goes to its group's default area. A scripted re-check of the
+register at `4b79667b` puts each of the 675 rows in exactly one area and reproduces every area
+count below. "Unresolved blocker/high" lists the `blocker` and `high` rows that are `open` or
+`needs-lab-evidence` (*nle*). "Accepted" counts `accepted-risk` (54) and `accepted-risk-proposed`
+(2).
 
 ### How every area is reviewed
 
@@ -132,8 +139,17 @@ area the reviewer:
 failure; a `fixed` row whose fix is absent; or a new unregistered `blocker`/`high` defect that a
 merge into `main` would make worse. **Not merge-blocking**: the register's open beta blockers
 (SEC-01, SEC-02, SEC-25, OPS-01, REL-02, …). Merging into `main` is not a release and not the
-M7-06 beta gate; those rows stay open and tracked. The owner confirms this bar when approving the
-plan.
+M7-06 beta gate; those rows stay open and tracked.
+
+**Owner decision, 6 December 2026, recorded verbatim:**
+
+> "Don't block main": open beta-blocker rows do NOT block the main merge; the area review must
+> still find no unreviewed defects.
+
+In practice: every defect the review finds is either fixed and delta-reviewed before the merge,
+or written up as a register row with a severity and a merge-blocking or register-only
+classification. A finding that is not yet in the register, or not yet classified, blocks the
+merge.
 
 Each reviewer works from a detached worktree pinned to the frozen SHA and reports one section of
 `docs/reports/g2-candidate-review-<date>.md`.
@@ -151,8 +167,9 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
 - **Register (42 rows: 20 open, 8 needs-lab-evidence, 4 accepted, 10 fixed):** LNX (all);
   guest-isolation SEC rows (SEC-02 **B**, SEC-25 **B**, SEC-06, SEC-12, SEC-13, SEC-15, SEC-75,
   SEC-76, SEC-82, SEC-90); INS-04, INS-37, INS-40; reboot and helper-loss CKP rows (CKP-05, CKP-06,
-  CKP-07, CKP-09, CKP-14, CKP-15, CKP-28, CKP-102). Open high: INS-04, INS-37, LNX-01, LNX-03,
-  LNX-17, LNX-18, CKP-05, CKP-06, CKP-07, CKP-09.
+  CKP-07, CKP-09, CKP-14, CKP-15, CKP-28, CKP-102). Unresolved blocker/high (open, or
+  needs-lab-evidence marked *nle*): SEC-02 **B** *nle*, SEC-25 **B** *nle*, INS-04, INS-37,
+  LNX-01 *nle*, LNX-03 *nle*, LNX-17, LNX-18 *nle*, CKP-05, CKP-06, CKP-07, CKP-09.
 - **Checklist:**
   - Every privileged helper route requires a valid execution grant. SEC-76 (plain stop route) is
     the only known exception; `FuzzHelperRoutes` covers the route table.
@@ -189,8 +206,8 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
   `internal/revs3frozen`, `internal/qualificationtest`, `internal/allowretryfixture`.
 - **LOC:** 25,519 source, 30,736 test, 2,795 data (376 files).
 - **Register (163 rows: 32 open, 14 needs-lab-evidence, 10 accepted, 107 fixed):** CKP (other than
-  the A1 and A4 rows), SNP (other than SNP-23), SEC-03, SEC-04. Open high: SEC-04, SNP-02, SNP-04,
-  CKP-01, CKP-03, CKP-04, CKP-08, CKP-30.
+  the A1 and A4 rows), SNP (other than SNP-23), SEC-03, SEC-04. Unresolved high: SEC-04, SNP-02,
+  SNP-04, CKP-01, CKP-03, CKP-04, CKP-08, CKP-30 *nle*.
 - **Checklist:**
   - Checkpoint store integrity and same-inode damage (CKP-101 open), integrity recovery,
     quarantine and disposal; resume retirement and the missing cancel (CKP-103); ordinary-resume
@@ -205,7 +222,7 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
   - S3 client behaviour: `Expect: 100-continue` is set with the request `Proto`, and MinIO and
     SeaweedFS differences are handled.
 - **Tests:** hostruntime groups `death-a`, `death-b`, `death-c`, `io-a` … `io-h`, `io-rest`,
-  `transfer`, `checkpoint` (13 runs; on the loaded host split `death-a` and the `io-*` groups by
+  `transfer`, `checkpoint` (14 runs; on the loaded host split `death-a` and the `io-*` groups by
   sequence from the start, up to `-timeout 110m` each); `./internal/checkpoint` (about 37 min);
   `./internal/snapshotstore/...` with a MinIO **and** a SeaweedFS sidecar in the Go container's
   network namespace; `./internal/snapshotpublication/...`, `./internal/snapshotexport/...`.
@@ -219,12 +236,12 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
   `internal/config`, `internal/oidclogin`, `internal/cprecovery`, `internal/metrics`,
   `internal/telemetry`, `internal/diagnostics`, `cmd/control-plane`, `cmd/control-plane-recovery`,
   `packaging/prometheus`.
-- **LOC:** 45,986 source, 72,515 test (713 files). The largest source area. Split it between two
-  reviewers (machines + migrations; httpapi + auth + audit + recovery) if the schedule needs it.
+- **LOC:** 45,979 source, 72,515 test, 11 data (711 files). The largest source area. Split it
+  between two reviewers (machines + migrations; httpapi + auth + audit + recovery) if the schedule needs it.
 - **Register (108 rows: 16 open, 2 needs-lab-evidence, 19 accepted, 71 fixed):** SEC rows not in
   A1/A2/A4/A6 (authorization, sessions, limits, SEC-07 audit, SEC-01 **B** threat model), OPS rows
-  not in A4/A8, INS-02, INS-05, INS-13. Open blocker/high: SEC-01 **B**, OPS-19 **B**, SEC-07,
-  INS-02, INS-05, OPS-03, OPS-04, OPS-06.
+  not in A4/A8, INS-02, INS-05, INS-13. Unresolved blocker/high: SEC-01 **B**, OPS-19 **B** *nle*,
+  SEC-07, INS-02, INS-05, OPS-03, OPS-04, OPS-06.
 - **Checklist:**
   - Every `httpapi` route: authentication, then membership and role, then input (SEC-35's
     accepted ordering is the only exception); cross-project denial at source (the source half of
@@ -250,9 +267,9 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
 - **Packages:** `internal/nodeclient`, `cmd/node-agent`, `internal/enrollment`, `internal/nodepki`,
   `internal/noderelay`, `internal/noderelaytest`, `internal/nodeteardown` (used by `vmctl`).
 - **LOC:** 19,359 source, 32,891 test (286 files).
-- **Register (29 rows: 3 open, 3 needs-lab-evidence, 5 accepted, 18 fixed):** INS rows other than
-  A3/A5 (INS-17 and enrollment rows), OPS-05, OPS-21, OPS-36, SEC-27, CKP-17, CKP-104. Open high:
-  SEC-27, INS-17, OPS-05, OPS-36.
+- **Register (29 rows: 3 open, 3 needs-lab-evidence, 5 accepted, 18 fixed):** INS rows not named
+  in A1, A3 or A5 (INS-17 and enrollment rows), OPS-05, OPS-21, OPS-36, SEC-27, CKP-17, CKP-104.
+  Unresolved high: SEC-27 *nle*, INS-17 *nle*, OPS-05, OPS-36.
 - **Checklist:**
   - Enrollment, rotation and revocation: a revoked node is refused on every route, and the revoke
     gate holds (#957, CKP-104).
@@ -276,8 +293,8 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
   `go.mod`/`go.sum`, ignore files.
 - **LOC:** 6,158 source, 7,074 test, 5,194 data/config (136 files).
 - **Register (30 rows: 22 open, 1 needs-lab-evidence, 1 accepted, 6 fixed):** REL (all), INS-01,
-  INS-03, INS-06, INS-07, INS-09–INS-12, INS-14–INS-16, INS-18, SNP-23. Open blocker/high:
-  REL-01 **B**, REL-02 **B**, INS-01 **B**, INS-03.
+  INS-03, INS-06, INS-07, INS-09–INS-12, INS-14–INS-16, INS-18, SNP-23. Unresolved blocker/high:
+  REL-01 **B**, REL-02 **B**, INS-01 **B**, INS-03 (all open).
 - **Checklist:**
   - Release archives ship only `control-plane`, `control-plane-recovery`, `node-agent`, `vmctl` and
     `guest-agent`; no `lab-*`, `soak-harness` or `android-acceptance` binary.
@@ -306,10 +323,11 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
   `internal/guestpreviewbridge`, `internal/streamdriver`, `internal/streamlimit`,
   `internal/android*` (except `androidacceptance`), `cmd/guest-agent`, plus
   `internal/httpapi/vendor/` (xterm.js, noVNC with the patched `core/rfb.js`).
-- **LOC:** 10,477 source, 20,755 test (209 files).
+- **LOC:** 10,484 source, 20,755 test, 235 docs and data (211 files; the 2 changed
+  `internal/httpapi/vendor/novnc` files count here, not in A3).
 - **Register (97 rows: 15 open, 16 needs-lab-evidence, 13 accepted, 53 fixed):** BRW, AND, SEC-08,
-  SEC-10, SEC-26, SEC-60, SEC-84. Open blocker/high: BRW-16 **B**, BRW-17, SEC-08, SEC-26, SEC-84,
-  AND-01, AND-03.
+  SEC-10, SEC-26, SEC-60, SEC-84. Unresolved blocker/high: BRW-16 **B** *nle*, BRW-17 *nle*,
+  SEC-08, SEC-26 *nle*, SEC-84 *nle*, AND-01, AND-03 *nle*.
 - **Checklist:**
   - Preview origin, SNI, cookie scope and certificate rules (#703, SEC-08); gateway rate limits
     (SEC-28); single security headers (BRW-82); attachment quota and pending pairings
@@ -366,7 +384,8 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
 - **LOC:** 90,948 source (mostly Python lab drivers), 94,053 test, 93,998 docs, 30,958 data
   (1,106 files). Large but historical and lab-only.
 - **Register (203 rows: 31 open, 6 needs-lab-evidence, 4 accepted, 162 fixed):** LAB, TST, OPS-01,
-  OPS-02, OPS-08, OPS-20, CKP-02. Open blocker/high: OPS-01 **B**, OPS-02 **B**, OPS-20, CKP-02.
+  OPS-02, OPS-08, OPS-20, CKP-02. Unresolved blocker/high: OPS-01 **B**, OPS-02 **B**,
+  OPS-20 *nle*, CKP-02.
 - **Checklist:**
   - No product package imports a lab package. Checked on 6 December: `m3teardown` is imported
     only by `cmd/lab-m3-teardown`, `cmd/lab-m5-teardown`, `m3purge` and `m5purge`; `d03teardown`,
@@ -392,10 +411,10 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
 |---|---:|---:|---:|---|---:|---:|
 | A1 host runtime + helper | 35,206 | 70,452 | 2,004 | 20 / 8 / 4 / 10 | 4 | 6 |
 | A2 checkpoints + snapshots + S3 | 25,519 | 30,736 | 2,795 | 32 / 14 / 10 / 107 | 3.5 | 25 |
-| A3 control plane | 45,986 | 72,515 | 21 | 16 / 2 / 19 / 71 | 4 | 3 |
+| A3 control plane | 45,979 | 72,515 | 11 | 16 / 2 / 19 / 71 | 4 | 3 |
 | A4 node agent + enrollment | 19,359 | 32,891 | 216 | 3 / 3 / 5 / 18 | 2 | 2 |
 | A5 install + release + licence | 6,158 | 7,074 | 5,264 | 22 / 1 / 1 / 6 | 1.5 | 1 |
-| A6 browser surfaces + Android | 10,477 | 20,755 | 225 | 15 / 16 / 13 / 53 | 2 | 1.5 |
+| A6 browser surfaces + Android | 10,484 | 20,755 | 235 | 15 / 16 / 13 / 53 | 2 | 1.5 |
 | A7 CLI + docs + register | 5,009 | 6,676 | 35,221 | 1 / 0 / 0 / 2 | 1.5 | 1 |
 | A8 lab tooling + reports | 90,948 | 94,053 | 124,956 | 31 / 6 / 4 / 162 | 1 | 2 |
 | **Total** | 238,662 | 335,152 | 170,702 | 140 / 50 / 56 / 429 | **19.5** | **~41** |
@@ -438,15 +457,24 @@ byte-identical, and `0043`–`0091` are contiguous. Risk is low because no insta
 Merging publishes all 4712 commits to `main`, and G4 plans a public repository. A secret that was
 added and later removed still ships, so the scan covers **history**, not only the tree.
 
-- **Tool:** gitleaks v8, installed by `go install` at a pinned version inside the labci golang
-  container (the Mac has no Go, and Colima is full). Alternatively use a digest-pinned gitleaks
-  image on the lab host.
-- **Input:** a `git bundle` of the frozen SHA. The labci tar may not carry `.git`, so ship the
-  bundle explicitly and clone it inside the container.
+- **Tool:** gitleaks v8 (8.19 or later, for the `git` and `dir` subcommands), installed by
+  `go install github.com/zricethezav/gitleaks/v8@v8.<pinned>` inside the labci golang container
+  (the Mac has no Go, and Colima is full). Alternatively use a digest-pinned gitleaks image on the
+  lab host.
+- **Input:** a full `git bundle` of the frozen candidate, named by a ref (for example
+  `git bundle create g2.bundle m5-candidate-<date>`). A range bundle has prerequisites and cannot
+  be cloned, and a bare SHA gives an empty bundle. `labci-run.sh` tars only `git ls-files -co`, so
+  `.git` never reaches the container: put the bundle as an untracked file in the pinned worktree
+  and clone it inside the container.
 - **Runs:** `gitleaks git --redact --log-opts="b3ae8be2..$SHA"` (every commit in the range) and
   `gitleaks dir --redact` on the frozen tree. Use JSON reports and keep only rule ID, file, line
   and commit. Never print a match value. The allowlist lives outside the tree (`--config`), so the
   candidate SHA does not change.
+- **Merge commits:** `git log -p` prints no patch for a merge commit, so content that entered only
+  in a conflict resolution would be missed by the history pass. The tree pass covers whatever
+  survives at the candidate. For the rest, add a third pass over the merge resolutions only,
+  `--log-opts="--merges --remerge-diff b3ae8be2..$SHA"` (git 2.36 or later). First check on a
+  planted test merge that gitleaks parses that output.
 - **Expected noise:** planted canaries. A pattern pre-scan on 6 December (file names only) found
   key-header or `AKIA` strings in 9 tracked files. All of them are tests with planted or truncated
   markers or the AWS documentation example key, and none holds a long base64 key body:
@@ -486,9 +514,24 @@ gaps), and the `bothy` rename (a later, separate change).
 - **Lab capacity.** Lab lanes are 4 CPUs each, and I/O matrices take about 3× the README times;
   the 2-hour wrapper limit includes queue time; the lab host is dual-boot. Each group is its own
   background run with a 2-hour timeout.
-- **Repository merge setting.** Merge commits, squash and rebase are all allowed today. The G2 PR
+- **Repository merge setting.** Merge commits, squash and rebase are all allowed today
+  (`allow_merge_commit`, `allow_squash_merge` and `allow_rebase_merge` are all `true`). The G2 PR
   must use "Create a merge commit": a squash or rebase would drop the 4712-commit history that
-  the reports cite. Consider disallowing squash and rebase in the repository settings before step 9.
+  the reports cite. Recommended: before step 9 the owner disables squash and rebase for the whole
+  repository (every PR here already merges with a merge commit):
+
+  ```sh
+  gh api -X PATCH repos/ccycv/agents-cloud -F allow_squash_merge=false -F allow_rebase_merge=false
+  ```
+
+  Whether or not that is done, step 9 merges with exactly this command (add `--admin` only for the
+  recorded owner bypass of required approvals):
+
+  ```sh
+  gh pr merge <G2-PR> --merge --match-head-commit "$SHA"
+  ```
+
+  `--match-head-commit` refuses the merge if the frozen branch moved.
 
 ## 5. GOV-03: prune the stale bootstrap ref
 
@@ -510,12 +553,12 @@ approved. It needs no PR.
 | Step | Who | Gate |
 |---|---|---|
 | 1. Merge this plan (docs) into the integration branch | coordinator | — |
-| 2. Refresh and merge #697; close #511/#559/#608 unmerged | coordinator | hosted checks green |
+| 2. Refresh and merge #697 (#511/#559/#608 already closed unmerged, 6 December) | coordinator | hosted checks green |
 | 3. Enable required checks and protection (G1) | **owner** | — |
 | 4. Freeze: record SHA and tree, tag `m5-candidate-<date>`, push `release/g2-candidate`, open the draft G2 PR to `main` | coordinator | merge-tree = tip tree |
 | 5. Secrets scan (§4.3) and repository-wide gofmt/vet | one agent | no true positive |
 | 6. Area reviews A1–A8 in parallel, labci runs per area | eight reviewers | §3 bar |
 | 7. Fix merge blockers on the integration branch; re-freeze and delta review | coordinator + reviewers | delta review clean |
 | 8. Register and tracker sync (GOV-01 text, drift found by A1–A8) | A7 reviewer | `docscheck` |
-| 9. Mark the G2 PR ready; owner approves; merge with a merge commit | **owner** | hosted checks green, review report merged |
+| 9. Mark the G2 PR ready; owner approves; merge with a merge commit (`gh pr merge --merge --match-head-commit`, §4.5) | **owner** | hosted checks green, review report merged, no unreviewed defect |
 | 10. Post-merge checks (§4.5); GOV-01 → `fixed`; prune `bootstrap/repository` (§5); branch-model switch | coordinator | — |
