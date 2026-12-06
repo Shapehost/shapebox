@@ -122,12 +122,17 @@ finding. Their markers do not match any default rule.
 ## 6. Allowlist and checks on it
 
 [`.gitleaks.toml`](../../.gitleaks.toml) keeps every default rule (`[extend] useDefault = true`),
-adds one rule (`private-key-body`, see below) and adds nine `[[allowlists]]` (A1, A2, B1–B5, C1,
-C2). Each entry carries a comment with its justification. Its SHA-256 prefix at the final run was
-`0448f7003a402acf`.
+adds one rule (`private-key-body`, see below) and adds ten `[[allowlists]]` (A1, A2, B1–B5, C1,
+C2, D1). Each entry carries a comment with its justification. Its SHA-256 prefix at the final run
+was `bc42e18a1acb6ce3`.
 
 - **Final run with the allowlist:** passes A, B, C and D each report **0** findings, including the
-  `private-key-body` rule.
+  `private-key-body` rule. The commits of this report's own PR (`cfa584ab..` PR head, history and
+  `--remerge-diff`) and a tree scan of the PR head also report 0.
+- **D1:** the first commit of this report (`d09604802bcff4771dcbaa6995dd745d942912ae`) quoted two
+  PEM private-key header strings in its prose, and the `private-key` rule matched across them. D1
+  allows only that commit, that file and that rule. Later revisions name the headers without
+  dashes.
 - **Negative test (first version, prefix `d309dc711e676610`):** in a scratch repository, eight
   random fake secrets were planted at allowlisted paths, each in a shape that its allowlist entry
   does not cover:

@@ -156,3 +156,13 @@ condition = "AND"
 regexTarget = "secret"
 regexes = ['''^[a-z]+(?:[/-][a-z]+)*$''']
 paths = ['''(?:^|/)docs/reports/m3-private-preview-authority-2026-11-14\.md$''']
+
+# D1. This scan's own report as first committed: its prose quoted two PEM private-key header
+# strings, which the private-key rule matched across (no key material). Later revisions name the
+# headers without dashes. Scoped to that one commit, file and rule.
+[[allowlists]]
+description = "D1 PEM header strings quoted in the first G2 report commit"
+targetRules = ["private-key"]
+condition = "AND"
+commits = ["d09604802bcff4771dcbaa6995dd745d942912ae"]
+paths = ['''(?:^|/)docs/reports/g2-secrets-scan-2026-12-06\.md$''']
