@@ -1131,7 +1131,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   15 of 15 more, including a held-head observation that returns its signed grant (now
   asserted) and the flag guard narrowed back to `platform_admin AND`.
 
-- **Database role split** (Q12, K8), built by this slice (migration `0092`,
+- **Database role split** (Q12, K8), built by [#980](https://github.com/ccycv/agents-cloud/pull/980) (migration `0092`,
   `migrations/runtime_role.go`, `vmctl db migrate`, `cmd/control-plane/database_role.go`;
   operator page [audit log](../operator/audit.md#database-role-split)).
   - **Roles.** The owner (migration) role owns the schema and every object in it and
