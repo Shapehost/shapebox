@@ -91,6 +91,17 @@ func TestRecordIgnoresTemporaryAuditTables(t *testing.T) {
 		t.Fatal("start check accepted a runtime role with TEMPORARY", err)
 	}
 	shadow(t, ctx, db, f.Schema)
+	// A temporary table also makes a type of its name, and pg_temp is
+	// searched for types before pg_catalog: the writer's jsonb cast and the
+	// verifier's text cast name pg_catalog.
+	for _, q := range []string{`CREATE TEMP TABLE jsonb(x int)`, `CREATE TEMP TABLE text(x int)`} {
+		if _, err = db.ExecContext(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	if _, err = db.ExecContext(ctx, `SELECT '{}'::jsonb`); err == nil {
+		t.Fatal("unqualified jsonb is not the temporary type")
+	}
 	configured := Recorder{Schema: schema}
 	if err = record(t, ctx, db, configured, 1, revokeEvent(1)); err != nil {
 		t.Fatal("configured writer", err)
