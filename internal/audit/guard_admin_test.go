@@ -336,38 +336,93 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 	}
 }
 
-// adminHelperFiles are the only product files that authorize a platform
-// administrator in SQL. The machines and enrollment helpers are covered by
+// adminFlagFiles are the only product files that name the platform
+// administrator flag: the SQL column platform_admin or the Go field or
+// parameter PlatformAdmin, in any spelling. Every authorization of an
+// administrator reads that flag, so a new file that names it is a new
+// administrator check that might bypass the admin helpers and adminSites
+// (for example a store query "... AND disabled_at IS NULL AND platform_admin",
+// or a handler that tests principal.User.PlatformAdmin and calls a store
+// method without admin). The machines and enrollment helpers are covered by
 // adminSites; provisioning authorizes from the session token and records
 // every change (user.create, user.disable, project.create, member.*); the
 // local administrator recovery is a CLI writer that waits for the MAC secret
-// (design §8, Q1).
-var adminHelperFiles = map[string]string{
-	"internal/machines/store.go":    "admin, covered by adminSites",
-	"internal/enrollment/store.go":  "admin, covered by adminSites",
-	"internal/auth/provisioning.go": "lockProvisionAdmin, every provisioning change is recorded",
-	"internal/auth/password.go":     "local administrator recovery, a CLI writer that waits for the MAC secret (Q1)",
+// (design §8, Q1). The other files read the flag without authorizing an
+// action.
+var adminFlagFiles = map[string]string{
+	"internal/machines/store.go":           "admin, covered by adminSites",
+	"internal/enrollment/store.go":         "admin, covered by adminSites",
+	"internal/auth/provisioning.go":        "lockProvisionAdmin, every provisioning change is recorded; the flag of a disabled or listed user is read",
+	"internal/auth/password.go":            "local administrator recovery, a CLI writer that waits for the MAC secret (Q1)",
+	"internal/auth/auth.go":                "bootstrap creates the first administrator (auth.bootstrap.redeem); login and sessions load the flag into the principal",
+	"internal/auth/oidc.go":                "OIDC login loads the flag and refuses an administrator by policy",
+	"internal/authpolicy/policy.go":        "the authentication strength an administrator session needs",
+	"internal/config/authpolicy.go":        "the configuration of that strength",
+	"internal/httpapi/server.go":           "passes the session's flag to the password policy and to the recovery root pre-check",
+	"internal/httpapi/oidc.go":             "the OIDC administrator strength check",
+	"internal/httpapi/reboot_retirement.go": "refuses a non-administrator before buffering a root registration; the store re-checks with admin (adminSites RegisterRebootRoot)",
+	"internal/httpapi/assets.go":           "the browser shows administrator controls; the server authorizes",
+	"internal/userclient/client.go":        "the CLI decodes the session's flag",
+	"internal/machines/audit_operator.go":  "marks an operator event as an administrator's",
+	"internal/audit/audit.go":              "the event's platform_admin column",
+	"internal/audit/canonical.go":          "the event's platform_admin column",
+	"internal/audit/record.go":             "the event's platform_admin column",
+	"internal/audit/verify.go":             "the event's platform_admin column",
 }
 
-var adminAuthorizationSQL = regexp.MustCompile(`(?i)\bplatform_admin\s+AND\b`)
+var adminFlag = regexp.MustCompile(`(?i)platform_?admin`)
 
-// TestPlatformAdminAuthorizationStaysInKnownHelpers fails when another file
-// authorizes a platform administrator in SQL, which would bypass the
-// adminSites guard.
-func TestPlatformAdminAuthorizationStaysInKnownHelpers(t *testing.T) {
-	seen := map[string]bool{}
-	for path, src := range productFiles(t) {
-		if !adminAuthorizationSQL.MatchString(src) {
+// adminFlagProblems returns every file of files that names the administrator
+// flag without an entry in known, and every entry that no longer names it.
+func adminFlagProblems(files, known map[string]string) []string {
+	var problems []string
+	for path, src := range files {
+		if !adminFlag.MatchString(src) {
 			continue
 		}
-		seen[path] = true
-		if _, ok := adminHelperFiles[path]; !ok {
-			t.Errorf("%s authorizes a platform administrator outside the known helpers; route it through admin and adminSites", path)
+		if _, ok := known[path]; !ok {
+			problems = append(problems, path+" names the platform administrator flag outside the known files; authorize through admin and adminSites, or add an adminFlagFiles entry")
 		}
 	}
-	for path := range adminHelperFiles {
-		if !seen[path] {
-			t.Errorf("adminHelperFiles entry %s no longer authorizes an administrator", path)
+	for path := range known {
+		if !adminFlag.MatchString(files[path]) {
+			problems = append(problems, "adminFlagFiles entry "+path+" no longer names the platform administrator flag")
 		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+// TestPlatformAdminAuthorizationStaysInKnownHelpers fails when another file
+// names the platform administrator flag, which could authorize an
+// administrator outside the adminSites guard.
+func TestPlatformAdminAuthorizationStaysInKnownHelpers(t *testing.T) {
+	for _, p := range adminFlagProblems(productFiles(t), adminFlagFiles) {
+		t.Error(p)
+	}
+}
+
+// The flag guard catches an administrator check in SQL in any clause order,
+// and one made in Go on the session principal, in a file it does not know.
+func TestPlatformAdminFlagGuardCatchesNewChecks(t *testing.T) {
+	known := map[string]string{"internal/machines/store.go": "admin"}
+	helper := "package machines\n\nconst q = `SELECT id FROM auth_users WHERE id=$1 AND platform_admin AND disabled_at IS NULL`\n"
+	for name, src := range map[string]string{
+		"SQL, flag last":   "package machines\n\nconst q = `SELECT 1 FROM auth_users WHERE id=$1 AND disabled_at IS NULL AND platform_admin FOR SHARE`\n",
+		"SQL, compared":    "package machines\n\nconst q = `SELECT 1 FROM auth_users WHERE platform_admin=true AND id=$1`\n",
+		"SQL, selected":    "package machines\n\nconst q = `SELECT platform_admin FROM auth_users WHERE id=$1`\n",
+		"Go, on principal": "package httpapi\n\nfunc f(p auth.Principal) bool { return p.User.PlatformAdmin }\n",
+		"Go, a parameter":  "package httpapi\n\nfunc f(platformAdmin bool) bool { return platformAdmin }\n",
+	} {
+		files := map[string]string{"internal/machines/store.go": helper, "internal/x/new.go": src}
+		if p := adminFlagProblems(files, known); len(p) != 1 || !strings.Contains(p[0], "internal/x/new.go names the platform administrator flag") {
+			t.Errorf("%s: %q", name, p)
+		}
+	}
+	if p := adminFlagProblems(map[string]string{"internal/machines/store.go": helper}, known); len(p) != 0 {
+		t.Errorf("known helper: %q", p)
+	}
+	if p := adminFlagProblems(map[string]string{"internal/machines/store.go": "package machines\n"}, known); len(p) != 1 || !strings.Contains(p[0], "no longer names") {
+		t.Errorf("stale entry: %q", p)
 	}
 }
