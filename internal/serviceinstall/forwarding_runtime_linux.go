@@ -313,6 +313,11 @@ func drainedWorkspaceExceptPool(ctx context.Context, workspace string, skip map[
 
 func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[string]bool, pool *poolExemption) error {
 	checkpointHistories := map[string]*hostruntime.CheckpointDrainHistory{}
+	// settledSuspends marks an owner whose whole checkpoint history is settled
+	// suspend aborts (CKP-105 S5a): its history is nil, so its runtimes,
+	// routes and disks are judged by the ordinary rules, and only the
+	// families VerifySettledSuspendHistory verified are skipped.
+	settledSuspends := map[string]bool{}
 	checkpointHistory := func(owner string) (*hostruntime.CheckpointDrainHistory, error) {
 		if value, ok := checkpointHistories[owner]; ok {
 			return value, nil
@@ -340,6 +345,19 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 		} else if _, statErr := os.Lstat(filepath.Join(owner, "ordinary-resume-cleanups")); statErr == nil {
 			value, e = hostruntime.VerifyOrdinaryCleanedCheckpointHistory(ctx, owner)
 		} else if os.IsNotExist(statErr) {
+			_, deletionErr := os.Lstat(filepath.Join(owner, "checkpoint-deletions"))
+			if os.IsNotExist(deletionErr) {
+				// No cleanup of any kind: the only accepted history is
+				// settled suspend aborts alone, an ordinary owner again.
+				if e = hostruntime.VerifySettledSuspendHistory(ctx, owner); e != nil {
+					return nil, fmt.Errorf("%w: %w", errCheckpointHistoryUnresolved, e)
+				}
+				settledSuspends[owner] = true
+				checkpointHistories[owner] = nil
+				return nil, nil
+			} else if deletionErr != nil {
+				return nil, deletionErr
+			}
 			value, e = hostruntime.VerifyCollectedCheckpointHistory(ctx, owner)
 		} else {
 			return nil, statErr
@@ -439,7 +457,7 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 				if e != nil {
 					return e
 				}
-				if history == nil {
+				if history == nil && (!settledSuspends[filepath.Dir(path)] || !hostruntime.SettledSuspendFamily(d.Name())) {
 					return fmt.Errorf("%w: %w", errCheckpointHistoryUnresolved, ErrRecoveryRequired)
 				}
 				return filepath.SkipDir

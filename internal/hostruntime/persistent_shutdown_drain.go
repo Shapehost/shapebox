@@ -38,6 +38,14 @@ func VerifyCompletedShutdownHistory(ctx context.Context, workspace string) error
 			}
 			history, err = VerifyTransitionCleanedCheckpointHistory(ctx, workspace)
 		} else if os.IsNotExist(transitionErr) {
+			_, deletionErr := os.Lstat(filepath.Join(workspace, "checkpoint-deletions"))
+			_, ordinaryErr := os.Lstat(filepath.Join(workspace, "ordinary-resume-cleanups"))
+			if os.IsNotExist(deletionErr) && os.IsNotExist(ordinaryErr) {
+				// CKP-105 S5a: settled suspend aborts alone are no
+				// checkpoint history; the shutdown is an ordinary one (the
+				// drain walk's dispatch).
+				return verifyCompletedShutdownSettledSuspends(ctx, workspace)
+			}
 			history, err = VerifyCollectedCheckpointHistory(ctx, workspace)
 		} else {
 			return transitionErr
@@ -50,6 +58,13 @@ func VerifyCompletedShutdownHistory(ctx context.Context, workspace string) error
 		return err
 	}
 	return verifyCompletedShutdownHistory(ctx, workspace, checkpointHistory)
+}
+
+func verifyCompletedShutdownSettledSuspends(ctx context.Context, workspace string) error {
+	if err := VerifySettledSuspendHistory(ctx, workspace); err != nil {
+		return err
+	}
+	return verifyCompletedShutdownHistory(ctx, workspace, nil)
 }
 
 // The supplied history is produced by full collected-graph verification above.
