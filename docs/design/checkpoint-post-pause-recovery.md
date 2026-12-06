@@ -148,10 +148,10 @@ disk, and it is already treated as a fence.
 ### 1.4 Facts the design relies on
 
 - **The VMM dies with the helper.** The helper unit sets `Delegate=cpu memory pids` and no
-  `KillMode`, so the default `control-group` applies (`internal/serviceinstall/units.go:54-73`).
-  Every installation renders the helper from that one template; the forwarding, publication and
-  memory-limit options add `Requires=`, credentials, `MemoryMax=` and `OOMPolicy=continue`, never a
-  `KillMode` (`:75-83`). So it holds for the M3 unit and for the M5 unit, whose installer output is
+  `KillMode`, so the default `control-group` applies (`internal/serviceinstall/units.go:62-83`).
+  Every installation renders the helper from that one template, which also sets
+  `OOMPolicy=continue` (INS-37). The forwarding, publication and memory-limit options add
+  `Requires=`, credentials and `MemoryMax=`, never a `KillMode` (`:84-94`). So it holds for the M3 unit and for the M5 unit, whose installer output is
   pinned in `scripts/lab/testdata/m5_delivery_units/agents-cloud-helper.service`, and at REV_S3. The
   W3″ VMM ran in `…/agents-cloud-helper.service/persistent/833f5705…`
   (`docs/reports/m5-lab02-w3pp-2026-11-27.md:313`). A helper restart therefore ends the paused guest

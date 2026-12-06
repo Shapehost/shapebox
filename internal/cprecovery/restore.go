@@ -47,7 +47,10 @@ type RestoreOptions struct {
 	AttestationPath    string
 	SourceExecutionKey string
 	Backends           map[BackendKey]snapshotpublication.Backend
-	Timeout            time.Duration
+	// ArtifactVerify bounds artifact verification; the zero value means
+	// --artifact-concurrency DefaultArtifactVerifyConcurrency.
+	ArtifactVerify ArtifactVerifyOptions
+	Timeout        time.Duration
 }
 
 // VerifiedBackup is a backup whose files match its sealed manifest.
@@ -417,7 +420,11 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("artifacts")
-	verification, err := VerifyArtifacts(ctx, v.Artifacts, o.Backends)
+	verifyOptions := o.ArtifactVerify
+	if verifyOptions == (ArtifactVerifyOptions{}) {
+		verifyOptions, _ = ArtifactVerifyConcurrency(DefaultArtifactVerifyConcurrency)
+	}
+	verification, err := VerifyArtifactsWith(ctx, v.Artifacts, o.Backends, verifyOptions)
 	if err != nil {
 		return r, refuse("artifacts", err.Error())
 	}
@@ -427,7 +434,15 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("target_preflight")
-	secret, err := config.ReadSecret(cfg.DatabaseURLFile)
+	// With the SEC-07 role split the restore runs as the owner (migration)
+	// role: pg_restore --no-owner makes the restoring role the owner of
+	// every object, and the runtime role must own nothing. Its grants are
+	// written by the next `vmctl db migrate`.
+	urlFile := cfg.DatabaseURLFile
+	if cfg.RoleSplit() {
+		urlFile = cfg.MigrationDatabaseURLFile
+	}
+	secret, err := config.ReadSecret(urlFile)
 	if err != nil {
 		return r, refuse("target_preflight", "target database URL must be a protected private file")
 	}

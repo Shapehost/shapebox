@@ -1,6 +1,6 @@
 # Tamper-evident audit log (design, SEC-07)
 
-Status: **Proposed; partly implemented.** Slice S1 (without partitions), a hash-only `vmctl audit verify` and the S3/S4 producers of every platform-administrator path are built (§8). The owner decided K8 on 2026-12-05: implement S1–S4, fail closed, with the database role split (§7, §8).
+Status: **Proposed; partly implemented.** Slice S1 (without partitions), a hash-only `vmctl audit verify`, the S3/S4 producers of every platform-administrator path and the database role split (Q12) are built (§8). The owner decided K8 on 2026-12-05: implement S1–S4, fail closed, with the database role split (§7, §8).
 Everything else is still design only. Several decisions belong to the human owner. §7 lists them, and every
 section that depends on one marks it **HUMAN**.
 
@@ -145,7 +145,7 @@ stop application bugs, not the role that owns the table.
 | Enrollment ticket cancel | `internal/enrollment/ticket_cancellation.go:50` | `enrollment_ticket_cancellations` (`migrations/0060_enrollment_ticket_cancellation.sql:9`) | admin and reason | durable |
 | Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:158` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
 | Node revoke | `internal/enrollment/store.go:348`, `:357` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
-| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:231-243` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
+| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:234-246` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
 | Certificate rotation | `internal/enrollment/rotation.go:116`, `:216` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
 | Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:65`, `:132`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |
 | Execution-grant signing (CP to node or helper) | `internal/executiongrant/checkpoint.go:110`, `snapshot_export.go:29` | per-family grant tables | — | grants are authority, not actions. Audit the action that caused each grant, not the grant |
@@ -490,13 +490,18 @@ anchor target.
   exported before it. The operator rotates the secret and treats the unanchored range as
   untrusted.
 - **Database role.** The CP role is the PostgreSQL superuser in Compose and owns every
-  table (§1). S1 adds the option of a split. A separate migration role owns the `audit_*`
-  tables, and the CP runtime role gets only `INSERT` on `audit_events` and
-  `audit_checkpoints`, `SELECT`, and `UPDATE` on `audit_chain_head`. The S1 triggers are
+  table (§1). The split is built (Q12 decided yes, K8; §8 "Database role split"). A
+  separate owner (migration) role owns every table, trigger and function and applies the
+  migrations (`vmctl db migrate`). The CP runtime role gets only `INSERT` and `SELECT` on
+  `audit_events`, `SELECT` and `UPDATE` on `audit_chain_head`, and, when §3.1's
+  checkpoints are built, `INSERT` and `SELECT` on `audit_checkpoints`; no `TRUNCATE`,
+  `REFERENCES` or `TRIGGER` anywhere and no `CREATE` on the schema. There is no separate
+  checkpoint or anchor writer role: the checkpoint job runs in the CP. The S1 triggers are
   then a real control against SQL injection through the CP: the CP's own credential can
-  neither change nor delete audit rows. Taking superuser away from the CP role also removes
-  the file-read and command paths of §3.1. **HUMAN** (Q12). It changes the installer and the
-  migration runner (`docs/operator/install.md:61`), so it is its own slice.
+  neither change nor delete audit rows, nor switch the triggers off. Taking superuser away
+  from the CP role also removes the file-read and command paths of §3.1. The split is
+  configuration (`database_runtime_role`, `migration_database_url_file`); an installation
+  without it keeps one role and logs `audit_role_split: off` at every start.
 - **Disaster recovery.** A restored installation must **not** continue the source chain with
   the source key, because that is the same shared-authority problem as OPS-05. On restore,
   the CP starts a new **epoch**: the first row of the new chain has `prev_hash` set to the
@@ -578,7 +583,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:367`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:370`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail
@@ -815,6 +820,7 @@ operational.
     superuser and table owner, with a separate migration role owning `audit_*` and the CP
     granted append-only privileges (§3.5)? Without it, A1 through the CP's own credential can
     run code as the database server's OS account, and the S1 triggers stop only bugs.
+    **Decided yes (K8, 2026-12-05); built (§8, "Database role split").**
 
 ## 8. Implementation status
 
@@ -1125,7 +1131,67 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   15 of 15 more, including a held-head observation that returns its signed grant (now
   asserted) and the flag guard narrowed back to `platform_admin AND`.
 
-**Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
+- **Database role split** (Q12, K8), built by [#980](https://github.com/ccycv/agents-cloud/pull/980) (migration `0092`,
+  `migrations/runtime_role.go`, `vmctl db migrate`, `cmd/control-plane/database_role.go`;
+  operator page [audit log](../operator/audit.md#database-role-split)).
+  - **Roles.** The owner (migration) role owns the schema and every object in it and
+    applies the migrations. The CP logs in as the runtime role, named by
+    `database_runtime_role`. `migration_database_url_file` holds the owner's URL for
+    `vmctl db migrate` and `control-plane-recovery restore`; it belongs to another OS
+    account, and the CP refuses to start if it can open it, so code running as the CP
+    account cannot reach the owner credential either.
+  - **Grants.** `migrations.ApplyForRuntime` runs the migrations and the REL-05 floor check
+    as the owner and then, in the same transaction and under the same advisory lock,
+    reconciles the runtime role: `REVOKE ALL` and the listed `GRANT` on every relation of
+    the schema (a restore carries no grant, and a hand-made grant is removed); `SELECT,
+    INSERT, UPDATE, DELETE` on ordinary tables and views; `SELECT, INSERT` on
+    `audit_events`; `SELECT, UPDATE` on `audit_chain_head`; `SELECT` on `schema_migrations`
+    and `release_security_floor`; `USAGE, SELECT` on sequences; `USAGE` on the schema. It
+    also revokes from `PUBLIC` what the start check refuses (`CREATE` on the schema,
+    `TRUNCATE`, `REFERENCES` and `TRIGGER`, and everything on the audit and read-only
+    tables). Migration `0092` revokes `PUBLIC`'s privileges on the two audit tables and pins
+    the `search_path` of the audit trigger functions (schema, then `pg_temp`): they run as
+    the caller and name `audit_events` unqualified, and a temporary table of that name, which
+    `TEMP` on the database (granted to `PUBLIC` by default) lets the runtime role create,
+    would otherwise answer their link and head checks. Role names differ per installation,
+    so no migration grants to a named role.
+  - **Refusals.** Both the run and the CP start refuse a runtime role that is a superuser,
+    has `CREATEROLE`, is a member of the owner of the schema or of any relation (even
+    without `INHERIT`), is a member of `pg_read_server_files`, `pg_write_server_files` or
+    `pg_execute_server_program` or of any superuser or `CREATEROLE` role, holds `CREATE` on
+    the database, owns a function in the schema, or may set `session_replication_role`; an
+    audit trigger function without that pinned `search_path`; an `audit_*` table
+    without a rule (so `audit_checkpoints` must be given its privileges when it is built); a
+    view over an audit table (DML through a view runs as its owner); and a `SECURITY
+    DEFINER` function. The run also refuses a relation the owner cannot grant on, instead
+    of letting PostgreSQL skip it with a warning, and the whole transaction rolls back.
+  - **Start.** With the split the CP and `vmctl bootstrap` never migrate. The CP checks, in
+    one read-only transaction, that `database_url_file` logs in as the configured role and
+    that its privileges equal the grants above (an extra one, at table or column level, held
+    directly or through `PUBLIC`, refuses; a missing one refuses with "run vmctl db
+    migrate"), then that the schema is current, then reads the floor. Without the split
+    nothing changes except one start-up line, `audit_role_split: off: …`.
+  - **Restore.** With the split the restore logs in as the owner, so every restored object
+    belongs to it. The archive holds no grant; `vmctl db migrate` writes them before the
+    restored CP starts. Backups run as the runtime role, which reads every table.
+  - **Tests** (lab PostgreSQL 16.16): the runtime role appends and advances the head, and
+    PostgreSQL refuses it (SQLSTATE 42501, not the triggers) every `UPDATE`, `DELETE` and
+    `TRUNCATE` of either audit table, every `DISABLE TRIGGER`, `DROP TRIGGER`, function
+    replacement, new trigger, ownership change, `SET session_replication_role` and `SET
+    ROLE` to the owner, with 24 concurrent producer events still verifying; each forbidden
+    grant and each lost grant refuses the start and is reconciled by the next run; each
+    unsafe role or schema object is refused by both; the browser and node authorization
+    matrix, the node revoke route and five machines audit producer tests run as the runtime
+    role; a backup through the runtime role restores as the target's owner role, the
+    restored chain verifies, and after `ApplyForRuntime` the restored runtime role appends
+    and cannot change it; `vmctl db migrate` and the CP start are tested end to end.
+    A mutation pass killed 20 of 20 mutants, each by a test failure (one first failed to
+    compile and was rewritten; one first survived, because other checks also refuse a
+    one-key configuration, and is killed now that the test pins the "set together" message).
+
+**Until S2 the chain is not tamper-evident against a database writer.** With the role
+split the CP's own credential is no longer such a writer; the owner role and a superuser
+still are. The chain shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
 deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
 blocker:
@@ -1160,6 +1226,7 @@ blocker:
   - the cross-node matrix assertion for node routes that write events (§6, S3).
 - **S5 (Q5):** the read API and export.
 - **S6 (Q3):** retention and partitions.
-- **Q12 (decided yes, K8):** the role split, slice S2's next step.
+- **Q12 (decided yes, K8):** built (the role split above). Development Compose still runs
+  the CP as the server superuser without the split and logs `audit_role_split: off`.
 - **Q11 (decided closed, K8):** fail closed is the only mode built; no fail-open mode will
   be added.

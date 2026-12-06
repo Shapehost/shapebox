@@ -84,9 +84,13 @@ func authzHex(t *testing.T) string {
 	return hex.EncodeToString(b[:])
 }
 
+// authzDatabase builds the matrix fixture's database: httpDatabase, or the
+// SEC-07 role split's runtime role (TestAuthorizationMatrixUnderRoleSplit).
+var authzDatabase = httpDatabase
+
 func newAuthzFixture(t *testing.T) *authzFixture {
 	t.Helper()
-	db, setup := httpDatabase(t)
+	db, setup := authzDatabase(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	t.Cleanup(cancel)
 	_ = setup

@@ -25,6 +25,30 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
 - **Journal replay is not an upgrade.** Replaying the same plan re-verifies the
   completed install and its live health. It never replaces generated
   configuration, never re-enrolls, and never changes binaries.
+- **The helper unit sets `OOMPolicy=continue`** (owner decision U4, register
+  [INS-37](../security/findings-register.md#ins-37),
+  [INS-04 map](../ins-04-oom-capacity.md#oompolicycontinue-on-every-helper-unit-ins-37)).
+  From this release, every rendered `agents-cloud-helper.service` has that
+  line, so systemd does not stop the helper unit, and every co-tenant microVM
+  with it, when the kernel OOM-kills one VMM. An OOM kill of the helper
+  process itself still restarts the unit and ends every VMM. Nothing restarts
+  the killed VM and nothing releases its compute: it stays held until the
+  machine is stopped or deleted, as before.
+  - **Earlier plans no longer validate.** The unit bytes are part of the plan,
+    so this is the same as any unit template change. A plan written by an
+    earlier `vmctl node service-plan` without `helper_memory_limit` is refused
+    by this release's `vmctl` with `unit template mismatch`. That covers
+    `service-apply --plan` (fresh and replay) and `node teardown-plan` /
+    `teardown-apply --install-plan` (refusal `invalid_install_plan`). Replay,
+    verify and tear down such an installation with the `vmctl` of the release
+    that wrote its plan. Plans with `helper_memory_limit: true` already
+    rendered the line and keep their bytes and digest.
+  - **Existing installations are not changed in place.** There is no
+    supported drop-in: replay refuses any drop-in on the owned units. On
+    systemd 243 and later (Ubuntu 24.04 has 255), the earlier unit's implicit
+    policy already resolves to `continue` because the unit sets `Delegate=`.
+    Check with `systemctl show agents-cloud-helper.service -p OOMPolicy`. A
+    fresh installation of this release makes the line explicit.
 - Helper-only changes on the same host and boot have a separate, explicit
   **checkpoint transition** protocol
   ([design](../checkpoint-helper-upgrade-compatibility-design.md),
@@ -202,6 +226,16 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
   backup brings back the floor as of the backup.
 - `vmctl diagnostics` and `vmctl auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
+- With the SEC-07 **database role split** (`database_runtime_role` and
+  `migration_database_url_file`, [audit log](audit.md#database-role-split)),
+  neither `control-plane` nor `vmctl bootstrap` migrates. Upgrade with the new
+  release's `vmctl db migrate --config FILE`, run as the account that owns
+  `migration_database_url_file`, **before** you start the new control plane.
+  It applies the pending migrations and the floor check as the owner role and
+  reconciles the runtime role's privileges in the same transaction. The new
+  control plane refuses to start against a schema that is not current
+  (`database schema is not current for this release`) or a runtime role with a
+  missing or extra privilege (`database runtime role refused: …`).
 
 Before you start a newer control-plane binary against an existing database, run
 the **newer** release's read-only preflight against it
@@ -575,6 +609,23 @@ node routes 404 and the node drops them. The helper route
 the node logs `helper_unavailable`; nothing changes on the host either way.
 It was proposed as `0089` and renumbered after #963 took that number, then
 to `0091` after #957 took `0090`.
+
+Migration `0092` (database role split for the audit log, register
+[SEC-07](../security/findings-register.md#sec-07), design question Q12,
+[audit log](audit.md#database-role-split)) revokes every privilege `PUBLIC`
+holds on `audit_events` and `audit_chain_head`. PostgreSQL grants `PUBLIC`
+nothing on a new table, so it changes nothing unless an operator added such a
+grant by hand. It also pins the `search_path` of the three audit trigger
+functions to the migration's schema followed by `pg_temp`, so that a
+temporary table named `audit_events` cannot answer their checks. It grants
+nothing to a named role and rewrites no row. An older
+control plane cannot start against the upgraded database. The role split
+itself is configuration, not a migration: an existing installation keeps
+running as one role, and every start logs `audit_role_split: off:` until the
+two keys are set (see
+[moving an existing installation to the split](audit.md#moving-an-existing-installation-to-the-split)).
+An older release refuses those keys as unknown fields; remove them before a
+rollback.
 
 CKP-105 follow-up slice S3 (host abort of a failed suspend,
 [post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.3)

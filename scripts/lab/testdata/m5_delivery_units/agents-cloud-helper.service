@@ -17,5 +17,6 @@ UMask=0077
 Restart=on-failure
 RestartSec=10s
 TimeoutStopSec=40s
+OOMPolicy=continue
 [Install]
 WantedBy=multi-user.target
