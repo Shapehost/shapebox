@@ -20,7 +20,7 @@ go test -race ./internal/guestprotocol ./internal/vmm/firecracker ./cmd/lab-runt
 go vet ./...
 ```
 
-`internal/hostruntime` needs a prepared environment (protected tmpfs `TMPDIR`, `GOTMPDIR` unset, `/etc/machine-id`, root for its root-only fixtures); see [hostruntime test environment](testing/hostruntime-test-environment.md). These commands validate source behavior, not KVM runtime or PostgreSQL integration. For the M1 database suites, supply `AGENTS_CLOUD_TEST_DATABASE_URL` through the existing protected lab environment. It must identify the explicitly disposable PostgreSQL16.15 database/role, bound locally inside the VM. Never paste the DSN into a report, commit it or enable shell tracing around its loading.
+`internal/hostruntime` needs a prepared environment (protected tmpfs `TMPDIR`, `GOTMPDIR` unset, `/etc/machine-id`, root for its root-only fixtures); see [hostruntime test environment](testing/hostruntime-test-environment.md). `internal/nodeclient` is fsync-bound: give it a tmpfs `TMPDIR` (under 10 minutes with `-race`) or `-timeout 60m` on a disk; see [nodeclient test environment](testing/nodeclient-test-environment.md). These commands validate source behavior, not KVM runtime or PostgreSQL integration. For the M1 database suites, supply `AGENTS_CLOUD_TEST_DATABASE_URL` through the existing protected lab environment. It must identify the explicitly disposable PostgreSQL16.15 database/role, bound locally inside the VM. Never paste the DSN into a report, commit it or enable shell tracing around its loading.
 
 ```sh
 go test -tags integration ./internal/operations ./migrations -count=1
