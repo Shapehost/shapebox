@@ -76,6 +76,15 @@ jobs:
         run: go vet ./...
       - name: go vet -tags integration
         run: go vet -tags integration ./...
+      # artifactscale is the opt-in OPS-18 measurement harness
+      # (internal/cprecovery/artifact_scale_test.go): compiled and vetted here,
+      # never run (it needs a loopback S3 store and a tier plan).
+      - name: go vet -tags artifactscale (packages that use the tag)
+        run: |
+          mapfile -t pkgs < <(grep -rlE --include='*.go' '^//go:build .*\bartifactscale\b' . | xargs -rn1 dirname | sort -u)
+          if [ "${#pkgs[@]}" -eq 0 ]; then echo "no artifactscale files"; exit 0; fi
+          printf 'vetting %s\n' "${pkgs[@]}"
+          go vet -tags artifactscale "${pkgs[@]}"
       - name: docscheck (register citations)
         run: go test -count=1 ./internal/docscheck
 
@@ -107,12 +116,13 @@ jobs:
           restore-keys: go-unit-
       # internal/hostruntime runs for more than 100 minutes and needs a
       # prepared, partly privileged environment: only its source guards run
-      # (hostruntime-guards). internal/checkpoint has its own job for wall
-      # time. Skipped: m3purge TestInventoryRefuses/nested_mount calls
-      # mount(2), which needs CAP_SYS_ADMIN (EPERM without --privileged).
-      - name: go test (all packages but hostruntime and checkpoint)
+      # (hostruntime-guards). internal/checkpoint and internal/nodeclient have
+      # their own (optional, long) jobs for wall time. Skipped: m3purge
+      # TestInventoryRefuses/nested_mount calls mount(2), which needs
+      # CAP_SYS_ADMIN (EPERM without --privileged).
+      - name: go test (all packages but hostruntime, checkpoint and nodeclient)
         run: |
-          mapfile -t pkgs < <(go list ./... | grep -vE '/internal/(hostruntime|checkpoint)$')
+          mapfile -t pkgs < <(go list ./... | grep -vE '/internal/(hostruntime|checkpoint|nodeclient)$')
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
             "${pkgs[@]}"
@@ -146,6 +156,35 @@ jobs:
       - name: go test ./internal/checkpoint
         run: go test -count=1 -timeout 50m ./internal/checkpoint
 
+  # About 29 minutes on the 4-CPU lab-host runner (TST-137), so longer on a
+  # 2-vCPU hosted runner: its own job, optional, with a generous timeout. With
+  # -tags integration its only tagged test (the S3 storage-full contract)
+  # skips: it needs AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1 and a loopback store.
+  nodeclient:
+    name: unit tests (internal/nodeclient)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    env:
+      HOME: /root # see the lint job
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-nodeclient-${{ hashFiles('go.sum') }}
+          restore-keys: go-nodeclient-
+      - name: go test ./internal/nodeclient
+        run: go test -count=1 -timeout 110m ./internal/nodeclient
+
   postgres:
     name: PostgreSQL 16 integration (${{ matrix.suite }})
     runs-on: ubuntu-24.04
@@ -162,15 +201,17 @@ jobs:
             packages: ./migrations
           - suite: enrollment
             packages: ./internal/enrollment
-          # The other integration-tagged packages. cmd/vmctl has its own job
-          # (postgres-vmctl): its CLI tests refuse a database that is not on
-          # a literal loopback address, and here the service container is
-          # reached as postgres:5432.
+          # Every other package with an integration-tagged test file or a
+          # test that reads AGENTS_CLOUD_TEST_DATABASE_URL, found at run time
+          # so a new one is never left out. Not here: the suites
+          # above; cmd/vmctl, which has its own job (postgres-vmctl: its CLI
+          # tests refuse a database that is not on a literal loopback
+          # address, and here the service is reached as postgres:5432); and
+          # internal/nodeclient, whose only tagged test is the S3 storage-full
+          # contract (it skips without a loopback store) and which runs in
+          # the nodeclient job.
           - suite: other
-            packages: >-
-              ./internal/auth ./internal/operations ./internal/m3teardown
-              ./internal/sharedlimit ./internal/snapshotstore ./internal/cprecovery
-              ./cmd/control-plane ./scripts/lab/d03-cp-observe
+            packages: OTHER
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
@@ -217,11 +258,23 @@ jobs:
       # Not set, so these skip (docs/ci.md): AGENTS_CLOUD_TEST_POSTGRES_BIN and
       # AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL (disaster recovery restore into a
       # second server, needs PostgreSQL client tools in the image).
-      - name: go test -tags integration ${{ matrix.packages }}
+      - name: go test -tags integration (${{ matrix.suite }})
         env:
           PACKAGES: ${{ matrix.packages }}
         run: |
-          read -ra pkgs <<< "$PACKAGES"
+          if [ "$PACKAGES" = OTHER ]; then
+            # Packages with an integration-tagged test file or a test that
+            # reads the database URL (some PostgreSQL tests are untagged).
+            mapfile -t pkgs < <(
+              { grep -rlE --include='*_test.go' '^//go:build .*\bintegration\b' .
+                grep -rlE --include='*_test.go' 'AGENTS_CLOUD_TEST_DATABASE_URL' .; } |
+                xargs -rn1 dirname | sed 's#^\./##' | sort -u |
+                grep -vxE 'internal/(machines|httpapi|enrollment|nodeclient)|migrations|cmd/vmctl' |
+                sed 's#^#./#')
+            printf 'other PostgreSQL / integration packages:\n'; printf '  %s\n' "${pkgs[@]}"
+          else
+            read -ra pkgs <<< "$PACKAGES"
+          fi
           go test -tags integration -count=1 -timeout 50m "${pkgs[@]}"
 
   # cmd/vmctl's PostgreSQL tests require AGENTS_CLOUD_TEST_DATABASE_URL to name
@@ -275,8 +328,8 @@ jobs:
               git config --global --add safe.directory /src
               go test -tags integration -count=1 -timeout 20m -v ./cmd/vmctl 2>&1 | tee /tmp/vmctl.log
               # The guard turns a wrong URL into a failure, but make sure the
-              # three database tests really ran instead of skipping.
-              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData; do
+              # four database tests really ran instead of skipping.
+              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL; do
                 grep -q "^--- PASS: $t " /tmp/vmctl.log || { echo "$t did not pass"; exit 1; }
               done'
           # The container wrote the caches as root; let the runner user save them.
@@ -294,7 +347,7 @@ jobs:
       # Source guards only (go/ast scans of the package and a few refusal
       # checks). The whole package takes more than 100 minutes and its root
       # fixtures need --privileged; see docs/ci.md.
-      GUARD_PATTERN: Guard|LockSources$|SeamIsOnlyInstalledByTests$|SeamIsReflinkInProduct$|Classified$|AreListed$|HasNoProductCaller$|ArePinned$|OnlyThroughTheSeam$|RoutedThroughTheSeam$|AreHostLiterals$|CannotBeLive$|ApplyRebootRecoveryFence$|WritersCheckWitnessAndBudget$|ScanReadersBarrierTheirDirectory$
+      GUARD_PATTERN: Guard|LockSources$|SeamIsOnlyInstalledByTests$|SeamIsReflinkInProduct$|Classified$|AreListed$|HasNoProductCaller$|ArePinned$|OnlyThroughTheSeam$|RoutedThroughTheSeam$|AreHostLiterals$|CannotBeLive$|ApplyRebootRecoveryFence$|WritersCheckWitnessAndBudget$|ScanReadersBarrierTheirDirectory$|^TestFirecrackerAPISerializationPin$|^TestPersistentBootEntersEveryLaunchStage$|^TestRebootInventoryFamilyAuditCoversWriters$|^TestUpgradeFactEnvelopeRefusesForeignNodeExecutable$
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -334,10 +387,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: promtool check rules and test rules (Prometheus v2.55.1)
+      # Both Prometheus lines the rules are kept valid for
+      # (docs/observability.md, M7-04): v2.55.1 and v3.7.3.
+      - name: promtool check rules and test rules (Prometheus v2.55.1 and v3.7.3)
         run: |
-          docker run --rm --network none \
-            -v "$PWD/packaging/prometheus:/p:ro" -w /p \
-            --entrypoint /bin/sh \
+          for image in \
             prom/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3 \
-            -c 'set -e; promtool check rules *.yml; promtool test rules tests/*.test.yml'
+            prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038; do
+            echo "== ${image%@*}"
+            docker run --rm --network none \
+              -v "$PWD/packaging/prometheus:/p:ro" -w /p \
+              --entrypoint /bin/sh "$image" \
+              -c 'set -e; promtool --version | head -1; promtool check rules *.yml; promtool test rules tests/*.test.yml'
+          done
