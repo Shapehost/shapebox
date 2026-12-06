@@ -25,10 +25,16 @@
 //
 // The journal is needed because an inactive unit nothing references is
 // garbage-collected and reloaded by `systemctl show`, which then holds no
-// exec status (ExecMainStartTimestampMonotonic=0). In that case a SIGTERM
-// sent outside a job (systemctl kill) of a daemon that exits 0 on SIGTERM is
-// indistinguishable from its idle exit; that residual is recorded in the
-// findings register (LAB-56).
+// exec status (ExecMainStartTimestampMonotonic=0).
+//
+// Residuals (findings register, LAB-56): a signal sent outside a job (kill,
+// systemctl kill) to a daemon that exits 0 on it is indistinguishable from
+// its idle exit, whether or not systemd still holds the exit status; once
+// the unit is collected, so is a plain SIGTERM death (systemd counts it as
+// success and logs its exit only at debug level). Only the last run is
+// checked: a stop of the plan-time run followed by a new activation that
+// exits idle before finish is accepted. The teardowns themselves run no job
+// on such a unit and signal none of its processes.
 package idleexit
 
 import (
