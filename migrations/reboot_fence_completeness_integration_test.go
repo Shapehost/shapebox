@@ -106,6 +106,10 @@ var rebootFenceExemptTables = map[string]string{
 	// rebootUnfenced, and the abort a terminal count requests is a
 	// publication_restore_aborts row, which 0084 fences.
 	"publication_restore_failures": "typed failure count of an unstarted publication restore; the abort it requests is fenced by 0084",
+	// Revoke checkpoint hold records (0090, CKP-104) count, at a node's
+	// revoke, the holds that revoke leaves charged: node scoped, immutable,
+	// and they release nothing.
+	"node_revoke_checkpoint_holds": "checkpoint holds left charged by a node revoke; node scoped, no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

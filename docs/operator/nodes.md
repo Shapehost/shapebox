@@ -113,7 +113,8 @@ dashboard pages the same way.
 
 ```sh
 vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
-  --node NODE_ID --confirm NODE_ID [--reason compromised|decommission|other]
+  --node NODE_ID --confirm NODE_ID [--reason compromised|decommission|other] \
+  [--accept-checkpoint-hold-leak]
 ```
 
 The command wraps `POST /v1/nodes/{id}/revoke` (administrator, exact Origin and
@@ -126,8 +127,57 @@ identity. The first revocation records a `node.revoke` [audit event](audit.md) w
 control-plane reservations. Do the typed workload teardown first
 ([uninstall](uninstall.md#order-typed-workload-teardown-first)).
 
-A fenced control-plane restore revokes **every** node
-([backup and restore](backup-restore.md)).
+### Checkpoint holds block the revoke
+
+Every checkpoint hold is released only by a receipt the node delivers: the
+checkpoint reservation, the source disk a cold recovery keeps, and the extra copy
+a resume retry charged. A revoked node delivers none, so a revoke leaves these
+holds charged to their projects for as long as the control plane runs. There is
+no control-plane-only release for beta
+([CKP-104](../security/findings-register.md#ckp-104), owner decision of
+2026-12-05, [design](../design/checkpoint-revoked-node-release.md) §6). Machine
+deletion on a revoked node stays admitted.
+
+So a revoke of a node that still holds any of them is refused, and the node is
+not revoked:
+
+```text
+409 {"error":"checkpoint_holds_remain","node_id":"<id>","checkpoint_holds":N,
+     "checkpoint_hold_disk_mib":M,"holds":[{"kind":"checkpoint","count":…,"disk_mib":…},
+     {"kind":"cold_source",…},{"kind":"resume_copy",…}]}
+```
+
+`vmctl` prints `checkpoint_holds_remain (N checkpoint holds, M MiB)` and exits
+non-zero. Then either:
+
+1. **Settle them (preferred).** Finish the typed workload teardown of the
+   node's machines and checkpoints
+   ([uninstall](uninstall.md#order-typed-workload-teardown-first)) while the
+   node can still deliver receipts, and revoke again.
+2. **Accept the leak.** Repeat the revoke with `--accept-checkpoint-hold-leak`
+   (API: `"accept_checkpoint_hold_leak": true`). Use it when the node cannot
+   deliver receipts any more (it died, or its agent cannot restart). The holds
+   stay charged and `AgentsCloudRevokedNodeHoldsCharged` fires
+   ([alert](../runbooks/alerts.md#agentscloudrevokednodeholdscharged)); only an
+   installation teardown of the control plane removes them.
+
+A revoke with `--reason compromised` is never refused for checkpoint holds: a
+compromised node must not stay live for them. It leaves them charged like an
+accepted leak.
+
+A revoke that leaves holds answers `200` with what it recorded,
+`{"node_id":…,"revoked":true,"checkpoint_hold_leak":{"basis":"accepted"|"compromised","checkpoint_holds":N,"checkpoint_hold_disk_mib":M,"holds":[…]}}`,
+which `vmctl` prints. In the same transaction it writes one immutable row of
+`node_revoke_checkpoint_holds` (administrator, time, basis and the counts by kind,
+taken under the node row lock) and adds `checkpoint_hold_leak`,
+`checkpoint_holds` and `checkpoint_hold_disk_mib` to the `node.revoke` audit
+event. Every other revoke answers `204` as before. The count is exact: every
+admission that creates a checkpoint hold takes the same node row lock and is
+refused once the node is revoked. The dashboard's **Revoke** control has no
+override: it shows the refusal; use `vmctl` to accept a leak.
+
+A fenced control-plane restore revokes **every** node, without this gate and
+without a hold record ([backup and restore](backup-restore.md)).
 
 ### What the node agent does after revocation
 

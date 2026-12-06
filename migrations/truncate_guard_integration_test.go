@@ -24,7 +24,7 @@ var truncateGuardExemptTables = map[string]string{
 	"node_certificates":            "UPDATE guard pins issuer_sha256 only (0076); DELETE is allowed",
 	"node_certificate_recoveries":  "UPDATE guard pins cancelled_at only (0073); DELETE is allowed",
 	"snapshot_publications":        "UPDATE fence applies to retired records only; rows are current state, and a CASCADE reaches the dispatch receipts, which refuse TRUNCATE",
-	"machine_checkpoints":          "UPDATE guards pin a recorded suspend failure (0087, CKP-105 S1) and a recorded suspend observation (0090, S2) only; rows are checkpoint state, truncatable as before 0087",
+	"machine_checkpoints":          "UPDATE guards pin a recorded suspend failure (0087, CKP-105 S1) and a recorded suspend observation (0091, S2) only; rows are checkpoint state, truncatable as before 0087",
 	"terminal_sessions":            "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
 	"desktop_sessions":             "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
 	"file_transfers":               "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",

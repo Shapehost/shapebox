@@ -349,8 +349,14 @@ vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --node NODE --confirm NODE
 ```
 
-`--confirm` must repeat the node ID (`cmd/vmctl/user_node_admin.go:41-42`).
+`--confirm` must repeat the node ID (`cmd/vmctl/user_node_admin.go:48-49`).
 **There is no un-revoke** ([revocation](../operator/nodes.md#revocation)).
+
+If the revoke answers `checkpoint_holds_remain (N checkpoint holds, M MiB)`,
+the node is **not** revoked: a checkpoint hold survived §3.3. Go back and settle
+it while the node still delivers receipts. Do not pass
+`--accept-checkpoint-hold-leak` in this procedure: the node is alive, so the
+leak is avoidable ([checkpoint holds block the revoke](../operator/nodes.md#checkpoint-holds-block-the-revoke)).
 
 **Check on the host:** the journal shows `node revoked by control plane; stopping`,
 `DATA/service-agent/revoked.json` exists, and `NRestarts=0`. Do not use

@@ -539,7 +539,22 @@ no reports, so its restores behave as before (held until an operator abort);
 a new node agent against an older control plane gets 404 for its reports and
 drops them. Upgrade the control plane first.
 
-Migration `0090` (read-only probe of a failed checkpoint suspend, register
+Migration `0090` (node revoke checkpoint holds, register CKP-104,
+[checkpoint holds block the revoke](nodes.md#checkpoint-holds-block-the-revoke))
+adds the table `node_revoke_checkpoint_holds`, one row per node revoked while it
+still held checkpoint storage (basis `accepted` or `compromised`, administrator,
+time and the counts by kind). A `BEFORE INSERT OR UPDATE OR DELETE` row trigger
+and a `BEFORE TRUNCATE` statement trigger, both
+`guard_node_revoke_checkpoint_holds()`, accept a row only while its node is
+revoked in the same transaction and refuse any change, deletion or truncation
+(SQLSTATE `23514`). It writes and rewrites no row. The upgraded control plane
+refuses `node-revoke` of a node that still holds checkpoint storage unless the
+administrator passes `--accept-checkpoint-hold-leak` or the reason is
+`compromised`; a script that revokes nodes through `POST /v1/nodes/{id}/revoke`
+must handle `409 checkpoint_holds_remain` and the `200` answer of an accepted
+leak. An older control plane cannot start against the upgraded database.
+
+Migration `0091` (read-only probe of a failed checkpoint suspend, register
 CKP-105 follow-up slice S2,
 [post-Pause recovery](../design/checkpoint-post-pause-recovery.md)) adds the
 checkpoint state `suspend_recovery_required` to the `machine_checkpoints`
@@ -558,7 +573,8 @@ issues a probe only to such a node; an older control plane answers the new
 node routes 404 and the node drops them. The helper route
 `checkpoints/suspend-recovery-probe` is new: an older helper answers 404 and
 the node logs `helper_unavailable`; nothing changes on the host either way.
-It was proposed as `0089` and renumbered after #963 took that number.
+It was proposed as `0089` and renumbered after #963 took that number, then
+to `0091` after #957 took `0090`.
 
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
