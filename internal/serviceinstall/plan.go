@@ -50,8 +50,9 @@ type Config struct {
 	// (nil) keeps plan, helper.json and receipt bytes of earlier installs.
 	ResumeRetirementPolicy *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
 	// HelperMemoryLimit (INS-04) opts in to an enforced helper unit
-	// MemoryMax of helper reserve + runtime budget and OOMPolicy=continue.
-	// Absent (false) keeps the plan and unit bytes of earlier installs.
+	// MemoryMax of helper reserve + runtime budget, read back on replay with
+	// the OOMPolicy=continue every helper unit now carries (INS-37). Absent
+	// (false) adds no MemoryMax and no plan field.
 	HelperMemoryLimit bool `json:"helper_memory_limit,omitempty"`
 }
 type Pin struct {

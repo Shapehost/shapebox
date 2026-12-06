@@ -23,8 +23,9 @@ difference:
   5. the Go module volume (network, no key), the git pack of exactly REV, and one
      `--network none` golang:1.27.3 container running build.sh: the key is
      generated there with `openssl genpkey -algorithm ed25519` at DISPOSABLE_KEY
-     and discarded with the container; release-build runs twice and the two
-     outputs must be identical; guest-bootstrap (LW8) and reboot-inventory-inspect
+     and discarded with the container; release-build runs twice, with
+     `--manifest-format 1` (MANIFEST_FORMAT), and the two outputs must be
+     identical; guest-bootstrap (LW8) and reboot-inventory-inspect
      (LW13), both outside the release, are each built twice and compared; the
      release's control-plane-recovery is built for the container and must refuse
      `upgrade-check` without a configuration (the offline dry step: the
@@ -71,6 +72,11 @@ KEY_MODE = 'disposable-lab'
 # container by openssl, used there by release-build and discarded with it (M3 C.1).
 DISPOSABLE_KEY = '/k/release-signing-test.key'
 GO_IMAGE = 'golang:1.27.3'
+# release-build signs manifest format 3 by default since 2026-12-06. Release N is
+# delivered with the M5 release-verify.sh payload, whose pinned bootstrap helper
+# (scripts/release/verify-bootstrap.py) accepts only format 1, so release N stays
+# format 1; check refuses any other format.
+MANIFEST_FORMAT = 1
 GO_VERSION = 'go1.27.3'
 MAC_GO = Path.home() / 'go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/bin/go'
 MEMORY = '2600m'
@@ -104,7 +110,7 @@ openssl pkey -in @KEY@ -pubout -out /out/release-signing-test.pub.pem
 CGO_ENABLED=0 go build -mod=readonly -trimpath -o /k/release-build ./cmd/release-build
 for b in a b; do
   /k/release-build --repository /src --output /out/build-$b --version "$VER" \
-    --signing-key-file @KEY@ --go /usr/local/go/bin/go > /out/build-$b.result.json
+    --signing-key-file @KEY@ --go /usr/local/go/bin/go --manifest-format 1 > /out/build-$b.result.json
 done
 diff -r /out/build-a /out/build-b >&2
 for t in guest-bootstrap reboot-inventory-inspect; do
@@ -341,6 +347,8 @@ def check_manifest(cfg, release):
     require(isinstance(manifest, dict) and isinstance(manifest.get('files'), list), 'manifest layout differs; report the raw keys')
     require(manifest.get('source_commit') == cfg.rev, 'manifest source_commit is not REV')
     require(manifest.get('version') == cfg.version, 'manifest version is not ' + cfg.version)
+    require(type(manifest.get('format')) is int and manifest['format'] == MANIFEST_FORMAT,
+            'manifest format is not %d (the pinned bootstrap helper accepts only format 1)' % MANIFEST_FORMAT)
     files = {}
     for f in manifest['files']:
         require(isinstance(f, dict) and isinstance(f.get('path'), str) and SHA_RE.match(f.get('sha256') or ''), 'manifest file entry malformed')
