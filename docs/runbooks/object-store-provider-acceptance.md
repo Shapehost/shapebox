@@ -597,4 +597,4 @@ it is sent or run.
 | `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `d96a056473ffe7fe3d2a20f3fb97c149a939f6375e259c3e09aedbb0adde2cea` |
 | `scripts/lab/test_lw9_lab02.py` (tests) | `255f8d827dd700940f747a8a70d4de9c165a668eb81545a2f3b6baf862a7be79` |
 | `scripts/lab/lw9_lab02/lw9-store-partition.sh` (F-6, mutating) | `5e389c9dc08cc804fefacca25899031b960cc983cf933b5761a7fa83819ae43d` |
-| `scripts/lab/test_lw9_lab02_store_partition.py` (tests) | `f940d7560b6959f2bb3c95d8aeaa0055a5c6d7f010623d77dd6dd826479fb4d2` |
+| `scripts/lab/test_lw9_lab02_store_partition.py` (tests) | `28770d6007893b9e3bc405650bd5c96a4517509b79261c13e43d5804970a8312` |

@@ -340,6 +340,7 @@ class StorePartition(unittest.TestCase):
     def test_targets_must_be_canonical_unicast_addresses(self):
         for addr, why in (('0.0.0.0', 'canonical unicast'), ('::', 'canonical unicast'), ('224.0.0.1', 'canonical unicast'),
                           ('fe80::1', 'canonical unicast'), ('240.0.0.1', 'canonical unicast'), ('::ffff:192.0.2.10', 'canonical unicast'),
+                          ('::ffff:c000:20a', 'canonical unicast'),
                           ('0:0:0:0:0:0:0:1', 'canonical unicast'), ('192.0.2.010', 'not an IP address'), ('300.1.1.1', 'not an IP address'),
                           ('192.0.2.10,192.0.2.10', 'names an address twice')):
             with self.subTest(addr=addr):
@@ -405,6 +406,8 @@ class StorePartition(unittest.TestCase):
         self.refused('exactly the addresses the store host resolves to (192.0.2.10,192.0.2.11)')
         self.dns['store.lab'] = ['192.0.2.11']
         self.refused('exactly the addresses')
+        self.dns['store.lab'] = [STORE]
+        self.refused('exactly the addresses the store host resolves to (192.0.2.10)', self.vals(addrs='%s,192.0.2.11' % STORE))
         del self.dns['store.lab']
         self.refused('the store host does not resolve')
         self.assertEqual(self.mutating_calls(), [])
@@ -419,6 +422,9 @@ class StorePartition(unittest.TestCase):
                  (lambda: self.node_config(publication_backend_file='/etc/agents-cloud-services/publication-backend.json'), 'no publication backend file'),
                  (lambda: self.node_config(publication_backend_file=str(self.creds / '../x/publication-backend.json')), 'no publication backend file'),
                  (lambda: self.node_config(publication_backend_file=None), 'no publication backend file'),
+                 (lambda: (self.node_config(publication_backend_file=str(self.creds / 'sub/publication-backend.json')),
+                           write(self.creds / 'sub/publication-backend.json', (self.creds / 'publication-backend.json').read_text())),
+                  'no publication backend file'),
                  (lambda: (self.creds / 'node.json').unlink(), 'a pre-check failed: FileNotFoundError'),
                  (lambda: write(self.creds / 'node.json', '{"server_url": '), 'a pre-check failed')]
         for change, why in cases:
@@ -440,6 +446,9 @@ class StorePartition(unittest.TestCase):
         self.node_config(server_url='https://cp.lab')
         self.dns['cp.lab'] = []
         self.refused('the control plane host resolves to no address')
+        self.node_config(server_url='https://cp.lab:8443')
+        self.dns['cp.lab'] = ['0.0.0.0']
+        self.refused('the control plane resolves to a wildcard address')
         self.node_config(server_url='')
         self.refused('the node server_url is empty')
         self.assertEqual(self.mutating_calls(), [])
