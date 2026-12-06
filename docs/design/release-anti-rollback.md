@@ -52,7 +52,7 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:719-724` |
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/vmctl/release.go:80-88`, `docs/design/node-service-upgrade.md:716-717` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:769-775` |
-| F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:249`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:101` |
+| F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:101` |
 | F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:460-464`, `docs/operator/upgrade.md:190-195` |
 | F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:206-211` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:61-71`, `:290` |
@@ -285,7 +285,7 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
 - **REV_S3 (`internal/revs3frozen`).** No change. A REV_S3 node reports no epoch, and a
   REV_S3 CP ignores the new capability.
 - **Older verifiers.** They refuse a version 2 record, which is acceptable (§3.1). The pinned
-  `scripts/release/verify-bootstrap.py` does not parse `compat.json`, so it is unaffected.
+  `scripts/release/verify-bootstrap.py` and its successor `verify-bootstrap-v3.py` do not parse `compat.json`, so they are unaffected.
 - **Fresh install.** Byte-identical without the new pin (F13).
 - **Migrations.** Next free number at implementation time. Nothing is reserved here.
 
