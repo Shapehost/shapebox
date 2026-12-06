@@ -67,7 +67,7 @@ payload, connects to one fixture machine's guest bridge on vsock port 1026.
 It uses the Firecracker vsock socket in the VM's jail and the same `CONNECT`
 handshake the helper uses (`internal/hostruntime/file_stream_linux.go:30`).
 The guest bridge checks no signature itself: it binds only the guest boot ID
-and agent epoch (`internal/guestfilestreambridge/bridge.go:284`), and the
+and agent epoch (`internal/guestfilestreambridge/bridge.go:300`), and the
 host is the authority. So the payload needs no signing key, and no upstream
 check can stop a malformed byte. That is stronger than a "signed" client, and
 it is the point of the case. It finds the VM as the single `firecracker`
@@ -360,14 +360,16 @@ follows.
   copy, the gateway's, and V1 checks that on every case.
 - **One open file transfer per guest: not a product defect.** The guest engine
   refuses every new `prepare` while any transfer is neither released nor
-  committed (`internal/guestfilestream/engine_linux.go:427`). That matches the
+  committed (`internal/guestfilestream/engine_linux.go:594`), except an
+  uncertain PUT whose payload has left staging, which holds only itself
+  ([BRW-80](../security/findings-register.md#brw-80)). That matches the
   control plane's own admission bound of one active transfer per machine
   (`internal/machines/file_stream.go:193`), and the control plane's cleanup
   loop releases a transfer its client abandons
-  (`internal/httpapi/file_stream.go:509-528`). Only a transfer opened directly
+  (`internal/httpapi/file_stream.go:531-550`). Only a transfer opened directly
   on the bridge, as P1 does, bypasses that cleanup; the guest's own sweep
   releases it once its command is 15 minutes past `expires_at`
-  (`internal/guestfilestream/engine_linux.go:890`). So P1 releases every
+  (`internal/guestfilestream/engine_linux.go:1259`). So P1 releases every
   transfer it opens, including the control upload on its error paths, and a
   P1 run killed mid-case blocks file streams on its fixture for at most about
   20 minutes (its commands expire after 300 s). An unreadable journal entry is

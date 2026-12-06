@@ -42,7 +42,7 @@ None of the node-agent or helper files cited below changed between
 `run` (`cmd/node-agent/main.go:534-608`) loops in this order:
 1. `EnsureEnrolled` (`:539`);
 2. `RotationDue`/`Rotate` (`:546`);
-3. `Heartbeat` (`:553`), which posts the heartbeat (`internal/nodeclient/client.go:705`)
+3. `Heartbeat` (`:553`), which posts the heartbeat (`internal/nodeclient/client.go:710`)
    and only then runs `qualify` (`:715`).
 
 The process exits with status 1 (`exitStatus`, `main.go:43-57`) when that

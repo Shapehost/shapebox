@@ -484,7 +484,10 @@ func (s *Store) CompleteFileTransferStatus(ctx context.Context, leaf *x509.Certi
 			return empty, ErrConflict
 		}
 	case "released":
-		if scope != executiongrant.FileStreamReleaseScope && scope != executiongrant.FileStreamLookupScope {
+		// A commit ends released only when the guest definitively refused
+		// the publish (BRW-83): its receipt carries the typed failure.
+		refused := scope == executiongrant.FileStreamCommitScope && r.Input.Action == "put" && status.Receipt != nil && status.Receipt.Failure != ""
+		if scope != executiongrant.FileStreamReleaseScope && scope != executiongrant.FileStreamLookupScope && !refused {
 			return empty, ErrConflict
 		}
 		if status.Receipt == nil {

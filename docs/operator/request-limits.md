@@ -53,6 +53,14 @@ address digests only, at most 16,384 (the entry closest to expiry is dropped
 first), and is per process. Known addresses are used only by the two reserves
 below; they never select a bucket in normal operation.
 
+The recognized account and address pairs of the password login reserve, the
+known addresses and the OIDC flows a process started are all kept in that
+process's memory. With several control-plane processes, every reserve in this
+section and the two below helps a returning user only on the process that saw
+the login or started the flow. Behind a balancer without client-address
+affinity, such a user is admitted on about 1 in N attempts during a login flood
+(N processes; [SEC-28 report](../reports/sec28-multi-cp-rate-limits-2026-12-05.md#p7-the-known-user-login-reserves-work-only-on-the-process-that-recorded-the-user)).
+
 ### Login page during a flood
 
 Every request a browser needs to show the login form (about 70 requests: the
@@ -89,6 +97,8 @@ login cannot apply. Instead:
   the last 5 minutes. Each started flow admits at most one callback this way,
   so callbacks never outnumber admitted starts. At most 4,096 started flows are
   tracked; with the fixed login rates the set cannot fill within 5 minutes.
+  A callback that reaches a different process from the one that started the
+  flow gets no such admission.
 
 The decision depends only on the requester's own address and on a flow secret
 it was issued, never on an account, subject or e-mail address, so it cannot be
@@ -509,6 +519,11 @@ address, so node traffic is unaffected by proxy configuration.
   unrecognized client during a distributed login flood. Password login and OIDC
   each have a reserve for known addresses only; a first login from a new
   address has none.
+- The login, OIDC and login page reserves are per process
+  ([Known addresses](#known-addresses)). With several control-plane processes
+  and no client-address affinity, a returning user is admitted from them only by
+  the process that recorded the address or started the flow, about 1 in N
+  attempts during a flood.
 - The login page and OIDC reserves protect known addresses only against an
   attacker without an account. Anyone who can sign in makes each address it
   signs in from known (bounded by the per-account and global login throttle),

@@ -18,6 +18,11 @@ import (
 
 var shortDigestPattern = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
+// An operator-moved transfer is removed within these bounds; a larger tree
+// stays in the quarantine and is reported (quarantine_full).
+const maxRepairDepth = 8
+const maxRepairTree = 4096
+
 // pruneQuarantine removes the recovery evidence of finished transfers once all
 // of it is older than QuarantineRetention. A transfer is finished when the
 // journal no longer holds it or holds it as released. The evidence of any
@@ -26,6 +31,10 @@ var shortDigestPattern = regexp.MustCompile(`^[a-f0-9]{16}$`)
 // quarantine is removed only when every entry is the engine's own: valid
 // evidence for that transfer under its own name, the entry it moved (same
 // size and digest), or the scratch file of an interrupted evidence write.
+// An operator repair's object (any type) goes with its evidence when its
+// device and inode still match; a moved directory is removed beneath the
+// quarantine without following links, within maxRepairDepth and
+// maxRepairTree.
 // Anything else keeps the whole transfer and is reported as a repair-kind
 // JournalError; the other transfers are still pruned. Moved entries go before
 // their evidence, so a crash never leaves an entry without its evidence.
@@ -117,10 +126,41 @@ func pruneTransfer(top int, id string, now time.Time) error {
 		return e
 	}
 	evidence := map[string]RecoveryEvidence{}
-	var records, scratch, moved []string
+	repairs := map[string]RepairEvidence{}
+	var records, scratch, moved, operator []string
 	young := false
 	for _, v := range list {
 		n := v.Name()
+		if action, rid, form, ok := parseRepairName(n); ok {
+			switch form {
+			case "moved":
+				// An operator repair moved this object whatever its type.
+				operator = append(operator, n)
+				continue
+			case "scratch":
+				if !v.Type().IsRegular() {
+					return &JournalError{id, n, JournalUnsafeEntry}
+				}
+				scratch = append(scratch, n)
+				continue
+			}
+			if !v.Type().IsRegular() {
+				return &JournalError{id, n, JournalUnsafeEntry}
+			}
+			r, e := readRepairEvidence(q, rid, action)
+			if e != nil {
+				return &JournalError{id, n, JournalUnreadable}
+			}
+			if r.TransferID != id {
+				return &JournalError{id, n, JournalForeignRecord}
+			}
+			if now.Before(r.RecordedAt.Add(QuarantineRetention)) {
+				young = true
+			}
+			repairs[repairBase(action, rid)] = r
+			records = append(records, n)
+			continue
+		}
 		if !v.Type().IsRegular() {
 			return &JournalError{id, n, JournalUnsafeEntry}
 		}
@@ -165,6 +205,27 @@ func pruneTransfer(top int, id string, now time.Time) error {
 		}
 		if !movedMatches(q, n, r) {
 			return &JournalError{id, n, JournalUnreadable}
+		}
+	}
+	for _, n := range operator {
+		r, ok := repairs[n]
+		if !ok {
+			return &JournalError{id, n, JournalUnknownEntry}
+		}
+		if got, e := describe(q, n); e != nil || got.Device != r.Device || got.Inode != r.Inode || got.Object != r.Object {
+			return &JournalError{id, n, JournalUnknownEntry}
+		}
+	}
+	for _, n := range operator {
+		if _, e = step("prune:unlink"); e != nil {
+			return e
+		}
+		budget := maxRepairTree
+		if e = removeTree(q, n, maxRepairDepth, &budget); e != nil {
+			if e == ErrCapacity {
+				return &JournalError{id, n, JournalQuarantine}
+			}
+			return e
 		}
 	}
 	for _, list := range [][]string{moved, scratch, records} {

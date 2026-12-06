@@ -22,6 +22,17 @@ import (
 )
 
 func TestFileStreamHTTPRealAuthorityAndBinaryUploadCommit(t *testing.T) {
+	fileStreamHTTPUpload(t, false)
+}
+
+// BRW-83: the guest definitively refused the publish (the name exists in the
+// workspace) and released the transfer. The tenant gets 409 conflict with
+// reason target_exists and the released transfer; a repeated commit gets the
+// same answer without another guest call.
+func TestFileStreamHTTPCommitRefusedTargetExists(t *testing.T) {
+	fileStreamHTTPUpload(t, true)
+}
+func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 	f, machine, _ := terminalRunningFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -50,6 +61,7 @@ func TestFileStreamHTTPRealAuthorityAndBinaryUploadCommit(t *testing.T) {
 	}
 	defer node.CloseNow()
 	received := make(chan []byte, 1)
+	commits := make(chan struct{}, 8)
 	go func() {
 		for {
 			var q filestreamrelay.Request
@@ -70,9 +82,15 @@ func TestFileStreamHTTPRealAuthorityAndBinaryUploadCommit(t *testing.T) {
 				d := fs.Descriptor{Version: 2, TransferID: c.TransferID, CommandSHA256: h, Size: c.Size, ContentSHA256: c.ContentSHA256}
 				status := fs.Status{Command: c, State: "reserved", Descriptor: &d}
 				if o.Action == "commit" {
+					commits <- struct{}{}
 					dh, _ := d.SHA256()
 					status.State = "committed"
 					status.Receipt = &fs.Receipt{Version: 2, TransferID: c.TransferID, CommandSHA256: h, DescriptorSHA256: dh, State: "committed", CompletedAt: q.Grant.Payload.IssuedAt}
+					if refuse {
+						status.State = "released"
+						status.Receipt.State = "released"
+						status.Receipt.Failure = fs.FailureTargetExists
+					}
 				}
 				reply.Status = &status
 			case q.Open != nil:
@@ -151,6 +169,28 @@ func TestFileStreamHTTPRealAuthorityAndBinaryUploadCommit(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("no payload")
+	}
+	if refuse {
+		for i := 0; i < 2; i++ {
+			var refused struct {
+				Error    string                `json:"error"`
+				Reason   string                `json:"reason"`
+				Transfer machines.FileTransfer `json:"transfer"`
+			}
+			terminalPOST(t, f, path+"/commit", f.token, `{}`, 409, &refused)
+			x := refused.Transfer
+			if refused.Error != "conflict" || refused.Reason != "target_exists" || x.Phase != "released" || x.Receipt == nil || x.Receipt.Failure != fs.FailureTargetExists || x.Descriptor == nil || *x.Descriptor != *r.Descriptor {
+				t.Fatal("refused commit", i, refused.Error, refused.Reason, x.Phase)
+			}
+		}
+		if len(commits) != 1 {
+			t.Fatal("guest commit calls", len(commits))
+		}
+		var ended bool
+		if e = f.db.QueryRowContext(f.ctx, `SELECT ended_at IS NOT NULL FROM file_transfers WHERE id=$1`, r.ID).Scan(&ended); e != nil || !ended {
+			t.Fatal("refused transfer not ended", e)
+		}
+		return
 	}
 	terminalPOST(t, f, path+"/commit", f.token, `{}`, 200, &r)
 	if r.Phase != "committed" || r.Receipt == nil {

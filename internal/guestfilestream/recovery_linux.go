@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 )
@@ -23,7 +24,7 @@ const QuarantineDirectory = ".agents-cloud-file-stream-quarantine"
 const maxTransferEntries = 16
 const maxQuarantineEntries = 32
 
-var recordNames = map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "release.json": true, "released.json": true}
+var recordNames = map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "refused.json": true, "release.json": true, "released.json": true}
 
 type entryClass int
 
@@ -268,85 +269,111 @@ func (r *recovery) dropPayload() error {
 	return unix.Fsync(r.transfer)
 }
 
-// repair runs under the journal lock with *transfer open on the transfer
-// directory id. It changes nothing unless every entry is classified. It
-// quarantines provably incomplete entries in every case. Never-effective
-// entries (complete ".pending" records, an unrecorded payload) are moved aside
-// only when abandon accepts the transfer's command; otherwise repair returns a
-// held JournalError. An empty directory is removed and *transfer set to -1.
-func repair(root, journal int, transfer *int, id string, abandon func(*Command) bool) (removed bool, err error) {
-	list, e := entries(*transfer, maxTransferEntries)
+// survey is the read-only classification of one transfer directory that
+// repair acts on.
+type survey struct {
+	torn, pending   []journalEntry
+	finals          map[string]diskRecord
+	payload, orphan bool
+	command         *Command
+}
+
+// surveyTransfer classifies every entry of the transfer directory open on
+// transfer, changing nothing. It returns a repair-kind JournalError for an
+// entry the engine never writes, before any mutation is decided.
+func surveyTransfer(transfer int, id string) (*survey, error) {
+	list, e := entries(transfer, maxTransferEntries)
 	if e == ErrCapacity {
-		return false, &JournalError{id, "", JournalUnknownEntry}
+		return nil, &JournalError{id, "", JournalUnknownEntry}
 	}
 	if e != nil {
-		return false, e
+		return nil, e
 	}
-	var torn, pending []journalEntry
-	finals := map[string]diskRecord{}
-	payload := false
+	p := &survey{finals: map[string]diskRecord{}}
 	for _, v := range list {
 		if v.Name() == "payload" {
-			payload = true
+			p.payload = true
 			continue
 		}
 		base, _ := strings.CutSuffix(v.Name(), ".pending")
 		if !recordNames[base] {
-			return false, &JournalError{id, v.Name(), JournalUnknownEntry}
+			return nil, &JournalError{id, v.Name(), JournalUnknownEntry}
 		}
-		x, e := classify(*transfer, id, v.Name())
+		x, e := classify(transfer, id, v.Name())
 		if e != nil {
-			return false, e
+			return nil, e
 		}
 		switch {
 		case x.class == entryTorn:
-			torn = append(torn, x)
+			p.torn = append(p.torn, x)
 		case x.pending:
-			pending = append(pending, x)
+			p.pending = append(p.pending, x)
 		default:
-			finals[x.base] = x.record
+			p.finals[x.base] = x.record
 		}
 	}
-	var command *Command
-	if r, ok := finals["intent.json"]; ok {
-		command = &r.Command
+	if r, ok := p.finals["intent.json"]; ok {
+		p.command = &r.Command
 	} else {
-		for _, x := range pending {
+		for _, x := range p.pending {
 			if x.base == "intent.json" {
-				command = &x.record.Command
+				p.command = &x.record.Command
 			}
 		}
 	}
+	command := p.command
 	if command != nil && (command.Validate() != nil || command.TransferID != id) {
-		return false, &JournalError{id, "intent.json", JournalForeignRecord}
+		return nil, &JournalError{id, "intent.json", JournalForeignRecord}
 	}
-	for name, r := range finals {
+	// In name order, so that a fault names the same entry every time.
+	finals := make([]string, 0, len(p.finals))
+	for name := range p.finals {
+		finals = append(finals, name)
+	}
+	sort.Strings(finals)
+	for _, name := range finals {
+		r := p.finals[name]
 		if command == nil {
-			return false, &JournalError{id, name, JournalMissingIntent}
+			return nil, &JournalError{id, name, JournalMissingIntent}
 		}
 		if !reflect.DeepEqual(r.Command, *command) {
-			return false, &JournalError{id, name, JournalForeignRecord}
+			return nil, &JournalError{id, name, JournalForeignRecord}
 		}
 	}
-	for _, x := range pending {
+	for _, x := range p.pending {
 		if command == nil {
-			return false, &JournalError{id, x.name, JournalMissingIntent}
+			return nil, &JournalError{id, x.name, JournalMissingIntent}
 		}
 		if !reflect.DeepEqual(x.record.Command, *command) {
-			return false, &JournalError{id, x.name, JournalForeignRecord}
+			return nil, &JournalError{id, x.name, JournalForeignRecord}
 		}
 	}
-	_, allocated := finals["allocated.json"]
-	orphan := payload && !allocated
-	if orphan && command == nil {
-		return false, &JournalError{id, "payload", JournalMissingIntent}
+	_, allocated := p.finals["allocated.json"]
+	p.orphan = p.payload && !allocated
+	if p.orphan && command == nil {
+		return nil, &JournalError{id, "payload", JournalMissingIntent}
 	}
-	if orphan && len(finals) > 1 {
-		return false, &JournalError{id, "payload", JournalInconsistent}
+	if p.orphan && len(p.finals) > 1 {
+		return nil, &JournalError{id, "payload", JournalInconsistent}
+	}
+	return p, nil
+}
+
+// repair runs under the journal lock with *transfer open on the transfer
+// directory id. It changes nothing unless every entry is classified (see
+// surveyTransfer). It quarantines provably incomplete entries in every case.
+// Never-effective entries (complete ".pending" records, an unrecorded
+// payload) are moved aside only when abandon accepts the transfer's command;
+// otherwise repair returns a held JournalError. An empty directory is removed
+// and *transfer set to -1.
+func repair(root, journal int, transfer *int, id string, abandon func(*Command) bool) (removed bool, err error) {
+	p, e := surveyTransfer(*transfer, id)
+	if e != nil {
+		return false, e
 	}
 	r := &recovery{root: root, transfer: *transfer, qfd: -1, id: id}
 	defer r.close()
-	for _, x := range torn {
+	for _, x := range p.torn {
 		kind := RecoveryTornRecord
 		if x.pending {
 			kind = RecoveryTornPending
@@ -355,25 +382,43 @@ func repair(root, journal int, transfer *int, id string, abandon func(*Command) 
 			return false, e
 		}
 	}
-	if len(pending) > 0 || orphan {
-		if !abandon(command) {
-			if len(pending) > 0 {
-				return false, &JournalError{id, pending[0].name, JournalHeldPending}
+	// A transfer whose publish was definitively refused (refused.json is
+	// final, see refusePublish) only ever writes released.json next, with
+	// the receipt refused.json holds. A released.json.pending of it never
+	// took effect and settleRefused writes it again, so it is moved aside
+	// even for a live transfer (BRW-83).
+	if _, ok := p.finals["refused.json"]; ok {
+		kept := p.pending[:0]
+		for _, x := range p.pending {
+			if x.base != "released.json" {
+				kept = append(kept, x)
+				continue
 			}
-			return false, &JournalError{id, "payload", JournalHeldPayload}
-		}
-		for _, x := range pending {
 			if e = r.move(RecoveryAbandonedPending, x); e != nil {
 				return false, e
 			}
 		}
-		if orphan {
+		p.pending = kept
+	}
+	if len(p.pending) > 0 || p.orphan {
+		if !abandon(p.command) {
+			if len(p.pending) > 0 {
+				return false, &JournalError{id, p.pending[0].name, JournalHeldPending}
+			}
+			return false, &JournalError{id, "payload", JournalHeldPayload}
+		}
+		for _, x := range p.pending {
+			if e = r.move(RecoveryAbandonedPending, x); e != nil {
+				return false, e
+			}
+		}
+		if p.orphan {
 			if e = r.dropPayload(); e != nil {
 				return false, e
 			}
 		}
 	}
-	if len(finals) > 0 || payload && !orphan {
+	if len(p.finals) > 0 || p.payload && !p.orphan {
 		return false, nil
 	}
 	empty := sha256.Sum256(nil)
@@ -391,58 +436,90 @@ func repair(root, journal int, transfer *int, id string, abandon func(*Command) 
 	return true, unix.Fsync(journal)
 }
 
-// damaged reports a transfer whose journal lost a final record to the
-// quarantine. Such a transfer may be looked up and released, never advanced.
+// damaged reports a transfer whose journal lost a final record (or its
+// payload) to the quarantine. Such a transfer may be looked up and released,
+// never advanced.
 func damaged(root int, id string) (bool, error) {
-	hurt, _, e := quarantinedFinals(root, id)
-	return hurt, e
+	m, e := quarantineMarks(root, id)
+	return m.hurt, e
 }
 
-// explain types an untyped refusal of a transfer's status when its
-// commit.json was quarantined as torn. With the payload gone from the
-// transfer, the publish may have happened: the journal is inconsistent and
-// stays held, transfer and file, until a reviewed operator repair.
+// explain types an untyped refusal of a transfer's status. When its
+// commit.json left the journal (quarantined as torn, or moved by an
+// operator) and the payload is gone from the transfer, the publish may have
+// happened: JournalInconsistent names commit.json. Any other untyped refusal
+// is a record chain the engine never writes: JournalInconsistent names the
+// transfer. Either way the transfer stays held, transfer and file, until a
+// reviewed operator repair (Engine.Repair).
 func explain(root int, id string, err error) error {
 	var j *JournalError
 	if err == nil || errors.As(err, &j) || !errors.Is(err, ErrUncertain) {
 		return err
 	}
-	if _, commit, e := quarantinedFinals(root, id); e == nil && commit {
+	if m, e := quarantineMarks(root, id); e == nil && m.commit {
 		return &JournalError{id, "commit.json", JournalInconsistent}
 	}
-	return err
+	return &JournalError{id, "", JournalInconsistent}
 }
 
-// quarantinedFinals reports whether any final record of id, and whether its
-// commit.json, was quarantined as torn.
-func quarantinedFinals(root int, id string) (hurt, commit bool, err error) {
+// marks is what a transfer's quarantine says about it: hurt when a final
+// record or the payload left the journal, commit when that record was
+// commit.json, repaired when an operator moved the whole transfer.
+type marks struct{ hurt, commit, repaired bool }
+
+func quarantineMarks(root int, id string) (marks, error) {
+	var m marks
 	top, e := openat(root, QuarantineDirectory, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if e == unix.ENOENT {
-		return false, false, nil
+		return m, nil
 	}
 	if e != nil {
-		return false, false, e
+		return m, e
 	}
 	defer unix.Close(top)
 	fd, e := openat(top, id, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if e == unix.ENOENT {
-		return false, false, nil
+		return m, nil
 	}
 	if e != nil {
-		return false, false, e
+		return m, e
 	}
 	defer unix.Close(fd)
 	list, e := entries(fd, 2*maxQuarantineEntries)
 	if e != nil {
-		return true, false, e
+		m.hurt = true
+		return m, e
 	}
 	for _, v := range list {
-		if strings.HasPrefix(v.Name(), RecoveryTornRecord+".") {
-			hurt = true
-			commit = commit || strings.HasPrefix(v.Name(), RecoveryTornRecord+".commit.json.")
+		n := v.Name()
+		if strings.HasPrefix(n, RecoveryTornRecord+".") {
+			m.hurt = true
+			m.commit = m.commit || strings.HasPrefix(n, RecoveryTornRecord+".commit.json.")
+			continue
+		}
+		action, rid, ok := repairName(n)
+		if !ok {
+			continue
+		}
+		if action == RepairActionTransfer {
+			m.repaired = true
+			continue
+		}
+		// An operator entry move: decide from its evidence, and treat
+		// evidence that cannot be read as a lost record.
+		r, e := readRepairEvidence(fd, rid, action)
+		if e != nil {
+			m.hurt = true
+			continue
+		}
+		// A ".pending" record never took effect, and an unknown entry was
+		// never part of the transfer: neither damages it.
+		if r.Entry == "payload" || recordNames[r.Entry] {
+			m.hurt = true
+			m.commit = m.commit || r.Entry == "commit.json"
 		}
 	}
-	return hurt, commit, nil
+	return m, nil
 }
 
 func never(*Command) bool { return false }

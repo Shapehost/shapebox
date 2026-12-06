@@ -91,6 +91,37 @@ func (s *Reader) ReadTransitionCollectionMetadata(ctx context.Context, id, pin s
 	e := s.withLocked(ctx, func(fd int) error { var e error; r, found, e = readTransitionCollectionLocked(fd, id, pin); return e })
 	return r, found, e
 }
+
+// ReadTransitionPublicationMetadata is ReadPublicationMetadata for a pin that
+// CollectTransition removed (CKP-114). Its <id>.collected.json is the typed v3
+// receipt, which the ordinary collection readers refuse by design. It reports
+// found=false only when no publication record exists (legacy, never
+// backfilled). A record is accepted only when it is the canonical record for
+// this pin and the pin is transition-collected: the receipt is valid, bound to
+// the pin and to the retained v3 owner record, that owner is ownerSHA, and the
+// payload directory is absent. Anything else refuses; this never reads an
+// ordinary receipt, an intent or a payload.
+func (s *Reader) ReadTransitionPublicationMetadata(ctx context.Context, id, pin, ownerSHA string) (found bool, err error) {
+	err = s.withLocked(ctx, func(root int) error {
+		if !storeHash.MatchString(ownerSHA) {
+			return ErrInvalid
+		}
+		p, ok, e := readProvenance(root, id, pin)
+		if e != nil || !ok {
+			return e
+		}
+		r, collected, e := readTransitionCollectionLocked(root, id, pin)
+		if e != nil {
+			return e
+		}
+		if !collected || r.Ownership.SHA256() != ownerSHA || !r.Manifest.Equal(p.Manifest) {
+			return ErrRecoveryRequired
+		}
+		found = true
+		return nil
+	})
+	return
+}
 func (s *Store) CollectTransition(ctx context.Context, id, pin, ownerSHA string) (TransitionCollectionReceipt, error) {
 	return s.collectTransition(ctx, id, pin, ownerSHA, nil)
 }

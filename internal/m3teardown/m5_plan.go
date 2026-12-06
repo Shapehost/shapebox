@@ -45,6 +45,9 @@ type M5Manifest struct {
 	// Transitioning is the w5ppp-i5 shape's runtime cgroup and staged
 	// allocation (nil otherwise; m5_abandon_staged.go).
 	Transitioning *TransitioningManifest `json:"transitioning,omitempty"`
+	// RecoverVMCTL is the staged step-03 vmctl (TakesStagedVMCTL; nil when
+	// step 03 runs the installed vmctl).
+	RecoverVMCTL *StagedVMCTLManifest `json:"network_recover_vmctl,omitempty"`
 }
 
 // faultID is a checkpoint or fleet owner ID as fault-quota-set.sh validates it.
@@ -913,7 +916,7 @@ func m5ManifestConsistent(m *Manifest) bool {
 	if !m5HandoffRan() {
 		handoffs = 0
 	}
-	if !abandonConsistent(x) || !liveVMMConsistent(x) || !transitioningConsistent(x) {
+	if !abandonConsistent(x) || !liveVMMConsistent(x) || !transitioningConsistent(x) || !stagedVMCTLConsistent(x) {
 		return false
 	}
 	if x.Transition != s.Transition || transitionCanceled(x.Transition) != nil || m5TransitionSettled(x.Transition) != nil || len(x.Handoff) != handoffs || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {

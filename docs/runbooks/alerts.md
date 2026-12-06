@@ -439,9 +439,9 @@ restore gives the target a new one-year CA (OPS-05 K1).
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:387-388`). A node that keeps the old file
+   (`internal/nodeclient/client.go:392-393`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:710-713`) and
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:715-718`) and
    at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
@@ -819,6 +819,24 @@ hand-out will not give their collector. Follow
 reason in the `reason` label: reassign the collection for a revoked or lost
 collector, or fix the collector's backend file.
 
+With `publication_collector_holders` `"enforce"`
+([enforcement](../operator/publications.md#enforcement)) three more reasons
+appear. Collection never falls back to a node that is not a holder, so the
+remote charge stays held until you act:
+
+- `no_collector_holder`: no node in the project's pool is a collector holder
+  for the publication's destination. Grant one
+  (`vmctl user publication-holder grant --node NODE --role collector`) to a
+  node that holds the collector credential, then reassign the collection to it.
+- `collector_not_holder`: reassign the collection to a collector holder, or
+  grant the current collector one if it holds the collector credential.
+- `collector_role_mismatch`: the collector does not report
+  `credential_role` `collector`. Upgrade its node agent and set
+  `"role": "collector"` in its backend file, or reassign.
+
+After a fenced restore every node is revoked, so every due tombstone strands
+until holders are granted to the re-enrolled nodes.
+
 ### AgentsCloudPublicationCancellationsRefused
 
 A node refused to journal a cancellation because its publication journal is
@@ -826,6 +844,35 @@ full (`node_journal_full`). The publication stays `canceling` with its holds.
 Follow [a cancellation the node cannot journal](../operator/publications.md#a-cancellation-the-node-cannot-journal)
 and, on the node,
 [AgentsCloudNodePublicationJournal](#agentscloudnodepublicationjournal).
+
+### AgentsCloudPublicationRestoreFailedTerminally
+
+A publication restore failed terminally ([SNP-56](../security/findings-register.md#snp-56)):
+its node reported five import failures of the classes `integrity_mismatch`
+(a chunk or the manifest fails its digest or pin) or `store_missing` (an
+object of the publication is gone). Failures of other classes in between
+(an outage, a timeout) neither count nor reset the count. The control plane
+then requested the ordinary publication restore abort; the node drains and
+removes the import, and the reservation, staging and publication reference
+are released as for a user abort. The restore operation ends `failed` with
+`failure.class`; the project's snapshot recovery view shows the import as
+`failed_releasing`, then `failed`.
+
+The restore needs nothing more. The publication does: every later restore of
+it will fail the same way. Compare its stored objects with the manifest from
+a test-administrator listing (the [A6 observe step](object-store-provider-acceptance.md)
+shows how) and tombstone it if it cannot be repaired. If releases do not
+follow, see [AgentsCloudPublicationRestoreReleaseStuck](#agentscloudpublicationrestorereleasestuck).
+
+### AgentsCloudPublicationRestoreReleaseStuck
+
+A terminal publication restore's abort has not been released for 30
+minutes. The release needs the restore's node: it drains the import, gets a
+helper grant and reports the helper's removal receipt. Check that the node is
+`Ready`, that its agent runs with publication reconciliation, and its journal
+for `Publication restore incomplete` lines with `class=abort` or
+`class=control_plane`. A revoked node cannot release; the holds then stay
+charged as for any unstarted restore on a revoked node.
 
 ### AgentsCloudNodePublicationJournal
 

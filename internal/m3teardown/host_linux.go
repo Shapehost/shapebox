@@ -409,8 +409,11 @@ func (linuxHost) WorkspaceDrained(ctx context.Context) error {
 	return serviceinstall.VerifyForwardingWorkspaceDrained(ctx)
 }
 
-func (linuxHost) NetworkRecover(ctx context.Context) ([]byte, error) {
-	return run(ctx, 4*time.Minute, 64<<10, VMCTL, "node", "network-recover", "--config", NetworkConfig)
+func (linuxHost) NetworkRecover(ctx context.Context, exe string) ([]byte, error) {
+	if exe != VMCTL && (StagedVMCTL == "" || exe != StagedVMCTL) {
+		return nil, fmt.Errorf("refusing to execute %s: neither the installed nor the staged vmctl", exe)
+	}
+	return run(ctx, 4*time.Minute, 64<<10, exe, "node", "network-recover", "--config", NetworkConfig)
 }
 
 func readOptional(path string) (string, error) {

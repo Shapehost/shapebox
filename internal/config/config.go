@@ -31,6 +31,12 @@ type Config struct {
 	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
 	// Zero selects the default; explicit values must stay within store bounds.
 	PublicationRetentionGraceSeconds int64 `json:"publication_retention_grace_seconds,omitempty"`
+	// PublicationCollectorHolders is the collector holder mode (SNP-06/SNP-13
+	// S3, docs/design/publication-credential-holders.md §3.2): "off" (the
+	// default, also selected by "") records holders and reports but changes
+	// no selection; "enforce" hands out, keeps and reassigns collection only
+	// to an eligible collector holder and never falls back to another node.
+	PublicationCollectorHolders string `json:"publication_collector_holders,omitempty"`
 	// ExecJobMaxRuntimeSeconds caps the max_runtime_ms a long-running guest
 	// exec job may request. Zero selects one hour; explicit values must lie in
 	// 60..21600 (the guest protocol ceiling is six hours).
@@ -150,6 +156,9 @@ func (c Config) Validate() error {
 	}
 	if c.PublicationRetentionGraceSeconds != 0 && (c.PublicationRetentionGraceSeconds < 3600 || c.PublicationRetentionGraceSeconds > 365*24*3600) {
 		return errors.New("publication retention grace must be between one hour and one year")
+	}
+	if c.PublicationCollectorHolders != "" && c.PublicationCollectorHolders != "off" && c.PublicationCollectorHolders != "enforce" {
+		return errors.New(`publication collector holders must be "off" or "enforce"`)
 	}
 	if c.AuditHeadLockTimeoutMS != 0 && (c.AuditHeadLockTimeoutMS < 100 || c.AuditHeadLockTimeoutMS > 60000) {
 		return errors.New("audit head lock timeout must be between 100 and 60000 ms")

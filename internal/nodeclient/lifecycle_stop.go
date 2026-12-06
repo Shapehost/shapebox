@@ -73,18 +73,22 @@ func (c *Client) saveStop(s stopState) error {
 	}
 	return syncQualificationDir(dir)
 }
+
+// readStop reads the outbox by descriptor beneath the pinned state directory
+// (SEC-86).
 func (c *Client) readStop(command machines.Command) (stopState, bool, error) {
 	var s stopState
-	dir := filepath.Join(c.cfg.StateDirectory, "runtime-stops")
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "runtime-stops"))
+	if os.IsNotExist(e) {
 		return s, false, nil
 	} else if e != nil {
 		return s, false, e
 	}
-	if e := boundedStopDirectory(dir, command.OperationID); e != nil {
+	defer dir.Close()
+	if e := boundedStopDirectoryAt(dir, command.OperationID); e != nil {
 		return s, false, e
 	}
-	raw, e := readCommandFile(filepath.Join(dir, command.OperationID+".json"))
+	raw, e := readCommandFileAt(dir, command.OperationID+".json")
 	if os.IsNotExist(e) {
 		return s, false, nil
 	}
@@ -94,7 +98,7 @@ func (c *Client) readStop(command machines.Command) (stopState, bool, error) {
 	if decodeCommandFile(raw, &s) != nil || !validStopState(s, command) {
 		return s, false, errors.New("invalid stop journal binding")
 	}
-	return s, true, syncQualificationDir(dir)
+	return s, true, dir.Sync()
 }
 
 // stopRuntimeLocked and stopRuntimeLockedFor require lifecycleMu (not mu).
@@ -184,15 +188,18 @@ func (c *Client) StopRuntime(ctx context.Context, operation string) (hostruntime
 // A bounded scan cleans only private temporary files left by interrupted atomic
 // publication. Unknown names and unsafe entries fail closed before any replay.
 func boundedStopDirectory(dir, operation string) error {
-	if e := commandDirectorySafe(dir); e != nil {
-		return e
-	}
-	f, e := os.Open(dir)
+	journal, e := openCommandJournal(dir)
 	if e != nil {
 		return e
 	}
-	entries, e := f.ReadDir(2049)
-	f.Close()
+	defer journal.Close()
+	return boundedStopDirectoryAt(journal, operation)
+}
+
+// boundedStopDirectoryAt is boundedStopDirectory below the outbox's
+// directory descriptor (SEC-86).
+func boundedStopDirectoryAt(dir *os.File, operation string) error {
+	entries, e := dir.ReadDir(2049)
 	if e != nil && e != io.EOF {
 		return e
 	}
@@ -203,12 +210,11 @@ func boundedStopDirectory(dir, operation string) error {
 	found := false
 	for _, entry := range entries {
 		name := entry.Name()
-		path := filepath.Join(dir, name)
 		if strings.HasPrefix(name, ".pending-") {
-			if _, e := readCommandFile(path); e != nil {
+			if _, e := readCommandFileAt(dir, name); e != nil {
 				return e
 			}
-			if e := os.Remove(path); e != nil {
+			if e := unlinkJournalAt(dir, name); e != nil {
 				return e
 			}
 			continue
@@ -217,7 +223,7 @@ func boundedStopDirectory(dir, operation string) error {
 		if !strings.HasSuffix(name, ".json") || !qualificationHex32.MatchString(id) {
 			return errors.New("unknown stop outbox entry")
 		}
-		if _, e := readCommandFile(path); e != nil {
+		if _, e := readCommandFileAt(dir, name); e != nil {
 			return e
 		}
 		count++
@@ -228,5 +234,5 @@ func boundedStopDirectory(dir, operation string) error {
 	if count > 1024 || (count == 1024 && !found) {
 		return errors.New("stop retention required")
 	}
-	return syncQualificationDir(dir)
+	return dir.Sync()
 }

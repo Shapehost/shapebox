@@ -265,15 +265,30 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 	if reported != nil {
 		reportedID, reportedConfig, reportedScope = reported.ID, reported.ConfigSHA256, reported.Scope
 	}
+	//
+	// Under "enforce" (S3) only an eligible collector is handed anything: the
+	// request must report an identity and credential_role collector, and the
+	// node must hold a live collector holder row for the publication's
+	// identity in its project's pool (design §3.1). Ineligible tombstones are
+	// skipped the same way, without a write, and show a stranded reason.
+	enforce := s.collectorHoldersEnforce
+	holder := "TRUE"
+	if enforce {
+		holder = collectorHolderSQL("$1", "t.project_id")
+	}
 	var publication string
 	if reported != nil && !reported.valid() {
 		// The publication columns' CHECK constraints are exactly valid(), so no
 		// tombstone matches. The node-supplied values never reach SQL: a NUL
 		// byte there is an error, not "no work" as the locked re-check answers.
 		e = sql.ErrNoRows
+	} else if enforce && (reported == nil || role != PublicationRoleCollector) {
+		// Not an eligible collector of any publication (design §6: a REV_S3
+		// node reports no role).
+		e = sql.ErrNoRows
 	} else {
 		e = tx.QueryRowContext(ctx, `SELECT t.publication_id FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.collector_node_id=$1 AND t.revoked_at IS NULL AND t.collected_at IS NULL AND t.grace_until<=clock_timestamp() AND (t.collection_started_at IS NOT NULL OR t.next_check_at<=clock_timestamp())
- AND CASE WHEN $2::text IS NULL THEN t.collector_node_id=t.node_id ELSE p.backend_id=$2::text AND p.backend_config_sha256=$3::text AND p.backend_scope=$4::text END
+ AND CASE WHEN $2::text IS NULL THEN t.collector_node_id=t.node_id ELSE p.backend_id=$2::text AND p.backend_config_sha256=$3::text AND p.backend_scope=$4::text END AND `+holder+`
  ORDER BY t.collection_started_at NULLS LAST,t.next_check_at,t.publication_id LIMIT 1`, node, reportedID, reportedConfig, reportedScope).Scan(&publication)
 	}
 	if errors.Is(e, sql.ErrNoRows) || !backend.Enabled || !backend.valid() {
@@ -293,8 +308,9 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 		return nil, nil, e
 	}
 	defer tx.Rollback()
-	t, p, e := lockCollection(ctx, tx, leaf, node, publication)
-	if errors.Is(e, errCollectorChanged) {
+	t, p, e := s.lockCollection(ctx, tx, leaf, node, publication)
+	if errors.Is(e, errCollectorChanged) || errors.Is(e, errCollectorNotHolder) {
+		// Reassigned, or its holder row withdrawn, since the unlocked lookup.
 		return nil, nil, nil
 	}
 	if e != nil {
@@ -306,6 +322,8 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 	if (reported == nil && t.CollectorNodeID != t.NodeID) || (reported != nil && (reported.ID != p.Backend.ID || reported.ConfigSHA256 != p.Backend.ConfigSHA256 || reported.Scope != p.Backend.Scope)) {
 		// This node has not shown it reaches the publication's destination
 		// identity. Nothing is recorded; an operator can reassign again.
+		// (Under "enforce" the request's role was checked before the lookup,
+		// and lockCollection re-checked the holder row.)
 		return nil, nil, tx.Commit()
 	}
 	fenced, e := publicationRebootFenced(ctx, tx, p.ID)
@@ -389,7 +407,7 @@ func (s *Store) collectionAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.
 	if e != nil {
 		return PublicationTombstone{}, SnapshotPublication{}, nil, e
 	}
-	t, p, e := lockCollection(ctx, tx, leaf, node, publication)
+	t, p, e := s.lockCollection(ctx, tx, leaf, node, publication)
 	if e != nil {
 		return t, p, nil, e
 	}

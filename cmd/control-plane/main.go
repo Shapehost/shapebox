@@ -200,6 +200,9 @@ func run() error {
 	if err = machineStore.SetSessionRecordRetention(time.Duration(cfg.SessionRecordRetentionSeconds) * time.Second); err != nil {
 		return errors.New("session record retention is invalid")
 	}
+	if err = machineStore.SetPublicationCollectorHolders(cfg.PublicationCollectorHolders); err != nil {
+		return errors.New("invalid publication collector holders mode")
+	}
 	if err = machineStore.SetExecJobMaxRuntime(time.Duration(cfg.ExecJobMaxRuntimeSeconds) * time.Second); err != nil {
 		return errors.New("invalid exec job maximum runtime")
 	}

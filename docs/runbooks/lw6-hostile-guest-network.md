@@ -165,8 +165,8 @@ Upload once into `M1` through the streaming file path, since the binary
 --input <binary> --request lw6-probe-upload`. It lands in the guest
 workspace `/data/workspace/`: the streaming engine is rooted at `/data`
 (`internal/guestfilestreambridge/service_linux.go:33`) and renames each upload
-into its `workspace` directory (`internal/guestfilestream/engine_linux.go:171`,
-`internal/guestfilestream/engine_linux.go:696`). Copy it to an executable location with mode 0700, and
+into its `workspace` directory (`internal/guestfilestream/engine_linux.go:202`,
+`internal/guestfilestream/engine_linux.go:928`). Copy it to an executable location with mode 0700, and
 check its digest before every case, in the same exec:
 
 ```bash

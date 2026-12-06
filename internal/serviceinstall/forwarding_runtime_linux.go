@@ -21,10 +21,16 @@ import (
 // Conservative drain verification: unsupported historical restart journals are
 // retained for explicit investigation, never interpreted as proof of no runtime.
 func forwardingRuntimeDrained(ctx context.Context) error {
+	return forwardingRuntimeDrainedAt(ctx, configRoot+"/smoke-profile.json")
+}
+
+// forwardingRuntimeDrainedAt is forwardingRuntimeDrained over the helper
+// profile at path (the installed configRoot file in production).
+func forwardingRuntimeDrainedAt(ctx context.Context, path string) error {
 	if e := forwardingRuntimeResidue(ctx); e != nil {
 		return e
 	}
-	return forwardingWorkspaceDrained(ctx)
+	return forwardingWorkspaceDrainedAt(ctx, path)
 }
 
 // forwardingRuntimeDrainedExceptHeld is forwardingRuntimeDrained whose
@@ -90,7 +96,12 @@ func forwardingRuntimeResidue(ctx context.Context) error {
 // forwardingWorkspaceDrained is the installed-workspace half of the drain
 // verifier. It does not inspect cgroups, so it can run while the helper serves.
 func forwardingWorkspaceDrained(ctx context.Context) error {
-	path := configRoot + "/smoke-profile.json"
+	return forwardingWorkspaceDrainedAt(ctx, configRoot+"/smoke-profile.json")
+}
+
+// forwardingWorkspaceDrainedAt is forwardingWorkspaceDrained over the helper
+// profile at path; an absent profile means no installed workspace.
+func forwardingWorkspaceDrainedAt(ctx context.Context, path string) error {
 	if _, e := os.Lstat(path); os.IsNotExist(e) {
 		return nil
 	} else if e != nil {
@@ -341,9 +352,11 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 		checkpointHistories[owner] = &value
 		return &value, nil
 	}
-	// Bound the traversal and never descend into retained disk trees.
+	// Bound the traversal and never descend into retained disk trees. The
+	// walk lists every directory by descriptor beneath the pinned workspace
+	// (SEC-86, walkWorkspace).
 	count := 0
-	return filepath.WalkDir(workspace, func(path string, d os.DirEntry, e error) error {
+	return walkWorkspace(workspace, func(path string, d os.DirEntry, parentDir *os.File, e error) error {
 		if e != nil {
 			return e
 		}
@@ -395,7 +408,7 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 				if e != nil {
 					return e
 				}
-				if e := forwardingGuestFilesDrained(ctx, filepath.Dir(path), history); e != nil {
+				if e := forwardingGuestFilesDrained(ctx, filepath.Dir(path), parentDir, history); e != nil {
 					return e
 				}
 				return filepath.SkipDir
