@@ -26,6 +26,20 @@ LW9 drivers" section (`scripts/lab/test_lw9_lab02_pins.py`). Each payload:
 | `lw9-store.sh` | lab02 (QGA) | `MODE=observe` read-only; `MODE=tamper`/`repair` **mutating**, one object | listings for A2–A4 and A6–A8; the A6 tamper and its repair |
 | `lw9-upload-kill.sh` | lab02 (QGA) | **mutating**, one `SIGKILL` | A7 |
 | `lw9_restore_race.py` | the Mac | control-plane calls through `vmctl user` | A8 |
+| `lw9-store-partition.sh` | lab02 (QGA) | **mutating**, one owned `inet agents_cloud_drill` table; `MODE=remove` lifts it | A8b (prerequisite F-6) |
+
+`lw9-store-partition.sh` (F-6) differs from the other payloads in three
+ways. Its confirmation is `--lab-confirm=f6:<NODE_UID>:<STORE_ADDRS>:<port>:<RUN>`.
+`MODE=drop` returns once the table is listed back: the hold lasts until
+`MODE=remove`, or until its dead-man timer (`agents-cloud-drill-f6-<RUN>.timer`,
+armed before the table, `HOLD_S` at most 10,800 s) deletes the table. And it
+keeps its records in the same `/run/agents-cloud-lab/lw9/<RUN>/` directory as
+`f6-drop.json`, `f6-held.json` and `f6-remove.json`: drop is idempotent for
+its `RUN` (`already_held`), remove is repeatable (`already_removed`), and a
+lifted `RUN` is never applied again. `DRY_RUN=1` runs every check and prints
+the ruleset without writing anything. It reads only `server_url`,
+`publication_backend_file` and the destination endpoint from the running
+node's credential directory, never a credential.
 
 The store payloads talk to the provider with the Python standard library
 (AWS Signature Version 4, path-style, HTTPS only, the OBJ-2 CA as the only
@@ -51,3 +65,8 @@ kernel (`cgroup.events` follows `cgroup.freeze`) and systemd (kill proof,
 restart), and the pidfd call is replaced by a recorder that also records the
 freeze state at the signal. The A8 driver runs against a fake `vmctl` with a
 scripted control plane.
+The F-6 partition payload runs against fake `nft`, `systemctl`,
+`systemd-run`, `ss` and `journalctl` and a fake resolver
+(`test_lw9_lab02_store_partition.py`); the fake `nft` lists its table in the
+JSON shapes of nftables' own `tests/py` fixtures. No test here touches a real
+packet filter.

@@ -21,7 +21,8 @@ ROOT = LAB.parents[1]
 DOC = 'docs/runbooks/object-store-provider-acceptance.md'
 HEADING = '## Pins of the LW9 drivers'
 EXPECTED = ('scripts/lab/lw9_lab02/lw9-store.sh', 'scripts/lab/lw9_lab02/lw9-upload-kill.sh',
-            'scripts/lab/lw9_lab02/lw9_restore_race.py', 'scripts/lab/test_lw9_lab02.py')
+            'scripts/lab/lw9_lab02/lw9_restore_race.py', 'scripts/lab/test_lw9_lab02.py',
+            'scripts/lab/lw9_lab02/lw9-store-partition.sh', 'scripts/lab/test_lw9_lab02_store_partition.py')
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`[^|]*\| `([^`]+)` \|$')
 
 

@@ -182,6 +182,7 @@ tests on a fake tree only; none has run on any host:
 | `lw9-store.sh` `MODE=tamper` / `repair` | lab02, QGA | A6: overwrite one chunk with one byte inverted, then put the saved original back. Only `PUT`; never a delete |
 | `lw9-upload-kill.sh` | lab02, QGA | A7: one `SIGKILL` of the node agent while one upload is mid-way, judged with the node cgroup frozen |
 | `lw9_restore_race.py` | the Mac | A8: restore, delete, second restore and the tombstone checks, all through `vmctl user` |
+| `lw9-store-partition.sh` `MODE=drop` / `remove` | lab02, QGA | A8b (F-6): one owned `inet agents_cloud_drill` table that resets the node unit's UID's TCP to the store's addresses and port, until `MODE=remove` or its dead-man timer |
 
 ### What the source predicts
 
@@ -279,7 +280,7 @@ tests on a fake tree only; none has run on any host:
 | F-3 | On lab02, root-owned: the OBJ-2 CA PEM (`CA_FILE`) and the test-administrator credential file (`CRED_FILE`: mode `0600`, line 1 key ID, line 2 secret), entered through the secret prompt, never shown |
 | F-4 | `ENDPOINT`, `REGION`, `BUCKET`, `PREFIX` copied from the node's publication backend configuration; `NODE_STATE` from LW4 gap G3 |
 | F-5 | Each case uses its own run ID, `RUN=lw9-<DAY>-a6`, `…-a7`, `…-a8a`, `…-a8b`. A driver records its claim per `RUN`, and a second claim is refused |
-| F-6 | For A8b: a reviewed and pinned store-partition driver for lab02, built like [N1](m3-fault-drivers-p1-s1-v1-n1.md#n1-nodecp-partition) but aimed at the store: one owned table `inet agents_cloud_drill` whose only rule rejects with a TCP reset what the node unit's UID (61002) sends to the store's address and port (from `ENDPOINT`), a hold of up to 7,200 s, a dead-man timer that removes the table after the hold, `MODE=remove`, and N1's refusals except that the node agent must hold a store connection. N1 itself cannot serve (its hold stops at 300 s and it accepts only the CP's address). Not written yet: until it is pinned in the table at the end of this runbook, A8b is not run |
+| F-6 | For A8b: the store-partition driver `scripts/lab/lw9_lab02/lw9-store-partition.sh`, built like [N1](m3-fault-drivers-p1-s1-v1-n1.md#n1-nodecp-partition) but aimed at the store (N1 itself cannot serve: its hold stops at 300 s and it accepts only the CP's address). One owned table `inet agents_cloud_drill`, chain `node_to_store` on the output hook (policy accept), one rule per address family: `meta skuid <NODE_UID> ip\|ip6 daddr <STORE_ADDRS> tcp dport <port> counter reject with tcp reset`, commented with the `RUN`. Only the node unit's UID (61002) and only the store's addresses and port match: the control plane path, SSH, the helper, `lw9-store.sh` (root) and every other host keep their traffic. It refuses unless the node unit is active, every process with that UID runs in it, `ENDPOINT` equals the running node's publication destination endpoint (read from its credential directory; never a credential), `STORE_ADDRS` are canonical unicast addresses (no wildcard) and exactly what the endpoint's host resolves to, none of them with the port is the control plane's (`server_url`), the table does not exist (another driver's rule) and no other `agents-cloud-drill-*` unit is loaded. It arms the dead-man timer `agents-cloud-drill-f6-<RUN>.timer` (`HOLD_S`, at most 10,800 s) before it adds the table, and returns once the table is listed back. `MODE=remove` deletes only this `RUN`'s table, verifies it absent, then disarms the timer. Drop is idempotent per `RUN` (`already_held`), remove is repeatable (`already_removed`), a lifted `RUN` is never applied again; `DRY_RUN=1` checks and prints the plan only. Receipts: the payload's JSON and `/run/agents-cloud-lab/lw9/<RUN>/f6-{drop,held,remove}.json` (start, rule handles, targets, timer due time, lift time and how). Pinned in the table at the end of this runbook; unit tests on fakes only, never run on a host |
 
 Shell set-up on the Mac (values only, no secret):
 
@@ -428,9 +429,24 @@ and start no other publication, restore or collection on lab02 until step 5
 removes the partition.
 
 1. `obs a8b-observe-0 $RUN8B $P8b $PUB8b <pin>`.
-2. Partition with the F-6 driver: `MODE=drop`, the store's address and
-   port, a hold of 7,200 s. Pass: the table is listed back, and the node
-   agent holds no established connection to the store's address and port.
+2. Partition with the F-6 driver. `STORE_ADDRS` is every address the
+   `ENDPOINT` host resolves to on lab02, comma-separated (`getent ahosts
+   <host>`; the driver refuses any other set), and `<port>` is `ENDPOINT`'s:
+
+   ```bash
+   F6=(BOOT_ID=$BOOT RUN=$RUN8B NODE_UID=61002 ENDPOINT=https://<provider>:<port> STORE_ADDRS=<addresses> \
+     LAB_CONFIRM=--lab-confirm=f6:61002:<addresses>:<port>:$RUN8B)
+   compose "$E/a8b-f6-dry.sh" "$X/lw9-store-partition.sh" "${F6[@]}" MODE=drop HOLD_S=7200 DRY_RUN=1
+   send "$E/a8b-f6-dry" "$E/a8b-f6-dry.sh"     # pass: exit 0, "verdict":"dry_run"; nothing written
+   compose "$E/a8b-f6-drop.sh" "$X/lw9-store-partition.sh" "${F6[@]}" MODE=drop HOLD_S=7200
+   send "$E/a8b-f6-drop" "$E/a8b-f6-drop.sh"   # pass: exit 0, "verdict":"held"
+   ```
+
+   Pass: `rule_handles` set, `table_listed_after` true and
+   `store_connections_after` 0: the node agent holds no established
+   connection to the store's addresses and port. Record `deadman.due_utc`:
+   step 5 must finish before it. A repeat of the same command answers
+   `already_held` and changes nothing. A refusal changed nothing.
 3. `… VARIANT=held PHASE=start WAIT_S=300 …`. Pass: R1 is admitted and
    stays `pending`. R2 is refused with `conflict`. Record `r1_machine`. Then
    `vmctl user snapshot-recovery --project $P8b --json`: R1's restore has
@@ -449,8 +465,12 @@ removes the partition.
    1. Start `… PHASE=release MACHINE=<r1_machine> WAIT_S=3600 …`.
    2. From a second shell, wait until `vmctl user machines --project $P8b`
       shows R1's machine `deleted`. The abort has then released it.
-   3. Remove the partition (F-6 driver, `MODE=remove`). Pass: the table is
-      verified absent and the dead-man timer is disarmed.
+   3. Remove the partition: `compose "$E/a8b-f6-remove.sh"
+      "$X/lw9-store-partition.sh" "${F6[@]}" MODE=remove`, then `send`. Pass:
+      exit 0, `"verdict":"removed"`, `removed` `verified` and
+      `deadman_after_disarm` `inactive`. `removed` `already_absent` with
+      `deadman_ran_utc` set means the dead-man timer ended the hold: compare
+      it with the time R1's machine read `deleted` (see Stop below).
 
    Pass: the abort is accepted and the tombstone is collected. R1's restore
    operation is `canceled`: an operator abort, not a terminal failure.
@@ -462,9 +482,15 @@ in A8b; any version removed by a product credential. A
 `failure.terminal_failures` above 0, a `failed terminally` line or a `failed`
 restore operation in A8b is a finding: the hold class counted against
 SNP-56 (a)'s rule. If the partition ended before R1's machine read `deleted`
-(the dead-man timer fired, or the payload died), R1 can import and start.
-Record that as missed, not as a finding: abort R1 if it is still `pending`,
-and repeat with a new project and a new `RUN` suffix.
+(the dead-man timer fired, or the table was removed early), R1 can import and
+start. Record that as missed, not as a finding: abort R1 if it is still
+`pending`, and repeat with a new project and a new `RUN` suffix (the driver
+never applies a lifted `RUN` again). An F-6 exit 4 (the timer could not be
+armed, the table was not exactly this `RUN`'s after the add, a removal failed,
+or `deadman_MISSING`: a held table without its timer) is a stop: run
+`MODE=remove` until it answers `removed` or `already_removed`; a removal that
+keeps failing leaves the timer armed, which deletes the table at
+`deadman.due_utc`.
 
 ### Owner questions for A6–A8
 
@@ -532,9 +558,9 @@ procedure in [resilience drills](resilience-drills.md#m7-object-store-outage--ob
 
 ## Teardown
 
-First, for A6–A8: run the A6 repair if A6 ended before step 8; remove the
-A8b store partition (F-6 driver, `MODE=remove`) if the table is still
-listed; abort any restore still `pending`; delete the machines A6–A8 created. Then check that
+First, for A6–A8: run the A6 repair if A6 ended before step 8; run the
+A8b store partition's `MODE=remove` (F-6 driver, A8b's `RUN`; it is
+repeatable) unless step 5 already answered `removed`; abort any restore still `pending`; delete the machines A6–A8 created. Then check that
 no A6–A8 machine, restore staging or reservation is left (A1's rules). Remove
 `/run/agents-cloud-lab/lw9/` on lab02 after the evidence is copied: it
 holds a copy of one chunk.
@@ -570,3 +596,5 @@ it is sent or run.
 | `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
 | `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `d96a056473ffe7fe3d2a20f3fb97c149a939f6375e259c3e09aedbb0adde2cea` |
 | `scripts/lab/test_lw9_lab02.py` (tests) | `255f8d827dd700940f747a8a70d4de9c165a668eb81545a2f3b6baf862a7be79` |
+| `scripts/lab/lw9_lab02/lw9-store-partition.sh` (F-6, mutating) | `5e389c9dc08cc804fefacca25899031b960cc983cf933b5761a7fa83819ae43d` |
+| `scripts/lab/test_lw9_lab02_store_partition.py` (tests) | `f940d7560b6959f2bb3c95d8aeaa0055a5c6d7f010623d77dd6dd826479fb4d2` |
