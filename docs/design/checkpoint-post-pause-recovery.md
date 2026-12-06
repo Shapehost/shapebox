@@ -567,7 +567,7 @@ merge, as #437 and #601 did. It adds:
   with the pairing CHECKs of 0037, bounded `jsonb` objects of at most 65,536 bytes, and an
   update-guard trigger that keeps the receipt and observation immutable (as in 0049, 0063 and
   0067);
-- `CheckpointStates` (`internal/machines/observability.go:279`) mirrors the CHECK, so it gains the
+- `CheckpointStates` (`internal/machines/observability.go:289`) mirrors the CHECK, so it gains the
   three values.
 
 **Helper routes:** `suspend-recovery-probe`, `suspend-abort`, `suspend-abort-lookup`,

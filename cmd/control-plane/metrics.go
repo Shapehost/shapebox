@@ -64,7 +64,11 @@ type controlPlaneMetrics struct {
 	strandedTombs     *metrics.GaugeVec
 	refusedCancels    *metrics.GaugeVec
 	rotationDue       *metrics.Gauge
-	steps             *metrics.HistogramVec
+	// Terminal publication restore failures (SNP-56 (a)).
+	restoreTerminal         *metrics.GaugeVec
+	restoreUnreleased       *metrics.Gauge
+	restoreUnreleasedOldest *metrics.Gauge
+	steps                   *metrics.HistogramVec
 	// Alerting-minimum gauges (OPS-04, docs/runbooks/alerts.md).
 	heartbeatStale   *metrics.Gauge
 	certMinRemaining atomic.Uint64 // float64 bits; NaN when unknown
@@ -171,6 +175,15 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 		return nil, err
 	}
 	if m.refusedCancels, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_cancellations_refused", Help: "Canceling publications whose node refused to journal the cancellation, by typed reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationCancellationRefusalReasons) + 1}); err != nil {
+		return nil, err
+	}
+	if m.restoreTerminal, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_restore_failures_terminal_recent", Help: "Publication restores that failed terminally (integrity_mismatch or store_missing at the attempt bound) within the last hour, by class (SNP-56).", Labels: []string{"class"}, MaxSeries: len(machines.PublicationRestoreTerminalClasses) + 1}); err != nil {
+		return nil, err
+	}
+	if m.restoreUnreleased, err = gauge("agents_cloud_publication_restore_terminal_unreleased", "Terminally failed publication restores whose automatic abort is not yet released (SNP-56)."); err != nil {
+		return nil, err
+	}
+	if m.restoreUnreleasedOldest, err = gauge("agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds", "Age of the oldest terminally failed publication restore whose abort is not yet released, from its terminal report; 0 when none (SNP-56)."); err != nil {
 		return nil, err
 	}
 	if m.rotationDue, err = gauge("agents_cloud_publication_credential_rotation_due", "Publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated (report only)."); err != nil {
@@ -299,6 +312,9 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	states(m.sessions, s.Sessions)
 	states(m.strandedTombs, s.PublicationTombstonesStranded)
 	states(m.refusedCancels, s.PublicationCancellationsRefused)
+	states(m.restoreTerminal, s.PublicationRestoreTerminalFailuresRecent)
+	m.restoreUnreleased.Set(float64(s.PublicationRestoreTerminalUnreleased))
+	m.restoreUnreleasedOldest.Set(s.PublicationRestoreTerminalUnreleasedOldestSeconds)
 	holds := make([]metrics.Sample, 0, len(s.Holds))
 	disk := make([]metrics.Sample, 0, len(s.Holds))
 	for _, h := range s.Holds {

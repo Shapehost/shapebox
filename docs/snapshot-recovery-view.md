@@ -19,14 +19,20 @@ The response contains `project_id`, `observed_at`,
   restore_references, actions}`. `publication` is the unchanged publication
   object. Actions are `restore` and `cancel`.
 - `restores`: `{machine_id, operation_id, publication_id, state,
-  staging_reserved_mib, reference_held, actions}`. The action is `abort`.
+  staging_reserved_mib, reference_held, failure, actions}`. The action is
+  `abort`. `failure` is present once a node reported a failed import
+  ([SNP-56](security/findings-register.md#snp-56)): `{last_class,
+  terminal_failures, terminal_class, terminal}`, class names only, never error
+  text or store details.
 
 Each action is `{eligible, reason}`. Eligibility is advisory current-state
 information, not an authorization or reservation: mutation admission rechecks
 membership, node readiness, backend identity, references and capacity. No grant
 or credential is returned. Unavailable actions have a reason. Import states
 include machine observed state, `reference_released`, `abort_requested`,
-`abort_drained`, `aborted`, and `abort_superseded`.
+`abort_drained`, `aborted`, and `abort_superseded`, and for a restore that
+failed terminally (five `integrity_mismatch` or `store_missing` imports)
+`failed_releasing` until its automatic abort is released, then `failed`.
 
 All arrays are read in one repeatable-read transaction, with a maximum of1024
 objects per category. A larger catalog fails rather than silently hiding records.
