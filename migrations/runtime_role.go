@@ -157,7 +157,17 @@ func grantRuntime(ctx context.Context, tx *sql.Tx, role string) error {
 	// What CheckRuntimeRole refuses through PUBLIC is revoked from PUBLIC
 	// too, so that a refused start is always fixed by the next migrate.
 	grantee := quoteIdent(role)
+	var database string
+	if err = tx.QueryRowContext(ctx, `SELECT current_database()`).Scan(&database); err != nil {
+		return err
+	}
 	stmts := []string{
+		// SEC-91: no temporary table may stand in for an audit table. Only
+		// the database owner (or a holder of the grant option) can revoke
+		// what CREATE DATABASE gave PUBLIC; checkTemporary below refuses
+		// the run if the revoke did not take.
+		"REVOKE TEMPORARY ON DATABASE " + quoteIdent(database) + " FROM PUBLIC",
+		"REVOKE TEMPORARY ON DATABASE " + quoteIdent(database) + " FROM " + grantee,
 		"REVOKE CREATE ON SCHEMA " + quoteIdent(schema) + " FROM PUBLIC",
 		"REVOKE CREATE ON SCHEMA " + quoteIdent(schema) + " FROM " + grantee,
 		"GRANT USAGE ON SCHEMA " + quoteIdent(schema) + " TO " + grantee,
@@ -180,7 +190,31 @@ func grantRuntime(ctx context.Context, tx *sql.Tx, role string) error {
 			return err
 		}
 	}
-	return nil
+	return checkTemporary(ctx, tx, role)
+}
+
+// checkTemporary refuses a runtime role that can create a temporary table,
+// itself or through any role it may SET ROLE to (SEC-91). Such a table, in
+// the session's own pg_temp schema, is searched before the real schema for
+// every unqualified name of the session, so through SQL injection it could
+// take the control plane's later writes on that pooled connection. The
+// audit writer names its tables qualified and the audit triggers have a
+// pinned search_path, so this is defence in depth: with no TEMPORARY no
+// session of the control plane can hold any temporary object at all.
+func checkTemporary(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, role string) error {
+	var reach string
+	switch err := q.QueryRowContext(ctx, `SELECT r.rolname FROM pg_roles r WHERE pg_has_role($1::name,r.oid,'MEMBER') AND has_database_privilege(r.oid,current_database(),'TEMPORARY') ORDER BY r.rolname<>$1::name, r.rolname COLLATE "C" LIMIT 1`, role).Scan(&reach); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case reach == role:
+		return refuseRole("runtime role %s may create temporary tables (TEMPORARY on the database, held directly or through PUBLIC); run vmctl db migrate as the database owner", role)
+	default:
+		return refuseRole("runtime role %s is a member of %s, which may create temporary tables (TEMPORARY on the database)", role, reach)
+	}
 }
 
 // roleAttributes refuses a runtime role that is a superuser, can create
@@ -207,6 +241,15 @@ func roleAttributes(ctx context.Context, q interface {
 		return refuseRole("runtime role %s is a member of %s, a superuser or CREATEROLE role", role, reach)
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
+	}
+	// The database owner may create schemas and temporary tables and grant
+	// itself anything on the database: name that before its privileges.
+	var databaseOwned bool
+	if err := q.QueryRowContext(ctx, `SELECT pg_has_role($1::name,datdba,'MEMBER') FROM pg_database WHERE datname=current_database()`, role).Scan(&databaseOwned); err != nil {
+		return err
+	}
+	if databaseOwned {
+		return refuseRole("runtime role %s is a member of the owner of the database", role)
 	}
 	// CREATE on the database lets the role add a schema, for example one
 	// named after itself that "$user" in a search_path selects first.
@@ -324,7 +367,7 @@ func checkRelations(ctx context.Context, q interface {
 // CheckRuntimeRole runs on the control plane's own connection at start, in
 // a read-only transaction. It refuses unless the session role is role and
 // that role cannot change or remove audit records: it is not a superuser,
-// cannot create roles, is no member of the owner of the schema or of any
+// cannot create roles or temporary tables (SEC-91), is no member of the owner of the schema or of any
 // relation in it, holds no server-file role and cannot set
 // session_replication_role; it holds exactly the audit privileges of
 // AuditRuntimePrivileges (no table-level or column-level UPDATE on
@@ -354,6 +397,9 @@ func CheckRuntimeRole(ctx context.Context, db *sql.DB, role string) error {
 	}
 	schema := selected.String
 	if err = roleAttributes(ctx, tx, role); err != nil {
+		return err
+	}
+	if err = checkTemporary(ctx, tx, role); err != nil {
 		return err
 	}
 	var schemaOwned, usage, create bool

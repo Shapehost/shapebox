@@ -136,6 +136,9 @@ func helperRouteRequests(tb testing.TB, node string) map[string]any {
 	out[ckp+"recovery-probe"] = RuntimeCheckpointRecoveryRequest{Probe: probe, Grant: ck(executiongrant.CheckpointRecoveryProbeScope, probe.SHA256())}
 	sq := helperSuspendRecoveryProbe()
 	out[ckp+"suspend-recovery-probe"] = RuntimeSuspendRecoveryProbeRequest{Probe: sq, Grant: ck(executiongrant.CheckpointSuspendRecoveryProbeScope, sq.SHA256())}
+	sa := helperSuspendAbortCommand()
+	out[ckp+"suspend-abort"] = RuntimeSuspendAbortRequest{Command: sa, Grant: ck(executiongrant.CheckpointSuspendAbortScope, sa.SHA256())}
+	out[ckp+"suspend-abort-lookup"] = RuntimeSuspendAbortRequest{Command: sa}
 	out[ckp+"refusal-probe"] = checkpointRefusalRequest{Probe: refusal, Grant: ck(executiongrant.CheckpointResumeRefusalProbeScope, refusal.SHA256())}
 	damageQ := hostruntime.CheckpointDamageProbe{Version: 1, ChallengeID: id("6"), Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: refusal.Resume, IssuedAt: now, ExpiresAt: until}
 	out[ckp+"damage-probe"] = RuntimeCheckpointDamageProbeRequest{Probe: damageQ, Grant: ck(executiongrant.CheckpointDamageProbeScope, damageQ.SHA256())}

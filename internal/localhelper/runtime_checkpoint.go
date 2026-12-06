@@ -169,6 +169,10 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		h.serveCheckpointDamageProbe(w, r)
 		return
 	}
+	if r.URL.Path == checkpointPrefix+"suspend-abort" || r.URL.Path == checkpointPrefix+"suspend-abort-lookup" {
+		h.serveSuspendAbort(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"cleanup" || r.URL.Path == checkpointPrefix+"cleanup-lookup" {
 		h.serveCheckpointCleanup(w, r)
 		return

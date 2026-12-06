@@ -34,6 +34,10 @@ func observeSuspendResidueDurable(ctx context.Context, p Profile, c SuspendComma
 		return f, nil
 	}
 	id := c.Source.SuspendOperationID
+	if _, settled := g.settledSuspends[id]; settled {
+		// An abort settled it (CKP-105 S3): nothing is unsettled to classify.
+		return f, ErrInvalid
+	}
 	intent, ok := g.suspends[id]
 	f.Intent = ok
 	if ok && intent.SHA256() != c.SHA256() {

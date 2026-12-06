@@ -480,7 +480,11 @@ and is not a member of the owner). The archive carries no grant
 (`--no-privileges`), so the restored runtime role can do nothing yet: after
 the restore, run `vmctl db migrate --config <target server.json>` as the same
 account, then start the control plane. Until then its start is refused with
-`database runtime role refused: … lacks …; run vmctl db migrate`. Key files
+`database runtime role refused: … lacks …; run vmctl db migrate`. The archive
+carries no database-level privilege either, so that run also revokes
+`TEMPORARY` on the restored database from `PUBLIC`
+([SEC-91](../security/findings-register.md#sec-91)); the owner role must own
+the target database for that. Key files
 the restore writes belong to the account that ran it; `chown` them to the
 control-plane account before the start, as for `vmctl execution-key-init`.
 A backup reads through `database_url_file`, so with the split it runs as the

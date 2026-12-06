@@ -111,6 +111,10 @@ func run() error {
 	// role split the control plane does not migrate (vmctl db migrate does)
 	// and checks its runtime role instead.
 	floor, err := prepareDatabase(ctx, cfg, db, securityepoch.Current, os.Stderr)
+	var recorder audit.Recorder
+	if err == nil {
+		recorder, err = auditRecorder(ctx, cfg, db)
+	}
 	cancel()
 	if err != nil {
 		return databaseStartError(err)
@@ -118,8 +122,9 @@ func run() error {
 	if m := floor.Message(); m != "" {
 		fmt.Fprintln(os.Stderr, m)
 	}
-	// SEC-07: the audit chain head lock timeout; zero sets none (Q11).
-	audit.Configure(audit.Recorder{LockTimeout: time.Duration(cfg.AuditHeadLockTimeoutMS) * time.Millisecond})
+	// SEC-07: the audit chain head lock timeout (zero sets none, Q11) and
+	// the schema of the audit tables (SEC-91).
+	audit.Configure(recorder)
 	var nodeStore *enrollment.Store
 	var nodeRoots *x509.CertPool
 	var nodeSigningPublic string

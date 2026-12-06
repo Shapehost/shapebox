@@ -224,6 +224,10 @@ func TestApplyForRuntimeReconcilesPrivileges(t *testing.T) {
 		{"REVOKE INSERT ON audit_events FROM " + rt, "lacks privileges (audit_events INSERT); run vmctl db migrate"},
 		{"REVOKE UPDATE ON audit_chain_head FROM " + rt, "lacks privileges (audit_chain_head UPDATE); run vmctl db migrate"},
 		{"REVOKE USAGE ON SCHEMA " + f.Schema + " FROM " + rt, "lacks USAGE on every schema of its search_path"},
+		// SEC-91: TEMPORARY on the database, which CREATE DATABASE gives
+		// PUBLIC, is revoked by the run and refused by the start.
+		{"GRANT TEMPORARY ON DATABASE " + f.Database + " TO " + rt, "runtime role " + f.RuntimeRole + " may create temporary tables"},
+		{"GRANT TEMPORARY ON DATABASE " + f.Database + " TO PUBLIC", "runtime role " + f.RuntimeRole + " may create temporary tables"},
 	}
 	for _, c := range cases {
 		if _, err := f.Owner.ExecContext(ctx, c.grant); err != nil {
@@ -243,6 +247,10 @@ func TestApplyForRuntimeReconcilesPrivileges(t *testing.T) {
 	var public int
 	if err := f.Admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace, aclexplode(c.relacl) a WHERE n.nspname=$1 AND a.grantee=0 AND a.privilege_type IN ('TRUNCATE','REFERENCES','TRIGGER')`, f.Schema).Scan(&public); err != nil || public != 0 {
 		t.Fatal("PUBLIC keeps a forbidden privilege", public, err)
+	}
+	var temporary int
+	if err := f.Admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_database d, aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) a WHERE d.datname=current_database() AND a.grantee IN (0,$1::regrole) AND a.privilege_type='TEMPORARY'`, f.RuntimeRole).Scan(&temporary); err != nil || temporary != 0 {
+		t.Fatal("PUBLIC or the runtime role keeps TEMPORARY on the database", temporary, err)
 	}
 	// Sequences: USAGE and SELECT only; UPDATE (setval) refuses the start.
 	if _, err := f.Owner.ExecContext(ctx, "CREATE SEQUENCE review_seq"); err != nil {
@@ -323,6 +331,26 @@ func TestRuntimeRoleRefusals(t *testing.T) {
 			admin("GRANT " + f.RuntimeRole + "_cr TO " + f.RuntimeRole)
 		}, func() { admin("DROP ROLE " + f.RuntimeRole + "_cr") }},
 		{"create on the database", "has CREATE on the database", func() { admin("GRANT CREATE ON DATABASE " + database + " TO " + f.RuntimeRole) }, func() { admin("REVOKE CREATE ON DATABASE " + database + " FROM " + f.RuntimeRole) }},
+		// SEC-91: a temporary table created after SET ROLE stays in the
+		// session's pg_temp, so a reachable role with TEMPORARY is refused
+		// even without INHERIT.
+		{"member of a role with TEMPORARY without inherit", "is a member of " + f.RuntimeRole + "_tmp, which may create temporary tables", func() {
+			admin("CREATE ROLE " + f.RuntimeRole + "_tmp NOLOGIN")
+			admin("GRANT TEMPORARY ON DATABASE " + database + " TO " + f.RuntimeRole + "_tmp")
+			admin("GRANT " + f.RuntimeRole + "_tmp TO " + f.RuntimeRole + " WITH INHERIT FALSE")
+		}, func() {
+			admin("REVOKE TEMPORARY ON DATABASE " + database + " FROM " + f.RuntimeRole + "_tmp")
+			admin("DROP ROLE " + f.RuntimeRole + "_tmp")
+		}},
+		// The run can revoke TEMPORARY from PUBLIC only as the database
+		// owner; otherwise it refuses and applies nothing.
+		{"database not owned by the migration role", "runtime role " + f.RuntimeRole + " may create temporary tables", func() {
+			admin("ALTER DATABASE " + database + " OWNER TO CURRENT_USER")
+			admin("GRANT TEMPORARY ON DATABASE " + database + " TO PUBLIC")
+		}, func() {
+			admin("REVOKE TEMPORARY ON DATABASE " + database + " FROM PUBLIC")
+			admin("ALTER DATABASE " + database + " OWNER TO " + f.OwnerRole)
+		}},
 		{"runtime-owned trigger function", "is a member of the owner of function check_audit_chain_head", func() {
 			admin("ALTER FUNCTION " + f.Schema + ".check_audit_chain_head() OWNER TO " + f.RuntimeRole)
 		}, func() { admin("ALTER FUNCTION " + f.Schema + ".check_audit_chain_head() OWNER TO " + f.OwnerRole) }},
@@ -421,11 +449,15 @@ func TestApplyForRuntimeMigratesAndRaisesTheFloor(t *testing.T) {
 }
 
 // TestAuditTriggersIgnoreTemporaryTables: a temporary table named
-// audit_events, which the runtime role may create (TEMP on the database is
-// granted to PUBLIC by default), does not answer the audit triggers' link
-// and head checks, because 0092 pins their search_path with pg_temp last.
+// audit_events does not answer the audit triggers' link and head checks,
+// because 0092 pins their search_path with pg_temp last. `vmctl db migrate`
+// takes TEMPORARY away from the runtime role (SEC-91); the test grants it
+// back by hand so that the pin is shown on its own.
 func TestAuditTriggersIgnoreTemporaryTables(t *testing.T) {
 	f, ctx := splitDatabase(t)
+	if _, err := f.Owner.ExecContext(ctx, "GRANT TEMPORARY ON DATABASE "+f.Database+" TO "+f.RuntimeRole); err != nil {
+		t.Fatal(err)
+	}
 	conn, err := f.Runtime.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +471,7 @@ func TestAuditTriggersIgnoreTemporaryTables(t *testing.T) {
 	// Without the pin, this temporary table is searched first by the
 	// triggers: seq 100 exists there and nothing later does.
 	if _, err = conn.ExecContext(ctx, `CREATE TEMP TABLE audit_events(seq bigint, row_hash bytea)`); err != nil {
-		t.Fatal("the runtime role may create temporary tables by default", err)
+		t.Fatal("the runtime role may create temporary tables once granted TEMPORARY", err)
 	}
 	if _, err = conn.ExecContext(ctx, `INSERT INTO pg_temp.audit_events VALUES (100, decode($1,'hex'))`, fake); err != nil {
 		t.Fatal(err)
