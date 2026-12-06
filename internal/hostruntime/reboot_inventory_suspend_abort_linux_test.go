@@ -27,6 +27,14 @@ func settledAbortRecords(t *testing.T, s SuspendCommand, runtime checkpoint.Runt
 	residue := []SuspendResidueObject{{Name: "jail/checkpoint-" + s.CheckpointID + "-memory.bin", Device: 1, Inode: 10, Bytes: 1 << 20}, {Name: "jail/checkpoint-" + s.CheckpointID + "-state.bin", Device: 1, Inode: 11, Bytes: 14749}}
 	o := SuspendRecoveryObservation{Version: 1, Probe: q, RequestSHA256: q.SHA256(), Class: SuspendResiduePausedUnpublished, Runtime: &runtime, VMState: "Paused", Residue: residue, ObservedAt: now}
 	c := SuspendAbortCommand{Version: 1, OperationID: abortOperationID, Observation: o, IssuedAt: now}
+	// The abort operation is a new operation: never one the suspend names
+	// (the transition fixtures use abortOperationID's digits for a launch).
+	for _, id := range []string{abortOperationID, strings.Repeat("2", 32), strings.Repeat("1", 32)} {
+		c.OperationID = id
+		if c.Valid() {
+			break
+		}
+	}
 	r := SuspendAbortResult{Version: 1, Command: c, CommandSHA256: c.SHA256(), Class: SuspendResiduePausedUnpublished, Runtime: runtime, Removed: residue, ResumeSentAt: &now, ClockSync: SuspendAbortClockSynced, CompletedAt: now}
 	if !s.Valid() || !c.Valid() || !r.ValidFor(c) {
 		t.Fatal("settled abort fixture")
