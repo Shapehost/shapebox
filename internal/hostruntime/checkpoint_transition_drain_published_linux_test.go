@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,48 +38,11 @@ const publishedDrainRootName = "root"
 // publishedDrainOwner is the fleet owner directory the lineage is moved to.
 var publishedDrainOwner = strings.Repeat("7", 32)
 
-// publishDrainFixtureProvenance writes <id>.provenance.json exactly as
-// checkpoint.publishProvenance does inside Store.Publish: the canonical record
-// of the published directory and its five objects, newline-terminated, 0600.
-// The record must pass checkpoint.ValidatePublicationSnapshot and the store's
-// own publication reader, so a format change fails here.
-func publishDrainFixtureProvenance(t *testing.T, workspace string, m checkpoint.Manifest) {
+// requireFixturePublished: the store's own publication reader reads m's
+// record (written by writeFixturePublicationProvenance) as published.
+func requireFixturePublished(t *testing.T, workspace string, m checkpoint.Manifest) {
 	t.Helper()
-	store := filepath.Join(workspace, "checkpoint-artifacts")
-	stat := func(path string) checkpoint.PublicationObject {
-		t.Helper()
-		var st syscall.Stat_t
-		if e := syscall.Lstat(path, &st); e != nil {
-			t.Fatal("provenance stat", e)
-		}
-		return checkpoint.PublicationObject{Device: uint64(st.Dev), Inode: st.Ino, Bytes: st.Size, Mode: st.Mode, UID: st.Uid, GID: st.Gid, Links: uint64(st.Nlink)}
-	}
-	dir := filepath.Join(store, m.CheckpointID)
-	record := struct {
-		Version   int                             `json:"version"`
-		Manifest  checkpoint.Manifest             `json:"manifest"`
-		Directory checkpoint.PublicationObject    `json:"directory"`
-		Files     [5]checkpoint.PublicationObject `json:"files"`
-	}{Version: 1, Manifest: m.Canonical(), Directory: stat(dir)}
-	for i, name := range []string{checkpoint.RootFileName, checkpoint.DataFileName, checkpoint.MemoryFileName, checkpoint.StateFileName, "manifest.json"} {
-		record.Files[i] = stat(filepath.Join(dir, name))
-	}
-	raw, e := json.Marshal(record)
-	if e != nil {
-		t.Fatal(e)
-	}
-	raw = append(raw, '\n')
-	if e = checkpoint.ValidatePublicationSnapshot(raw, m, record.Directory, record.Files); e != nil {
-		t.Fatal("fixture provenance is not the record Publish writes", e)
-	}
-	path := filepath.Join(store, m.CheckpointID+".provenance.json")
-	if e = os.WriteFile(path, raw, 0600); e != nil {
-		t.Fatal(e)
-	}
-	if e = os.Chmod(path, 0600); e != nil {
-		t.Fatal(e)
-	}
-	reader, e := checkpoint.OpenReader(store)
+	reader, e := checkpoint.OpenReader(filepath.Join(workspace, "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -102,11 +66,14 @@ func TestPublishedTransitionDrainWriter(t *testing.T) {
 		t.Fatal("absolute output directory required")
 	}
 	c := transitionSuccessorChainFixture(t, m5G3ChainDiskMiB)
-	if os.Getenv("AGENTS_CLOUD_PUBLISHED_DRAIN_PUBLISH") == "1" {
-		// Both captures are published before K.1, as the helper's Suspend
-		// publishes each one when it is taken.
-		publishDrainFixtureProvenance(t, c.m.p.Workspace, c.r.Command.Manifest)
-		publishDrainFixtureProvenance(t, c.m.p.Workspace, c.resume.Manifest)
+	// Both captures are published before K.1, as the helper's Suspend
+	// publishes each one when it is taken: the chain fixture writes the
+	// record Publish writes (writeFixturePublicationProvenance).
+	requireFixturePublished(t, c.m.p.Workspace, c.r.Command.Manifest)
+	requireFixturePublished(t, c.m.p.Workspace, c.resume.Manifest)
+	if os.Getenv("AGENTS_CLOUD_PUBLISHED_DRAIN_MISSING") == "1" {
+		missingRecordLineageRefused(t, c)
+		return
 	}
 	transitionSuccessorLifecycleThroughCleanup(t, c)
 	g, err := readCheckpointAccountingProjection(context.Background(), c.m.p)
@@ -159,6 +126,32 @@ func TestPublishedTransitionDrainWriter(t *testing.T) {
 	}
 }
 
+// missingRecordLineageRefused (CKP-110 follow-up, owner decision 2026-12-04):
+// a lineage whose successor capture lost its publication record cannot be
+// built. K.1's resume is refused before the claim with the store's
+// ErrRecoveryRequired; the workspace is unchanged and the record is never
+// written back. A record-less lineage is therefore no drain input.
+func missingRecordLineageRefused(t *testing.T, c transitionSuccessorChain) {
+	t.Helper()
+	record := filepath.Join(c.m.p.Workspace, "checkpoint-artifacts", c.resume.Manifest.CheckpointID+".provenance.json")
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	before := restoreTreeDigest(t, c.m.p.Workspace)
+	c.suspendedLive()
+	_, err := c.fleet.resume(context.Background(), c.resume, observeSuccessorCompatibility(c.resume))
+	stage, _, _ := CheckpointResumeDiagnostic(err)
+	if !errors.Is(err, checkpoint.ErrRecoveryRequired) || stage != "manager_ownership" {
+		t.Fatalf("K.1 resume of a capture without its record: stage %q, %v; want manager_ownership, checkpoint.ErrRecoveryRequired", stage, err)
+	}
+	if _, err = os.Lstat(record); !os.IsNotExist(err) {
+		t.Fatal("K.1 refusal backfilled the record", err)
+	}
+	if restoreTreeDigest(t, c.m.p.Workspace) != before {
+		t.Fatal("K.1 refusal changed the workspace")
+	}
+}
+
 // TestPublishedTransitionDrainVerify is the verifier subprocess: it runs
 // VerifyTransitionCleanedCheckpointHistory over AGENTS_CLOUD_PUBLISHED_DRAIN_VERIFY
 // under the credentials it was started with. A store written by another
@@ -189,19 +182,15 @@ func runAs(t *testing.T, binary, name string, gid int, env ...string) (string, e
 
 // publishedTransitionWorkspace builds one lineage under the writer's gid and
 // returns the drain root (holding fleet/<owner>) and the owner's workspace.
-func publishedTransitionWorkspace(t *testing.T, gid int, publish bool) (root, workspace, profile string) {
+func publishedTransitionWorkspace(t *testing.T, gid int) (root, workspace, profile string) {
 	t.Helper()
 	out := t.TempDir()
 	if err := os.Chmod(out, 0700); err != nil {
 		t.Fatal(err)
 	}
-	flag := "0"
-	if publish {
-		flag = "1"
-	}
-	output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainWriter", gid, "AGENTS_CLOUD_PUBLISHED_DRAIN_OUT="+out, "AGENTS_CLOUD_PUBLISHED_DRAIN_PUBLISH="+flag)
+	output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainWriter", gid, "AGENTS_CLOUD_PUBLISHED_DRAIN_OUT="+out)
 	if err != nil {
-		t.Fatalf("writer at gid %d (published %v): %v\n%s", gid, publish, err, output)
+		t.Fatalf("writer at gid %d: %v\n%s", gid, err, output)
 	}
 	built := filepath.Join(out, publishedDrainWorkspaceName)
 	store := filepath.Join(built, "checkpoint-artifacts")
@@ -222,8 +211,8 @@ func publishedTransitionWorkspace(t *testing.T, gid int, publish bool) (root, wo
 			provenance++
 		}
 	}
-	if want := map[bool]int{true: 2, false: 0}[publish]; provenance != want {
-		t.Fatalf("store holds %d publication records, want %d", provenance, want)
+	if provenance != 2 {
+		t.Fatalf("store holds %d publication records, want 2", provenance)
 	}
 	profile = filepath.Join(out, "smoke-profile.json")
 	// The installed layout: <workspace>/fleet/<owner>. The verifiers do not
@@ -246,15 +235,28 @@ func publishedTransitionWorkspace(t *testing.T, gid int, publish bool) (root, wo
 // with AGENTS_CLOUD_DRAIN_TEST_BINARY (a `go test -c` binary of
 // internal/serviceinstall), for the service drain walk and for vmctl `node
 // network-recover`'s forwardingRuntimeDrained (TestPublishedTransitionDrainFixture).
-// The unpublished lineage is the control the earlier fixtures covered.
+// The earlier fixtures' unpublished lineage is no control any more: since
+// the CKP-110 follow-up (owner decision 2026-12-04) a capture without its
+// record is refused, so writer-gid-61002-record-missing checks that such a
+// lineage cannot be built.
 func TestPublishedTransitionLifecycleDrain(t *testing.T) {
 	requireRootOwnedNamespace(t)
-	for _, v := range []struct {
-		gid     int
-		publish bool
-	}{{helperServiceGID, true}, {0, true}, {helperServiceGID, false}} {
-		t.Run(fmt.Sprintf("writer-gid-%d-published-%v", v.gid, v.publish), func(t *testing.T) {
-			root, workspace, profile := publishedTransitionWorkspace(t, v.gid, v.publish)
+	t.Run(fmt.Sprintf("writer-gid-%d-record-missing", helperServiceGID), func(t *testing.T) {
+		out := t.TempDir()
+		if err := os.Chmod(out, 0700); err != nil {
+			t.Fatal(err)
+		}
+		output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainWriter", helperServiceGID, "AGENTS_CLOUD_PUBLISHED_DRAIN_OUT="+out, "AGENTS_CLOUD_PUBLISHED_DRAIN_MISSING=1")
+		if err != nil {
+			t.Fatalf("record-missing writer: %v\n%s", err, output)
+		}
+		if names, err := os.ReadDir(out); err != nil || len(names) != 0 {
+			t.Fatal("a refused lineage left drain input", len(names), err)
+		}
+	})
+	for _, gid := range []int{helperServiceGID, 0} {
+		t.Run(fmt.Sprintf("writer-gid-%d-published-true", gid), func(t *testing.T) {
+			root, workspace, profile := publishedTransitionWorkspace(t, gid)
 			ctx := context.Background()
 			// Every consumer is run and reported, so a refusal names each one.
 			if _, err := VerifyTransitionCleanedCheckpointHistory(ctx, workspace); err != nil {
@@ -264,9 +266,6 @@ func TestPublishedTransitionLifecycleDrain(t *testing.T) {
 				if output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainVerify", gid, "AGENTS_CLOUD_PUBLISHED_DRAIN_VERIFY="+workspace); err != nil {
 					t.Errorf("drain verifier subprocess at gid %d: %v\n%s", gid, err, output)
 				}
-			}
-			if !v.publish {
-				return
 			}
 			typed, _ := transitionCleanedPins(t, workspace)
 			if !t.Failed() {
@@ -373,7 +372,7 @@ func transitionCleanedPins(t *testing.T, workspace string) (typed, ordinary stri
 // owner, and still refuses an incomplete or changed pair.
 func TestTransitionCleanedShutdownHistory(t *testing.T) {
 	requireRootOwnedNamespace(t)
-	_, workspace, _ := publishedTransitionWorkspace(t, helperServiceGID, true)
+	_, workspace, _ := publishedTransitionWorkspace(t, helperServiceGID)
 	ctx := context.Background()
 	dir := filepath.Join(workspace, "persistent-shutdown")
 	entries, err := os.ReadDir(dir)

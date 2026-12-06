@@ -17,7 +17,10 @@ import (
 // so a fixture modelling a checkpoint the store published must carry one. Call
 // it once the five objects have their final bytes, modes and owners. The
 // record is checked with checkpoint.ValidatePublicationSnapshot, so a change
-// to the record format fails here instead of in the test that uses it.
+// to the record format fails here instead of in the test that uses it. It is
+// the record checkpoint.publishProvenance writes inside Store.Publish: the
+// canonical record of the published directory and its five objects,
+// newline-terminated, mode 0600.
 func writeFixturePublicationProvenance(t *testing.T, store string, m checkpoint.Manifest) {
 	t.Helper()
 	stat := func(path string) checkpoint.PublicationObject {
@@ -46,7 +49,12 @@ func writeFixturePublicationProvenance(t *testing.T, store string, m checkpoint.
 	if e = checkpoint.ValidatePublicationSnapshot(raw, m, record.Directory, record.Files); e != nil {
 		t.Fatal("fixture publication provenance does not validate", e)
 	}
-	if e = os.WriteFile(filepath.Join(store, m.CheckpointID+".provenance.json"), raw, 0600); e != nil {
+	path := filepath.Join(store, m.CheckpointID+".provenance.json")
+	if e = os.WriteFile(path, raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	// Exactly 0600 whatever the umask, as Publish leaves it.
+	if e = os.Chmod(path, 0600); e != nil {
 		t.Fatal(e)
 	}
 }
