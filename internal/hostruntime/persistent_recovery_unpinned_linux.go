@@ -37,8 +37,9 @@ type unpinnedKernel struct {
 	namespace func(context.Context, *os.File, ObjectIdentity, string) error
 	// cgroupRemove removes an empty runtime cgroup.
 	cgroupRemove func(string) error
-	// helperCgroup is the helper's own cgroup directory (option (b)).
-	helperCgroup func() (string, error)
+	// helperCgroupProcs reads cgroup.procs of the helper's own cgroup
+	// (option (b)).
+	helperCgroupProcs func() (string, error)
 }
 
 func interruptedUnpinnedResources(ctx context.Context, p Profile, id string, a unpinnedAttribution, drain bool) error {
@@ -78,18 +79,8 @@ func (k unpinnedKernel) withDefaults() unpinnedKernel {
 	if k.cgroupRemove == nil {
 		k.cgroupRemove = os.Remove
 	}
-	if k.helperCgroup == nil {
-		k.helperCgroup = func() (string, error) {
-			raw, e := os.ReadFile("/proc/self/cgroup")
-			if e != nil {
-				return "", e
-			}
-			line := strings.TrimSpace(string(raw))
-			if strings.Contains(line, "\n") || !strings.HasPrefix(line, "0::/") {
-				return "", ErrRecoveryRequired
-			}
-			return filepath.Join("/sys/fs/cgroup", filepath.Clean(strings.TrimPrefix(line, "0::"))), nil
-		}
+	if k.helperCgroupProcs == nil {
+		k.helperCgroupProcs = helperSupervisorProcs
 	}
 	return k
 }
@@ -526,11 +517,7 @@ func (k unpinnedKernel) poolOwnerLive(ctx context.Context, boot, owner string) (
 // helper or one of its children. A child of a dead helper is reparented, so
 // it fails this check while it lives.
 func (k unpinnedKernel) noOrphanHelperChildren(ctx context.Context) error {
-	dir, e := k.helperCgroup()
-	if e != nil {
-		return e
-	}
-	raw, e := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
+	raw, e := k.helperCgroupProcs()
 	if e != nil {
 		return e
 	}
@@ -540,15 +527,17 @@ func (k unpinnedKernel) noOrphanHelperChildren(ctx context.Context) error {
 		if e = ctx.Err(); e != nil {
 			return e
 		}
+		// Only the kernel's canonical decimal form: a "+5" or "05" that
+		// Atoi accepts would name no /proc entry and be skipped as gone.
 		pid, e := strconv.Atoi(field)
-		if e != nil || pid < 1 {
+		if e != nil || pid < 1 || strconv.Itoa(pid) != field {
 			return ErrRecoveryRequired
 		}
 		if pid == self {
 			seen = true
 			continue
 		}
-		stat, e := os.ReadFile(filepath.Join(k.procRoot, field, "stat"))
+		stat, e := os.ReadFile(filepath.Join(k.procRoot, strconv.Itoa(pid), "stat"))
 		if os.IsNotExist(e) {
 			continue
 		}
@@ -571,6 +560,28 @@ func (k unpinnedKernel) noOrphanHelperChildren(ctx context.Context) error {
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+// helperSupervisorProcs is the production helperCgroupProcs. The helper
+// serves from its delegated supervisor leaf (PrepareDelegatedCgroups moves it
+// there and verifyDelegatedCgroups requires it before any persistent create),
+// so the leaf is a constant path rather than one read back from
+// /proc/self/cgroup; a helper anywhere else refuses.
+func helperSupervisorProcs() (string, error) {
+	member, e := cgroupRead("/proc/self/cgroup")
+	if e != nil {
+		return "", e
+	}
+	if !helperSupervisorMember(member) {
+		return "", ErrRecoveryRequired
+	}
+	return cgroupRead(filepath.Join(DelegatedCgroupRoot, "supervisor", "cgroup.procs"))
+}
+
+// helperSupervisorMember: /proc/self/cgroup names exactly the delegated
+// supervisor leaf (the kernel ends the line with a newline).
+func helperSupervisorMember(raw string) bool {
+	return strings.TrimSpace(raw) == "0::"+delegatedCgroupRelative+"/supervisor"
 }
 
 // DraftUnpinnedCreateEvidence is the read-only first step of LNX-18 option

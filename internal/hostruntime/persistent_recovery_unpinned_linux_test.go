@@ -198,7 +198,7 @@ func newUnpinnedFixture(t *testing.T) *unpinnedFixture {
 			}
 			return os.Remove(path)
 		},
-		helperCgroup: func() (string, error) { return f.helper, nil },
+		helperCgroupProcs: func() (string, error) { return cgroupRead(filepath.Join(f.helper, "cgroup.procs")) },
 	}
 	f.a = unpinnedAttribution{Kind: AttributionKernelIntent, SHA256: strings.Repeat("1", 64), BootID: boot, Helper: helper}
 	return f
@@ -417,6 +417,28 @@ func TestN3UnpinnedKernelRefusals(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		// Init (not this helper's child) written in a form Atoi accepts but
+		// the kernel never writes: it must not be skipped as a gone process.
+		{"evidence-orphan-pid-leading-zero", func(t *testing.T, f *unpinnedFixture) {
+			f.evidence()
+			if e := os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), []byte(fmt.Sprintf("%d\n01\n", os.Getpid())), 0644); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"evidence-orphan-pid-plus-sign", func(t *testing.T, f *unpinnedFixture) {
+			f.evidence()
+			if e := os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), []byte(fmt.Sprintf("%d\n+1\n", os.Getpid())), 0644); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		// The kernel lists a process outside the reader's PID namespace as
+		// 0. It names no /proc entry, so it must refuse, not count as gone.
+		{"evidence-orphan-pid-zero", func(t *testing.T, f *unpinnedFixture) {
+			f.evidence()
+			if e := os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), []byte(fmt.Sprintf("%d\n0\n", os.Getpid())), 0644); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"evidence-helper-not-in-unit", func(t *testing.T, f *unpinnedFixture) {
 			f.evidence()
 			if e := os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), nil, 0644); e != nil {
@@ -439,6 +461,46 @@ func TestN3UnpinnedKernelRefusals(t *testing.T) {
 				t.Fatal("a refused recovery removed the cgroup", e)
 			}
 		})
+	}
+}
+
+// TestN3HelperCgroupProcsRequiresSupervisorLeaf: the production seam reads
+// only the delegated supervisor leaf, a constant path, and refuses a helper
+// that is not a member of exactly that leaf instead of following
+// /proc/self/cgroup elsewhere.
+func TestN3HelperCgroupProcsRequiresSupervisorLeaf(t *testing.T) {
+	member, e := cgroupRead("/proc/self/cgroup")
+	if e != nil {
+		t.Skip("no /proc/self/cgroup:", e)
+	}
+	if helperSupervisorMember(member) {
+		t.Skip("the test runs inside the helper's supervisor leaf")
+	}
+	if _, e := (unpinnedKernel{}).withDefaults().helperCgroupProcs(); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatalf("outside the supervisor leaf: %v, want ErrRecoveryRequired", e)
+	}
+}
+
+// TestN3HelperSupervisorMember: the membership rule on the exact text an
+// installed helper reads (the test process cannot join the real leaf).
+func TestN3HelperSupervisorMember(t *testing.T) {
+	leaf := "0::/system.slice/agents-cloud-helper.service/supervisor"
+	if !helperSupervisorMember(leaf+"\n") || !helperSupervisorMember(leaf) {
+		t.Fatal("the installed helper's own membership refused")
+	}
+	for _, raw := range []string{
+		"",
+		"0::/\n",
+		"0::/system.slice/agents-cloud-helper.service\n",
+		leaf + "/x\n",
+		leaf + "x\n",
+		"0::/system.slice/other.service/supervisor\n",
+		"1:name=systemd:/x\n" + leaf + "\n",
+		leaf + "\n1:name=systemd:/x\n",
+	} {
+		if helperSupervisorMember(raw) {
+			t.Fatalf("accepted %q", raw)
+		}
 	}
 }
 
@@ -486,6 +548,23 @@ func TestN3UnpinnedKernelPIDReuseAndHelperChildren(t *testing.T) {
 		}
 		if e := f.run(false); e != nil {
 			t.Fatal("the helper's own child refused", e)
+		}
+	})
+	t.Run("evidence-exited-pid-in-unit", func(t *testing.T) {
+		// A listed process that exited before its stat was read is gone,
+		// not an orphan. pid_max itself never names a process.
+		raw, e := os.ReadFile("/proc/sys/kernel/pid_max")
+		if e != nil {
+			t.Skip("no pid_max:", e)
+		}
+		gone := strings.TrimSpace(string(raw))
+		f := newUnpinnedFixture(t)
+		f.evidence()
+		if e := os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), []byte(fmt.Sprintf("%d\n%s\n", os.Getpid(), gone)), 0644); e != nil {
+			t.Fatal(e)
+		}
+		if e := f.run(false); e != nil {
+			t.Fatal("an exited process refused", e)
 		}
 	})
 	t.Run("evidence-reparented-orphan-in-unit", func(t *testing.T) {
