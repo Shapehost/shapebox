@@ -19,8 +19,8 @@ const nodeRevokeCheckpointHoldsVersion = 89
 // TestNodeRevokeCheckpointHoldsMigration pins 0089's identity, upgrades a
 // version-88 schema and checks the record's guards: a row only for a revoked
 // node, at least one hold, and no UPDATE, DELETE or TRUNCATE. The revoke gate
-// that writes it is exercised in internal/enrollment
-// (checkpoint_holds_integration_test.go).
+// that writes it is exercised in internal/machines
+// (checkpoint_revoke_gate_integration_test.go).
 func TestNodeRevokeCheckpointHoldsMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
