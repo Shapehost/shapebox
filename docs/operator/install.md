@@ -65,6 +65,15 @@ Source: [control-plane setup](../control-plane-local-setup.md),
 - The control plane applies the embedded, checksum-verified migrations at startup
   (`migrations.Apply`). See [upgrade](upgrade.md#control-plane) for what that
   means for later releases.
+- Recommended: the **database role split** (SEC-07,
+  [audit log](audit.md#database-role-split)). An owner role owns the database
+  and applies the migrations with `vmctl db migrate --config FILE`, run as
+  `root` (or another account the control plane is not) with the owner's URL in
+  a root-owned `migration_database_url_file`. The control plane logs in as a
+  separate runtime role (`database_runtime_role`) that can only append audit
+  events; with the split it does not migrate at start, and `vmctl bootstrap`
+  does not either, so run `vmctl db migrate` before both. Without the split
+  every control-plane start logs `audit_role_split: off:`.
 
 ### Execution signing key
 
