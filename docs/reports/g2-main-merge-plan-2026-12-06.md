@@ -280,7 +280,8 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
   - Command receipts are idempotent across node-agent restart; certificate recovery (CKP-17,
     LAB-25).
   - `nodeteardown` plans are read-only until apply, and apply is allowlisted.
-- **Tests:** `./internal/nodeclient` with `-timeout 60m` (about 28.5 min alone, TST-137);
+- **Tests:** `./internal/nodeclient` with a tmpfs `TMPDIR` (`/tmp/w` on labci: about 9 min with
+  `-race`) and `-timeout 60m` (a disk `TMPDIR` takes about 35 min with `-race`; TST-137, #976);
   `./cmd/node-agent/...`, `./internal/nodepki/...`, `./internal/noderelay/...`,
   `./internal/nodeteardown/...`; enrollment PG in A3.
 - **Estimate:** 2 reviewer-days; about 2 lab lane-hours.
