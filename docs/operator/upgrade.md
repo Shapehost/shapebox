@@ -25,6 +25,30 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
 - **Journal replay is not an upgrade.** Replaying the same plan re-verifies the
   completed install and its live health. It never replaces generated
   configuration, never re-enrolls, and never changes binaries.
+- **The helper unit sets `OOMPolicy=continue`** (owner decision U4, register
+  [INS-37](../security/findings-register.md#ins-37),
+  [INS-04 map](../ins-04-oom-capacity.md#oompolicycontinue-on-every-helper-unit-ins-37)).
+  From this release, every rendered `agents-cloud-helper.service` has that
+  line, so systemd does not stop the helper unit, and every co-tenant microVM
+  with it, when the kernel OOM-kills one VMM. An OOM kill of the helper
+  process itself still restarts the unit and ends every VMM. Nothing restarts
+  the killed VM and nothing releases its compute: it stays held until the
+  machine is stopped or deleted, as before.
+  - **Earlier plans no longer validate.** The unit bytes are part of the plan,
+    so this is the same as any unit template change. A plan written by an
+    earlier `vmctl node service-plan` without `helper_memory_limit` is refused
+    by this release's `vmctl` with `unit template mismatch`. That covers
+    `service-apply --plan` (fresh and replay) and `node teardown-plan` /
+    `teardown-apply --install-plan` (refusal `invalid_install_plan`). Replay,
+    verify and tear down such an installation with the `vmctl` of the release
+    that wrote its plan. Plans with `helper_memory_limit: true` already
+    rendered the line and keep their bytes and digest.
+  - **Existing installations are not changed in place.** There is no
+    supported drop-in: replay refuses any drop-in on the owned units. On
+    systemd 243 and later (Ubuntu 24.04 has 255), the earlier unit's implicit
+    policy already resolves to `continue` because the unit sets `Delegate=`.
+    Check with `systemctl show agents-cloud-helper.service -p OOMPolicy`. A
+    fresh installation of this release makes the line explicit.
 - Helper-only changes on the same host and boot have a separate, explicit
   **checkpoint transition** protocol
   ([design](../checkpoint-helper-upgrade-compatibility-design.md),
