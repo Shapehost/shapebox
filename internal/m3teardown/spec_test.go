@@ -658,8 +658,21 @@ func TestHelperDelegationMatchesProduct(t *testing.T) {
 		t.Fatal("helper delegation constants differ from the product")
 	}
 	units := read(t, "../serviceinstall/units.go")
-	node := units[strings.Index(units, "node := `"):strings.Index(units, "helper := `")]
-	helper := units[strings.Index(units, "helper := `"):strings.Index(units, "if p.Forwarding != nil")]
+	// Only the raw string literal of each unit: a comment between the
+	// literals (INS-37 explains OOMPolicy next to "Delegate=") is not unit text.
+	unitLiteral := func(name string) string {
+		start := strings.Index(units, name+" := `")
+		if start < 0 {
+			t.Fatalf("units.go no longer declares %s as a raw string literal", name)
+		}
+		body := units[start+len(name+" := `"):]
+		end := strings.Index(body, "`")
+		if end < 0 {
+			t.Fatalf("units.go: unterminated %s literal", name)
+		}
+		return body[:end]
+	}
+	node, helper := unitLiteral("node"), unitLiteral("helper")
 	if strings.Contains(node, "Delegate") || !strings.Contains(node, "ProtectControlGroups=yes") || !strings.Contains(node, "User=61002") {
 		t.Fatal("node unit could leave its unit cgroup")
 	}
