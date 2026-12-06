@@ -231,8 +231,9 @@ These apply to every explicit recovery, not only N3's:
 2. A zero-length recovered `stopped.json` is unlinked and republished only
    when this exact request's committed receipt binds its bytes
    (`discardUnpublishedRecoveredStop`). Without that receipt it stays
-   refused. N3's text does not name this record; see the register's
-   [LNX-19](security/findings-register.md#lnx-19) row.
+   refused. N3's text does not name this record; the owner accepted this
+   rule on 2026-12-06 (register row
+   [LNX-21](security/findings-register.md#lnx-21)).
 3. `readInterruptedOwnership` syncs the ownership directory before a
    recovery reports success, so a failed kernel-intent write's name is
    durable.
