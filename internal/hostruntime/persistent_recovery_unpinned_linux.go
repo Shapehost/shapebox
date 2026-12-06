@@ -572,10 +572,16 @@ func helperSupervisorProcs() (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if strings.TrimSpace(member) != "0::"+delegatedCgroupRelative+"/supervisor" {
+	if !helperSupervisorMember(member) {
 		return "", ErrRecoveryRequired
 	}
 	return cgroupRead(filepath.Join(DelegatedCgroupRoot, "supervisor", "cgroup.procs"))
+}
+
+// helperSupervisorMember: /proc/self/cgroup names exactly the delegated
+// supervisor leaf (the kernel ends the line with a newline).
+func helperSupervisorMember(raw string) bool {
+	return strings.TrimSpace(raw) == "0::"+delegatedCgroupRelative+"/supervisor"
 }
 
 // DraftUnpinnedCreateEvidence is the read-only first step of LNX-18 option
