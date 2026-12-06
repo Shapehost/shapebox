@@ -18,7 +18,8 @@ package localhelper
 // disposal, publication-restore abort, warm file stream) do not consult the
 // current generation by design and rely on their journals. The read-only
 // suspend recovery probe (CKP-105 follow-up S2) is historical too: it must
-// observe an owner that a helper restart or a reboot lost.
+// observe an owner that a helper restart or a reboot lost. The suspend abort
+// (S3) binds the current generation: it acts on a live paused guest.
 
 import (
 	"bytes"
@@ -58,7 +59,7 @@ var sec15P4Scopes = []string{
 	executiongrant.CheckpointTransitionOwnershipObservationScope, executiongrant.CheckpointTransitionCleanupScope, executiongrant.CheckpointTransitionCollectScope,
 	executiongrant.CheckpointTransitionTerminalPrepareScope, executiongrant.CheckpointTransitionTerminalScope, executiongrant.CheckpointTransitionResumeScope, executiongrant.CheckpointTransitionPrepareScope,
 	executiongrant.CheckpointDiscoveryScope, executiongrant.CheckpointSuspendScope, executiongrant.CheckpointResumeScope, executiongrant.CheckpointCollectScope, executiongrant.CheckpointCleanupScope,
-	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointAbortScope,
+	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointSuspendAbortScope, executiongrant.CheckpointAbortScope,
 	executiongrant.CheckpointResumeDisposalScope, executiongrant.CheckpointResumeDisposalPrepareScope, executiongrant.CheckpointResumeRetirementScope, executiongrant.CheckpointResumeRetirementPrepareScope,
 	executiongrant.CheckpointColdRecoveryScope, executiongrant.CheckpointColdDisposalScope, executiongrant.CheckpointColdLaunchRecoveryScope, executiongrant.CheckpointColdContainedRecoveryScope,
 }
@@ -154,6 +155,21 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
 			},
 			post: sec15P4Post(checkpointPrefix + "suspend-recovery-probe"), calls: func() int { return f.calls }})
+	}
+	{
+		// CKP-105 follow-up S3: the suspend abort binds the abort operation
+		// and, at the helper, the current host generation: a replay after a
+		// reboot or a helper restart is refused before the manager.
+		s := sec15Signer(t)
+		c := helperSuspendAbortCommand()
+		src := c.Suspend().Source
+		f := &suspendAborterFake{}
+		out = append(out, sec15P4Route{name: "checkpoint-suspend-abort", scope: executiongrant.CheckpointSuspendAbortScope, hash: c.SHA256(), node: src.NodeID, generation: src.NodeGenerationSHA256, operation: c.OperationID, signer: s, current: true,
+			body: func(g executiongrant.Grant) any { return RuntimeSuspendAbortRequest{Command: c, Grant: g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) { return runtimeObservation(), nil }}
+			},
+			post: sec15P4Post(checkpointPrefix + "suspend-abort"), calls: func() int { return f.calls }})
 	}
 	{
 		s := sec15Signer(t)
@@ -303,7 +319,7 @@ func sec15P4StrictBodies(t *testing.T, raw []byte) (roundTrip []byte, refused ma
 
 func TestSEC15Part4HelperRoutesBindExactlyTheirFamily(t *testing.T) {
 	routes := sec15P4Routes(t)
-	if len(routes) != 9 {
+	if len(routes) != 10 {
 		t.Fatal("routes", len(routes))
 	}
 	for _, r := range routes {

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
@@ -181,33 +180,7 @@ func (f *PersistentFleet) ProbeSuspendRecovery(ctx context.Context, q SuspendRec
 	if !q.ValidAt(time.Now().UTC()) {
 		return zero, ErrInvalid
 	}
-	s := q.Suspend.Source
-	f.mu.Lock()
-	entries, err := f.entries()
-	if err != nil {
-		f.mu.Unlock()
-		return zero, err
-	}
-	entry, ok := entries[s.StartOperationID]
-	if !ok || entry.CommandSHA256 != s.StartCommandSHA256 || entry.Owner != s.DiskOwnerOperationID {
-		f.mu.Unlock()
-		return zero, ErrProfileConflict
-	}
-	m := f.managers[entry.Owner]
-	if m == nil {
-		// Do not use manager(): it creates directories and starts sweepers.
-		p := f.p
-		p.RuntimeProfile = cloneRuntimeProfile(entry.RuntimeProfile)
-		p.RuntimeProfileSHA256 = entry.RuntimeProfileSHA256
-		p.Workspace = filepath.Join(f.dir, entry.Owner)
-		p.UID = entry.RuntimeUID
-		p.GID = entry.RuntimeGID
-		p.PersistentNetworkMode = entry.NetworkMode
-		p.networkWorkspace = f.p.Workspace
-		m = &PersistentManager{ctx: f.ctx, p: p}
-	}
-	call, done, err := f.beginRecoveryObservationLocked(ctx, entry.Owner)
-	f.mu.Unlock()
+	m, call, done, err := f.suspendRecoveryManager(ctx, q.Suspend.Source)
 	if err != nil {
 		return zero, err
 	}
