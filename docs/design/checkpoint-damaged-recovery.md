@@ -179,8 +179,8 @@ Under the helper lifecycle lock, with the same lock order as claim, the helper p
 
 The diagnosis can never authorize a claim, a launch, a removal or a release. It may run
 again: it is not single-use, and each run gets a new challenge. **A D5 is diagnosed at
-least twice** (proposed: 3 diagnoses at least 10 minutes apart, **HUMAN** for the
-numbers). It is classed as persistent only if every diagnosis reports `unreadable` for
+least twice** (3 diagnoses at least 10 minutes apart, **HUMAN**, decided as Q4e on 2026-12-06,
+configurable). It is classed as persistent only if every diagnosis reports `unreadable` for
 the same object and the same errno class. Until then the machine stays held.
 
 The CP stores each accepted diagnosis in `checkpoint_damage_diagnoses`, bounded at 64 KiB
@@ -257,7 +257,7 @@ about the RAM, which is lost in every class.
 |---|---|---|
 | Cold restart from the last good disk | The existing cold recovery ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md)), driven by the damage fence instead of an abort, and sourced from the authentic pair of §2.3. A fresh owner, assignment and workspace; generation + 1; RAM and processes lost; crash-consistent disks; the tenant gives an explicit acknowledgment The option offered first whenever an authentic pair exists and the fenced checkpoint is the machine's current checkpoint. It is never started automatically, and never offered for a superseded checkpoint (D8(b), D8(c)), where it would roll the machine back to older disks |
 | Re-capture | A fresh checkpoint of the original runtime | **Rejected for every class.** Every held class is found after the source exit (ownership `source_exited`), so the RAM it would capture no longer exists. After a cold restart the tenant can suspend the new incarnation normally, but only once lifecycle parity for v6 cold-recovered machines lands ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md): "CP rejects subsequent Start and Suspend") |
-| Checkpoint lost with machine reset | Tenant-visible `checkpoint_lost`. The tenant either deletes the machine, or resets it to fresh template disks with an explicit acknowledgment that disk data is lost (**HUMAN**: whether reset is offered at all) | Only when no authentic pair exists |
+| Checkpoint lost with machine reset | Tenant-visible `checkpoint_lost`. The tenant either deletes the machine, or resets it to fresh template disks with an explicit acknowledgment that disk data is lost (**HUMAN**, decided as Q2: reset is not offered in beta) | Only when no authentic pair exists |
 | Operator disposal | A platform operator removes held bytes that no typed tenant path can prove, using a plan and an apply (§5) | Tamper-signal classes and legacy checkpoints, after the tenant's choice |
 
 ### 3.2 Choice per class
@@ -351,7 +351,7 @@ path for typed collection.
 | Project writer | `checkpoint-damage-fence` (`vmctl checkpoint-damage-fence`) | Accepted diagnosis; machine `resuming` or a stuck D8 operation |
 | Project writer | `checkpoint-cold-recover --source=owner-disks\|checkpoint-disks --acknowledge-process-loss` | Fence complete and not `superseded`; the fenced checkpoint is the machine's current checkpoint; the diagnosis shows the named source is authentic |
 | Project writer | `checkpoint-delete` | Fence complete. Runs the typed damaged collection, or stops at `awaiting_operator_disposal` for D4, D6 and D7 |
-| Project writer | `checkpoint-reset --acknowledge-disk-loss` (**HUMAN**: offered at all?) | `checkpoint_lost` |
+| Project writer | `checkpoint-reset --acknowledge-disk-loss` (**HUMAN**, decided as Q2: not in beta) | `checkpoint_lost` |
 | Platform operator | `checkpoint-damage-dispose plan` / `apply` (§5) | §5.1 |
 
 ### 4.2 States
@@ -363,7 +363,7 @@ extended per migration, for example `migrations/0037_checkpoint_prelaunch.sql:3`
   and delete actions.
 - `checkpoint_lost`: no authentic pair exists. Delete, and optionally reset, are offered.
 - `awaiting_operator_disposal`: the tenant has deleted or recovered, but the bytes wait
-  for an operator. The machine is billed **HUMAN**-defined (proposed: it is not charged
+  for an operator. The machine is billed as **HUMAN** Q7 decided on 2026-12-05 (it is not charged
   to the tenant's quota once the tenant's own data path is closed. The operator's hold is
   charged to a platform account instead. This needs the accounting split in S5).
   Machine delete stays refused while a checkpoint hold remains, as today
@@ -389,8 +389,8 @@ A REV_S3 web UI and CLI show unknown states through the default branch with no a
 - When an operator applies a disposal that touches the tenant's checkpoint, a second
   event `machine.checkpoint_disposed` carries the receipt hash and time.
 
-**HUMAN** decides whether data loss is visible to the tenant at all. The proposed
-default is yes, always, and §6 Q1 states the alternative.
+**HUMAN** decided (Q1, 2026-12-05) that data loss is always visible to the tenant,
+with the class-level reason and the disposal receipt hash.
 
 ## 5. Safety rules for the new destructive operator action
 
@@ -440,10 +440,10 @@ and teardown tools (plan hash → receipt hash).
   explicitly retained (manifest copy, ownership journal, receipts, and the source pair if
   it is still a candidate), the CP holds it would release, and `PlanSHA256`
   (domain-separated).
-- The plan expires after a short window (proposed 15 minutes, **HUMAN**). The CP stores
+- The plan expires after a short window (15 minutes, **HUMAN**, decided as Q4c, configurable). The CP stores
   it immutably.
 
-**Approve** (**HUMAN**: whether this is required): a second platform administrator,
+**Approve** (**HUMAN**, decided as Q3: required for D4 and D7): a second platform administrator,
 different from the planner, approves the exact `PlanSHA256`. With a one-person rule, the
 planner's own apply is the approval.
 
@@ -470,7 +470,7 @@ receipt's `CompletedAt`.
 The CP keeps immutable rows: diagnosis, fence command and receipt, plan, approvals
 (actor, time, reason), every grant issued (at most 16 per disposal, as in the resume
 disposal), and the receipt. All of them stay queryable by operators for the retention
-period (**HUMAN**).
+period (**HUMAN**, decided as Q4d: at least 1 year and for the life of the machine row).
 
 The receipt binds:
 
