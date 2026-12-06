@@ -426,34 +426,36 @@ func TestApplyForRuntimeMigratesAndRaisesTheFloor(t *testing.T) {
 // and head checks, because 0092 pins their search_path with pg_temp last.
 func TestAuditTriggersIgnoreTemporaryTables(t *testing.T) {
 	f, ctx := splitDatabase(t)
-	var config string
-	if err := f.Admin.QueryRowContext(ctx, `SELECT array_to_string(proconfig,';') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname='check_audit_chain_head'`, f.Schema).Scan(&config); err != nil || config != "search_path="+f.Schema+", pg_temp" {
-		t.Fatalf("check_audit_chain_head config %q: %v", config, err)
-	}
 	conn, err := f.Runtime.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	zero, hash, fake := strings.Repeat("00", 32), strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	zero, hash, fake, next := strings.Repeat("00", 32), strings.Repeat("ab", 32), strings.Repeat("cd", 32), strings.Repeat("ef", 32)
 	insert := `INSERT INTO ` + f.Schema + `.audit_events(seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details,prev_hash,row_hash) VALUES($1,md5(random()::text),1,clock_timestamp(),'system','test','none','','\x'::bytea,false,'node.revoke','succeeded','','','node','n','','','{}',decode($2,'hex'),decode($3,'hex'))`
 	if _, err = conn.ExecContext(ctx, insert, 1, zero, hash); err != nil {
 		t.Fatal(err)
 	}
+	// Without the pin, this temporary table is searched first by the
+	// triggers: seq 100 exists there and nothing later does.
 	if _, err = conn.ExecContext(ctx, `CREATE TEMP TABLE audit_events(seq bigint, row_hash bytea)`); err != nil {
 		t.Fatal("the runtime role may create temporary tables by default", err)
 	}
-	if _, err = conn.ExecContext(ctx, `INSERT INTO pg_temp.audit_events VALUES (100, decode($1,'hex')), (200, decode($1,'hex'))`, fake); err != nil {
+	if _, err = conn.ExecContext(ctx, `INSERT INTO pg_temp.audit_events VALUES (100, decode($1,'hex'))`, fake); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = conn.ExecContext(ctx, `UPDATE `+f.Schema+`.audit_chain_head SET seq=100,row_hash=decode($1,'hex')`, fake); sqlState(err) != "23514" {
 		t.Fatal("head moved to a row only a temporary table holds", err)
 	}
-	if _, err = conn.ExecContext(ctx, insert, 201, fake, hash); sqlState(err) != "23514" {
-		t.Fatal("unlinked event accepted through a temporary table", err)
+	if _, err = conn.ExecContext(ctx, insert, 101, fake, next); sqlState(err) != "23514" {
+		t.Fatal("event linked to a row only a temporary table holds", err)
 	}
-	var seq int64
-	if err = f.Admin.QueryRowContext(ctx, `SELECT seq FROM `+f.Schema+`.audit_chain_head`).Scan(&seq); err != nil || seq != 0 {
-		t.Fatal("head", seq, err)
+	var seq, rows int64
+	if err = f.Admin.QueryRowContext(ctx, `SELECT (SELECT seq FROM `+f.Schema+`.audit_chain_head),(SELECT count(*) FROM `+f.Schema+`.audit_events)`).Scan(&seq, &rows); err != nil || seq != 0 || rows != 1 {
+		t.Fatal("head or rows changed", seq, rows, err)
+	}
+	var config string
+	if err = f.Admin.QueryRowContext(ctx, `SELECT array_to_string(proconfig,';') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname='check_audit_chain_head'`, f.Schema).Scan(&config); err != nil || config != "search_path="+f.Schema+", pg_temp" {
+		t.Fatalf("check_audit_chain_head config %q: %v", config, err)
 	}
 }
