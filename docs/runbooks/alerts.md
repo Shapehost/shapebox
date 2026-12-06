@@ -512,7 +512,7 @@ node CA … cannot cover a node certificate` at startup in this state.
 
 The three node CA gauges are NaN only when no node CA is configured. A
 configured CA that cannot be read or loaded stops the control plane at
-startup (`cmd/control-plane/main.go:121-144`), so
+startup (`cmd/control-plane/main.go:136-156`), so
 [AgentsCloudControlPlaneDown](#agentscloudcontrolplanedown) fires instead. A
 configuration that drops `node_ca_cert_file` leaves NaN and no CA alert;
 nodes then fail mutual TLS and

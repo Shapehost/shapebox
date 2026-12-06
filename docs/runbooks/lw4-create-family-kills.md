@@ -334,7 +334,7 @@ pair within a fixed tolerance. The node caches these values. The helper
 values are polled on their own 30 s ticker
 (`cmd/node-agent/helper_metrics.go:24`). The cgroup, OOM and filesystem
 values are refreshed once per run-loop iteration, after the heartbeat and the
-reconcile, followed by a 30 s sleep (`cmd/node-agent/main.go:681-711`). Their
+reconcile, followed by a 30 s sleep (`cmd/node-agent/main.go:682-712`). Their
 interval is therefore 30 s plus that iteration's work, not at most 30 s as
 [observability, node agent](../observability.md#node-agent) puts it.
 So the payload reads the host, waits 35 s, scrapes, and reads the host again.
