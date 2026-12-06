@@ -166,8 +166,8 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    function the runtime role owns, an audit trigger function without a pinned `search_path`
    (migration `0092` pins it), a view over an audit table, a `SECURITY DEFINER`
    function, an `audit_*` table without a rule, a relation the owner role does not own,
-   membership of a role with `TEMPORARY`, or `TEMPORARY` that the revoke could not take
-   away because the owner role does not own the database)
+   membership of the database owner or of a role with `TEMPORARY`, or `TEMPORARY` that
+   the revoke could not take away because the owner role does not own the database)
    fails with `database runtime role refused: <reason>` and applies nothing. In the last
    case, either make the owner role the database's owner (`ALTER DATABASE … OWNER TO
    agents_cloud_owner`) or have the administrator run `REVOKE TEMPORARY ON DATABASE …

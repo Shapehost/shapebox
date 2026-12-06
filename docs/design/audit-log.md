@@ -1215,7 +1215,11 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     and temporary `audit_events` and `audit_chain_head` in the only pooled session, the
     configured writer, the schema-less writer and the verifier use the real tables, and
     an injected `search_path` with `pg_temp` first is refused without a configured
-    schema and ignored with one.
+    schema and ignored with one. The fixture (`internal/rolesplittest`) now gives each
+    split its own database owned by the owner role, as the set-up does, and both the run
+    and the start name a runtime role that is a member of the database owner before its
+    privileges. A mutation pass killed 17 of 17 mutants, each by a test failure (the
+    control-plane recorder mutant first failed to build and was rewritten).
 
 **Until S2 the chain is not tamper-evident against a database writer.** With the role
 split the CP's own credential is no longer such a writer; the owner role and a superuser
