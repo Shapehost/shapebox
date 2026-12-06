@@ -35,3 +35,21 @@ Each group selects tests with `-run`, so `TestMain` reports a missing environmen
 ## nodeclient
 
 `./internal/nodeclient` needs no split: on a tmpfs `TMPDIR` the whole package runs with `-race` in under 10 minutes. On a disk `TMPDIR` its fsyncs make it take 24 to 34 minutes, so there it needs `-timeout 60m`. On `labci-run.sh` use `TMPDIR=/tmp/w` (tmpfs), not `/root/tmp`. See [docs/testing/nodeclient-test-environment.md](../../docs/testing/nodeclient-test-environment.md) ([TST-137](../../docs/security/findings-register.md#tst-137)).
+
+## doc_citations.py
+
+Documents cite code as `` `path/to/file.go:123` `` (also `:12-30`, a comma list, or a bare `` `:45` `` that continues a file cited earlier in the same paragraph or table row). Code moves under them all the time. `doc_citations.py` scans every non-dated document (`README.md`, `SECURITY.md` and `docs/**/*.md`, except `docs/reports/**/*-YYYY-MM-DD.md`, the historical `docs/runbooks/m5-*.md` and anything under `private/`) and checks each citation two ways:
+
+- **history:** `git blame` names the commit that wrote the citing line, and `git diff -U0` from there follows the cited lines to the working tree: `same`, `moved` (unchanged, new line numbers), `relocated` (each end line occurs once in the file), `fuzzy` (an end line was edited; the most similar added line stands in) or `changed`;
+- **content:** identifiers and quoted phrases written just before the citation must appear on the cited lines (`ok`, `near`, `stale` with candidate lines, `absent`, or `unchecked` when the text names nothing).
+
+Only a whole code span with a source or document extension counts, so `127.0.0.1:18443`, URLs, times and ratios are never citations. A citation written `` `path:N` at `<commit>` `` records that commit's line on purpose (a frozen release, an older base): it is checked against that commit and never re-mapped. A document holding `<!-- citations pinned at <commit> -->` pins all its citations that way.
+
+```sh
+python3 scripts/ci/doc_citations.py                  # report suspect citations; exit 1 if any is broken
+python3 scripts/ci/doc_citations.py --fix            # rewrite moved and relocated ones in place
+python3 scripts/ci/doc_citations.py --fix --fix-fuzzy  # also fuzzy ones: review that diff line by line
+python3 -I -B scripts/ci/test_doc_citations.py       # its tests (Python 3.9+)
+```
+
+Run it on a committed tree (uncommitted citing lines have no history), and review `--fix` like any other change. Everything it does not fix is listed for a manual check: re-point those by content. `go test ./internal/docscheck` (`TestDocCitations`, in CI's `lint` job) is the cheap guard: every unpinned citation must name an existing file and a non-blank line range inside it.
