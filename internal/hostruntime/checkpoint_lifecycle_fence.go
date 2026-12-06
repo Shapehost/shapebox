@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 )
 
+// checkpointLifecycleFenceNames bounds the journal listing the fence reads.
+const checkpointLifecycleFenceNames = 8192
+
 // checkpointLifecycleFence prevents legacy cold lifecycle operations from
 // bypassing checkpoint ownership. Close/stopLocked deliberately remain unfenced
 // so service shutdown can still terminate an owned child.
@@ -30,8 +33,14 @@ func checkpointLifecycleFence(workspace string) error {
 	if err != nil || !os.SameFile(st, actual) {
 		return ErrRecoveryRequired
 	}
-	names, err := f.Readdirnames(1)
-	if len(names) != 0 || err != io.EOF {
+	names, err := f.Readdirnames(checkpointLifecycleFenceNames + 1)
+	if err != nil && err != io.EOF || len(names) > checkpointLifecycleFenceNames {
+		return ErrRecoveryRequired
+	}
+	// An owner whose only records are settled suspend aborts is an ordinary
+	// owner again (CKP-105 S3, docs/design/checkpoint-post-pause-recovery.md
+	// §4.4); anything else keeps the fence.
+	if len(names) != 0 && !settledSuspendJournal(path, names) {
 		return ErrRecoveryRequired
 	}
 	after, err := os.Lstat(path)

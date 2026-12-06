@@ -110,12 +110,24 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 				return zero, ErrSuspendIntentRetained
 			}
 		}
-		if prior, ok := graph.resumed[c.Source.StartOperationID]; ok {
+		// CKP-105 S3: an aborted suspend operation or checkpoint never
+		// publishes; only a new pair is admitted.
+		for id, old := range graph.settledSuspends {
+			if id == c.Source.SuspendOperationID || old.CheckpointID == c.CheckpointID {
+				return zero, ErrSuspendAborted
+			}
+		}
+		// Settled suspend aborts alone (graph.present false) leave an
+		// ordinary owner, as an empty journal does.
+		prior, resumed := graph.resumed[c.Source.StartOperationID]
+		if graph.present && resumed {
 			if prior.Command.SHA256() != c.Source.StartCommandSHA256 || prior.Command.Identity.MachineGeneration != c.Source.Generation || prior.Command.Identity.AssignmentID != c.Source.AssignmentID || prior.Command.Identity.AssignmentEpoch != c.Source.AssignmentEpoch {
 				return zero, ErrRecoveryRequired
 			}
-		} else if _, err := transitionSuspendParent(graph, c); err != nil {
-			return zero, err
+		} else if graph.present {
+			if _, err := transitionSuspendParent(graph, c); err != nil {
+				return zero, err
+			}
 		}
 	}
 	b, ok := m.session.(persistentCheckpointBackend)

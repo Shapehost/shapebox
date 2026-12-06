@@ -165,3 +165,67 @@ func TestSEC15SuspendRecoveryProbeAndSuspendGrantsAreDisjoint(t *testing.T) {
 		t.Fatalf("own probe grant: %d %s calls=%d", w.Code, w.Body.String(), observer.calls)
 	}
 }
+
+// CKP-105 follow-up S3: the suspend abort, the suspend and the suspend
+// recovery probe all name the same node and node generation, and the probe
+// and the suspend the same operation. No grant of one authorizes another,
+// whichever digest and operation it is signed over.
+func TestSEC15SuspendAbortGrantDisjointFromSuspendAndProbe(t *testing.T) {
+	s := sec15Signer(t)
+	observed := runtimeObservation()
+	c := helperSuspendAbortCommand()
+	suspend, probe := c.Suspend(), c.Observation.Probe
+	src := suspend.Source
+	now := time.Now().UTC()
+	sign := func(scope, hash, operation string) executiongrant.Grant {
+		g, e := s.SignCheckpoint(scope, hash, src.NodeID, src.NodeGenerationSHA256, operation, now, now.Add(20*time.Second))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return g
+	}
+	type grantCase struct{ scope, hash, operation string }
+	foreign := func(own string) []grantCase {
+		var out []grantCase
+		for _, scope := range []string{executiongrant.CheckpointSuspendScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointSuspendAbortScope, executiongrant.CheckpointAbortScope} {
+			if scope == own {
+				continue
+			}
+			for _, hash := range []string{suspend.SHA256(), probe.SHA256(), c.SHA256()} {
+				for _, op := range []string{src.SuspendOperationID, c.OperationID} {
+					out = append(out, grantCase{scope, hash, op})
+				}
+			}
+		}
+		return out
+	}
+	generation := func(context.Context) (hostruntime.GenerationObservation, error) { return observed, nil }
+	aborter := &suspendAborterFake{}
+	a := &runtimeHandler{manager: aborter, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: generation}
+	for _, g := range foreign(executiongrant.CheckpointSuspendAbortScope) {
+		if w := sec15Post(a, checkpointPrefix+"suspend-abort", RuntimeSuspendAbortRequest{Command: c, Grant: sign(g.scope, g.hash, g.operation)}); w.Code != 403 || aborter.calls != 0 {
+			t.Fatalf("%s grant reached the abort: %d calls=%d", g.scope, w.Code, aborter.calls)
+		}
+	}
+	// The abort's own scope over the suspend operation is not the abort's.
+	if w := sec15Post(a, checkpointPrefix+"suspend-abort", RuntimeSuspendAbortRequest{Command: c, Grant: sign(executiongrant.CheckpointSuspendAbortScope, c.SHA256(), src.SuspendOperationID)}); w.Code != 403 || aborter.calls != 0 {
+		t.Fatalf("abort grant over the suspend operation: %d", w.Code)
+	}
+	if w := sec15Post(a, checkpointPrefix+"suspend-abort", RuntimeSuspendAbortRequest{Command: c, Grant: sign(executiongrant.CheckpointSuspendAbortScope, c.SHA256(), c.OperationID)}); w.Code != 200 || aborter.calls != 1 {
+		t.Fatalf("own abort grant: %d %s calls=%d", w.Code, w.Body.String(), aborter.calls)
+	}
+	suspender := &sec15Part5Fake{}
+	h := &runtimeHandler{manager: suspender, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: generation}
+	for _, g := range foreign(executiongrant.CheckpointSuspendScope) {
+		if w := sec15Post(h, checkpointPrefix+"suspend", RuntimeCheckpointSuspendRequest{Command: suspend, Grant: sign(g.scope, g.hash, g.operation)}); w.Code != 403 || suspender.calls != 0 {
+			t.Fatalf("%s grant reached suspend: %d calls=%d", g.scope, w.Code, suspender.calls)
+		}
+	}
+	observer := &suspendRecoveryObserverFake{}
+	p := &runtimeHandler{manager: observer, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}}
+	for _, g := range foreign(executiongrant.CheckpointSuspendRecoveryProbeScope) {
+		if w := sec15Post(p, checkpointPrefix+"suspend-recovery-probe", RuntimeSuspendRecoveryProbeRequest{Probe: probe, Grant: sign(g.scope, g.hash, g.operation)}); w.Code != 403 || observer.calls != 0 {
+			t.Fatalf("%s grant reached the probe: %d calls=%d", g.scope, w.Code, observer.calls)
+		}
+	}
+}
