@@ -32,6 +32,10 @@ type Store struct {
 	// (SNP-06/SNP-13 S3); false is "off", the default. See
 	// publication_credential_holders.go.
 	collectorHoldersEnforce bool
+	// suspendAbortEnabled is checkpoint_suspend_abort (CKP-105 follow-up
+	// S4); false, the default, admits no suspend abort and signs no abort
+	// grant. See checkpoint_suspend_abort.go.
+	suspendAbortEnabled bool
 }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
@@ -79,8 +83,13 @@ type Template struct {
 	EffectiveNetworkLimits *runtimeprofile.NetworkLimits `json:"effective_network_limits,omitempty"`
 }
 type Machine struct {
-	ColdPending          bool       `json:"cold_pending"`
-	CheckpointHeld       bool       `json:"checkpoint_held"`
+	ColdPending    bool `json:"cold_pending"`
+	CheckpointHeld bool `json:"checkpoint_held"`
+	// SuspendAbortable is true when a project writer may abort the
+	// machine's failed suspend back to running now (CKP-105 follow-up S4):
+	// the abort is enabled and the suspend has an abortable observation that
+	// has not expired. Derived in List only.
+	SuspendAbortable     bool       `json:"suspend_abortable,omitempty"`
 	ColdRecovered        bool       `json:"cold_recovered"`
 	ColdSourceHeld       bool       `json:"cold_source_held"`
 	LifecycleOperationID string     `json:"lifecycle_operation_id,omitempty"`

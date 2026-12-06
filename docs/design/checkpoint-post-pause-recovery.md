@@ -4,7 +4,9 @@ Status: **Accepted (owner decisions of 2026-12-05, recorded in §8). Slices S0 a
 implemented in [#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged); S2
 implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2); S3 implemented in
 [#982](https://github.com/ccycv/agents-cloud/pull/982) (§10.3, merged); S5 split, its first part S5a (host
-recognition of a settled abort) implemented in [#986](https://github.com/ccycv/agents-cloud/pull/986) (§10.4).** S4, S5b and S6 are not implemented.
+recognition of a settled abort) implemented in [#986](https://github.com/ccycv/agents-cloud/pull/986) (§10.4). S4 (the control-plane abort)
+implemented in §10.5, **disabled by default** behind `checkpoint_suspend_abort` until the S0(a)
+real-Firecracker evidence has run in a lab window.** S5b and S6 are not implemented.
 #791 was design only.
 The owner accepted option B carried out as A, with D as the fallback (§4), and answered Q1–Q6
 (§8). Sections that said **HUMAN** now cite the decision. §7 is adjusted to the answers. §10
@@ -748,7 +750,7 @@ The questions as they were asked:
 - SEC-15 ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)): the two new scopes join
   the replay matrix, so S2 and S3 extend its tests.
 
-## 10. Implementation status (S0–S3, S5a)
+## 10. Implementation status (S0–S5a)
 
 ### 10.1 S0 and S1
 
@@ -1002,3 +1004,111 @@ abort beside a collected history accepted by the collected verifier and refused 
 
 **Lab evidence:** none (host-only; the S4 window covers it).
 
+
+### 10.5 S4
+
+S4 builds the control-plane abort of §4.1 and §4.3 on `codex/network-retention-integration` at
+`e4043325` (#986 merged). The owner decisions apply as worded: a project writer admits it (Q1);
+the failed suspend operation carries the tenant-visible reason (Q2); the tenant re-issues the
+suspend (Q5).
+
+**Disabled by default.** The helper's abort (S3) relies on S0(a): that Firecracker v1.16.0 serves
+one API request at a time, so an answered `Inspect` proves a cut `CreateFullSnapshot` has
+finished and cannot re-create its outputs after the abort removed them. S0's real-Firecracker test
+has not run (§10.1). So the control plane admits no abort, signs no abort grant and hands out no
+admitted abort unless its configuration sets `"checkpoint_suspend_abort": true`
+(`internal/config/config.go`; `Store.SetCheckpointSuspendAbort`). The operator guide
+([failed suspend abort](../operator/checkpoint-suspend-abort.md)) says to keep it off outside a lab
+until the S0(a) evidence exists, and again after any Firecracker upgrade until it is re-pinned.
+The tests enable it. An abort admitted while it was on stays `suspend_aborting`, with every hold,
+if it is turned off; a receipt or refusal the node already holds is still accepted.
+
+- **Migration** `0093_checkpoint_suspend_abort.sql` (the next contiguous number at commit time:
+  #988 claims 0093 as well and S5b likely 0094; whichever merges second renumbers). States
+  `suspend_aborting` (in `machine_checkpoint_active`) and `suspend_aborted` (terminal, not in it);
+  columns `suspend_abort_operation_id` (unique, references `operations`), `suspend_abort_command`,
+  `suspend_abort_receipt`, `suspend_abort_refusal`, `suspend_abort_refused_at`; pairing CHECKs, among
+  them that the command embeds the recorded `suspend_observation` exactly; the 0091 held-state CHECK
+  also admits a refused abort; and an update guard that makes command, receipt and refusal
+  write-once, keeps a settled abort settled, admits the abort only from `suspending` and lets
+  `suspend_aborting` leave only by its receipt or refusal. `CheckpointStates` gains both states.
+- **Admission** `POST /v1/projects/{p}/machines/{m}/checkpoint-suspend-abort` with a key
+  (`AbortCheckpointSuspend`, `internal/machines/checkpoint_suspend_abort.go`); `vmctl user
+  checkpoint-suspend-abort` (the flat verb style of `checkpoint-abort`, not §4.3's `checkpoint
+  abort-suspend`); the web UI's **Cancel failed suspend and resume**, offered when the machine list's
+  derived `suspend_abortable` is true. Order: project writer (`member(..., true)`), the machine in
+  the project, the key's advisory lock and replay, the flag, the project quota row, the node row
+  under `lockAdmissionNode` (CKP-104: a revoked node refuses), the machine row, the reboot fence,
+  the `suspending` checkpoint, the historical authority below, the node capability
+  `checkpoint_suspend_abort`, and a recorded abortable observation no older than
+  `SuspendAbortObservationLife` (5 min). It writes the operation
+  `machine.checkpoint.suspend_abort`, `SuspendAbortCommand{operation, observation, issued_at}` and
+  the audit event `checkpoint.suspend.abort`. Typed refusals keep the 409 class with a reason:
+  `suspend_abort_disabled`, `suspend_abort_node_unsupported`, `suspend_abort_observation_expired`.
+- **Historical authority** (`checkpointSuspendAbortCurrent`, §3.2): the recorded failure and no
+  suspend receipt; the machine still the suspend's source (operation, assignment, epoch,
+  generation), desired `suspended`, observed `running` or `recovery_required`; no stop row; machine
+  and checkpoint reservations held; the node not revoked and reporting the suspend's node
+  generation. No qualification freshness, `runtime_current` or `observed_at`.
+- **Grant** `suspend-abort-authorize`: the same authority, the flag and the capability; scope
+  `linux_checkpoint_suspend_abort`, the command digest, the node, the suspend's node generation and
+  the abort operation, 30 s.
+- **Delivery.** `checkpoints/next` hands out `suspend_aborting` first (with cleanup and the other
+  releases) and only while the flag is on and the node advertises the capability. The node
+  (`internal/nodeclient/checkpoint_suspend_abort.go`) journals the phase `suspend-abort`, looks the
+  abort up once, checks the grant's binding, journals its intent, calls the helper and journals the
+  receipt or the typed refusal before telling the CP; after a lost response it adopts only a
+  receipt of exactly this command. On the acknowledgement it drops the retained suspend's own
+  journal record (and with it the S1 failure record).
+- **Completion** `suspend-abort-complete` (`CompleteCheckpointSuspendAbort`), once; an identical
+  receipt replays, any other conflicts. In one transaction: `suspend_aborted`; the checkpoint
+  reservation released with the proof kind `checkpoint_suspend_abort`; the suspend operation
+  `failed` and the abort operation `succeeded`, both with the tenant-visible reason; the machine
+  desired and observed `running` with a fresh observation; idle-wake fields cleared; the node's
+  completion audit event. The machine reservation stays. The completion does not re-check the
+  node generation: the receipt is a durable host fact, and a reboot after it must not strand it.
+- **Tenant-visible reason** (`CheckpointSuspendAbortReason`): `reason` `suspend_aborted`, the S1
+  `stage` and `class`, `guest_paused`, `paused_at_most_seconds` (from the suspend command's issue to
+  the resume, an upper bound) and `clock_sync`. No residue, runtime identity, errno or message. The
+  tenant view of the checkpoint (`TenantView`) drops the command and receipt and keeps the summary
+  `suspend_abort{operation_id, admitted_at, outcome, refusal, reason}`.
+- **Refusal** `suspend-abort-refuse` (`RefuseCheckpointSuspendAbort`): S3's typed final answers
+  `observation_stale`, `publication_traced` and `owner_lost`. The checkpoint becomes
+  `suspend_recovery_required`, the machine `recovery_required`, the abort operation `failed` with
+  the class; every hold and the suspend operation stay. `undecided` and every other error are
+  retried with a fresh grant.
+- **Competing writers.** While `suspend_aborting`: suspend, collect and transition collect count it
+  busy; delete is refused by the held checkpoint reservation; checkpoint delete by the missing
+  suspend receipt; stop by the desired state. A settled `suspend_aborted` checkpoint is skipped like
+  a canceled discovery by checkpoint cleanup, transition cleanup, ordinary-recovery accounting,
+  reboot ownership, reboot retirement and collection busy checks, the cleaned-owner check and the
+  maintenance plan.
+
+**Differences from the text above:**
+
+- **A stale observation is held, not re-probed.** §4.3 has the helper refuse a stale observation
+  and the node probe again. The CP keeps one abort per checkpoint (one command column, write-once),
+  so S4 treats every typed helper refusal as final and holds the checkpoint; a stale abortable
+  residue is unexpected under the manager lock (§10.3) and is routed with the held classes.
+- **The abort command carries `issued_at` no earlier than the observation**, because the helper may
+  stamp its observation up to 5 s ahead of the CP clock (S2) and the command must not predate it.
+- **The suspend-recovery probe is not re-issued** once an abort is admitted: its authority requires
+  `suspending`.
+
+**Tests.** PostgreSQL (`internal/machines/checkpoint_suspend_abort_integration_test.go`): end to
+end with refusals while disabled, to a viewer, to a platform administrator without membership and
+without the capability, nothing written; admission, audit, replay; delivery only while enabled;
+grant binding and its refusal to another node and after a node generation change; exactly-once
+completion, release and reason with no host detail; tenant view; immutability; the tenant's new
+suspend. R0 reason. Refusal holds. Races: concurrent admissions admit one; delete, checkpoint
+delete, stop and suspend refused while aborting; delete after; revoked node at admission, grant and
+completion; expired and held observations. Schema pairs. Migration test
+`migrations/checkpoint_suspend_abort_integration_test.go`. Node: delivery and intent before the
+helper call, lost response and adoption, a foreign lookup refused, refusal journaled and its lost
+acknowledgement replayed, undecided retried, every grant mismatch, journal validity. The
+authorization matrices: the tenant route, and the three node routes in the cross-node matrix.
+SEC-15: the abort scope was added to the matrices by S3; S4 adds no scope.
+
+**Lab evidence:** none. The S4 window of §7 (fault, probe R1, abort, continuity, the tenant's new
+suspend) must also run S0's real-Firecracker test first, and only then may an installation turn
+`checkpoint_suspend_abort` on.

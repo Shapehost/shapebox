@@ -53,15 +53,26 @@ type CheckpointOperation struct {
 	// SuspendObservation is the class of the last recorded suspend recovery
 	// observation (CKP-105 follow-up S2). Optional; omitted when none.
 	SuspendObservation *CheckpointSuspendObservationSummary `json:"suspend_observation,omitempty"`
+	// SuspendAbortCommand and SuspendAbortReceipt are the suspend abort
+	// (CKP-105 follow-up S4) as the node delivers it. They carry host detail
+	// (the observation's residue and runtime identity), so the tenant view
+	// (TenantView) drops them and keeps only SuspendAbort.
+	SuspendAbortCommand *hostruntime.SuspendAbortCommand `json:"suspend_abort_command,omitempty"`
+	SuspendAbortReceipt *hostruntime.SuspendAbortResult  `json:"suspend_abort_receipt,omitempty"`
+	// SuspendAbortRefusal is the helper's typed refusal of the abort, if any.
+	SuspendAbortRefusal string `json:"-"`
+	// SuspendAbort is the tenant-visible summary of the abort: its
+	// operation, outcome and, once aborted, the reason the suspend failed.
+	SuspendAbort *CheckpointSuspendAbortSummary `json:"suspend_abort,omitempty"`
 }
 
-const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),suspend_failure,suspend_failure_recorded_at,suspend_observation`
+const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),suspend_failure,suspend_failure_recorded_at,suspend_observation,suspend_abort_command,suspend_abort_receipt,COALESCE(suspend_abort_refusal,'')`
 
 func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	var r CheckpointOperation
-	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr, rtc, rtr, rto, sf, so []byte
+	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr, rtc, rtr, rto, sf, so, sac, sar []byte
 	var sfAt sql.NullTime
-	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr, &rtc, &rtr, &rto, &sf, &sfAt, &so)
+	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr, &rtc, &rtr, &rto, &sf, &sfAt, &so, &sac, &sar, &r.SuspendAbortRefusal)
 	if e != nil {
 		return r, e
 	}
@@ -73,11 +84,15 @@ func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	for _, v := range []struct {
 		raw []byte
 		dst any
-	}{{sc, &r.SuspendCommand}, {sr, &r.SuspendReceipt}, {rc, &r.ResumeCommand}, {rr, &r.ResumeReceipt}, {cc, &r.CleanupCommand}, {cr, &r.CleanupReceipt}, {rp, &r.RecoveryProbe}, {ro, &r.RecoveryObservation}, {fp, &r.RefusalProbe}, {fo, &r.RefusalObservation}, {ac, &r.AbortCommand}, {ar, &r.AbortReceipt}, {gc, &r.CollectCommand}, {gr, &r.CollectReceipt}, {rtc, &r.ResumeRetirementCommand}, {rtr, &r.ResumeRetirementReceipt}, {rto, &r.RetryOwnership}} {
+	}{{sc, &r.SuspendCommand}, {sr, &r.SuspendReceipt}, {rc, &r.ResumeCommand}, {rr, &r.ResumeReceipt}, {cc, &r.CleanupCommand}, {cr, &r.CleanupReceipt}, {rp, &r.RecoveryProbe}, {ro, &r.RecoveryObservation}, {fp, &r.RefusalProbe}, {fo, &r.RefusalObservation}, {ac, &r.AbortCommand}, {ar, &r.AbortReceipt}, {gc, &r.CollectCommand}, {gr, &r.CollectReceipt}, {rtc, &r.ResumeRetirementCommand}, {rtr, &r.ResumeRetirementReceipt}, {rto, &r.RetryOwnership}, {sac, &r.SuspendAbortCommand}, {sar, &r.SuspendAbortReceipt}} {
 		if len(v.raw) > 0 && json.Unmarshal(v.raw, v.dst) != nil {
 			return r, ErrConflict
 		}
 	}
+	if (r.SuspendAbortCommand != nil && !r.SuspendAbortCommand.Valid()) || (r.SuspendAbortReceipt != nil && (r.SuspendAbortCommand == nil || !r.SuspendAbortReceipt.ValidFor(*r.SuspendAbortCommand))) {
+		return r, ErrConflict
+	}
+	r.SuspendAbort = suspendAbortSummary(r)
 	return r, nil
 }
 
@@ -189,7 +204,7 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 		return empty, false, e
 	}
 	var active bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspend_recovery_required','suspended','resuming','collecting'))`, machine).Scan(&active); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspend_recovery_required','suspend_aborting','suspended','resuming','collecting'))`, machine).Scan(&active); e != nil {
 		return empty, false, e
 	}
 	if active {

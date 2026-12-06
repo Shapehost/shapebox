@@ -706,11 +706,23 @@ slices S2–S5). Nothing retries it and every hold stays charged.
    `suspend_observation` in `vmctl user checkpoint`; the node journal logs
    `checkpoint_suspend_recovery_probe` with the outcome and class, and the
    helper journal the same event. `running_unpublished` and
-   `paused_unpublished` stay `suspending` (the abort, slices S3–S4, is not
-   built yet); every other class moves the checkpoint to
+   `paused_unpublished` stay `suspending`; every other class moves the
+   checkpoint to `suspend_recovery_required` (see below).
+4. `running_unpublished` or `paused_unpublished` (slice S4): a project writer
+   can abort the suspend back to running with
+   `vmctl user checkpoint-suspend-abort --project <p> --machine <m>` (or
+   **Cancel failed suspend and resume** in the web UI) **only where the
+   operator enabled `checkpoint_suspend_abort`** in the control-plane config.
+   It is off by default until the S0(a) real-Firecracker check has run in a
+   lab window ([operator guide](../operator/checkpoint-suspend-abort.md)).
+   The abort is refused while the observation is older than five minutes
+   (`suspend_abort_observation_expired`); the node probes again. The guest
+   resumes in the same process, the suspend operation fails with the reason
+   `suspend_aborted`, and the tenant suspends again if they still want a
+   checkpoint. A typed helper refusal moves the checkpoint to
    `suspend_recovery_required` (see below).
-4. Record the evidence and escalate. Until the abort ships, the only exits
-   are the ones the [design](../design/checkpoint-post-pause-recovery.md)
+5. Otherwise record the evidence and escalate. With the abort off, the only
+   exits are the ones the [design](../design/checkpoint-post-pause-recovery.md)
    lists for W3″ (installation teardown); silence the alert with an expiry
    once escalated.
 
@@ -740,6 +752,12 @@ operation stay as they were, and the node stops delivering the checkpoint.
    - `unclassifiable`: the helper found a record or object it cannot account
      for. Inspect the owner's `persistent-checkpoints/` journal and the jail
      before anything else.
+   - an abortable class with `suspend_abort.outcome` `refused` (slice S4):
+     the helper refused the admitted abort with `owner_lost` (the owner was
+     lost after the probe, R4 as above), `publication_traced` (R2 as above)
+     or `observation_stale` (the residue or runtime changed after the probe;
+     treat it as `unclassifiable`). The abort operation is `failed` with the
+     class; every hold stays.
 3. Do not restart the helper or delete files by hand. Record the evidence and
    escalate; silence the alert with an expiry once escalated.
 

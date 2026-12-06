@@ -275,6 +275,29 @@ func TestPublicationCollectorHoldersValidation(t *testing.T) {
 	}
 }
 
+// CKP-105 follow-up S4: checkpoint_suspend_abort is optional and off by
+// default, and round-trips through the strict loader.
+func TestCheckpointSuspendAbortDefaultOff(t *testing.T) {
+	dir := t.TempDir()
+	for value, want := range map[string]bool{"": false, `,"checkpoint_suspend_abort":false`: false, `,"checkpoint_suspend_abort":true`: true} {
+		path := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"https://control.example","database_url_file":"/private/db","tls_cert_file":"/private/cert","tls_key_file":"/private/key"`+value+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := Load(path)
+		if err != nil || loaded.CheckpointSuspendAbort != want {
+			t.Fatal(value, loaded.CheckpointSuspendAbort, err)
+		}
+	}
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"https://control.example","database_url_file":"/private/db","tls_cert_file":"/private/cert","tls_key_file":"/private/key","checkpoint_suspend_abort":"true"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("accepted a string")
+	}
+}
+
 // TestRoleSplitValidation pins the database role split fields (SEC-07):
 // both or neither, a plain lower-case role name, and a separate clean
 // absolute owner URL path.

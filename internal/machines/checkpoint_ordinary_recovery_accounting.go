@@ -71,6 +71,10 @@ func ordinaryRecoveryChain(ctx context.Context, tx *sql.Tx, cp CheckpointOperati
 			rows.Close()
 			return out, e
 		}
+		// CKP-105 S4: a settled suspend abort is no lineage link.
+		if entry.State == "suspend_aborted" {
+			continue
+		}
 		if len(all) >= 1024 || entry.SuspendCommand == nil || entry.SuspendReceipt == nil || !entry.SuspendReceipt.ValidFor(*entry.SuspendCommand) || entry.ResumeCommand == nil || !entry.ResumeCommand.Valid() || entry.ResumeCommand.Version != 5 || entry.ResumeCommand.CheckpointResume == nil || entry.ResumeCommand.CheckpointResume.Version != 1 || entry.ResumeCommand.CheckpointResume.RetryOwnership != nil || entry.ResumeCommand.CheckpointResume.ManifestSHA256 != entry.SuspendReceipt.Manifest.SHA256() || entry.ResumeRetirementCommand != nil || entry.AbortCommand != nil || entry.CleanupCommand != nil {
 			rows.Close()
 			return out, ErrConflict

@@ -799,6 +799,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	sequence, node := c.state.Sequence, c.state.NodeID
 	probe, generationProbe, smoke := c.helperProbe, c.generationProbe, c.qualificationSmoke
 	suspendRecovery := c.suspendRecoveryAdvertised()
+	suspendAbort := c.suspendAbortAdvertised()
 	c.mu.Unlock()
 	caps := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "logical_cpus": runtime.NumCPU(), "reported_only": true}
 	if info, err := os.Stat("/dev/kvm"); err == nil {
@@ -813,6 +814,11 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	// node that advertises it.
 	if suspendRecovery {
 		caps[machines.SuspendRecoveryCapability] = 1
+	}
+	// CKP-105 follow-up S4: the CP admits and hands out a suspend abort
+	// only for a node that advertises it.
+	if suspendAbort {
+		caps[machines.SuspendAbortCapability] = 1
 	}
 	// REL-05 A2: report the compiled epoch and the node floor, raising the floor
 	// first when that is due. A failed raise is retried at the next heartbeat; the

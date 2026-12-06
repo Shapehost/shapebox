@@ -10,11 +10,11 @@ import (
 )
 
 func TestSnapshotMutationsPreserveRequestAndActionAcrossRestart(t *testing.T) {
-	for _, action := range []string{"checkpoint-collect", "checkpoint-cancel", "checkpoint-abort", "checkpoint-delete", "suspend", "resume", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publication-cancel", "publication-restore", "publication-restore-abort", "publication-delete", "publication-delete-revoke"} {
+	for _, action := range []string{"checkpoint-collect", "checkpoint-cancel", "checkpoint-abort", "checkpoint-suspend-abort", "checkpoint-delete", "suspend", "resume", "snapshot-create", "snapshot-delete", "snapshot-restore", "snapshot-publish", "publication-cancel", "publication-restore", "publication-restore-abort", "publication-delete", "publication-delete-revoke"} {
 		t.Run(action, func(t *testing.T) {
 			var bodies [][]byte
 			expected := "/v1/projects/project1/machines/target1/snapshots"
-			if action == "checkpoint-abort" || action == "checkpoint-delete" || action == "suspend" || action == "resume" {
+			if action == "checkpoint-abort" || action == "checkpoint-suspend-abort" || action == "checkpoint-delete" || action == "suspend" || action == "resume" {
 				expected = "/v1/projects/project1/machines/target1/" + action
 			}
 			if action == "checkpoint-collect" {

@@ -1,0 +1,68 @@
+-- Control-plane abort of a checkpoint suspend that failed after its durable
+-- intent (register CKP-105 follow-up, slice S4 of
+-- docs/design/checkpoint-post-pause-recovery.md, migration part 3).
+--
+-- A project writer admits the abort of a 'suspending' checkpoint whose last
+-- recorded observation (0091) is abortable (running_unpublished or
+-- paused_unpublished). Admission writes a new operation and the abort command,
+-- which embeds that observation, and moves the checkpoint to
+-- suspend_aborting (still in machine_checkpoint_active: every hold stays).
+-- The helper's receipt moves it to the terminal suspend_aborted, which leaves
+-- machine_checkpoint_active, so the machine may take a new checkpoint; the
+-- checkpoint reservation is released in that transaction and nowhere else.
+-- A typed helper refusal (owner lost, publication traced, observation stale)
+-- instead moves it to the held suspend_recovery_required, with every hold
+-- kept.
+--
+-- The command, receipt and refusal are written once and never change or
+-- clear; the abort command always embeds the recorded observation.
+ALTER TABLE machine_checkpoints DROP CONSTRAINT machine_checkpoints_state_check;
+ALTER TABLE machine_checkpoints ADD CONSTRAINT machine_checkpoints_state_check CHECK(state IN ('discovering','suspending','suspended','resuming','running','retired','cleaning','aborting','aborted','collecting','resume_retiring','resume_retryable','transitioning','transition_running','transition_terminal','transition_cleaning','resume_recovering','suspend_recovery_required','suspend_aborting','suspend_aborted'));
+DROP INDEX machine_checkpoint_active;
+CREATE UNIQUE INDEX machine_checkpoint_active ON machine_checkpoints(machine_id) WHERE state IN ('discovering','suspending','suspended','resuming','resume_retiring','resume_retryable','transitioning','transition_terminal','resume_recovering','suspend_recovery_required','suspend_aborting');
+
+ALTER TABLE machine_checkpoints
+ ADD COLUMN suspend_abort_operation_id text UNIQUE REFERENCES operations(id),
+ ADD COLUMN suspend_abort_command jsonb CHECK(suspend_abort_command IS NULL OR (jsonb_typeof(suspend_abort_command)='object' AND octet_length(suspend_abort_command::text)<=65536)),
+ ADD COLUMN suspend_abort_receipt jsonb CHECK(suspend_abort_receipt IS NULL OR (jsonb_typeof(suspend_abort_receipt)='object' AND octet_length(suspend_abort_receipt::text)<=65536)),
+ ADD COLUMN suspend_abort_refusal text CHECK(suspend_abort_refusal IS NULL OR suspend_abort_refusal IN ('observation_stale','publication_traced','owner_lost')),
+ ADD COLUMN suspend_abort_refused_at timestamptz,
+ ADD CONSTRAINT machine_checkpoint_suspend_abort_pair CHECK((suspend_abort_operation_id IS NULL)=(suspend_abort_command IS NULL)),
+ ADD CONSTRAINT machine_checkpoint_suspend_abort_observation CHECK(suspend_abort_command IS NULL OR (suspend_abort_command->'observation'=suspend_observation AND suspend_abort_command->>'operation_id'=suspend_abort_operation_id AND suspend_failure IS NOT NULL AND suspend_receipt IS NULL)),
+ ADD CONSTRAINT machine_checkpoint_suspend_abort_outcome CHECK((suspend_abort_receipt IS NULL AND suspend_abort_refusal IS NULL) OR (suspend_abort_command IS NOT NULL AND (suspend_abort_receipt IS NULL OR suspend_abort_refusal IS NULL))),
+ ADD CONSTRAINT machine_checkpoint_suspend_abort_refused_at CHECK((suspend_abort_refusal IS NULL)=(suspend_abort_refused_at IS NULL)),
+ ADD CONSTRAINT machine_checkpoint_suspend_aborting CHECK(state<>'suspend_aborting' OR (suspend_abort_command IS NOT NULL AND suspend_abort_receipt IS NULL AND suspend_abort_refusal IS NULL)),
+ ADD CONSTRAINT machine_checkpoint_suspend_aborted CHECK(state<>'suspend_aborted' OR suspend_abort_receipt IS NOT NULL),
+ ADD CONSTRAINT machine_checkpoint_suspend_abort_state CHECK(suspend_abort_command IS NULL OR state IN ('suspend_aborting','suspend_aborted') OR (state='suspend_recovery_required' AND suspend_abort_refusal IS NOT NULL));
+
+-- 0091 held suspend_recovery_required only for a held observation. A refused
+-- abort holds it too: its observation stays the abortable one it was admitted
+-- on, and the refusal names why the helper would not abort.
+ALTER TABLE machine_checkpoints DROP CONSTRAINT machine_checkpoint_suspend_recovery_required;
+ALTER TABLE machine_checkpoints ADD CONSTRAINT machine_checkpoint_suspend_recovery_required CHECK(state<>'suspend_recovery_required' OR (suspend_observation IS NOT NULL AND suspend_receipt IS NULL AND (suspend_observation->>'class' IN ('publication_traced','source_exited','owner_lost','unclassifiable') OR suspend_abort_refusal IS NOT NULL)));
+
+-- The abort operation, command, receipt and refusal are written once. No
+-- writer changes or clears them, and a settled abort never leaves its state.
+CREATE FUNCTION preserve_checkpoint_suspend_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF OLD.suspend_abort_command IS NOT NULL AND (NEW.suspend_abort_command IS DISTINCT FROM OLD.suspend_abort_command OR NEW.suspend_abort_operation_id IS DISTINCT FROM OLD.suspend_abort_operation_id) THEN
+  RAISE EXCEPTION 'checkpoint suspend abort command is immutable' USING ERRCODE='23514';
+ END IF;
+ IF OLD.suspend_abort_receipt IS NOT NULL AND NEW.suspend_abort_receipt IS DISTINCT FROM OLD.suspend_abort_receipt THEN
+  RAISE EXCEPTION 'checkpoint suspend abort receipt is immutable' USING ERRCODE='23514';
+ END IF;
+ IF OLD.suspend_abort_refusal IS NOT NULL AND (NEW.suspend_abort_refusal IS DISTINCT FROM OLD.suspend_abort_refusal OR NEW.suspend_abort_refused_at IS DISTINCT FROM OLD.suspend_abort_refused_at) THEN
+  RAISE EXCEPTION 'checkpoint suspend abort refusal is immutable' USING ERRCODE='23514';
+ END IF;
+ IF OLD.state='suspend_aborted' AND NEW.state<>'suspend_aborted' THEN
+  RAISE EXCEPTION 'checkpoint suspend abort is settled' USING ERRCODE='23514';
+ END IF;
+ IF OLD.suspend_abort_command IS NULL AND NEW.suspend_abort_command IS NOT NULL AND (OLD.state<>'suspending' OR NEW.state<>'suspend_aborting') THEN
+  RAISE EXCEPTION 'checkpoint suspend abort is admitted only from suspending' USING ERRCODE='23514';
+ END IF;
+ IF OLD.state='suspend_aborting' AND NEW.state NOT IN ('suspend_aborting','suspend_aborted','suspend_recovery_required') THEN
+  RAISE EXCEPTION 'checkpoint suspend abort leaves only by its receipt or refusal' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER checkpoint_suspend_abort_guard BEFORE UPDATE ON machine_checkpoints FOR EACH ROW EXECUTE FUNCTION preserve_checkpoint_suspend_abort();

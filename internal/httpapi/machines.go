@@ -205,6 +205,14 @@ func machineError(w http.ResponseWriter, err error) {
 		writeJSON(w, 409, map[string]string{"error": "conflict", "reason": cold.Reason})
 		return
 	}
+	// CKP-105 follow-up S4: a suspend abort refused because it is disabled,
+	// the node agent cannot deliver it or the observation expired keeps the
+	// conflict class and names the reason.
+	var suspendAbort *machines.SuspendAbortRefusal
+	if errors.As(err, &suspendAbort) {
+		writeJSON(w, 409, map[string]string{"error": "conflict", "reason": suspendAbort.Reason})
+		return
+	}
 	switch {
 	case errors.Is(err, machines.ErrExecJobActive):
 		writeJSON(w, 409, map[string]any{"error": "exec_job_active", "retryable": true})

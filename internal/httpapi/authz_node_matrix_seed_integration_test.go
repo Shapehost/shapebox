@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/guestfile"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -163,6 +164,22 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 			panic("invalid suspend recovery observation")
 		}
 		return o
+	},
+	// CKP-105 follow-up S4: a self-consistent abort receipt of a
+	// running-unpublished observation of the variant's checkpoint.
+	"suspend-abort-result": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		c, _ := transitiontest.Suspend()
+		c.CheckpointID = v.id
+		now := time.Now().UTC()
+		q := hostruntime.SuspendRecoveryProbe{Version: 1, ChallengeID: strings.Repeat("5", 32), Suspend: c, IssuedAt: now, ExpiresAt: now.Add(hostruntime.SuspendRecoveryProbeWindow)}
+		runtime := checkpoint.RuntimeIdentity{OperationID: c.Source.StartOperationID, CommandSHA256: c.Source.StartCommandSHA256, HostBootID: "boot", PID: 42, StartTicks: 7}
+		o := hostruntime.SuspendRecoveryObservation{Version: 1, Probe: q, RequestSHA256: q.SHA256(), Class: hostruntime.SuspendResidueRunningUnpublished, Runtime: &runtime, VMState: "Running", Residue: []hostruntime.SuspendResidueObject{}, ObservedAt: now}
+		command := hostruntime.SuspendAbortCommand{Version: 1, OperationID: strings.Repeat("6", 32), Observation: o, IssuedAt: now}
+		r := hostruntime.SuspendAbortResult{Version: 1, Command: command, CommandSHA256: command.SHA256(), Class: o.Class, Runtime: runtime, Removed: []hostruntime.SuspendResidueObject{}, ClockSync: hostruntime.SuspendAbortClockNotNeeded, CompletedAt: now}
+		if !r.ValidFor(command) {
+			panic("invalid suspend abort receipt")
+		}
+		return r
 	},
 	"recovery-observation": func(*authzNodeMatrix, authzNodeValues) any {
 		return transitiontest.RecoveryObservation(authzOrdinaryResume())
