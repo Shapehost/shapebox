@@ -15,6 +15,18 @@ title = "agents-cloud gitleaks config"
 [extend]
 useDefault = true
 
+# Extra rule: a private-key header directly followed by key material (a base64 run of 40 or more
+# characters, optionally after RFC 1421 header lines and string-literal glue such as \n " + ` ,).
+# The default private-key rule matches lazily from one "-----BEGIN ... PRIVATE KEY-----" to the
+# next "KEY-----", so a key pasted after an earlier header literal in the same file ends that
+# earlier match and its body is never reported. This rule anchors on the key's own header and
+# body, so it reports such a key, and it never matches a header-only literal.
+[[rules]]
+id = "private-key-body"
+description = "Private key header followed by key material"
+regex = '''-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[nr]|["'\x60+,])+(?:[A-Za-z-]+: [^\n]*(?:\s|\\[nr]|["'\x60+,])+)*[A-Za-z0-9+/=]{40,}'''
+keywords = ["private key"]
+
 # A1. Content digests and request identifiers in recorded evidence and reports.
 # The source manifests (docs/reports/evidence/**/source-manifest.json and friends) map file
 # paths such as internal/.../auth.go or credentials.go to their SHA-256 digest; the rule fires on
@@ -54,13 +66,14 @@ paths = [
 
 # B1. Planted canary strings in lab script tests. Each test plants SECRET (and, in the LW9 test,
 # a fake KEY_ID/SECRET pair) into fixture files and asserts it never reaches output. Only the
-# defining line is allowed.
+# canary shapes are allowed (SECRET-MATERIAL-<4 hex>, and the LW9 test key ID that the rule
+# captures on the KEY_ID, SECRET line); any other value assigned to SECRET is still reported.
 [[allowlists]]
 description = "B1 planted SECRET canaries in lab script tests"
 targetRules = ["generic-api-key"]
 condition = "AND"
-regexTarget = "line"
-regexes = ['''(?m)^\s*(?:KEY_ID, )?SECRET = '[^']*'(?:, '[^']*')?\s*$''']
+regexTarget = "secret"
+regexes = ['''^SECRET-MATERIAL-[0-9a-f]{4}$''', '''^AKIDLW9TEST[0-9]{2}$''']
 paths = [
   '''(?:^|/)scripts/lab/test_lw9_lab02\.py$''',
   '''(?:^|/)scripts/lab/test_m5_lab02_node_unit_restart\.py$''',
@@ -71,13 +84,15 @@ paths = [
 ]
 
 # B2. Fixture file-name lists in the lab purge/fresh-install tests (credential FILE NAMES such as
-# admin.password or the m5-forward-key SSH key name, with placeholder contents).
+# admin.password or the m5-forward-key SSH key name, with placeholder contents). The value the
+# rule captures there is the forward-key file name itself; only that exact value is allowed, so
+# any other value on the same line or elsewhere in these files is still reported.
 [[allowlists]]
 description = "B2 credential file-name lists in lab purge and fresh-install tests"
 targetRules = ["generic-api-key"]
 condition = "AND"
-regexTarget = "line"
-regexes = [''''m[35]-forward-key(?:\.pub)?'[,:]''']
+regexTarget = "secret"
+regexes = ['''^m[35]-forward-key(?:\.pub)?$''']
 paths = [
   '''(?:^|/)scripts/lab/test_m5_lab02_purge\.py$''',
   '''(?:^|/)scripts/lab/test_m3_lab02_fresh\.py$''',
@@ -97,14 +112,18 @@ paths = ['''(?:^|/)internal/snapshotstore/contract_env_unit_test\.go$''']
 # B4. PEM header strings without a key body. These tests build or check "-----BEGIN ... PRIVATE
 # KEY-----" header literals; the private-key rule matches lazily from one header literal to the
 # next across ordinary code (the longest base64-alphabet run inside either match is 53 characters,
-# a Go identifier). No key material is present. The match must contain code punctuation ( ) { },
-# which a PEM key body never does, so a real key pasted into these files is still reported.
+# a Go identifier). No key material is present. The match must contain code punctuation ( ) { }
+# and no base64-alphabet run longer than 56 characters (PEM and OpenSSH key bodies are wrapped at
+# 64 or 70 columns).
+# A real key pasted BETWEEN two header literals is not seen by the private-key rule at all: the
+# lazy match ends at the pasted key's own header, so its body is in no match. The custom
+# private-key-body rule below reports it; this allowlist does not apply to that rule.
 [[allowlists]]
 description = "B4 PEM header literals without key material in tests"
 targetRules = ["private-key"]
 condition = "AND"
 regexTarget = "secret"
-regexes = ['''[(){}]''']
+regexes = ['''^(?:[A-Za-z0-9+/=]{0,56}[^A-Za-z0-9+/=])*[A-Za-z0-9+/=]{0,56}[(){}](?:[A-Za-z0-9+/=]{0,56}[^A-Za-z0-9+/=])*[A-Za-z0-9+/=]{0,56}$''']
 paths = [
   '''(?:^|/)cmd/vmctl/execution_key_test\.go$''',
   '''(?:^|/)scripts/lab/test_release_n_build\.py$''',

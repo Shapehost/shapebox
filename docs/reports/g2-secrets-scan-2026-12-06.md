@@ -120,13 +120,16 @@ finding. Their markers do not match any default rule.
 
 ## 6. Allowlist and checks on it
 
-[`.gitleaks.toml`](../../.gitleaks.toml) keeps every default rule (`[extend] useDefault = true`)
-and adds nine `[[allowlists]]` (A1, A2, B1–B5, C1, C2). Each entry carries a comment with its
-justification. Its SHA-256 prefix at the final run was `d309dc711e676610`.
+[`.gitleaks.toml`](../../.gitleaks.toml) keeps every default rule (`[extend] useDefault = true`),
+adds one rule (`private-key-body`, see below) and adds nine `[[allowlists]]` (A1, A2, B1–B5, C1,
+C2). Each entry carries a comment with its justification. Its SHA-256 prefix at the final run was
+`0448f7003a402acf`.
 
-- **Final run with the allowlist:** passes A, B, C and D each report **0** findings.
-- **Negative test:** in a scratch repository, eight random fake secrets were planted at allowlisted
-  paths, each in a shape that its allowlist entry does not cover:
+- **Final run with the allowlist:** passes A, B, C and D each report **0** findings, including the
+  `private-key-body` rule.
+- **Negative test (first version, prefix `d309dc711e676610`):** in a scratch repository, eight
+  random fake secrets were planted at allowlisted paths, each in a shape that its allowlist entry
+  does not cover:
   - a mixed-case `api_key` in `docs/reports/evidence/`
   - a `ghp_` token in `docs/reports/evidence/`
   - a `token = '…'` line in `scripts/lab/test_m5_parent_capacity.py`
@@ -136,10 +139,36 @@ justification. Its SHA-256 prefix at the final run was `d309dc711e676610`.
   - an `api_key:` in the C2 report
   - an `api_key` in `internal/httpapi/vendor/xterm.js`
 
-  Both `git` and `dir` mode reported 7 of the 8, as expected. Only the xterm.js plant was hidden,
-  because C1 is path-wide for that one vendored file. The B4 entry also requires code punctuation
-  `( ) { }` inside the match. A PEM body never contains those characters, so a real key pasted into
-  those two test files is still reported.
+  Both `git` and `dir` mode reported 7 of the 8. Only the xterm.js plant was hidden, because C1 is
+  path-wide for that one vendored file.
+- **Independent review (rv984) tightened three entries and added one rule.** A second plant test
+  (18 random fakes) found shapes that the first version hid:
+  - **B1** allowed any value on a `SECRET = '…'` line. A random value assigned to `SECRET` in those
+    six files was hidden. B1 now allows only the canary values themselves (`SECRET-MATERIAL-` plus
+    4 hex, and the LW9 test key ID), matched on the secret.
+  - **B2** allowed every finding on any line that names the forward-key file. A random `api_key`
+    added to such a line was hidden. B2 now allows only the forward-key file name as the value.
+  - **B4:** the `private-key` rule matches lazily from one `-----BEGIN … PRIVATE KEY-----` to the
+    next `KEY-----`. A real key pasted between two existing header literals in
+    `execution_key_test.go` ends the earlier literal's match at its own header, so that match spans
+    code and was allowlisted. The key body then fell in no match at all, and the pasted key also
+    re-paired the later literal with a second key at the end of the file. `dir` mode hid both keys.
+    No allowlist regex can fix this because the body is in no match. The new `private-key-body`
+    rule matches a private-key header directly followed by key material (a base64 run of 40 or
+    more characters) and is not allowlisted. B4 now also requires that the match contain no
+    base64-alphabet run longer than 56 characters.
+
+  With the final configuration, both `git` and `dir` mode report every plant except two. One is
+  the `api_key` in vendored xterm.js (C1). The other is a 64-character lowercase hex value under
+  `docs/reports/evidence/`, which A1 accepts by design as a digest-shaped value. That is a known
+  limit of A1: a real secret that is exactly 32, 40 or 64 lowercase hex characters and is held
+  under a generic key name in recorded evidence would not be reported. A2 has the same limit, but
+  only in its five named files. A random LW9-style `AKID…` key ID
+  that no default rule matches is outside this scan (§7).
+- **C1 pinning:** `internal/httpapi/vendor/manifest.json` records the upstream package, version
+  (`@xterm/xterm` 6.0.0) and SHA-256 of every vendored xterm file, and all five match the files at
+  the tip. No test enforces the manifest yet, so a change to `xterm.js` must be reviewed as a
+  vendor update.
 - The plan says to keep the allowlist outside the tree so that the candidate SHA does not change.
   The freeze has not happened yet, so committing `.gitleaks.toml` now (before step 4) does not move
   a frozen SHA. It also lets the delta scan at freeze, and any future CI job, use the same
