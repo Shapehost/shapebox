@@ -260,7 +260,7 @@ restore abort, whose drain, helper receipt and completion release the holds, and
 `failed` with the class. No new release authority. Lab evidence is still A6 on a node with this change.
 **Decided 2026-12-06:** LW9 A8b holds its restore past grace with a class that never counts (a store partition of
 the node agent alone, `backend_unavailable`/`store_unreadable`/`timeout`) instead of the A6 tamper; its driver is
-still to be written and pinned (runbook prerequisite F-6).
+written and pinned, not yet run on lab02 (runbook prerequisite F-6, `lw9-store-partition.sh`).
 
 ### Networking
 
