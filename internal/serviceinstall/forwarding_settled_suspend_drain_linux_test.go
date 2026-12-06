@@ -44,7 +44,9 @@ func TestSettledSuspendDrainFixture(t *testing.T) {
 			func() error {
 				return os.WriteFile(filepath.Join(workspace, "persistent-checkpoints", owner+".suspended.json"), []byte("{}"), 0600)
 			},
-			func() error { return os.Remove(filepath.Join(workspace, "persistent-checkpoints", owner+".suspended.json")) },
+			func() error {
+				return os.Remove(filepath.Join(workspace, "persistent-checkpoints", owner+".suspended.json"))
+			},
 		},
 		"capture staging": {
 			func() error { return os.MkdirAll(filepath.Join(workspace, "checkpoint-captures", checkpointID), 0700) },
@@ -54,7 +56,9 @@ func TestSettledSuspendDrainFixture(t *testing.T) {
 			func() error {
 				return os.WriteFile(filepath.Join(workspace, "checkpoint-artifacts", checkpointID+".ownership.json"), []byte("{}"), 0600)
 			},
-			func() error { return os.Remove(filepath.Join(workspace, "checkpoint-artifacts", checkpointID+".ownership.json")) },
+			func() error {
+				return os.Remove(filepath.Join(workspace, "checkpoint-artifacts", checkpointID+".ownership.json"))
+			},
 		},
 		"collection family": {
 			func() error { return os.Mkdir(filepath.Join(workspace, "checkpoint-collections"), 0700) },

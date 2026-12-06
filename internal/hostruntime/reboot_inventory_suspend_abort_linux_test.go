@@ -193,7 +193,7 @@ func TestRebootInventoryRefusesUnsettledSuspend(t *testing.T) {
 			remove(suspendAbortIntentSuffix)(t, f)
 		}, RecoveryRefusalSuspendUnsettled, intentPath},
 		"abort without receipt": {remove(suspendAbortReceiptSuffix), RecoveryRefusalSuspendUnsettled, intentPath},
-		"receipt without abort":  {remove(suspendAbortIntentSuffix), RecoveryRefusalSuspendAbortBinding, nil},
+		"receipt without abort": {remove(suspendAbortIntentSuffix), RecoveryRefusalSuspendAbortBinding, nil},
 		"abort without intent": {remove(suspendIntentSuffix), RecoveryRefusalSuspendAbortBinding, func(f inventorySettledOwner) string {
 			return f.journal(suspendAbortIntentSuffix)
 		}},
@@ -323,7 +323,7 @@ func TestRebootInventoryAcceptsSettledAbortBesidePublishedCheckpoint(t *testing.
 // are both members: the delete closure admits the settled journal and the
 // empty capture and store roots beside it, and nothing else.
 func TestRebootInventoryDeletedSettledOwner(t *testing.T) {
-	for _, name := range []string{"valid", "receipt removed after the delete", "foreign record beside the journal", "store entry"} {
+	for _, name := range []string{"valid", "receipt removed after the delete", "unsettled suspend beside the journal", "store entry"} {
 		t.Run(name, func(t *testing.T) {
 			var settled inventorySettledOwner
 			q, owner, head := deletedOwnerFixtureRunning(t, false, false, func(q RecoveryInventoryRequest, owner, head string) {
@@ -354,8 +354,13 @@ func TestRebootInventoryDeletedSettledOwner(t *testing.T) {
 				if e := os.Remove(filepath.Join(root, settled.journal(suspendAbortReceiptSuffix))); e != nil {
 					t.Fatal(e)
 				}
-			case "foreign record beside the journal":
-				inventoryJSON(t, root, "fleet/"+owner+"/persistent-checkpoints/"+strings.Repeat("9", 32)+".suspended.json", map[string]int{"version": 1})
+			case "unsettled suspend beside the journal":
+				// It parses as this owner's suspend intent; the delete
+				// closure admits whole settled triples only.
+				other := settled.suspend
+				other.Source.SuspendOperationID = strings.Repeat("6", 32)
+				other.CheckpointID = strings.Repeat("3", 32)
+				inventoryJSON(t, root, "fleet/"+owner+"/persistent-checkpoints/"+other.Source.SuspendOperationID+suspendIntentSuffix, other)
 			case "store entry":
 				inventoryJSON(t, root, "fleet/"+owner+"/checkpoint-artifacts/"+settled.suspend.CheckpointID+".ownership.json", map[string]int{"version": 1})
 			}

@@ -235,3 +235,89 @@ func TestSettledSuspendBesideCollectedHistory(t *testing.T) {
 		t.Fatal("collected verifier accepted an unsettled abort")
 	}
 }
+
+// TestPublishedTransitionDrainBesideSettledAbort (the #940 lesson: drain
+// verifiers are tested on published stores): the published K.1 -> K.2 ->
+// K.3 lineage of TestPublishedTransitionLifecycleDrain, written at the helper
+// unit's gid, with a settled abort of its ordinary suspend's source beside
+// it. The transition verifier, its shutdown dispatch and, with
+// AGENTS_CLOUD_DRAIN_TEST_BINARY, the installed drain walk, the r4 plan's
+// workspace drain and vmctl node network-recover accept it, and the typed
+// pin's publication record is still checked (TestPublishedTransitionDrainFixture).
+// The settled abort's checkpoint must have no store entry.
+func TestPublishedTransitionDrainBesideSettledAbort(t *testing.T) {
+	requireRootOwnedNamespace(t)
+	for _, name := range []string{"settled", "aborted checkpoint published"} {
+		t.Run(name, func(t *testing.T) {
+			root, workspace, profile := publishedTransitionWorkspace(t, helperServiceGID)
+			ctx := context.Background()
+			typed, ordinary := transitionCleanedPins(t, workspace)
+			dir := filepath.Join(workspace, "persistent-checkpoints")
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var template SuspendCommand
+			for _, e := range entries {
+				if !strings.HasSuffix(e.Name(), suspendIntentSuffix) {
+					continue
+				}
+				var s SuspendCommand
+				raw, err := readJournalFile(filepath.Join(dir, e.Name()), false)
+				if err != nil || decode(raw, &s) != nil {
+					t.Fatal("suspend intent", err)
+				}
+				if s.CheckpointID == ordinary && s.ColdOrigin == nil {
+					template = s
+				}
+			}
+			if template.Version == 0 {
+				t.Fatal("no ordinary suspend intent")
+			}
+			abort := template
+			abort.Source.SuspendOperationID = strings.Repeat("6", 32)
+			abort.CheckpointID = strings.Repeat("3", 32)
+			if name == "aborted checkpoint published" {
+				// The published ordinary capture's ID: the projection
+				// never lets a settled checkpoint be another suspend's.
+				abort.CheckpointID = ordinary
+			}
+			runtime := checkpointRuntimeFixture(abort.Source.StartOperationID, abort.Source.StartCommandSHA256, abort.Compatibility.HostBootID)
+			c, r := settledAbortRecords(t, abort, runtime)
+			for n, v := range map[string]any{abort.Source.SuspendOperationID + suspendIntentSuffix: abort, abort.Source.SuspendOperationID + suspendAbortIntentSuffix: c, abort.Source.SuspendOperationID + suspendAbortReceiptSuffix: r} {
+				if err = writeExclusive(dir, n, v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, verr := VerifyTransitionCleanedCheckpointHistory(ctx, workspace)
+			serr := VerifyCompletedShutdownHistory(ctx, workspace)
+			if name != "settled" {
+				if verr == nil {
+					t.Fatal("transition verifier accepted a settled abort of a published checkpoint")
+				}
+				return
+			}
+			if verr != nil || serr != nil {
+				t.Fatalf("published transition lineage beside a settled abort: verifier %v, shutdown %v", verr, serr)
+			}
+			if err = VerifySettledSuspendHistory(ctx, workspace); err == nil {
+				t.Fatal("settled-only verifier accepted a published lineage")
+			}
+			binary := os.Getenv("AGENTS_CLOUD_DRAIN_TEST_BINARY")
+			if binary == "" {
+				t.Log("AGENTS_CLOUD_DRAIN_TEST_BINARY unset: the service drain walk not run")
+				return
+			}
+			if !filepath.IsAbs(binary) {
+				t.Fatal("absolute drain test binary required")
+			}
+			for _, gid := range []int{helperServiceGID, 0} {
+				output, err := runAs(t, binary, "TestPublishedTransitionDrainFixture", gid, "AGENTS_CLOUD_PUBLISHED_DRAIN_ROOT="+root, "AGENTS_CLOUD_PUBLISHED_DRAIN_PROFILE="+profile, "AGENTS_CLOUD_PUBLISHED_DRAIN_OWNER="+publishedDrainOwner, "AGENTS_CLOUD_PUBLISHED_DRAIN_TYPED="+typed)
+				t.Logf("serviceinstall published drain fixture at gid %d:\n%s", gid, output)
+				if err != nil {
+					t.Errorf("serviceinstall published drain fixture beside a settled abort at gid %d: %v", gid, err)
+				}
+			}
+		})
+	}
+}
