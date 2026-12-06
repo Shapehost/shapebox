@@ -1,0 +1,241 @@
+package checkpoint
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// The owner's decided periods (§6 Q4, 2026-12-05; Q4e 2026-12-06) are the
+// defaults, a zero field keeps its default, and values outside the bounds
+// are refused.
+func TestDamagePolicyDefaultsAreTheDecidedPeriods(t *testing.T) {
+	p := DefaultDamagePolicy()
+	want := DamagePolicy{OperatorDisposalMinAgeSeconds: 7 * 86400, ForensicHoldSeconds: 30 * 86400, OperatorPlanExpirySeconds: 15 * 60, RecordRetentionSeconds: 365 * 86400, D5Diagnoses: 3, D5SpacingSeconds: 600}
+	if p != want || !p.Valid() || p.D5Spacing() != 10*time.Minute {
+		t.Fatalf("%+v", p)
+	}
+	if (DamagePolicy{ForensicHoldSeconds: 60 * 86400}).WithDefaults() != (DamagePolicy{OperatorDisposalMinAgeSeconds: 7 * 86400, ForensicHoldSeconds: 60 * 86400, OperatorPlanExpirySeconds: 15 * 60, RecordRetentionSeconds: 365 * 86400, D5Diagnoses: 3, D5SpacingSeconds: 600}) {
+		t.Fatal("a set field was overwritten")
+	}
+	for name, change := range map[string]func(*DamagePolicy){
+		"disposal under a day":     func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 86399 },
+		"disposal over 90 days":    func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 90*86400 + 1 },
+		"hold under a day":         func(p *DamagePolicy) { p.ForensicHoldSeconds = 86399 },
+		"hold over a year":         func(p *DamagePolicy) { p.ForensicHoldSeconds = 365*86400 + 1 },
+		"plan under a minute":      func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 59 },
+		"plan over an hour":        func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 3601 },
+		"records under a year":     func(p *DamagePolicy) { p.RecordRetentionSeconds = 365*86400 - 1 },
+		"records over ten years":   func(p *DamagePolicy) { p.RecordRetentionSeconds = 3650*86400 + 1 },
+		"one diagnosis":            func(p *DamagePolicy) { p.D5Diagnoses = 1 },
+		"eleven diagnoses":         func(p *DamagePolicy) { p.D5Diagnoses = 11 },
+		"spacing under a minute":   func(p *DamagePolicy) { p.D5SpacingSeconds = 59 },
+		"spacing over a day":       func(p *DamagePolicy) { p.D5SpacingSeconds = 86401 },
+		"negative disposal minimum": func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = -1 },
+	} {
+		p := DefaultDamagePolicy()
+		change(&p)
+		if p.Valid() || p.WithDefaults().Valid() {
+			t.Error(name, "accepted")
+		}
+	}
+	for name, change := range map[string]func(*DamagePolicy){
+		"disposal one day":     func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 86400 },
+		"disposal 90 days":     func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 90 * 86400 },
+		"records ten years":    func(p *DamagePolicy) { p.RecordRetentionSeconds = 3650 * 86400 },
+		"two diagnoses":        func(p *DamagePolicy) { p.D5Diagnoses = 2 },
+		"ten diagnoses":        func(p *DamagePolicy) { p.D5Diagnoses = 10 },
+		"spacing one minute":   func(p *DamagePolicy) { p.D5SpacingSeconds = 60 },
+		"spacing one day":      func(p *DamagePolicy) { p.D5SpacingSeconds = 86400 },
+		"plan one minute":      func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 60 },
+		"plan one hour":        func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 3600 },
+		"hold one year":        func(p *DamagePolicy) { p.ForensicHoldSeconds = 365 * 86400 },
+		"hold one day":         func(p *DamagePolicy) { p.ForensicHoldSeconds = 86400 },
+		"records exactly year": func(p *DamagePolicy) { p.RecordRetentionSeconds = 365 * 86400 },
+	} {
+		p := DefaultDamagePolicy()
+		change(&p)
+		if !p.Valid() {
+			t.Error(name, "refused")
+		}
+	}
+}
+
+// damageFixture is a valid diagnosis of class-deriving states with the
+// given source statuses.
+func damageFixture(t *testing.T, states map[string]string, dir DirectoryObservation, root, data string) DamageDiagnosis {
+	t.Helper()
+	objects := damageObjects(states)
+	for i := range objects {
+		switch objects[i].State {
+		case ObjectMissing:
+		case ObjectUnreadable:
+			objects[i].Errno = 5
+		default:
+			objects[i].Observed = &ObjectIdentity{Device: 1, Inode: uint64(10 + i), Bytes: 4096, Mode: 0100600, Links: 1, SHA256: strings.Repeat("c", 64)}
+		}
+	}
+	source := func(s string) SourceDiskObservation {
+		if s == SourceDiskUnreadable {
+			return SourceDiskObservation{Status: s, Errno: 5}
+		}
+		return SourceDiskObservation{Status: s}
+	}
+	d := DamageDiagnosis{Version: 1, CheckpointID: strings.Repeat("a", 32), ManifestSHA256: strings.Repeat("b", 64), Trigger: DamageTriggerResumePreclaim, Objects: objects, Directory: dir, SourceRoot: source(root), SourceData: source(data), OwnershipPhase: "source_exited", OwnershipRevision: 1, ObservedAt: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	d.Class = DeriveDamageClass(d.Objects, d.Directory)
+	if !d.Valid() {
+		t.Fatalf("invalid fixture %+v", d)
+	}
+	return d
+}
+
+// Q1: each class maps to its class-level reason, and the notice says whether
+// disk data is preserved: an authentic source pair (any class, Q5 and Q8),
+// or the checkpoint's own intact root and data for a class that is not a
+// tamper signal.
+func TestDamageTenantNoticePerClass(t *testing.T) {
+	m, d := SourceDiskMatches, SourceDiskDiffers
+	foreign := DirectoryObservation{Foreign: []string{strings.Repeat("f", 64)}}
+	cases := []struct {
+		name     string
+		states   map[string]string
+		dir      DirectoryObservation
+		root     string
+		reason   string
+		source   string
+		notice   bool
+		preserve bool
+	}{
+		{"intact", nil, DirectoryObservation{}, m, "", "", false, false},
+		{"d1 source pair", map[string]string{MemoryFileName: ObjectDigestMismatch}, DirectoryObservation{}, m, DamageReasonArtifactDamaged, DamageSourceOwnerDisks, true, true},
+		{"d1 checkpoint pair", map[string]string{MemoryFileName: ObjectDigestMismatch}, DirectoryObservation{}, d, DamageReasonArtifactDamaged, DamageSourceCheckpointDisks, true, true},
+		{"d2 root, source matches", map[string]string{RootFileName: ObjectDigestMismatch}, DirectoryObservation{}, m, DamageReasonArtifactDamaged, DamageSourceOwnerDisks, true, true},
+		{"d2 root, source differs: lost", map[string]string{RootFileName: ObjectDigestMismatch}, DirectoryObservation{}, d, DamageReasonArtifactDamaged, "", true, false},
+		{"d3 missing data", map[string]string{DataFileName: ObjectMissing}, DirectoryObservation{}, d, DamageReasonArtifactMissing, "", true, false},
+		{"d3 missing state keeps pair", map[string]string{StateFileName: ObjectMissing}, DirectoryObservation{}, d, DamageReasonArtifactMissing, DamageSourceCheckpointDisks, true, true},
+		{"d3 foreign name only", nil, foreign, d, DamageReasonIntegritySuspect, DamageSourceCheckpointDisks, true, true},
+		{"d4 checkpoint pair refused", map[string]string{StateFileName: ObjectSubstituted}, DirectoryObservation{}, d, DamageReasonIntegritySuspect, "", true, false},
+		{"d4 source pair allowed (Q5)", map[string]string{StateFileName: ObjectSubstituted}, DirectoryObservation{}, m, DamageReasonIntegritySuspect, DamageSourceOwnerDisks, true, true},
+		{"d5 unreadable memory", map[string]string{MemoryFileName: ObjectUnreadable}, DirectoryObservation{}, d, DamageReasonArtifactUnreadable, DamageSourceCheckpointDisks, true, true},
+		{"d5 unreadable root", map[string]string{RootFileName: ObjectUnreadable}, DirectoryObservation{}, d, DamageReasonArtifactUnreadable, "", true, false},
+		{"d6 content authenticates (Q8)", map[string]string{ProvenanceObjectName: ObjectMissing}, DirectoryObservation{}, d, DamageReasonLegacyCheckpoint, DamageSourceCheckpointDisks, true, true},
+		{"d7 checkpoint pair refused", map[string]string{ProvenanceObjectName: ObjectDigestMismatch}, DirectoryObservation{}, d, DamageReasonIntegritySuspect, "", true, false},
+		{"d7 source pair allowed (Q5)", map[string]string{ProvenanceObjectName: ObjectDigestMismatch}, DirectoryObservation{}, m, DamageReasonIntegritySuspect, DamageSourceOwnerDisks, true, true},
+		{"unclassified has no path", map[string]string{OwnershipObjectName: ObjectDigestMismatch}, DirectoryObservation{}, m, DamageReasonIntegritySuspect, "", true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			x := damageFixture(t, c.states, c.dir, c.root, c.root)
+			if c.name == "unclassified has no path" {
+				x.OwnershipPhase, x.OwnershipRevision = "", 0
+			}
+			reason, ok := DamageTenantReason(x)
+			if reason != c.reason || ok != c.notice {
+				t.Fatalf("reason %q %v", reason, ok)
+			}
+			if got := DamageRecoverySource(x); got != c.source {
+				t.Fatalf("source %q, want %q", got, c.source)
+			}
+			n, ok := DamageTenantNoticeFor(x)
+			if ok != c.notice || n.Reason != c.reason || n.DiskDataPreserved != c.preserve {
+				t.Fatalf("notice %+v %v", n, ok)
+			}
+		})
+	}
+	// One matching source disk is not a pair.
+	x := damageFixture(t, map[string]string{RootFileName: ObjectDigestMismatch}, DirectoryObservation{}, m, d)
+	if DamageRecoverySource(x) != "" {
+		t.Fatal("half a source pair authenticated")
+	}
+	// The reserved old-boot reason is produced by nothing (Q6).
+	for _, class := range []string{DamageIntact, DamageD1, DamageD2, DamageD3, DamageD4, DamageD5, DamageD6, DamageD7, DamageUnclassified} {
+		if r, _ := DamageTenantReason(DamageDiagnosis{Class: class, Objects: damageObjects(nil)}); r == DamageReasonOldBootCheckpoint {
+			t.Fatal("old-boot reason produced")
+		}
+	}
+}
+
+// Q4e: a read failure is persistent only after D5Diagnoses consecutive
+// diagnoses of the same unreadable objects and errno classes, each at least
+// D5Spacing after the previous one.
+func TestDamageD5Persistence(t *testing.T) {
+	p := DefaultDamagePolicy()
+	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	d5 := func(t *testing.T, at time.Duration, errno int, names ...string) DamageDiagnosis {
+		states := map[string]string{}
+		for _, n := range names {
+			states[n] = ObjectUnreadable
+		}
+		x := damageFixture(t, states, DirectoryObservation{}, SourceDiskMatches, SourceDiskMatches)
+		for i := range x.Objects {
+			if x.Objects[i].State == ObjectUnreadable {
+				x.Objects[i].Errno = errno
+			}
+		}
+		x.ObservedAt = base.Add(at)
+		return x
+	}
+	other := func(t *testing.T, at time.Duration) DamageDiagnosis {
+		x := damageFixture(t, map[string]string{MemoryFileName: ObjectDigestMismatch}, DirectoryObservation{}, SourceDiskMatches, SourceDiskMatches)
+		x.ObservedAt = base.Add(at)
+		return x
+	}
+	ten := 10 * time.Minute
+	cases := []struct {
+		name string
+		in   func(t *testing.T) []DamageDiagnosis
+		want bool
+	}{
+		{"three spaced", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}
+		}, true},
+		{"any order", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{d5(t, 2*ten, 5, DataFileName), d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName)}
+		}, true},
+		{"two", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName)}
+		}, false},
+		{"three too close", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten-time.Second, 5, DataFileName)}
+		}, false},
+		{"close ones skipped", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, time.Minute, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}
+		}, true},
+		{"other errno", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{d5(t, 0, 61, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}
+		}, false},
+		{"other object", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{d5(t, 0, 5, RootFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}
+		}, false},
+		{"healed in between", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{d5(t, 0, 5, DataFileName), other(t, ten), d5(t, 2*ten, 5, DataFileName), d5(t, 3*ten, 5, DataFileName)}
+		}, false},
+		{"newest healed", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName), other(t, 3*ten)}
+		}, false},
+		{"older run before a heal still counts after", func(t *testing.T) []DamageDiagnosis {
+			return []DamageDiagnosis{other(t, 0), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName), d5(t, 3*ten, 5, DataFileName)}
+		}, true},
+		{"another checkpoint", func(t *testing.T) []DamageDiagnosis {
+			x := d5(t, 0, 5, DataFileName)
+			x.CheckpointID = strings.Repeat("c", 32)
+			return []DamageDiagnosis{x, d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}
+		}, false},
+		{"none", func(t *testing.T) []DamageDiagnosis { return nil }, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := DamageD5Persistent(c.in(t), p); got != c.want {
+				t.Fatalf("persistent %v, want %v", got, c.want)
+			}
+		})
+	}
+	two := p
+	two.D5Diagnoses = 2
+	if !DamageD5Persistent([]DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName)}, two) {
+		t.Fatal("configured count ignored")
+	}
+	if DamageD5Persistent([]DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}, DamagePolicy{}) {
+		t.Fatal("invalid policy accepted")
+	}
+}

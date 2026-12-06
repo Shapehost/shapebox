@@ -109,7 +109,14 @@ func (s *Store) CheckpointDamageProbe(ctx context.Context, leaf *x509.Certificat
 		return q, grant, e
 	}
 	var pending hostruntime.CheckpointDamageProbe
+	answered := true
 	if e == nil && json.Unmarshal(raw, &pending) == nil && pending.ValidAt(now) && sameCheckpointJSON(pending.Resume, r.ResumeCommand.CheckpointResume) {
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_damage_diagnoses WHERE challenge_id=$1)`, pending.ChallengeID).Scan(&answered); e != nil {
+			return q, grant, e
+		}
+	}
+	if !answered {
+		// The pending challenge is still valid and unanswered: re-issue it.
 		q = pending
 	} else {
 		challenge, e := id()

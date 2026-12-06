@@ -45,7 +45,7 @@ type Config struct {
 	// file-transfer or preview record is kept before it is pruned into a
 	// tombstone (BRW-05, docs/session-record-retention.md). Zero selects 30
 	// days; explicit values must lie in 86400..31536000 (one day to one year).
-	SessionRecordRetentionSeconds int64  `json:"session_record_retention_seconds,omitempty"`
+	SessionRecordRetentionSeconds int64 `json:"session_record_retention_seconds,omitempty"`
 	// CheckpointDamage holds the CKP-10 damaged-checkpoint periods
 	// (docs/design/checkpoint-damaged-recovery.md §6 Q4; owner decisions of
 	// 2026-12-05 and 2026-12-06). Omitted fields keep the decided defaults:
@@ -54,8 +54,8 @@ type Config struct {
 	// persistent after 3 diagnoses 10 minutes apart. The control plane
 	// refuses to start with a value outside the bounds documented in
 	// docs/operator/checkpoint-damage.md.
-	CheckpointDamage *CheckpointDamageConfig `json:"checkpoint_damage,omitempty"`
-	ExecutionSigningKeyFile       string `json:"execution_signing_key_file,omitempty"`
+	CheckpointDamage        *CheckpointDamageConfig `json:"checkpoint_damage,omitempty"`
+	ExecutionSigningKeyFile string                  `json:"execution_signing_key_file,omitempty"`
 	// AuditHeadLockTimeoutMS bounds how long an audited action waits for the
 	// audit chain head (SEC-07, docs/design/audit-log.md §4.1). On timeout
 	// the action fails with a retryable 503 and rolls back. Zero (the

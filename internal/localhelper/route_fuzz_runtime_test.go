@@ -33,6 +33,7 @@ func (f *fuzzRuntime) reached(name string) { f.calls = append(f.calls, name) }
 var _ persistentRuntime = (*fuzzRuntime)(nil)
 var _ checkpointColdContainedRecoverer = (*fuzzRuntime)(nil)
 var _ runtimeSuspendRecoveryObserver = (*fuzzRuntime)(nil)
+var _ runtimeCheckpointDamageObserver = (*fuzzRuntime)(nil)
 var _ checkpointColdDisposer = (*fuzzRuntime)(nil)
 var _ checkpointColdLaunchRecoverer = (*fuzzRuntime)(nil)
 var _ checkpointColdRuntime = (*fuzzRuntime)(nil)
@@ -509,6 +510,11 @@ func (f *fuzzRuntime) PreviewRenew(context.Context, guestpreview.Renew, executio
 }
 func (f *fuzzRuntime) ProbeCheckpointRecovery(context.Context, hostruntime.CheckpointRecoveryProbe) (r0 hostruntime.CheckpointRecoveryProbeResult, r1 error) {
 	f.reached("ProbeCheckpointRecovery")
+	r1 = errFuzzRuntime
+	return
+}
+func (f *fuzzRuntime) ProbeCheckpointDamage(context.Context, hostruntime.CheckpointDamageProbe) (r0 hostruntime.CheckpointDamageObservation, r1 error) {
+	f.reached("ProbeCheckpointDamage")
 	r1 = errFuzzRuntime
 	return
 }

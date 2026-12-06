@@ -18,7 +18,8 @@ package localhelper
 // disposal, publication-restore abort, warm file stream) do not consult the
 // current generation by design and rely on their journals. The read-only
 // suspend recovery probe (CKP-105 follow-up S2) is historical too: it must
-// observe an owner that a helper restart or a reboot lost.
+// observe an owner that a helper restart or a reboot lost. So is the
+// read-only checkpoint damage probe (CKP-10 S1), like the refusal probe.
 
 import (
 	"bytes"
@@ -154,6 +155,21 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
 			},
 			post: sec15P4Post(checkpointPrefix + "suspend-recovery-probe"), calls: func() int { return f.calls }})
+	}
+	{
+		// CKP-10 S1: the damage probe is historical authority over the
+		// resume operation, like the refusal probe; a replayed refusal-probe
+		// or resume grant (same operation) is one of the families refused.
+		s := sec15Signer(t)
+		q := helperDamageProbe()
+		c := q.Resume
+		f := &checkpointDamageObserverFake{}
+		out = append(out, sec15P4Route{name: "checkpoint-damage-probe", scope: executiongrant.CheckpointDamageProbeScope, hash: q.SHA256(), node: c.Manifest.Source.NodeID, generation: c.Identity.NodeGenerationSHA256, operation: c.Identity.OperationID, signer: s,
+			body: func(g executiongrant.Grant) any { return RuntimeCheckpointDamageProbeRequest{Probe: q, Grant: g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.Manifest.Source.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(checkpointPrefix + "damage-probe"), calls: func() int { return f.calls }})
 	}
 	{
 		s := sec15Signer(t)
@@ -303,7 +319,7 @@ func sec15P4StrictBodies(t *testing.T, raw []byte) (roundTrip []byte, refused ma
 
 func TestSEC15Part4HelperRoutesBindExactlyTheirFamily(t *testing.T) {
 	routes := sec15P4Routes(t)
-	if len(routes) != 9 {
+	if len(routes) != 10 {
 		t.Fatal("routes", len(routes))
 	}
 	for _, r := range routes {
