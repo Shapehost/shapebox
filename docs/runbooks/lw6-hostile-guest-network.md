@@ -372,7 +372,7 @@ the production probe does (`internal/hostruntime/network_pool_linux.go:1350`).
 
 Source: `internal/hostruntime/network_policy_kernel_linux_test.go:150-180` and the production
 probe strings `smokeSpoofIPConfiguration` / `poolSpoofMACConfiguration`
-(`internal/hostruntime/network_linux.go:413-422`,
+(`internal/hostruntime/network_linux.go:417-426`,
 `internal/hostruntime/network_pool_linux.go:1515-1517`). Pin the gateway
 neighbour after every link change with
 `/bin/busybox arp -i eth0 -s <gateway1> <gateway MAC>`

@@ -255,8 +255,21 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e != nil {
 		return nil, e
 	}
+	// N3, LNX-18 (a): only a fresh create's window (no prepared work, no
+	// checkpoint, no containment) is pinned, and only its kernel-object
+	// steps (the namespace and the network) run with the owner lock
+	// inherited by their children; nothing after them does.
+	windowLock := createWindowLock(ctx)
+	ctx = context.WithValue(ctx, createWindowLockKey{}, (*os.File)(nil))
+	window := ctx
+	if n3Rules.PinBeforeKernel && !prepared && restore == nil && !containment && beforeSpawn == nil {
+		if e = s.recordCreateKernelIntent(commandSHA); e != nil {
+			return nil, e
+		}
+		window = withCreateWindowLock(ctx, windowLock)
+	}
 	stage = launch.enter("runtime_network")
-	if e = fixedCommand(ctx, "netns", "add", s.namespace); e != nil {
+	if e = fixedCommand(window, "netns", "add", s.namespace); e != nil {
 		return nil, e
 	}
 	s.netCreated = true
@@ -279,7 +292,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			if e = s.prepareCheckpointNetwork(ctx, *restore, commandSHA); e != nil {
 				return nil, e
 			}
-		} else if e = s.network.Setup(ctx, p.UID); e != nil {
+		} else if e = s.network.Setup(window, p.UID); e != nil {
 			return nil, fmt.Errorf("persistent network setup: %w", e)
 		}
 	}
