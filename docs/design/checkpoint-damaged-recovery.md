@@ -5,7 +5,7 @@ except Q10 is decided by the owner (2026-12-04 to 2026-12-06, §6); a **HUMAN** 
 names a point that one of those answers now settles. Q2 removes slice S7 for beta.
 
 Base: `codex/network-retention-integration` at `3a9bf087`. Every `path:line` citation is
-against that commit.
+against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [CKP-10](../security/findings-register.md#ckp-10), "Damaged checkpoints beyond
 same-inode corruption have no recovery path" (medium). Source:
@@ -59,10 +59,10 @@ This design proposes:
 
 The store has two verifiers:
 
-- `verifyLocked` (`internal/checkpoint/store.go:353-443`) is the ordinary, strict one.
-  Its callers are `Verify` (`store.go:465`), `ClaimResume`
-  (`internal/checkpoint/ownership.go:263`), `Retire` (`ownership.go:390`) and `Collect`
-  without integrity evidence (`internal/checkpoint/collection.go:254-260`). It reports
+- `verifyLocked` (`internal/checkpoint/store.go:366-456`) is the ordinary, strict one.
+  Its callers are `Verify` (`checkpoint/store.go:478`), `ClaimResume`
+  (`internal/checkpoint/ownership.go:276`), `Retire` (`ownership.go:403`) and `Collect`
+  without integrity evidence (`internal/checkpoint/collection.go:263-269`). It reports
   every problem as `ErrStore` or an I/O error, without a class. Since
   [CKP-110](../security/findings-register.md#ckp-110) it also refuses a checkpoint whose
   `.provenance.json` is missing, invalid or does not name the directory and object identities
@@ -77,14 +77,14 @@ A resume refusal probe first runs the integrity inspector. If that fails, it fal
 strict `Verify` through `checkpointPreclaimProof`, which then fails as well
 (`internal/hostruntime/checkpoint_abort_manager.go:121-136`, `:66-77`). In that case no
 refusal observation is produced. The node only sends refusal evidence after it has seen an
-actual failed helper inspection (`internal/nodeclient/checkpoint_refusal_probe.go:19-21`,
-`:69-75`). Without an observation, the CP cannot admit an abort
-(`internal/machines/checkpoint_prelaunch.go:202`).
+actual failed helper inspection (`internal/nodeclient/checkpoint_refusal_probe.go:20-22`,
+`:70-76`). Without an observation, the CP cannot admit an abort
+(`internal/machines/checkpoint_prelaunch.go:209`).
 
 Integrity authority reaches cleanup **only through an abort**
 (`internal/hostruntime/checkpoint_integrity.go:7-15`). The cleanup executor therefore uses
 the strict `Retire`/`Collect` for every checkpoint that has no abort
-(`internal/hostruntime/checkpoint_cleanup_manager.go:366-391`).
+(`internal/hostruntime/checkpoint_cleanup_manager.go:365-390`).
 
 ### 1.2 Damage classes
 
@@ -93,14 +93,14 @@ The class names (D1–D9) are new and used only in this design.
 | Class | Trigger (code evidence) | Recovered today? |
 |---|---|---|
 | **D1** same-inode memory/state digest mismatch | Memory or state digest differs, while the original inode, size, mode, owner, link count and mtime are stable (`integrity.go:159-200`, `ValidFor` `:30-43`) | **Yes**, but only at a pre-claim resume. A delete, historical collection, transition or reboot that finds it is held (D8). |
-| **D2** disk or manifest digest mismatch | Root, data or manifest bytes differ from the manifest (`integrity.go:201-203`; `store.go:435-437`) | No |
-| **D3** missing or extra entry | The directory does not have exactly five entries, or has an unknown name (`integrity.go:145-157`; `store.go:393-402`) | No |
+| **D2** disk or manifest digest mismatch | Root, data or manifest bytes differ from the manifest (`integrity.go:201-203`; `checkpoint/store.go:448-450`) | No |
+| **D3** missing or extra entry | The directory does not have exactly five entries, or has an unknown name (`integrity.go:145-157`; `checkpoint/store.go:406-415`) | No |
 | **D4** substituted inode or directory, or changed metadata | The directory identity differs from provenance (`integrity.go:141-144`: a replaced directory is a substitution signal, not a missing entry). Or a file's stat differs from provenance: device, inode, size, mode, UID/GID or link count (`integrity.go:165-169`). Or mtime/size changed during the read, or the name now points to another inode (`:178-184`) | No |
-| **D5** read failure | `openStoreFile` or `io.CopyBuffer` returns an error such as EIO (`integrity.go:160-163`, `:175-177`; `store.go:421-434`). It cannot be told apart from a transient fault | No |
+| **D5** read failure | `openStoreFile` or `io.CopyBuffer` returns an error such as EIO (`integrity.go:160-163`, `:175-177`; `checkpoint/store.go:434-447`). It cannot be told apart from a transient fault | No |
 | **D6** legacy, no publication provenance | `.provenance.json` is absent (`integrity.go:129-135`). Provenance is published only from store `40888a01` on, and is never backfilled (`integrity.go:260-261`). Since [CKP-110](../security/findings-register.md#ckp-110) (owner decision 2026-12-04) every strict store path refuses it, intact bytes or not: a legacy checkpoint needs recovery | No |
 | **D7** invalid provenance record | `.provenance.json` exists but does not validate or bind the pin (`integrity.go:95-97`) | No |
-| **D8** discovery outside a pre-claim resume | (a) Checkpoint delete: strict `Retire`/`Collect`, because there is no abort (`checkpoint_cleanup_manager.go:366-391`). (b) Historical collection: strict `Collect`. (c) Transition cleanup: strict `RetireTransition`/`CollectTransition` (`internal/checkpoint/ownership_transition_lifecycle.go:135`, `internal/checkpoint/collection_transition.go:122`) or strict `Retire`/`Collect` for an ordinary pin, and the drain post-condition refuses an integrity-marked receipt (`internal/hostruntime/checkpoint_transition_drain.go:156-159`). (d) After a reboot, see D9. In (b) and (c) the checkpoint is **superseded**: a successor already resumed from it, so its ownership is `resume_exited` or `retired`, not `source_exited` (`Retire` accepts `source_exited` or `resume_exited`, `internal/checkpoint/ownership.go:401-410`) | No, for any of D1–D7 |
-| **D9** old boot | Any checkpoint after a host reboot, intact or not. `ClaimResume` requires `current == m.Compatibility`, which includes `HostBootID` (`ownership.go:267`). The refusal probe requires the same host, boot and architecture (`internal/hostruntime/checkpoint_prelaunch.go:92-93`, `:103-105`). The reboot inventory refuses missing provenance, missing files, differing provenance and content mismatch (`internal/hostruntime/reboot_inventory_linux.go:963`, `:969`, `:976`, `:1100-1104`), and refuses an integrity-marked collection receipt (`internal/checkpoint/collection_snapshot.go:14`, `:31`, used by `internal/hostruntime/reboot_inventory_collections_linux.go:91`; `internal/hostruntime/reboot_inventory_ordinary_cleanup_linux.go:424`). For an owner that completed the accepted D1 recovery, the abort records `<resume>.abort-intent.json`/`.aborted.json` refuse first, as `unsupported checkpoint phase` (`reboot_inventory_linux.go:642`; [reboot-inventory-reader.md](../reboot-inventory-reader.md) rows `persistent-checkpoints` and "Cold recovery"), so the receipt refusal is the second of at least two ([CKP-102](../security/findings-register.md#ckp-102)) | Intact: reboot retirement plus collection with `--acknowledge-storage-loss` ([checkpoint-reboot-retirement.md](../checkpoint-reboot-retirement.md) §Commands, `AdmitRebootCollection`). Damaged: no. The whole owner's registration is refused |
+| **D8** discovery outside a pre-claim resume | (a) Checkpoint delete: strict `Retire`/`Collect`, because there is no abort (`checkpoint_cleanup_manager.go:365-390`). (b) Historical collection: strict `Collect`. (c) Transition cleanup: strict `RetireTransition`/`CollectTransition` (`internal/checkpoint/ownership_transition_lifecycle.go:135`, `internal/checkpoint/collection_transition.go:153`) or strict `Retire`/`Collect` for an ordinary pin, and the drain post-condition refuses an integrity-marked receipt (`internal/hostruntime/checkpoint_transition_drain.go:157-160`). (d) After a reboot, see D9. In (b) and (c) the checkpoint is **superseded**: a successor already resumed from it, so its ownership is `resume_exited` or `retired`, not `source_exited` (`Retire` accepts `source_exited` or `resume_exited`, `internal/checkpoint/ownership.go:414-423`) | No, for any of D1–D7 |
+| **D9** old boot | Any checkpoint after a host reboot, intact or not. `ClaimResume` requires `current == m.Compatibility`, which includes `HostBootID` (`ownership.go:280`). The refusal probe requires the same host, boot and architecture (`internal/hostruntime/checkpoint_prelaunch.go:92-94`, `:103`). The reboot inventory refuses missing provenance, missing files, differing provenance and content mismatch (`internal/hostruntime/reboot_inventory_linux.go:970`, `:976`, `:983`, `:1112-1116`), and refuses an integrity-marked collection receipt (`internal/checkpoint/collection_snapshot.go:14`, `:31`, used by `internal/hostruntime/reboot_inventory_collections_linux.go:91`; `internal/hostruntime/reboot_inventory_ordinary_cleanup_linux.go:424`). For an owner that completed the accepted D1 recovery, the abort records `<resume>.abort-intent.json`/`.aborted.json` refuse first, as `unsupported checkpoint phase` (`reboot_inventory_linux.go:706`; [reboot-inventory-reader.md](../reboot-inventory-reader.md) rows `persistent-checkpoints` and "Cold recovery"), so the receipt refusal is the second of at least two ([CKP-102](../security/findings-register.md#ckp-102)) | Intact: reboot retirement plus collection with `--acknowledge-storage-loss` ([checkpoint-reboot-retirement.md](../checkpoint-reboot-retirement.md) §Commands, `AdmitRebootCollection`). Damaged: no. The whole owner's registration is refused |
 
 **Out of scope, with pointers.**
 
@@ -116,24 +116,24 @@ This design must not weaken any of them.
 
 | Layer | Retained (evidence) |
 |---|---|
-| Host files | The checkpoint directory `checkpoint-artifacts/<id>/` with its five objects, `.ownership.json` and `.provenance.json` (when present). The byte copy in `checkpoint-captures/<id>/`, which Publish copies from and only cleanup removes (`internal/hostruntime/checkpoint_backend_linux.go:136-148`; `internal/hostruntime/checkpoint_cleanup_files_linux.go:206-208`). The source owner's writable disks under `persistent-disks/<start-op>/`, whose device and inode are sealed in the persistent ownership record (`internal/hostruntime/persistent_ownership.go:48-49`; checked at capture, `checkpoint_backend_linux.go:206`). The node's durable resume intent. Quarantine copies of retired attempts, if any (CKP-20) |
-| CP rows | `machine_checkpoints` row in state `resuming` (or `cleaning`/`collecting` for D8). `checkpoint_resume_attempts` row without a receipt. `machine_reservations` with compute and disk unreleased, which `checkpointPrelaunchCurrent` requires (`internal/machines/checkpoint_prelaunch.go:31-37`). `machine_checkpoint_reservations` with the three-copy budget. Retry-copy holds, if any. The latest `checkpoint_resume_failures` cause (30-day retention, `internal/machines/checkpoint_resume_failure.go:15-24`) |
+| Host files | The checkpoint directory `checkpoint-artifacts/<id>/` with its five objects, `.ownership.json` and `.provenance.json` (when present). The byte copy in `checkpoint-captures/<id>/`, which Publish copies from and only cleanup removes (`internal/hostruntime/checkpoint_backend_linux.go:145-157`; `internal/hostruntime/checkpoint_cleanup_files_linux.go:206-208`). The source owner's writable disks under `persistent-disks/<start-op>/`, whose device and inode are sealed in the persistent ownership record (`internal/hostruntime/persistent_ownership.go:48-49`; checked at capture, `checkpoint_backend_linux.go:213`). The node's durable resume intent. Quarantine copies of retired attempts, if any (CKP-20) |
+| CP rows | `machine_checkpoints` row in state `resuming` (or `cleaning`/`collecting` for D8). `checkpoint_resume_attempts` row without a receipt. `machine_reservations` with compute and disk unreleased, which `checkpointPrelaunchCurrent` requires (`internal/machines/checkpoint_prelaunch.go:32-38`). `machine_checkpoint_reservations` with the three-copy budget. Retry-copy holds, if any. The latest `checkpoint_resume_failures` cause (30-day retention, `internal/machines/checkpoint_resume_failure.go:15-24`) |
 | Reservations | None is released. Expiry never releases ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md) §Remaining gates) |
 
 ### 1.4 What the tenant and the operator see today
 
 - **Tenant.** The machine shows desired `running` and observed `resuming`, which the CP
-  only allows while it waits (`internal/machines/checkpoint_prelaunch.go:27`). The web UI
+  only allows while it waits (`internal/machines/checkpoint_prelaunch.go:28`). The web UI
   falls through to "Waiting for a current running observation or confirmed clean stop.
   Lifecycle actions are unavailable while state is pending or uncertain."
-  (`internal/httpapi/assets.go:110`). Delete is refused: `DeleteCheckpointMachine` accepts
+  (`internal/httpapi/assets.go:113`). Delete is refused: `DeleteCheckpointMachine` accepts
   only `stopped`, `suspended`, `resume_refused`, `recovery_required` or a cold row, and
   refuses a checkpoint that is `resuming`, `cleaning` or `collecting`
-  (`internal/machines/checkpoint_cleanup.go:89-93`, `:119`). For D8(a), the tenant asked
+  (`internal/machines/checkpoint_cleanup.go:91-95`, `:121`). For D8(a), the tenant asked
   for a delete and sees it never finish.
 - **Operator.** The node journal and the CP hold the typed CKP-12 cause, for example
   stage `manager_store`, class `recovery_required`. It is "diagnostic evidence only … not
-  shown to tenants" (`internal/hostruntime/failure_cause.go:20-33`;
+  shown to tenants" (`internal/hostruntime/failure_cause.go:20-35`;
   `internal/machines/checkpoint_resume_failure.go:26-31`). It names a stage and a class,
   not which object is damaged or why. No operator action exists.
 
@@ -188,7 +188,7 @@ configurable). It is classed as persistent only if every diagnosis reports `unre
 the same object and the same errno class. Until then the machine stays held.
 
 The CP stores each accepted diagnosis in `checkpoint_damage_diagnoses`, bounded at 64 KiB
-like the prelaunch DTOs (`checkpoint_prelaunch.go:14`). A diagnosis must match the
+like the prelaunch DTOs (`internal/hostruntime/checkpoint_prelaunch.go:14`). A diagnosis must match the
 current checkpoint pin, node and generation. It changes no hold.
 
 ### 2.2 Damage fence (the abort equivalent)
@@ -213,7 +213,7 @@ From then on, every Resume, cold recovery, transition admission and qualificatio
 names this checkpoint refuses.
 
 The fence is a new file name in `persistent-checkpoints/`. A REV_S3 helper's projection
-reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:369-370`), so
+reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:391-392`), so
 a downgraded helper fails closed instead of ignoring the fence. The CP moves the row to
 state `damage_fenced` and the machine to observed `checkpoint_damaged` (§4.2).
 
@@ -285,7 +285,7 @@ the held **bytes and holds** are released.
 
 ### 3.3 Typed damaged collection (extension of the existing path)
 
-`collectWithIntegrityAndDisposals` (`internal/checkpoint/collection.go:231`) gets a second
+`collectWithIntegrityAndDisposals` (`internal/checkpoint/collection.go:240`) gets a second
 evidence form, **`DamageEvidence`**. The current `Integrity *DiskRecoveryEvidence` v1
 stays unchanged: `sameIntegrity`, the receipt bytes and `ValidFor` are untouched.
 `DamageEvidence` binds the diagnosis hash, the fence hash and, per object, the identity
@@ -330,12 +330,12 @@ path for typed collection.
   un-collected member becomes a typed `damaged_checkpoint` graph node, bound to a fresh
   diagnosis taken under the registration's helper session. Its bytes are excluded from
   any typed release unless the per-class path proves them. Every other refusal reason at
-  `reboot_inventory_linux.go:937-950` stays.
+  `reboot_inventory_linux.go:970-983` stays.
 - S6a alone does not make an integrity-recovered owner registrable. Its abort records,
   and any damage fence, are refused as `unsupported checkpoint phase`
-  (`reboot_inventory_linux.go:642`), and the cold-recovered target's
+  (`reboot_inventory_linux.go:706`), and the cold-recovered target's
   `checkpoint-cold-recovery` family is not in `inventorySupportedFamily`
-  (`reboot_inventory_linux.go:456-464`). S6a therefore also needs typed inventory
+  (`reboot_inventory_linux.go:497-514`). S6a therefore also needs typed inventory
   adapters for the abort and fence closures, or it waits for the cold-recovery adapters
   that [reboot-inventory-reader.md](../reboot-inventory-reader.md) lists as pending
   ([CKP-07](../security/findings-register.md#ckp-07),
@@ -371,7 +371,7 @@ extended per migration, for example `migrations/0037_checkpoint_prelaunch.sql:3`
   to the tenant's quota once the tenant's own data path is closed. The operator's hold is
   charged to a platform account instead. This needs the accounting split in S5).
   Machine delete stays refused while a checkpoint hold remains, as today
-  (`internal/machines/deletion.go:93-97`), so no
+  (`internal/machines/deletion.go:94-98`), so no
   `machine_deletions` receipt can complete before the operator's disposal receipt. That
   keeps either answer to [CKP-38](../security/findings-register.md#ckp-38) (still pending,
   [reboot-deleted-owner-registration.md](../reboot-deleted-owner-registration.md) §4)
@@ -380,7 +380,7 @@ extended per migration, for example `migrations/0037_checkpoint_prelaunch.sql:3`
   must not release the `machine_checkpoint_reservations` row that this check reads.
 
 A REV_S3 web UI and CLI show unknown states through the default branch with no actions
-(`internal/httpapi/assets.go:110`), which fails closed.
+(`internal/httpapi/assets.go:113`), which fails closed.
 
 ### 4.3 Tenant notification
 
@@ -407,7 +407,7 @@ and teardown tools (plan hash → receipt hash).
 ### 5.1 Preconditions (all rechecked at plan, at grant and under the helper lock at apply)
 
 1. The actor is a platform administrator (the existing `admin()` check,
-   `internal/machines/checkpoint_transition_preparation.go:40`) with a bounded reason
+   `internal/machines/checkpoint_transition_preparation.go:41`) with a bounded reason
    text. They hold no membership of the tenant project for this action: it is an
    operator path, and it shows up in the cross-node and cross-project matrix as such.
 2. The checkpoint row is `damage_fenced` with an accepted fence receipt, and its class is
@@ -428,7 +428,7 @@ and teardown tools (plan hash → receipt hash).
    - no file transfer;
    - no reboot registration, retirement or collection in flight.
 
-   These are the same busy sets the reboot collection uses (`rebootCollectionBusy`, `internal/machines/reboot_collection.go:153`), plus
+   These are the same busy sets the reboot collection uses (`rebootCollectionBusy`, `internal/machines/reboot_collection.go:154`), plus
    the damage-specific ones.
 5. The node is current and qualified, and its helper session matches. There is no
    maintenance mode that forbids mutation.
@@ -657,12 +657,12 @@ its own.
   (logged `not_recorded` with status 403), and the node drops the report, the CKP-12
   pattern (`internal/nodeclient/checkpoint_resume_failure.go:59-81`). Nothing advances.
 - The new on-disk fence and intent names make a REV_S3 projection refuse
-  (`checkpoint_projection.go:369-370`), which is fail-closed on downgrade. The projection
-  reads every name in `persistent-checkpoints/` (`:118`), and no existing suffix matches
+  (`checkpoint_projection.go:391-392`), which is fail-closed on downgrade. The projection
+  reads every name in `persistent-checkpoints/` (`:126`), and no existing suffix matches
   `.damage-fenced.json`. This holds only for records in that directory, so the operator
   disposal intent, tombstones and receipt must also live there under new suffixes. Any
   record placed elsewhere must show its own REV_S3 refusal in S5's tests. A REV_S3 reboot
-  inventory refuses them too (`reboot_inventory_linux.go:642`).
+  inventory refuses them too (`reboot_inventory_linux.go:706`).
 - The new observed states are unknown strings to REV_S3 UIs and CLIs, which offer no
   actions for them (§4.2).
 

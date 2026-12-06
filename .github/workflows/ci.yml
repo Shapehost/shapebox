@@ -85,7 +85,7 @@ jobs:
           if [ "${#pkgs[@]}" -eq 0 ]; then echo "no artifactscale files"; exit 0; fi
           printf 'vetting %s\n' "${pkgs[@]}"
           go vet -tags artifactscale "${pkgs[@]}"
-      - name: docscheck (register citations)
+      - name: docscheck (register and document citations)
         run: go test -count=1 ./internal/docscheck
 
   unit:
