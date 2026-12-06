@@ -151,6 +151,19 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 		return r
 	},
 	"resume-result": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.Launched(authzOrdinaryResume()) },
+	// CKP-105 follow-up S2: a self-consistent owner_lost observation of a
+	// probe of the variant's checkpoint (the victim's, or an unknown one).
+	"suspend-recovery-observation": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		c, _ := transitiontest.Suspend()
+		c.CheckpointID = v.id
+		now := time.Now().UTC()
+		q := hostruntime.SuspendRecoveryProbe{Version: 1, ChallengeID: strings.Repeat("5", 32), Suspend: c, IssuedAt: now, ExpiresAt: now.Add(hostruntime.SuspendRecoveryProbeWindow)}
+		o := hostruntime.SuspendRecoveryObservation{Version: 1, Probe: q, RequestSHA256: q.SHA256(), Class: hostruntime.SuspendResidueOwnerLost, Residue: []hostruntime.SuspendResidueObject{}, ObservedAt: now}
+		if !o.ValidFor(q) {
+			panic("invalid suspend recovery observation")
+		}
+		return o
+	},
 	"recovery-observation": func(*authzNodeMatrix, authzNodeValues) any {
 		return transitiontest.RecoveryObservation(authzOrdinaryResume())
 	},
@@ -240,7 +253,7 @@ func authzCancellation(publication string) machines.PublicationCancellation {
 // authzNodeVariantReceipts are built per variant from {id}, so their unknown
 // probe is the receipt under a fresh identifier. Every other receipt names
 // the fixtures' fixed identifiers and is probed before they are seeded.
-var authzNodeVariantReceipts = map[string]bool{"exec-result": true, "file-result": true, "exec-retirement": true, "publication-result": true, "publication-release": true, "publication-drain": true, "publication-cancellation-release": true, "publication-cancellation-refusal": true, "publication-journal-retirement": true, "restore-abort": true, "restore-abort-result": true, "qualification-result": true, "qualification-provenance": true, "reboot-confirmation": true, "reboot-collection-authorization": true}
+var authzNodeVariantReceipts = map[string]bool{"suspend-recovery-observation": true, "exec-result": true, "file-result": true, "exec-retirement": true, "publication-result": true, "publication-release": true, "publication-drain": true, "publication-cancellation-release": true, "publication-cancellation-refusal": true, "publication-journal-retirement": true, "restore-abort": true, "restore-abort-result": true, "qualification-result": true, "qualification-provenance": true, "reboot-confirmation": true, "reboot-collection-authorization": true}
 
 // authzExecRetirement is a one-entry exec helper retirement of the owner
 // operation on the victim node and its receipt.

@@ -134,3 +134,33 @@ func TestOperatorRecoverySocketRefusesExistingLeafAndClosedAdmission(t *testing.
 		t.Fatal("closed recovery admitted")
 	}
 }
+
+type discardingRecovery struct{ calls int }
+
+func (f *discardingRecovery) RecoverStopped(context.Context, hostruntime.RecoveryRequest) (hostruntime.RecoveryReceipt, error) {
+	f.calls++
+	return hostruntime.RecoveryReceipt{}, hostruntime.ErrStartIntentDiscarded
+}
+
+// TestOperatorRecoveryStartIntentDiscarded: the N3 LNX-19 discard is a 409
+// with its own body, never a receipt, and other refusals keep theirs.
+func TestOperatorRecoveryStartIntentDiscarded(t *testing.T) {
+	fake := &discardingRecovery{}
+	request := httptest.NewRequest("POST", "/v1/operator/runtime-recover", strings.NewReader(recoveryBody()))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	serveOperatorRecovery(response, request, fake)
+	if response.Code != http.StatusConflict || fake.calls != 1 || strings.TrimSpace(response.Body.String()) != OperatorRecoveryStartIntentDiscarded {
+		t.Fatal(response.Code, fake.calls, response.Body.String())
+	}
+	if strings.Contains(response.Header().Get("Content-Type"), "json") {
+		t.Fatal("discard answered as a receipt")
+	}
+	refused := httptest.NewRecorder()
+	request = httptest.NewRequest("POST", "/v1/operator/runtime-recover", strings.NewReader(recoveryBody()))
+	request.Header.Set("Content-Type", "application/json")
+	serveOperatorRecovery(refused, request, &refusingRecovery{})
+	if strings.Contains(refused.Body.String(), "discarded") {
+		t.Fatal("a refusal reported as a discard")
+	}
+}

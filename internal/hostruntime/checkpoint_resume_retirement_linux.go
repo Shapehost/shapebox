@@ -79,7 +79,7 @@ func retirementAbsent(workspace, id string) error {
 		dir    string
 		suffix []string
 	}{
-		{"persistent-ownership", []string{".prepared.json", ".launched.json"}},
+		{"persistent-ownership", []string{".prepared.json", ".launched.json", createKernelIntentSuffix}},
 		{"persistent", []string{".intent.json", ".started.json", ".stop-intent.json", ".stopped.json"}},
 		{"persistent-shutdown", []string{".intent.json", ".request.json", ".complete.json", ".fallback.json"}},
 		{"persistent-checkpoints", []string{".resumed.json", ".resume-exited.json", ".resume-recovery.json", ".abort-intent.json"}},

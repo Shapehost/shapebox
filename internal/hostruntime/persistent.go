@@ -199,7 +199,8 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if restored {
 		session, e = startPreparedPersistentSession(startCtx, m.p, id, commandSHA256)
 	} else {
-		session, e = startPersistentSession(startCtx, m.p, id, commandSHA256)
+		// N3, LNX-18 (a): the window's children inherit the owner lock.
+		session, e = startPersistentSession(withCreateWindowLock(startCtx, m.lock), m.p, id, commandSHA256)
 	}
 	if e != nil {
 		if session != nil {

@@ -34,19 +34,22 @@ func TestSessionRecordRetentionMigration(t *testing.T) {
 	if e := apply(ctx, db, plan[:v]); e != nil {
 		t.Fatal(e)
 	}
+	// pg_trigger is database-wide: count only this test's schema, or a
+	// package migrating another schema of the same database at the same
+	// time (go test runs packages in parallel) adds its triggers.
 	var tables, columns, indexes, triggers int
 	if e := db.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM pg_tables WHERE schemaname=current_schema() AND tablename='session_record_tombstones'),
  (SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='file_transfers' AND column_name='ended_at' AND is_nullable='YES'),
  (SELECT count(*) FROM pg_indexes WHERE schemaname=current_schema() AND indexname IN('terminal_sessions_project_live','terminal_sessions_expiry','desktop_sessions_project_live','desktop_sessions_expiry','preview_routes_project_live','preview_routes_expiry','file_transfers_project_live','file_transfers_ended','file_transfers_unstamped_ended')),
- (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname IN('terminal_session_tombstoned','desktop_session_tombstoned','file_transfer_tombstoned','preview_route_tombstoned','terminal_session_tombstone_required','desktop_session_tombstone_required','file_transfer_tombstone_required','preview_route_tombstone_required','session_record_tombstone_immutable','session_record_tombstone_truncate','preview_route_host_release'))`).Scan(&tables, &columns, &indexes, &triggers); e != nil {
+ (SELECT count(*) FROM pg_trigger WHERE tgrelid IN(SELECT oid FROM pg_class WHERE relnamespace=current_schema()::regnamespace) AND NOT tgisinternal AND tgname IN('terminal_session_tombstoned','desktop_session_tombstoned','file_transfer_tombstoned','preview_route_tombstoned','terminal_session_tombstone_required','desktop_session_tombstone_required','file_transfer_tombstone_required','preview_route_tombstone_required','session_record_tombstone_immutable','session_record_tombstone_truncate','preview_route_host_release'))`).Scan(&tables, &columns, &indexes, &triggers); e != nil {
 		t.Fatal(e)
 	}
 	if tables != 1 || columns != 1 || indexes != 9 || triggers != 11 {
 		t.Fatal(tables, columns, indexes, triggers)
 	}
 	var deferred int
-	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger WHERE tgname IN('terminal_session_tombstone_required','desktop_session_tombstone_required','file_transfer_tombstone_required','preview_route_tombstone_required') AND tgdeferrable AND tginitdeferred`).Scan(&deferred); e != nil || deferred != 4 {
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger WHERE tgrelid IN(SELECT oid FROM pg_class WHERE relnamespace=current_schema()::regnamespace) AND tgname IN('terminal_session_tombstone_required','desktop_session_tombstone_required','file_transfer_tombstone_required','preview_route_tombstone_required') AND tgdeferrable AND tginitdeferred`).Scan(&deferred); e != nil || deferred != 4 {
 		t.Fatal("tombstone checks must run at commit", deferred, e)
 	}
 }

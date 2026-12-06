@@ -260,6 +260,17 @@ groups:
           description: "The oldest suspending checkpoint is {{ $value | humanizeDuration }} old; a suspend grant lasts 30 s. Its suspend failed after the helper's intent, so the guest may be paused and every hold stays charged (CKP-105)."
           runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointsuspendunsettled
 
+      - alert: AgentsCloudCheckpointSuspendRecoveryRequired
+        expr: sum by (job, instance) (agents_cloud_checkpoints{state="suspend_recovery_required"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "A failed checkpoint suspend is held for recovery"
+          description: "{{ $value }} checkpoint(s) are suspend_recovery_required: the helper's probe found a residue class that cannot be aborted back to running. Every hold stays charged until an operator settles it (CKP-105)."
+          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired
+
       - alert: AgentsCloudRevokedNodeHoldsCharged
         expr: sum by (job, instance) (agents_cloud_storage_holds_revoked_node) > 0
         for: 15m

@@ -166,6 +166,9 @@ func ownershipDir(workspace string, create bool) (*os.File, *os.File, error) {
 			suffix = ".containment.json"
 		} else if strings.HasSuffix(name, ".launched.json") {
 			suffix = ".launched.json"
+		} else if strings.HasSuffix(name, createKernelIntentSuffix) {
+			// N3, LNX-18 (a): a fresh create's kernel intent.
+			suffix = createKernelIntentSuffix
 		} else if strings.HasSuffix(name, ".unspawned.json") {
 			// CKP-108: an unspawned guarded launch (persistent_unspawned_linux.go).
 			suffix = ".unspawned.json"
