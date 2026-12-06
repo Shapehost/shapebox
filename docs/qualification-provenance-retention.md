@@ -159,9 +159,9 @@ after this change):
 
 | Reference | Cited in | After this change |
 | --- | --- | --- |
-| `qualification_lane.go:333` (`qualificationConfigurationFits`) | `docs/runbooks/m5-lab02-installed-transition.md` lines 419 and 3179; `docs/reports/m5-lab02-disk-sizing-2026-11-19.md` lines 91 and 223 | `qualification_lane.go:340` |
-| `checkpoint_transition_provenance.go:81` (target `valid_until` check) | runbook line 1758 | `checkpoint_transition_provenance.go:84` |
-| `checkpoint_transition_evidence.go:129` (evidence `revalidate`) | runbook line 1760 | `checkpoint_transition_evidence.go:134` |
+| `qualification_lane.go:333` (`qualificationConfigurationFits`) | `docs/runbooks/m5-lab02-installed-transition.md` lines 419 and 7433; `docs/reports/m5-lab02-disk-sizing-2026-11-19.md` lines 91 and 223 | `qualification_lane.go:340` |
+| `checkpoint_transition_provenance.go:81` (target `valid_until` check) | runbook line 1846 | `checkpoint_transition_provenance.go:84` |
+| `checkpoint_transition_evidence.go:129` (evidence `revalidate`) | runbook line 1848 | `checkpoint_transition_evidence.go:134` |
 
 These cited lines are unchanged: `qualification_lane.go:58`, `:114`, `:131`
 and `:146`; `checkpoint_transition_provenance.go:66`;
