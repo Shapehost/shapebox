@@ -31,7 +31,9 @@ Each citation is checked two ways:
   through `git diff -U0`. "same" means they did not move; "moved" that they
   still exist unchanged at other line numbers (the new range is exact);
   "relocated" that a diff hunk touched them but each cited end line occurs
-  exactly once in the current file, at the same distance; "fuzzy" that an
+  exactly once in the current file, at the same distance (or, for a
+  single line, that the one line with its HTML anchor, such as a register
+  row's `<a name="sec-04"></a>`, is elsewhere now); "fuzzy" that an
   end line was edited and the most similar line the diff added (difflib
   ratio at least 0.8, nearest the predicted place on a tie) stands in for it
   ("fuzzy-same" when that is where the citation already points); "changed"
@@ -517,6 +519,19 @@ def content_verdict(lines: Sequence[str], specs: str, names: Sequence[str]) -> T
     return "absent", []
 
 
+ANCHOR_RE = re.compile(r'<a name="[^"]+"></a>')
+
+
+def _anchor_line(old: str, lines: Sequence[str]) -> Optional[int]:
+    """The one current line holding the same HTML anchor as old (a register
+    row's `<a name="sec-04"></a>`), however much the rest of it was edited."""
+    m = ANCHOR_RE.search(old)
+    if not m:
+        return None
+    hits = [i + 1 for i, ln in enumerate(lines) if m.group(0) in ln]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _unique_line(old: str, lines: Sequence[str]) -> Optional[int]:
     s = old.strip()
     if len(s) < 8:
@@ -576,6 +591,11 @@ def remap(repo: Repo, commit: str, path: str, specs: str) -> Tuple[str, str, Opt
         na, nb = fn(a), fn(b)
         if ok and na is not None and nb is not None and nb - na == b - a:
             mapped.append((na, nb))
+            continue
+        ua, ub = _anchor_line(old[a - 1], now), _anchor_line(old[b - 1], now)
+        if a == b and ua is not None:
+            mapped.append((ua, ua))
+            relocated = relocated or "relocated"
             continue
         ua, ub = _unique_line(old[a - 1], now), _unique_line(old[b - 1], now)
         if ua is not None and ub is not None and ub - ua == b - a:

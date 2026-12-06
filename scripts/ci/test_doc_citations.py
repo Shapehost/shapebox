@@ -205,6 +205,19 @@ class RepoTest(unittest.TestCase):
         self.assertIn("history=moved\tfixed=9\torigin=", out)
         self.assertEqual(self.read("docs/d.md"), "`Gee` is at `internal/x/x.go:9`, still.\n")
 
+    def test_anchor_follows_edited_register_row(self):
+        reg = "# R\n| <a name=\"sec-03\"></a>**SEC-03** | a |\n| <a name=\"sec-04\"></a>**SEC-04** | b |\n"
+        self.write("docs/security/findings-register.md", reg)
+        self.write("docs/d.md", "[SEC-04](security/findings-register.md#sec-04) (`docs/security/findings-register.md:3`)\n")
+        self.commit("one")
+        reg = reg.replace("| a |", "| a, edited |").replace("| b |", "| b, edited |")
+        reg = reg.replace("# R\n", "# R\n| <a name=\"sec-02\"></a>**SEC-02** | new |\n")
+        self.write("docs/security/findings-register.md", reg)
+        self.commit("two")
+        rc, out, err = self.run_main("--fix")
+        self.assertIn("history=relocated\tfixed=4", out)
+        self.assertIn("`docs/security/findings-register.md:4`", self.read("docs/d.md"))
+
     def test_document_pin(self):
         self.write("internal/x/x.go", "package x\n\nfunc F() {}\n")
         self.commit("one")
