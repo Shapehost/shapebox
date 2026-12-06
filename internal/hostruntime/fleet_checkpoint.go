@@ -245,7 +245,7 @@ func (f *PersistentFleet) resume(ctx context.Context, c ResumeCommand, observe f
 		e = f.rootHistoryAdmission()
 	}
 	if !exists && e == nil {
-		e = writeExclusive(f.dir, want.OperationID+".json", want)
+		e = f.writeRoute(want.OperationID, want)
 	}
 	if e != nil {
 		f.mu.Unlock()

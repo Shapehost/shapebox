@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -554,35 +555,38 @@ func (c *Client) saveCheckpoint(s checkpointState) error {
 	if !s.valid() {
 		return errors.New("invalid checkpoint journal")
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
-	if e := c.ensureCommandInbox(dir); e != nil {
+	// The journal is created, checked, listed and written by descriptor
+	// beneath the pinned state directory (SEC-90).
+	dir, e := c.ensureCommandJournal("checkpoints")
+	if e != nil {
 		return e
 	}
-	path := filepath.Join(dir, s.key()+".json")
-	if _, e := readCheckpointState(path); e != nil && !os.IsNotExist(e) {
+	defer dir.Close()
+	name := s.key() + ".json"
+	if _, e := readCheckpointStateAt(dir, name); e != nil && !os.IsNotExist(e) {
 		return e
 	}
 	raw, e := json.Marshal(s)
 	if e != nil || len(raw) > checkpointStateWireLimit(s.Phase) {
 		return errors.New("checkpoint journal bound")
 	}
-	entries, e := os.ReadDir(dir)
+	entries, e := dir.ReadDir(-1)
 	if e != nil {
 		return e
 	}
 	regularBytes, cleanupBytes := 0, 0
 	for _, entry := range entries {
-		if entry.Name() == s.key()+".json" || strings.HasPrefix(entry.Name(), ".pending-") {
+		if entry.Name() == name || strings.HasPrefix(entry.Name(), ".pending-") {
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
+		st, err := lstatJournalAt(dir, entry.Name())
+		if err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG {
 			return errors.New("invalid checkpoint inventory")
 		}
 		if strings.HasPrefix(entry.Name(), "cleanup-") {
-			cleanupBytes += int(info.Size())
+			cleanupBytes += int(st.Size)
 		} else {
-			regularBytes += int(info.Size())
+			regularBytes += int(st.Size)
 		}
 	}
 	if s.Phase == "cleanup" {
@@ -593,29 +597,7 @@ func (c *Client) saveCheckpoint(s checkpointState) error {
 	if regularBytes > 8<<20 || cleanupBytes > checkpointWireLimit {
 		return errors.New("checkpoint aggregate journal bound")
 	}
-	f, e := os.CreateTemp(dir, ".pending-")
-	if e != nil {
-		return e
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	defer f.Close()
-	if e = f.Chmod(0600); e != nil {
-		return e
-	}
-	if _, e = f.Write(raw); e != nil {
-		return e
-	}
-	if e = f.Sync(); e != nil {
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	if e = os.Rename(name, path); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, name, raw)
 }
 func (c *Client) readCheckpoints() (map[string]checkpointState, error) {
 	return c.readCheckpointInventory(false)
@@ -1253,15 +1235,31 @@ func (c *Client) RunCheckpointWorker(ctx context.Context, onError func()) {
 // checkpointMu serializes this operation with all journal writes. Never prune
 // unresolved mutation intents/results. One separately reserved cleanup record
 // cannot be consumed by discovery/suspend/resume records.
+//
+// The records are re-read and removed below the journal descriptor, opened
+// beneath the pinned state directory (SEC-90); the journal is opened only
+// when a record is eligible.
 func (c *Client) compactCheckpointRecords(records map[string]checkpointState, eligible func(checkpointState) bool) error {
-	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
+	var dir *os.File
+	defer func() {
+		if dir != nil {
+			dir.Close()
+		}
+	}()
 	changed := false
 	for key, record := range records {
 		if !eligible(record) {
 			continue
 		}
-		path := filepath.Join(dir, key+".json")
-		raw, e := readCheckpointState(path)
+		if dir == nil {
+			d, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "checkpoints"))
+			if e != nil {
+				return e
+			}
+			dir = d
+		}
+		name := key + ".json"
+		raw, e := readCheckpointStateAt(dir, name)
 		if e != nil {
 			return e
 		}
@@ -1269,14 +1267,14 @@ func (c *Client) compactCheckpointRecords(records map[string]checkpointState, el
 		if decodeCommandFile(raw, &actual) != nil || !actual.valid() || !sameCheckpointJSON(actual, record) {
 			return errors.New("checkpoint changed during compaction")
 		}
-		if e = os.Remove(path); e != nil {
+		if e = unlinkJournalAt(dir, name); e != nil {
 			return e
 		}
 		delete(records, key)
 		changed = true
 	}
 	if changed {
-		return syncQualificationDir(dir)
+		return dir.Sync()
 	}
 	return nil
 }

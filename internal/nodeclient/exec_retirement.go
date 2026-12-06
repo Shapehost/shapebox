@@ -97,9 +97,22 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 	// Recover lost original completion replies from immutable CP metadata before
 	// granting deletion authority. This never replays a guest command or needs
 	// expired private input/output.
+	//
+	// The inbox records are read below the inbox's descriptor, opened beneath
+	// the pinned state directory (SEC-90); a missing inbox reads as missing
+	// records, as it did by path.
+	inbox, inboxErr := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "guest-execs"))
+	if inboxErr != nil && !os.IsNotExist(inboxErr) {
+		return inboxErr
+	}
+	if inbox != nil {
+		defer inbox.Close()
+	}
 	for i, entry := range command.Entries {
-		file := filepath.Join(c.cfg.StateDirectory, "guest-execs", entry.ExecID+".json")
-		raw, err := readExecFile(file)
+		raw, err := []byte(nil), inboxErr
+		if inbox != nil {
+			raw, err = readExecFileAt(inbox, entry.ExecID+".json")
+		}
 		if os.IsNotExist(err) && hadJournal && state.Receipt != nil {
 			continue
 		}
@@ -154,25 +167,7 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 	if _, e = c.advanceExecFloor(time.Now(), command.RejectThroughUnix); e != nil {
 		return e
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, "guest-execs")
-	for _, entry := range command.Entries {
-		file := filepath.Join(dir, entry.ExecID+".json")
-		raw, err := readExecFile(file)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		var s execState
-		if decodeCommandFile(raw, &s) != nil || !validExecState(s) || s.ID != entry.ExecID || s.Hash != entry.CommandSHA256 || s.Window != entry.RequestWindowUnix || !s.ExpiresAt.Equal(entry.ExpiresAt) || s.ResultHash != entry.ResultSHA256 || s.Completion == nil || !validExecCompletion(*s.Completion, s) || !s.Retired || !s.Collectible {
-			return errors.New("exec retirement inbox binding mismatch")
-		}
-		if e = os.Remove(file); e != nil {
-			return e
-		}
-	}
-	if e = syncQualificationDir(dir); e != nil {
+	if e = c.collectRetiredExecs(command.Entries); e != nil {
 		return e
 	}
 	var ack machines.ExecRetirement
@@ -202,4 +197,35 @@ func sameRetirementCompletions(a, b []machines.ExecCompletion) bool {
 		}
 	}
 	return true
+}
+
+// collectRetiredExecs removes the inbox records of a retirement the CP
+// accepted, each re-read and bound to its entry first, and fsyncs the
+// inbox. The records are re-read and removed below the inbox's descriptor,
+// opened beneath the pinned state directory, and the inbox is fsynced
+// through it (SEC-90). A missing inbox fails here, as its fsync by path did.
+func (c *Client) collectRetiredExecs(entries []guestexec.RetirementEntry) error {
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "guest-execs"))
+	if e != nil {
+		return e
+	}
+	defer dir.Close()
+	for _, entry := range entries {
+		name := entry.ExecID + ".json"
+		raw, err := readExecFileAt(dir, name)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var s execState
+		if decodeCommandFile(raw, &s) != nil || !validExecState(s) || s.ID != entry.ExecID || s.Hash != entry.CommandSHA256 || s.Window != entry.RequestWindowUnix || !s.ExpiresAt.Equal(entry.ExpiresAt) || s.ResultHash != entry.ResultSHA256 || s.Completion == nil || !validExecCompletion(*s.Completion, s) || !s.Retired || !s.Collectible {
+			return errors.New("exec retirement inbox binding mismatch")
+		}
+		if e = unlinkJournalAt(dir, name); e != nil {
+			return e
+		}
+	}
+	return dir.Sync()
 }

@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -188,34 +189,13 @@ func poolLock(ctx context.Context) (*os.File, error) {
 		}
 	}
 }
-func poolDirectory(workspace string, create bool) (string, error) {
-	root, e := os.Lstat(workspace)
-	if e != nil || !root.IsDir() || root.Mode().Perm() != 0700 || !ownedByCurrentUser(root) {
-		return "", ErrRecoveryRequired
-	}
-	dir := filepath.Join(workspace, "persistent-network")
-	if create {
-		if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
-			return "", e
-		}
-		if e = syncDir(workspace); e != nil {
-			return "", e
-		}
-	}
-	st, e := os.Lstat(dir)
-	if e != nil {
-		return "", e
-	}
-	if !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return "", ErrRecoveryRequired
-	}
-	return dir, nil
-}
-
-// openPoolJournal is poolDirectory for a reader (SEC-86): the pool directory
-// opened beneath the pinned workspace, with poolDirectory's checks on both
-// descriptors. A missing pool directory is returned as is.
-func openPoolJournal(workspace string) (*os.File, error) {
+// createPoolJournal is the pool directory step of the claim writer
+// (SEC-90): the workspace pinned and checked on its descriptor (a private
+// directory of the current user), the pool directory created below it and
+// the workspace entry fsynced through the descriptor, then the pool
+// directory opened beneath it and checked on its descriptor. A symlink or
+// another object where either directory belongs is ErrRecoveryRequired.
+func createPoolJournal(workspace string) (*os.File, error) {
 	root, e := openJournalRoot(workspace)
 	if e != nil {
 		return nil, ErrRecoveryRequired
@@ -224,6 +204,20 @@ func openPoolJournal(workspace string) (*os.File, error) {
 	if st, e := journalStat(root); e != nil || !journalPrivateDirectory(st) {
 		return nil, ErrRecoveryRequired
 	}
+	e = unix.Mkdirat(int(root.Fd()), "persistent-network", 0o700)
+	runtime.KeepAlive(root)
+	if e != nil && !errors.Is(e, unix.EEXIST) {
+		return nil, &os.PathError{Op: "mkdirat", Path: filepath.Join(workspace, "persistent-network"), Err: e}
+	}
+	if e = syncJournalDir(root); e != nil {
+		return nil, e
+	}
+	return openPoolBeneath(root)
+}
+
+// openPoolBeneath opens the pool directory below the pinned workspace and
+// checks it on its descriptor. A missing pool directory is returned as is.
+func openPoolBeneath(root *os.File) (*os.File, error) {
 	dir, e := openJournalBeneath(root, "persistent-network")
 	if journalLinkRefused(e) {
 		return nil, ErrRecoveryRequired
@@ -236,6 +230,21 @@ func openPoolJournal(workspace string) (*os.File, error) {
 		return nil, ErrRecoveryRequired
 	}
 	return dir, nil
+}
+
+// openPoolJournal is createPoolJournal for a reader (SEC-86): the pool
+// directory opened beneath the pinned workspace, with the same checks on
+// both descriptors. A missing pool directory is returned as is.
+func openPoolJournal(workspace string) (*os.File, error) {
+	root, e := openJournalRoot(workspace)
+	if e != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer root.Close()
+	if st, e := journalStat(root); e != nil || !journalPrivateDirectory(st) {
+		return nil, ErrRecoveryRequired
+	}
+	return openPoolBeneath(root)
 }
 func poolBase(c poolClaim) poolClaim {
 	c.HostPolicySHA256 = ""
@@ -434,22 +443,32 @@ func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]s
 	}
 	return out, present, raws, nil
 }
+// writePool publishes the claim record c.ID+suffix, or replays an identical
+// one, below the pool directory descriptor (SEC-90): createPoolJournal
+// creates and checks the directory beneath the pinned workspace, and the
+// record is read, created and fsynced relative to it, with the same durable
+// steps as by path (the replay's record and directory barriers, then one
+// more directory barrier; or the exclusive create and its barrier).
 func writePool(workspace, suffix string, c poolClaim) error {
-	dir, e := poolDirectory(workspace, true)
+	dir, e := createPoolJournal(workspace)
 	if e != nil {
 		return e
 	}
+	defer dir.Close()
 	name := c.ID + suffix
-	if raw, e := readJournalMode(filepath.Join(dir, name), true); e == nil {
+	if raw, e := readJournalAt(dir, name, true); e == nil {
+		if e = syncJournalDir(dir); e != nil {
+			return e
+		}
 		var saved poolClaim
 		if decode(raw, &saved) != nil || saved != c {
 			return ErrProfileConflict
 		}
-		return syncDir(dir)
+		return syncJournalDir(dir)
 	} else if !os.IsNotExist(e) {
 		return e
 	}
-	return writeExclusive(dir, name, c)
+	return writeExclusiveAt(dir, name, c)
 }
 
 // canonicalPoolTable removes only volatile observation fields. Every policy

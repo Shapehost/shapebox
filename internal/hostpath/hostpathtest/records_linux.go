@@ -58,6 +58,10 @@ type Record struct {
 	Refused func(error) bool
 	// Nlink is set when the reader refuses a record with a second link.
 	Nlink bool
+	// Writes is set when Read is a writer (SEC-90): it legitimately changes
+	// the genuine tree, so RunAncestorRaces checks only that the sentinel
+	// tree, which holds the faithful copy, was neither touched nor changed.
+	Writes bool
 }
 
 // Reader names a reader and builds its tree.

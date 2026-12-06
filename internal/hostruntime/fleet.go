@@ -214,6 +214,21 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 	return result, nil
 }
 
+// writeRoute publishes the route record id below the fleet directory
+// descriptor (SEC-90): the fleet directory opened beneath the pinned
+// workspace and both checked on their descriptors as entries does (SEC-85),
+// then the record created there with O_EXCL and the directory fsynced
+// through the same descriptor. A fleet directory or workspace replaced since
+// entries read it is refused like a refused read.
+func (f *PersistentFleet) writeRoute(id string, v fleetEntry) error {
+	dir, e := openFleetJournal(f.dir)
+	if e != nil {
+		return ErrRecoveryRequired
+	}
+	defer dir.Close()
+	return writeExclusiveAt(dir, id+".json", v)
+}
+
 // validRouteRecord is the per-record rule of a route, live or retired
 // (fleet_route_retired.go): the same fields bind both forms.
 func (f *PersistentFleet) validRouteRecord(v fleetEntry, id string) bool {
@@ -583,7 +598,7 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 			return zero, e
 		}
 		v = want
-		if e = writeExclusive(f.dir, id+".json", v); e != nil {
+		if e = f.writeRoute(id, v); e != nil {
 			return zero, e
 		}
 	}
@@ -674,7 +689,7 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 		if e = f.rootHistoryAdmission(); e != nil {
 			return zero, e
 		}
-		if e = writeExclusive(f.dir, s.OperationID+".json", want); e != nil {
+		if e = f.writeRoute(s.OperationID, want); e != nil {
 			return zero, e
 		}
 	}
