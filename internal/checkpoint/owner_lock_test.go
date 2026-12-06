@@ -30,6 +30,9 @@ var storeMutations = []string{
 // readerMethods is the complete exported method set of *Reader. A new method
 // must be classified: a read here, or a mutation on Store (storeMutations).
 var readerMethods = []string{
+	// DiagnoseDamage (CKP-10 S1) reads under the store lock without even the
+	// orphan sweep (TestDamageReaderLeavesOrphanTemporaries).
+	"DiagnoseDamage",
 	"Close", "InspectDiskRecovery", "LookupTransitionOwnership", "Ownership", "OwnershipDiskRecovery",
 	// PublicationTrace (CKP-105 S0) only stats and reads; it does not even
 	// sweep (TestPublicationTraceRefusesForeignObjectsAndChangesNothing).

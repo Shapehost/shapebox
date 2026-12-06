@@ -160,7 +160,7 @@ family:
 
 | Family | Routes (under `/v1/linux-runtime/`) | Lost |
 | --- | --- | --- |
-| Ordinary checkpoint | `checkpoint/discover`, `suspend`, `suspend-lookup`, `resume-lookup`, `collect`(`-lookup`), `cleanup`(`-lookup`), `abort`(`-lookup`), `refusal-probe`, `recovery-probe` | manager error (store, compatibility, ownership, snapshot create) |
+| Ordinary checkpoint | `checkpoint/discover`, `suspend`, `suspend-lookup`, `resume-lookup`, `collect`(`-lookup`), `cleanup`(`-lookup`), `abort`(`-lookup`), `refusal-probe`, `recovery-probe`, `damage-probe` | manager error (store, compatibility, ownership, snapshot create) |
 | Transition lookup and lifecycle | `checkpoint/transition-resume-lookup`, `transition-ownership-observation`, `transition-terminal`, `transition-ambiguous`, `transition-disposal`, `transition-ambiguous-disposal`, `transition-predecessor-disposal` (each with `-prepare`/`-lookup`), `transition-cleanup`(`-lookup`), `transition-collect`(`-lookup`) | lookup and executor errors |
 | Ordinary resume lifecycle | `checkpoint/resume-retirement`, `resume-disposal`, `ordinary-resume-recovery`(`-repair`), `ordinary-resume-disposal`, `ordinary-resume-cleanup` (each with `-prepare`/`-lookup`/`-progress`) | executor errors |
 | Cold recovery | `checkpoint/cold`, `cold-disposal`, `cold-launch-recovery`, `cold-contained-recovery` (each with `-lookup`) | fresh-boot errors (the boot is not stage-tagged without a restore manifest) |

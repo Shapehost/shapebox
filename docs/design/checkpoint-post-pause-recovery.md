@@ -3,7 +3,9 @@
 Status: **Accepted (owner decisions of 2026-12-05, recorded in §8). Slices S0 and S1
 implemented in [#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged); S2
 implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2); S3 implemented in
-[#982](https://github.com/ccycv/agents-cloud/pull/982) (§10.3).** S4–S6 are not implemented. #791 was design only.
+[#982](https://github.com/ccycv/agents-cloud/pull/982) (§10.3, merged); S5 split, its first part S5a (host
+recognition of a settled abort) implemented in [#986](https://github.com/ccycv/agents-cloud/pull/986) (§10.4).** S4, S5b and S6 are not implemented.
+#791 was design only.
 The owner accepted option B carried out as A, with D as the fallback (§4), and answered Q1–Q6
 (§8). Sections that said **HUMAN** now cite the decision. §7 is adjusted to the answers. §10
 records how S0–S3 were built.
@@ -746,7 +748,7 @@ The questions as they were asked:
 - SEC-15 ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)): the two new scopes join
   the replay matrix, so S2 and S3 extend its tests.
 
-## 10. Implementation status (S0–S3)
+## 10. Implementation status (S0–S3, S5a)
 
 ### 10.1 S0 and S1
 
@@ -925,3 +927,78 @@ slice changes no running system.
   test still has not run. The S4 lab window must run it before the abort is enabled.
 - **No migration.** The CP's states and columns are S4's; the next free number is not used here.
 - **Lab evidence:** none (§7: it comes with S4).
+
+### 10.4 S5a
+
+S5 as §7 lists it is the R4 residue disposal (helper, CP admission by the platform operator only,
+migration, node delivery, delete only afterwards) **and** the reboot inventory and teardown
+acceptance of settled records. That is more than one reviewable PR, and only the second half
+blocks S4: until it lands, the reboot inventory, the teardown tools and older helpers all refuse an
+owner with a completed abort (§10.3). So S5 is split:
+
+- **S5a** ([#986](https://github.com/ccycv/agents-cloud/pull/986), this section): host recognition of a **settled abort** (intent, abort intent,
+  abort receipt) and the typed refusal of every unsettled suspend. It must land before or with S4.
+- **S5b** (not built): the R4 disposal `suspend-residue-dispose` and `.suspend-failed.json`, its
+  platform-operator admission, audit, grant scope, migration and node delivery; delete accepting a
+  disposed R4 checkpoint and nothing else returning the machine to service (Q6); and the
+  recognition of a **settled failure** by the same three consumers. Until S5b, a settled failure
+  record does not exist, and every consumer below refuses any record name it does not know.
+
+S5a was built on #982's branch and merged with the base after #982 merged. It adds no migration, route, grant scope or DTO, and changes no
+writer: it only teaches three read-only consumers the records S3 writes.
+
+- **Reboot inventory** (`reboot_inventory_suspend_abort_linux.go`). The persistent-checkpoints
+  parser reads `.suspend-abort-intent.json` and `.suspend-aborted.json` with the projection's own
+  validation. `inspectSuspendAborts` binds each abort to its exact retained intent (same digest, no
+  `.suspended.json`), its receipt (`ValidFor`), the source route of this owner, and the source's
+  prepared and launched runtime (`inventoryRuntimeMatches`, as §5 asks: the edge style of the source
+  exit). The store must hold no entry for the checkpoint ID (no `<id>/`, `<id>.*`) and no capture
+  staging may remain; the checkpoint ID is used by no other suspend and named by no resume. Edges:
+  intent → source route, abort intent → intent, receipt → abort intent. The settled suspend then
+  leaves `suspends`, so `len(suspends) != len(suspended)` counts only unsettled ones. Every other
+  suspend residue refuses with the typed reason **`suspend_unsettled`** and the intent's path (a
+  suspend intent without receipt or settled abort, or an abort intent without its receipt); a record
+  that does not validate refuses `suspend_abort_record`, an unbound triple `suspend_abort_binding`.
+- **Deleted owner.** A settled abort lifts the lifecycle fence, so the ordinary delete runs on the
+  owner (S3). The deleted-owner adapter's family allowlist (decision B) now admits
+  `persistent-checkpoints`, `checkpoint-captures` and `checkpoint-artifacts` exactly when the
+  journal holds whole settled triples by name and nothing else, and the two roots are empty; the
+  records are still bound by `inspectSuspendAborts`. Anything else beside a delete still refuses
+  `deleted_owner_history`.
+- **Drain** (`VerifySettledSuspendHistory`, `checkpoint_suspend_settled_drain.go`). The drain walk
+  that `m3teardown`, the M5 teardown, `nodeteardown` (through `VerifyRuntimeWorkspaceDrained`) and
+  `vmctl node network-recover` all call refused any owner with `persistent-checkpoints/` but no
+  checkpoint cleanup. For an owner with no cleanup of any kind it now runs the new read-only
+  verifier: the journal is whole settled triples (the projection reads them, `present` false), each
+  bound to this owner, every removed jail output absent, the capture and store roots empty, and no
+  other checkpoint family. Such an owner has no checkpoint history: its routes, runtimes, disks and
+  guest files are judged by the ordinary rules, and only those three families are skipped.
+  `VerifyCompletedShutdownHistory` dispatches the same way. A settled abort beside a lineage that
+  later published is judged by the collected, ordinary-cleaned or transition-cleaned verifier as
+  before; their projection already reads the settled records (S3).
+- **`nodeteardown`** uses the inventory reader and the drain verifier above, and needs no change
+  of its own.
+
+**Differences from the text above:**
+
+- **The frozen r4 teardown abandon shapes are unchanged.** §5 says the next teardown revision must
+  bind the settled abort. The M5 runbook and its pinned teardown inputs are historical records
+  since the M5 lab track completed (2026-12-06), so the abandon modes (`m5_abandon*.go`) keep their
+  exact record lists and still refuse the new names. The non-abandon teardown drains through the
+  walk above and accepts them.
+- **A jail output left behind is refused, not typed.** The inventory refuses it as an unconsumed
+  file (the generic reason), the drain verifier as a non-empty owner; neither names it.
+
+**Tests** (Linux root, real records written by S3's record shapes, production `StopAuthorized`
+and `Delete`): inventory acceptance of one and two settled aborts, a stopped and a deleted settled
+owner, and a settled abort beside a **published** (store `Publish`, provenance, ownership),
+source-exited and resumed checkpoint; typed refusals for an intent alone, an abort without receipt,
+a receipt without abort, an abort of another checkpoint, a receipt of another abort, a tampered
+receipt, a foreign runtime, a store entry or stage directory, remaining capture staging, a remaining
+jail output, a reused checkpoint, and look-alikes beside a delete. Drain: the settled verifier, the
+shutdown verifier and, through the serviceinstall test binary, the installed drain walk and upgrade
+preflight over a stopped and a deleted settled owner and a control; look-alikes refused; a settled
+abort beside a collected history accepted by the collected verifier and refused once unsettled.
+
+**Lab evidence:** none (host-only; the S4 window covers it).
+
