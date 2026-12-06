@@ -166,7 +166,7 @@ the independent-host proof.
   owner gates (`docs/lab-evidence-plan.md:59`, `:69`). LW18 needs H-HOST and has no runbook
   (`docs/lab-evidence-plan.md:117`).
 - The 23 Nov owner answer to D-01 is "VMs only". The brief recommends renting a host only when
-  the two-host gates are the last beta blockers (`docs/decisions-brief.md:413`).
+  the two-host gates are the last beta blockers (`docs/decisions-brief.md:416`).
 
 ## 2. Durable checkpoint upload
 

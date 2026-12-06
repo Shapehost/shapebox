@@ -21,7 +21,7 @@ outcomes in the [findings register](findings-register.md), the
   limitation, a self-review rather than an independent one. Decisions brief
   item 8 had recommended "Name a reviewer and a date; give them the threat
   model §8 checklist and the two designs" (`docs/decisions-brief.md:139`), and
-  G3 "one external or second reviewer" (`docs/decisions-brief.md:431-432`).
+  G3 "one external or second reviewer" (`docs/decisions-brief.md:434-435`).
 
 ## 1. What the review is asked to produce
 
@@ -207,12 +207,12 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 `accepted-risk` rows. The history of the count before that: the register summary
 (`docs/security/findings-register.md:92`), its human-decision table
 (`docs/security/findings-register.md:206`) and the decisions brief
-(`docs/decisions-brief.md:440`) all counted 51 proposals. The brief's table used to list
+(`docs/decisions-brief.md:443`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
 [#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
 and this PR corrected both figures from the rows. The groups and
-recommendations below are the brief's (`docs/decisions-brief.md:438-455`).
+recommendations below are the brief's (`docs/decisions-brief.md:441-458`).
 
 | Group (brief) | Rows | Brief recommendation (accepted 2026-12-05 unless noted) |
 | --- | --- | --- |

@@ -262,7 +262,11 @@ tests on a fake tree only; none has run on any host:
   (`internal/machines/publication_retention.go:448-473`). A restore that
   completes in seconds has therefore released its reference long before
   grace ends. To see `deferred_reason=restore_reference`, the restore must be
-  held past grace. A8b holds it with the A6 tamper.
+  held past grace. A8b holds it with a failure class that never counts
+  toward SNP-56 (a) (owner decision 2026-12-06): the node agent alone cannot
+  reach the store, so the restore stays `pending` for as long as that lasts.
+  The A6 tamper no longer can: it makes the restore terminal after about
+  4 minutes.
 
 ### Prerequisites of A6–A8
 
@@ -275,6 +279,7 @@ tests on a fake tree only; none has run on any host:
 | F-3 | On lab02, root-owned: the OBJ-2 CA PEM (`CA_FILE`) and the test-administrator credential file (`CRED_FILE`: mode `0600`, line 1 key ID, line 2 secret), entered through the secret prompt, never shown |
 | F-4 | `ENDPOINT`, `REGION`, `BUCKET`, `PREFIX` copied from the node's publication backend configuration; `NODE_STATE` from LW4 gap G3 |
 | F-5 | Each case uses its own run ID, `RUN=lw9-<DAY>-a6`, `…-a7`, `…-a8a`, `…-a8b`. A driver records its claim per `RUN`, and a second claim is refused |
+| F-6 | For A8b: a reviewed and pinned store-partition driver for lab02, built like [N1](m3-fault-drivers-p1-s1-v1-n1.md#n1-nodecp-partition) but aimed at the store: one owned table `inet agents_cloud_drill` whose only rule rejects with a TCP reset what the node unit's UID (61002) sends to the store's address and port (from `ENDPOINT`), a hold of up to 7,200 s, a dead-man timer that removes the table after the hold, `MODE=remove`, and N1's refusals except that the node agent must hold a store connection. N1 itself cannot serve (its hold stops at 300 s and it accepts only the CP's address). Not written yet: until it is pinned in the table at the end of this runbook, A8b is not run |
 
 Shell set-up on the Mac (values only, no secret):
 
@@ -412,32 +417,54 @@ A8=(VMCTL=<release N vmctl> VMCTL_STATE=<vmctl state dir> EVIDENCE=$E)
 
 **A8b, a held restore defers collection** (`P8b`, a verified `PUB8b`):
 
-1. Tamper one chunk of `PUB8b` exactly as A6 steps 2–3, with `RUN=$RUN8B` and
-   `LAB_CONFIRM=--lab-confirm=a6:$PUB8b:$RUN8B`.
-2. `… VARIANT=held PHASE=start WAIT_S=300 …`. Pass: R1 is admitted and
-   stays `pending`, held by the integrity error as in A6 step 6. R2 is
-   refused with `conflict`. Record `r1_machine`. On a node built before
-   SNP-56 (c), start no other publication restore on lab02 until step 4
-   aborts R1 (see A6 in "What the source predicts"). **Open for a node with
-   SNP-56 (a):** the tamper then holds R1 for about 4 minutes, not past
-   grace, so steps 3–4 cannot pass as written. A8b needs a hold of a class
-   that does not count (for example the node's backend identity changed,
-   `backend_unavailable`) or must run on a control plane without SNP-56 (a);
-   the choice is the window owner's, recorded in the report.
-3. After `grace_until`, and once a collection pass has run (the collector
+The hold is a store partition of the node agent alone (owner decision
+2026-12-06, F-6), not a tamper. Every import of R1 then fails with
+`store_unreadable`, `backend_unavailable` or `timeout`. SNP-56 (a) counts
+none of these, so R1 never becomes terminal. `PUB8b` is not tampered with.
+`lw9-store.sh` runs as root, not as the node unit's UID, so its observations
+still reach the store. The node agent is also the collector, so nothing on
+lab02 may need the store during the hold. Run A8b after A8a step 3 has passed,
+and start no other publication, restore or collection on lab02 until step 5
+removes the partition.
+
+1. `obs a8b-observe-0 $RUN8B $P8b $PUB8b <pin>`.
+2. Partition with the F-6 driver: `MODE=drop`, the store's address and
+   port, a hold of 7,200 s. Pass: the table is listed back, and the node
+   agent holds no established connection to the store's address and port.
+3. `… VARIANT=held PHASE=start WAIT_S=300 …`. Pass: R1 is admitted and
+   stays `pending`. R2 is refused with `conflict`. Record `r1_machine`. Then
+   `vmctl user snapshot-recovery --project $P8b --json`: R1's restore has
+   `failure.last_class` one of the three classes above,
+   `failure.terminal_failures` 0 and `failure.terminal` false. The node
+   journal shows `Publication restore failed: … class=<that class>
+   attempt=1 …` once, and no `failed terminally` line.
+4. After `grace_until`, and once a collection pass has run (the collector
    polls; allow 15 minutes): `… PHASE=after-grace WAIT_S=60 …`. Pass:
    `deferred_reason` `restore_reference` and no `collection_started_at`.
    `missed:not_deferred_yet`: wait 15 minutes, then repeat with a new
-   evidence name. `obs a8b-observe-1 …`: nothing deleted.
-4. `… PHASE=release MACHINE=<r1_machine> WAIT_S=3600 …`. Pass: the abort is
-   accepted and the tombstone is collected. `obs a8b-observe-2 …`: delete
-   markers as current, no version removed. The tampered chunk version stays
-   as a noncurrent version until the provider's noncurrent retention (OBJ-3)
-   removes it. Do not repair it: the publication is collected.
+   evidence name. `obs a8b-observe-1 …`: nothing deleted. The recovery view
+   still shows `failure.terminal_failures` 0.
+5. Release in this order. The abort does not read the store, but
+   collection does.
+   1. Start `… PHASE=release MACHINE=<r1_machine> WAIT_S=3600 …`.
+   2. From a second shell, wait until `vmctl user machines --project $P8b`
+      shows R1's machine `deleted`. The abort has then released it.
+   3. Remove the partition (F-6 driver, `MODE=remove`). Pass: the table is
+      verified absent and the dead-man timer is disarmed.
+
+   Pass: the abort is accepted and the tombstone is collected. R1's restore
+   operation is `canceled`: an operator abort, not a terminal failure.
+   `obs a8b-observe-2 …`: delete markers as current, no version removed.
 
 Stop: R2 admitted (a finding: a tombstone did not fence a new restore);
 collection started while R1's reference was held (a finding); R1 `running`
-in A8b; any version removed by a product credential.
+in A8b; any version removed by a product credential. A
+`failure.terminal_failures` above 0, a `failed terminally` line or a `failed`
+restore operation in A8b is a finding: the hold class counted against
+SNP-56 (a)'s rule. If the partition ended before R1's machine read `deleted`
+(the dead-man timer fired, or the payload died), R1 can import and start.
+Record that as missed, not as a finding: abort R1 if it is still `pending`,
+and repeat with a new project and a new `RUN` suffix.
 
 ### Owner questions for A6–A8
 
@@ -452,7 +479,7 @@ verbatim in the report.
   prefix with the test-administrator credential. If the P3 bucket guard
   denies `PutObject` there to everyone but break-glass, A6 needs either the
   break-glass principal or an exemption for the test administrator. Which?
-- **Q3 (H-OBJ, OBJ-3).** With versioning, A6 and A8b leave the tampered
+- **Q3 (H-OBJ, OBJ-3).** With versioning, A6 leaves the tampered
   bytes as a noncurrent version. With object lock they cannot be removed
   before retention ends. The repair puts the original bytes back as a new
   version, and never uses `DeleteObjectVersion`. Acceptable?
@@ -505,8 +532,9 @@ procedure in [resilience drills](resilience-drills.md#m7-object-store-outage--ob
 
 ## Teardown
 
-First, for A6–A8: run the A6 repair if A6 ended before step 8; abort any
-restore still `pending`; delete the machines A6–A8 created. Then check that
+First, for A6–A8: run the A6 repair if A6 ended before step 8; remove the
+A8b store partition (F-6 driver, `MODE=remove`) if the table is still
+listed; abort any restore still `pending`; delete the machines A6–A8 created. Then check that
 no A6–A8 machine, restore staging or reservation is left (A1's rules). Remove
 `/run/agents-cloud-lab/lw9/` on lab02 after the evidence is copied: it
 holds a copy of one chunk.
