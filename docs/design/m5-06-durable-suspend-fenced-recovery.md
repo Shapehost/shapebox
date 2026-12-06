@@ -166,7 +166,7 @@ the independent-host proof.
   owner gates (`docs/lab-evidence-plan.md:59`, `:69`). LW18 needs H-HOST and has no runbook
   (`docs/lab-evidence-plan.md:117`).
 - The 23 Nov owner answer to D-01 is "VMs only". The brief recommends renting a host only when
-  the two-host gates are the last beta blockers (`docs/decisions-brief.md:424`).
+  the two-host gates are the last beta blockers (`docs/decisions-brief.md:426`).
 
 ## 2. Durable checkpoint upload
 
@@ -298,7 +298,7 @@ Plan §14 asks for snapshot authentication and encryption, or an explicit trust 
 notes that "memory snapshots can contain application secrets"
 (`firecracker-orchestrator-implementation-plan.md:446`). SEC-03 is a proposed beta blocker
 (`docs/security/findings-register.md:131`). The brief recommends a trust statement for beta and
-encryption before GA (`docs/decisions-brief.md:235-240`). This design therefore:
+encryption before GA (`docs/decisions-brief.md:237-242`). This design therefore:
 
 - **ships v1 with `protection.mode = "none"` only**. Durable admission refuses with
   `durable_protection_unconfigured` unless the operator has recorded an acknowledgement of the
@@ -310,7 +310,7 @@ encryption before GA (`docs/decisions-brief.md:235-240`). This design therefore:
     cannot be swapped, reordered or truncated;
   - object digests over ciphertext, so integrity still holds before decryption;
   - the data key wrapped by a CP-held key-encryption key (D-04 wrapping keys,
-    `docs/decisions-brief.md:142`) and handed to the target inside its import command, wrapped to
+    `docs/decisions-brief.md:144`) and handed to the target inside its import command, wrapped to
     the target node. Custody, rotation and backup of that key (plan §13: back up "the key
     material needed to decrypt snapshots", `firecracker-orchestrator-implementation-plan.md:435`)
     are Q4;

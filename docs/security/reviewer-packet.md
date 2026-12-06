@@ -20,8 +20,8 @@ outcomes in the [findings register](findings-register.md), the
   myself": the owner is reviewer and signer for beta. This is recorded as a
   limitation, a self-review rather than an independent one. Decisions brief
   item 8 had recommended "Name a reviewer and a date; give them the threat
-  model §8 checklist and the two designs" (`docs/decisions-brief.md:148`), and
-  G3 "one external or second reviewer" (`docs/decisions-brief.md:442-443`).
+  model §8 checklist and the two designs" (`docs/decisions-brief.md:150`), and
+  G3 "one external or second reviewer" (`docs/decisions-brief.md:444-445`).
 
 ## 1. What the review is asked to produce
 
@@ -34,7 +34,7 @@ outcomes in the [findings register](findings-register.md), the
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
      (`docs/design/checkpoint-damaged-recovery.md:514-555`; brief S5);
-   - the audit log's security questions (brief K8, `docs/decisions-brief.md:220`;
+   - the audit log's security questions (brief K8, `docs/decisions-brief.md:222`;
      [design](../design/audit-log.md)).
 3. A second look at the 49 risks the owner accepted on 2026-12-05 (§6 below),
    reopening any that the review does not support (M7-06).
@@ -167,7 +167,7 @@ this review; A1 still needs the IdP name and N4 the domain name.
 
 | Brief entry | IDs | Line |
 | --- | --- | --- |
-| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:163` |
+| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:165` |
 | K2 Authority key custody | D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1 | `:162` |
 | K3 Node CA lifetime and the OPS-36 interim path | OPS-05 Q3, OPS-36 | `:173` |
 | K4 Rotation mechanics | OPS-05 Q4, Q6, Q7 | `:183` |
@@ -207,12 +207,12 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 `accepted-risk` rows. The history of the count before that: the register summary
 (`docs/security/findings-register.md:92`), its human-decision table
 (`docs/security/findings-register.md:208`) and the decisions brief
-(`docs/decisions-brief.md:451`) all counted 51 proposals. The brief's table used to list
+(`docs/decisions-brief.md:453`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
 [#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
 and this PR corrected both figures from the rows. The groups and
-recommendations below are the brief's (`docs/decisions-brief.md:449-466`).
+recommendations below are the brief's (`docs/decisions-brief.md:451-468`).
 
 | Group (brief) | Rows | Brief recommendation (accepted 2026-12-05 unless noted) |
 | --- | --- | --- |
