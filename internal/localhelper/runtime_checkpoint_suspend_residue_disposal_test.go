@@ -21,7 +21,7 @@ func helperSuspendDisposalCommand() hostruntime.SuspendResidueDisposalCommand {
 	a := helperSuspendAbortCommand()
 	o := a.Observation
 	o.Class, o.Runtime, o.VMState = hostruntime.SuspendResidueOwnerLost, nil, ""
-	return hostruntime.SuspendResidueDisposalCommand{Version: 1, OperationID: strings.Repeat("9", 32), Observation: o, IssuedAt: o.ObservedAt.Add(time.Minute)}
+	return hostruntime.SuspendResidueDisposalCommand{Version: 1, OperationID: strings.Repeat("9", 32), Observation: o, IssuedAt: o.ObservedAt}
 }
 
 func helperSuspendDisposalResult(c hostruntime.SuspendResidueDisposalCommand, at time.Time) hostruntime.SuspendResidueDisposalResult {
@@ -76,9 +76,13 @@ func TestSuspendResidueDisposalCommandAndReceiptBinding(t *testing.T) {
 	}
 	abort := helperSuspendAbortCommand()
 	commands := map[string]func(*hostruntime.SuspendResidueDisposalCommand){
-		"version":              func(c *hostruntime.SuspendResidueDisposalCommand) { c.Version = 2 },
-		"suspend operation":    func(c *hostruntime.SuspendResidueDisposalCommand) { c.OperationID = c.Suspend().Source.SuspendOperationID },
-		"start operation":      func(c *hostruntime.SuspendResidueDisposalCommand) { c.OperationID = c.Suspend().Source.StartOperationID },
+		"version": func(c *hostruntime.SuspendResidueDisposalCommand) { c.Version = 2 },
+		"suspend operation": func(c *hostruntime.SuspendResidueDisposalCommand) {
+			c.OperationID = c.Suspend().Source.SuspendOperationID
+		},
+		"start operation": func(c *hostruntime.SuspendResidueDisposalCommand) {
+			c.OperationID = c.Suspend().Source.StartOperationID
+		},
 		"checkpoint operation": func(c *hostruntime.SuspendResidueDisposalCommand) { c.OperationID = c.Suspend().CheckpointID },
 		"challenge operation":  func(c *hostruntime.SuspendResidueDisposalCommand) { c.OperationID = c.Observation.Probe.ChallengeID },
 		"abortable class":      func(c *hostruntime.SuspendResidueDisposalCommand) { c.Observation = abort.Observation },
@@ -88,8 +92,12 @@ func TestSuspendResidueDisposalCommandAndReceiptBinding(t *testing.T) {
 		"unclassifiable": func(c *hostruntime.SuspendResidueDisposalCommand) {
 			c.Observation.Class, c.Observation.Residue = hostruntime.SuspendResidueUnclassifiable, []hostruntime.SuspendResidueObject{}
 		},
-		"before observation":  func(c *hostruntime.SuspendResidueDisposalCommand) { c.IssuedAt = c.Observation.ObservedAt.Add(-time.Second) },
-		"observation unbound": func(c *hostruntime.SuspendResidueDisposalCommand) { c.Observation.RequestSHA256 = strings.Repeat("0", 64) },
+		"before observation": func(c *hostruntime.SuspendResidueDisposalCommand) {
+			c.IssuedAt = c.Observation.ObservedAt.Add(-time.Second)
+		},
+		"observation unbound": func(c *hostruntime.SuspendResidueDisposalCommand) {
+			c.Observation.RequestSHA256 = strings.Repeat("0", 64)
+		},
 	}
 	for name, f := range commands {
 		x := helperSuspendDisposalCommand()
@@ -111,14 +119,16 @@ func TestSuspendResidueDisposalCommandAndReceiptBinding(t *testing.T) {
 	other := helperSuspendDisposalCommand()
 	other.OperationID = strings.Repeat("6", 32)
 	results := map[string]func(*hostruntime.SuspendResidueDisposalResult){
-		"other command":    func(r *hostruntime.SuspendResidueDisposalResult) { r.Command, r.CommandSHA256 = other, other.SHA256() },
-		"command digest":   func(r *hostruntime.SuspendResidueDisposalResult) { r.CommandSHA256 = strings.Repeat("0", 64) },
-		"partial removal":  func(r *hostruntime.SuspendResidueDisposalResult) { r.Removed = r.Removed[:1] },
-		"foreign removal":  func(r *hostruntime.SuspendResidueDisposalResult) { r.Removed[0].Inode++ },
-		"nil removal":      func(r *hostruntime.SuspendResidueDisposalResult) { r.Removed = nil },
-		"before command":   func(r *hostruntime.SuspendResidueDisposalResult) { r.CompletedAt = c.IssuedAt.Add(-time.Second) },
-		"version":          func(r *hostruntime.SuspendResidueDisposalResult) { r.Version = 2 },
-		"non-UTC complete": func(r *hostruntime.SuspendResidueDisposalResult) { r.CompletedAt = r.CompletedAt.In(time.FixedZone("x", 3600)) },
+		"other command":   func(r *hostruntime.SuspendResidueDisposalResult) { r.Command, r.CommandSHA256 = other, other.SHA256() },
+		"command digest":  func(r *hostruntime.SuspendResidueDisposalResult) { r.CommandSHA256 = strings.Repeat("0", 64) },
+		"partial removal": func(r *hostruntime.SuspendResidueDisposalResult) { r.Removed = r.Removed[:1] },
+		"foreign removal": func(r *hostruntime.SuspendResidueDisposalResult) { r.Removed[0].Inode++ },
+		"nil removal":     func(r *hostruntime.SuspendResidueDisposalResult) { r.Removed = nil },
+		"before command":  func(r *hostruntime.SuspendResidueDisposalResult) { r.CompletedAt = c.IssuedAt.Add(-time.Second) },
+		"version":         func(r *hostruntime.SuspendResidueDisposalResult) { r.Version = 2 },
+		"non-UTC complete": func(r *hostruntime.SuspendResidueDisposalResult) {
+			r.CompletedAt = r.CompletedAt.In(time.FixedZone("x", 3600))
+		},
 	}
 	for name, f := range results {
 		r := helperSuspendDisposalResult(c, at)

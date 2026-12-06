@@ -728,9 +728,30 @@ operation stay as they were, and the node stops delivering the checkpoint.
    name, device and inode; store trace; runtime identity) is the control
    plane's `machine_checkpoints.suspend_observation` record.
 2. By class (owner decisions of 2026-12-05, design §8):
-   - `owner_lost` (R4): the guest's RAM is gone. The residue disposal is a
-     platform-operator action (slice S5, not built yet); afterwards the
-     machine leaves service only by delete, and the tenant recreates it.
+   - `owner_lost` (R4): the guest's RAM is gone; the RAM copies the suspend
+     left at rest (jail snapshot outputs, capture staging) are the only
+     remaining copies of it. A platform operator who is a writer of the
+     project disposes of them (slice S5b; a project writer gets
+     `403 platform_operator_required`):
+     1. `POST /v1/projects/{project}/machines/{machine}/checkpoint-suspend-residue-dispose`
+        with `{"key": "<idempotency key>"}` (step-up applies). `GET` on the
+        same path reads the disposal and, once the node delivered it, the
+        helper's receipt. The node must advertise
+        `checkpoint_suspend_residue_disposal` (a node agent of this release
+        with its helper); otherwise the admission is `409`.
+     2. The node delivers it within a few seconds (`checkpoint_suspend_residue_disposal`
+        log lines; `outcome=disposed`). The checkpoint becomes
+        `suspend_disposed`, the suspend operation `failed` with reason
+        `suspend_residue_disposed`; every hold stays and the machine stays
+        `recovery_required`. The alert clears.
+     3. The machine leaves service by delete only (owner decision Q6): no
+        start, restart, resume or `persistent-recovery` returns it. On the
+        host, retire the dead owner first with
+        `vmctl node runtime-recover --helper-config … --operation <start op> --command-sha <start command sha> --recovery-id <new id>`
+        (the helper admits it beside the settled failure; start and restart
+        stay refused), then the project writer deletes the machine as usual.
+        The delete's completion releases the machine and the checkpoint
+        reservation. The tenant recreates the machine.
    - `publication_traced` (R2): a partial publication exists. It goes to the
      CKP-10 operator disposal
      ([damaged recovery](../design/checkpoint-damaged-recovery.md)).
