@@ -316,6 +316,17 @@ func TestN3UnpinnedKernelRefusals(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		{"qualification-claim-same-id", func(t *testing.T, f *unpinnedFixture) {
+			// The pool also holds qualification claims (ac-qualification-<id>):
+			// one with this id is another tool's allocation, never this
+			// create's, even when its writer is the attributed helper.
+			f.p.networkWorkspace = privatePoolWorkspace(t)
+			c := f.claim
+			c.Namespace = "ac-qualification-" + f.id
+			if e := writePool(f.p.networkWorkspace, ".intent.json", c); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"objects-without-claim", func(t *testing.T, f *unpinnedFixture) { f.p.networkWorkspace = privatePoolWorkspace(t) }},
 		{"table-without-claim", func(t *testing.T, f *unpinnedFixture) {
 			f.p.networkWorkspace = privatePoolWorkspace(t)
