@@ -40,7 +40,12 @@ import (
 // kept names and required lab files verbatim, and the lab exceptions from
 // the export's receipt: the transition's prepared record and the release
 // record 02n wrote are in r4's lab copy, and the target jail's
-// checkpoint-memory.bin is verified in place.
+// checkpoint-memory.bin is verified in place. The success path (r4's
+// success fixture is the W2⁗ install m5-20261204, with the N1 console tail)
+// is bound with W6's removal set and kept names verbatim and the lab
+// exceptions from the export's receipt: r4's own archive derives exactly
+// the reviewed nine, and the archived console tail (helper-console) is kept
+// unchanged.
 func TestEndToEndOnRealR4Archives(t *testing.T) {
 	dir := os.Getenv("M5PURGE_EXPORT")
 	if dir == "" {
@@ -122,6 +127,20 @@ func TestEndToEndOnRealR4Archives(t *testing.T) {
 				td.Exact = &Exact{VerifiedInPlace: b.LabArchive.VerifiedInPlace, SpecialFiles: b.LabArchive.SpecialNotCopied,
 					Removals: MD.Exact.Removals, KeptSecretLike: MD.Exact.KeptSecretLike, RequiredLabFiles: MD.Exact.RequiredLabFiles}
 			}
+			if mode == "success" {
+				if in.Name != W6.Archive() || b.Abandon != "" || len(b.Archived) != len(W6.Archived) || !in.M5.ConsoleTail {
+					t.Fatalf("the success export is not the W6 installation: %s %q %d", in.Name, b.Abandon, len(b.Archived))
+				}
+				for target := range W6.Archived {
+					if _, ok := b.Archived[target]; !ok {
+						t.Fatalf("r4's success archive lacks the bound target %s", target)
+					}
+				}
+				if len(b.LabArchive.SpecialNotCopied) != 0 || len(b.LabArchive.VerifiedInPlace) == 0 {
+					t.Fatalf("r4's success lab exceptions: %d verified, %d specials", len(b.LabArchive.VerifiedInPlace), len(b.LabArchive.SpecialNotCopied))
+				}
+				td.Exact = &Exact{VerifiedInPlace: b.LabArchive.VerifiedInPlace, Removals: W6.Exact.Removals, KeptSecretLike: W6.Exact.KeptSecretLike}
+			}
 			loss := mode == "cold-loss"
 			if loss {
 				if in.Name != MC.Archive() || b.Abandon != MC.Abandon || len(b.Archived) != len(MC.Archived) || !acceptLoss(&in) {
@@ -200,6 +219,18 @@ func TestEndToEndOnRealR4Archives(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.assertOnlyRemoved(before, f.snapshot(), removalPaths(p.Removals))
+			if mode == "success" {
+				// The kept console tail: in the anchor before and after, unchanged.
+				tail := AnchorsOf(in.Name)[2] + "/helper-console"
+				if inv := before[AnchorsOf(in.Name)[2]]; len(inv) == 0 || inv["helper-console/console"].Kind != "dir" {
+					t.Fatalf("r4's success archive holds no console tail at %s", tail)
+				}
+				for _, r := range p.Removals {
+					if strings.HasPrefix(r.Path, tail+"/") {
+						t.Fatalf("console tail removal %s", r.Path)
+					}
+				}
+			}
 			if len(rc.Removed) != len(p.Removals) || !rc.TeardownStateUnchanged {
 				t.Fatalf("receipt %+v", rc)
 			}

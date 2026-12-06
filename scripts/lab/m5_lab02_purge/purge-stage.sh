@@ -6,8 +6,9 @@
 #   TEARDOWN=m-b  the M-B abandon teardown (anchors m5-20261122)
 #   TEARDOWN=m-c  the M-C abandon teardown on r4's accept-loss route (anchors
 #                 m5-20261127; no lab-fs)
-#   TEARDOWN=m-d  the M-D abandon teardown (anchors m5-20261130); w6 is
-#                 pending until its pin PR binds the W6 teardown
+#   TEARDOWN=m-d  the M-D abandon teardown (anchors m5-20261130)
+#   TEARDOWN=w6   the W6 success-path teardown of the REV_S5 reinstall
+#                 (anchors m5-20261204)
 #   WHAT=dirs     create root 0700 .../m5-purge-<archive> and its purge-r1/;
 #                 refuses an existing stage, and refuses unless the teardown
 #                 receipt exists
@@ -20,7 +21,7 @@ m-a) ARCHIVE=m5-20261120; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261120/stat
 m-b) ARCHIVE=m5-20261122; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261122/state ;;
 m-c) ARCHIVE=m5-20261127; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261127/state ;;
 m-d) ARCHIVE=m5-20261130; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261130/state ;;
-w6) refuse 'the W6 teardown binding is pending (its pin PR fills it after M.6)' ;;
+w6) ARCHIVE=m5-20261204; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261204/state ;;
 *) refuse 'TEARDOWN must be prepended as m-a, m-b, m-c, m-d or w6' ;;
 esac
 case "${WHAT-}" in dirs|binary) ;; *) refuse 'WHAT must be prepended as dirs or binary' ;; esac
@@ -30,7 +31,7 @@ case "${WHAT-}" in dirs|binary) ;; *) refuse 'WHAT must be prepended as dirs or 
 S=/opt/agents-cloud-lab/m5-purge-$ARCHIVE
 B=$S/purge-r1/lab-m5-purge
 # The SHA-256 of lab-m5-purge built twice from this tool's merge commit.
-PURGE_SHA='75e00db23d2732bb7ec870d86b893e69b961dcee903a189c1cc80986e0fb7f46'
+PURGE_SHA='<pinned at merge>'
 set -e
 umask 077
 case "$WHAT" in

@@ -157,12 +157,14 @@ func TestPlanInputsMustBeTheReport(t *testing.T) {
 }
 
 func TestPendingTeardownRefuses(t *testing.T) {
-	e := &Env{Teardown: W6, Root: t.TempDir()}
+	// A binding with pending values (as W6 was before its binding PR).
+	pending := &Teardown{Name: "pending", Report: "a later report", Pending: []string{"Install: a later window"}}
+	e := &Env{Teardown: pending, Root: t.TempDir()}
 	if _, _, err := e.Plan(context.Background(), PlanOptions{}); err == nil || !strings.Contains(err.Error(), "pending") {
-		t.Fatalf("plan of the pending W6 binding: %v", err)
+		t.Fatalf("plan of a pending binding: %v", err)
 	}
 	if _, err := e.Apply(context.Background(), strings.Repeat("a", 64)); err == nil || !strings.Contains(err.Error(), "pending") {
-		t.Fatalf("apply of the pending W6 binding: %v", err)
+		t.Fatalf("apply of a pending binding: %v", err)
 	}
 }
 

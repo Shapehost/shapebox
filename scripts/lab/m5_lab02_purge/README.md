@@ -10,11 +10,12 @@ the W2′ install, anchors `m5-20261122`, bound with its exact rows; its part
 L ran on 24 November), `TEARDOWN=m-c` (the M-C abandon teardown of the W2″
 install on r4's accept-loss route, anchors `m5-20261127`, bound with its
 exact rows: no `lab-fs` in the data anchor, nothing of the lab filesystem
-to purge; its part L ran on 30 November) or `TEARDOWN=m-d` (the M-D abandon
+to purge; its part L ran on 30 November), `TEARDOWN=m-d` (the M-D abandon
 teardown of the W2‴ install, anchors `m5-20261130`, bound with its exact
-rows and two required lab files that plan lists and refuses without);
-`TEARDOWN=w6` refuses until the W6 binding (the REV_S5 reinstall's) is
-pinned. While `PURGE_SHA` is `<pinned at merge>` (after a binding change,
+rows and two required lab files that plan lists and refuses without) or
+`TEARDOWN=w6` (the W6 success-path teardown of the REV_S5 reinstall, the
+W2⁗ install, anchors `m5-20261204`, bound with its exact rows; the archived
+guest console tail `helper-console` is kept, not purged). While `PURGE_SHA` is `<pinned at merge>` (after a binding change,
 before its pins PR) `purge-stage.sh WHAT=binary` and `purge-run.sh` refuse.
 
 | Payload | Effect | What it does |

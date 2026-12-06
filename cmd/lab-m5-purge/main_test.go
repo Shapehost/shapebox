@@ -35,9 +35,12 @@ func TestArguments(t *testing.T) {
 		{"apply", "--plan-sha256", sha},
 		{"apply", "--teardown", "m-a", "--plan-sha256", sha, "--manifest-sha256", sha},
 		{"apply", "--teardown", "m-a", "--plan-sha256", sha, "extra"},
-		// W6 is pending: plan and apply refuse before touching anything.
+		// W6 is bound: plan with another manifest and other anchors, and apply
+		// on no host, refuse before touching anything.
 		{"plan", "--teardown", "w6", "--manifest-sha256", sha, "--anchors", "a,b,c,d"},
 		{"apply", "--teardown", "w6", "--plan-sha256", sha},
+		{"plan", "--teardown", "w6"},
+		{"apply", "--teardown", "w6"},
 	} {
 		if err := run(args, &bytes.Buffer{}, nowhere); err == nil {
 			t.Fatalf("accepted %v", args)
@@ -123,7 +126,21 @@ func TestAllowlistIsStatic(t *testing.T) {
 	if err := run([]string{"allowlist", "--teardown", "w6"}, &out, nowhere); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "pending values") || strings.Contains(out.String(), "remove:") {
+	for _, want := range []string{"teardown: w6 (docs/reports/m5-lab02-w6-2026-12-04.md)", "installation: m5-20261204", "/etc/.agents-cloud-recovery-m5-20261204",
+		"/var/lib/agents-cloud/.recovery-m5-20261204/lab-fs", "input: r4 teardown (success path)", "c21545895c9e4cee1ba0fa082d8db2b7e75dc0dac5133657c528b916e24cff68",
+		"56f175338e2ac14410a40ba7cbf09cc5599fb817c259c27f132cc4b5aed91165", "4248cb6a4c2c78cdf26c73bbf7b5160bb79a5fcb4e34ea3ccf902f100f1762fe",
+		"(419 files, 35 dirs, 6768068 bytes)", "exact: lab archive verified in place, not copied: 2 images; special files not copied: 0; removals: exactly 9 files; kept secret-like names: exactly 0",
+		"exact removal: node-identity: /var/lib/agents-cloud/.recovery-m5-20261204/lab-fs/service-agent/identity.json",
+		"exact removal: server-ca-key: /var/lib/.agents-cloud-recovery-m5-20261204/server-ca/ca-key.pem",
+		"/opt/agents-cloud-lab/m5-teardown-20261204/state", "state: /opt/agents-cloud-lab/m5-purge-m5-20261204/state"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("w6 allowlist output omits %q:\n%s", want, out.String())
+		}
+	}
+	// The success path: no abandon shape, no required line; the kept console
+	// tail is never a removal.
+	if strings.Contains(out.String(), "pending") || strings.Contains(out.String(), "abandon") || strings.Contains(out.String(), "m5-20261130") ||
+		strings.Contains(out.String(), "helper-console") || strings.Count(out.String(), "exact removal: ") != 9 || strings.Count(out.String(), "required: ") != 0 {
 		t.Fatalf("w6 allowlist:\n%s", out.String())
 	}
 }

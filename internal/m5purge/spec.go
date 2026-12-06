@@ -496,21 +496,80 @@ var MD = &Teardown{
 	},
 }
 
-// W6 is the success-path teardown of the REV_S5 reinstall. The W2′, W2″
-// and W2‴ installations never reach W6: M-B, M-C and M-D tore them down
-// instead (MB, MC, MD). Install stays unset until the reinstall's W6 teardown has run
-// with its r4 Installation, and every value comes from that W6 report: a
-// pin PR after M.6 fills them, Exact included (runbook "M5-H9 purge", the
-// W6 binding checklist), and empties Pending.
+// W6 is the success-path teardown of the REV_S5 reinstall (the W2⁗ install
+// InstallM520261204: r4 ba8a55d6 with the staged vmctl 512132de, the W6
+// resume, applied 2026-12-06 10:17:57Z on boot 629495c4…, no abandon shape;
+// docs/reports/m5-lab02-w6-2026-12-04.md, "Resume (5–6 December)" and "What
+// the W6 purge binding (step 15) will need"). The W2′, W2″ and W2‴
+// installations never reached W6: M-B, M-C and M-D tore them down instead
+// (MB, MC, MD). Every value was copied by script from the W6 resume
+// evidence (m5-lab02-w6r-20261206, manifest f8c087e5…; it has no private/):
+// the receipt line apply-r2/output.txt line 4 (= receipt.json; its sha256
+// with the trailing newline is ReceiptSHA256, the form MB, MC and MD pin),
+// and for Exact its m5.lab_fs_archive and the plan's lab inventory (plan.json
+// m5.lab_fs, 455 paths before 03 added the network rollback's two records):
+// identity.json is the only lab file a class names (no certificate recovery
+// file, no interrupted identity write, no guest image in the inventory) and
+// no secret-like name. The 21
+// archive targets are r4's allowlist for InstallM520261204: M-D's 20 plus
+// helper-console, the helper's guest console tail (runbook N1, m5_console.go).
+// Exact: the candidate's two images verified in place, no special file (the
+// success path), the nine required secrets and no kept secret-like name.
+//
+// The archived console tail is KEPT with the anchors (coordinator decision of
+// 2026-12-06, runbook step 15): it holds escaped guest console bytes, not a
+// credential, so no Secrets class names it and it is verified unchanged like
+// every other kept file. It is no removal and no kept secret-like name (its
+// files are <runtime>.log, 32-hex names).
 var W6 = &Teardown{
-	Name:   "w6",
-	Report: "the W6 report of the REV_S5 reinstall (after M.6)",
-	Pending: []string{
-		"Install: r4's Installation for the REV_S5 reinstall (its r4 pin PR)",
-		"ManifestSHA256, ReceiptSHA256, JournalSHA256, DumpSHA256: the M.3 plan and M.5 receipt",
-		"LabArchive: the receipt's m5.lab_fs_archive inventory_sha256, files, dirs, bytes",
-		"Archived: the receipt's archived[] inventory_sha256 by target",
-		"Exact: the receipt's verified_not_copied and special_files_not_copied, and the reviewed removal set and kept secret-like names",
+	Name:           "w6",
+	Report:         "docs/reports/m5-lab02-w6-2026-12-04.md",
+	Install:        m3teardown.InstallM520261204,
+	ManifestSHA256: "c21545895c9e4cee1ba0fa082d8db2b7e75dc0dac5133657c528b916e24cff68",
+	ReceiptSHA256:  "56f175338e2ac14410a40ba7cbf09cc5599fb817c259c27f132cc4b5aed91165",
+	JournalSHA256:  "249399e5cf011803359b533486a23b522fe36034525a1c6833280c31a9edbff7",
+	DumpSHA256:     "21228c53b35869f49ac109eed6247e8c03ae20877bcc699e5e1487f7dbdcb4cb",
+	LabArchive:     LabArchive{SHA256: "4248cb6a4c2c78cdf26c73bbf7b5160bb79a5fcb4e34ea3ccf902f100f1762fe", Files: 419, Dirs: 35, Bytes: 6768068},
+	Archived: map[string]string{
+		"/etc/.agents-cloud-recovery-m5-20261204/sshd-fragment.conf":                             "02b99c8ae22e33b9d19a53dbc6b453a865310b766b087453bc4a9e7d4eb6e0a3",
+		"/var/lib/.agents-cloud-recovery-m5-20261204/forward-home":                               "77c2bcc049df3bf14322954b09612cd2ca7ad6999e54c657451f5291bb7a86ef",
+		"/etc/.agents-cloud-recovery-m5-20261204/agents-cloud-control-plane.service.enable-link": "7e7e01b3dfd1f3ab11cb0252d07ef29f684de27814e3b535cd1221103d554d3d",
+		"/etc/.agents-cloud-recovery-m5-20261204/agents-cloud-control-plane.service":             "a9117a62969bf1a191e38413acfb99fea29fecabe1e5eac20ed248759b5b6727",
+		"/etc/.agents-cloud-recovery-m5-20261204/agents-cloud-node.service":                      "ee8cacab1b8a09ff78601246a35117b054791c1e2d382b15d2231f06c0bac63c",
+		"/etc/.agents-cloud-recovery-m5-20261204/agents-cloud-helper.service":                    "9b3aee772f85b6daeed13b1543c71ef345a93dad943967f608cd8b18fbc69b15",
+		"/etc/.agents-cloud-recovery-m5-20261204/agents-cloud-network.service":                   "d182ebe4387ddac26f59d0dce06189a78e6075496af78fdf6fb01e0134e3553b",
+		"/etc/.agents-cloud-recovery-m5-20261204/services-configuration":                         "0b72cd96140997923e61d71c4fded91cda928e47b703507eed806ed2b6d58a63",
+		"/etc/.agents-cloud-recovery-m5-20261204/input-configuration":                            "ae852dbf1f1fd46cf0a32b80335668ca82cb1f121ea5e943bd8d0dfab4f84694",
+		"/etc/.agents-cloud-recovery-m5-20261204/control-plane-configuration":                    "f2f5d37c419409e3638106bc08e7ba0c87c7c80e88b274de4e98d5aa16d4545c",
+		"/opt/.agents-cloud-recovery-m5-20261204/services-release":                               "77b56c8f1f3be8b3751aa24f1a8abd7274e9299e4423e7a226947936f5e9cd0c",
+		"/opt/.agents-cloud-recovery-m5-20261204/input-binaries":                                 "ff2f037be113dfad8776057c9724703e4bb875752ec436d0f46982d53020dd7f",
+		"/opt/.agents-cloud-recovery-m5-20261204/control-plane-binaries":                         "736f081db3ba80605bed226ea4f83069dbf2721bb89e9322912ced13ba0739ea",
+		"/opt/.agents-cloud-recovery-m5-20261204/install-tool":                                   "b903e69360e8c8b8be85183aa5ac75f45cc87f1317c2daa44da5faad62a70a5c",
+		"/opt/.agents-cloud-recovery-m5-20261204/delivery-stage":                                 "4782ad2e76943e419f8c50703fac3cc12d24f098732a3f4588cdeeffcbad123e",
+		"/opt/.agents-cloud-recovery-m5-20261204/handoff-stage":                                  "58b984309fa912662851f4221aab6aadb38ba4ddebb2fc92bd90e2a0cc89740c",
+		"/opt/.agents-cloud-recovery-m5-20261204/g4-fault":                                       "3bc8af410fa79a2eb51d92dbf86f44961d9fb842ea83b43ba89be2d895f54e08",
+		"/var/lib/.agents-cloud-recovery-m5-20261204/server-ca":                                  "6704d0dcc96fd254c9b354d8ce11717bfac305674b2846935016fed08c7518e4",
+		"/var/lib/.agents-cloud-recovery-m5-20261204/node-mount-target":                          "855386e8c7430cb5f6487afe34d04afcd627a8e6589098ae46174e5ad62c15b1",
+		"/var/lib/.agents-cloud-recovery-m5-20261204/helper-console":                             "e988d9a45e144d22778bfbcd8304db5cf7f9a45c9801c446853ece59c7a82904",
+		"/var/lib/.agents-cloud-recovery-m5-20261204/install-journal":                            "4f838dfa3a21b5f99c87679a937f4ecb70b7cd445fc72530daf1b29f060c7a16",
+	},
+	Exact: &Exact{
+		VerifiedInPlace: map[string]string{
+			"linux-images/candidate-aXSTmFd4/data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+			"linux-images/candidate-aXSTmFd4/root.ext4": "5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521",
+		},
+		Removals: map[string]string{
+			"/etc/.agents-cloud-recovery-m5-20261204/services-configuration/ticket":                          "enrollment-ticket",
+			"/etc/.agents-cloud-recovery-m5-20261204/input-configuration/ticket":                             "enrollment-ticket",
+			"/etc/.agents-cloud-recovery-m5-20261204/control-plane-configuration/private/bootstrap.token":    "bootstrap-token",
+			"/etc/.agents-cloud-recovery-m5-20261204/control-plane-configuration/private/database-url":       "database-url",
+			"/etc/.agents-cloud-recovery-m5-20261204/control-plane-configuration/private/execution.key":      "execution-signing-key",
+			"/etc/.agents-cloud-recovery-m5-20261204/control-plane-configuration/private/node-ca/ca-key.pem": "node-issuer-key",
+			"/etc/.agents-cloud-recovery-m5-20261204/control-plane-configuration/private/server-key.pem":     "server-tls-key",
+			"/var/lib/.agents-cloud-recovery-m5-20261204/server-ca/ca-key.pem":                               "server-ca-key",
+			"/var/lib/agents-cloud/.recovery-m5-20261204/lab-fs/service-agent/identity.json":                 "node-identity",
+		},
+		KeptSecretLike: []string{},
 	},
 }
 
