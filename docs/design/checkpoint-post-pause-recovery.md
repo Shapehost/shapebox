@@ -699,7 +699,7 @@ worded and may still override. The second part of Q6 was asked as a follow-up an
 | Question | Decision | Where it applies |
 | --- | --- | --- |
 | **Q1. Who may admit the abort?** | A **project writer** (`member(..., true)`), as for the resume abort. No automatic admission, no operator-only rule | §3.2, §4.1, S4 |
-| **Q2. What is the tenant told?** | The failed suspend operation carries a **tenant-visible reason**: the fixed reason, the S1 stage and class, and the pause length. No separate event, and no host detail | §4.1, S4 |
+| **Q2. What is the tenant told?** | The failed suspend operation carries a **tenant-visible reason**, not a separate event. Its content is the design's proposal for S4 (§4.1), not part of the decision: the fixed reason, the S1 stage and class, and the pause length, with no host detail | §4.1, S4 |
 | **Q3. Lab fault method** | cgroup v2 **`io.max`** on the workspace device, applied to the session cgroup, with a temporary **lab-only `io` delegation override** (CKP-32's `KillMode` override is the precedent). Fallback, only if S0(c) shows `io.max` cannot hold the snapshot: the lab-only build `-tags ckp105fault`, never a release artifact. **Evidence from the fault build counts only for S0** | §7 (all lab columns) |
 | **Q4. R2 and R3** | R3: the helper **may roll forward** and rebuild the receipt from the store's ownership proof. R2: **no typed collection**; it goes to the **CKP-10 operator disposal** | §3.4, §5, S5, S6 |
 | **Q5. Who re-issues the suspend after an abort?** | **The tenant.** The CP never re-admits it | §4.1, S4 |
