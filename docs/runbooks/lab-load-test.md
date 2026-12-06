@@ -150,8 +150,8 @@ From each `report.json`. The families are the CP and node exports listed in
 | Client latency p50/p90/p99/max per action | report "client-observed action latency" |
 | CP route-class latency | `agents_cloud_http_request_duration_seconds` by `route_class` (`docs/observability.md:76`) |
 | Operation step latency (`queue`, `execute`, `total`) per `op_class` | `agents_cloud_operation_step_duration_seconds` (`docs/observability.md:94`) |
-| Helper call latency per call | `agents_cloud_node_helper_call_duration_seconds` (`docs/observability.md:244`) |
-| Launch stages (start, resume) | `agents_cloud_node_helper_launch_stage_seconds` and `…_failures_total` (`docs/observability.md:256-257`) |
+| Helper call latency per call | `agents_cloud_node_helper_call_duration_seconds` (`docs/observability.md:247`) |
+| Launch stages (start, resume) | `agents_cloud_node_helper_launch_stage_seconds` and `…_failures_total` (`docs/observability.md:259-260`) |
 | VM readiness | `agents_cloud_node_vm_readiness_seconds` |
 | Capacity peaks | reserved machines, vCPU, memory and disk against allocatable; peak running machines, holds and sessions; minimum free bytes per node volume |
 | Process cost | RSS, heap, goroutines, open fds, `agents_cloud_go_gc_pause_p99_seconds` for CP and node; helper cgroup pids and memory; `agents_cloud_node_helper_open_fds` |
@@ -213,7 +213,7 @@ memory, filesystem, nested VM) and the proposal below.
 ## Capacity proposal ("you generate, I confirm")
 
 The decisions brief sets the method for D-06: the coordinator measures on
-lab02 and proposes, and the owner confirms (`docs/decisions-brief.md:138`). The
+lab02 and proposes, and the owner confirms (`docs/decisions-brief.md:139`). The
 brief gives no format, so the report ends with this table. The owner answers
 each row `confirm` or a changed value; until then nothing is a supported
 limit.

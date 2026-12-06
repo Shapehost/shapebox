@@ -14,7 +14,7 @@ no event.
 
 | Action | Actor | Notes |
 | --- | --- | --- |
-| `node.revoke` | administrator | previous state; optional reason `compromised`, `decommission` or `other` ([nodes](nodes.md#revocation)); `holders_withdrawn`, the number of live publication credential holder rows the revocation withdrew, when there were any |
+| `node.revoke` | administrator | previous state; optional reason `compromised`, `decommission` or `other` ([nodes](nodes.md#revocation)); `holders_withdrawn`, the number of live publication credential holder rows the revocation withdrew, when there were any; `checkpoint_hold_leak` (`accepted` or `compromised`), `checkpoint_holds` and `checkpoint_hold_disk_mib` when the revoke left checkpoint holds charged ([checkpoint holds block the revoke](nodes.md#checkpoint-holds-block-the-revoke)) |
 | `artifact_policy.revoke` | administrator | |
 | `quota.machine.set`, `quota.publication.set`, `node.capacity.set` | administrator | new and previous values; for the machine quota pool, only whether it changed |
 | `machine.create`, `machine.stop`, `machine.start`, `machine.delete` | user | outcome `accepted` and the operation ID; a delete names the stop it implies |

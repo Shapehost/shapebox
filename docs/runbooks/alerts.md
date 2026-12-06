@@ -714,16 +714,27 @@ documented order does not fire this alert. Every checkpoint
 release needs a receipt from the node, and a revoked node can send none, so
 these holds stay charged to their projects.
 
+Since the revoke gate, `node-revoke` refuses a node that still holds
+checkpoint storage (`checkpoint_holds_remain`), so this fires only after a
+revoke that accepted the leak (`--accept-checkpoint-hold-leak`), a
+`--reason compromised` revoke, a fenced restore, or a revoke by a control plane
+older than the gate ([checkpoint holds block the revoke](../operator/nodes.md#checkpoint-holds-block-the-revoke)).
+
 1. The documented order avoids this for a live node: do the typed workload
    teardown **before** revoking
    ([revocation](../operator/nodes.md#revocation),
    [uninstall](../operator/uninstall.md#order-typed-workload-teardown-first)).
-2. For a node already revoked (or one that died first), there is no
-   control-plane-only release today. Record the counts
-   (`agents_cloud_storage_holds_revoked_node_disk_mib`) and escalate; the
-   release needs a human decision (CKP-104). The alert keeps firing until the
-   holds settle (today only by installation teardown); silence it with an
-   expiry once escalated.
+2. For a revoked node, find who accepted the leak and what it counted:
+   `SELECT node_id,basis,actor_id,recorded_at,checkpoint_holds,cold_source_holds,resume_copy_holds FROM node_revoke_checkpoint_holds`,
+   or the `node.revoke` audit event's `checkpoint_hold_leak` detail. No row
+   means the revoke did not go through the gate (fenced restore, older
+   control plane); record that.
+3. There is no control-plane-only release: for beta the owner accepted these
+   holds as charged (CKP-104 option B, 2026-12-05). Record the counts
+   (`agents_cloud_storage_holds_revoked_node_disk_mib`); they settle only with an
+   installation teardown of the control plane. Silence the alert with an
+   expiry once recorded. The gauge counts checkpoint reservations and retry
+   copies; the gate and the record also count cold recovery source disks.
 
 ### AgentsCloudCapacityDiskNearlyFull
 
@@ -844,6 +855,35 @@ full (`node_journal_full`). The publication stays `canceling` with its holds.
 Follow [a cancellation the node cannot journal](../operator/publications.md#a-cancellation-the-node-cannot-journal)
 and, on the node,
 [AgentsCloudNodePublicationJournal](#agentscloudnodepublicationjournal).
+
+### AgentsCloudPublicationRestoreFailedTerminally
+
+A publication restore failed terminally ([SNP-56](../security/findings-register.md#snp-56)):
+its node reported five import failures of the classes `integrity_mismatch`
+(a chunk or the manifest fails its digest or pin) or `store_missing` (an
+object of the publication is gone). Failures of other classes in between
+(an outage, a timeout) neither count nor reset the count. The control plane
+then requested the ordinary publication restore abort; the node drains and
+removes the import, and the reservation, staging and publication reference
+are released as for a user abort. The restore operation ends `failed` with
+`failure.class`; the project's snapshot recovery view shows the import as
+`failed_releasing`, then `failed`.
+
+The restore needs nothing more. The publication does: every later restore of
+it will fail the same way. Compare its stored objects with the manifest from
+a test-administrator listing (the [A6 observe step](object-store-provider-acceptance.md)
+shows how) and tombstone it if it cannot be repaired. If releases do not
+follow, see [AgentsCloudPublicationRestoreReleaseStuck](#agentscloudpublicationrestorereleasestuck).
+
+### AgentsCloudPublicationRestoreReleaseStuck
+
+A terminal publication restore's abort has not been released for 30
+minutes. The release needs the restore's node: it drains the import, gets a
+helper grant and reports the helper's removal receipt. Check that the node is
+`Ready`, that its agent runs with publication reconciliation, and its journal
+for `Publication restore incomplete` lines with `class=abort` or
+`class=control_plane`. A revoked node cannot release; the holds then stay
+charged as for any unstarted restore on a revoked node.
 
 ### AgentsCloudNodePublicationJournal
 

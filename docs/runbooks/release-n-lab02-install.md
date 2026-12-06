@@ -393,7 +393,7 @@ What differs:
 **Upgrade-check before the first start (D.3b).** `cp-prepare` creates an empty
 database (`scripts/lab/m5_lab02_install.py:787-788`). In the G3 tool the first
 apply is `vmctl bootstrap` inside `cp-start` (`scripts/lab/m5_lab02_install.py:843`,
-`cmd/vmctl/main.go:114`), before the unit starts; the control plane also
+`cmd/vmctl/main.go:117`), before the unit starts; the control plane also
 applies at its own start (`cmd/control-plane/main.go:102`). So D.3b must run
 after `cp-prepare` and before `cp-start`. Expected JSON on a fresh database:
 

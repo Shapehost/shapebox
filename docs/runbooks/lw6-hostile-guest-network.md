@@ -165,8 +165,8 @@ Upload once into `M1` through the streaming file path, since the binary
 --input <binary> --request lw6-probe-upload`. It lands in the guest
 workspace `/data/workspace/`: the streaming engine is rooted at `/data`
 (`internal/guestfilestreambridge/service_linux.go:33`) and renames each upload
-into its `workspace` directory (`internal/guestfilestream/engine_linux.go:200`,
-`internal/guestfilestream/engine_linux.go:891`). Copy it to an executable location with mode 0700, and
+into its `workspace` directory (`internal/guestfilestream/engine_linux.go:202`,
+`internal/guestfilestream/engine_linux.go:928`). Copy it to an executable location with mode 0700, and
 check its digest before every case, in the same exec:
 
 ```bash
@@ -372,7 +372,7 @@ the production probe does (`internal/hostruntime/network_pool_linux.go:1350`).
 
 Source: `internal/hostruntime/network_policy_kernel_linux_test.go:150-180` and the production
 probe strings `smokeSpoofIPConfiguration` / `poolSpoofMACConfiguration`
-(`internal/hostruntime/network_linux.go:413-422`,
+(`internal/hostruntime/network_linux.go:417-426`,
 `internal/hostruntime/network_pool_linux.go:1515-1517`). Pin the gateway
 neighbour after every link change with
 `/bin/busybox arp -i eth0 -s <gateway1> <gateway MAC>`

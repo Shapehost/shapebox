@@ -63,6 +63,9 @@ func TestPublicationRestoreAbortDrainsAndRecovers(t *testing.T) {
 			var helperPrepared *hostruntime.PublicationImportStatus
 			var dir string
 			open, stateDir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if publicationRestoreReportAsOldControlPlane(w, r) {
+					return
+				}
 				switch r.URL.Path {
 				case "/v1/nodes/publication-restores/abort-get":
 					var value *machines.PublicationRestoreAbort
@@ -347,6 +350,9 @@ func TestPublicationRestoreAbortRejectsWrongIdentity(t *testing.T) {
 	other := command
 	other.OperationID = strings.Repeat("e", 32)
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if publicationRestoreReportAsOldControlPlane(w, r) {
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]any{"abort": machines.PublicationRestoreAbort{Command: other, Abort: abort, State: "requested"}})
 	}))
 	c := open()
@@ -369,6 +375,9 @@ func TestPublicationRestoreAbortSupersededDoesNotCleanOrStarve(t *testing.T) {
 	record := machines.PublicationRestoreAbort{Command: command, Abort: abort, State: "superseded", SupersededAt: &now}
 	var calls atomic.Int32
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if publicationRestoreReportAsOldControlPlane(w, r) {
+			return
+		}
 		if r.URL.Path != "/v1/nodes/publication-restores/abort-get" {
 			t.Error("superseded abort attempted cleanup", r.URL.Path)
 			http.Error(w, "bad", 400)

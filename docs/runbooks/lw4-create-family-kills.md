@@ -55,7 +55,7 @@ A refusal ends install A early and moves LW14 forward:
 The second matters for timing. `writeExclusive` creates the record's final
 name with `O_EXCL` first, then writes, fsyncs and closes it
 (`internal/hostruntime/journal.go:190-225`). Ownership records do the same
-(`internal/hostruntime/persistent_ownership.go:212-236`). So a record exists
+(`internal/hostruntime/persistent_ownership.go:215-239`). So a record exists
 **empty** for a moment. A kill timed to the record's appearance would often
 open W2. The trigger below therefore waits for the record to be closed after
 its write, and checks that it is non-empty, before it kills.
@@ -245,12 +245,12 @@ which is LNX-02). None runs here.
      --recovery-id "$REC_ID"
    ```
 
-   (`cmd/vmctl/runtime_recovery.go:20-32`; the dispatch is at
+   (`cmd/vmctl/runtime_recovery.go:21-33`; the dispatch is at
    `cmd/vmctl/main.go:39-41`; the request shape is
    `internal/hostruntime/persistent_recovery.go:25-27`.) Expected receipt:
    `scope` `persistent_linux_recovery`, `cause` `create_interrupted`
-   (K5–K9, `internal/hostruntime/persistent_recovery.go:46`) or
-   `helper_owner_lost` (K10, `internal/hostruntime/persistent_recovery.go:235`),
+   (K5–K9, `internal/hostruntime/persistent_recovery.go:52`) or
+   `helper_owner_lost` (K10, `internal/hostruntime/persistent_recovery.go:273`),
    `cleanup_verified: true`, `disks_preserved: true`. Expect the CP to release
    compute only (`docs/lnx-01-interrupted-create.md:24-27`). Then delete the
    machine through the CP. Retry a lost response only with the same
