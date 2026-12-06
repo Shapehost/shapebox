@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:539`). The threat model
+  model not done" (`docs/security/findings-register.md:540`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: the owner. On 2026-12-05 the owner answered G3 with "I review it
@@ -83,7 +83,7 @@ which the review gives input but does not decide.
    after them.
 3. Skim the two designs that wait on you: the
    [multi-generation reboot contract](../design/multi-generation-reboot-contract.md)
-   (§4 authority model, §6 threat analysis at `:869`, §9 questions at `:1141`)
+   (§4 authority model, §6 threat analysis at `:870`, §9 questions at `:1142`)
    and [damaged-checkpoint recovery](../design/checkpoint-damaged-recovery.md)
    (§5 safety rules, §6 questions at `docs/design/checkpoint-damaged-recovery.md:516`).
 4. Choose the boundaries you want to test yourself first. The authorization
