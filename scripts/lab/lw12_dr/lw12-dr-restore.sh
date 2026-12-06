@@ -499,8 +499,9 @@ try:
     stage = 'restore'
     t = time.time()
     journal('restore', mode='fenced', database=TARGET_DB)
+    # A planned drill: the source execution key is not compromised (runbook step 6).
     args = ['restore', '--backup', backup, '--target-config', T + '/server.json', '--postgres-bin', PGBIN, '--mode', 'fenced',
-            '--timeout', '2h'] + (['--publication-backend', backend] if has_backend else [])
+            '--source-execution-key', 'retained', '--timeout', '2h'] + (['--publication-backend', backend] if has_backend else [])
     recovery(stage, args, 7300)
     durations['restore'] = round(time.time() - t, 3)
     receipt = read_json(T + '/restore-receipt.json')
@@ -644,7 +645,8 @@ if 'failed_stage' in doc:
 rs, rc_ = doc['restored_state'], doc['receipt']
 checks.update({
     'snapshot_before_t0': doc['rpo_s'] > 0,
-    'receipt_complete_fenced': rc_['completed'] is True and rc_['mode'] == 'fenced' and rc_['backup_manifest_sha256'] == record['manifest_sha256'],
+    'receipt_complete_fenced': rc_['completed'] is True and rc_['mode'] == 'fenced' and rc_['backup_manifest_sha256'] == record['manifest_sha256']
+                               and rc_['source_execution_key'] == 'retained',
     'fresh_keys': rc_['keys_differ_from_source'],
     'verify_restore_dropped': doc['verify_restore'].get('scratch_database_dropped') is True,
     'marker_absent_in_target': rs['marker_rows_target'] == 0,

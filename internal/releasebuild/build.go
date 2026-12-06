@@ -49,9 +49,13 @@ const maxPackagedBytes = 64 << 10
 
 // Options.Compat names a tracked, repository-relative compatibility declaration
 // (compat.go). Empty ships no share/agents-cloud/compat.json, as before slice U1.
-// Options.ManifestFormat selects the signed manifest format: 0 or 1 keeps format 1;
-// release.FormatSBOM makes the verifier require the per-binary SBOMs, FormatLicense
-// also LICENSE, NOTICE and THIRD_PARTY_NOTICES; every format ships all of them.
+// Options.ManifestFormat selects the signed manifest format: 0 (the default) is
+// release.FormatLicense, which makes the verifier require the per-binary SBOMs and
+// LICENSE, NOTICE and THIRD_PARTY_NOTICES (owner decision 2026-12-06, after the M5
+// track closed); release.FormatSBOM requires only the SBOMs and 1 neither. Every
+// format ships all of them, so the archive bytes do not depend on the format. A
+// format-2 or format-3 release needs scripts/release/verify-bootstrap-v3.py: the
+// pinned verify-bootstrap.py accepts only format 1.
 type Options struct {
 	Repository, OutputDir, Version, SigningKeyFile, GoBinary, Compat string
 	ManifestFormat                                                   int
@@ -152,10 +156,10 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if len(o.Version) > 128 || !regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`).MatchString(o.Version) {
 		return fail("invalid release version")
 	}
-	format := 1
+	format := release.FormatLicense
 	switch o.ManifestFormat {
-	case 0, 1:
-	case release.FormatSBOM, release.FormatLicense:
+	case 0:
+	case 1, release.FormatSBOM, release.FormatLicense:
 		format = o.ManifestFormat
 	default:
 		return fail("unsupported manifest format")

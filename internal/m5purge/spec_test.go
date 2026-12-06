@@ -577,9 +577,8 @@ func TestMDBindingIsTheReport(t *testing.T) {
 	if !reflect.DeepEqual(x.VerifiedInPlace, want) || len(want) != 13 || digestRows(x.VerifiedInPlace) != "4913612054f945627ffd3128e401695f4e24303459820e522220e214f995ccc6" {
 		t.Fatalf("verified in place %v, want %v", x.VerifiedInPlace, want)
 	}
-	if dst+"/checkpoint-memory.bin" != launchMemory(MD) {
-		t.Fatalf("launch memory %q", launchMemory(MD))
-	}
+	// That dst+"/checkpoint-memory.bin" is launchMemory(MD) is checked in
+	// TestOnlyTheLaunchMemoryIsVerifiedInPlace: launchMemory is Linux-only.
 	// special_files_not_copied: the stopped source jail's six entries, in
 	// the receipt's order and bytes.
 	var specials []string

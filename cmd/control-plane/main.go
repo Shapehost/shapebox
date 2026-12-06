@@ -38,7 +38,6 @@ import (
 	"github.com/ccycv/agents-cloud/internal/securityepoch"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
-	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -102,27 +101,29 @@ func run() error {
 			return errors.New("restored installation database does not match its receipt")
 		}
 	}
-	var floor migrations.SecurityFloorObservation
+	if err != nil {
+		cancel()
+		return errors.New("database initialization failed")
+	}
+	// REL-05 A3: the floor check runs in the migration transaction. A start
+	// below the floor is logged, not refused (report only). With the SEC-07
+	// role split the control plane does not migrate (vmctl db migrate does)
+	// and checks its runtime role instead.
+	floor, err := prepareDatabase(ctx, cfg, db, securityepoch.Current, os.Stderr)
+	var recorder audit.Recorder
 	if err == nil {
-		// REL-05 A3: the floor check runs in the migration transaction. A start
-		// below the floor is logged, not refused (report only).
-		floor, err = migrations.ApplyAndObserveSecurityFloor(ctx, db, securityepoch.Current)
-		if errors.Is(err, context.DeadlineExceeded) {
-			// OPS-14/17: a migration that builds indexes on large tables can
-			// pass the deadline; its transaction rolls back.
-			cancel()
-			return errors.New("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
-		}
+		recorder, err = auditRecorder(ctx, cfg, db)
 	}
 	cancel()
 	if err != nil {
-		return errors.New("database initialization failed")
+		return databaseStartError(err)
 	}
 	if m := floor.Message(); m != "" {
 		fmt.Fprintln(os.Stderr, m)
 	}
-	// SEC-07: the audit chain head lock timeout; zero sets none (Q11).
-	audit.Configure(audit.Recorder{LockTimeout: time.Duration(cfg.AuditHeadLockTimeoutMS) * time.Millisecond})
+	// SEC-07: the audit chain head lock timeout (zero sets none, Q11) and
+	// the schema of the audit tables (SEC-91).
+	audit.Configure(recorder)
 	var nodeStore *enrollment.Store
 	var nodeRoots *x509.CertPool
 	var nodeSigningPublic string

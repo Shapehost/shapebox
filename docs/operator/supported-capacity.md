@@ -7,7 +7,7 @@ and the owner's D-06 answers can go straight in. Until they do, **this release
 documents no supported capacity.** Do not size a deployment from this page.
 OPS-02 (a proposed beta blocker) stays open
 ([register](../security/findings-register.md#ops-02),
-`docs/security/findings-register.md:1030`).
+`docs/security/findings-register.md:1031`).
 
 It answers the M7 exit-gate clause "documented supported capacity"
 (`docs/implementation-tracker.md:558`) once it is filled in. The
@@ -29,8 +29,8 @@ it as G7.3 gap (b) and slice M7-S4.
    Each proposed value names its step and the report file it came from.
 3. **Confirm (D-06).** The owner answers each row `confirm` or with a
    changed value. Decisions brief item 7 sets the method, "You generate, I
-   confirm" (`docs/decisions-brief.md:139`); S3 covers the related recovery
-   objectives (`docs/decisions-brief.md:237-238`).
+   confirm" (`docs/decisions-brief.md:149`); S3 covers the related recovery
+   objectives (`docs/decisions-brief.md:247-248`).
 4. **Publish.** Only confirmed values replace "pending LW7 measurement" below,
    each with a link to the LW7 report (`docs/reports/lw7-load-baselines-<DAY>.md`)
    and the owner's answer. The page then names the release it applies to.

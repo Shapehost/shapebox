@@ -28,6 +28,9 @@ func run(args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "audit" {
 		return auditCommand(args[1:], out)
 	}
+	if len(args) > 0 && args[0] == "db" {
+		return dbCommand(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "release" {
 		return releaseCommand(args[1:], out)
 	}
@@ -112,16 +115,24 @@ func run(args []string, out io.Writer) error {
 	if err = db.PingContext(ctx); err != nil {
 		return fmt.Errorf("database unavailable")
 	}
-	// REL-05 A3: bootstrap applies migrations too, so it makes the same floor check
-	// as a control-plane start (report only).
-	floor, err := migrations.ApplyAndObserveSecurityFloor(ctx, db, securityepoch.Current)
-	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
-	} else if err != nil {
-		return fmt.Errorf("database migration failed")
-	}
-	if m := floor.Message(); m != "" {
-		fmt.Fprintln(os.Stderr, m)
+	if c.RoleSplit() {
+		// SEC-07 role split: database_url_file is the runtime role, which
+		// cannot migrate. `vmctl db migrate` must have run first.
+		if err = migrations.Verify(ctx, db); err != nil {
+			return fmt.Errorf("database schema is not current for this release or not readable by database_runtime_role; run `vmctl db migrate --config FILE` as the migration account first")
+		}
+	} else {
+		// REL-05 A3: bootstrap applies migrations too, so it makes the same floor check
+		// as a control-plane start (report only).
+		floor, err := migrations.ApplyAndObserveSecurityFloor(ctx, db, securityepoch.Current)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
+		} else if err != nil {
+			return fmt.Errorf("database migration failed")
+		}
+		if m := floor.Message(); m != "" {
+			fmt.Fprintln(os.Stderr, m)
+		}
 	}
 	// File durability precedes database issue. Preserve the file on every error;
 	// a retry must use its identical token rather than silently rotate identity.

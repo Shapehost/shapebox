@@ -368,6 +368,7 @@ var adminFlagFiles = map[string]string{
 	"internal/audit/canonical.go":           "the event's platform_admin column",
 	"internal/audit/record.go":              "the event's platform_admin column",
 	"internal/audit/verify.go":              "the event's platform_admin column",
+	"internal/audit/schema.go":              "the event's platform_admin column (the insert statement)",
 }
 
 var adminFlag = regexp.MustCompile(`(?i)platform_?admin`)

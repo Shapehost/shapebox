@@ -176,7 +176,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
   complete. It is read-only. It was built for reboot retirement and authorizes nothing.
 - The fleet directory is bounded at 2,048 entries (`internal/hostruntime/fleet.go:163`).
   Terminal records of an old identity are never selected by the new one
-  (`docs/runbooks/node-ca-replacement.md:555-571`).
+  (`docs/runbooks/node-ca-replacement.md:558-574`).
 - Interrupted-create recovery refuses the LNX-18 window
   (`internal/hostruntime/persistent_recovery_interrupted.go:25-35`), and no operator action
   clears it (`docs/lnx-01-interrupted-create.md:86-97`).
@@ -211,7 +211,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 | `renameat2(RENAME_NOREPLACE)`, never unlink | `internal/d03teardown/rename_linux.go:13` |
 | Refuse every symlink except a reviewed fixture list; the first d03 run refused a busybox link before writing anything | `internal/d03teardown/spec.go:157-164`; `docs/reports/retained-d03-installation-teardown-2026-11-17.md:9-12` |
 | A secret input with no recorded hash (the ticket) shows up as drift; drift outside the runbook stops the operator | `docs/reports/retained-d03-installation-teardown-2026-11-17.md:22-25`, `:274-293` |
-| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:480-503` |
+| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:483-506` |
 | A revocation that cannot be reached needs a reviewed decision record | `internal/m3teardown/teardown.go:167-184` |
 | Secret purge is a later, separate step, derived from the teardown's own records | `internal/m5purge/spec.go:1-20`, `internal/m3purge/spec.go:1-10` |
 | String-replacing a one-run tool for another run is unsafe | `docs/reports/network-741-terminal-failure-2026-11-16.md:23` |
@@ -325,7 +325,7 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
    `populated 0` on `DelegatedCgroupRoot`, which covers the delegated children,
    `internal/hostruntime/cgroup.go:3`) and `/run/agents-cloud-helper` is absent. Then roll back
    forwarding through `RecoverIPv4Forwarding` and stop the network oneshot
-   (`docs/runbooks/node-ca-replacement.md:480-503`).
+   (`docs/runbooks/node-ca-replacement.md:483-506`).
 5. Kernel actions (K, and E under §5) go through the existing typed removers. Apply has no
    new removal code for kernel objects.
 6. Archive with `renameat2(RENAME_NOREPLACE)` into one anchor per filesystem that holds a
@@ -410,7 +410,7 @@ e. **Report** (T5). The CP records the receipt digest against the node row in a 
   `internal/m5purge`, their `cmd/lab-*` binaries, `scripts/lab/recover_retained_e604.py`
   and every pin, report and runbook section stay byte-identical. They are the reviewed tools
   for their own runs, and r4's `TEARDOWN_SHA` pins one binary
-  (`docs/runbooks/m5-lab02-installed-transition.md:2589`).
+  (`docs/runbooks/m5-lab02-installed-transition.md:2737`).
 - The new code lives in a new package (working name `internal/nodeteardown`). A T1 test
   fails if it imports any of them, or if any of them imports it.
 - A run those tools already tore down has no `service-install/` left. `teardown-plan`
@@ -514,7 +514,7 @@ Items marked **[security design]** decide security properties. The others are op
    bytes in the workspace archived (proposed: yes, always, in T3) and purged only by T6
    under an explicit retention period? Or may an "accept the loss" machine's disks be
    removed in apply? Who holds the archived private key and the ticket until purge, and for
-   how long (the OPS-36 runbook says custody rules, `docs/runbooks/node-ca-replacement.md:534-536`)?
+   how long (the OPS-36 runbook says custody rules, `docs/runbooks/node-ca-replacement.md:537-539`)?
 2. **[security design] LNX-18 by-name rule.** Accept the §5 conditions with an operator
    evidence record for hosts that already have the window? Or require LNX-18 option (a)
    first and leave such hosts fenced? Is condition 5 acceptable as an attestation?

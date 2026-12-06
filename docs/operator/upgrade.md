@@ -25,6 +25,30 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
 - **Journal replay is not an upgrade.** Replaying the same plan re-verifies the
   completed install and its live health. It never replaces generated
   configuration, never re-enrolls, and never changes binaries.
+- **The helper unit sets `OOMPolicy=continue`** (owner decision U4, register
+  [INS-37](../security/findings-register.md#ins-37),
+  [INS-04 map](../ins-04-oom-capacity.md#oompolicycontinue-on-every-helper-unit-ins-37)).
+  From this release, every rendered `agents-cloud-helper.service` has that
+  line, so systemd does not stop the helper unit, and every co-tenant microVM
+  with it, when the kernel OOM-kills one VMM. An OOM kill of the helper
+  process itself still restarts the unit and ends every VMM. Nothing restarts
+  the killed VM and nothing releases its compute: it stays held until the
+  machine is stopped or deleted, as before.
+  - **Earlier plans no longer validate.** The unit bytes are part of the plan,
+    so this is the same as any unit template change. A plan written by an
+    earlier `vmctl node service-plan` without `helper_memory_limit` is refused
+    by this release's `vmctl` with `unit template mismatch`. That covers
+    `service-apply --plan` (fresh and replay) and `node teardown-plan` /
+    `teardown-apply --install-plan` (refusal `invalid_install_plan`). Replay,
+    verify and tear down such an installation with the `vmctl` of the release
+    that wrote its plan. Plans with `helper_memory_limit: true` already
+    rendered the line and keep their bytes and digest.
+  - **Existing installations are not changed in place.** There is no
+    supported drop-in: replay refuses any drop-in on the owned units. On
+    systemd 243 and later (Ubuntu 24.04 has 255), the earlier unit's implicit
+    policy already resolves to `continue` because the unit sets `Delegate=`.
+    Check with `systemctl show agents-cloud-helper.service -p OOMPolicy`. A
+    fresh installation of this release makes the line explicit.
 - Helper-only changes on the same host and boot have a separate, explicit
   **checkpoint transition** protocol
   ([design](../checkpoint-helper-upgrade-compatibility-design.md),
@@ -202,6 +226,27 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
   backup brings back the floor as of the backup.
 - `vmctl diagnostics` and `vmctl auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
+- With the SEC-07 **database role split** (`database_runtime_role` and
+  `migration_database_url_file`, [audit log](audit.md#database-role-split)),
+  neither `control-plane` nor `vmctl bootstrap` migrates. Upgrade with the new
+  release's `vmctl db migrate --config FILE`, run as the account that owns
+  `migration_database_url_file`, **before** you start the new control plane.
+  It applies the pending migrations and the floor check as the owner role and
+  reconciles the runtime role's privileges in the same transaction. The new
+  control plane refuses to start against a schema that is not current
+  (`database schema is not current for this release`) or a runtime role with a
+  missing or extra privilege (`database runtime role refused: …`).
+  Since [SEC-91](../security/findings-register.md#sec-91) the run also revokes
+  `TEMPORARY` on the database from `PUBLIC` and the runtime role, and the
+  control plane refuses a runtime role that can create temporary tables
+  (`… may create temporary tables …`). This is not a migration and needs no
+  stop beyond the usual one. Only the database owner can revoke what `PUBLIC`
+  holds: if the owner role does not own the database the run refuses and
+  applies nothing; make it the owner, or have an administrator revoke
+  `TEMPORARY` from `PUBLIC`, and run it again. Other roles of the same
+  database that need temporary tables must then be granted `TEMPORARY` by
+  name. Without the split nothing changes. A rollback needs nothing: an older
+  control plane does not need `TEMPORARY`.
 
 Before you start a newer control-plane binary against an existing database, run
 the **newer** release's read-only preflight against it
@@ -576,6 +621,35 @@ the node logs `helper_unavailable`; nothing changes on the host either way.
 It was proposed as `0089` and renumbered after #963 took that number, then
 to `0091` after #957 took `0090`.
 
+Migration `0092` (database role split for the audit log, register
+[SEC-07](../security/findings-register.md#sec-07), design question Q12,
+[audit log](audit.md#database-role-split)) revokes every privilege `PUBLIC`
+holds on `audit_events` and `audit_chain_head`. PostgreSQL grants `PUBLIC`
+nothing on a new table, so it changes nothing unless an operator added such a
+grant by hand. It also pins the `search_path` of the three audit trigger
+functions to the migration's schema followed by `pg_temp`, so that a
+temporary table named `audit_events` cannot answer their checks. It grants
+nothing to a named role and rewrites no row. An older
+control plane cannot start against the upgraded database. The role split
+itself is configuration, not a migration: an existing installation keeps
+running as one role, and every start logs `audit_role_split: off:` until the
+two keys are set (see
+[moving an existing installation to the split](audit.md#moving-an-existing-installation-to-the-split)).
+An older release refuses those keys as unknown fields; remove them before a
+rollback.
+
+CKP-105 follow-up slice S3 (host abort of a failed suspend,
+[post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.3)
+adds the helper routes `checkpoints/suspend-abort` and
+`checkpoints/suspend-abort-lookup`, the grant scope
+`linux_checkpoint_suspend_abort`, and two helper journal records beside a
+retained suspend intent, `<suspend>.suspend-abort-intent.json` and
+`<suspend>.suspend-aborted.json`. No migration and no control-plane change:
+until slice S4 no control plane issues the command, so an upgraded helper
+behaves as before. Downgrade: once a helper has written either record, an
+older helper refuses that owner's checkpoint journal (it knows neither name),
+and so does the reboot inventory until slice S5 accepts the settled records.
+
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
 control plane first: a D1 control plane accepts such an owner without binding
@@ -584,6 +658,37 @@ families beside a delete (`deleted_owner_history`). A deleted machine with a
 `machine_files` row that is pending or unknown, or an open file transfer,
 refuses `deleted_owner_file_outcome`, as such a machine was already refused
 before.
+
+Since OPS-05 K3 and K5 (owner decisions of 2026-12-05,
+[decisions brief](../decisions-brief.md) K3 and K5 Q5a), two operator
+commands changed. No migration and no wire change.
+
+- `control-plane-recovery restore --mode fenced` requires
+  `--source-execution-key retained|compromised`. It had defaulted to
+  `retained`. A fenced restore without it, or with any other value, now
+  refuses before it opens a publication backend or reads the backup, with
+  `fenced restore requires --source-execution-key: retained (…) or
+  compromised (…)`. Takeover still refuses the flag. **A script that runs a
+  fenced restore without the flag now fails;** add
+  `--source-execution-key retained` when the source execution key is not
+  known to be compromised, and `compromised` when it may be
+  ([disaster recovery](../runbooks/disaster-recovery.md)). In this repository:
+  `scripts/lab/control_plane_dr_drill_inner.sh` and
+  `scripts/lab/ops36_node_ca_drill.sh` pass `retained` now. The LW12a payload
+  `scripts/lab/lw12_dr/lw12-dr-restore.sh` is pinned
+  ([pins](../runbooks/control-plane-dr-drill.md#pins-of-the-lw12a-payloads))
+  and passes `retained` too since it was re-pinned (gap G-DR4, closed). The
+  pinned M5 records are historical and are not run again.
+- `vmctl node-ca-init` makes a node CA valid **three years** (it was one).
+  `--validity-years 1|2|3` chooses another length; any other value refuses
+  before the directory is created. A fenced restore's fresh node CA and the
+  Compose initializer's CA are three years too. **An existing CA keeps its own
+  date:** nothing rewrites `ca.pem` or `ca-key.pem`, `node-ca-init` still
+  refuses an existing directory, and the 60-day and 14-day expiry alerts
+  ([alerts](../runbooks/alerts.md#agentscloudnodecaexpiring)) are unchanged.
+  An installation made before this change still reaches its one-year expiry
+  and needs the [node CA replacement](../runbooks/node-ca-replacement.md)
+  before it; the replacement's new CA then lasts three years.
 
 ## Rollback limits
 

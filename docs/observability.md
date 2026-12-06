@@ -531,7 +531,7 @@ not tuned on an installed system.
 | Node revoked | [`AgentsCloudFleetNodeRevoked`](runbooks/alerts.md#agentscloudfleetnoderevoked) | `agents_cloud_nodes{state="Revoked"}` (CP) | increased in 15m | warning |
 | Certificate expiry (M-B run 2) | [`AgentsCloudFleetNodeCertificateExpiring`](runbooks/alerts.md#agentscloudfleetnodecertificateexpiring) | `agents_cloud_nodes_certificate_min_remaining_seconds` (CP) | < 600 s for 2m (renewal starts at 900 s) | critical |
 | | [`AgentsCloudNodeCertificateExpiring`](runbooks/alerts.md#agentscloudnodecertificateexpiring) | `agents_cloud_node_certificate_expiry_seconds` (node) | < 600 s for 2m | critical |
-| Node CA expiry (OPS-05 K0: the one-year CA cliff) | [`AgentsCloudNodeCAExpiring`](runbooks/alerts.md#agentscloudnodecaexpiring) | `agents_cloud_node_ca_remaining_seconds` (CP) | < 60 days for 10m | warning |
+| Node CA expiry (OPS-05 K0: the CA cliff, three years by default, one year for CAs made before K3) | [`AgentsCloudNodeCAExpiring`](runbooks/alerts.md#agentscloudnodecaexpiring) | `agents_cloud_node_ca_remaining_seconds` (CP) | < 60 days for 10m | warning |
 | | `AgentsCloudNodeCAExpiryCritical` (same section) | same | < 14 days for 10m | critical |
 | | [`AgentsCloudNodeCACannotIssue`](runbooks/alerts.md#agentscloudnodecacannotissue) | `agents_cloud_node_ca_can_issue_node_certificate` (CP) | = 0 for 1m | critical |
 | Preview certificate expiry (SEC-74) | [`AgentsCloudPreviewCertificateExpiring`](runbooks/alerts.md#agentscloudpreviewcertificateexpiring) | `agents_cloud_preview_certificate_remaining_seconds` (CP) | < 21 days for 10m | warning |

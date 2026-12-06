@@ -1168,8 +1168,9 @@ records nothing because it is not built.
 
 ## Control-plane trust inputs
 
-- Node issuer: `vmctl node-ca-init --directory NEW_DIR` creates `ca.pem` and
-  `ca-key.pem`. Only `ca.pem` goes to nodes.
+- Node issuer: `vmctl node-ca-init --directory NEW_DIR [--validity-years 1|2|3]`
+  creates `ca.pem` and `ca-key.pem`, valid three years by default. Only `ca.pem`
+  goes to nodes.
 - Verify-only node CA (OPS-05 K2, [design](../design/authority-key-rotation.md)
   §2.3): the optional control-plane field `node_ca_verify_cert_files` lists at
   most one more CA certificate, as a clean absolute path, with no key. Node

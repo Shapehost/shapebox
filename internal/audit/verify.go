@@ -192,8 +192,20 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 		return Receipt{}, err
 	}
 	defer tx.Rollback()
+	// The audit tables are named in the session's current schema, never
+	// through the search path, so a temporary table cannot stand in for
+	// them (SEC-91).
+	var schema string
+	var temp bool
+	switch err = tx.QueryRowContext(ctx, schemaQuery).Scan(&schema, &temp); {
+	case errors.Is(err, sql.ErrNoRows), err == nil && temp:
+		return Receipt{}, ErrSchema
+	case err != nil:
+		return Receipt{}, err
+	}
+	t := tablesIn(schema)
 	var writer bool
-	if err = tx.QueryRowContext(ctx, `SELECT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) OR has_table_privilege('audit_events','INSERT,UPDATE,DELETE,TRUNCATE') OR has_table_privilege('audit_chain_head','INSERT,UPDATE,DELETE,TRUNCATE') OR EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('audit_events'::regclass,'audit_chain_head'::regclass) AND pg_has_role(current_user,relowner,'MEMBER'))`).Scan(&writer); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user) OR has_table_privilege($1::pg_catalog.text,'INSERT,UPDATE,DELETE,TRUNCATE') OR has_table_privilege($2::pg_catalog.text,'INSERT,UPDATE,DELETE,TRUNCATE') OR EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid IN (pg_catalog.to_regclass($1::pg_catalog.text),pg_catalog.to_regclass($2::pg_catalog.text)) AND pg_has_role(current_user,relowner,'MEMBER'))`, t.events, t.head).Scan(&writer); err != nil {
 		return Receipt{}, err
 	}
 	if writer && !allowWriter {
@@ -201,13 +213,13 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 	}
 	var headSeq int64
 	var headHash []byte
-	if err = tx.QueryRowContext(ctx, `SELECT seq,row_hash FROM audit_chain_head`).Scan(&headSeq, &headHash); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT seq,row_hash FROM `+t.head).Scan(&headSeq, &headHash); err != nil {
 		return Receipt{}, err
 	}
 	v := NewVerifier(fromSeq)
 	after := max(fromSeq, 1) - 1
 	for !v.Failed() {
-		rows, err := tx.QueryContext(ctx, `SELECT seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details::text,prev_hash,row_hash FROM audit_events WHERE seq>$1 ORDER BY seq LIMIT $2`, after, PageSize)
+		rows, err := tx.QueryContext(ctx, `SELECT seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details::pg_catalog.text,prev_hash,row_hash FROM `+t.events+` WHERE seq>$1 ORDER BY seq LIMIT $2`, after, PageSize)
 		if err != nil {
 			return Receipt{}, err
 		}

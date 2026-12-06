@@ -20,7 +20,7 @@ go test -race ./internal/guestprotocol ./internal/vmm/firecracker ./cmd/lab-runt
 go vet ./...
 ```
 
-`internal/hostruntime` needs a prepared environment (protected tmpfs `TMPDIR`, `GOTMPDIR` unset, `/etc/machine-id`, root for its root-only fixtures); see [hostruntime test environment](testing/hostruntime-test-environment.md). These commands validate source behavior, not KVM runtime or PostgreSQL integration. For the M1 database suites, supply `AGENTS_CLOUD_TEST_DATABASE_URL` through the existing protected lab environment. It must identify the explicitly disposable PostgreSQL16.15 database/role, bound locally inside the VM. Never paste the DSN into a report, commit it or enable shell tracing around its loading.
+`internal/hostruntime` needs a prepared environment (protected tmpfs `TMPDIR`, `GOTMPDIR` unset, `/etc/machine-id`, root for its root-only fixtures); see [hostruntime test environment](testing/hostruntime-test-environment.md). `internal/nodeclient` is fsync-bound: give it a tmpfs `TMPDIR` (under 10 minutes with `-race`) or `-timeout 60m` on a disk; see [nodeclient test environment](testing/nodeclient-test-environment.md). These commands validate source behavior, not KVM runtime or PostgreSQL integration. For the M1 database suites, supply `AGENTS_CLOUD_TEST_DATABASE_URL` through the existing protected lab environment. It must identify the explicitly disposable PostgreSQL16.15 database/role, bound locally inside the VM. Never paste the DSN into a report, commit it or enable shell tracing around its loading.
 
 ```sh
 go test -tags integration ./internal/operations ./migrations -count=1
@@ -37,6 +37,8 @@ The operation store provides atomic admission/outbox insertion and scoped idempo
 Use the [lab harness documentation](../scripts/lab/README.md), [Android candidate pipeline](architecture/android-kernel-candidate.md) and [tracker](implementation-tracker.md) for actual runtime experiments. They enforce owned paths/resources and preserve failed attempts. Do not infer hardware compatibility, active-write durability or Android checkpoint correctness from ordinary Go/database tests.
 
 For each increment, record the exact reviewed revision, relevant command results, runtime fingerprints and remaining gates. Root creates a focused PR and merges only after final-source review and required checks. No production deployment, release signing, host purchase or new hosted CI is implied by development work.
+
+Hosted source checks (gofmt, vet, unit, PostgreSQL 16 integration suites, hostruntime source guards, promtool) are in `.github/workflows/ci.yml`; [CI](ci.md) lists what runs, what is excluded and why, and the owner step that makes them required checks (GOV-01).
 
 For the current foundation, root passed the combined lab run `go test -p 2 ./...`, `go test -p 2 -race -tags integration -count=1 ./...` and `go vet -tags integration ./...` after tidy/gofmt. [Recorded results and remaining review gate](reports/m1-operations-2026-11-06.md). Parallelism2 bounds this shared lab workload; no production or host-enrollment claim follows.
 

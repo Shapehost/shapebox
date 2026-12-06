@@ -8,24 +8,24 @@ needs its own authorization.
 ## 1. Verify the signed release
 
 Source: [signed release archives](../signed-release-archives.md),
-`scripts/release/verify-bootstrap.py`, `cmd/vmctl/release.go`, `internal/release`.
+`scripts/release/verify-bootstrap-v3.py`, `cmd/vmctl/release.go`, `internal/release`.
 
 1. Get the publisher's Ed25519 public key (PEM) through a separate authenticated
    channel. A key downloaded next to the archive cannot establish its own trust.
    **The only signing key used so far is a disposable test key.** Production key
    custody and distribution are open (D-03/D-04).
 2. Authenticate the standalone `vmctl` companion **before you run it**. Use
-   `verify-bootstrap.py` from an independently trusted checkout and a trusted
+   `verify-bootstrap-v3.py` from an independently trusted checkout and a trusted
    OpenSSL that supports Ed25519 `pkeyutl -rawin`. The helper checks the signature
-   over the domain-prefixed manifest, then checks the size and hash of
-   `bin/vmctl` against the companion. It never runs the companion.
+   over the domain-prefixed manifest (formats 1, 2 and 3), then checks the size and hash of
+   `bin/vmctl` against the companion. It never runs the companion. The older `verify-bootstrap.py` accepts only format 1 and refuses current default (format 3) releases.
 3. Run the authenticated companion:
    `vmctl release verify` and then `vmctl release extract … --destination NEW_DIRECTORY`.
    Both require `--manifest --signature --archive --trusted-key --version --os linux --arch amd64`.
    The destination must not exist.
 4. Review `THIRD_PARTY_NOTICES` and `sbom/*.spdx.json`. Both are signed-manifest
-   entries. The verifier does not *require* them to be present, so check the
-   authenticated manifest for them if your policy needs them.
+   entries. The verifier requires them (and `LICENSE`, `NOTICE`) for a format-3 manifest, the default, and the SBOMs for format 2;
+   for a format-1 release it does not, so check the authenticated manifest for them if your policy needs them.
 
 The archive holds five binaries (`bin/control-plane`, `bin/control-plane-recovery`,
 `bin/guest-agent`, `bin/node-agent`, `bin/vmctl`), one SBOM per binary, the
@@ -54,6 +54,8 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   `trusted_proxies`, otherwise forwarded requests are refused
   ([request limits](request-limits.md)).
 - Create the node issuer with `vmctl node-ca-init --directory NEW_PRIVATE_DIR`.
+  The CA is valid three years (`--validity-years 1|2|3` to choose); record its
+  `NotAfter` and watch the [expiry alerts](../runbooks/alerts.md#agentscloudnodecaexpiring).
   Configure `node_ca_cert_file` and `node_ca_key_file`. Runtime-enabled
   installations also need `execution_signing_key_file`: a distinct Ed25519 PKCS8
   PEM private key ([M3 preparation](../runbooks/m3-persistent-workflow-preparation.md)).
@@ -65,6 +67,18 @@ Source: [control-plane setup](../control-plane-local-setup.md),
 - The control plane applies the embedded, checksum-verified migrations at startup
   (`migrations.Apply`). See [upgrade](upgrade.md#control-plane) for what that
   means for later releases.
+- Recommended: the **database role split** (SEC-07,
+  [audit log](audit.md#database-role-split)). An owner role owns the database
+  and applies the migrations with `vmctl db migrate --config FILE`, run as
+  `root` (or another account the control plane is not) with the owner's URL in
+  a root-owned `migration_database_url_file`. The control plane logs in as a
+  separate runtime role (`database_runtime_role`) that can only append audit
+  events; with the split it does not migrate at start, and `vmctl bootstrap`
+  does not either, so run `vmctl db migrate` before both. The run also revokes
+  `TEMPORARY` on the database from `PUBLIC`
+  ([SEC-91](../security/findings-register.md#sec-91)), which needs the owner
+  role to own the database. Without the split
+  every control-plane start logs `audit_role_split: off:`.
 
 ### Execution signing key
 

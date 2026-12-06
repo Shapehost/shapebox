@@ -15,6 +15,9 @@ import (
 //   - The helper unit sets no KillMode, so systemd's default control-group applies:
 //     stopping the helper, or its main process exiting before Restart=on-failure,
 //     kills every process in that cgroup, Firecracker included.
+//   - OOMPolicy=continue (INS-37): systemd does not stop the unit when the
+//     kernel OOM-kills one VMM below it; an OOM kill of the helper's main
+//     process is still a main-process failure, so the whole unit stops.
 //   - The node unit Requires= the helper, so a helper restart also restarts the node,
 //     while a node-unit restart alone leaves the helper (and its microVMs) alone.
 //   - Both units run the same content-addressed executable.
@@ -47,6 +50,10 @@ func TestUpgradeFactHelperRestartEndsMicroVMs(t *testing.T) {
 			}
 			if got := h["Restart"]; len(got) != 1 || got[0] != "on-failure" {
 				t.Fatal("helper restart policy changed", got)
+			}
+			// INS-37: a VMM's OOM kill below the unit does not stop it.
+			if got := h["OOMPolicy"]; len(got) != 1 || got[0] != "continue" {
+				t.Fatal("helper OOM policy changed", got)
 			}
 			if got := n["Requires"]; len(got) != 1 || got[0] != "agents-cloud-helper.service" {
 				t.Fatal("node unit no longer requires the helper", got)

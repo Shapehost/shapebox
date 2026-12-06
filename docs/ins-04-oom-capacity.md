@@ -7,9 +7,9 @@ Line references are to this branch. Quantities follow [resource envelope](resour
 ## Where memory is bounded today
 
 - **One microVM.** Each runtime gets its own leaf `…/agents-cloud-helper.service/persistent/<id>`. The leaf has `memory.max = (MemoryMiB + OverheadMiB) MiB` (`internal/hostruntime/runtime_profile.go:33`), written before launch (`internal/hostruntime/cgroup_linux.go:279-317`). The process enters the leaf atomically through `CLONE_INTO_CGROUP` (`internal/hostruntime/cgroup_linux.go:319-333`).
-- **The fleet.** The helper admits a runtime only if the configured `FleetLimits` hold (`internal/hostruntime/fleet.go:493`) and `MemAvailable` is above the admitted memory plus 256 MiB (`internal/hostruntime/fleet_linux.go:30`). The admitted memory is the sum of `MemoryBudgetMiB`, which equals the leaf limits. Both checks go through `qualificationResourceCapacity` (`internal/hostruntime/qualification_lane.go:136-163`). The qualification reserve is added there.
-- **The node process.** With an opt-in `resource_policy`, the node unit gets `MemoryMax` and zero swap, which are read back (`internal/serviceinstall/units.go:84-86`, `internal/serviceinstall/memory.go:81`).
-- **The helper unit and its ancestors.** Before this slice, nothing in the helper unit set a limit. The unit sets `Delegate=`, `Restart=on-failure` and no `KillMode`, and it left `OOMPolicy` implicit (`internal/serviceinstall/units.go:54-73`). The resource envelope only *checks* the ancestor limits at generation observation: helper ≥ H + R, persistent ≥ T, system.slice ≥ S + H + N + R (`internal/hostruntime/resource_envelope.go:56-63`). It never sets them, and it does not run again at admission.
+- **The fleet.** The helper admits a runtime only if the configured `FleetLimits` hold (`internal/hostruntime/fleet.go:478`) and `MemAvailable` is above the admitted memory plus 256 MiB (`internal/hostruntime/fleet_linux.go:30`). The admitted memory is the sum of `MemoryBudgetMiB`, which equals the leaf limits. Both checks go through `qualificationResourceCapacity` (`internal/hostruntime/qualification_lane.go:136-163`). The qualification reserve is added there.
+- **The node process.** With an opt-in `resource_policy`, the node unit gets `MemoryMax` and zero swap, which are read back (`internal/serviceinstall/units.go:95-97`, `internal/serviceinstall/memory.go:81`).
+- **The helper unit and its ancestors.** Before this slice, nothing in the helper unit set a limit. The unit sets `Delegate=`, `Restart=on-failure` and no `KillMode`. It left `OOMPolicy` implicit until the [INS-37 follow-up](#oompolicycontinue-on-every-helper-unit-ins-37), which renders `OOMPolicy=continue` on every helper unit (`internal/serviceinstall/units.go:62-83`). The resource envelope only *checks* the ancestor limits at generation observation: helper ≥ H + R, persistent ≥ T, system.slice ≥ S + H + N + R (`internal/hostruntime/resource_envelope.go:56-63`). It never sets them, and it does not run again at admission.
 - **The control plane.** A node is admitted against `node_capacities` minus live reservations (`internal/machines/admission.go:215`). With an envelope, the capacity row must fit the helper's tenant fleet, using the current evidence (`internal/machines/resource_capacity.go:51`). Without one, the administrator's row is not checked against the host. The helper's fleet limit is then the second fence.
 
 ## (a) A guest's Firecracker process is OOM-killed
@@ -19,7 +19,7 @@ Line references are to this branch. Quantities follow [resource envelope](resour
    - An ancestor limit, or global pressure, chose this victim. Then `oom_kill > 0` and `oom = 0`.
 
    The counters are hierarchical. The node agent exports only the helper-wide sum (`cmd/node-agent/system.go:97`, `cmd/node-agent/system.go:124`).
-2. **systemd.** The helper unit's cgroup sees the same `oom_kill`. With an implicit `OOMPolicy`, the effective policy is the host's `DefaultOOMPolicy=`, which is `stop` by default. Newer systemd defaults units with `Delegate=` to `continue`, so the result depends on the host's systemd version. With `stop`, systemd stops the whole helper unit. With no `KillMode`, that kills every other tenant's VMM (`internal/serviceinstall/node_upgrade_facts_test.go:10-20`). This is [INS-37](security/findings-register.md#ins-37). This slice adds an opt-in fix, covered below. On an installed host this needs the drill.
+2. **systemd.** The helper unit's cgroup sees the same `oom_kill`, because systemd reads the unit's hierarchical `memory.events`. With `OOMPolicy=stop`, systemd would stop the whole helper unit, and with no `KillMode` that kills every other tenant's VMM (`internal/serviceinstall/node_upgrade_facts_test.go:10-23`). This is [INS-37](security/findings-register.md#ins-37). Every helper unit now sets `OOMPolicy=continue`, so systemd only logs the kill. Before that, the policy was implicit. systemd 243 and later resolve an implicit policy to `continue` for a unit with `Delegate=`, and to `DefaultOOMPolicy=` (`stop` by default) only for other units. So the earlier unit was already `continue` on supported hosts (see [below](#oompolicycontinue-on-every-helper-unit-ins-37)). On an installed host this needs the drill.
 3. **Helper.** If the helper survives, the session still holds the dead pidfd. `Inspect` sees it readable and fails closed (`internal/hostruntime/persistent_linux.go:462-468`, `internal/hostruntime/persistent_linux.go:480-484`). Lookup and inspect return 409 (`internal/localhelper/runtime.go:342-345`, `internal/localhelper/runtime.go:363-367`). Before this slice, nothing recorded *why* the VMM was gone: a dead VMM and an OOM kill gave the same `ErrRecoveryRequired` ([INS-39](security/findings-register.md#ins-39)).
 4. **Surviving records.** The leaf cgroup and its `memory.events` survive until `Stop` removes the leaf (`internal/hostruntime/persistent_linux.go:561`). The `.started.json`, ownership and disk records survive too. No stopped record exists yet.
 5. **Node and CP.** The node's report pass gets the 409 and records a failure. It sends no runtime observation (`internal/nodeclient/runtime_reports.go:240-249`). The CP therefore keeps the last `running` observation, and the machine's compute and disk reservations stay held. Capacity is pinned, not leaked: there is no over-admission. Since INS-40 the node also reports the 409's class once, and the machine list shows it as `vmm_exit` next to `running` (see [CP visibility](#cp-visibility-of-a-dead-vmm-ins-40) below). The reservations stay held until someone stops or deletes the machine ([INS-40](security/findings-register.md#ins-40)).
@@ -65,14 +65,13 @@ Line references are to this branch. Quantities follow [resource envelope](resour
    - **Inspect** returns `VMMExitError`, which unwraps to `ErrRecoveryRequired`, so every caller still fails closed.
    - **Stop** classifies the exit once the process is reaped, before it removes the leaf (`internal/hostruntime/persistent_linux.go:512-515`).
    - The helper journals one `persistent_vmm_exit` event per new class, with the counters (`internal/localhelper/vmm_exit.go:35-51`).
-   - A runtime 409 whose error carries a class adds the optional `X-Agents-Cloud-VMM-Exit` header. That covers lookup and inspect, and also, for example, a start whose admission inspected the same owner's exited VMM. The node-side `HelperRejection` decodes it (`internal/localhelper/rejection.go:27-34`).
+   - A runtime 409 whose error carries a class adds the optional `X-Agents-Cloud-VMM-Exit` header. That covers lookup and inspect, and also, for example, a start whose admission inspected the same owner's exited VMM. The node-side `HelperRejection` decodes it (`internal/localhelper/rejection.go:43-50`).
 
    Status, body, error text and every wire struct are unchanged. REV_S3 nodes ignore the header, and REV_S3 helpers never send it. A class never authorizes a restart, an adoption or a release.
-3. **Opt-in helper unit bound** `helper_memory_limit` (requires `resource_envelope`). It renders `MemoryMax = H + R` and `OOMPolicy=continue` on the helper unit (`internal/serviceinstall/units.go:81-83`, `internal/serviceinstall/units.go:95-109`). Replay reads back the systemd properties and the kernel `memory.max` (`internal/serviceinstall/memory.go:249-297`).
+3. **Opt-in helper unit bound** `helper_memory_limit` (requires `resource_envelope`). It renders `MemoryMax = H + R` on the helper unit, next to the `OOMPolicy=continue` every helper unit now has (`internal/serviceinstall/units.go:90-94`, `internal/serviceinstall/units.go:106-120`). Replay reads back both systemd properties and the kernel `memory.max` (`internal/serviceinstall/memory.go:249-297`).
    - H + R is exactly the helper branch the envelope already requires, so an opted-in host still produces valid evidence.
    - Bounding the whole delegated tree in the kernel turns an ancestor overflow into an OOM inside the helper unit, instead of a host-wide one.
-   - With `continue`, one VMM's OOM kill no longer stops the unit.
-   - Without the flag, plan, unit and helper.json bytes are unchanged, so earlier plans still validate.
+   - Without the flag, the unit has no `MemoryMax` and the plan has no `helper_memory_limit` key. An opted-in plan keeps its exact bytes across the INS-37 change, because it already rendered `OOMPolicy=continue` in the same place.
    - Sizing risk (review on PR #701): with a full fleet the only headroom left in the unit is H. The helper's children (for example `mkfs.ext4`, `e2fsck` and compression) and unreclaimable kernel memory count against it. An overrun makes the kernel pick the largest process in the unit, which is normally a tenant VMM, reported as `oom_killed_ancestor`, not the helper. H must come from the installed-host drill before this is enabled outside a lab.
 
 This slice has no migration and no CP change; the INS-40 follow-up above adds migration 0077. The frozen `m5-*.md` documents and pinned hashes are untouched.
@@ -99,6 +98,8 @@ Releasing compute, or a `runtime_lost` observed state, on this report alone is l
 
 ## Options for a human (not decided here)
 
+Options 1 to 4 were decided on 2026-12-05 (U4); option 4 records the answers.
+
 1. **Overcommit ratio.** Today the fence and the CP both use a ratio of 1.0: the sum of leaf `memory.max` must fit every ancestor. Firecracker allocates guest memory lazily, so a ratio above 1 would admit more VMs. It would also make an ancestor OOM normal, rather than a sign of a defect. Options:
    - keep 1.0;
    - allow a per-pool ratio, with `oom_killed_ancestor` treated as an expected outcome;
@@ -113,10 +114,42 @@ Releasing compute, or a `runtime_lost` observed state, on this report alone is l
    - a CP `runtime_lost` observed state, still releasing compute only on a later stopped proof;
    - releasing compute on the report itself, which first needs a helper-side release of the dead VM's leaf, disks and claims;
    - keep today's evidence-only `vmm_exit` and let operators stop the machine.
-4. **Existing installations' helper unit.** `OOMPolicy=continue` is only opt-in, because changing the default unit would invalidate every existing plan. The choice is between rendering it by default in the next upgrade slice and documenting a drop-in.
+4. **Existing installations' helper unit.** **Decided 2026-12-05 (U4): render `OOMPolicy=continue` by default.** Implemented by the [INS-37 follow-up](#oompolicycontinue-on-every-helper-unit-ins-37). The other U4 answers: overcommit stays 1.0 (option 1), restart stays manual (option 2), there is no compute release and no `runtime_lost` before a stop proof (option 3), and H is sized from the drill before `helper_memory_limit` leaves the lab.
 5. **Helper supervisor bound.** Whether the helper should write `memory.max = H` on its own `supervisor` leaf, inside its delegation, so that a helper leak is killed in its own leaf rather than competing with tenants. This trades a helper self-kill, which ends every VMM, against tenant OOMs.
 6. **System reserve at `system.slice`.** The fence charges H and N there but not S. S currently stands for kernel and other non-cgroup memory. Exclusive reservation against other services (for example `MemoryLow`/`MemoryMin` on the helper unit) is a product decision.
 7. **Swap for guests.** `MemorySwapMax` for the helper unit is deliberately not set.
+
+## `OOMPolicy=continue` on every helper unit (INS-37)
+
+Owner decision U4 (2026-12-05) made `OOMPolicy=continue` the default, not an opt-in. The installer now renders it on every helper unit, in `[Service]` right after `TimeoutStopSec=40s` (`internal/serviceinstall/units.go:54-83`). Only the helper unit gets it. The node and network units host no VMM and keep the host default. Nothing else changes: no `KillMode`, no restart policy change, no auto-restart and no compute release.
+
+**What systemd does on an OOM kill in the unit.** systemd checks the unit cgroup's hierarchical `memory.events` `oom_kill` counter. Every VMM leaf (`persistent/<id>`, `smoke/…`) and the helper's own `supervisor` leaf are below that cgroup, so a kill in any of them raises it. On a rise, the policy decides:
+
+| `OOMPolicy` | Unit running, one VMM killed | Co-tenant VMMs | `memory.oom.group` on the unit |
+|---|---|---|---|
+| `stop` | systemd stops the unit, result `oom-kill`. With the default `KillMode=control-group` it sends SIGTERM to every process in the cgroup, then SIGKILL after `TimeoutStopSec=40s`. `Restart=on-failure` restarts the helper after 10 s, and the node unit (`Requires=`) goes down with it | all die; each owner is a dead owner that needs `RecoverStopped` ([(b)](#b-the-helper-itself-is-oom-killed)) | 0 |
+| `kill` | as `stop`, but with SIGKILL at once | all die | 1: the kernel may kill the whole unit itself on an OOM whose domain is the unit or an ancestor |
+| `continue` | systemd logs the kill and leaves the unit active | survive, unless the kernel chose them too | 0 |
+
+With `continue`, the dead VMM is handled only by the helper. Its session classifies the exit ([INS-39](security/findings-register.md#ins-39)), lookup returns 409 with the class, and the CP shows `vmm_exit` ([INS-40](security/findings-register.md#ins-40)). Nothing restarts it, and its compute stays held until a stop.
+
+**What `continue` does not change.**
+- **An OOM kill of the helper's main process.** The kernel sends SIGKILL. systemd treats the main process's death as a failure, independent of `OOMPolicy`. It then kills the rest of the cgroup and restarts the unit, exactly as in [(b)](#b-the-helper-itself-is-oom-killed). Every VMM dies.
+- **Which process the kernel kills.** The kernel chooses the victim in the OOM domain: the VMM's own leaf, the helper unit (with `helper_memory_limit`), `system.slice` or the host. With the unit bound, an overrun normally kills the largest process, which is a tenant VMM ([sizing risk](#what-this-slice-changes)).
+- **The helper's children.** A killed `mkfs.ext4`, `e2fsck` or compression child fails its own operation, and the helper handles that as an ordinary error.
+- **systemd-oomd.** A kill by systemd-oomd goes through the same policy, so `continue` also ignores it. The units set no `ManagedOOM*=`, so oomd only acts on them if the host enables it for `system.slice`.
+
+**How large the change is in practice.** systemd 243 introduced `OOMPolicy=`. From that version, an implicit policy resolves to `continue` for any unit with `Delegate=` and to `DefaultOOMPolicy=` only otherwise (`src/core/service.c`, `service_add_extras`, checked in the v243, v249, v252, v255 and v257 sources). The earlier helper unit has `Delegate=cpu memory pids`, so its effective policy was already `continue` on every systemd that knows the setting. In systemd 255 test mode (`systemd --test --system`, Ubuntu 24.04, lab02's major) the effective `OOMPolicy` was:
+- `continue` for the explicit line;
+- `continue` for the earlier implicit unit;
+- `stop` for the same unit without `Delegate=`;
+- `stop` for an explicit `OOMPolicy=stop` (the control).
+
+The explicit line therefore closes a latent case, not an observed one: a host or drop-in that changes `Delegate=`, or a future systemd default. It also makes `systemctl show -p OOMPolicy` a property this installer sets, rather than one it relies on systemd to derive. The [OOM drill](runbooks/lw7-oom-drill.md) still has to observe the unit surviving a real VMM OOM kill.
+
+**Parsing.** `systemd-analyze verify` of the rendered helper units (minimal, M5-shaped with forwarding, and opted in with `MemoryMax`) printed nothing on systemd 255.4 (Ubuntu 24.04) and 257.13 (Debian trixie). As a control, `OOMPolicy=contine` and `OOMPolicy=Continue` each printed `Failed to parse`.
+
+**Plans.** The helper unit bytes are part of the plan. So, as with any other unit template change, every plan made by an earlier installer without `helper_memory_limit` fails `ValidatePlan` with `unit template mismatch`. That includes `LoadPlan`, `service-apply` replay and the teardown planner's `invalid_install_plan`. A completed earlier install's helper unit file no longer matches a new plan's record (`TestOOMPolicyDefaultInvalidatesEarlierPlans`). Opted-in plans keep their exact bytes and digest (`TestOOMPolicyDefaultKeepsOptedInPlans`). The operator consequences are in [upgrade](operator/upgrade.md#node-services).
 
 ## Remaining (installed host only)
 

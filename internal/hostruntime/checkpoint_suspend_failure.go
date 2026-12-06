@@ -13,6 +13,11 @@ import (
 // (class "intent_retained", CKP-105 follow-up slice S1).
 var ErrSuspendIntentRetained = fmt.Errorf("%w: suspend intent retained", ErrRecoveryRequired)
 
+// ErrSuspendAborted refuses a suspend whose operation or checkpoint an
+// abort settled (CKP-105 S3): the aborted ID never publishes. It is a profile
+// conflict, not a retained intent: nothing about it can recover.
+var ErrSuspendAborted = fmt.Errorf("%w: suspend operation or checkpoint aborted", ErrProfileConflict)
+
 // SuspendIntentRetainedClass is the FailureCause class of
 // ErrSuspendIntentRetained. A retry of that suspend can never succeed.
 const SuspendIntentRetainedClass = "intent_retained"

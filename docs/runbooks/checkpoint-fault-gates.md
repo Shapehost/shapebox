@@ -43,7 +43,7 @@ do not repeat them.
   ([fault matrix, why](m3-installed-fault-matrix.md#why-a-separate-installed-matrix-is-needed)).
 - The contained-recovery fault writes the override drop-in itself
   (`scripts/lab/cold_contained_fault.py:38`), so it cannot test the default
-  policy. Under the default unit (`internal/serviceinstall/units.go:54-72`:
+  policy. Under the default unit (`internal/serviceinstall/units.go:62-83`:
   `Restart=on-failure`, `RestartSec=10s`, default `KillMode`), the 15 Nov
   maintenance observed what CKP-32 is about. A default automatic restart
   killed the retained Firecracker process and removed its leaf before typed
