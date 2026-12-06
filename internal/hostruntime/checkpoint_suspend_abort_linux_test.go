@@ -454,6 +454,48 @@ func TestSuspendAbortRefusesWhatItCannotProve(t *testing.T) {
 }
 
 // §4.5, row by row, with the real journal.
+// rv982 review: the Resume follows the re-classified class, not the VM state
+// alone. A guest whose state no longer matches its class at the Resume step
+// is refused without a Resume or a receipt, and a residue object whose owner
+// changed under the same inode is not removed.
+func TestSuspendAbortRefusesStateAndOwnerDrift(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, flip string
+		outputs           bool
+	}{{"R0 guest paused before the resume", "Running", "Paused", false}, {"R1 guest running before the resume", "Paused", "Running", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAbortFixture(t, tc.state, tc.outputs, true)
+			_, err := f.abort(func(at string) error {
+				if at == "residue_removed" {
+					f.b.state = tc.flip
+				}
+				return nil
+			})
+			if !errors.Is(err, ErrSuspendAbortObservationStale) || f.b.resumes != 0 || f.exists(t, f.journal(suspendAbortReceiptSuffix)) || f.x.m.active.State != "suspending" {
+				t.Fatal("state drift", err, f.b.resumes, f.x.m.active.State)
+			}
+		})
+	}
+	t.Run("jail output owner changed", func(t *testing.T) {
+		if os.Geteuid() != 0 {
+			t.Skip("chown needs root")
+		}
+		f := newAbortFixture(t, "Paused", true, true)
+		memory := f.output("memory.bin")
+		_, err := f.abort(func(at string) error {
+			if at == "classified" {
+				if err := os.Chown(memory, int(f.x.m.p.UID)+1, int(f.x.m.p.GID)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return nil
+		})
+		if !errors.Is(err, ErrRecoveryRequired) || !f.exists(t, memory) || f.b.resumes != 0 || f.exists(t, f.journal(suspendAbortReceiptSuffix)) {
+			t.Fatal("owner drift", err, f.b.resumes)
+		}
+	})
+}
+
 func TestSuspendAbortCrashMatrix(t *testing.T) {
 	ctx := context.Background()
 	stop := errors.New("crash")
