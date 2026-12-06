@@ -131,6 +131,60 @@ directory (the current schema defines no sequences).
 logical disk hashes (`snapshotpublication` pinned restore into a discarding
 writer), so its cost is linear in the referenced logical bytes.
 
+### Artifact verification time and `--timeout`
+
+`verify-backup` and the `artifacts` stage of `restore` verify
+`--artifact-concurrency N` publications at once (default 4, 1–16). Each one
+reads two chunks ahead of the chunk being hashed. A chunk that several
+publications reference on the same backend is read once while the copies are
+in flight together or in the run's 16-chunk cache, otherwise again. Nothing is
+verified less: every chunk is checked against its digests, every logical byte
+enters its publication's full-disk SHA-256, and failures are listed in
+publication order whatever finishes first.
+
+- **Memory:** at most (9 × N + 16) × 8 MiB of live chunk buffers for N ≥ 2
+  (416 MiB at the default, 1.25 GiB at 16) and 16 MiB at 1, plus one manifest
+  per publication in flight (up to about 172 MiB for a 1 TiB publication at the
+  format bound), plus the reference list (about 620 MiB of heap at 100,000
+  references, above). The Go heap may grow to about twice its live size
+  between collections.
+- **Store:** up to 3 × N object GETs in flight per backend (12 by default). Each
+  GET has a 30 s whole-request limit, so the path to the store must carry about
+  3 × N × 280 KiB/s (about 3.3 MiB/s at the default) or GETs time out and the
+  verification fails. On a slower link lower N. `--artifact-concurrency 1` is
+  the strictly serial verification of earlier releases (one GET at a time).
+- **CPU:** up to about two cores per publication in flight (chunk checks run
+  beside the full-disk hash), limited by the host. On the 4-CPU lab container
+  N=4 used 3.4–3.95 cores and N=8 was no faster.
+
+`restore` has one overall deadline, `--timeout` (default 2 h, no upper bound),
+shared by the `artifacts` stage and `pg_restore`. The scheduled backup does not
+verify artifacts at all ([schedule runbook](control-plane-backup-schedule.md#how-one-run-works)),
+so measure the time a full verification takes with `verify-backup`, which has no
+deadline, on the latest backup and the publication backend the restore will use:
+read `artifacts.duration_ms` and `artifacts.logical_mib` from its output. Then
+set the restore's `--timeout` to at least twice that duration, plus the
+`pg_restore` time from the last scheduled run's `verify_restore` stage, and
+repeat the measurement when the referenced data grows. A restore that runs out
+of time in `artifacts` has not touched the target yet and can be rerun with a
+larger `--timeout`; one that runs out during `pg_restore` leaves an incomplete
+target that must be recreated (above).
+
+Measured on the lab host (4 CPUs, MinIO on the same host, mixed v2 data) and
+modelled for remote stores, per TiB of referenced logical data at the default
+N=4 ([report](../reports/ops18-artifact-verification-speedup-2026-12-06.md)).
+The model is a lower bound. Measure your own:
+
+| Store path | Verification time per TiB | Logical TiB in the 2 h default |
+| --- | ---: | ---: |
+| Local, page cache (measured) | 0.16 h | ~12 |
+| LAN, 10 Gbit/s, 20 ms (model) | ~0.16 h | ~12 |
+| Remote S3, 1 Gbit/s, 50 ms (model) | ~1.3 h | ~1.5 |
+| Remote S3, 200 Mbit/s, 80 ms (model) | ~6.6 h | ~0.3 |
+
+On a remote store the transfer time dominates: concurrency hides the per-GET
+latency but not the bytes.
+
 ## Restore procedure
 
 1. **Declare the disaster and record `t0`** (UTC) in the incident record.
@@ -157,12 +211,26 @@ writer), so its cost is linear in the referenced logical bytes.
    control-plane-recovery restore --backup /PROTECTED/backups/cp-... \
      --target-config /etc/agents-cloud-restored/server.json \
      --postgres-bin /usr/lib/postgresql/16/bin --mode fenced \
-     [--source-execution-key compromised] \
+     --source-execution-key retained|compromised \
      --publication-backend /CUSTODY/publication-backend.json
    ```
 
-   Use `--source-execution-key compromised` when the restore is made because
-   the source's execution key (or the source CP host) may be compromised. A
+   `--source-execution-key` is **required** for a fenced restore and has no
+   default (OPS-05 K5 Q5a, decided 2026-12-05). Decide it before you run the
+   restore:
+
+   - `compromised` when the restore is made because the source's execution
+     key, or the source CP host, may be compromised. The target never lists
+     the source key, so no grant the source signed verifies on the target.
+   - `retained` only when the source key is not suspected. The target keeps
+     the source public key as a verification-only retired key, so grants the
+     source signed still verify until they expire.
+
+   Without the flag, or with any other value, the restore refuses at once,
+   before it opens a backend or reads the backup, with
+   `fenced restore requires --source-execution-key: retained (…) or
+   compromised (…)`. Changing the disposition after the restore still needs
+   a hand edit of the protected receipt (K5 Q5b, a later slice). A
    takeover adds `--keys /CUSTODY/keys-....bundle --wrapping-key
    /CUSTODY/wrapping.key --attestation FILE` and takes no
    `--source-execution-key`.
@@ -182,8 +250,8 @@ any check fails:
 - target configuration: receipt and key paths new, origin separation, the
   same set of authority keys as the backup; for fenced, the retired execution
   keys follow the source-key disposition (below);
-- **fenced:** a fresh node CA (`nodepki.CreateCA`, one year, the same as
-  `vmctl node-ca-init`) and a fresh execution signing key are generated in
+- **fenced:** a fresh node CA (`nodepki.CreateCA`, three years, the same as
+  the `vmctl node-ca-init` default; the source CA's date does not carry over) and a fresh execution signing key are generated in
   memory, one for each key the backup records, and each must differ from the
   source's. The source's private keys are never read, decrypted or written;
 - **takeover:** the key bundle decrypts with the wrapping key, its

@@ -70,8 +70,10 @@ Record every time in UTC from a clock, not an estimate.
 6. **Restore**: inside custody, `control-plane-recovery verify-key-bundle`
    with the entry, the key bundle and the wrapping key, to prove the bundle
    could still serve a takeover. Then, on the recovery host,
-   `control-plane-recovery restore --mode fenced` with the publication
-   backend and **no** key bundle or wrapping key (the restore refuses them).
+   `control-plane-recovery restore --mode fenced --source-execution-key
+   retained` (required since OPS-05 K5; a drill's source key is not
+   compromised) with the publication backend and **no** key bundle or
+   wrapping key (the restore refuses them).
    Keep the receipt; record its per-stage `duration_ms` and `total_ms`, and
    that its `keys` differ from its `source_keys`.
 7. **Start** the target control plane with the target configuration and
@@ -267,6 +269,11 @@ or row.
 - The release-N pins (P-1) are `<pinned at merge>` today, so
   `lw12_dr_record.py pins` refuses and the mutating payloads cannot be
   composed.
+- **G-DR4**: `lw12-dr-restore.sh` runs `restore --mode fenced` without
+  `--source-execution-key`, which a fenced restore requires since OPS-05 K5
+  Q5a ([upgrade note](../operator/upgrade.md)). It fails at its restore stage
+  until it passes `--source-execution-key retained` and its pin row below is
+  reviewed and renewed.
 
 ### Pins of the LW12a payloads
 

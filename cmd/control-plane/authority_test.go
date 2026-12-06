@@ -20,7 +20,10 @@ import (
 const day = 24 * time.Hour
 
 // testAuthority is a node CA created at a fixed time (so its not-after is
-// known: one calendar year later) and a fresh execution key.
+// known: one calendar year later) and a fresh execution key. It is a one-year
+// CA, the kind made before the OPS-05 K3 three-year default and still loaded
+// by existing installations; the gauges and alerts read whatever date the
+// loaded CA has.
 type testAuthority struct {
 	state    authorityState
 	caPEM    []byte
@@ -31,7 +34,7 @@ type testAuthority struct {
 
 func newTestAuthority(t *testing.T, created time.Time) testAuthority {
 	t.Helper()
-	caPEM, keyPEM, err := nodepki.CreateCA(created)
+	caPEM, keyPEM, err := nodepki.CreateCAValidFor(created, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

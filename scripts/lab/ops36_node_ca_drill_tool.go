@@ -7,7 +7,7 @@
 //
 //	tls DIR             DIR/server-ca.pem, tls.crt, tls.key for https://127.0.0.1
 //	ca MINUTES DIR      a node CA shaped like nodepki.CreateCA, valid MINUTES
-//	                    (the product's node-ca-init always makes a one-year CA)
+//	                    (the product's node-ca-init makes 1 to 3 whole years, default 3)
 //	hash FILE           PEM-file SHA-256, DER SHA-256, NotAfter of a certificate
 //	jget FILE KEY[.KEY] one JSON string/number/bool field (never a whole document)
 //	sql DSN QUERY       rows of a read-only or DDL statement, tab-separated

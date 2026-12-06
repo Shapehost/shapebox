@@ -147,7 +147,8 @@ check p0-tools "PostgreSQL 16 client tools and openssl are present" "/usr/lib/po
 "$B/drill-tool" tls "$D/tls"
 printf '%s\n' "$DSN" >"$D/etc/db-url"; chmod 600 "$D/etc/db-url"
 step p0-exec-key ok "execution key (vmctl execution-key-init)" -- "$B/vmctl" execution-key-init --key-file "$D/etc/exec.key"
-# The product's node-ca-init makes only one-year CAs. The drill's "old" CA is
+# The product's node-ca-init makes CAs of whole years (three by default since
+# OPS-05 K3; --validity-years 1 to 3). The drill's "old" CA is
 # the same shape with a 3-hour lifetime, so the alert path is visible.
 "$B/drill-tool" ca 180 "$D/old-ca"
 "$B/drill-tool" ca 62 "$D/cliff-ca"
@@ -266,7 +267,7 @@ step s4-start-new ok "§4 step 1 restart on the new CA with the old CA verify-on
 check s4-prefix-new "§4 step 2 authority_key_info names the new CA" "${NEW_PEM:0:12}" "$(nodeca_prefix)"
 check s4-can-issue "§4 step 2 can_issue" 1 "$(metric agents_cloud_node_ca_can_issue_node_certificate)"
 REM=$(metric agents_cloud_node_ca_remaining_seconds)
-check s4-remaining "§4 step 2 remaining_seconds is about one year (> 364 days; value $REM)" yes "$(awk -v r="${REM:-0}" 'BEGIN{print (r+0 > 31449600) ? "yes" : "no"}')"
+check s4-remaining "§4 step 2 remaining_seconds is about three years, the node-ca-init default (> 1094 days; value $REM)" yes "$(awk -v r="${REM:-0}" 'BEGIN{print (r+0 > 94521600) ? "yes" : "no"}')"
 check s4-no-warning "§4 step 2 no 'Warning: node CA' line" 0 "$(grep -c 'Warning: node CA' "$O/cp-new.log")"
 step s4-window-after ok "§4 step 3 query after the switch" -- sqlq "$SQL"
 step s4-heartbeat-B "ok" "node B (old CA) still heartbeats after the switch (verify-only CA)" -- wait_heartbeat "${NODEID[B]}" "$SWITCH"
@@ -418,7 +419,7 @@ if [ -n "$PGBIN" ] && [ -x "$PGBIN/psql" ]; then
     } >"$1"
   }
   tcfg "$T/etc/target.json" "$T/keys/ca.pem" "$T/keys/ca-key.pem"
-  step s7-restore ok "fenced restore of B2" -- "$B/control-plane-recovery" restore --backup "$D/backups/B2" --target-config "$T/etc/target.json" --postgres-bin "$PGBIN" --mode fenced
+  step s7-restore ok "fenced restore of B2" -- "$B/control-plane-recovery" restore --backup "$D/backups/B2" --target-config "$T/etc/target.json" --postgres-bin "$PGBIN" --mode fenced --source-execution-key retained
   step s7-target-start ok "the restored target starts" -- starts_cp "$T/etc/target.json"
   step s7-node-ca-init ok "§7 new CA for the target" -- "$B/vmctl" node-ca-init --directory "$T/n2"
   tcfg "$T/etc/t-ops36.json" "$T/n2/ca.pem" "$T/n2/ca-key.pem" "$T/keys/ca.pem"

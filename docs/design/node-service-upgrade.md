@@ -159,7 +159,7 @@ one same-boot transition on installed lab02 services:
 - **Checkpoint transition.** Policy approval for the exact pair, preparation, node
   acceptance, admission, launch, continuity, collection and cleanup (I–K,
   `docs/checkpoint-transition-api.md`, `docs/checkpoint-transition-execution.md`).
-- **Node unit restart, route 2** (#599, #603; `docs/runbooks/m5-lab02-installed-transition.md:7350-7461`).
+- **Node unit restart, route 2** (#599, #603; `docs/runbooks/m5-lab02-installed-transition.md:10530-10641`).
   It runs `reset-failed` and `start` once on a `failed/failed` node unit. It refuses unless
   the helper is `active/running` and requires the helper's `MainPID` and `InvocationID`
   unchanged at the end (`helper_kept=yes`). It has a bounded monotonic observation, an

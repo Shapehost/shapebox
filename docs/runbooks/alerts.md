@@ -416,14 +416,16 @@ slice K0 of the [authority-key rotation design](../design/authority-key-rotation
 The control plane also logs `Warning: node CA … expires in N days` at startup
 when under 60 days remain.
 
-Why it matters: `vmctl node-ca-init` makes the node CA valid for **one year**,
-and nothing renews it. One hour before it expires the issuer refuses every
+Why it matters: `vmctl node-ca-init` makes the node CA valid for **three
+years** by default (`--validity-years` 1 to 3; a CA made before the OPS-05 K3
+lifetime change of 2026-12-05 lasts **one year** and keeps that date), and
+nothing renews it. One hour before it expires the issuer refuses every
 node certificate (see
 [AgentsCloudNodeCACannotIssue](#agentscloudnodecacannotissue)). From then on
 enrollment, certificate rotation and expired-certificate recovery fail, and
 every node is refused as its one-hour certificate runs out. A takeover
 restore keeps the source's CA, and with it the source's expiry date. A fenced
-restore gives the target a new one-year CA (OPS-05 K1).
+restore gives the target a new CA (OPS-05 K1), three years by default.
 
 1. Confirm the date on the control-plane host:
    `openssl x509 -noout -enddate -in NODE_CA_CERT_FILE` (the

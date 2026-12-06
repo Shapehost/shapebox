@@ -15,7 +15,7 @@ import (
 )
 
 // Authority expiry (OPS-05 K0, docs/design/authority-key-rotation.md §1.1).
-// vmctl node-ca-init makes the node CA valid one year, and the issuer refuses
+// vmctl node-ca-init makes the node CA valid 3 years (1 before OPS-05 K3), and the issuer refuses
 // every node certificate once the CA cannot cover a whole one-hour leaf. From
 // then on enrollment, rotation and expired-certificate recovery fail and every
 // node drops off within an hour. There is no rotation yet, so these gauges and

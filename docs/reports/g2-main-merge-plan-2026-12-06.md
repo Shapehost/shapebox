@@ -283,6 +283,10 @@ Each reviewer works from a detached worktree pinned to the frozen SHA and report
 - **Tests:** `./internal/nodeclient` with `-timeout 60m` (about 28.5 min alone, TST-137);
   `./cmd/node-agent/...`, `./internal/nodepki/...`, `./internal/noderelay/...`,
   `./internal/nodeteardown/...`; enrollment PG in A3.
+  - *Addendum (6 December 2026, after this plan, #976):* run `./internal/nodeclient` with a tmpfs
+    `TMPDIR` (`/tmp/w` on labci: about 9 min with `-race`; a disk `TMPDIR` takes about 35 min with
+    `-race`), keeping `-timeout 60m`; see
+    [nodeclient test environment](../testing/nodeclient-test-environment.md).
 - **Estimate:** 2 reviewer-days; about 2 lab lane-hours.
 
 ### A5. Install, upgrade, release, packaging and licence

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/snapshotstore"
 )
 
 func TestProtectedDestinationBindingAndCredentialRotation(t *testing.T) {
@@ -176,6 +178,31 @@ func TestPinnedCAFileIsTrustNotIdentity(t *testing.T) {
 		raw, _ := json.Marshal(f)
 		if _, _, e := ParseFile(raw); e == nil {
 			t.Fatalf("%s CA path accepted", name)
+		}
+	}
+}
+
+// LoadWith passes the connection bound to the store: a value the store refuses
+// fails the load, and Load keeps the store default.
+func TestLoadWithPassesMaxConnections(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	path := filepath.Join(dir, "config")
+	os.WriteFile(secret, []byte(`{"access_key_id":"test","secret_access_key":"secret"}`), 0600)
+	d := Destination{Version: 1, ID: "lab", Scope: "local", Endpoint: "http://127.0.0.1:8333", Bucket: "ac-snapshot-lab", Prefix: "isolated", Region: "us-east-1", AllowLoopbackHTTP: true, Contract: "s3-conditional-sha256-v1"}
+	raw, _ := json.Marshal(File{Destination: d, CredentialsFile: secret})
+	os.WriteFile(path, raw, 0600)
+	for _, n := range []int{0, 1, 12, snapshotstore.MaxStoreConns} {
+		_, store, e := LoadWith(path, LoadOptions{MaxConnections: n})
+		if e != nil {
+			t.Fatal(n, e)
+		}
+		store.Close()
+	}
+	for _, n := range []int{-1, snapshotstore.MaxStoreConns + 1} {
+		if _, store, e := LoadWith(path, LoadOptions{MaxConnections: n}); e == nil {
+			store.Close()
+			t.Fatal("connection bound not passed to the store", n)
 		}
 	}
 }

@@ -32,7 +32,10 @@ retention defaults and **no** off-site destination.
 1. Takes the root's lock (`.lock`, `flock`); a second run refuses.
 2. Runs `backup` into a new entry `BACKUP_ROOT/cp-YYYYMMDDTHHMMSSZ`.
 3. `verify_files`: re-hashes every file against `manifest.json` and checks
-   the migration identities (`verify-backup` without artifacts).
+   the migration identities (`verify-backup` without artifacts). No stage
+   reads the remote publications the backup references: run `verify-backup
+   --publication-backend` yourself, and use its duration to size the restore
+   `--timeout` ([DR runbook](disaster-recovery.md#artifact-verification-time-and---timeout)).
 4. `verify_restore`: creates a database named `ac_backup_verify_<32 hex>`
    on the scratch server with the backup's encoding and collation, runs the
    same `pg_restore --single-transaction --exit-on-error --no-owner
