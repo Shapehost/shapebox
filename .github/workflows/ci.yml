@@ -156,8 +156,9 @@ jobs:
       - name: go test ./internal/checkpoint
         run: go test -count=1 -timeout 50m ./internal/checkpoint
 
-  # About 29 minutes on the 4-CPU lab-host runner (TST-137), so longer on a
-  # 2-vCPU hosted runner: its own job, optional, with a generous timeout. With
+  # About 29 minutes on the shared 4-CPU lab-host runner (TST-137), 174 s on
+  # a hosted runner (run 47680906258): its own job, optional (owner decision
+  # G1), with a generous timeout in case TST-137's load sensitivity shows. With
   # -tags integration its only tagged test (the S3 storage-full contract)
   # skips: it needs AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1 and a loopback store.
   nodeclient:

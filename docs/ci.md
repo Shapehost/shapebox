@@ -63,23 +63,25 @@ build cache. The hosted times are wall times of the whole job on
 
 | Job | Commands | Lab (test time) | Hosted (job) |
 | --- | --- | --- | --- |
-| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of the packages with an `artifactscale` file (today `internal/cprecovery`), `go test ./internal/docscheck` | 17 s | 2 min 37 s |
-| `unit` | `go test` of every package except `internal/hostruntime`, `internal/checkpoint` and `internal/nodeclient`, with one skip (below) | 178 s | 7 min 31 s |
-| `checkpoint` | `go test ./internal/checkpoint`; its own job because it is the slowest package after hostruntime (`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` alone took 557 s) | 767 s | 20 min 55 s |
-| `nodeclient` | `go test ./internal/nodeclient`, `-timeout 110m`; its own job because the package takes about 29 minutes on the 4-CPU lab-host runner ([TST-137](security/findings-register.md#tst-137)) | 1,714 s (4 CPUs) | see the PR |
-| `postgres` (machines) | `go test -tags integration ./internal/machines` | 770 s | 19 min 30 s |
-| `postgres` (httpapi) | `go test -tags integration ./internal/httpapi` | 139 s | 3 min 23 s |
-| `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 1 min 38 s |
-| `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 5 min 11 s |
-| `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `AGENTS_CLOUD_TEST_DATABASE_URL`, found at run time (the job prints the list). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 3 min 40 s |
-| `postgres-vmctl` | `go test -tags integration ./cmd/vmctl` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | see the PR |
-| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 2 min 33 s |
-| `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 20 s |
+| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of the packages with an `artifactscale` file (today `internal/cprecovery`), `go test ./internal/docscheck` | 17 s | 2 min 52 s |
+| `unit` | `go test` of every package except `internal/hostruntime`, `internal/checkpoint` and `internal/nodeclient`, with one skip (below) | 178 s | 10 min 44 s |
+| `checkpoint` | `go test ./internal/checkpoint`; its own job because it is the slowest package after hostruntime (`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` alone took 557 s) | 767 s | 24 min 27 s |
+| `nodeclient` | `go test ./internal/nodeclient`, `-timeout 110m`; its own job because the package takes about 29 minutes on the 4-CPU lab-host runner ([TST-137](security/findings-register.md#tst-137)) | 1,714 s (4 CPUs) | 4 min 50 s (test 174 s) |
+| `postgres` (machines) | `go test -tags integration ./internal/machines` | 770 s | 24 min 21 s |
+| `postgres` (httpapi) | `go test -tags integration ./internal/httpapi` | 139 s | 5 min 59 s |
+| `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 2 min 25 s |
+| `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
+| `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `AGENTS_CLOUD_TEST_DATABASE_URL`, found at run time (the job prints the list). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |
+| `postgres-vmctl` | `go test -tags integration ./cmd/vmctl` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | 2 min 15 s |
+| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
+| `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
 
-The hosted column is the first green run, [45863691188](https://github.com/ccycv/agents-cloud/actions/runs/45863691188)
-on `2fa0747a`, with cold caches: about 21 minutes of wall time, set by
-`checkpoint` and `postgres` (machines). Later runs restore the module and build
-caches.
+The hosted column is run [47680906258](https://github.com/ccycv/agents-cloud/actions/runs/47680906258)
+on `6cca0d4d` (after the base merge of 2026-12-06), with cold caches: about 25
+minutes of wall time, set by `checkpoint` and `postgres` (machines). Later runs
+restore the module and build caches. The lab column is older (lab-host runner,
+`GOMAXPROCS=2`); `nodeclient`'s is the 4-CPU labci time from TST-137, where
+runs share the host, so it is far slower than the hosted job.
 
 Each `postgres` job gets its own PostgreSQL 16 service container
 (`AGENTS_CLOUD_TEST_DATABASE_URL`); the tests create and drop their own random
@@ -182,9 +184,9 @@ are protected with pull requests required and a recorded owner bypass.
 | `hostruntime source guards` | yes |
 | `promtool check/test rules` | yes |
 | `PostgreSQL 16 integration (migrations)` | yes |
-| `unit tests (internal/checkpoint)` | no (long, about 37 min) |
-| `PostgreSQL 16 integration (machines)` | no (long, about 15 to 20 min) |
-| `unit tests (internal/nodeclient)` | no (long, about 29 min on 4 CPUs, TST-137) |
+| `unit tests (internal/checkpoint)` | no (long: 24 min hosted, about 37 min on the lab host) |
+| `PostgreSQL 16 integration (machines)` | no (long: 24 min hosted, about 15 min on the lab host) |
+| `unit tests (internal/nodeclient)` | no (about 29 min on the shared 4-CPU lab host, TST-137; 5 min hosted) |
 | `PostgreSQL 16 integration (httpapi)`, `(enrollment)`, `(other)`, `PostgreSQL 16 integration (cmd/vmctl, loopback)` | no: not in the G1 list. They take a few minutes each, so the owner may add them |
 
 An optional check still runs on every pull request and shows red when it
