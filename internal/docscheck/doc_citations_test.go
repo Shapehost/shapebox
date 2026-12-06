@@ -247,14 +247,14 @@ func TestHistoricalDocsAreSkipped(t *testing.T) {
 
 func TestCheckDocCitations(t *testing.T) {
 	files := map[string]string{
-		"internal/a/plan.go":         "package a\n\nfunc Plan() {}\nfunc More() {}\n",
-		"internal/b/plan.go":         "package b\n\nfunc Plan() {}\n",
-		"internal/c/only.go":         "package c\n\nfunc Only() {}\n",
-		"docs/design/near.md":        "# Near\n\ntext\n",
-		"docs/security/threat.md":    "# T\nrow\n",
-		"scripts/ci/tool.py":         "import os\n",
-		"cmd/x/main.go":              "package main\n",
-		"docs/runbooks/m5-a.md":      "x",
+		"internal/a/plan.go":           "package a\n\nfunc Plan() {}\nfunc More() {}\n",
+		"internal/b/plan.go":           "package b\n\nfunc Plan() {}\n",
+		"internal/c/only.go":           "package c\n\nfunc Only() {}\n",
+		"docs/design/near.md":          "# Near\n\ntext\n",
+		"docs/security/threat.md":      "# T\nrow\n",
+		"scripts/ci/tool.py":           "import os\n",
+		"cmd/x/main.go":                "package main\n",
+		"docs/runbooks/m5-a.md":        "x",
 		"docs/reports/r-2026-11-30.md": "x",
 	}
 	idx := repoFiles{}
