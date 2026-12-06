@@ -576,5 +576,7 @@ func settledSuspendJournal(dir string, names []string) bool {
 			return false
 		}
 	}
-	return true
+	// One directory barrier for every record read above: the names that
+	// lift the fence are durable.
+	return syncDir(dir) == nil
 }
