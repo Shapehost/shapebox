@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/snapshotexport"
@@ -171,13 +174,93 @@ type discard struct{}
 
 func (discard) WriteAt(b []byte, _ int64) (int, error) { return len(b), nil }
 
-// VerifyArtifacts fully re-reads every referenced canonical manifest and every
-// chunk, checks the manifest against the pinned control-plane digest and both
-// complete logical disk hashes. Missing backends, objects or digest mismatch
-// are recorded as failures; the caller refuses unless Failures is empty.
+// ArtifactVerifyOptions bounds the work VerifyArtifactsWith does at once. It
+// never changes what is verified.
+type ArtifactVerifyOptions struct {
+	// Publications verified at once, 1..MaxArtifactVerifyPublications.
+	Publications int
+	// ReadAhead chunks per publication, 0..snapshotexport.MaxReadAhead.
+	ReadAhead int
+	// CacheChunks is the size of the run's shared cache of verified chunks,
+	// 0..snapshotexport.MaxCacheChunks (8 MiB each).
+	CacheChunks int
+}
+
+// MaxArtifactVerifyPublications bounds ArtifactVerifyOptions.Publications.
+const MaxArtifactVerifyPublications = 16
+
+// ArtifactVerifyConcurrency returns the options for --artifact-concurrency N:
+// N publications at once, each reading two chunks ahead, with a 16-chunk
+// shared cache. N = 1 is the strictly serial verification of earlier releases
+// (one object GET at a time), for stores too slow for parallel GETs.
+func ArtifactVerifyConcurrency(n int) (ArtifactVerifyOptions, error) {
+	o := ArtifactVerifyOptions{Publications: n, ReadAhead: 2, CacheChunks: 16}
+	if n == 1 {
+		o.ReadAhead, o.CacheChunks = 0, 0
+	}
+	return o, o.validate()
+}
+
+// DefaultArtifactVerifyConcurrency is the --artifact-concurrency default.
+const DefaultArtifactVerifyConcurrency = 4
+
+func (o ArtifactVerifyOptions) validate() error {
+	if o.Publications < 1 || o.Publications > MaxArtifactVerifyPublications || o.ReadAhead < 0 || o.ReadAhead > snapshotexport.MaxReadAhead || o.CacheChunks < 0 || o.CacheChunks > snapshotexport.MaxCacheChunks {
+		return errors.New("artifact verification options are out of bounds")
+	}
+	return nil
+}
+
+// StoreConnections is the most object GETs these options keep in flight on one
+// backend; size each store's connection pool to it so no GET waits for a
+// connection inside its own request timeout.
+func (o ArtifactVerifyOptions) StoreConnections() int {
+	return o.Publications * (o.ReadAhead + 1)
+}
+
+// PayloadBoundBytes is the most live chunk payload memory these options hold:
+// per publication (ReadAhead+1) slots, each with one logical and one encoded
+// 8 MiB buffer and at most one cache entry that was evicted while the slot
+// still uses it, plus the shared cache. Each in-flight publication also holds
+// its manifest (at most snapshotexport.MaxJSONBytes of JSON, decoded).
+func (o ArtifactVerifyOptions) PayloadBoundBytes() int64 {
+	perSlot := int64(2)
+	if o.CacheChunks > 0 {
+		perSlot = 3
+	}
+	return snapshotexport.ChunkBytes * (int64(o.Publications)*int64(o.ReadAhead+1)*perSlot + int64(o.CacheChunks))
+}
+
+var errBackendNotSupplied = errors.New("backend identity not supplied")
+
+// VerifyArtifacts verifies with the default concurrency.
 func VerifyArtifacts(ctx context.Context, set ArtifactSet, backends map[BackendKey]snapshotpublication.Backend) (ArtifactVerification, error) {
+	o, err := ArtifactVerifyConcurrency(DefaultArtifactVerifyConcurrency)
+	if err != nil {
+		return ArtifactVerification{References: len(set.References)}, err
+	}
+	return VerifyArtifactsWith(ctx, set, backends, o)
+}
+
+// VerifyArtifactsWith fully re-reads every referenced canonical manifest and
+// every chunk, checks the manifest against the pinned control-plane digest,
+// every chunk against its digests and both complete logical disk hashes.
+// Missing backends, objects or digest mismatch are recorded as failures; the
+// caller refuses unless Failures is empty.
+//
+// Up to o.Publications references are verified at once, but results are
+// reported in reference order: Failures lists failing references in that
+// order, and a cancellation is returned at the first reference (in order) it
+// interrupted, with the counts of the references before it. A chunk shared by
+// several publications may be read once and reused from the run's cache; its
+// bytes still enter every referencing publication's full-disk digest.
+// Backends must be safe for concurrent use.
+func VerifyArtifactsWith(ctx context.Context, set ArtifactSet, backends map[BackendKey]snapshotpublication.Backend, o ArtifactVerifyOptions) (ArtifactVerification, error) {
 	started := time.Now()
 	out := ArtifactVerification{References: len(set.References)}
+	if err := o.validate(); err != nil {
+		return out, err
+	}
 	if err := set.validate(); err != nil {
 		return out, err
 	}
@@ -189,23 +272,81 @@ func VerifyArtifacts(ctx context.Context, set ArtifactSet, backends map[BackendK
 		}
 		engines[k] = e
 	}
-	for _, r := range set.References {
-		if err := ctx.Err(); err != nil {
-			return out, err
-		}
-		engine := engines[BackendKey{r.BackendID, r.BackendConfigSHA256}]
+	cache, err := snapshotexport.NewChunkCache(o.CacheChunks)
+	if err != nil {
+		return out, err
+	}
+	refs := set.References
+	results := make([]error, len(refs))
+	done := make([]bool, len(refs))
+	// stop is the lowest index whose result ends the report (a cancellation);
+	// references after it are not started.
+	var stop atomic.Int64
+	stop.Store(int64(len(refs)))
+	verify := func(i int) error {
+		r := refs[i]
+		key := BackendKey{r.BackendID, r.BackendConfigSHA256}
+		engine := engines[key]
 		if engine == nil {
-			out.Failures = append(out.Failures, ArtifactFail{r.PublicationID, "backend identity not supplied"})
-			continue
+			return errBackendNotSupplied
 		}
-		_, err := engine.RestoreVersionedPinnedToScratch(ctx, r.Source, r.PublicationID, r.ManifestVersion, r.ManifestSHA256, discard{}, discard{})
+		opt := snapshotexport.Options{ReadAhead: o.ReadAhead}
+		if cache != nil {
+			opt.Cache, opt.Scope = cache, strconv.Itoa(len(key.ID))+":"+key.ID+"\x00"+key.ConfigSHA256
+		}
+		_, err := engine.RestoreVersionedPinnedToScratchWith(ctx, r.Source, r.PublicationID, r.ManifestVersion, r.ManifestSHA256, discard{}, discard{}, opt)
+		return err
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range min(o.Publications, len(refs)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				results[i] = verify(i)
+				done[i] = true
+				if isCancellation(results[i]) {
+					for {
+						current := stop.Load()
+						if int64(i) >= current || stop.CompareAndSwap(current, int64(i)) {
+							break
+						}
+					}
+				}
+			}
+		}()
+	}
+feed:
+	for i := range refs {
+		if ctx.Err() != nil || int64(i) > stop.Load() {
+			break
+		}
+		select {
+		case jobs <- i:
+		case <-ctx.Done():
+			break feed
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	for i, r := range refs {
+		if !done[i] {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			return out, context.Canceled
+		}
+		err := results[i]
 		switch {
 		case err == nil:
 			out.Verified++
 			out.LogicalMiB += (r.Source.Root.Bytes + r.Source.Data.Bytes) >> 20
+		case errors.Is(err, errBackendNotSupplied):
+			out.Failures = append(out.Failures, ArtifactFail{r.PublicationID, "backend identity not supplied"})
 		case errors.Is(err, snapshotpublication.ErrNotFound):
 			out.Failures = append(out.Failures, ArtifactFail{r.PublicationID, "manifest or chunk missing"})
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		case isCancellation(err):
 			return out, err
 		default:
 			out.Failures = append(out.Failures, ArtifactFail{r.PublicationID, "manifest, chunk or disk digest mismatch or unavailable"})
@@ -213,4 +354,8 @@ func VerifyArtifacts(ctx context.Context, set ArtifactSet, backends map[BackendK
 	}
 	out.Millis = time.Since(started).Milliseconds()
 	return out, nil
+}
+
+func isCancellation(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }

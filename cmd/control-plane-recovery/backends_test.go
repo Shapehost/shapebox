@@ -34,7 +34,7 @@ func TestLoadBackendsAcceptsCredentialRole(t *testing.T) {
 		}
 		paths = append(paths, p)
 	}
-	backends, closeAll, e := loadBackends(paths)
+	backends, closeAll, e := loadBackends(paths, 0)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -47,7 +47,7 @@ func TestLoadBackendsAcceptsCredentialRole(t *testing.T) {
 	if e = os.WriteFile(bad, raw, 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e = loadBackends(append(paths, bad)); e == nil {
+	if _, _, e = loadBackends(append(paths, bad), 0); e == nil {
 		t.Fatal("unknown role accepted")
 	}
 }
