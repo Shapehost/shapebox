@@ -449,7 +449,7 @@ on 2026-12-05. For this document:
   an independent one. [SEC-01](findings-register.md#sec-01) stays open until
   the review is done.
 - **Accepted risks.** 49 of the 51 `accepted-risk-proposed` rows are now
-  `accepted-risk` (batches B and C); [BRW-31](findings-register.md#brw-31) is to be
+  `accepted-risk` (batches B and C); [BRW-31](findings-register.md#brw-31) is
   fixed by #772 instead and [CKP-37](findings-register.md#ckp-37) is not an
   acceptance item. [SEC-87](findings-register.md#sec-87) and
   [SEC-88](findings-register.md#sec-88) are accepted for a single CP process in

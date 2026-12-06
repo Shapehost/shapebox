@@ -22,7 +22,7 @@ The public gateway must not accept an epoch or guest proof from a browser. Epoch
 
 Revision starts at 1 and advances on epoch binding, actual phase changes and closure. Phase mutations require the exact expected revision, preventing a delayed update after an open/uncertain/open cycle. A retry with an old revision conflicts even when the first transition succeeded; recover the authoritative record with `GetTerminal`. Do not apply an old response merely by substituting the new revision. Attachment renewal does not alter the phase revision.
 
-`AuthorizeTerminal` rechecks current authority, terminal expiry and the exact live attachment before each future dispatch/output delivery. It allows only open/read/input/resize/inspect/close, gates actions by phase and never extends the attachment lease. Closing metadata does not prove a shell stopped; guest cleanup is a separate operation.
+`AuthorizeTerminal` rechecks current authority, terminal expiry and the exact live attachment before each future dispatch/output delivery. It allows only open/read/input/resize/inspect/close, gates actions by phase and never extends the attachment lease. Closing metadata does not prove a shell stopped; guest cleanup is a separate operation. In the guest, each PTY session runs in its own transient systemd scope (`agents-cloud-pty.slice`); guest cleanup kills every process in that scope, including descendants that left the shell's process group or session, and a restarted guest agent kills scopes left by the previous one ([BRW-31](../security/findings-register.md#brw-31)). A guest-root process can still move itself out of the scope.
 
 ## Single-use tickets and limits
 

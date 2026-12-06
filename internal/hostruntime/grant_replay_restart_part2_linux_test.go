@@ -642,7 +642,7 @@ func (b *guestPTYBackend) Exec(ctx context.Context, r guestprotocol.Request) (gu
 // grant is refused before the guest is asked.
 func TestSEC15PTYGrantReplayAcrossHelperRestart(t *testing.T) {
 	m, _, c, s := execFixture(t)
-	guest, e := guestprotocol.NewPTYManager(context.Background())
+	guest, e := guestprotocol.NewUncontainedPTYManagerForTests(context.Background())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -715,7 +715,7 @@ func TestSEC15PTYGrantReplayAcrossHelperRestart(t *testing.T) {
 	}
 
 	// Guest agent restart: a new PTY manager with a new epoch.
-	restartedGuest, e := guestprotocol.NewPTYManager(context.Background())
+	restartedGuest, e := guestprotocol.NewUncontainedPTYManagerForTests(context.Background())
 	if e != nil {
 		t.Fatal(e)
 	}

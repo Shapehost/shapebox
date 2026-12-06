@@ -1,0 +1,144 @@
+package hostruntime
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// settledSuspendForeignFamilies are the owner families a checkpoint lineage
+// writes beyond the suspend journal, the capture staging and the store. A
+// settled abort writes none of them (CKP-105 S3: the abort removes the capture
+// staging and publishes nothing), so an owner whose history is settled aborts
+// alone holds none.
+var settledSuspendForeignFamilies = []string{
+	"checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-collections", "checkpoint-network",
+	"ordinary-resume-cleanups", "ordinary-resume-quarantine",
+	"checkpoint-cold-recovery", "checkpoint-cold-contained-recovery", "checkpoint-cold-launch-recovery", "checkpoint-cold-disposal",
+	"checkpoint-transition-deletions", "checkpoint-transition-collections", "checkpoint-transition-retirements", "checkpoint-transition-disposals",
+	"checkpoint-transition-predecessor-disposals", "checkpoint-transition-ambiguous-retirements", "checkpoint-transition-ambiguous-disposals",
+	"checkpoint-transition-quarantine", "checkpoint-transition-ambiguous-quarantine",
+}
+
+// SettledSuspendFamily reports a family the drain walk may skip for an owner
+// whose checkpoint history VerifySettledSuspendHistory accepted: the journal of
+// settled aborts, and the empty capture and store roots the failed suspend
+// created.
+func SettledSuspendFamily(name string) bool {
+	switch name {
+	case "persistent-checkpoints", "checkpoint-captures", "checkpoint-artifacts":
+		return true
+	}
+	return false
+}
+
+// VerifySettledSuspendHistory is read-only terminal evidence (CKP-105 S5a,
+// docs/design/checkpoint-post-pause-recovery.md §5 and §10.4) that an owner's
+// whole checkpoint history is suspends that failed after their intent and were
+// aborted back to running (S3). Such an owner is an ordinary owner again: the
+// lifecycle fence admits it (settledSuspendJournal), so its stop, delete and
+// shutdown records are the ordinary ones, and a caller that accepts this
+// history judges its runtimes, routes and disks by the ordinary rules.
+//
+// It accepts exactly:
+//   - a persistent-checkpoints journal of complete settled triples (intent,
+//     abort intent, abort receipt) and nothing else, validated by the live
+//     projection reader, bound to this owner;
+//   - for each settled suspend, the jail snapshot outputs its abort removed
+//     are absent;
+//   - the capture staging and store roots, when present, empty: nothing was
+//     published and no capture remains;
+//   - no other checkpoint family.
+//
+// Anything else refuses; a lineage that also published goes to the collected,
+// ordinary-cleaned or transition-cleaned verifier, whose projection reads the
+// settled records beside it.
+func VerifySettledSuspendHistory(ctx context.Context, workspace string) error {
+	if ctx == nil {
+		return ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := trusted(workspace, true); err != nil {
+		return err
+	}
+	owner := filepath.Base(workspace)
+	if !operationPattern.MatchString(owner) {
+		return ErrRecoveryRequired
+	}
+	dir := filepath.Join(workspace, "persistent-checkpoints")
+	if err := trusted(dir, true); err != nil {
+		return err
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	names, err := f.Readdirnames(checkpointLifecycleFenceNames + 1)
+	f.Close()
+	if err != nil && err != io.EOF || len(names) == 0 || len(names) > checkpointLifecycleFenceNames {
+		return ErrRecoveryRequired
+	}
+	// The projection binds every record to one profile and shape; take them
+	// from one intent and let the projection refuse any record that differs.
+	var first SuspendCommand
+	found := false
+	for _, name := range names {
+		if strings.HasSuffix(name, suspendIntentSuffix) {
+			raw, err := readJournalFile(filepath.Join(dir, name), true)
+			if err != nil || decode(raw, &first) != nil || !first.Valid() {
+				return ErrRecoveryRequired
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ErrRecoveryRequired
+	}
+	// The directory barrier for the record read above (the journal scan
+	// rule of readJournalFile's callers).
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	g, err := readCheckpointProjectionBound(ctx, workspace, first.Source.ProfileSHA256, first.Resources)
+	if err != nil {
+		return err
+	}
+	// present is false exactly when every journal name is one of a settled
+	// triple (checkpoint_projection.go).
+	if g.present || len(g.settledSuspends) == 0 || 3*len(g.settledSuspends) != len(names) || len(g.suspends) != 0 || len(g.suspendAborts) != len(g.suspendAborted) {
+		return ErrRecoveryRequired
+	}
+	for id, s := range g.settledSuspends {
+		r := g.suspendAborted[id]
+		if s.Source.DiskOwnerOperationID != owner || s.ColdOrigin != nil || r.Runtime.OperationID != s.Source.StartOperationID {
+			return ErrRecoveryRequired
+		}
+		jail := filepath.Join(workspace, "persistent-disks", s.Source.StartOperationID, "jails", "firecracker", s.Source.StartOperationID, "root")
+		for _, name := range []string{"checkpoint-" + s.CheckpointID + "-memory.bin", "checkpoint-" + s.CheckpointID + "-state.bin"} {
+			if _, err := os.Lstat(filepath.Join(jail, name)); !os.IsNotExist(err) {
+				return ErrRecoveryRequired
+			}
+		}
+	}
+	for _, name := range []string{"checkpoint-captures", "checkpoint-artifacts"} {
+		if _, err := os.Lstat(filepath.Join(workspace, name)); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := checkpointDrainMetadataInventory(ctx, workspace, name, map[string]bool{}); err != nil {
+			return err
+		}
+	}
+	for _, name := range settledSuspendForeignFamilies {
+		if _, err := os.Lstat(filepath.Join(workspace, name)); !os.IsNotExist(err) {
+			return ErrRecoveryRequired
+		}
+	}
+	return ctx.Err()
+}

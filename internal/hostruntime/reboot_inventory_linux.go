@@ -536,6 +536,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	history := newInventoryResumeHistory()
 	ordinary := newInventoryOrdinaryHistory()
 	aborts := newInventoryCheckpointAborts()
+	suspendAborts := newInventorySuspendAborts()
 	for name := range s.files {
 		if !strings.HasPrefix(name, base) {
 			continue
@@ -624,6 +625,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 			restarts[value.Spec.OperationID][suffix] = value
 		case "persistent-checkpoints":
+			if handled, e := suspendAborts.parse(name, leaf, owner, parse); handled {
+				if e != nil {
+					return e
+				}
+				continue
+			}
 			if handled, e := aborts.parse(name, leaf, owner, parse); handled {
 				if e != nil {
 					return e
@@ -985,6 +992,11 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if _, ok = stops[initial.Spec.PreviousOperationID]; !ok {
 			return inventoryFailure("restart predecessor not stopped")
 		}
+	}
+	// CKP-105 S5a: a settled suspend abort leaves suspends; any other
+	// unsettled suspend refuses with its typed reason.
+	if e := s.inspectSuspendAborts(owner, routes, suspendAborts, suspends, suspended, resumes, prepared, launched); e != nil {
+		return e
 	}
 	if len(resumes) != len(resumed)+len(history.retired)+len(ordinary.terminals) || len(suspends) != len(suspended) {
 		return inventoryFailure("incomplete checkpoint")

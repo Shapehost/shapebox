@@ -104,6 +104,25 @@ const (
 	RecoveryRefusalCheckpointAbortIntegrity = "checkpoint_abort_integrity"
 )
 
+// Refusal reasons of the settled suspend abort adapter (CKP-105 S5a,
+// reboot_inventory_suspend_abort_linux.go).
+const (
+	// RecoveryRefusalSuspendUnsettled: a suspend that failed after its
+	// intent and is not settled: an intent with neither a receipt nor a
+	// settled abort, or an abort intent without its receipt. After a reboot
+	// every such case is R4 (docs/design/checkpoint-post-pause-recovery.md
+	// §5); the path names the suspend intent.
+	RecoveryRefusalSuspendUnsettled = "suspend_unsettled"
+	// RecoveryRefusalSuspendAbortRecord: a suspend abort intent or receipt
+	// that does not validate as the live projection reader validates it.
+	RecoveryRefusalSuspendAbortRecord = "suspend_abort_record"
+	// RecoveryRefusalSuspendAbortBinding: a settled abort that does not bind
+	// its exact retained intent, its receipt, the source's prepared and
+	// launched runtime and route, or a store and capture staging without
+	// any entry for its checkpoint; or a receipt without its abort intent.
+	RecoveryRefusalSuspendAbortBinding = "suspend_abort_binding"
+)
+
 // Refusal reasons of the guest exec retention fence adapter
 // (reboot_inventory_exec_retirement_linux.go).
 const (
