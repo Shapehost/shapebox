@@ -55,6 +55,12 @@ MD_STAGE = '/opt/agents-cloud-lab/m5-purge-' + MD_ARCHIVE
 MD_TSTATE = '/opt/agents-cloud-lab/m5-teardown-20261130/state'
 MD_ANCHORS = tuple(a.replace(ARCHIVE, MD_ARCHIVE) for a in ANCHORS)
 MD_MANIFEST = 'b82495821af3a8c45ede5445c7121a2cd87119f1dbe8b1580ab386bd0bf7c8cc'
+# The W6 binding (internal/m5purge W6): the W2⁗ install's anchors and teardown state.
+W6_ARCHIVE = 'm5-20261204'
+W6_STAGE = '/opt/agents-cloud-lab/m5-purge-' + W6_ARCHIVE
+W6_TSTATE = '/opt/agents-cloud-lab/m5-teardown-20261204/state'
+W6_ANCHORS = tuple(a.replace(ARCHIVE, W6_ARCHIVE) for a in ANCHORS)
+W6_MANIFEST = 'c21545895c9e4cee1ba0fa082d8db2b7e75dc0dac5133657c528b916e24cff68'
 
 
 def load(name, path):
@@ -120,9 +126,24 @@ class PayloadValidation(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertRegex(result.stdout, r"refused: (run as root|not lab02)")
 
-    def test_w6_is_pending_in_every_payload(self):
-        for name, good in VALID.items():
-            self.assert_refused(send(name, dict(good, TEARDOWN='w6')), 'W6 teardown binding is pending')
+    def test_w6_values_reach_only_the_host_check_with_its_own_anchors(self):
+        good = {'purge-stage.sh': {'TEARDOWN': 'w6', 'WHAT': 'binary'},
+                'purge-run.sh': {'TEARDOWN': 'w6', 'ACTION': 'plan', 'MANIFEST_SHA': W6_MANIFEST, 'ANCHORS': ','.join(W6_ANCHORS)},
+                'purge-observe.sh': {'TEARDOWN': 'w6', 'WHEN': 'after'}}
+        for name, values in good.items():
+            result = send(name, values)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertRegex(result.stdout, r"refused: (run as root|not lab02)")
+            self.assertNotIn('pending', result.stdout)
+        # The other teardowns' anchors are not W6's, and the reverse.
+        for other in (ANCHORS, MB_ANCHORS, MC_ANCHORS, MD_ANCHORS):
+            self.assert_refused(send('purge-run.sh', dict(good['purge-run.sh'], ANCHORS=','.join(other))), 'ANCHORS must be prepended')
+        md_run = {'TEARDOWN': 'm-d', 'ACTION': 'plan', 'MANIFEST_SHA': MD_MANIFEST, 'ANCHORS': ','.join(W6_ANCHORS)}
+        self.assert_refused(send('purge-run.sh', md_run), 'ANCHORS must be prepended')
+        for bad in ('w6;id', 'w6 ', 'W6', 'w-6', 'w7'):
+            self.assert_refused(send('purge-run.sh', dict(good['purge-run.sh'], TEARDOWN=bad)), 'TEARDOWN must be prepended as m-a, m-b, m-c, m-d or w6')
+        for name in good:
+            self.assertNotIn('pending', (PURGE / name).read_text())
 
     def test_m_b_values_reach_only_the_host_check_with_its_own_anchors(self):
         good = {'purge-stage.sh': {'TEARDOWN': 'm-b', 'WHAT': 'binary'},
@@ -210,6 +231,9 @@ class Pins(unittest.TestCase):
                 self.assertEqual(text.count('m-b) ARCHIVE=%s; TSTATE=%s ;;' % (MB_ARCHIVE, MB_TSTATE)), 1, name)
                 self.assertEqual(text.count('m-c) ARCHIVE=%s; TSTATE=%s ;;' % (MC_ARCHIVE, MC_TSTATE)), 1, name)
                 self.assertEqual(text.count('m-d) ARCHIVE=%s; TSTATE=%s ;;' % (MD_ARCHIVE, MD_TSTATE)), 1, name)
+                self.assertEqual(text.count('w6) ARCHIVE=%s; TSTATE=%s ;;' % (W6_ARCHIVE, W6_TSTATE)), 1, name)
+            else:
+                self.assertEqual(text.count('w6) ARCHIVE=%s ;;' % W6_ARCHIVE), 1, name)
 
     def test_m_b_binding_agrees_with_go(self):
         spec = (ROOT / 'internal/m5purge/spec.go').read_text()
@@ -253,6 +277,23 @@ class Pins(unittest.TestCase):
         self.assertIn('Stage:          LabRoot + "/m5-teardown-20261130"', r4)
         for a in MD_ANCHORS:
             self.assertIn('"%s/' % a, md)
+
+    def test_w6_binding_agrees_with_go(self):
+        spec = (ROOT / 'internal/m5purge/spec.go').read_text()
+        w6 = spec[spec.index('var W6 = &Teardown{'):spec.index('// Teardowns are the teardowns this binary knows')]
+        self.assertRegex(w6, r'\n\tInstall: +m3teardown\.InstallM520261204,\n')
+        self.assertRegex(w6, r'\n\tManifestSHA256: +"%s",\n' % W6_MANIFEST)
+        # The success path: no abandon shape, no accept-loss record, nothing pending.
+        for absent in ('Abandon:', 'Loss:', 'Pending:', 'SpecialFiles:', 'RequiredLabFiles:'):
+            self.assertNotIn(absent, w6)
+        # The archived console tail is a target, never a removal (kept, coordinator decision).
+        self.assertEqual(w6.count('"%s/helper-console"' % W6_ANCHORS[2]), 1)
+        self.assertNotIn('helper-console/', w6)
+        r4 = (ROOT / 'internal/m3teardown/m5.go').read_text()
+        self.assertIn('Name: "%s"' % W6_ARCHIVE, r4)
+        self.assertIn('Stage:          LabRoot + "/m5-teardown-20261204"', r4)
+        for a in W6_ANCHORS:
+            self.assertIn('"%s/' % a, w6)
 
 
 class Relocated(M3.Relocated):
@@ -367,6 +408,46 @@ class Relocated(M3.Relocated):
             self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
         # No M-D teardown receipt in this root: the stage refuses.
         self.assert_refused(self.send('purge-stage.sh', {'TEARDOWN': 'm-d', 'WHAT': 'dirs'}), 'teardown receipt')
+
+    def test_run_w6_execs_its_own_bound_command(self):
+        s = self.at(W6_STAGE)
+        (s / 'purge-r1').mkdir(parents=True, mode=0o700)
+        os.chmod(str(s), 0o700)
+        tool = s / 'purge-r1' / 'lab-m5-purge'
+        self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\necho tool_ran\n' % self.log, 0o500)
+        digest = sha(tool)
+        anchors = ','.join(str(self.at(a)) for a in W6_ANCHORS)
+        plan = {'TEARDOWN': 'w6', 'ACTION': 'plan', 'MANIFEST_SHA': W6_MANIFEST, 'ANCHORS': anchors}
+        for values, argv in ((plan, ['plan', '--teardown', 'w6', '--manifest-sha256', W6_MANIFEST, '--anchors', anchors]),
+                             ({'TEARDOWN': 'w6', 'ACTION': 'apply', 'PLAN_SHA': H64}, ['apply', '--teardown', 'w6', '--plan-sha256', H64])):
+            result = self.send('purge-run.sh', values, pins=[(self.PIN, digest)])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
+        # No W6 teardown receipt in this root: the stage refuses.
+        self.assert_refused(self.send('purge-stage.sh', {'TEARDOWN': 'w6', 'WHAT': 'dirs'}), 'teardown receipt')
+
+    def test_observe_w6_lists_its_anchors_lab_fs_and_the_kept_console_tail(self):
+        etc, opt, varlib, data = W6_ANCHORS
+        tail = 'helper-console/console/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210.log'
+        self.write(self.at(etc + '/control-plane-configuration/private/database-url'), 'SECRET url')
+        self.write(self.at(varlib + '/server-ca/ca-key.pem'), 'SECRET ca key')
+        self.write(self.at(varlib + '/' + tail), 'guest console bytes')
+        self.write(self.at(data + '/lab-fs/service-agent/identity.json'), 'SECRET identity')
+        self.write(self.at(data + '/lab-fs/service-agent/guest-execs/e.json'), '{}')
+        self.write(self.at(MD_ANCHORS[3] + '/lab-fs/service-agent/identity.json'), 'SECRET M-D identity')  # M-D's anchor: retained, stat-only
+        self.write(self.at(W6_TSTATE + '/complete.json'), '{}')
+        out = self.send('purge-observe.sh', {'TEARDOWN': 'w6', 'WHEN': 'before'}).stdout
+        self.assertNotIn('SECRET', out)
+        self.assertIn('teardown=w6 archive=%s when=before' % W6_ARCHIVE, out)
+        self.assertIn(' control-plane-configuration/private/database-url class=database-url\n', out)
+        self.assertIn(' server-ca/ca-key.pem class=server-ca-key\n', out)
+        self.assertIn(' lab-fs/service-agent/identity.json class=node-identity\n', out)
+        self.assertIn(' lab-fs/service-agent/guest-execs/e.json keep=guest-data\n', out)
+        # The archived console tail is listed and kept: no class, no keep tag.
+        self.assertRegex(out, r' [0-9a-f]{64} %s\n' % re.escape(tail))
+        self.assertIn('retained=%s paths=' % self.at(MD_ANCHORS[3]), out)
+        self.assertNotIn('MISSING complete.json', out)
+        self.assertTrue(out.endswith('secret_matches=3\n'), out[-200:])
 
     def test_observe_m_d_lists_its_anchors_and_lab_fs(self):
         etc, opt, varlib, data = MD_ANCHORS
