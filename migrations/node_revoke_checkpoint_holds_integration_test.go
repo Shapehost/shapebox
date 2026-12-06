@@ -25,7 +25,7 @@ func TestNodeRevokeCheckpointHoldsMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
 	v := nodeRevokeCheckpointHoldsVersion
-	if int64(len(plan)) != Version || plan[v-1].version != int64(v) || plan[v-1].name != "node_revoke_checkpoint_holds" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(nodeRevokeCheckpointHoldsSQL))) || SHA256 != plan[v-1].checksum {
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "node_revoke_checkpoint_holds" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(nodeRevokeCheckpointHoldsSQL))) || Version90SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
 	if plan[v-2].checksum != Version89SHA256 || Version89SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(publicationRestoreFailureSQL))) {
@@ -37,7 +37,7 @@ func TestNodeRevokeCheckpointHoldsMigration(t *testing.T) {
 	if _, e := db.ExecContext(ctx, `INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES('live','pool','s1',decode(repeat('ab',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour'),('gone','pool','s2',decode(repeat('cd',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour')`); e != nil {
 		t.Fatal(e)
 	}
-	if e := Apply(ctx, db); e != nil {
+	if e := apply(ctx, db, plan[:v]); e != nil {
 		t.Fatal(e)
 	}
 	var rows int

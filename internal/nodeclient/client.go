@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"math"
@@ -233,6 +234,10 @@ type Client struct {
 	checkpointRefusalObserver  CheckpointRefusalObserver
 	checkpointRecoveryObserver CheckpointRecoveryObserver
 	checkpointRecoveryCursor   string
+	// suspendRecoveryObserver is the CKP-105 S2 helper probe;
+	// suspendRecoveryProbedAt (checkpointMu) spaces its CP requests.
+	suspendRecoveryObserver SuspendRecoveryObserver
+	suspendRecoveryProbedAt map[string]time.Time
 
 	relays relayHandoff
 
@@ -793,6 +798,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	}
 	sequence, node := c.state.Sequence, c.state.NodeID
 	probe, generationProbe, smoke := c.helperProbe, c.generationProbe, c.qualificationSmoke
+	suspendRecovery := c.suspendRecoveryAdvertised()
 	c.mu.Unlock()
 	caps := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "logical_cpus": runtime.NumCPU(), "reported_only": true}
 	if info, err := os.Stat("/dev/kvm"); err == nil {
@@ -802,6 +808,11 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	}
 	if c.cfg.HelperSocket != "" {
 		caps["helper_observation"] = observeHelper(ctx, c.cfg.HelperSocket, probe)
+	}
+	// CKP-105 follow-up S2: the CP issues a suspend recovery probe only to a
+	// node that advertises it.
+	if suspendRecovery {
+		caps[machines.SuspendRecoveryCapability] = 1
 	}
 	// REL-05 A2: report the compiled epoch and the node floor, raising the floor
 	// first when that is due. A failed raise is retried at the next heartbeat; the

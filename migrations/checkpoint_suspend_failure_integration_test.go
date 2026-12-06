@@ -41,7 +41,7 @@ func TestCheckpointSuspendFailureMigration(t *testing.T) {
 		return out
 	}
 	before := columns()
-	if e := apply(ctx, db, plan); e != nil {
+	if e := apply(ctx, db, plan[:v]); e != nil {
 		t.Fatal(e)
 	}
 	after := sortedList(columns())

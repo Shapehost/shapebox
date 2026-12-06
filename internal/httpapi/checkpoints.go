@@ -157,7 +157,7 @@ func isNodeCheckpointRoute(path string) bool {
 		return true
 	case "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete", "/v1/nodes/checkpoints/resume-retirement-refuse":
 		return true
-	case "/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/resume-failure", "/v1/nodes/checkpoints/suspend-failure", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
+	case "/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/resume-failure", "/v1/nodes/checkpoints/suspend-failure", "/v1/nodes/checkpoints/suspend-recovery-probe", "/v1/nodes/checkpoints/suspend-recovery-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
 		return true
 	}
 	return false
@@ -304,6 +304,38 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 			machineError(w, e)
 		} else {
 			writeJSON(w, 200, map[string]any{"recorded": true, "replay": replay})
+		}
+		return true
+	}
+	if r.URL.Path == "/v1/nodes/checkpoints/suspend-recovery-probe" {
+		// CKP-105 follow-up S2: the read-only probe challenge of the node's
+		// own suspend whose typed failure is recorded.
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var in struct {
+			CheckpointID  string `json:"checkpoint_id"`
+			CommandSHA256 string `json:"command_sha256"`
+		}
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		probe, grant, e := h.machines.CheckpointSuspendRecoveryProbe(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"probe": probe, "grant": grant})
+		}
+		return true
+	}
+	if r.URL.Path == "/v1/nodes/checkpoints/suspend-recovery-observed" {
+		var in hostruntime.SuspendRecoveryObservation
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		observed, replay, e := h.machines.ObserveCheckpointSuspendRecovery(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"observation": observed, "replay": replay})
 		}
 		return true
 	}
