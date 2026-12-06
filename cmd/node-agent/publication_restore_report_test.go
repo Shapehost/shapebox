@@ -28,3 +28,18 @@ func TestPublicationRestoreReportNamesCauseOnce(t *testing.T) {
 		t.Fatalf("report:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
+
+// SNP-56 (a): the report that makes a restore terminal is named once, with
+// the counted failures; earlier counted reports add nothing.
+func TestPublicationRestoreReportNamesTerminalFailure(t *testing.T) {
+	op := strings.Repeat("2", 32)
+	var out bytes.Buffer
+	reportPublicationRestoreFailures(&out, []nodeclient.PublicationRestoreFailure{{OperationID: op, Class: nodeclient.PublicationRestoreStoreMissing, Attempt: 4, RetryAfter: 2 * time.Minute, Counted: 4}})
+	reportPublicationRestoreFailures(&out, []nodeclient.PublicationRestoreFailure{{OperationID: op, Class: nodeclient.PublicationRestoreStoreMissing, Attempt: 5, RetryAfter: 4 * time.Minute, Counted: 5, Terminal: true}})
+	want := "Publication restore incomplete; retaining exact import identity and reservations\n" +
+		"Publication restore incomplete; retaining exact import identity and reservations\n" +
+		"Publication restore failed terminally; releasing through abort: operation=" + op + " class=store_missing attempt=5 retry_after=4m0s counted=5\n"
+	if out.String() != want {
+		t.Fatalf("report:\n%s\nwant:\n%s", out.String(), want)
+	}
+}

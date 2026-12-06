@@ -17,18 +17,19 @@ import (
 // trigger never fires for TRUNCATE, so any table whose design forbids losing
 // rows needs a statement-level BEFORE TRUNCATE refusal as well.
 var truncateGuardExemptTables = map[string]string{
-	"machines":                    "UPDATE guards fence columns of a live machine; rows are current state and the delete proof removes them",
-	"machine_reservations":        "UPDATE guard pins a recorded reboot storage release only; rows are current state",
-	"machine_incarnations":        "UPDATE guard pins a canceled transition only; rows are current state",
-	"node_qualifications":         "UPDATE guard pins evidence columns only; retention deletes rows (0069), tombstones refuse TRUNCATE",
-	"node_certificates":           "UPDATE guard pins issuer_sha256 only (0076); DELETE is allowed",
-	"node_certificate_recoveries": "UPDATE guard pins cancelled_at only (0073); DELETE is allowed",
-	"snapshot_publications":       "UPDATE fence applies to retired records only; rows are current state, and a CASCADE reaches the dispatch receipts, which refuse TRUNCATE",
-	"machine_checkpoints":         "UPDATE guard pins a recorded suspend failure only (0087, CKP-105 S1); rows are checkpoint state, truncatable as before 0087",
-	"terminal_sessions":           "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
-	"desktop_sessions":            "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
-	"file_transfers":              "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
-	"preview_routes":              "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
+	"machines":                     "UPDATE guards fence columns of a live machine; rows are current state and the delete proof removes them",
+	"machine_reservations":         "UPDATE guard pins a recorded reboot storage release only; rows are current state",
+	"machine_incarnations":         "UPDATE guard pins a canceled transition only; rows are current state",
+	"node_qualifications":          "UPDATE guard pins evidence columns only; retention deletes rows (0069), tombstones refuse TRUNCATE",
+	"node_certificates":            "UPDATE guard pins issuer_sha256 only (0076); DELETE is allowed",
+	"node_certificate_recoveries":  "UPDATE guard pins cancelled_at only (0073); DELETE is allowed",
+	"snapshot_publications":        "UPDATE fence applies to retired records only; rows are current state, and a CASCADE reaches the dispatch receipts, which refuse TRUNCATE",
+	"machine_checkpoints":          "UPDATE guard pins a recorded suspend failure only (0087, CKP-105 S1); rows are checkpoint state, truncatable as before 0087",
+	"terminal_sessions":            "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
+	"desktop_sessions":             "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
+	"file_transfers":               "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
+	"preview_routes":               "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
+	"publication_restore_failures": "UPDATE guard pins a recorded terminal restore failure only (0089, SNP-56 (a)); the release is owned by publication_restore_aborts, so rows are diagnostic counts, truncatable like machine_checkpoints",
 }
 
 // TestRowRefusalTablesRefuseTruncate lists every table carrying a row-level

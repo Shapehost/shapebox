@@ -182,6 +182,16 @@ type ObservabilityCounts struct {
 	// PublicationCredentialRotationDue counts credential holder rows of
 	// revoked nodes not recorded as rotated (SNP-06/SNP-13 S5). Report only.
 	PublicationCredentialRotationDue int64 `json:"publication_credential_rotation_due"`
+	// PublicationRestoreTerminalFailuresRecent counts publication restores
+	// that became terminal (SNP-56 (a)) within ResumeFailureRecentWindow, by
+	// terminal class (PublicationRestoreTerminalClasses).
+	PublicationRestoreTerminalFailuresRecent []StateCount `json:"publication_restore_terminal_failures_recent"`
+	// PublicationRestoreTerminalUnreleased counts terminal restores whose
+	// abort is neither released nor superseded, and the age of the oldest
+	// one from its terminal report (0 if none): the automatic release is
+	// waiting on the node.
+	PublicationRestoreTerminalUnreleased              int64   `json:"publication_restore_terminal_unreleased"`
+	PublicationRestoreTerminalUnreleasedOldestSeconds float64 `json:"publication_restore_terminal_unreleased_oldest_seconds"`
 
 	// The fields below feed the alerting minimum (OPS-04). They are aggregate
 	// over all nodes and never carry a node, machine or project identifier.
@@ -579,6 +589,12 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
 		return out, e
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM snapshot_publication_credential_holders h JOIN nodes n ON n.id=h.node_id WHERE `+rotationDueSQL).Scan(&out.PublicationCredentialRotationDue); e != nil {
+		return out, e
+	}
+	if out.PublicationRestoreTerminalFailuresRecent, e = countStates(ctx, tx, `SELECT terminal_class,count(*) FROM publication_restore_failures WHERE terminal_at>clock_timestamp()-make_interval(secs=>`+strconv.Itoa(int(ResumeFailureRecentWindow.Seconds()))+`) GROUP BY 1 LIMIT 64`, PublicationRestoreTerminalClasses); e != nil {
+		return out, e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(f.terminal_at)),0)::float8 FROM publication_restore_failures f JOIN publication_restore_aborts a ON a.operation_id=f.operation_id AND a.abort_operation_id=f.abort_operation_id WHERE f.terminal_at IS NOT NULL AND a.released_at IS NULL AND a.superseded_at IS NULL`).Scan(&out.PublicationRestoreTerminalUnreleased, &out.PublicationRestoreTerminalUnreleasedOldestSeconds); e != nil {
 		return out, e
 	}
 	if out.PublicationCancellationsRefused, e = countStates(ctx, tx, `SELECT r.reason,count(*) FROM snapshot_publication_cancellation_refusals r JOIN snapshot_publications p ON p.id=r.publication_id AND p.state='canceling' AND p.cancel_operation_id=r.cancel_operation_id JOIN snapshot_publication_cancellations c ON c.publication_id=r.publication_id AND c.drained_completion IS NULL GROUP BY r.reason LIMIT 64`, PublicationCancellationRefusalReasons); e != nil {

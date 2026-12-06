@@ -157,8 +157,8 @@ stop application bugs, not the role that owns the table.
 Every CP response carries a request ID, `X-Agents-Cloud-Request`
 (`internal/telemetry/correlation.go:25`). The CP logs one `api_request` event for admitted
 lifecycle, snapshot and checkpoint operations, for refused node calls and for every 5xx
-(`docs/observability.md:377-383`). By design these lines carry **no user or project ID**
-(`docs/observability.md:360-362`). They go to stdout and the container log driver, so they
+(`docs/observability.md:380-386`). By design these lines carry **no user or project ID**
+(`docs/observability.md:363-365`). They go to stdout and the container log driver, so they
 are neither durable nor tamper-evident. The request ID is the correlation key the audit
 event reuses (§2.1).
 

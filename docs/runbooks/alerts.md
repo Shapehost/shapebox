@@ -845,6 +845,35 @@ Follow [a cancellation the node cannot journal](../operator/publications.md#a-ca
 and, on the node,
 [AgentsCloudNodePublicationJournal](#agentscloudnodepublicationjournal).
 
+### AgentsCloudPublicationRestoreFailedTerminally
+
+A publication restore failed terminally ([SNP-56](../security/findings-register.md#snp-56)):
+its node reported five import failures of the classes `integrity_mismatch`
+(a chunk or the manifest fails its digest or pin) or `store_missing` (an
+object of the publication is gone). Failures of other classes in between
+(an outage, a timeout) neither count nor reset the count. The control plane
+then requested the ordinary publication restore abort; the node drains and
+removes the import, and the reservation, staging and publication reference
+are released as for a user abort. The restore operation ends `failed` with
+`failure.class`; the project's snapshot recovery view shows the import as
+`failed_releasing`, then `failed`.
+
+The restore needs nothing more. The publication does: every later restore of
+it will fail the same way. Compare its stored objects with the manifest from
+a test-administrator listing (the [A6 observe step](object-store-provider-acceptance.md)
+shows how) and tombstone it if it cannot be repaired. If releases do not
+follow, see [AgentsCloudPublicationRestoreReleaseStuck](#agentscloudpublicationrestorereleasestuck).
+
+### AgentsCloudPublicationRestoreReleaseStuck
+
+A terminal publication restore's abort has not been released for 30
+minutes. The release needs the restore's node: it drains the import, gets a
+helper grant and reports the helper's removal receipt. Check that the node is
+`Ready`, that its agent runs with publication reconciliation, and its journal
+for `Publication restore incomplete` lines with `class=abort` or
+`class=control_plane`. A revoked node cannot release; the holds then stay
+charged as for any unstarted restore on a revoked node.
+
 ### AgentsCloudNodePublicationJournal
 
 `AgentsCloudNodePublicationJournalRetireRefused` (the control plane refused
