@@ -82,7 +82,7 @@ var adminSites = map[string]string{
 	"internal/enrollment/certificate_recovery.go RedeemCertificateRecovery":                  "certificate.recovery.redeem",
 
 	"internal/enrollment/store.go Issue":                                                 "enrollment.ticket.issue",
-	"internal/enrollment/store.go RevokeWithReason":                                      "node.revoke",
+	"internal/enrollment/store.go RevokeNode":                                            "node.revoke",
 	"internal/enrollment/ticket_cancellation.go CancelTicket":                            "enrollment.ticket.cancel",
 	"internal/enrollment/artifact_policy.go ApproveArtifacts":                            "artifact_policy.create",
 	"internal/enrollment/artifact_policy.go RevokeArtifactPolicy":                        "artifact_policy.revoke",
