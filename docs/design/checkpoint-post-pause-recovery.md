@@ -274,7 +274,7 @@ admission, authorize, helper action, complete.
 **Safety.**
 
 - *Ownership.* `checkpointNode` binds the node certificate to the checkpoint's node. Admission
-  requires a project writer (`member(..., true)`, as at `checkpoint_prelaunch.go:159`), and an
+  requires a project writer (`member(..., true)`, as at `internal/machines/checkpoint_prelaunch.go:159`), and an
   audit event is written (`:237`). The owner decided that a project writer admits it (Q1, §8):
   no automatic admission and no operator-only rule.
 - *Authority without `runtime_current`.* The abort must work exactly when `runtime_current` has
@@ -314,7 +314,7 @@ admission, authorize, helper action, complete.
   `internal/hostruntime/guest_exec.go:271`, durable by `writeExclusive`,
   `internal/hostruntime/journal.go:215`).
 - *Exactly once.* Admission takes an advisory lock on the idempotency key, as
-  `checkpoint_prelaunch.go:167` does. The CP accepts exactly one receipt; a different one is a
+  `internal/machines/checkpoint_prelaunch.go:167` does. The CP accepts exactly one receipt; a different one is a
   conflict. The checkpoint reservation is released once, in the completing transaction.
 
 **Crash consistency.** The CP rows commit in single transactions. The node keeps `Intent=true`

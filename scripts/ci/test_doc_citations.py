@@ -130,15 +130,38 @@ class RepoTest(unittest.TestCase):
         self.write("docs/design/near.md", "x\n")
         self.write("docs/reports/evidence/e/private/only2.go", "x\n")
         repo = dc.Repo(self.root)
-        self.assertEqual(repo.resolve("docs/d.md", "only.go"), "internal/c/only.go")
-        self.assertEqual(repo.resolve("docs/design/x.md", "near.md"), "docs/design/near.md")
-        self.assertIsNone(repo.resolve("docs/d.md", "plan.go"))
-        self.assertEqual(repo.resolve("docs/d.md", "plan.go", ["internal/c", "internal/b"]), "internal/b/plan.go")
-        self.assertEqual(repo.resolve("docs/d.md", "a/plan.go"), "internal/a/plan.go")
-        self.assertIsNone(repo.resolve("docs/d.md", "only2.go"))
-        text = "`internal/a/x.go:1` then `plan.go:2` and `internal/b/`"
-        hints = dc.dir_hints(text)
-        self.assertEqual(dc.nearest_dirs(hints, text.index("`plan")), ["internal/a", "internal/b"])
+        self.assertEqual(repo.resolve("docs/d.md", "only.go"), ("internal/c/only.go", ["internal/c/only.go"]))
+        self.assertEqual(repo.resolve("docs/design/x.md", "near.md")[0], "docs/design/near.md")
+        self.assertEqual(repo.resolve("docs/d.md", "plan.go"), (None, ["internal/a/plan.go", "internal/b/plan.go"]))
+        self.assertEqual(repo.resolve("docs/d.md", "a/plan.go")[0], "internal/a/plan.go")
+        self.assertEqual(repo.resolve("docs/d.md", "only2.go"), (None, []))
+
+    def test_ambiguous_name_is_an_error_and_never_fixed(self):
+        self.write("internal/a/plan.go", "package a\n\nfunc A() {}\n")
+        self.write("internal/b/plan.go", "package b\n\nfunc B() {}\n")
+        doc = "`internal/a/plan.go:3` and `B` in `plan.go:3`, `:1`.\n"
+        self.write("docs/d.md", doc)
+        self.commit("one")
+        self.write("internal/a/plan.go", "package a\n\n// x\nfunc A() {}\n")
+        self.write("internal/b/plan.go", "package b\n\n// x\nfunc B() {}\n")
+        self.commit("two")
+        rc, out, err = self.run_main("--fix")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("plan.go:3\tambiguous file name (2 files: internal/a/plan.go, internal/b/plan.go)", out)
+        self.assertIn("plan.go:1\tambiguous file name", out)  # its continuation
+        self.assertEqual(self.read("docs/d.md"), "`internal/a/plan.go:4` and `B` in `plan.go:3`, `:1`.\n")
+
+    def test_pin_may_wrap(self):
+        self.write("internal/x/x.go", "package x\n\nfunc F() {}\n")
+        self.commit("one")
+        one = subprocess.run(("git", "-C", self.root, "rev-parse", "HEAD"), check=True,
+                             capture_output=True, text=True).stdout.strip()[:8]
+        self.write("internal/x/x.go", "package x\n")
+        self.write("docs/d.md", "`F` (`internal/x/x.go:3` at\n`%s`) moved.\n" % one)
+        self.commit("two")
+        rc, out, err = self.run_main("--all")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("history=pinned", out)
 
     def test_fix_follows_history(self):
         code = "".join("func F%d() {}\n" % i for i in range(1, 21))
@@ -194,29 +217,20 @@ class RepoTest(unittest.TestCase):
         rc, out, err = self.run_main("--fix", "--fix-fuzzy")
         self.assertIn("(`internal/x/x.go:14`); gone", self.read("docs/d.md"))
 
-    def test_origin_when_line_edited_later(self):
-        self.write("internal/x/x.go", "package x\n\nfunc Gee() {}\n")
-        self.write("docs/d.md", "`Gee` is at `internal/x/x.go:3`.\n")
+    def test_history_starts_where_the_citation_was_written(self):
+        # The citation (and its continuation) is written in one; the code
+        # moves in two; three edits the citing line for another reason and
+        # leaves the stale numbers: blame now points at three, after the move.
+        self.write("internal/x/x.go", "package x\n\nfunc Gee() {}\nfunc Haw() {}\n")
+        self.write("docs/d.md", "`Gee` is at `internal/x/x.go:3`, `Haw` at `:4`.\n")
         self.commit("one")
-        self.write("internal/x/x.go", "package x\n\n" + "//\n" * 6 + "func Gee() {}\n")
-        self.write("docs/d.md", "`Gee` is at `internal/x/x.go:3`, still.\n")  # edited, not re-mapped
+        self.write("internal/x/x.go", "package x\n\n" + "//\n" * 6 + "func Gee() {}\nfunc Haw() {}\n")
         self.commit("two")
+        self.write("docs/d.md", "`Gee` is at `internal/x/x.go:3`, `Haw` at `:4`, still.\n")
+        self.commit("three")
         rc, out, err = self.run_main("--fix")
-        self.assertIn("history=moved\tfixed=9\torigin=", out)
-        self.assertEqual(self.read("docs/d.md"), "`Gee` is at `internal/x/x.go:9`, still.\n")
-
-    def test_anchor_follows_edited_register_row(self):
-        reg = "# R\n| <a name=\"sec-03\"></a>**SEC-03** | a |\n| <a name=\"sec-04\"></a>**SEC-04** | b |\n"
-        self.write("docs/security/findings-register.md", reg)
-        self.write("docs/d.md", "[SEC-04](security/findings-register.md#sec-04) (`docs/security/findings-register.md:3`)\n")
-        self.commit("one")
-        reg = reg.replace("| a |", "| a, edited |").replace("| b |", "| b, edited |")
-        reg = reg.replace("# R\n", "# R\n| <a name=\"sec-02\"></a>**SEC-02** | new |\n")
-        self.write("docs/security/findings-register.md", reg)
-        self.commit("two")
-        rc, out, err = self.run_main("--fix")
-        self.assertIn("history=relocated\tfixed=4", out)
-        self.assertIn("`docs/security/findings-register.md:4`", self.read("docs/d.md"))
+        self.assertIn("internal/x/x.go:3\t-\tcontent=stale\tbase=ok\thistory=moved\tfixed=9", out)
+        self.assertEqual(self.read("docs/d.md"), "`Gee` is at `internal/x/x.go:9`, `Haw` at `:10`, still.\n")
 
     def test_document_pin(self):
         self.write("internal/x/x.go", "package x\n\nfunc F() {}\n")

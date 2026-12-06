@@ -19,7 +19,7 @@ plain regression test, not a known-defect test (review of PR #583). The re-run
 path is §5's `REV_S3` row.
 
 Review finding (test gap, no product defect): `TestCheckpointTransitionEveryGenerationField`
-(`checkpoint_transition_test.go:96`) does not pin a *valid* digest drift. It
+(`internal/hostruntime/checkpoint_transition_test.go:96`) does not pin a *valid* digest drift. It
 appends `x`, which makes the digest invalid, so `e.Valid()` rejects the
 evidence before the diff rule runs. A mutant that clears
 `PreflightPolicySHA256` in `ValidateCheckpointTransitionDiff` still passes
@@ -69,8 +69,8 @@ between `49a1a075` and `105693a6`. No lab access was used.
 | Client | `localhelper/client.go:88-89` | **Any** non-200 → `helper probe rejected`. `cmd/node-agent/main.go:64` prints `node agent failed: helper probe rejected` (= W5 `error.txt`) |
 | Handler | `localhelper/checkpoint_transition_evidence.go:19-67` | 404 if the helper is historical or has no policy observer (it has one, `server.go:70-79,122/129`); 400 bad request; 403 foreign node; **409 for every assembly error or `!q.Matches(e)`** (`:61-62`). Nothing is logged |
 | Assembly | `hostruntime/checkpoint_transition_evidence.go:47-141` | Lookup of the source and target captures (`:57-64`), signed acceptances, epochs, source time window (`:76-91`), environments (`:92-99`), then **`q.Matches(e)` (`:101`) → `ErrRecoveryRequired`** |
-| `Matches` | `checkpoint_transition_evidence.go:25-27` | `… && ValidateCheckpointTransitionDiff(q.Policy, e) == nil` |
-| Diff | `hostruntime/checkpoint_transition.go:95-126` | Requires the policy's helper pair (`:101`). Clears `HelperSHA256`, the cgroup device/inode (with `allow_cgroup_recreation`), `Artifacts.Helper` and `ResourceEnvelope.NodeExecutableSHA256` (`:110-120`). Then **`reflect.DeepEqual` of everything else (`:121`)**. `PreflightPolicySHA256` is not cleared. `checkpoint_transition_test.go:96` was meant to pin that its drift is rejected, but it tests only an invalid digest (see the review finding above) |
+| `Matches` | `internal/hostruntime/checkpoint_transition_evidence.go:25-27` | `… && ValidateCheckpointTransitionDiff(q.Policy, e) == nil` |
+| Diff | `hostruntime/checkpoint_transition.go:95-126` | Requires the policy's helper pair (`:101`). Clears `HelperSHA256`, the cgroup device/inode (with `allow_cgroup_recreation`), `Artifacts.Helper` and `ResourceEnvelope.NodeExecutableSHA256` (`:110-120`). Then **`reflect.DeepEqual` of everything else (`:121`)**. `PreflightPolicySHA256` is not cleared. `internal/hostruntime/checkpoint_transition_test.go:96` was meant to pin that its drift is rejected, but it tests only an invalid digest (see the review finding above) |
 
 The digest's origin:
 
@@ -226,7 +226,7 @@ shape.
   - The launch revalidates against the target (`checkpoint_transition_launch_linux.go:188,247`).
   - None of these compares any other field across the pair.
 - **Not on M5's path but the same rule.** `rebootGenerationComparable`
-  (`reboot_v3.go:124-140`) "clears exactly the fields that
+  (`internal/hostruntime/reboot_v3.go:124-140`) "clears exactly the fields that
   ValidateCheckpointTransitionDiff clears". A v3 reboot set that holds A2 and
   B2 generations is therefore `divergent` for the same reason. Any fix must
   move it in step.
@@ -257,7 +257,7 @@ What is not covered: a lab-observed digest. The capture files hold
   JSON may change only the node-agent artifact path/hash". The M5 runbook
   (H.1) and G7 then carried that over. The handoff's tests (Python, systemd)
   never run the validator. The validator's tests use one shared
-  `PreflightPolicySHA256` (`checkpoint_transition_test.go:26`). No report
+  `PreflightPolicySHA256` (`internal/hostruntime/checkpoint_transition_test.go:26`). No report
   before W5 shows transition evidence assembled in a lab.
 
 So full-digest equality was intended only as "the rest of the preflight is
@@ -394,7 +394,7 @@ literally, so it still changes the digest relative to the self pin.
 ### 6.2 What does not change
 
 `ValidateCheckpointTransitionDiff` (and its strict-equality test
-`checkpoint_transition_test.go:96`), the CP (I.3), the node CLI, the launch
+`internal/hostruntime/checkpoint_transition_test.go:96`), the CP (I.3), the node CLI, the launch
 check and `reboot_v3`'s `rebootGenerationComparable` are unchanged. A self
 re-pin A→B is invisible to the digest, but `HelperSHA256`, `Artifacts.Helper`
 and the envelope's node executable still change A→B, and the diff still

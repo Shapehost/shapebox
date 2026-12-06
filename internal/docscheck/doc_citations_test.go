@@ -32,18 +32,15 @@ var (
 	docCitationRE = regexp.MustCompile("`([A-Za-z0-9_][A-Za-z0-9_./-]*\\.(?:" + docCitationExts + ")):(" +
 		docSpecs + ")`((?:\\s*,\\s*`:" + docSpecs + "`)*)")
 	docContinuationRE = regexp.MustCompile("`:(" + docSpecs + ")`")
-	// docDirSpanRE matches a code span naming a repo directory, such as
-	// `internal/machines/`; it hints where a bare file name lives.
-	docDirSpanRE  = regexp.MustCompile("`([a-z][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)+)/?`")
-	docFileNameRE = regexp.MustCompile(`\.(?:` + docCitationExts + `)$`)
 	// historicalDocRE matches the M5 lab runbooks, historical records since
 	// the M5 lab track closed on 2026-12-06: like dated reports, their text
 	// is not edited, so their citations are not checked.
 	historicalDocRE = regexp.MustCompile(`^docs/runbooks/m5-[^/]*\.md$`)
 	// pinnedRE follows a citation pinned to a commit ("`a.go:12` at
-	// `3cadf7d1`"): it records that commit's line, so the working tree
-	// cannot check it. scripts/ci/doc_citations.py checks it with git.
-	pinnedRE = regexp.MustCompile("^ at `[0-9a-f]{7,40}`")
+	// `3cadf7d1`", which may wrap after "at"): it records that commit's line,
+	// so the working tree cannot check it. scripts/ci/doc_citations.py checks
+	// it with git.
+	pinnedRE = regexp.MustCompile("^\\s+at\\s+`[0-9a-f]{7,40}`")
 	// docPinnedRE marks a document that records the code at one commit: all
 	// its citations are pinned to it.
 	docPinnedRE = regexp.MustCompile(`<!-- citations pinned at [0-9a-f]{7,40} -->`)
@@ -84,39 +81,16 @@ func indexRepoFiles(t *testing.T) repoFiles {
 	return idx
 }
 
-// dirHint is a directory named at an offset of a document.
-type dirHint struct {
-	at  int
-	dir string
-}
-
-// docDirHints returns the directory of every full-path citation and every
-// directory code span in text, in order.
-func docDirHints(text string) []dirHint {
-	var hints []dirHint
-	for _, m := range docCitationRE.FindAllStringSubmatchIndex(text, -1) {
-		if d := path.Dir(text[m[2]:m[3]]); d != "." {
-			hints = append(hints, dirHint{m[0], d})
-		}
-	}
-	for _, m := range docDirSpanRE.FindAllStringSubmatchIndex(text, -1) {
-		if d := text[m[2]:m[3]]; !docFileNameRE.MatchString(d) {
-			hints = append(hints, dirHint{m[0], d})
-		}
-	}
-	sort.SliceStable(hints, func(i, j int) bool { return hints[i].at < hints[j].at })
-	return hints
-}
-
-// resolveDocCitation finds the repo file a citation at offset at of doc names:
-// relative to the repository, to the document, to docs/ or to docs/security;
-// else the one file whose path ends in /cited; else, when several do, the one
-// in the directory of the nearest hint (those before the citation first).
-// scripts/ci/doc_citations.py resolves the same way.
-func resolveDocCitation(d doc, at int, cited string, hints []dirHint, exists func(string) bool, idx repoFiles) (string, bool) {
+// resolveDocCitation finds the repo file a citation in doc names: relative to
+// the repository, to the document, to docs/ or to docs/security; else the one
+// file whose path ends in /cited. A name that ends several file paths is
+// ambiguous: it is refused, with the candidates, and never guessed (TST-143:
+// guessing from nearby directories re-mapped citations through the wrong
+// file). scripts/ci/doc_citations.py resolves the same way.
+func resolveDocCitation(d doc, cited string, exists func(string) bool, idx repoFiles) (string, []string) {
 	for _, p := range []string{cited, path.Join(path.Dir(d.path), cited), path.Join("docs", cited), path.Join("docs/security", cited)} {
 		if !strings.HasPrefix(p, "../") && exists(p) {
-			return p, true
+			return p, []string{p}
 		}
 	}
 	var matches []string
@@ -125,31 +99,16 @@ func resolveDocCitation(d doc, at int, cited string, hints []dirHint, exists fun
 			matches = append(matches, f)
 		}
 	}
+	sort.Strings(matches)
 	if len(matches) == 1 {
-		return matches[0], true
+		return matches[0], matches
 	}
-	i := sort.Search(len(hints), func(i int) bool { return hints[i].at >= at })
-	var order []string
-	for k := i - 1; k >= 0; k-- {
-		order = append(order, hints[k].dir)
-	}
-	for k := i; k < len(hints); k++ {
-		order = append(order, hints[k].dir)
-	}
-	for _, dir := range order {
-		want := strings.TrimSuffix(dir, "/") + "/" + cited
-		for _, f := range matches {
-			if f == want {
-				return f, true
-			}
-		}
-	}
-	return cited, false
+	return "", matches
 }
 
 // checkDocCitations returns one message per citation in docs that names no
-// file, points past the end of its file or has a blank first or last line,
-// and the number of citations seen.
+// file or an ambiguous one, points past the end of its file or has a blank
+// first or last line, and the number of citations seen.
 func checkDocCitations(docs []doc, read func(string) (string, bool), idx repoFiles) (problems []string, n int) {
 	files := map[string][]string{}
 	load := func(p string) ([]string, bool) {
@@ -168,7 +127,6 @@ func checkDocCitations(docs []doc, read func(string) (string, bool), idx repoFil
 		if docPinnedRE.MatchString(d.text) {
 			continue
 		}
-		hints := docDirHints(d.text)
 		for _, m := range docCitationRE.FindAllStringSubmatchIndex(d.text, -1) {
 			if pinnedRE.MatchString(d.text[m[1]:]) {
 				continue
@@ -179,16 +137,20 @@ func checkDocCitations(docs []doc, read func(string) (string, bool), idx repoFil
 			for _, c := range docContinuationRE.FindAllStringSubmatch(d.text[m[6]:m[7]], -1) {
 				specs = append(specs, strings.Split(c[1], ",")...)
 			}
-			resolved, ok := resolveDocCitation(d, m[0], cited, hints, exists, idx)
+			resolved, candidates := resolveDocCitation(d, cited, exists, idx)
 			var lines []string
-			if ok {
+			if resolved != "" {
 				lines, _ = load(resolved)
 			}
 			for _, spec := range specs {
 				n++
 				where := fmt.Sprintf("%s:%d cites %s:%s", d.path, at, cited, spec)
-				if !ok {
-					problems = append(problems, where+": file does not exist (or the name is ambiguous: write the path)")
+				if resolved == "" && len(candidates) > 1 {
+					problems = append(problems, fmt.Sprintf("%s: ambiguous file name (%d files: %s): write the repo path", where, len(candidates), strings.Join(candidates, ", ")))
+					continue
+				}
+				if resolved == "" {
+					problems = append(problems, where+": file does not exist")
 					continue
 				}
 				if why := checkRange(lines, strings.ReplaceAll(spec, "–", "-")); why != "" {
@@ -266,29 +228,31 @@ func TestCheckDocCitations(t *testing.T) {
 		"ok `internal/c/only.go:3`, bare unique `only.go:1-3`, doc-relative `near.md:3`, docs/security `threat.md:2`",
 		"list `internal/a/plan.go:3,4`, en dash `internal/a/plan.go:3–4`, wrapped `scripts/ci/tool.py:1`,",
 		"  `:2`; a later bare `:9` is not checked",
-		"bare ambiguous after a hint: `plan.go:4` (hint is internal/a)",
+		"bare ambiguous even next to a full path: `plan.go:3` (`internal/a/plan.go` is right there), partial `a/plan.go:4`",
 		"past `internal/c/only.go:4`, blank `internal/c/only.go:2`, bad `internal/c/only.go:3-1`",
-		"missing `internal/c/gone.go:1`; pinned `internal/c/gone.go:9` at `3cadf7d1`; not citations: `127.0.0.1:18443`, `https://x.test:8443`, `12:30`, `3:1`, `1.1.1.1:53`, `fleet/X.json`, `a.go:12 x`",
-		"",
-		"`internal/b/` named here, so `plan.go:3` is internal/b's; `plan.go:4` past its end",
+		"missing `internal/c/gone.go:1`; pinned `internal/c/gone.go:9` at `3cadf7d1`, wrapped pin `internal/c/gone.go:8` at",
+		"`3cadf7d1`; not citations: `127.0.0.1:18443`, `https://x.test:8443`, `12:30`, `3:1`, `1.1.1.1:53`, `fleet/X.json`, `a.go:12 x`",
+		"blank first line only `internal/c/only.go:2-3`, blank last line only `internal/c/only.go:1-2`",
 	}, "\n")
 	other := strings.Join([]string{
-		"no hint: `plan.go:3`",
+		"`internal/b/` named here: `plan.go:3` is still ambiguous",
 	}, "\n")
 	pinnedDoc := "<!-- citations pinned at 49a1a075 -->\n`internal/c/gone.go:1`"
 	docs := []doc{{"docs/design/x.md", text}, {"docs/y.md", other}, {"docs/z.md", pinnedDoc}}
 	problems, n := checkDocCitations(docs, read, idx)
-	if n != 17 {
-		t.Fatalf("saw %d citations, want 17", n)
+	if n != 18 {
+		t.Fatalf("saw %d citations, want 18", n)
 	}
 	want := []string{
 		"docs/design/x.md:2 cites scripts/ci/tool.py:2: past the end of the file (1 lines)",
+		"docs/design/x.md:4 cites plan.go:3: ambiguous file name (2 files: internal/a/plan.go, internal/b/plan.go): write the repo path",
 		"docs/design/x.md:5 cites internal/c/only.go:4: past the end of the file (3 lines)",
 		"docs/design/x.md:5 cites internal/c/only.go:2: line 2 is blank",
 		"docs/design/x.md:5 cites internal/c/only.go:3-1: invalid line range",
-		"docs/design/x.md:6 cites internal/c/gone.go:1: file does not exist (or the name is ambiguous: write the path)",
-		"docs/design/x.md:8 cites plan.go:4: past the end of the file (3 lines)",
-		"docs/y.md:1 cites plan.go:3: file does not exist (or the name is ambiguous: write the path)",
+		"docs/design/x.md:6 cites internal/c/gone.go:1: file does not exist",
+		"docs/design/x.md:8 cites internal/c/only.go:2-3: line 2 is blank",
+		"docs/design/x.md:8 cites internal/c/only.go:1-2: line 2 is blank",
+		"docs/y.md:1 cites plan.go:3: ambiguous file name (2 files: internal/a/plan.go, internal/b/plan.go): write the repo path",
 	}
 	if strings.Join(problems, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("problems:\n%s\nwant:\n%s", strings.Join(problems, "\n"), strings.Join(want, "\n"))
@@ -297,7 +261,7 @@ func TestCheckDocCitations(t *testing.T) {
 
 // TestDocCitationsFailOnInjectedStaleCitation adds stale citations to a copy
 // of a real document: past the end of a real file, onto a blank line, and an
-// ambiguous bare file name with no hint.
+// ambiguous bare file name.
 func TestDocCitationsFailOnInjectedStaleCitation(t *testing.T) {
 	const target = "docs/design/audit-log.md"
 	text, ok := readRepoFile(target)
@@ -306,12 +270,13 @@ func TestDocCitationsFailOnInjectedStaleCitation(t *testing.T) {
 	}
 	self, _ := readRepoFile("internal/docscheck/doc_citations_test.go")
 	past := strings.Count(self, "\n") + 3
-	injected := fmt.Sprintf("| injected | `internal/docscheck/doc_citations_test.go:%d`; `internal/docscheck/doc_citations_test.go:2` |\n", past)
+	injected := fmt.Sprintf("| injected | `internal/docscheck/doc_citations_test.go:%d`; `internal/docscheck/doc_citations_test.go:2`; `docscheck/doc.go:1`; `reboot_retirement.go:1` |\n", past)
 	docs := []doc{{target, injected + "\n" + text}}
 	problems, _ := checkDocCitations(docs, readRepoFile, indexRepoFiles(t))
 	want := []string{
 		fmt.Sprintf("%s:1 cites internal/docscheck/doc_citations_test.go:%d: past the end of the file", target, past),
 		fmt.Sprintf("%s:1 cites internal/docscheck/doc_citations_test.go:2: line 2 is blank", target),
+		fmt.Sprintf("%s:1 cites reboot_retirement.go:1: ambiguous file name", target),
 	}
 	if len(problems) < len(want) {
 		t.Fatalf("problems %q, want prefixes %q", problems, want)

@@ -83,7 +83,7 @@ which the review gives input but does not decide.
    after them.
 3. Skim the two designs that wait on you: the
    [multi-generation reboot contract](../design/multi-generation-reboot-contract.md)
-   (§4 authority model, §6 threat analysis at `:870`, §9 questions at `:1142`)
+   (§4 authority model, §6 threat analysis at `docs/design/multi-generation-reboot-contract.md:874`, §9 questions at `:1112`)
    and [damaged-checkpoint recovery](../design/checkpoint-damaged-recovery.md)
    (§5 safety rules, §6 questions at `docs/design/checkpoint-damaged-recovery.md:516`).
 4. Choose the boundaries you want to test yourself first. The authorization

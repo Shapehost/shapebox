@@ -26,10 +26,11 @@
 // historical M5 runbooks (docs/runbooks/m5-*.md). A citation is a whole code
 // span `path.ext:N` (or `:N-M`, or a comma list) with a source or document
 // extension, so IP:port pairs, URLs and times are not citations. It must name
-// a file that exists (a bare file name must be unique, or live in the
-// directory of the nearest full-path citation or directory span) and point
-// inside it, starting and ending on a non-blank line. A citation followed by
-// "at `<commit>`", or in a document holding
+// a file that exists and point inside it, starting and ending on a non-blank
+// line. A bare or partial file name must end exactly one file path: an
+// ambiguous one (`reboot_retirement.go`) is refused, never guessed. A
+// citation followed by "at `<commit>`" (which may wrap), or in a document
+// holding
 // "<!-- citations pinned at <commit> -->", records that commit's line and is
 // not checked here. scripts/ci/doc_citations.py checks what the cited lines
 // say and re-maps moved citations through git history (--fix).

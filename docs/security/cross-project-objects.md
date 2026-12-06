@@ -77,7 +77,7 @@ Existing tests that cover the same paths:
   - `scanPublication`'s source-project check dropped.
   - `PublicationCollection.Valid`'s target-project check dropped. No test killed this one at first; `TestPublicationCollectionBindsTargetToItsProject` was added to kill it.
   - Both node-side restore project bindings dropped.
-- **Equivalent (1):** dropping only the command's binding (`command.go:131`).
+- **Equivalent (1):** dropping only the command's binding (`internal/machines/command.go:131`).
   The restore spec re-checks it (`hostruntime/publication_restore.go:30`).
 
 ### Review mutation pass (#723 review, lab host, PostgreSQL 16)

@@ -96,10 +96,10 @@ must ship in the same release (§3).
    challenge refused by control plane (HTTP 409)`.
 3. On every later heartbeat the agent sends the same key, which is refused
    again. No new row and no new archive are written.
-4. `RotationDue`/`Rotate` (`main.go:599`, `nodeclient/rotation.go:270-288`) run before
+4. `RotationDue`/`Rotate` (`cmd/node-agent/main.go:599`, `nodeclient/rotation.go:270-288`) run before
    the heartbeat and never consult qualification. `enrollment/rotation.go`
    has no row cap. **The certificate keeps rotating.**
-5. Within 15 minutes of the last acceptance (`qualification.go:190`), the CP
+5. Within 15 minutes of the last acceptance (`internal/enrollment/qualification.go:190`), the CP
    shows `Validating`. Every reader that requires `node_inventory.state='Ready'`
    or a current qualification refuses: admission, restart, delivery,
    checkpoint resume and transition, snapshot and publication restore, guest
@@ -111,10 +111,10 @@ must ship in the same release (§3).
 
 ## 2. Renewal cadence and days to the cap
 
-- The acceptance is valid for 15 min (`qualification.go:190`).
+- The acceptance is valid for 15 min (`internal/enrollment/qualification.go:190`).
 - The agent renews when `now + 1 min ≥ ValidUntil`
   (`nodeclient/qualification.go:719`). It checks once per loop iteration, and
-  there are 30 s (`main.go:30`) after each iteration's work.
+  there are 30 s (`cmd/node-agent/main.go:30`) after each iteration's work.
 - So the next challenge comes 14 min 0–32 s after acceptance, and the
   challenge to acceptance takes the smoke time S.
 - Observed at M-B (`m5-node-renewal-crash.md` §1):
@@ -150,12 +150,12 @@ node can add up to ≈ 3.2 MB a day.
 `internal/nodeclient/recovery.go:369-375` at `0996befc` (`:259-263` at `3cadf7d1`):
 `archiveQualification` refuses to write a new archive once
 `<state>/qualification-history` holds 1,024 entries. Each renewal and each
-generation change writes one archive (`qualification.go:708`, `:722`).
+generation change writes one archive (`internal/nodeclient/qualification.go:708`, `:722`).
 Nothing prunes this directory.
 
 The refusal is a **plain error**, not a typed deferral. It comes back from
 `prepareQualificationLocked` through `qualify`, and
-`qualificationHeartbeatError` passes it through unchanged. `main.go:690`
+`qualificationHeartbeatError` passes it through unchanged. `cmd/node-agent/main.go:690`
 then returns it because it is neither accepted nor retryable. The agent
 **exits 1**. The next start finds the same full directory and exits again,
 until systemd's start limit stops the unit. Rotation stops, and the 1-h
@@ -172,7 +172,7 @@ changes while the progress holds only a key (the challenge was refused, for
 example a stale-generation 409, or the CP was unreachable). Each such
 archive moves the node-local cap one renewal **ahead** of the CP cap, and
 then the fatal cap is hit first. Explicit retirement
-(`qualification-recover`, `recovery.go:209`) also writes an archive, so at
+(`qualification-recover`, `internal/nodeclient/recovery.go:209`) also writes an archive, so at
 the node-local cap the recovery command fails too.
 
 Three paths reach it:
@@ -194,7 +194,7 @@ Three paths reach it:
 | Reader | Needs |
 | --- | --- |
 | `nodes.qualification_id` FK (`0006:23`) and every `JOIN … q.id=n.qualification_id` | The current row |
-| `Challenge` idempotence (`:76`), `QualificationStatus`/`RetireQualification` (`qualification_recovery.go:35`) | The row of the key the node holds. The node holds one key, always its newest. With no row, recovery ends typed as `qualificationRecordMissing` / `errQualificationKeyUnknown` (`recovery.go:272-289`). That is safe, but it needs inspection, so the newest rows must never be removed |
+| `Challenge` idempotence (`:76`), `QualificationStatus`/`RetireQualification` (`qualification_recovery.go:35`) | The row of the key the node holds. The node holds one key, always its newest. With no row, recovery ends typed as `qualificationRecordMissing` / `errQualificationKeyUnknown` (`internal/nodeclient/recovery.go:487-506`). That is safe, but it needs inspection, so the newest rows must never be removed |
 | `restart_generation.go:28` | The newest accepted row per `(node, generation_sha256)` |
 | `reboot_ownership.go:56`, `machines/checkpoint_transition_preparation.go:156` | At least one accepted row per `(node, generation_sha256, receipt->'host_generation')`, **retired rows included** |
 | Multi-generation v3 completeness (`design/multi-generation-reboot-contract.md` §4, Proposed) | `DISTINCT generation_sha256` of accepted rows per old boot, retired and expired rows included. One anchor per generation keeps that set unchanged |
@@ -207,8 +207,8 @@ Three paths reach it:
 - `REV_S3` `3cadf7d1` has the same code (`count >= 1024` at `:95` at `3cadf7d1`, archive cap
   at `nodeclient/recovery.go:259` at `3cadf7d1`, the same cadence). The defect is in the frozen release.
 - **The runbook's premise is wrong.**
-  - `m5-lab02-installed-transition.md` ("REV_S3 time bound", `:7159` at
-    `0996befc`) drops the 10-day window from D.7 "for W2″–W6", because #557
+  - `docs/runbooks/m5-lab02-installed-transition.md:7159` at
+    `0996befc` ("REV_S3 time bound") drops the 10-day window from D.7 "for W2″–W6", because #557
     and #577 removed the lane-journal ceiling.
   - `m5-rev-s-review.md:1242` concludes the same ("is **not** needed").
   - Both analyses covered only the helper's journal and pool. The CP row cap
@@ -251,7 +251,7 @@ Three paths reach it:
 | Option | Verdict |
 | --- | --- |
 | **A. CP retention of superseded rows with continuity anchors, plus node-local archive retention** | **Recommended** |
-| B. Per-epoch cap (`count … AND epoch=$current`) | **Rejected.** The CP epoch moves only on a generation change (`store.go:294`) or a certificate recovery (`certificate_recovery.go:241`). Renewals on one generation share an epoch, so the cap is still reached after 10.3 days |
+| B. Per-epoch cap (`count … AND epoch=$current`) | **Rejected.** The CP epoch moves only on a generation change (`internal/enrollment/store.go:372`) or a certificate recovery (`internal/enrollment/certificate_recovery.go:249`). Renewals on one generation share an epoch, so the cap is still reached after 10.3 days |
 | C. Rolling-rate cap (for example ≤ 256 new challenges per 24 h) instead of a lifetime cap | Useful **with** A, as the abuse bound the lifetime cap was standing in for. On its own the table still grows without bound |
 | D. Longer acceptance validity | Only postpones the cap, and weakens readiness freshness. Rejected |
 

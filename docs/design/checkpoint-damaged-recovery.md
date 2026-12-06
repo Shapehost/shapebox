@@ -184,7 +184,7 @@ numbers). It is classed as persistent only if every diagnosis reports `unreadabl
 the same object and the same errno class. Until then the machine stays held.
 
 The CP stores each accepted diagnosis in `checkpoint_damage_diagnoses`, bounded at 64 KiB
-like the prelaunch DTOs (`checkpoint_prelaunch.go:14`). A diagnosis must match the
+like the prelaunch DTOs (`internal/hostruntime/checkpoint_prelaunch.go:14`). A diagnosis must match the
 current checkpoint pin, node and generation. It changes no hold.
 
 ### 2.2 Damage fence (the abort equivalent)
