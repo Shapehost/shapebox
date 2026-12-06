@@ -49,6 +49,13 @@ var verifyTestKey = BackendKey{verifyTestBackend, strings.Repeat("a", 64)}
 // Even publications use the v2 format, odd ones v1.
 func publishSet(t *testing.T, b snapshotpublication.Backend, n int) []ArtifactReference {
 	t.Helper()
+	return publishSetIn(t, b, n, "project", 0x1000)
+}
+
+// publishSetIn is publishSet in another project, with publication IDs from
+// idBase.
+func publishSetIn(t *testing.T, b snapshotpublication.Backend, n int, project string, idBase int) []ArtifactReference {
+	t.Helper()
 	root := append(bytes.Repeat([]byte("shared-root "), int(snapshotexport.ChunkBytes)/12+1)[:snapshotexport.ChunkBytes], []byte("shared tail")...)
 	engine, err := snapshotpublication.New(b)
 	if err != nil {
@@ -57,10 +64,10 @@ func publishSet(t *testing.T, b snapshotpublication.Backend, n int) []ArtifactRe
 	refs := make([]ArtifactReference, n)
 	for i := range refs {
 		data := []byte(fmt.Sprintf("data disk of publication %d\n", i))
-		spec := snapshotexport.SourceSpec{ProjectID: "project", SnapshotID: fmt.Sprintf("%032x", i+1), SourceManifestSHA256: strings.Repeat("2", 64),
+		spec := snapshotexport.SourceSpec{ProjectID: project, SnapshotID: fmt.Sprintf("%032x", i+1), SourceManifestSHA256: strings.Repeat("2", 64),
 			Root: snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: digest(root)}, Data: snapshotexport.DiskSpec{Bytes: int64(len(data)), SHA256: digest(data)}}
-		id := fmt.Sprintf("%032x", 0x1000+i)
-		ref := ArtifactReference{PublicationID: id, ProjectID: "project", SnapshotID: spec.SnapshotID, State: "released", BackendID: verifyTestBackend, BackendConfigSHA256: strings.Repeat("a", 64), BackendScope: "local", Source: spec}
+		id := fmt.Sprintf("%032x", idBase+i)
+		ref := ArtifactReference{PublicationID: id, ProjectID: project, SnapshotID: spec.SnapshotID, State: "released", BackendID: verifyTestBackend, BackendConfigSHA256: strings.Repeat("a", 64), BackendScope: "local", Source: spec}
 		if i%2 == 0 {
 			p, err := engine.PublishV2(context.Background(), spec, id, snapshotexport.EncoderProfileV2, bytes.NewReader(root), bytes.NewReader(data))
 			if err != nil {
@@ -238,6 +245,90 @@ func TestVerifyArtifactsCacheIsPerBackend(t *testing.T) {
 	if err != nil || got.Verified != 2 || len(got.Failures) != 1 || got.Failures[0].PublicationID != moved.PublicationID {
 		t.Fatalf("%+v %v", got, err)
 	}
+}
+
+// cachedSerial verifies one reference at a time through the shared cache, so
+// a later reference deterministically meets the entries of earlier ones.
+var cachedSerial = ArtifactVerifyOptions{Publications: 1, CacheChunks: 16}
+
+// A backend with the same ID but another configuration digest is another
+// store: its damaged copy of a chunk verified on the first store is refused.
+func TestVerifyArtifactsCacheScopeIncludesConfigDigest(t *testing.T) {
+	good := &memoryBackend{objects: map[string][]byte{}}
+	refs := publishSet(t, good, 2)
+	bad := &memoryBackend{objects: map[string][]byte{}}
+	for k, v := range good.objects {
+		bad.objects[k] = bytes.Clone(v)
+		if strings.Contains(k, "/chunks/") && !bytes.Contains(v, []byte("data disk")) {
+			bad.objects[k][0] ^= 1
+		}
+	}
+	other := BackendKey{verifyTestBackend, strings.Repeat("b", 64)}
+	moved := refs[1]
+	moved.PublicationID = strings.Repeat("9", 32)
+	moved.BackendConfigSHA256 = other.ConfigSHA256
+	for k, v := range good.objects {
+		if strings.Contains(k, refs[1].PublicationID) {
+			bad.objects[strings.Replace(k, refs[1].PublicationID, moved.PublicationID, 1)] = bytes.Clone(v)
+		}
+	}
+	set := ArtifactSet{Version: 1, References: []ArtifactReference{refs[0], refs[1], moved}, Excluded: map[string]int{}}
+	got, err := VerifyArtifactsWith(context.Background(), set, map[BackendKey]snapshotpublication.Backend{verifyTestKey: good, other: bad}, cachedSerial)
+	if err != nil || got.Verified != 2 || len(got.Failures) != 1 || got.Failures[0].PublicationID != moved.PublicationID {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// Object keys are per project: a chunk verified in one project never stands
+// in for the same content missing from another project on the same backend.
+func TestVerifyArtifactsCacheScopeIncludesProject(t *testing.T) {
+	mem := &memoryBackend{objects: map[string][]byte{}}
+	refs := append(publishSet(t, mem, 2), publishSetIn(t, mem, 2, "other", 0x2000)...)
+	removed := 0
+	for k, v := range mem.objects {
+		if strings.HasPrefix(k, "projects/other/chunks/") && !bytes.Contains(v, []byte("data disk")) {
+			delete(mem.objects, k)
+			removed++
+		}
+	}
+	if removed == 0 {
+		t.Fatal("fixture has no shared chunk in the second project")
+	}
+	set := ArtifactSet{Version: 1, References: refs, Excluded: map[string]int{}}
+	got, err := VerifyArtifactsWith(context.Background(), set, map[BackendKey]snapshotpublication.Backend{verifyTestKey: mem}, cachedSerial)
+	want := []ArtifactFail{{refs[2].PublicationID, "manifest or chunk missing"}, {refs[3].PublicationID, "manifest or chunk missing"}}
+	if err != nil || got.Verified != 2 || fmt.Sprint(got.Failures) != fmt.Sprint(want) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// A deadline from the store ends the run at that reference: references after
+// the one already handed to the worker are never started.
+func TestVerifyArtifactsStopsAfterStoreDeadline(t *testing.T) {
+	mem := &memoryBackend{objects: map[string][]byte{}}
+	refs := publishSet(t, mem, 4)
+	backend := &deadlineOn{countingMemory: countingMemory{memoryBackend: mem}, key: "projects/project/publications/" + refs[0].PublicationID + "/manifest-v1.json"}
+	got, err := VerifyArtifactsWith(context.Background(), ArtifactSet{Version: 1, References: refs, Excluded: map[string]int{}}, map[BackendKey]snapshotpublication.Backend{verifyTestKey: backend}, verifyOptions(t, 1))
+	if !errors.Is(err, context.DeadlineExceeded) || got.Verified != 0 || len(got.Failures) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for _, r := range refs[2:] {
+		if n := backend.opens["projects/project/publications/"+r.PublicationID+"/manifest-v1.json"]; n != 0 {
+			t.Fatal("reference started after the deadline", r.PublicationID, n)
+		}
+	}
+}
+
+type deadlineOn struct {
+	countingMemory
+	key string
+}
+
+func (d *deadlineOn) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	if key == d.key {
+		return nil, context.DeadlineExceeded
+	}
+	return d.countingMemory.Open(ctx, key)
 }
 
 func TestVerifyArtifactsCancellation(t *testing.T) {
