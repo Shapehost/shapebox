@@ -58,7 +58,7 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:61-71`, `:290` |
 | F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:424`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:374` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/hostruntime/artifacts.go:8`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:146-152` |
-| F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:656` |
+| F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:657` |
 
 ## 2. Threat and constraints
 
@@ -105,7 +105,7 @@ interlock against mistakes and misdirection, not a boundary against root.
   canonical bytes of version 1 or 2. A version 1 record and a release without a record both mean
   epoch 0. An older verifier refuses a version 2 record (F4). That does no harm, because each
   release is verified with its own authenticated `vmctl` companion
-  (`docs/signed-release-archives.md:72-74`).
+  (`docs/signed-release-archives.md:74-76`).
 - **Why an integer and not a version.** A fix backported to an older line (v1.3.5 and v1.4.1)
   carries the same epoch. A version floor would wrongly refuse v1.3.5.
 - **Meaning.** Epoch 0 until the first security bump, so introducing the mechanism changes

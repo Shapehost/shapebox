@@ -7,13 +7,18 @@ import (
 	"testing"
 )
 
-// preU1FixtureArchiveSHA256 and preU1FixtureFilesSHA256 were measured by this test at
-// the base commit before slice U1 (codex/network-retention-integration 77efd647, with
-// only this file added). A build without -compat must keep producing exactly those
-// archive bytes and that signed file list, so older-format releases are unchanged.
+// preU1FixtureArchiveSHA256 and preU1FixtureFilesSHA256 were first measured by this
+// test at the base commit before slice U1 (codex/network-retention-integration
+// 77efd647, with only this file added: archive a38333af..., files b45fd998...). A build
+// without -compat must keep producing exactly those archive bytes and that signed file
+// list. REL-04 (owner decision G4, 2026-12-05) deliberately changed both: every archive
+// now ships LICENSE and NOTICE, and the SBOMs and notices name the project licence. The
+// values below were re-measured with that change; nothing else in the archive moved.
+// Releases already built keep verifying: the verifier does not compare archives with
+// this fixture.
 const (
-	preU1FixtureArchiveSHA256 = "a38333afe3785ddd720ddcbaf554ab78cea51e8266dbbc241a3b5a75f54b0d44"
-	preU1FixtureFilesSHA256   = "b45fd998df1f6fd656e32e7ed202e0a702c05a9d85e6aee6f5c236c8989a924a"
+	preU1FixtureArchiveSHA256 = "5eafd1edb2f1ab6d2f426db726785e41c0c282b9571605db0e55bb67eca79ba8"
+	preU1FixtureFilesSHA256   = "73ee9791c35fae1b920945b8913cfb20378be4dc441a5c1fbaf071926fcfe1ee"
 )
 
 func TestBuildWithoutCompatIsByteIdenticalToPreU1(t *testing.T) {

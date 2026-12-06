@@ -5,7 +5,9 @@ import (
 	"context"
 	"github.com/ccycv/agents-cloud/internal/guestfile"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"net"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +74,32 @@ func TestFileStreamGatewayPayloadIntegrityAndCancellation(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("copy did not join")
+	}
+}
+
+// BRW-83: only a released transfer whose receipt carries the guest's typed
+// failure answers a commit as target_exists. A commit after an ordinary
+// release, or of a committed transfer, keeps its plain answer.
+func TestPublishRefusedOnlyWithFailure(t *testing.T) {
+	failed := fs.Receipt{State: "released", Failure: fs.FailureTargetExists}
+	for _, tc := range []struct {
+		name   string
+		record machines.FileTransfer
+		want   bool
+	}{
+		{"refused", machines.FileTransfer{Phase: "released", Receipt: &failed}, true},
+		{"released", machines.FileTransfer{Phase: "released", Receipt: &fs.Receipt{State: "released"}}, false},
+		{"released-no-receipt", machines.FileTransfer{Phase: "released"}, false},
+		{"committed", machines.FileTransfer{Phase: "committed", Receipt: &fs.Receipt{State: "committed"}}, false},
+		{"releasing-with-failure", machines.FileTransfer{Phase: "releasing", Receipt: &failed}, false},
+	} {
+		if got := publishRefused(tc.record); got != tc.want {
+			t.Fatal(tc.name, got)
+		}
+	}
+	w := httptest.NewRecorder()
+	writePublishRefused(w, machines.FileTransfer{Phase: "released", Receipt: &failed})
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"target_exists"`) || !strings.Contains(w.Body.String(), `"error":"conflict"`) {
+		t.Fatal("refused answer", w.Code, w.Body.String())
 	}
 }

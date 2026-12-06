@@ -82,6 +82,13 @@ func TestFileTransferAuthorityStageCommitAndRevocation(t *testing.T) {
 		t.Fatal(e)
 	}
 	dh, _ := descriptor.SHA256()
+	// BRW-83: a commit may end released only with a typed publish failure.
+	plain := status
+	plain.State = "released"
+	plain.Receipt = &fs.Receipt{Version: 2, TransferID: r.ID, CommandSHA256: hash, DescriptorSHA256: dh, State: "released", CompletedAt: g.Payload.IssuedAt}
+	if _, e = s.CompleteFileTransferStatus(ctx, cert, executiongrant.FileStreamCommitScope, plain); !errors.Is(e, ErrConflict) {
+		t.Fatal("commit released without a failure", e)
+	}
 	status.State = "committed"
 	status.Receipt = &fs.Receipt{Version: 2, TransferID: r.ID, CommandSHA256: hash, DescriptorSHA256: dh, State: "committed", CompletedAt: g.Payload.IssuedAt}
 	r, e = s.CompleteFileTransferStatus(ctx, cert, executiongrant.FileStreamCommitScope, status)

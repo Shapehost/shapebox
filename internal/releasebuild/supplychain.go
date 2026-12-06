@@ -57,6 +57,7 @@ type component struct {
 	Source   string // upstream location when recorded by provenance
 	Comment  string
 	PURL     string
+	Declared string         // SPDX licence the provenance declares for the whole component, or empty
 	Files    []vendoredFile // shipped files for vendored components
 	Licenses []licenseFile
 	Binaries []string
@@ -434,6 +435,11 @@ func vendoredComponents(repo string) ([]*component, error) {
 			}
 			target.Licenses = append(target.Licenses, licenseFile{Name: rel, Text: data, ID: id})
 		}
+	}
+	// The embedded noVNC core JavaScript is MPL-2.0 (NOTICE); it is declared only when
+	// its licence file was recognized as such.
+	if ids := novnc.licenseIDs(); len(ids) == 1 && ids[0] == "MPL-2.0" {
+		novnc.Declared = "MPL-2.0"
 	}
 	if pako.Version == "" {
 		return fail("pako version not recorded")

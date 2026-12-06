@@ -269,7 +269,12 @@ func (s *Store) PrepareCheckpointTransition(ctx context.Context, actor, project,
 	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_preparations(id,issuer_id,request_key,project_id,machine_id,checkpoint_id,node_id,policy_id,artifact_policy_id,evidence,evidence_sha256,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, id, actor, key, project, machine, evidence.CheckpointID, evidence.NodeID, policyID, artifactPolicyID, string(raw), evidence.SHA256(), r.ExpiresAt); e != nil {
 		return zero, false, e
 	}
-	return r, false, tx.Commit()
+	// SEC-07 (audit design §2.2, checkpoint.transition.*): the administrator's
+	// attestation, as the last step; a keyed replay returns above.
+	if e = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "checkpoint.transition.prepare", audit.OutcomeSucceeded).Target(project, machine).With("preparation_id", id, "checkpoint_id", evidence.CheckpointID, "policy_id", policyID, "artifact_policy_id", artifactPolicyID, "evidence_sha256", evidence.SHA256())); e != nil {
+		return zero, false, e
+	}
+	return r, false, nil
 }
 func readTransitionPreparation(ctx context.Context, tx *sql.Tx, id string) (TransitionPreparation, error) {
 	var r TransitionPreparation
