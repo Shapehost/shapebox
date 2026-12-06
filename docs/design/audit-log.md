@@ -1202,7 +1202,12 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     schema in every statement: the CP fixes it at start, before it serves, from a fresh
     connection (`audit.SessionSchema`, `Recorder.Schema`); a recorder without one uses the
     transaction's own current schema and refuses a temporary one (`audit.ErrSchema`). The
-    verifier does the same and casts through `pg_catalog` types. This holds with or
+    verifier does the same and casts through `pg_catalog` types (a temporary table also
+    makes a type of its name, and `pg_temp` is searched for types before `pg_catalog`).
+    The writer also calls only `pg_catalog` functions (`clock_timestamp`, `set_config`,
+    `current_setting`): an injected `search_path` that lists a schema the role may create
+    in before `pg_catalog` cannot back-date events or fake the isolation, held-head or
+    lock-timeout checks (found by the independent review of #983). This holds with or
     without the split, and even where `TEMPORARY` is granted. (c) No connection-level
     `search_path` is set: an injected `SET search_path` overrides it, and with (a) no
     temporary object can exist while (b) does not depend on the path, so it would add
@@ -1219,7 +1224,9 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     split its own database owned by the owner role, as the set-up does, and both the run
     and the start name a runtime role that is a member of the database owner before its
     privileges. A mutation pass killed 17 of 17 mutants, each by a test failure (the
-    control-plane recorder mutant first failed to build and was rewritten).
+    control-plane recorder mutant first failed to build and was rewritten). The review's
+    own pass (unqualified writer functions and casts, the insert placeholder, the
+    temporary-schema test, database-owner membership) is in the register row.
 
 **Until S2 the chain is not tamper-evident against a database writer.** With the role
 split the CP's own credential is no longer such a writer; the owner role and a superuser
