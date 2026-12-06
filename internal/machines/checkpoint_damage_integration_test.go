@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -198,5 +199,67 @@ func TestCheckpointDamagePolicyConfiguration(t *testing.T) {
 	}
 	if e := s.SetCheckpointDamagePolicy(checkpoint.DamagePolicy{D5SpacingSeconds: 1800}); e != nil || s.checkpointDamagePolicy().D5SpacingSeconds != 1800 || s.checkpointDamagePolicy().D5Diagnoses != 3 {
 		t.Fatal("configured spacing", e)
+	}
+}
+
+// Review rv988: an expired challenge is never answered, the read refuses a
+// row whose digest is not its diagnosis's, and the 64-diagnosis cap holds.
+func TestCheckpointDamageExpiredChallengeTamperedRowAndLimit(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	q, _, e := s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256())
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := q.Resume.Manifest.CheckpointID
+	count := func() int {
+		var n int
+		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_damage_diagnoses WHERE checkpoint_id=$1`, id).Scan(&n); e != nil {
+			t.Fatal(e)
+		}
+		return n
+	}
+	// A pending challenge with a one-second window, answered after it.
+	short := q
+	short.ExpiresAt = short.IssuedAt.Add(time.Second)
+	body, _ := json.Marshal(short)
+	if _, e = db.ExecContext(ctx, `UPDATE checkpoint_damage_probes SET probe=$2,expires_at=$3 WHERE checkpoint_id=$1`, id, string(body), short.ExpiresAt); e != nil {
+		t.Fatal(e)
+	}
+	time.Sleep(time.Until(short.ExpiresAt) + 200*time.Millisecond)
+	if _, _, e = s.ObserveCheckpointDamage(ctx, cert, damageObservationFor(short)); !errors.Is(e, ErrConflict) || count() != 0 {
+		t.Fatal("a diagnosis for an expired challenge", e, count())
+	}
+	q2, _, e := s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256())
+	if e != nil || q2.ChallengeID == q.ChallengeID {
+		t.Fatal("no fresh challenge after expiry", e)
+	}
+	if _, _, e = s.ObserveCheckpointDamage(ctx, cert, damageObservationFor(q2)); e != nil {
+		t.Fatal(e)
+	}
+	// A row whose stored digest is not its diagnosis's digest.
+	if _, e = db.ExecContext(ctx, `INSERT INTO checkpoint_damage_diagnoses(challenge_id,checkpoint_id,machine_id,project_id,node_id,trigger,class,diagnosis_sha256,observation) SELECT $2,checkpoint_id,machine_id,project_id,node_id,trigger,class,repeat('a',64),jsonb_set(observation,'{probe,challenge_id}',to_jsonb($2::text)) FROM checkpoint_damage_diagnoses WHERE challenge_id=$1`, q2.ChallengeID, strings.Repeat("f", 32)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.CheckpointDamageDiagnoses(ctx, "admin", current.MachineID); !errors.Is(e, ErrConflict) {
+		t.Fatal("the read accepted a row whose digest does not match", e)
+	}
+	// The cap: 63 recorded diagnoses still admit a challenge, 64 do not.
+	ageDamageDiagnoses(t, ctx, db, id, 11*time.Minute)
+	fake := func(from, to int) {
+		if _, e := db.ExecContext(ctx, `INSERT INTO checkpoint_damage_diagnoses(challenge_id,checkpoint_id,machine_id,project_id,node_id,trigger,class,diagnosis_sha256,observation,recorded_at) SELECT lpad(to_hex(g),32,'0'),c.id,c.machine_id,c.project_id,c.node_id,'resume_preclaim','intact',repeat('a',64),jsonb_build_object('probe',jsonb_build_object('challenge_id',lpad(to_hex(g),32,'0')),'diagnosis',jsonb_build_object('checkpoint_id',c.id,'class','intact','trigger','resume_preclaim')),clock_timestamp()-interval '1 day' FROM machine_checkpoints c, generate_series($2::int,$3::int) g WHERE c.id=$1`, id, from, to); e != nil {
+			t.Fatal(e)
+		}
+	}
+	fake(1, 63-count())
+	if n := count(); n != 63 {
+		t.Fatal("fixture count", n)
+	}
+	if _, _, e = s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256()); e != nil {
+		t.Fatal("63 diagnoses refused a challenge", e)
+	}
+	fake(1000, 1000)
+	if _, _, e = s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256()); !errors.Is(e, ErrConflict) {
+		t.Fatal("a challenge after 64 diagnoses", e)
 	}
 }
