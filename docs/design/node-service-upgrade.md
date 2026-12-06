@@ -202,7 +202,7 @@ one same-boot transition on installed lab02 services:
      preflight self-pin rule and a new envelope binding. It would only save a helper restart
      that a drain already makes safe. Rejected for this design.
 2. **Running machines end with the helper.** The delegated workload root is the helper's own
-   unit cgroup (`internal/hostruntime/cgroup.go:3`, `Delegate=cpu memory pids` at `internal/serviceinstall/units.go:62`). The helper
+   unit cgroup (`internal/hostruntime/cgroup.go:3`, `Delegate=cpu memory pids` at `internal/serviceinstall/units.go:70`). The helper
    unit sets no `KillMode`, so systemd's default `control-group` applies: stopping the
    helper, or its main process exiting before a `Restart=on-failure` restart, kills every
    Firecracker process in that cgroup. No product path re-adopts a running microVM after a

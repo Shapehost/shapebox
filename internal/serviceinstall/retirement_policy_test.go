@@ -20,17 +20,20 @@ import (
 
 // Digests of the deterministic fixtures below, computed on c4215550 before
 // the retirement-policy input existed. An install without the policy must
-// keep every one of them.
+// keep every one of them. The default OOMPolicy=continue (INS-37, U4)
+// changed the helper unit and so both plans' bytes and digests (their
+// earlier values are the preOOMPolicy* constants in oom_policy_test.go);
+// helper.json and the node unit kept theirs.
 const (
-	legacyPlanBytesSHA   = "f86def28768f4d8e0207d65daa5628bda50dcdfe6f45190fa86533e944d64972"
-	legacyPlanDigest     = "8d2e58da1a83211936067374a62af6115cf01192cda26b95f7cf69b9f99dcdfb"
+	legacyPlanBytesSHA   = "f47ca720e75f66cf8934ce4450fb8a14bcbffa234025bbf7fc0955c5e0482519"
+	legacyPlanDigest     = "b1321025f22b21a5cedc4a15ef042487f19eff71a34b7610feb7bc6fa404684d"
 	legacyHelperSHA      = "209de0ad512b831e9b66a76c6de14e5ba4f74810e60b2b614fe51fbff9a62581"
 	legacyNodeUnitSHA    = "6c5c07da9f2bef1b3ae1638883829e485120cba46d6e31efa81dbd538e7a5de5"
-	envelopePlanBytesSHA = "3219a22b7d1ebb6e15b68a143b1bde540fb0f5a11d23247b4b7d20a2a7d73433"
-	envelopePlanDigest   = "0d166f06ff858bf2c751c00338fd7f743aa9b567d443fdef2b4f1d4afd21e73e"
+	envelopePlanBytesSHA = "b24454618c36bec15595f035847973082bad29f8d07151da14488a5cddfcdc63"
+	envelopePlanDigest   = "58a8658536fbead010b4db95cb9ce9037117a1ed73addb47f9c591038b370ea6"
 	envelopeHelperSHA    = "a478ed508cd9dded626565deb7380310dbe4e0843670dfda5fb620386b657261"
 	envelopeNodeUnitSHA  = "69280d064867a473fd4b197f48f0642f4264a121fb97f347b974957104f1e3c5"
-	helperUnitSHA        = "ec022325038088500c26409f91809820b6dd8fcacd23331ee3c6fed28d455ac3"
+	helperUnitSHA        = "4f09e5815c3e8d8e3b039c5e2763c73d0838cf937dce8ecba7e75798b9e1be73"
 )
 
 func sealFixture(p Plan) Plan {
