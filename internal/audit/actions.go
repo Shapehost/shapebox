@@ -99,7 +99,12 @@ var Actions = map[string]Spec{
 	"template.register": {TargetKind: "template", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"artifact_policy_id": String, "vcpus": Int, "memory_mib": Int, "overhead_mib": Int, "disk_mib": Int, "snapshot_mib": Int, "network_mode": String, "runtime_profile_sha256": String}},
 
 	// Nodes (design §1.6). Node revoke is the highest-value single gap.
-	"node.revoke":              {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int}},
+	"node.revoke": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int}},
+	// A typed maintenance-mode transition (design §2.2 node.maintenance.set):
+	// the platform administrator, both modes and the transition's sequence in
+	// node_maintenance_transitions. Leaving maintenance is a capacity change
+	// (node.capacity.set).
+	"node.maintenance.set":     {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"from_mode": String, "to_mode": String, "sequence": Int}},
 	"enrollment.ticket.issue":  {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"reserved_node_id": String, "ttl_seconds": Int}},
 	"enrollment.ticket.cancel": {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Reasons: []string{"issuance_reply_lost", "withdrawn", "compromised"}},
 	"enrollment.redeem":        {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"ticket_id": String, "csr_sha256": String}},
@@ -171,8 +176,12 @@ var Actions = map[string]Spec{
 	// publication completes in its transaction; a dispatched one is admitted
 	// and completes on the node's release receipt, which settles the cancel
 	// operation after the drain.
-	"publication.cancel":          {TargetKind: "publication", Actors: userActor, Outcomes: []Outcome{OutcomeAccepted, OutcomeSucceeded}, Details: map[string]Kind{"publication_operation_id": String}, Completion: receiptCompletion},
-	"publication.restore.abort":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String}},
+	"publication.cancel":        {TargetKind: "publication", Actors: userActor, Outcomes: []Outcome{OutcomeAccepted, OutcomeSucceeded}, Details: map[string]Kind{"publication_operation_id": String}, Completion: receiptCompletion},
+	"publication.restore.abort": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String}},
+	// A node's fifth counted import failure of a publication restore
+	// (SNP-56 (a)) admits the abort that releases it; the operation is the
+	// abort and class is the closed terminal class, never error text.
+	"publication.restore.failed":  {TargetKind: "machine", Actors: nodeActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String, "class": String}},
 	"checkpoint.discovery.cancel": {TargetKind: "checkpoint", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machine_id": String, "suspend_operation_id": String}},
 	"checkpoint.resume.abort":     {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
 	"checkpoint.machine.delete":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
@@ -186,6 +195,21 @@ var Actions = map[string]Spec{
 	"checkpoint.cold_recover": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
 	"checkpoint.transition":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
 	"reboot.collect":          {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	// The other platform-administrator and step-up operator routes of the
+	// checkpoint and reboot families (design §2.2 checkpoint.transition.* and
+	// reboot.*). A transition preparation is the administrator's attestation
+	// of the evidence (succeeded: it is stored, and the node accepts it
+	// later); an ownership observation issues a signed grant for a helper
+	// read on the host and names the resume operation it observes. A
+	// recovery root registration targets the node. A reboot retirement is the
+	// project writer's acknowledged loss of process state that fences the
+	// machine, naming the retirement it supersedes, if any. A collection
+	// repair opens the next authority window of a reboot collection.
+	"checkpoint.transition.prepare": {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preparation_id": String, "checkpoint_id": String, "policy_id": String, "artifact_policy_id": String, "evidence_sha256": String}},
+	"checkpoint.transition.observe": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String, "challenge_id": String}},
+	"reboot.root.register":          {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"registration_id": String, "registration_sha256": String, "graph_sha256": String}},
+	"reboot.retire":                 {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"registration_id": String, "fence_epoch": Int, "superseded_operation_id": String}},
+	"reboot.collect.repair":         {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"generation": Int, "repair_sha256": String}},
 
 	// Guest access whose record is pruned or overwritten today (design §1.3).
 	"exec.start":      {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"exec_id": String, "command_sha256": String}},

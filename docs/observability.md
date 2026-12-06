@@ -93,7 +93,7 @@ read-only.
 | `agents_cloud_http_streams_active` | gauge | `route_class` (events, websocket): open SSE/WebSocket sessions |
 | `agents_cloud_operation_step_duration_seconds` | histogram | `op_class` (create, start, stop, delete, suspend, resume, restore, checkpoint_transition, checkpoint_maintenance, snapshot_create, snapshot_delete, publication, admin, other), `step` (queue, progress, execute, direct, total), `outcome` (running, succeeded, failed, canceled) |
 | `agents_cloud_machines` | gauge | `state`: closed list of observed states (`machines.MachineStates`) plus `other` |
-| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states. `suspend_recovery_required` (migration 0089) is a failed suspend the probe found cannot be aborted; it is held (CKP-105, alert `AgentsCloudCheckpointSuspendRecoveryRequired`) |
+| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states. `suspend_recovery_required` (migration 0090) is a failed suspend the probe found cannot be aborted; it is held (CKP-105, alert `AgentsCloudCheckpointSuspendRecoveryRequired`) |
 | `agents_cloud_snapshots` | gauge | `state`: capturing, ready, deleting, deleted |
 | `agents_cloud_storage_holds` | gauge | `kind` (machine, snapshot, publication_staging, restore_staging, checkpoint, cold_source, resume_copy): unreleased holds |
 | `agents_cloud_storage_holds_disk_mib` | gauge | `kind`: disk MiB held by those holds |
@@ -101,6 +101,9 @@ read-only.
 | `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch; with `publication_collector_holders` "enforce" also no_collector_holder, collector_not_holder, collector_role_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
 | `agents_cloud_publication_credential_rotation_due` | gauge | —: publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated ([rotation report](operator/publications.md#credential-rotation-report)); report only, no alert |
 | `agents_cloud_publication_cancellations_refused` | gauge | `reason` (node_journal_full): canceling publications whose node refused to journal the cancellation |
+| `agents_cloud_publication_restore_failures_terminal_recent` | gauge | `class` (integrity_mismatch, store_missing, other): publication restores that turned terminal in the last hour, at the fifth counted import failure ([SNP-56](security/findings-register.md#snp-56), migration 0089) |
+| `agents_cloud_publication_restore_terminal_unreleased` | gauge | —: terminal publication restores whose automatic abort is neither released nor superseded |
+| `agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds` | gauge | —: age of the oldest of those, from its terminal report; 0 when none |
 | `agents_cloud_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing or older than 2 minutes (the `node_inventory` bound) |
 | `agents_cloud_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
 | `agents_cloud_node_ca_not_after_timestamp_seconds` | gauge | —: Unix time at which the loaded node CA expires; NaN when no node CA is configured (OPS-05 K0) |
@@ -553,6 +556,8 @@ not tuned on an installed system.
 | Helper fd leak (OPS-10) | [`AgentsCloudNodeHelperFDsNearLimit`](runbooks/alerts.md#agentscloudnodehelperfdsnearlimit) | `agents_cloud_node_helper_open_fds` / `_max_fds` (node, from the helper poll) | > 90 % for 10m | warning |
 | Worker failures | [`AgentsCloudNodeWorkerErrors`](runbooks/alerts.md#agentscloudnodeworkererrors) | `agents_cloud_node_worker_errors_total` (node) | > 5 per 15m for 15m | warning |
 | Publications | [`AgentsCloudPublicationTombstonesStranded`](runbooks/alerts.md#agentscloudpublicationtombstonesstranded), [`AgentsCloudPublicationCancellationsRefused`](runbooks/alerts.md#agentscloudpublicationcancellationsrefused) | the two publication gauges (CP) | > 0 for 1h | warning |
+| | [`AgentsCloudPublicationRestoreFailedTerminally`](runbooks/alerts.md#agentscloudpublicationrestorefailedterminally) | `agents_cloud_publication_restore_failures_terminal_recent` (CP) | > 0 for 1m | warning |
+| | [`AgentsCloudPublicationRestoreReleaseStuck`](runbooks/alerts.md#agentscloudpublicationrestorereleasestuck) | `agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds` (CP) | > 30 min for 5m | warning |
 | | [`AgentsCloudNodePublicationJournalRetireRefused`, `…NearFull`](runbooks/alerts.md#agentscloudnodepublicationjournal) | `agents_cloud_node_publication_journal_records` (node) | `retire_refused` > 0 for 1h; `journal` > 900 for 30m | warning |
 | | [`AgentsCloudNodePublicationBucketVersioningNotEnabled`, `…ObjectLockAbsent`, `…ProtectionUnknown`](runbooks/alerts.md#agentscloudnodepublicationbucketprotection) | `agents_cloud_node_publication_bucket_protection` (node, opt-in) | `versioning` or `object_lock` = 0 for 15m; -1 for 2h | warning |
 | Metrics bug | [`AgentsCloudControlPlaneMetricsRefused`, `AgentsCloudNodeMetricsRefused`](runbooks/alerts.md#metrics-series-refused) | `agents_cloud_metrics_series_refused_total` (both) | any in 1h | warning |

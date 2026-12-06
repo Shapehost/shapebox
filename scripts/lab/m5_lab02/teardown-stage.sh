@@ -35,10 +35,10 @@ S=/opt/agents-cloud-lab/m5-teardown-20261204
 B=$S/teardown-r4/lab-m5-teardown
 V=$S/teardown-r4/vmctl
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='<pinned at merge>'
+TEARDOWN_SHA='ba8a55d6c37aeb4087bcd712646df9ad6780d42171be5030d4f9cc21a2ee9b63'
 # The SHA-256 of vmctl built twice from the same merge (runbook M.1): r4's
 # step 03 runs it instead of the installed release A5 vmctl.
-VMCTL_SHA='<pinned at merge>'
+VMCTL_SHA='512132de0e84293a2f883108604619e0666d46202c25e8c20fed8467af43065c'
 # The step-03 vmctl binaries an earlier reviewed pin staged, or pinned for
 # staging, that an unused stage may hold: none (no vmctl was ever staged).
 SUPERSEDED_VMCTL_SHA=''
@@ -52,10 +52,12 @@ SUPERSEDED_VMCTL_SHA=''
 # MC-R r3's MC-R.3 staged it on 30 November and its plan refused at sshd -t),
 # and dd5c5150… (#875's merge 81e50b69, M-D's w5ppp-i5 binary, pinned by
 # #878; M-D.3 staged it on 1 December and its plan refused at argument
-# parsing at M-D.4; M-D.3′'s WHAT=replace removes it). The W2⁗ stage
-# m5-teardown-20261204 has never held a binary, and 98b519cc… (#921's merge
-# cb9dcfa7, pinned by #926) was never staged, so neither is added.
-SUPERSEDED_SHA='3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d 853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40 bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114 2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f dd5c5150bdc27c2e4c75a1fd621037d8a83f5389288b91ac7a02f5c2539bd3bd'
+# parsing at M-D.4; M-D.3′'s WHAT=replace removes it), and 5146d79a…
+# (#927's merge 56c0699c, pinned by #933; W6's M.2 staged it on the W2⁗
+# stage m5-teardown-20261204 on 4 December and its plan refused at M.3; the
+# resumed M.2's WHAT=replace removes it). 98b519cc… (#921's merge cb9dcfa7,
+# pinned by #926) was never staged, so it is not added.
+SUPERSEDED_SHA='3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d 853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40 bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114 2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f dd5c5150bdc27c2e4c75a1fd621037d8a83f5389288b91ac7a02f5c2539bd3bd 5146d79a9a9515096822c92d07ae1304c3b3f8e9ed3d4798f6b8f0084957ff5f'
 set -e
 umask 077
 case "$WHAT" in

@@ -100,3 +100,39 @@ func TestStatusPreparedAndReceiptPhaseBindings(t *testing.T) {
 		t.Fatal("unknown state")
 	}
 }
+
+// BRW-83: only the released receipt of a PUT that names its descriptor may
+// carry a failure, and only target_exists.
+func TestReceiptFailureBinding(t *testing.T) {
+	c := contractCommand()
+	h, _ := c.SHA256()
+	ok := Receipt{Version: Version, TransferID: c.TransferID, CommandSHA256: h, DescriptorSHA256: strings.Repeat("a", 64), State: "released", CompletedAt: c.IssuedAt, Failure: FailureTargetExists}
+	if !ok.ValidFor(c) {
+		t.Fatal("refused receipt rejected")
+	}
+	for name, mutate := range map[string]func(*Receipt){
+		"other failure":  func(r *Receipt) { r.Failure = "target_missing" },
+		"committed":      func(r *Receipt) { r.State = "committed" },
+		"no descriptor":  func(r *Receipt) { r.DescriptorSHA256 = "" },
+		"capital":        func(r *Receipt) { r.Failure = "TARGET_EXISTS" },
+		"trailing space": func(r *Receipt) { r.Failure = FailureTargetExists + " " },
+	} {
+		bad := ok
+		mutate(&bad)
+		if bad.ValidFor(c) {
+			t.Fatal(name, "accepted")
+		}
+	}
+	get := c
+	get.Action, get.Size, get.ContentSHA256, get.MaxBytes = ActionGet, 0, "", MaxFileBytes
+	gh, _ := get.SHA256()
+	streamed := ok
+	streamed.CommandSHA256 = gh
+	if streamed.ValidFor(get) {
+		t.Fatal("GET receipt with a failure accepted")
+	}
+	streamed.State = "streamed"
+	if streamed.ValidFor(get) {
+		t.Fatal("streamed receipt with a failure accepted")
+	}
+}

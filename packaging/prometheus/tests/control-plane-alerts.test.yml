@@ -183,6 +183,65 @@ tests:
         alertname: AgentsCloudCheckpointSuspendRecoveryRequired
         exp_alerts: []
 
+  # A restore turns terminal (SNP-56): the hour-window gauge fires after one
+  # minute and resolves once the window passes; zero never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_publication_restore_failures_terminal_recent{job="agents-cloud-control-plane",instance="cp",class="integrity_mismatch"}'
+        values: '0x4 1x20 0x20'
+      - series: 'agents_cloud_publication_restore_failures_terminal_recent{job="agents-cloud-control-plane",instance="cp",class="store_missing"}'
+        values: '0x45'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AgentsCloudPublicationRestoreFailedTerminally
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AgentsCloudPublicationRestoreFailedTerminally
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "1 publication restore(s) failed terminally in the last hour"
+              description: "A publication's bytes failed their digest or pin, or its objects are missing, on 5 imports (SNP-56). The restore is released through the abort path and its operation fails with the class; the publication itself needs an operator's look."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpublicationrestorefailedterminally"
+      - eval_time: 20m
+        alertname: AgentsCloudPublicationRestoreFailedTerminally
+        exp_alerts: []
+
+  # The automatic release waits on the node: quiet while it is under 30
+  # minutes old, firing five minutes after; a prompt release never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x4 30+30x80'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AgentsCloudPublicationRestoreReleaseStuck
+        exp_alerts: []
+      - eval_time: 38m
+        alertname: AgentsCloudPublicationRestoreReleaseStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "A terminally failed publication restore has waited over 30 minutes for its release"
+              description: "The oldest terminal restore's automatic abort is 36m 0s old and not released; its node has not drained and removed the import, so its reservation, staging and publication reference stay held (SNP-56)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpublicationrestorereleasestuck"
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x4 30+30x10 0x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: AgentsCloudPublicationRestoreReleaseStuck
+        exp_alerts: []
+
   # A revocation fires once and resolves by itself: a node revoked on purpose
   # does not page forever.
   - interval: 30s

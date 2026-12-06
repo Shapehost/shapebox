@@ -10,7 +10,7 @@ import (
 // buildNotices renders THIRD_PARTY_NOTICES for every component in the inventory. Identical
 // license texts are printed once with the list of components they cover. Output depends
 // only on sorted inputs, so it is deterministic.
-func buildNotices(version, commit string, inv *inventory) []byte {
+func buildNotices(version, commit, licenseID string, inv *inventory) []byte {
 	var b bytes.Buffer
 	rule := strings.Repeat("=", 78) + "\n"
 	fmt.Fprintf(&b, "THIRD-PARTY NOTICES for agents-cloud %s (source commit %s)\n\n", version, commit)
@@ -21,7 +21,9 @@ func buildNotices(version, commit string, inv *inventory) []byte {
 	b.WriteString("are copied verbatim from the verified module cache, the Go toolchain and the\n")
 	b.WriteString("vendored sources. License identifiers are heuristic text matches, not legal\n")
 	b.WriteString("conclusions. The sbom/*.spdx.json files carry the same inventory per binary.\n")
-	b.WriteString("The agents-cloud project itself has no license file declared in its repository.\n\n")
+	fmt.Fprintf(&b, "The agents-cloud project itself is licensed under %s: see LICENSE and NOTICE\n", licenseID)
+	b.WriteString("at the root of this archive. NOTICE also records where the source of the\n")
+	b.WriteString("locally modified noVNC core/rfb.js (MPL-2.0) is available.\n\n")
 	b.WriteString(rule + "COMPONENTS\n" + rule)
 	for _, c := range inv.all {
 		fmt.Fprintf(&b, "%s %s [%s] license: %s; used by: %s\n", c.Name, c.Version, c.Kind, strings.Join(c.licenseIDs(), ", "), strings.Join(c.Binaries, ", "))

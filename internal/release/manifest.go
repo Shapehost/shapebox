@@ -111,7 +111,7 @@ func validVersion(v string) bool {
 	return true
 }
 func Canonical(m Manifest) ([]byte, error) {
-	if (m.Format != 1 && m.Format != FormatSBOM) || m.Product != "agents-cloud" || !validVersion(m.Version) || !commitPattern.MatchString(m.SourceCommit) || m.GoVersion != "go1.27.3" || m.OS != "linux" || m.Arch != "amd64" || !digestPattern.MatchString(m.KeyID) || !validPath(m.Archive.Name) || strings.Contains(m.Archive.Name, "/") || !strings.HasSuffix(m.Archive.Name, ".tar.gz") || m.Archive.Size <= 0 || m.Archive.Size > MaxArchiveBytes || !digestPattern.MatchString(m.Archive.SHA256) || len(m.Files) == 0 || len(m.Files) > 64 {
+	if (m.Format != 1 && m.Format != FormatSBOM && m.Format != FormatLicense) || m.Product != "agents-cloud" || !validVersion(m.Version) || !commitPattern.MatchString(m.SourceCommit) || m.GoVersion != "go1.27.3" || m.OS != "linux" || m.Arch != "amd64" || !digestPattern.MatchString(m.KeyID) || !validPath(m.Archive.Name) || strings.Contains(m.Archive.Name, "/") || !strings.HasSuffix(m.Archive.Name, ".tar.gz") || m.Archive.Size <= 0 || m.Archive.Size > MaxArchiveBytes || !digestPattern.MatchString(m.Archive.SHA256) || len(m.Files) == 0 || len(m.Files) > 64 {
 		return nil, ErrInvalid
 	}
 	var total int64
@@ -135,6 +135,9 @@ func Canonical(m Manifest) ([]byte, error) {
 		if _, ok := sbomEntries(m); !ok {
 			return nil, ErrInvalid
 		}
+	}
+	if requiresLicense(m) && !licenseEntries(m) {
+		return nil, ErrInvalid
 	}
 	b, e := json.Marshal(m)
 	if e != nil {

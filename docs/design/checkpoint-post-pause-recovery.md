@@ -566,7 +566,7 @@ lookup after a lost response.
 
 **Migration** at the next free number: `0084` at this base, but recheck `migrations/` just before
 merge, as #437 and #601 did. It is split by slice: part 1 is `0087` (S1, `suspend_failure`), part
-2 is `0089` (S2: `suspend_recovery_required`, `suspend_probe`, `suspend_observation`), and S4 takes
+2 is `0090` (S2: `suspend_recovery_required`, `suspend_probe`, `suspend_observation`), and S4 takes
 the next free number for the abort states and columns. Together they add:
 
 - `machine_checkpoints.state` values `suspend_aborting`, `suspend_aborted` and
@@ -578,7 +578,7 @@ the next free number for the abort states and columns. Together they add:
   with the pairing CHECKs of 0037, bounded `jsonb` objects of at most 65,536 bytes, and an
   update-guard trigger that keeps the receipt and observation immutable (as in 0049, 0063 and
   0067);
-- `CheckpointStates` (`internal/machines/observability.go:279`) mirrors the CHECK, so it gains the
+- `CheckpointStates` (`internal/machines/observability.go:289`) mirrors the CHECK, so it gains the
   three values.
 
 **Helper routes:** `suspend-recovery-probe`, `suspend-abort`, `suspend-abort-lookup`,
@@ -821,7 +821,7 @@ owner decisions of §8. It changes no guest and releases nothing.
   suspend's node generation and the **suspend** operation. Added to the SEC-15 matrices: the
   executiongrant family matrix, the part 4 helper route matrix (a ninth route), and a part 5 test
   that the probe and suspend grants are disjoint in both directions.
-- **CP.** Migration `0089` (state `suspend_recovery_required`, `suspend_probe`,
+- **CP.** Migration `0090` (proposed as `0089`; #963 took that number) (state `suspend_recovery_required`, `suspend_probe`,
   `suspend_observation`, pairing CHECKs, guard trigger). Node routes `suspend-recovery-probe` and
   `suspend-recovery-observed`, both in the cross-node authorization matrix. The tenant view gains
   `suspend_observation` (class and time only). The admission, collection and transition-collection

@@ -270,7 +270,8 @@ func TestControlPlaneSeriesWithinCap(t *testing.T) {
 	}
 	m.apply(machines.ObservabilityCounts{Operations: ops, Holds: holds, Tables: tables, Machines: states(machines.MachineStates), Checkpoints: states(machines.CheckpointStates), Snapshots: states(machines.SnapshotStates), Sessions: states(machines.SessionKinds),
 		NodesHostStack: states(machines.HostStackStates), CheckpointResumeFailuresRecent: states(machines.ResumeFailureClasses), HoldsRevokedNode: revoked,
-		PublicationTombstonesStranded: states(machines.PublicationStrandedReasons), PublicationCancellationsRefused: states(machines.PublicationCancellationRefusalReasons)}, time.Now())
+		PublicationTombstonesStranded: states(machines.PublicationStrandedReasons), PublicationCancellationsRefused: states(machines.PublicationCancellationRefusalReasons),
+		PublicationRestoreTerminalFailuresRecent: states(machines.PublicationRestoreTerminalClasses)}, time.Now())
 	var steps []machines.StepSample
 	for _, c := range machines.OperationClasses {
 		for _, st := range []string{"queue", "progress"} {

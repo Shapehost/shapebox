@@ -44,8 +44,8 @@ func TestBuildManifestFormatSBOMVerifies(t *testing.T) {
 		t.Fatal("format-2 build does not verify", e)
 	}
 	o3 := o
-	o3.OutputDir += "-format3"
-	o3.ManifestFormat = 3
+	o3.OutputDir += "-format4"
+	o3.ManifestFormat = release.FormatLicense + 1
 	if _, e = build(context.Background(), o3, run); e == nil {
 		t.Fatal("unsupported manifest format built")
 	}

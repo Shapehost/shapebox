@@ -315,6 +315,28 @@ groups:
           description: "The publications stay canceling and keep their holds until the node's publication journal shrinks."
           runbook_url: docs/runbooks/alerts.md#agentscloudpublicationcancellationsrefused
 
+      - alert: AgentsCloudPublicationRestoreFailedTerminally
+        expr: sum by (job, instance) (agents_cloud_publication_restore_failures_terminal_recent) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "{{ $value }} publication restore(s) failed terminally in the last hour"
+          description: "A publication's bytes failed their digest or pin, or its objects are missing, on 5 imports (SNP-56). The restore is released through the abort path and its operation fails with the class; the publication itself needs an operator's look."
+          runbook_url: docs/runbooks/alerts.md#agentscloudpublicationrestorefailedterminally
+
+      - alert: AgentsCloudPublicationRestoreReleaseStuck
+        expr: agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds > 1800
+        for: 5m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "A terminally failed publication restore has waited over 30 minutes for its release"
+          description: "The oldest terminal restore's automatic abort is {{ $value | humanizeDuration }} old and not released; its node has not drained and removed the import, so its reservation, staging and publication reference stay held (SNP-56)."
+          runbook_url: docs/runbooks/alerts.md#agentscloudpublicationrestorereleasestuck
+
       # OPS-12 O2, opt-in: the threshold is outbox_alert_table_bytes, exported
       # as agents_cloud_outbox_alert_table_bytes. It has no default; unset, it
       # is NaN, the comparison yields no series and the rule never fires.

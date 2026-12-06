@@ -46,10 +46,10 @@ BOOT=629495c4-9033-4325-9a62-40d07e9e9bba
 T=/opt/agents-cloud-lab/m5-teardown-20261204/teardown-r4/lab-m5-teardown
 V=/opt/agents-cloud-lab/m5-teardown-20261204/teardown-r4/vmctl
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='<pinned at merge>'
+TEARDOWN_SHA='ba8a55d6c37aeb4087bcd712646df9ad6780d42171be5030d4f9cc21a2ee9b63'
 # The SHA-256 of vmctl built twice from the same merge (runbook M.1), staged
 # beside r4 for step 03.
-VMCTL_SHA='<pinned at merge>'
+VMCTL_SHA='512132de0e84293a2f883108604619e0666d46202c25e8c20fed8467af43065c'
 [[ $TEARDOWN_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'teardown binary pin is not filled in (pins PR after the r4 merge)'
 [[ $VMCTL_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'staged vmctl pin is not filled in (pins PR after the r4 merge)'
 echo "$TEARDOWN_SHA  $T" | sha256sum -c --strict - || refuse 'teardown binary differs from its pin'
