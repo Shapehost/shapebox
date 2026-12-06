@@ -5,7 +5,7 @@ Everything else is still design only. Several decisions belong to the human owne
 section that depends on one marks it **HUMAN**.
 
 Base: `codex/network-retention-integration` at `0e94fbd9` (after #676 and #635). Every `path:line`
-citation is against that commit.
+citation is against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [SEC-07](../security/findings-register.md#sec-07), "No tamper-evident audit log"
 (high). Sources: `docs/security/threat-model.md:120` (B3 node row: "Repudiation of node
@@ -65,72 +65,72 @@ stop application bugs, not the role that owns the table.
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| Password login, success | `internal/httpapi/server.go:264`, `internal/auth/auth.go:305` | `auth_sessions` insert (`internal/auth/auth.go:232`) | user | **pruned**: each new login deletes the user's revoked and expired sessions (`:225`) and keeps only the newest 10 (`:229`), so the record of an old login disappears |
-| Password login, failure | `internal/httpapi/server.go:264-305` | none. Failures are only charged to the in-process and shared rate limiters (`server.go:282`, `:288`); the refusal is answered at `:303` | — | **none**: no failed-login record |
-| OIDC login | `internal/auth/oidc.go:115` | `auth_sessions` via `newSession` (`oidc.go:128`) | user | **pruned**, as for password login. The issuer and subject are not on the session row |
-| Logout | `internal/httpapi/server.go:378`, `internal/auth/auth.go:367` | `auth_sessions.revoked_at` (`auth.go:372`) | user | **state, then pruned** at the next login (`auth.go:225`) |
-| Password change (self-service) | `server.go:355`, `internal/auth/password.go:21` | `auth_password_changes` (`password.go:136`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
-| Local administrator recovery | `cmd/vmctl/auth_recovery.go:112`, `password.go:90` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
-| OIDC bind and unbind | `cmd/vmctl/auth_oidc.go:75`, `:78`; `internal/auth/oidc.go:37`, `:77` | `auth_oidc_changes` (`oidc.go:172`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
-| Bootstrap token issue and renew | `cmd/vmctl/main.go:141`, `:139`; `auth.go:171`, `:416` | `auth_bootstrap` singleton row (`auth.go:207`, `:437`) | — | **state**: a single row is overwritten; no actor |
-| Bootstrap redeem (first admin) | `server.go:293`, `auth.go:235` | `auth_bootstrap.consumed_at` (`auth.go:271`), plus a new user, project and membership | new user | state; no separate event |
-| Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:120`, `desktop_ticket.go:83`, `preview_session.go:123` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:53`, `desktop_ticket.go:63`, `preview_session.go:105`) |
+| Password login, success | `internal/httpapi/server.go:267`, `internal/auth/auth.go:330` | `auth_sessions` insert (`internal/auth/auth.go:249`) | user | **pruned**: each new login deletes the user's revoked and expired sessions (`:238`) and keeps only the newest 10 (`:242`), so the record of an old login disappears |
+| Password login, failure | `internal/httpapi/server.go:267-321` | none. Failures are only charged to the in-process and shared rate limiters (`internal/httpapi/server.go:285`, `:291`); the refusal is answered at `:319` | — | **none**: no failed-login record |
+| OIDC login | `internal/auth/oidc.go:130` | `auth_sessions` via `newSession` (`internal/auth/oidc.go:162`) | user | **pruned**, as for password login. The issuer and subject are not on the session row |
+| Logout | `internal/httpapi/server.go:400`, `internal/auth/auth.go:422` | `auth_sessions.revoked_at` (`auth.go:436`) | user | **state, then pruned** at the next login (`auth.go:238`) |
+| Password change (self-service) | `internal/httpapi/server.go:377`, `internal/auth/password.go:23` | `auth_password_changes` (`password.go:151`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
+| Local administrator recovery | `cmd/vmctl/auth_recovery.go:112`, `password.go:92` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
+| OIDC bind and unbind | `cmd/vmctl/auth_oidc.go:84`, `:87`; `internal/auth/oidc.go:40`, `:80` | `auth_oidc_changes` (`internal/auth/oidc.go:206`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
+| Bootstrap token issue and renew | `cmd/vmctl/main.go:152`, `:150`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
+| Bootstrap redeem (first admin) | `internal/httpapi/server.go:296`, `auth.go:252` | `auth_bootstrap.consumed_at` (`auth.go:288`), plus a new user, project and membership | new user | state; no separate event |
+| Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:121`, `desktop_ticket.go:83`, `preview_session.go:124` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:54`, `desktop_ticket.go:63`, `preview_session.go:106`) |
 | API keys | plan §5 lists `api_keys` (`firecracker-orchestrator-implementation-plan.md:140`) | not implemented: no `api_keys` table exists | — | n/a until API keys ship; the event model reserves `authn_method=api_key` |
 
 ### 1.2 Authorization and administration: users, projects, members, quotas
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| `user.create`, `project.create`, `member.set`, `member.remove` | `internal/httpapi/provisioning.go:64`, `internal/auth/provisioning.go:100`; CLI `cmd/vmctl/user_provisioning.go:65` | `operations` receipt with `project_id='admin:<actor>'`, `action='admin.<action>'`, `status='succeeded'` (`provisioning.go:231`). The membership row itself is upserted or deleted in place (`:219`, `:221`) | admin (encoded in `project_id`) | Best record today, but not designed as an audit trail: no previous role, no session, source or request ID. The `operations` table is mutable (`migrations/0002_operation_transitions.sql:3`) |
-| Admin inventory read | `internal/httpapi/provisioning.go:36`, `auth/provisioning.go:261` | none | — | **none**: reads are not recorded (the plan does not require it; §2.5) |
+| `user.create`, `project.create`, `member.set`, `member.remove` | `internal/httpapi/provisioning.go:73`, `internal/auth/provisioning.go:104`; CLI `cmd/vmctl/user_provisioning.go:65` | `operations` receipt with `project_id='admin:<actor>'`, `action='admin.<action>'`, `status='succeeded'` (`internal/auth/provisioning.go:246`). The membership row itself is upserted or deleted in place (`:234`, `:236`) | admin (encoded in `project_id`) | Best record today, but not designed as an audit trail: no previous role, no session, source or request ID. The `operations` table is mutable (`migrations/0002_operation_transitions.sql:3`) |
+| Admin inventory read | `internal/httpapi/provisioning.go:41`, `auth/provisioning.go:344` | none | — | **none**: reads are not recorded (the plan does not require it; §2.5) |
 | User disable | — | not implemented: `auth_users.disabled_at` is read but never written by product code | — | n/a; reserve `user.disable` |
-| Publication quota change | `internal/machines/publication.go:126` | upsert in place (`:152`) | — | **none**: no actor, previous value lost |
-| Machine quota change | `internal/machines/store.go:150` (`ConfigureQuota`) | `project_quotas` upsert in place (`:181`) | — | **none**: no actor, previous value lost |
-| Node capacity change | `internal/machines/store.go:88` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:139`); a maintenance transition with actor only when the mode changes (`:144`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
-| Template registration | `internal/machines/store.go:216` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:261`) | admin | durable, not chained |
-| Publication collection reassign | `internal/machines/publication_collection_reassign.go:60` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable; now chained as `publication.collection.reassign` (§8) |
+| Publication quota change | `internal/machines/publication.go:127` | upsert in place (`:159`) | — | **none**: no actor, previous value lost |
+| Machine quota change | `internal/machines/store.go:163` (`ConfigureQuota`) | `project_quotas` upsert in place (`:196`) | — | **none**: no actor, previous value lost |
+| Node capacity change | `internal/machines/store.go:90` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:141`); a maintenance transition with actor only when the mode changes (`:146`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
+| Template registration | `internal/machines/store.go:237` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:282`) | admin | durable, not chained |
+| Publication collection reassign | `internal/machines/publication_collection_reassign.go:71` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable; now chained as `publication.collection.reassign` (§8) |
 | Artifact policy create and revoke | `internal/enrollment/artifact_policy.go`; revoke at `:135` | `node_artifact_policies.issuer_user_id` (`migrations/0007_node_artifact_policy.sql:3`); `revoked_at` | creator only | the revoker is not recorded |
 | Checkpoint transition policy create and revoke | `migrations/0050_checkpoint_transition_preparation.sql:2`, `:13` | insert-only tables with `issuer_id`, immutability triggers (`:12`, `:18`) | admin | durable; a model for the rest, but not chained |
-| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:72` (`SetNodeMaintenanceMode`); the plan read is `node_maintenance.go:269` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
+| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:75` (`SetNodeMaintenanceMode`); the plan read is `internal/machines/node_maintenance.go:269` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
 
 ### 1.3 Machine lifecycle and guest access: exec, terminal, files, desktop, preview
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| Machine create | `internal/machines/admission.go:263`, `:267` | `operations` row `machine.create` (desired state is only the template ID, `:80-82`) and `machines` row | **none** | The `operations` table has no actor column (`migrations/0001_operations.sql:3-14`). Who created a machine is not recorded |
-| Machine stop, start, delete | stop `internal/machines/stop.go:43` (operation `machine.stop`, `:108`); start `restart.go:13` (`Start`, operation `machine.start`, `:167`; there is no separate restart action); delete `deletion.go:48` (operation `machine.delete`, `:120`; a running machine also gets a `machine.stop` at `:135`; `machine_deletions` at `:150`) | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
-| User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:16` (operation `machine.checkpoint.cancel`, `:113`); resume abort `checkpoint_prelaunch.go:147` (`machine.checkpoint.abort`, `:224`); checkpoint machine delete `checkpoint_cleanup.go:17` (`machine.checkpoint.delete`, `:228`); publication-restore abort `publication_restore_abort.go:133` (`machine.restore.abort`, `:213`); exec job cancel `guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
+| Machine create | `internal/machines/admission.go:270`, `:274` | `operations` row `machine.create` (desired state is only the template ID, `:87-89`) and `machines` row | **none** | The `operations` table has no actor column (`migrations/0001_operations.sql:3-14`). Who created a machine is not recorded |
+| Machine stop, start, delete | stop `internal/machines/stop.go:44` (operation `machine.stop`, `:109`); start `restart.go:15` (`Start`, operation `machine.start`, `:169`; there is no separate restart action); delete `internal/machines/deletion.go:49` (operation `machine.delete`, `:121`; a running machine also gets a `machine.stop` at `:137`; `machine_deletions` at `:153`) | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
+| User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:18` (operation `machine.checkpoint.cancel`, `:115`); resume abort `internal/machines/checkpoint_prelaunch.go:148` (`machine.checkpoint.abort`, `:225`); checkpoint machine delete `internal/machines/checkpoint_cleanup.go:19` (`machine.checkpoint.delete`, `:235`); publication-restore abort `internal/machines/publication_restore_abort.go:134` (`machine.restore.abort`, `:230`); exec job cancel `internal/machines/guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
 | Exec (one-shot) | `internal/machines/guest_exec.go:287` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
-| Terminal session open | `internal/machines/terminal_session.go:221` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:257`, `:296`, `:317`) |
-| Terminal attach and detach | `internal/machines/terminal_ticket.go:208`, `:267` | `terminal_sessions.attachment_id` overwritten | user | **state**: only the current attachment is kept |
+| Terminal session open | `internal/machines/terminal_session.go:221` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:261`, `:300`, `:321`) |
+| Terminal attach and detach | `internal/machines/terminal_ticket.go:209`, `:270` | `terminal_sessions.attachment_id` overwritten | user | **state**: only the current attachment is kept |
 | Desktop session create and revoke | `internal/machines/desktop.go:232`, `:317` | `desktop_sessions` (`migrations/0029_desktop_authority.sql:5`) | user and session | state |
 | Desktop attach | `internal/machines/desktop_ticket.go:143` | `desktop_attachments` insert | user | state |
 | Guest file read and write (bounded API) | `internal/machines/guest_file.go:163` | `machine_files.requester_user_id` (`migrations/0018_guest_files.sql:5`) | user | state |
 | File stream transfer | `internal/machines/file_stream.go:211` | `file_transfers.user_id` (`migrations/0030_file_stream.sql:5`) | user | state |
 | Preview route create and revoke | `internal/machines/preview.go:213`, `:298` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
-| Preview browser session and attach | `internal/machines/preview_session.go:175`, `:309` | `preview_browser_sessions`, `preview_attachments` | user | **pruned**: attachments are deleted at detach (`:385`) |
+| Preview browser session and attach | `internal/machines/preview_session.go:176`, `:310` | `preview_browser_sessions`, `preview_attachments` | user | **pruned**: attachments are deleted at detach (`:389`) |
 | Operation events read (SSE) | `internal/auth/operation_events.go:33` | none | — | not an access to guest data; not audited (§2.5) |
 
 ### 1.4 Snapshots, publications and checkpoints
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| Snapshot create | `internal/machines/snapshot.go:151`, `:290`, `:293`, `:333` | `operations` `snapshot.create`, `disk_snapshots`, `snapshot_operations` (`migrations/0020_disk_snapshots.sql:2`, `:24`) | **none** | no actor column on any of the three |
-| Snapshot delete | `internal/machines/snapshot_delivery.go:52`, `:109` | `operations`, `snapshot_operations` action `delete`, `disk_snapshots.deleted_at` | **none** | as above |
-| Snapshot restore (into a new machine) | `internal/machines/snapshot_restore.go:16` | `operations`, `snapshot_restore_references` | **none** | as above |
-| Snapshot read (get and list) | `internal/machines/snapshot.go:61`, `:80` | none | — | reads are not recorded (§2.5 decides which reads to audit) |
+| Snapshot create | `internal/machines/snapshot.go:152`, `:291`, `:294`, `:334` | `operations` `snapshot.create`, `disk_snapshots`, `snapshot_operations` (`migrations/0020_disk_snapshots.sql:2`, `:24`) | **none** | no actor column on any of the three |
+| Snapshot delete | `internal/machines/snapshot_delivery.go:53`, `:110` | `operations`, `snapshot_operations` action `delete`, `disk_snapshots.deleted_at` | **none** | as above |
+| Snapshot restore (into a new machine) | `internal/machines/snapshot_restore.go:17` | `operations`, `snapshot_restore_references` | **none** | as above |
+| Snapshot read (get and list) | `internal/machines/snapshot.go:62`, `:81` | none | — | reads are not recorded (§2.5 decides which reads to audit) |
 | Snapshot download | — | not implemented: the CP serves no snapshot bytes. Off-host access is publication plus publication restore | — | n/a; reserve `snapshot.download` |
-| Publication create (upload off-host) | `internal/machines/publication_admission.go:16`, `:176`, `:180` | `operations`, `snapshot_publications` | **none** | no actor |
-| Publication restore | `internal/machines/publication_restore.go:24`, `:303` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
-| Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:14`, `publication_retention.go:213`, `:295` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
-| Checkpoint suspend and resume | `internal/machines/checkpoint.go:232-235`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
+| Publication create (upload off-host) | `internal/machines/publication_admission.go:17`, `:177`, `:181` | `operations`, `snapshot_publications` | **none** | no actor |
+| Publication restore | `internal/machines/publication_restore.go:25`, `:304` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
+| Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:16`, `publication_retention.go:222`, `:318` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
+| Checkpoint suspend and resume | `internal/machines/checkpoint.go:236-239`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
 
 ### 1.5 Checkpoint and host operator actions: disposal, sanction, disarm, abandon
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| Checkpoint disposal, repair, retirement, cold recovery (CP routes) | for example `internal/machines/checkpoint_ordinary_disposal_repair.go:71` (admin check `:85`, insert `:192`), `checkpoint_cold_disposal.go:16`, `checkpoint_resume_retirement.go:20` | per-family tables with `issuer_id` and preserve or immutable triggers (`migrations/0049_checkpoint_resume_disposal.sql:26-27`, `0054_checkpoint_ordinary_resume_disposal.sql:25-26`) | admin | durable per family, but in about 20 differently shaped tables, so there is no single timeline. Transition cancel (`checkpoint_transition_cancel.go:152`, admin) is in this group |
+| Checkpoint disposal, repair, retirement, cold recovery (CP routes) | for example `internal/machines/checkpoint_ordinary_disposal_repair.go:72` (admin check `:86`, insert `:193`), `internal/machines/checkpoint_cold_disposal.go:17`, `internal/machines/checkpoint_resume_retirement.go:21` | per-family tables with `issuer_id` and preserve or immutable triggers (`migrations/0049_checkpoint_resume_disposal.sql:26-27`, `0054_checkpoint_ordinary_resume_disposal.sql:25-26`) | admin | durable per family, but in about 20 differently shaped tables, so there is no single timeline. Transition cancel (`checkpoint_transition_cancel.go:154`, admin) is in this group |
 | Resume retirement refusal settle (CKP-103, node receipt) | `POST /v1/nodes/checkpoints/resume-retirement-refuse` (`internal/httpapi/checkpoint_resume_retirement.go:77`); `internal/machines/checkpoint_resume_retirement_refusal.go:33` | `checkpoint_resume_retirements.refusal`, immutable once set (`migrations/0075_checkpoint_resume_retirement_refusal.sql:12`, preserve function `:31`); the checkpoint returns to `resuming` | node | durable, not chained. A node-actor completion event (§4.1) |
 | Host-stack sanction | root `vmctl node host-stack-sanction` on the host; `internal/hoststack/hoststack.go:214` | host-local baseline file with `source` and `sanctioned_at` (`hoststack.go:143`, `:147`) | **none** | CP-invisible; the baseline is overwritten on the next sanction |
 | Host-stack disarm | `vmctl node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:96-102`) |
@@ -141,15 +141,15 @@ stop application bugs, not the role that owns the table.
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| Enrollment ticket issue | `internal/enrollment/store.go:88` | `enrollment_tickets.issuer_user_id` (`migrations/0004_node_enrollment.sql:16`, `:19`) | admin | state (consumed in place) |
-| Enrollment ticket cancel | `internal/enrollment/ticket_cancellation.go:50` | `enrollment_ticket_cancellations` (`migrations/0060_enrollment_ticket_cancellation.sql:9`) | admin and reason | durable |
-| Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:158` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
-| Node revoke | `internal/enrollment/store.go:348`, `:357` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
+| Enrollment ticket issue | `internal/enrollment/store.go:134` | `enrollment_tickets.issuer_user_id` (`migrations/0004_node_enrollment.sql:16`, `:19`) | admin | state (consumed in place) |
+| Enrollment ticket cancel | `internal/enrollment/ticket_cancellation.go:52` | `enrollment_ticket_cancellations` (`migrations/0060_enrollment_ticket_cancellation.sql:9`) | admin and reason | durable |
+| Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:206` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
+| Node revoke | `internal/enrollment/store.go:406`, `:485` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
 | Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:249-261` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
-| Certificate rotation | `internal/enrollment/rotation.go:116`, `:216` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
-| Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:65`, `:132`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |
-| Execution-grant signing (CP to node or helper) | `internal/executiongrant/checkpoint.go:110`, `snapshot_export.go:29` | per-family grant tables | — | grants are authority, not actions. Audit the action that caused each grant, not the grant |
-| Qualification challenge and accept | `internal/enrollment/qualification.go:54`, `:135` | `node_qualifications` (`migrations/0006_node_qualification.sql:5`) | node | **pruned** to tombstones and anchors (`internal/enrollment/qualification_retention.go:113`; `migrations/0069_qualification_row_retention.sql:9`, `0071_qualification_anchor_retention.sql:21`) |
+| Certificate rotation | `internal/enrollment/rotation.go:119`, `:227` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
+| Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:67`, `:141`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |
+| Execution-grant signing (CP to node or helper) | `internal/executiongrant/checkpoint.go:132`, `snapshot_export.go:29` | per-family grant tables | — | grants are authority, not actions. Audit the action that caused each grant, not the grant |
+| Qualification challenge and accept | `internal/enrollment/qualification.go:55`, `:136` | `node_qualifications` (`migrations/0006_node_qualification.sql:5`) | node | **pruned** to tombstones and anchors (`internal/enrollment/qualification_retention.go:113`; `migrations/0069_qualification_row_retention.sql:9`, `0071_qualification_anchor_retention.sql:21`) |
 | Qualification retire | `internal/enrollment/qualification_recovery.go:80` | tombstone | node | durable tombstone |
 
 ### 1.7 Logs
@@ -157,8 +157,8 @@ stop application bugs, not the role that owns the table.
 Every CP response carries a request ID, `X-Agents-Cloud-Request`
 (`internal/telemetry/correlation.go:25`). The CP logs one `api_request` event for admitted
 lifecycle, snapshot and checkpoint operations, for refused node calls and for every 5xx
-(`docs/observability.md:380-386`). By design these lines carry **no user or project ID**
-(`docs/observability.md:363-365`). They go to stdout and the container log driver, so they
+(`docs/observability.md:387-391`). By design these lines carry **no user or project ID**
+(`docs/observability.md:390-393`). They go to stdout and the container log driver, so they
 are neither durable nor tamper-evident. The request ID is the correlation key the audit
 event reuses (§2.1).
 
@@ -277,7 +277,7 @@ action, and the encoder refuses unknown keys.
    bootstrap tokens, enrollment or recovery tokens, CSRF values, CSRs, private keys, signed
    grant bodies or their signatures. Store only IDs, and SHA-256 digests where a digest
    already exists in the schema (`command_sha256`, `csr_sha256`, certificate fingerprints).
-   This extends the rule in `internal/auth/provisioning.go:19-20`.
+   This extends the rule in `internal/auth/provisioning.go:21-22`.
 2. **No guest data.** Never store exec argv, environment, stdin, stdout or stderr, terminal
    bytes, file paths, file contents, desktop frames, preview URLs, HTTP bodies, or the
    private columns of `machine_execs` (`migrations/0016_guest_exec.sql:10`). An exec event
@@ -451,7 +451,7 @@ anchor target.
 ### 3.5 Key custody (ties to D-04 and REL-02)
 
 - **A new, dedicated Ed25519 key, `audit_signing_key_file`.** It is not the execution-grant
-  key and not the node CA (`docs/runbooks/disaster-recovery.md:31`, `:106`). A leak of one
+  key and not the node CA (`docs/runbooks/disaster-recovery.md:31`, `:198`). A leak of one
   key must not forge another key's artifacts, and the audit key's verifiers (operators and
   auditors) are not the grant key's verifiers (helpers). It must never be the release
   signing key (REL-02, `SECURITY.md:37`).
@@ -583,7 +583,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:385`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:521`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail
@@ -592,8 +592,8 @@ adds these rules:
   `NOWAIT`. On contention they are dropped and counted, so unauthenticated traffic never
   queues ahead of lifecycle transactions.
 - **Autocommit actions get a transaction.** A few actions are one autocommit statement
-  today, for example logout (`internal/auth/auth.go:372`) and preview detach
-  (`internal/machines/preview_session.go:385`). S3 and S4 wrap each one in a transaction.
+  today, for example logout (`internal/auth/auth.go:436`) and preview detach
+  (`internal/machines/preview_session.go:389`). S3 and S4 wrap each one in a transaction.
 - **CLI writers need the MAC secret.** `vmctl` paths that write directly to the database
   (bootstrap, OIDC bind and unbind, local recovery, user provisioning) call the same
   `RecordAndCommit`. They therefore need `audit_mac_key_file`, and they run where that file
@@ -614,7 +614,7 @@ Each event is still atomic with the state change it describes. Host-local action
 CP transaction at all (§2.5) are only observations.
 
 Idempotent replays, where an existing operation receipt is returned
-(`internal/auth/provisioning.go:132-142`), record **no** new event. The original event
+(`internal/auth/provisioning.go:136-146`), record **no** new event. The original event
 stands. Replays are visible through `request_id` in the logs.
 
 **Contention bound.** Every audited transaction serializes on the head for the duration of
@@ -728,7 +728,7 @@ them.
     `actor_id`, `project_id`, `action`, `target_id`, `outcome`;
   - keyset pagination on `seq`, 200 events per page at most, and a `next_after_seq` cursor;
   - the route uses the same query-string exception mechanism as the node inventory
-    (`internal/httpapi/server.go:168`), or a JSON body on `POST …/query` to keep the
+    (`internal/httpapi/server.go:171`), or a JSON body on `POST …/query` to keep the
     no-query rule. The JSON body is the proposal.
 
   Every read records `audit.read`, with the filter digest in `details`. The route is

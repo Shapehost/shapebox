@@ -53,7 +53,7 @@ survives. The standing operator rule applies (Mac on AC power, lid open).
 ### `helper_memory_limit`: one variant per install
 
 `helper_memory_limit` is fixed when the plan is built. The service install is
-fresh-only (`internal/serviceinstall/plan.go:424`), so the window cannot switch
+fresh-only (`internal/serviceinstall/plan.go:425`), so the window cannot switch
 it on or off. The opt-in renders `MemoryMax = H + R` on the helper unit
 (`internal/serviceinstall/units.go:90-94`,
 `internal/serviceinstall/units.go:106-120`). From the release carrying
@@ -120,7 +120,7 @@ report says which variant ran.
 - `$H` = `/sys/fs/cgroup/system.slice/agents-cloud-helper.service`, the
   delegated root (`internal/hostruntime/cgroup.go:3`). Its children are
   `supervisor` (the helper process), `smoke` and `persistent`
-  (`internal/hostruntime/cgroup.go:5-6`, `internal/hostruntime/cgroup_linux.go:159-166`).
+  (`internal/hostruntime/cgroup.go:5-6`, `internal/hostruntime/cgroup_linux.go:164-171`).
 - `$H/persistent/<OP>`: the leaf of the machine started by operation `OP`
   (`internal/hostruntime/checkpoint_transition_probe_linux.go:20`).
 - `VA`, `VB`: two fixture machines in one project. `VA` is the victim. `VB` is
@@ -155,7 +155,7 @@ vmctl user machines --project "$P"          # observed_state and the optional vm
 
 The metric names are in `docs/observability.md:80-82` and
 `docs/observability.md:254-256`. `vmm_exit` is the optional field
-`internal/machines/types.go:105`.
+`internal/machines/types.go:114`.
 
 ## Expected classes
 
@@ -171,7 +171,7 @@ The helper journals one `persistent_vmm_exit` JSON line per new class, with
 `oom`, `oom_kill` and `oom_group_kill`
 (`internal/localhelper/vmm_exit.go:35-51`). Lookup and inspect answer 409
 `runtime ownership uncertain` with the header `X-Agents-Cloud-VMM-Exit`
-(`internal/localhelper/vmm_exit.go:17`, `internal/localhelper/runtime.go:342-345`).
+(`internal/localhelper/vmm_exit.go:17`, `internal/localhelper/runtime.go:353-356`).
 The node journals `persistent_vmm_exit_observed` once per operation and
 class, posts `/v1/nodes/commands/vmm-exit`, and logs
 `persistent_vmm_exit_report` with the outcome
@@ -368,7 +368,7 @@ Run last, and only with P-3 holding. It kills every VMM on the host.
    ```
 
    The flags and the root check are in `cmd/vmctl/runtime_recovery.go:21-33`,
-   and the dispatch is at `cmd/vmctl/main.go:39-41`. Expect a receipt with
+   and the dispatch is at `cmd/vmctl/main.go:43-45`. Expect a receipt with
    cause `helper_owner_lost` and retained disks. Then expect compute released
    and the machine `stopped` in the CP. A lost response is retried only with
    the same `--recovery-id`.

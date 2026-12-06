@@ -14,7 +14,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   path. `RecoverStopped` refused it for good, the owner stayed fenced and its
   capacity stayed charged. Explicit operator recovery
   (`internal/hostruntime/persistent_recovery.go:178` →
-  `recoverInterruptedStart`, `persistent_recovery_interrupted.go:36`) now
+  `recoverInterruptedStart`, `persistent_recovery_interrupted.go:40`) now
   retires it under the started-owner rules:
   - the identity matches exactly and the preparing helper is dead;
   - the resources are pinned or proved absent;
@@ -22,16 +22,16 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   - the disks are retained.
 
   It publishes the never-started stopped terminal that `failedCleanStart`
-  publishes (`persistent.go:491`). The control plane then releases compute
+  publishes (`persistent.go:497`). The control plane then releases compute
   only (`internal/machines/observations.go:214`); the disks stay charged until
   an ordinary deletion. It never signals or adopts a process.
 - **Empty journal directory is no history** ([LNX-20](security/findings-register.md#lnx-20),
   found by test). `Start` creates `persistent/` before its first intent
-  (`persistent.go:183`). A kill between the two left an empty directory, which
+  (`persistent.go:188`). A kill between the two left an empty directory, which
   `history` refused. That fenced the owner and, through fleet resource usage,
   all helper admission on the host. An empty directory now holds no history
-  (`persistent.go:391`). The parent barrier now runs on every start
-  (`persistent.go:186`): a retry finds the directory already present but
+  (`persistent.go:397`). The parent barrier now runs on every start
+  (`persistent.go:191`): a retry finds the directory already present but
   possibly not durable. This is the same defect shape as
   [LNX-09](security/findings-register.md#lnx-09).
 - `interruptedStartAbsent` validates the operation id before it joins host
@@ -59,29 +59,29 @@ inbox. `runtimeLookup` then finds no owned runtime (`internal/nodeclient/runtime
 so the agent asks for a fresh grant and calls `StartProfile` again. That call
 replays the existing route. "Recovery" means explicit operator recovery
 (`vmctl` → `internal/localhelper/operator_recovery.go:109` → `RecoverStopped`,
-`persistent_recovery.go:81`), followed by ordinary deletion.
+`persistent_recovery.go:106`), followed by ordinary deletion.
 
 | # | Durable step | Code | Marker / record | Helper crash | Node-agent crash | Host power loss |
 |---|---|---|---|---|---|---|
-| 0 | CP create: machine, reservation, command in one transaction | `internal/machines/admission.go:36` | CP rows | n/a | n/a | Before commit nothing exists; after commit the keyed retry returns it (`create_retry_integration_test.go:37`) |
+| 0 | CP create: machine, reservation, command in one transaction | `internal/machines/admission.go:43` | CP rows | n/a | n/a | Before commit nothing exists; after commit the keyed retry returns it (`create_retry_integration_test.go:37`) |
 | 1 | Agent persists the command, acks, persists the receipt | `internal/nodeclient/commands.go:73`, `:77`, `:88` | `command-inbox/<id>.command.json`, `.receipt.json` | n/a | Inbox re-read; unacked command acked again | Same; immutable files are fsynced |
 | 2 | Start grant | `internal/machines/authorization.go:14` | CP grant | n/a | Fresh grant on retry | Same |
-| 3 | Fleet route = host capacity reservation | `internal/hostruntime/fleet.go:591` | `fleet/<id>.json` | No intent: `Inspect` answers not-found, the route keeps the slot reserved, and the retry completes the create | The helper start continues on the manager context (`persistent.go:167`); the agent's retry finds it | Route lost (nothing to do) or durable (retry) |
-| 4 | Owner workspace | `fleet.go:227` | `fleet/<id>/` | Retry | as 3 | as 3 |
-| 5 | Start lock, history, journal dir + parent barrier | `persistent.go:118`, `:129`, `:183`, `:186` | `persistent/` (empty) | Retry. **Before this change** the empty directory fenced all admission ([LNX-20](security/findings-register.md#lnx-20)) | as 3 | as 3 |
-| 6 | Start intent | `persistent.go:190` | `persistent/<id>.intent.json` | Recovery: resource absence proved, nothing removed. **Before this change** no recovery path existed | as 3 | Intent lost → retry; durable → recovery |
-| 7 | Session dirs, pinned binaries, jail, reflinked disks + dir barrier | `persistent_linux.go:144`, `:163`, `:196`, `:202`, `:210` | `persistent-disks/<id>/…` | Recovery; disks retained, then removed by ordinary deletion | as 3 | as 6; disk bytes not used by recovery |
-| 8 | Network namespace; network claim, host veth, nft table, TAP (restricted); cgroup | `persistent_linux.go:229`, `:252` (`network_pool_linux.go:879`, `:905`, `:925`), `:265` | pool claim; kernel objects | **Refused** ([LNX-18](security/findings-register.md#lnx-18)): the objects have no pinned identity yet | as 3 | Kernel objects gone at reboot; cross-boot is [LNX-02](security/findings-register.md#lnx-02) |
-| 9 | Prepared ownership | `persistent_linux.go:274` → `persistent_ownership_linux.go:193` | `persistent-ownership/<id>.prepared.json` | Recovery: the pinned cgroup must be empty or gone; drain | as 3 | as 8 |
-| 10 | Spawn the jailer/VMM in the cgroup; launched record | `persistent_linux.go:289`, `:318` → `persistent_ownership_linux.go:266` | `.launched.json` | Recovery refuses while a VMM is alive in the pinned cgroup. The operator stops it (recovery never signals), then recovery drains | as 3 | as 8 |
-| 11 | Configure and boot over the API | `persistent_linux.go:362` | none | as 10 | as 3 | as 8 |
-| 12 | Started record | `persistent.go:219` | `persistent/<id>.started.json` | Existing owner-lost recovery (started path). A running VMM is never adopted | Agent reports the runtime (`nodeclient/runtime.go:112`) | as 8 |
+| 3 | Fleet route = host capacity reservation | `internal/hostruntime/fleet.go:596` | `fleet/<id>.json` | No intent: `Inspect` answers not-found, the route keeps the slot reserved, and the retry completes the create | The helper start continues on the manager context (`persistent.go:172`); the agent's retry finds it | Route lost (nothing to do) or durable (retry) |
+| 4 | Owner workspace | `fleet.go:232` | `fleet/<id>/` | Retry | as 3 | as 3 |
+| 5 | Start lock, history, journal dir + parent barrier | `persistent.go:123`, `:134`, `:188`, `:191` | `persistent/` (empty) | Retry. **Before this change** the empty directory fenced all admission ([LNX-20](security/findings-register.md#lnx-20)) | as 3 | as 3 |
+| 6 | Start intent | `persistent.go:195` | `persistent/<id>.intent.json` | Recovery: resource absence proved, nothing removed. **Before this change** no recovery path existed | as 3 | Intent lost → retry; durable → recovery |
+| 7 | Session dirs, pinned binaries, jail, reflinked disks + dir barrier | `persistent_linux.go:158`, `:177`, `:226`, `:232`, `:240` | `persistent-disks/<id>/…` | Recovery; disks retained, then removed by ordinary deletion | as 3 | as 6; disk bytes not used by recovery |
+| 8 | Network namespace; network claim, host veth, nft table, TAP (restricted); cgroup | `persistent_linux.go:272`, `:295` (`network_pool_linux.go:963`, `:989`, `:1009`), `:292` | pool claim; kernel objects | **Refused** ([LNX-18](security/findings-register.md#lnx-18)): the objects have no pinned identity yet | as 3 | Kernel objects gone at reboot; cross-boot is [LNX-02](security/findings-register.md#lnx-02) |
+| 9 | Prepared ownership | `persistent_linux.go:325` → `persistent_ownership_linux.go:193` | `persistent-ownership/<id>.prepared.json` | Recovery: the pinned cgroup must be empty or gone; drain | as 3 | as 8 |
+| 10 | Spawn the jailer/VMM in the cgroup; launched record | `persistent_linux.go:340`, `:375` → `persistent_ownership_linux.go:288` | `.launched.json` | Recovery refuses while a VMM is alive in the pinned cgroup. The operator stops it (recovery never signals), then recovery drains | as 3 | as 8 |
+| 11 | Configure and boot over the API | `persistent_linux.go:419` | none | as 10 | as 3 | as 8 |
+| 12 | Started record | `persistent.go:225` | `persistent/<id>.started.json` | Existing owner-lost recovery (started path). A running VMM is never adopted | Agent reports the runtime (`nodeclient/runtime.go:112`) | as 8 |
 
 A zero-length route, intent or started record is the poisoned form that
 `writeExclusive` leaves after a failed write or data fsync. Recovery refuses it
 ([LNX-19](security/findings-register.md#lnx-19)). A zero-length ownership record
 never committed, so recovery treats it as absent
-(`persistent_recovery_interrupted.go:225`).
+(`persistent_recovery_interrupted.go:272`).
 
 ## Windows W1 and W2: owner decision N3
 
