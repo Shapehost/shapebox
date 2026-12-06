@@ -734,3 +734,91 @@ func TestUncontainedPTYManagerHasNoProductCaller(t *testing.T) {
 		t.Fatal("NewPTYManager no longer uses the product scope placement")
 	}
 }
+
+// A real agent crash: a separate process (this test binary as the agent) opens
+// a session, its shell starts escaped descendants, and the agent is SIGKILLed.
+// The escapes outlive it (the BRW-31 gap); the next agent's start kills them.
+func TestPTYRestartAfterAgentCrashKillsOrphanedScope(t *testing.T) {
+	cgroups := ptyTestCgroups(t)
+	c, err := cgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(c.root)
+	pidfile := filepath.Join(t.TempDir(), "pids")
+	agent := exec.Command(os.Args[0], "-test.run=^TestPTYCrashingAgentHelper$", "-test.count=1")
+	agent.Env = append(os.Environ(), "BRW31_CRASH_PARENT="+c.parent, "BRW31_CRASH_PLACE="+strconv.Itoa(int(c.place)), "BRW31_CRASH_PIDS="+pidfile)
+	agent.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err = agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() { _ = agent.Wait(); close(waited) }()
+	t.Cleanup(func() { _ = agent.Process.Kill(); <-waited })
+	var pids []int
+	deadline := time.Now().Add(20 * time.Second)
+	for len(pids) == 0 {
+		if raw, err := os.ReadFile(pidfile); err == nil && strings.HasSuffix(string(raw), "\n") {
+			for _, f := range strings.Fields(string(raw)) {
+				pid, _ := strconv.Atoi(f)
+				pids = append(pids, pid)
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("crashing agent did not report its session")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(pids) != 3 {
+		t.Fatalf("crashing agent reported %v", pids)
+	}
+	_ = agent.Process.Signal(unix.SIGKILL)
+	<-waited
+	time.Sleep(200 * time.Millisecond)
+	for _, pid := range pids {
+		if !ptyAlive(pid) {
+			t.Fatalf("escaped descendant %d died with the agent; the test proves nothing", pid)
+		}
+	}
+	restarted, err := newPTYManager(context.Background(), cgroups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close(context.Background()) })
+	for _, pid := range pids {
+		if !ptyProcessGone(pid, 2*time.Second) {
+			t.Fatalf("orphaned descendant %d survived the restart sweep", pid)
+		}
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for len(ptyScopes(t, restarted)) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("orphaned scope left: %v", ptyScopes(t, restarted))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestPTYCrashingAgentHelper is the crashing agent of the test above; it skips
+// unless that test started it.
+func TestPTYCrashingAgentHelper(t *testing.T) {
+	parent := os.Getenv("BRW31_CRASH_PARENT")
+	if parent == "" {
+		t.Skip("helper process for TestPTYRestartAfterAgentCrashKillsOrphanedScope")
+	}
+	place, _ := strconv.Atoi(os.Getenv("BRW31_CRASH_PLACE"))
+	m, err := newPTYManager(context.Background(), func() (*ptyCgroups, error) { return openPTYCgroups(parent, ptyPlacement(place)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := ptyTestOpen(t, m, ptySpec())
+	pids := ptyEscapes(t, c, m.sessions[c.identity.SessionID])
+	out := ""
+	for _, pid := range pids {
+		out += strconv.Itoa(pid) + " "
+	}
+	if err = os.WriteFile(os.Getenv("BRW31_CRASH_PIDS"), []byte(out+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {} // until SIGKILL
+}
