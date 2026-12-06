@@ -1,0 +1,299 @@
+package machines
+
+import (
+	"context"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+// CKP-10 slice S1 (docs/design/checkpoint-damaged-recovery.md §2.1, §7.1
+// migration 0093): the control plane's half of the read-only damage
+// diagnosis. A node whose refusal probe got no helper observation asks for a
+// damage probe of its own resume; the CP issues a challenge and a grant, and
+// records the helper's diagnosis append-only in checkpoint_damage_diagnoses.
+// Nothing here changes a checkpoint, a machine or a hold: the diagnosis is
+// evidence for the fence (S2) and for operators.
+
+// checkpointDamageDiagnosisLimit bounds the diagnoses recorded for one
+// checkpoint. With the D5 spacing between them this is hours of retries;
+// a held checkpoint then keeps its evidence and asks for no more.
+const checkpointDamageDiagnosisLimit = 64
+
+// checkpointDamageReadLimit bounds the diagnoses one operator read returns.
+const checkpointDamageReadLimit = 256
+
+// SetCheckpointDamagePolicy configures the CKP-10 periods (§6 Q4). A zero
+// field keeps its default; values outside the bounds are refused.
+func (s *Store) SetCheckpointDamagePolicy(p checkpoint.DamagePolicy) error {
+	p = p.WithDefaults()
+	if !p.Valid() {
+		return ErrInvalid
+	}
+	s.damagePolicy = &p
+	return nil
+}
+
+func (s *Store) checkpointDamagePolicy() checkpoint.DamagePolicy {
+	if s.damagePolicy == nil {
+		return checkpoint.DefaultDamagePolicy()
+	}
+	return *s.damagePolicy
+}
+
+// checkpointDamageDue refuses a new diagnosis of checkpoint id while the
+// latest one is younger than the D5 spacing, or once the limit is reached.
+func checkpointDamageDue(ctx context.Context, tx *sql.Tx, id string, now time.Time, p checkpoint.DamagePolicy) error {
+	var count int
+	var latest sql.NullTime
+	if e := tx.QueryRowContext(ctx, `SELECT count(*),max(recorded_at) FROM checkpoint_damage_diagnoses WHERE checkpoint_id=$1`, id).Scan(&count, &latest); e != nil {
+		return e
+	}
+	if count >= checkpointDamageDiagnosisLimit || latest.Valid && now.Sub(latest.Time) < p.D5Spacing() {
+		return ErrConflict
+	}
+	return nil
+}
+
+// CheckpointDamageProbe issues (or re-issues, while it is still valid) the
+// damage probe challenge for the node's own resume operation and a grant for
+// it. The resume must be the machine's current one, still pre-claim
+// ('resuming' with compute held, as for the refusal probe), with no recorded
+// refusal observation: a refusal the helper could answer is not damage
+// evidence.
+func (s *Store) CheckpointDamageProbe(ctx context.Context, leaf *x509.Certificate, operation, hash string) (hostruntime.CheckpointDamageProbe, executiongrant.Grant, error) {
+	var q hostruntime.CheckpointDamageProbe
+	var grant executiongrant.Grant
+	if !commandID.MatchString(operation) || !commandHash.MatchString(hash) {
+		return q, grant, ErrInvalid
+	}
+	if s.signer == nil {
+		return q, grant, ErrNoCapacity
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return q, grant, e
+	}
+	defer tx.Rollback()
+	var checkpointID string
+	if e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE resume_operation_id=$1`, operation).Scan(&checkpointID); e != nil {
+		return q, grant, ErrUnauthorized
+	}
+	r, e := checkpointNode(ctx, tx, leaf, checkpointID)
+	if e != nil {
+		return q, grant, e
+	}
+	if _, e = checkpointPrelaunchCurrent(ctx, tx, r); e != nil {
+		return q, grant, e
+	}
+	if r.State != "resuming" || r.ResumeCommand.SHA256() != hash || r.RefusalObservation != nil {
+		return q, grant, ErrConflict
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return q, grant, e
+	}
+	now = now.UTC()
+	if e = checkpointDamageDue(ctx, tx, r.ID, now, s.checkpointDamagePolicy()); e != nil {
+		return q, grant, e
+	}
+	var raw []byte
+	e = tx.QueryRowContext(ctx, `SELECT probe FROM checkpoint_damage_probes WHERE checkpoint_id=$1 FOR UPDATE`, r.ID).Scan(&raw)
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return q, grant, e
+	}
+	var pending hostruntime.CheckpointDamageProbe
+	if e == nil && json.Unmarshal(raw, &pending) == nil && pending.ValidAt(now) && sameCheckpointJSON(pending.Resume, r.ResumeCommand.CheckpointResume) {
+		q = pending
+	} else {
+		challenge, e := id()
+		if e != nil {
+			return q, grant, e
+		}
+		q = hostruntime.CheckpointDamageProbe{Version: 1, ChallengeID: challenge, Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: *r.ResumeCommand.CheckpointResume, IssuedAt: now, ExpiresAt: now.Add(hostruntime.CheckpointDamageProbeWindow)}
+		if !q.Valid() {
+			return q, grant, ErrConflict
+		}
+		body, _ := json.Marshal(q)
+		if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_damage_probes(checkpoint_id,challenge_id,probe,issued_at,expires_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(checkpoint_id) DO UPDATE SET challenge_id=EXCLUDED.challenge_id,probe=EXCLUDED.probe,issued_at=EXCLUDED.issued_at,expires_at=EXCLUDED.expires_at`, r.ID, q.ChallengeID, string(body), q.IssuedAt, q.ExpiresAt); e != nil {
+			return q, grant, e
+		}
+	}
+	grant, e = s.signer.SignCheckpoint(executiongrant.CheckpointDamageProbeScope, q.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, operation, now, q.ExpiresAt)
+	if e != nil {
+		return q, grant, e
+	}
+	return q, grant, tx.Commit()
+}
+
+// ObserveCheckpointDamage records the helper's diagnosis for the pending
+// probe of the node's own checkpoint, once. A replay of the same observation
+// answers replay=true; another observation for a recorded challenge is a
+// conflict. It changes no checkpoint, machine or hold.
+func (s *Store) ObserveCheckpointDamage(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointDamageObservation) (hostruntime.CheckpointDamageObservation, bool, error) {
+	var zero hostruntime.CheckpointDamageObservation
+	if !input.ValidFor(input.Probe) {
+		return zero, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return zero, false, e
+	}
+	defer tx.Rollback()
+	r, e := checkpointNode(ctx, tx, leaf, input.Probe.Resume.Manifest.CheckpointID)
+	if e != nil {
+		return zero, false, e
+	}
+	var recorded []byte
+	var recordedCheckpoint string
+	e = tx.QueryRowContext(ctx, `SELECT checkpoint_id,observation FROM checkpoint_damage_diagnoses WHERE challenge_id=$1`, input.Probe.ChallengeID).Scan(&recordedCheckpoint, &recorded)
+	if e == nil {
+		var old hostruntime.CheckpointDamageObservation
+		if recordedCheckpoint != r.ID || json.Unmarshal(recorded, &old) != nil || !sameCheckpointJSON(old, input) {
+			return zero, false, ErrConflict
+		}
+		return old, true, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return zero, false, e
+	}
+	m, e := checkpointPrelaunchCurrent(ctx, tx, r)
+	if e != nil {
+		return zero, false, e
+	}
+	if r.State != "resuming" || r.RefusalObservation != nil || !sameCheckpointJSON(input.Probe.Resume, r.ResumeCommand.CheckpointResume) {
+		return zero, false, ErrConflict
+	}
+	var raw []byte
+	if e = tx.QueryRowContext(ctx, `SELECT probe FROM checkpoint_damage_probes WHERE checkpoint_id=$1 FOR UPDATE`, r.ID).Scan(&raw); errors.Is(e, sql.ErrNoRows) {
+		return zero, false, ErrConflict
+	} else if e != nil {
+		return zero, false, e
+	}
+	var pending hostruntime.CheckpointDamageProbe
+	if json.Unmarshal(raw, &pending) != nil || pending.SHA256() != input.Probe.SHA256() {
+		return zero, false, ErrConflict
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return zero, false, e
+	}
+	now = now.UTC()
+	if !input.Probe.ValidAt(now) || input.Diagnosis.ObservedAt.After(now.Add(5*time.Second)) {
+		return zero, false, ErrConflict
+	}
+	if e = checkpointDamageDue(ctx, tx, r.ID, now, s.checkpointDamagePolicy()); e != nil {
+		return zero, false, e
+	}
+	d := input.Diagnosis
+	body, _ := json.Marshal(input)
+	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_damage_diagnoses(challenge_id,checkpoint_id,machine_id,project_id,node_id,trigger,class,diagnosis_sha256,observation) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, input.Probe.ChallengeID, r.ID, m.ID, r.ProjectID, r.NodeID, d.Trigger, d.Class, d.SHA256(), string(body)); e != nil {
+		return zero, false, e
+	}
+	return input, false, tx.Commit()
+}
+
+// CheckpointDamageRecord is one recorded diagnosis, as operators read it.
+type CheckpointDamageRecord struct {
+	ChallengeID     string                     `json:"challenge_id"`
+	CheckpointID    string                     `json:"checkpoint_id"`
+	NodeID          string                     `json:"node_id"`
+	Trigger         string                     `json:"trigger"`
+	Class           string                     `json:"class"`
+	DiagnosisSHA256 string                     `json:"diagnosis_sha256"`
+	Diagnosis       checkpoint.DamageDiagnosis `json:"diagnosis"`
+	RecordedAt      time.Time                  `json:"recorded_at"`
+}
+
+// CheckpointDamageSummary is the per-checkpoint reading of its diagnoses
+// under the configured policy: the latest class, the Q4e persistence of a
+// read failure, the disk pair a cold restart could use, and the notice S2
+// will show the tenant (Q1). It is evidence, not authority.
+type CheckpointDamageSummary struct {
+	CheckpointID   string                         `json:"checkpoint_id"`
+	Diagnoses      int                            `json:"diagnoses"`
+	LatestClass    string                         `json:"latest_class"`
+	D5Persistent   bool                           `json:"d5_persistent"`
+	RecoverySource string                         `json:"recovery_source,omitempty"`
+	TenantNotice   *checkpoint.DamageTenantNotice `json:"tenant_notice,omitempty"`
+}
+
+// CheckpointDamageReport is the operator read of one machine's diagnoses.
+type CheckpointDamageReport struct {
+	MachineID   string                    `json:"machine_id"`
+	Policy      checkpoint.DamagePolicy   `json:"policy"`
+	Checkpoints []CheckpointDamageSummary `json:"checkpoints"`
+	Diagnoses   []CheckpointDamageRecord  `json:"diagnoses"`
+}
+
+// CheckpointDamageDiagnoses is the platform operator's read of the recorded
+// damage diagnoses of one machine, newest first (at most
+// checkpointDamageReadLimit). Only a platform administrator may read it:
+// diagnoses carry object identities and errno classes that tenants never
+// see (§4.3). It changes nothing.
+func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine string) (CheckpointDamageReport, error) {
+	var out CheckpointDamageReport
+	if !text(actor, 128) || !commandID.MatchString(machine) {
+		return out, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		return out, e
+	}
+	defer tx.Rollback()
+	if e = admin(ctx, tx, actor); e != nil {
+		return out, e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1`, machine).Scan(&out.MachineID); errors.Is(e, sql.ErrNoRows) {
+		return out, ErrUnauthorized
+	} else if e != nil {
+		return out, e
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT challenge_id,checkpoint_id,node_id,trigger,class,diagnosis_sha256,observation,recorded_at FROM checkpoint_damage_diagnoses WHERE machine_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, machine, checkpointDamageReadLimit)
+	if e != nil {
+		return out, e
+	}
+	defer rows.Close()
+	out.Diagnoses = []CheckpointDamageRecord{}
+	byCheckpoint := map[string][]checkpoint.DamageDiagnosis{}
+	var order []string
+	for rows.Next() {
+		var r CheckpointDamageRecord
+		var raw []byte
+		if e = rows.Scan(&r.ChallengeID, &r.CheckpointID, &r.NodeID, &r.Trigger, &r.Class, &r.DiagnosisSHA256, &raw, &r.RecordedAt); e != nil {
+			return out, e
+		}
+		var o hostruntime.CheckpointDamageObservation
+		if json.Unmarshal(raw, &o) != nil || !o.Diagnosis.Valid() || o.Diagnosis.Class != r.Class || o.Diagnosis.CheckpointID != r.CheckpointID || o.Diagnosis.SHA256() != r.DiagnosisSHA256 {
+			return out, ErrConflict
+		}
+		r.Diagnosis, r.RecordedAt = o.Diagnosis, r.RecordedAt.UTC()
+		out.Diagnoses = append(out.Diagnoses, r)
+		if _, ok := byCheckpoint[r.CheckpointID]; !ok {
+			order = append(order, r.CheckpointID)
+		}
+		byCheckpoint[r.CheckpointID] = append(byCheckpoint[r.CheckpointID], o.Diagnosis)
+	}
+	if e = rows.Err(); e != nil {
+		return out, e
+	}
+	policy := s.checkpointDamagePolicy()
+	out.Policy = policy
+	out.Checkpoints = []CheckpointDamageSummary{}
+	for _, id := range order {
+		diagnoses := byCheckpoint[id]
+		latest := diagnoses[0] // rows are newest first
+		summary := CheckpointDamageSummary{CheckpointID: id, Diagnoses: len(diagnoses), LatestClass: latest.Class, D5Persistent: checkpoint.DamageD5Persistent(diagnoses, policy), RecoverySource: checkpoint.DamageRecoverySource(latest)}
+		if notice, ok := checkpoint.DamageTenantNoticeFor(latest); ok {
+			summary.TenantNotice = &notice
+		}
+		out.Checkpoints = append(out.Checkpoints, summary)
+	}
+	return out, tx.Commit()
+}

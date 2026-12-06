@@ -232,6 +232,10 @@ type Client struct {
 	lock            *os.File
 
 	checkpointRefusalObserver  CheckpointRefusalObserver
+	// checkpointDamageObserver is the CKP-10 S1 helper damage probe;
+	// checkpointDamageProbedAt (lifecycleMu) spaces its CP requests.
+	checkpointDamageObserver CheckpointDamageObserver
+	checkpointDamageProbedAt map[string]time.Time
 	checkpointRecoveryObserver CheckpointRecoveryObserver
 	checkpointRecoveryCursor   string
 	// suspendRecoveryObserver is the CKP-105 S2 helper probe;
