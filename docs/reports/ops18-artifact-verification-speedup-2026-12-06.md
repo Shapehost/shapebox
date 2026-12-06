@@ -186,6 +186,15 @@ previous one-GET-at-a-time behaviour.
   client tools (`LABCI_PG=1`, no skips). Plain run and `-race`, both
   `GO-TEST-RC=0`, no data race. `gofmt` and `go vet` (also with
   `-tags artifactscale`) are clean.
-- Mutation pass: see the PR. It ran 16 mutants, including a chunk skipped under
-  concurrency, the per-chunk check skipped under read-ahead, failures reported
-  in completion order and a failed chunk cached as verified.
+- Mutation pass at the PR head: 16 mutants, **16 killed**, none invalid. They
+  were: a chunk skipped under concurrency (stale slot bytes), the per-chunk
+  check skipped under read-ahead, zero chunk not cleared, gzip stored digest
+  unchecked, gzip trailing bytes unchecked, multistream gzip, cache key without
+  scope, cache key without logical digest, a failed chunk cached as verified,
+  an evicted cache buffer reused while still read, failures in completion
+  order, the first error by completion, cancellation reported as an artifact
+  failure, unbounded read-ahead, a cache without scope accepted, and a fixed
+  store pool. "First error by completion" was killed by a test deadlock
+  (5 min timeout), not an assertion. "Cancellation reported as failure"
+  survived the first pass. It is killed by
+  `TestVerifyArtifactsCancellationWithEveryReferenceInFlight`, added for it.
