@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -89,7 +90,14 @@ func (s *Store) requestTransitionOwnershipObservation(ctx context.Context, actor
 	if err != nil {
 		return q, grant, err
 	}
-	return q, grant, tx.Commit()
+	// SEC-07 (audit design §2.2, checkpoint.transition.*): the read changes no
+	// state, but the grant is step-up administrator authority for a helper
+	// read on the host, so its issue is recorded as the last step. A grant
+	// that cannot be recorded is never returned.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "checkpoint.transition.observe", audit.OutcomeAccepted).Target(project, machine).Operation(r.Command.OperationID).With("checkpoint_id", checkpointID, "challenge_id", challenge)); err != nil {
+		return hostruntime.TransitionOwnershipObservationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, grant, nil
 }
 
 func (s *Store) completeTransitionOwnershipObservation(ctx context.Context, leaf *x509.Certificate, result hostruntime.TransitionOwnershipObservationResult) (bool, error) {
