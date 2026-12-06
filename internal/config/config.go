@@ -68,11 +68,22 @@ type Config struct {
 	Listen                     string   `json:"listen"`
 	ExternalOrigin             string   `json:"external_origin"`
 	DatabaseURLFile            string   `json:"database_url_file"`
-	TLSCertFile                string   `json:"tls_cert_file"`
-	TLSKeyFile                 string   `json:"tls_key_file"`
-	DevLoopback                bool     `json:"dev_loopback"`
-	NodeCACertFile             string   `json:"node_ca_cert_file"`
-	NodeCAKeyFile              string   `json:"node_ca_key_file"`
+	// DatabaseRuntimeRole and MigrationDatabaseURLFile turn on the database
+	// role split (SEC-07, docs/operator/audit.md#database-role-split). Both
+	// or neither. With the split, database_url_file logs in as
+	// DatabaseRuntimeRole, which may only append audit events; the control
+	// plane does not migrate, and refuses to start unless the schema is
+	// current and the role is safe. MigrationDatabaseURLFile holds the owner
+	// (migration) role's URL for `vmctl db migrate` and
+	// `control-plane-recovery restore`; it must be owned by another account,
+	// and the control plane refuses to start if it can read it.
+	DatabaseRuntimeRole      string `json:"database_runtime_role,omitempty"`
+	MigrationDatabaseURLFile string `json:"migration_database_url_file,omitempty"`
+	TLSCertFile              string `json:"tls_cert_file"`
+	TLSKeyFile               string `json:"tls_key_file"`
+	DevLoopback              bool   `json:"dev_loopback"`
+	NodeCACertFile           string `json:"node_ca_cert_file"`
+	NodeCAKeyFile            string `json:"node_ca_key_file"`
 	// NodeCAVerifyCertFiles are verify-only node CA certificates (OPS-05 K2,
 	// docs/design/authority-key-rotation.md §2.3): node client certificates
 	// may chain to them, but the control plane never signs with them and
@@ -235,6 +246,9 @@ func (c Config) Validate() error {
 	if !filepath.IsAbs(c.DatabaseURLFile) {
 		return errors.New("database_url_file must be absolute")
 	}
+	if e := c.validateRoleSplit(); e != nil {
+		return e
+	}
 	if c.DevLoopback {
 		ip := net.ParseIP(host)
 		remote := net.ParseIP(origin.Hostname())
@@ -244,6 +258,32 @@ func (c Config) Validate() error {
 	} else {
 		if origin.Scheme != "https" || !filepath.IsAbs(c.TLSCertFile) || !filepath.IsAbs(c.TLSKeyFile) {
 			return errors.New("TLS files and HTTPS origin required")
+		}
+	}
+	return nil
+}
+
+// RoleSplit reports whether the database role split is configured.
+func (c Config) RoleSplit() bool { return c.DatabaseRuntimeRole != "" }
+
+var runtimeRoleName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
+func (c Config) validateRoleSplit() error {
+	if c.DatabaseRuntimeRole == "" && c.MigrationDatabaseURLFile == "" {
+		return nil
+	}
+	if c.DatabaseRuntimeRole == "" || c.MigrationDatabaseURLFile == "" {
+		return errors.New("database_runtime_role and migration_database_url_file must be set together")
+	}
+	if !runtimeRoleName.MatchString(c.DatabaseRuntimeRole) {
+		return errors.New("database_runtime_role must be a lower-case unquoted PostgreSQL identifier")
+	}
+	if !filepath.IsAbs(c.MigrationDatabaseURLFile) || filepath.Clean(c.MigrationDatabaseURLFile) != c.MigrationDatabaseURLFile {
+		return errors.New("migration_database_url_file must be a clean absolute path")
+	}
+	for _, other := range []string{c.DatabaseURLFile, c.TLSCertFile, c.TLSKeyFile, c.NodeCACertFile, c.NodeCAKeyFile, c.ExecutionSigningKeyFile, c.RecoveryReceiptFile} {
+		if other == c.MigrationDatabaseURLFile {
+			return errors.New("migration_database_url_file must be separate from other installation files")
 		}
 	}
 	return nil
