@@ -51,7 +51,7 @@ var sec15AllScopes = []string{
 	CheckpointTransitionOwnershipObservationScope, CheckpointTransitionCleanupScope, CheckpointTransitionCollectScope,
 	CheckpointTransitionTerminalPrepareScope, CheckpointTransitionTerminalScope, CheckpointTransitionResumeScope, CheckpointTransitionPrepareScope,
 	CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCollectScope, CheckpointCleanupScope,
-	CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointSuspendRecoveryProbeScope, CheckpointSuspendAbortScope, CheckpointAbortScope,
+	CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointSuspendRecoveryProbeScope, CheckpointSuspendAbortScope, CheckpointSuspendResidueDisposalScope, CheckpointAbortScope,
 	CheckpointResumeDisposalScope, CheckpointResumeDisposalPrepareScope, CheckpointResumeRetirementScope, CheckpointResumeRetirementPrepareScope,
 	CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope,
 }
@@ -167,7 +167,7 @@ func sec15Part4Verifiers(t *testing.T) []sec15Verifier {
 	}
 	for _, scope := range []string{
 		CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCollectScope, CheckpointCleanupScope,
-		CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointSuspendRecoveryProbeScope, CheckpointSuspendAbortScope, CheckpointAbortScope,
+		CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointSuspendRecoveryProbeScope, CheckpointSuspendAbortScope, CheckpointSuspendResidueDisposalScope, CheckpointAbortScope,
 		CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope,
 		CheckpointTransitionCleanupScope, CheckpointTransitionCollectScope, CheckpointTransitionOwnershipObservationScope, CheckpointTransitionResumeScope,
 		RebootCollectionScope, RebootPreparedRetirementScope, RebootRetirementScope, QualificationProvenanceAcceptScope,

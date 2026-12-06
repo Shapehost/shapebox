@@ -19,7 +19,9 @@ package localhelper
 // current generation by design and rely on their journals. The read-only
 // suspend recovery probe (CKP-105 follow-up S2) is historical too: it must
 // observe an owner that a helper restart or a reboot lost. The suspend abort
-// (S3) binds the current generation: it acts on a live paused guest.
+// (S3) binds the current generation: it acts on a live paused guest. The R4
+// residue disposal (S5b) is historical: no guest is involved, and its owner is
+// the one a helper restart or a reboot lost.
 
 import (
 	"bytes"
@@ -59,7 +61,7 @@ var sec15P4Scopes = []string{
 	executiongrant.CheckpointTransitionOwnershipObservationScope, executiongrant.CheckpointTransitionCleanupScope, executiongrant.CheckpointTransitionCollectScope,
 	executiongrant.CheckpointTransitionTerminalPrepareScope, executiongrant.CheckpointTransitionTerminalScope, executiongrant.CheckpointTransitionResumeScope, executiongrant.CheckpointTransitionPrepareScope,
 	executiongrant.CheckpointDiscoveryScope, executiongrant.CheckpointSuspendScope, executiongrant.CheckpointResumeScope, executiongrant.CheckpointCollectScope, executiongrant.CheckpointCleanupScope,
-	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointSuspendAbortScope, executiongrant.CheckpointAbortScope,
+	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointSuspendAbortScope, executiongrant.CheckpointSuspendResidueDisposalScope, executiongrant.CheckpointAbortScope,
 	executiongrant.CheckpointResumeDisposalScope, executiongrant.CheckpointResumeDisposalPrepareScope, executiongrant.CheckpointResumeRetirementScope, executiongrant.CheckpointResumeRetirementPrepareScope,
 	executiongrant.CheckpointColdRecoveryScope, executiongrant.CheckpointColdDisposalScope, executiongrant.CheckpointColdLaunchRecoveryScope, executiongrant.CheckpointColdContainedRecoveryScope,
 }
@@ -170,6 +172,21 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) { return runtimeObservation(), nil }}
 			},
 			post: sec15P4Post(checkpointPrefix + "suspend-abort"), calls: func() int { return f.calls }})
+	}
+	{
+		// CKP-105 follow-up S5b: the R4 residue disposal binds the disposal
+		// operation and is historical at the helper (the owner a helper
+		// restart or a reboot lost is exactly R4).
+		s := sec15Signer(t)
+		c := helperSuspendDisposalCommand()
+		src := c.Suspend().Source
+		f := &suspendDisposerFake{}
+		out = append(out, sec15P4Route{name: "checkpoint-suspend-residue-dispose", scope: executiongrant.CheckpointSuspendResidueDisposalScope, hash: c.SHA256(), node: src.NodeID, generation: src.NodeGenerationSHA256, operation: c.OperationID, signer: s,
+			body: func(g executiongrant.Grant) any { return RuntimeSuspendResidueDisposalRequest{Command: c, Grant: g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(checkpointPrefix + "suspend-residue-dispose"), calls: func() int { return f.calls }})
 	}
 	{
 		s := sec15Signer(t)
@@ -319,7 +336,7 @@ func sec15P4StrictBodies(t *testing.T, raw []byte) (roundTrip []byte, refused ma
 
 func TestSEC15Part4HelperRoutesBindExactlyTheirFamily(t *testing.T) {
 	routes := sec15P4Routes(t)
-	if len(routes) != 10 {
+	if len(routes) != 11 {
 		t.Fatal("routes", len(routes))
 	}
 	for _, r := range routes {

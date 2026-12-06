@@ -37,17 +37,20 @@ func SettledSuspendFamily(name string) bool {
 // VerifySettledSuspendHistory is read-only terminal evidence (CKP-105 S5a,
 // docs/design/checkpoint-post-pause-recovery.md §5 and §10.4) that an owner's
 // whole checkpoint history is suspends that failed after their intent and were
-// aborted back to running (S3). Such an owner is an ordinary owner again: the
-// lifecycle fence admits it (settledSuspendJournal), so its stop, delete and
+// aborted back to running (S3), or whose R4 residue the platform operator
+// disposed of (S5b: a dead owner that left service by delete). A settled
+// abort's owner is an ordinary owner again: the
+// lifecycle fence admits it (settledSuspendJournalKinds), so its stop, delete and
 // shutdown records are the ordinary ones, and a caller that accepts this
 // history judges its runtimes, routes and disks by the ordinary rules.
 //
 // It accepts exactly:
-//   - a persistent-checkpoints journal of complete settled triples (intent,
-//     abort intent, abort receipt) and nothing else, validated by the live
-//     projection reader, bound to this owner;
-//   - for each settled suspend, the jail snapshot outputs its abort removed
-//     are absent;
+//   - a persistent-checkpoints journal of complete settled suspends (intent,
+//     abort intent, abort receipt; or intent, disposal intent, disposal
+//     receipt, with the abort intent a helper crash left) and nothing else,
+//     validated by the live projection reader, bound to this owner;
+//   - for each settled suspend, the jail snapshot outputs its abort or
+//     disposal removed are absent;
 //   - the capture staging and store roots, when present, empty: nothing was
 //     published and no capture remains;
 //   - no other checkpoint family.
@@ -109,13 +112,23 @@ func VerifySettledSuspendHistory(ctx context.Context, workspace string) error {
 		return err
 	}
 	// present is false exactly when every journal name is one of a settled
-	// triple (checkpoint_projection.go).
-	if g.present || len(g.settledSuspends) == 0 || 3*len(g.settledSuspends) != len(names) || len(g.suspends) != 0 || len(g.suspendAborts) != len(g.suspendAborted) {
+	// suspend's (checkpoint_projection.go).
+	if g.present || len(g.settledSuspends) == 0 || g.settledNames != len(names) || len(g.suspends) != 0 || len(g.suspendAborted)+len(g.suspendFailed) != len(g.settledSuspends) || len(g.suspendDisposals) != len(g.suspendFailed) {
 		return ErrRecoveryRequired
 	}
 	for id, s := range g.settledSuspends {
-		r := g.suspendAborted[id]
-		if s.Source.DiskOwnerOperationID != owner || s.ColdOrigin != nil || r.Runtime.OperationID != s.Source.StartOperationID {
+		if s.Source.DiskOwnerOperationID != owner || s.ColdOrigin != nil {
+			return ErrRecoveryRequired
+		}
+		if r, aborted := g.suspendAborted[id]; aborted {
+			if r.Runtime.OperationID != s.Source.StartOperationID {
+				return ErrRecoveryRequired
+			}
+		} else if _, failed := g.suspendFailed[id]; !failed {
+			return ErrRecoveryRequired
+		} else if c, intent := g.suspendAborts[id]; intent && c.Suspend().SHA256() != s.SHA256() {
+			// CKP-105 S5b: an abort intent beside a settled failure is the
+			// one a helper crash left without its receipt.
 			return ErrRecoveryRequired
 		}
 		jail := filepath.Join(workspace, "persistent-disks", s.Source.StartOperationID, "jails", "firecracker", s.Source.StartOperationID, "root")

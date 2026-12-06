@@ -113,6 +113,7 @@ func helperRoutes() []helperRoute {
 	add(envelope, newOf[RuntimeCheckpointRecoveryRequest](), ckp+"recovery-probe")
 	add(envelope, newOf[RuntimeSuspendRecoveryProbeRequest](), ckp+"suspend-recovery-probe")
 	add(transient, newOf[RuntimeSuspendAbortRequest](), ckp+"suspend-abort", ckp+"suspend-abort-lookup")
+	add(transient, newOf[RuntimeSuspendResidueDisposalRequest](), ckp+"suspend-residue-dispose", ckp+"suspend-residue-dispose-lookup")
 	add(transient, newOf[checkpointResumeDisposalLookupRequest](), ckp+"resume-disposal-lookup")
 	add(transient, newOf[checkpointResumeDisposalPrepareRequest](), ckp+"resume-disposal-prepare")
 	add(transient, newOf[checkpointResumeDisposalExecuteRequest](), ckp+"resume-disposal")

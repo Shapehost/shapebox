@@ -221,6 +221,19 @@ func (m *PersistentManager) probeSuspendRecovery(ctx context.Context, q SuspendR
 			// read next sees its final outputs.
 			owner, runtime, jailfd = live.observeSuspendResidueOwner(ctx)
 		}
+	} else {
+		// CKP-105 S5b: no session (a helper restart lost the owner). The jail
+		// snapshot outputs the suspend left are still on disk in the dead
+		// owner's jail; the R4 observation names them so that the disposal
+		// can remove them by identity. A jail that does not bind to the
+		// source's prepared record is unaccountable.
+		fd, closeJail, err := openSuspendSourceJail(m.p, q.Suspend)
+		if err != nil {
+			foreign = true
+		} else {
+			defer closeJail()
+			jailfd = fd
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return zero, err

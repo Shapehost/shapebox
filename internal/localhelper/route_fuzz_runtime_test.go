@@ -34,6 +34,7 @@ var _ persistentRuntime = (*fuzzRuntime)(nil)
 var _ checkpointColdContainedRecoverer = (*fuzzRuntime)(nil)
 var _ runtimeSuspendRecoveryObserver = (*fuzzRuntime)(nil)
 var _ runtimeSuspendAborter = (*fuzzRuntime)(nil)
+var _ runtimeSuspendResidueDisposer = (*fuzzRuntime)(nil)
 var _ checkpointColdDisposer = (*fuzzRuntime)(nil)
 var _ checkpointColdLaunchRecoverer = (*fuzzRuntime)(nil)
 var _ checkpointColdRuntime = (*fuzzRuntime)(nil)
@@ -516,6 +517,16 @@ func (f *fuzzRuntime) ProbeCheckpointRecovery(context.Context, hostruntime.Check
 func (f *fuzzRuntime) AbortSuspendReceipt(context.Context, hostruntime.SuspendAbortCommand) (r0 hostruntime.ExecutedReceipt[hostruntime.SuspendAbortResult], r1 error) {
 	f.reached("AbortSuspendReceipt")
 	r1 = errFuzzRuntime
+	return
+}
+func (f *fuzzRuntime) DisposeSuspendResidueReceipt(context.Context, hostruntime.SuspendResidueDisposalCommand) (r0 hostruntime.ExecutedReceipt[hostruntime.SuspendResidueDisposalResult], r1 error) {
+	f.reached("DisposeSuspendResidueReceipt")
+	r1 = errFuzzRuntime
+	return
+}
+func (f *fuzzRuntime) LookupSuspendResidueDisposal(context.Context, hostruntime.SuspendResidueDisposalCommand) (r0 hostruntime.SuspendResidueDisposalResult, r1 bool, r2 bool, r3 error) {
+	f.reached("LookupSuspendResidueDisposal")
+	r3 = errFuzzRuntime
 	return
 }
 func (f *fuzzRuntime) LookupSuspendAbort(context.Context, hostruntime.SuspendAbortCommand) (r0 hostruntime.SuspendAbortResult, r1 bool, r2 bool, r3 error) {
