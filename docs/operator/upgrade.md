@@ -576,6 +576,18 @@ the node logs `helper_unavailable`; nothing changes on the host either way.
 It was proposed as `0089` and renumbered after #963 took that number, then
 to `0091` after #957 took `0090`.
 
+CKP-105 follow-up slice S3 (host abort of a failed suspend,
+[post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.3)
+adds the helper routes `checkpoints/suspend-abort` and
+`checkpoints/suspend-abort-lookup`, the grant scope
+`linux_checkpoint_suspend_abort`, and two helper journal records beside a
+retained suspend intent, `<suspend>.suspend-abort-intent.json` and
+`<suspend>.suspend-aborted.json`. No migration and no control-plane change:
+until slice S4 no control plane issues the command, so an upgraded helper
+behaves as before. Downgrade: once a helper has written either record, an
+older helper refuses that owner's checkpoint journal (it knows neither name),
+and so does the reboot inventory until slice S5 accepts the settled records.
+
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
 control plane first: a D1 control plane accepts such an owner without binding

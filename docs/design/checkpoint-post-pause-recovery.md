@@ -2,10 +2,11 @@
 
 Status: **Accepted (owner decisions of 2026-12-05, recorded in §8). Slices S0 and S1
 implemented in [#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged); S2
-implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2).** S3–S6 are not implemented. #791 was design only.
+implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2); S3 implemented in
+[#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM) (§10.3).** S4–S6 are not implemented. #791 was design only.
 The owner accepted option B carried out as A, with D as the fallback (§4), and answered Q1–Q6
 (§8). Sections that said **HUMAN** now cite the decision. §7 is adjusted to the answers. §10
-records how S0, S1 and S2 were built.
+records how S0–S3 were built.
 
 Base: `codex/network-retention-integration` at `6a969415` (#784 merged as `ff9f4ad5`). Every
 `path:line` citation is against that commit, and still holds at `c4dbe458` (#790 changed only
@@ -683,7 +684,7 @@ exists, and their slices record that gap instead of using the fault build.
 | **S0** facts, test only | `classifySuspendResidue` and its DTOs, unused. A table of **every** return after `persistent_checkpoint_manager.go:175` and `checkpoint_backend_linux.go:162`, each mapped to its expected class. Fake backends extend `TestCheckpointPauseAndSnapshotFailureIsFinalAndNamed` (`internal/hostruntime/checkpoint_backend_linux_test.go:274`). The publication boundaries come from the store's `boundaryFault` points (`internal/checkpoint/store.go:572`, `:596`, `:600`, `:612`, `:617`) → R2 | Each return point gets its class. Mutants: drop the stage check, drop the provenance check, accept `nlink > 1`, treat a readable pidfd as alive, accept a residue name outside the fixed set; each is killed by a named test | Real-Firecracker v1.16.0 pins (lab window, Q3): (a) `Inspect` after a cut `CreateFullSnapshot` answers only after the snapshot finishes; (b) `Paused` → `Resumed` after a completed and after a cut snapshot leaves the same PID and start ticks with the guest `Running`; (c) the `io.max` limit (lab-only `io` delegation override) makes the snapshot outlast the 30 s grant. Only if it cannot, the `-tags ckp105fault` build cuts the create after `Pause`; that evidence counts for S0 alone |
 | **S1** typed failure, no state change | helper stages and `intent_retained`; the cause header on suspend 409; the node stops retrying and reports `suspend-failure`; CP column `suspend_failure` (migration part 1), `vmctl` field, alert; typed lifecycle-lookup answer | Unit tests: stage mapping and the header bound. Node tests: no `suspend` call after `intent_retained`; a 404 is dropped. PG tests: the report is recorded once, a second differing one is refused, a different node or project is refused. Skew: old CP, old node | A fault window on lab02 with the `io.max` method on a frozen release (not the fault build): the typed stage `snapshot_create`, one report, no 2 s loop, the alert fires, `helper probe rejected` is replaced by the typed answer |
 | **S2** read-only probe (built, §10.2) | helper probe route; node delivery behind the capability; CP probe and observed, the `suspend_recovery_required` transition for R2–R4 and unclassifiable (migration part 2) | Every class from S0 driven through real root records. Stale-challenge, wrong-scope and wrong-node grants refused. Authorization matrix: node B cannot probe node A's checkpoint, and project Y cannot read project X (`internal/httpapi/authz_node_matrix_integration_test.go`). An old helper's 404 is logged and changes nothing | The window from S1 (same `io.max` method), continued: the observation is R1 and its residue lists the two jail outputs. Nothing changes |
-| **S3** host abort | helper `suspend-abort` and lookup; projection, `Suspend` and `Publish` rules (§4.4); clock sync; the receipt | The crash matrix of §4.5 at every step, with a fake Firecracker for the API and a real root store and journal. Replay returns the receipt. An expired grant is refused before the journal. A stale observation is refused. Residue identity substituted (inode swap, a hard link, a symlink) is refused. A publication trace that appears between probe and abort is refused. A second suspend of the same source is admitted only after the receipt. Stop, delete, restart and helper shutdown of a settled-abort owner, both a create-operation owner and a resumed one, through the settled predicate (§4.4). An old projection refuses the new suffixes. Mutants: resume before removal; removal before the store-trace check; the replay exception applied without an abort intent; removal outside the fixed set; a missing object accepted without the intent; settled intent still counted in `sourceSeen` | — (a host-only slice; its lab evidence comes with S4) |
+| **S3** host abort (built, §10.3) | helper `suspend-abort` and lookup; projection, `Suspend` and `Publish` rules (§4.4); clock sync; the receipt | The crash matrix of §4.5 at every step, with a fake Firecracker for the API and a real root store and journal. Replay returns the receipt. An expired grant is refused before the journal. A stale observation is refused. Residue identity substituted (inode swap, a hard link, a symlink) is refused. A publication trace that appears between probe and abort is refused. A second suspend of the same source is admitted only after the receipt. Stop, delete, restart and helper shutdown of a settled-abort owner, both a create-operation owner and a resumed one, through the settled predicate (§4.4). An old projection refuses the new suffixes. Mutants: resume before removal; removal before the store-trace check; the replay exception applied without an abort intent; removal outside the fixed set; a missing object accepted without the intent; settled intent still counted in `sourceSeen` | — (a host-only slice; its lab evidence comes with S4) |
 | **S4** CP abort, end to end | migration states and columns; admission API and `vmctl`, admitted by a project writer only (Q1); authorize with historical authority; complete with exactly-once release, the suspend operation `failed` with its tenant-visible reason (Q2); node flush with the lost-response lookup. No automatic re-suspend: the tenant re-issues it (Q5) | PG state machine. A viewer and a platform operator without project membership are refused admission; the reason on the failed operation carries no host detail. Idempotency (same key, different body → conflict). Concurrent admission and delete or stop. The reservation released once. Machine desired and observed states. Operation statuses. The authorization matrix for every route through real records (the #590 lesson). Skew: no capability → no delivery | lab02 window with the S0 fault: suspend → `suspend_failure` → probe R1 → `abort-suspend` → `suspend_aborted`. The continuity tool (E.2 nonce) shows the **same guest boot ID, PID, start ticks and marker**, and its counter advanced: no resurrection. The jail outputs are absent and the store has no entry. The checkpoint reservation is released. Then a **tenant-issued** ordinary **suspend and resume of the same machine succeeds** (E.4/F.3) |
 | **S5** D fallback and reboot | `suspend-residue-dispose` for R4 and `.suspend-failed.json`, admitted by the **platform operator only** (Q6), never by a project member; operator read of R2/R3, with R2 routed to the CKP-10 operator disposal (Q4); after the disposal the `recovery_required` machine leaves service **by delete only** (Q6): delete must accept a disposed R4 checkpoint, and no restart, start or `persistent-recovery` path may return it to service; inventory acceptance of settled triples and failures, and the typed refusal (§5) | Inventory golden tests for each settled shape. The typed refusal for each unsettled shape. Disposal crash between unlinks. Helper restart during an abort → R4 → disposal → dead owner. A project writer is refused the disposal; after it, start and restart are refused and delete succeeds | lab02: an abort window followed by a reboot. Reboot registration accepts the owner. A helper restart during a paused R1 → R4 → operator disposal receipt → the machine is `recovery_required`, its holds are kept until the delete, and the delete settles it |
 | **S6** | R3 roll-forward: the helper rebuilds the receipt from the store's ownership proof (Q4, allowed); R2 routed into the CKP-10 operator disposal (Q4). Automatic abort admission is not adopted (Q1) | The rebuilt receipt equals what the lost write would have written, bound to the ownership proof; a missing or foreign proof refuses. R2 reaches CKP-10's disposal and nothing else | R3 needs a receipt-write fault; it has no frozen-release fault method yet (Q3 counts the fault build for S0 only) |
@@ -745,7 +746,7 @@ The questions as they were asked:
 - SEC-15 ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)): the two new scopes join
   the replay matrix, so S2 and S3 extend its tests.
 
-## 10. Implementation status (S0, S1, S2)
+## 10. Implementation status (S0–S3)
 
 ### 10.1 S0 and S1
 
@@ -863,3 +864,64 @@ owner decisions of §8. It changes no guest and releases nothing.
 - **Old helper.** No `revs3frozen` fixture covers helper routes; the node test pins that a 404 from
   an older helper is logged and changes nothing.
 - **Lab evidence** for S2 is not part of the PR (no lab02 window).
+
+### 10.3 S3
+
+[#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM) builds S3 on
+`codex/network-retention-integration` at `4b79667b`. It is host-only, as §7 says: no migration,
+no CP route and no node delivery. Until S4 issues the command nothing reaches the abort, so the
+slice changes no running system.
+
+- **Helper.** `PersistentFleet.AbortSuspendReceipt` (`internal/hostruntime/checkpoint_suspend_abort.go`)
+  runs §4.3 under the fleet's checkpoint-activity gate and the manager lock: receipt replay,
+  re-classification against the command's observation (with the replay exception), the store-trace
+  check, the `O_EXCL` abort intent, removal by identity (`removeSuspendResidue`,
+  `checkpoint_suspend_abort_linux.go`), the second trace check, one `Resume`, the running and
+  identity check, the bounded clock sync and the receipt. `LookupSuspendAbort` answers from the
+  journal: the receipt, or `intent` without a result. The probe, the abort and the lookup share one
+  fleet binding (`suspendRecoveryManager`), which never creates a manager.
+- **Routes** `checkpoints/suspend-abort` and `checkpoints/suspend-abort-lookup`
+  (`internal/localhelper/runtime_checkpoint_suspend_abort.go`). The refusals are typed 409 texts
+  (`suspend abort observation stale`, `… publication traced`, `… owner lost`, `… undecided`), and
+  the node's client maps them to typed errors.
+- **Grant scope** `linux_checkpoint_suspend_abort`: the command digest, the node, the suspend's node
+  generation and the **abort** operation; the helper also requires its current host generation to
+  equal the suspend's (`checkpointAuthority`), so a reboot or a helper restart ends it before the
+  manager. Added to the SEC-15 matrices: the executiongrant family matrix, the part 4 helper route
+  matrix (a tenth route, a current-generation one), and a part 5 test that the abort, suspend and
+  probe grants are disjoint in every direction.
+- **Projection.** It reads the two new records (§4.4). A suspend with an abort receipt is settled:
+  it leaves `suspends` (no capture budget, no compute, not in `sourceSeen`), its operation and
+  checkpoint ID can never be reused, and a journal of settled suspends alone is no checkpoint
+  history (`present` false). `Suspend` refuses an aborted operation or checkpoint
+  (`ErrSuspendAborted`) and admits a new pair.
+- **The settled predicate** (`settledSuspendJournal`) is the lifecycle fence's: a journal holding
+  only complete, bound triples (intent, abort intent, receipt) passes it. The checkpoint stop path
+  and the helper shutdown classification both start from the fence, so a create-operation owner
+  stops, deletes, restarts and shuts down as an ordinary owner, and a resumed owner keeps the
+  checkpoint stop path with the settled records beside it.
+
+**Differences from the text above:**
+
+- **The command embeds the observation**, not only its digest: the helper keeps no observation and
+  must compare class, runtime and residue with it. `ObservationSHA256()` is derived. The command
+  does not expire; the grant gives freshness, and the command must be issued within 5 minutes of
+  the observation (S2's life of an abortable observation).
+- **Where the receipt binds its grant.** At `resume_sent_at` when this attempt sent the `Resume`,
+  else at `completed_at`; a replay binds at entry (CKP-100). After the send the steps run under
+  their own 10 s bound.
+- **The receipt has no `resumed` field**: a receipt exists only when the guest runs. `resume_sent_at`
+  is set exactly when this attempt found the guest paused, so after an attempt that resumed and
+  crashed before its receipt, the replay's receipt has class R0, no `resume_sent_at`, and still a
+  clock sync (the observation was R1). `removed` is always the observed residue, all of it absent.
+- **A missing object is accepted only under an intent an earlier attempt wrote.** An object that
+  disappears during the attempt that wrote the intent refuses; the replay then accepts it.
+- **`Publish` is not changed.** The refusal of an aborted ID is in `Suspend`, before any
+  publication; the store has no journal to consult.
+- **Reboot inventory and teardown are unchanged** (S5). A settled abort makes both refuse the owner
+  (they know neither record name), so S5's inventory acceptance must land before or with S4. Before
+  S4 no record can exist. An older helper refuses the names the same way (§4.6 downgrade row).
+- **Firecracker serialization.** The abort relies on S0(a) as the probe does; S0's real-Firecracker
+  test still has not run. The S4 lab window must run it before the abort is enabled.
+- **No migration.** The CP's states and columns are S4's; the next free number is not used here.
+- **Lab evidence:** none (§7: it comes with S4).
