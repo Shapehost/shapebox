@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -130,11 +133,11 @@ func TestSuspendResidueDisposalDelivery(t *testing.T) {
 	if x.disposes != 1 || x.grants != 1 || x.completes != 1 || x.lookups != 0 || !x.intentDurableAtFirstDispose {
 		t.Fatalf("disposes %d grants %d completes %d lookups %d intent %v", x.disposes, x.grants, x.completes, x.lookups, x.intentDurableAtFirstDispose)
 	}
-	r, e := c.readSuspendDisposal(x.command.OperationID)
-	if e != nil || r == nil || !r.Completed || r.Result == nil {
-		t.Fatal("record", e)
+	// The acknowledged record is removed: the CP holds the receipt.
+	if r, e := c.readSuspendDisposal(x.command.OperationID); e != nil || r != nil {
+		t.Fatal("acknowledged record retained", e)
 	}
-	if e = c.ReconcileSuspendResidueDisposals(context.Background()); e != nil || x.disposes != 1 || x.completes != 1 {
+	if e := c.ReconcileSuspendResidueDisposals(context.Background()); e != nil || x.disposes != 1 || x.completes != 1 {
 		t.Fatal("second pass", e)
 	}
 }
@@ -200,4 +203,41 @@ func TestSuspendResidueDisposalGrantBinding(t *testing.T) {
 			t.Fatal("delivered without the helper disposal", e)
 		}
 	})
+}
+
+// Review (#989): the record bound limits retained work, not the node's
+// lifetime number of disposals. With the directory full of acknowledged
+// records, the next disposal is still delivered, and a pass prunes them.
+func TestSuspendResidueDisposalBoundCountsRetainedWorkOnly(t *testing.T) {
+	x := newSuspendDisposalHarness(t)
+	c := x.client()
+	for i := 0; i < suspendDisposalRecordLimit; i++ {
+		done := x.command
+		done.OperationID = fmt.Sprintf("%032x", i+1)
+		if !done.Valid() {
+			t.Fatal("fixture", i)
+		}
+		result := hostruntime.SuspendResidueDisposalResult{Version: 1, Command: done, CommandSHA256: done.SHA256(), Removed: done.Observation.Residue, CompletedAt: done.IssuedAt}
+		if e := c.saveSuspendDisposal(suspendDisposalRecord{Version: 1, Command: done, Intent: true, Result: &result, Completed: true}); e != nil {
+			t.Fatal("fixture record", i, e)
+		}
+	}
+	if e := c.ReconcileSuspendResidueDisposals(context.Background()); e != nil || x.disposes != 1 || x.completes != 1 {
+		t.Fatal("delivery with a full directory of acknowledged records", e, x.disposes, x.completes)
+	}
+	entries, e := os.ReadDir(filepath.Join(c.cfg.StateDirectory, suspendDisposalDirectory))
+	if e != nil || len(entries) != 0 {
+		t.Fatal("acknowledged records retained", len(entries), e)
+	}
+	// An unacknowledged record is never pruned.
+	pending := suspendDisposalRecord{Version: 1, Command: x.command, Intent: true}
+	if e = c.saveSuspendDisposal(pending); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.pruneCompletedSuspendDisposals(); e != nil {
+		t.Fatal(e)
+	}
+	if r, e := c.readSuspendDisposal(x.command.OperationID); e != nil || r == nil || !r.Intent {
+		t.Fatal("unacknowledged record pruned", e)
+	}
 }

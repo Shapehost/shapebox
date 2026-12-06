@@ -175,6 +175,11 @@ func (c *Client) ReconcileSuspendResidueDisposals(ctx context.Context) error {
 	if dispose == nil || lookup == nil || socket == "" {
 		return nil
 	}
+	// The record bound limits retained work, not the node's lifetime count
+	// of disposals: a record the CP acknowledged is removed first.
+	if e := c.pruneCompletedSuspendDisposals(); e != nil {
+		return e
+	}
 	var next suspendDisposalNext
 	if e := c.post(ctx, "/v1/nodes/checkpoints/suspend-residue-next", struct{}{}, &next, true); e != nil {
 		var refused *RequestError
@@ -277,5 +282,46 @@ func (c *Client) ReconcileSuspendResidueDisposals(ctx context.Context) error {
 		return e
 	}
 	outcome("disposed", "removed", len(r.Result.Removed), "replayed", reply.Replayed)
+	return c.pruneCompletedSuspendDisposals()
+}
+
+// pruneCompletedSuspendDisposals removes the records whose receipt the CP
+// acknowledged (Completed): the CP holds the receipt and never delivers that
+// disposal again. A record that does not decode strictly stops the pass.
+func (c *Client) pruneCompletedSuspendDisposals() error {
+	dir := filepath.Join(c.cfg.StateDirectory, suspendDisposalDirectory)
+	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+		return nil
+	} else if e != nil {
+		return e
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return e
+	}
+	changed := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".pending-") {
+			continue
+		}
+		if !suspendDisposalRecordName.MatchString(name) || !entry.Type().IsRegular() {
+			return errors.New("invalid checkpoint suspend disposal inventory")
+		}
+		r, e := c.readSuspendDisposal(strings.TrimSuffix(name, ".json"))
+		if e != nil {
+			return e
+		}
+		if r == nil || !r.Completed {
+			continue
+		}
+		if e = os.Remove(filepath.Join(dir, name)); e != nil {
+			return e
+		}
+		changed = true
+	}
+	if changed {
+		return syncQualificationDir(dir)
+	}
 	return nil
 }

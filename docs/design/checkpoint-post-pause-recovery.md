@@ -1085,7 +1085,8 @@ only.
 - **Node.** `ReconcileSuspendResidueDisposals` runs in the resume-disposal worker: next, a journal
   record in `checkpoint-suspend-disposals/` (the checkpoint journal is unchanged), the grant
   binding check, the durable intent before the helper call, one lookup after a lost response, the
-  receipt posted once. The heartbeat advertises the capability when the helper disposal and lookup
+  receipt posted once; a record is removed once the CP acknowledged its receipt, so the 64-record
+  bound limits retained work, not the node's lifetime number of disposals (review of #989). The heartbeat advertises the capability when the helper disposal and lookup
   are installed.
 
 **Differences from the text above:**
