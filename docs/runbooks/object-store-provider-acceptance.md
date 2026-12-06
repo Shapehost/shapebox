@@ -103,7 +103,7 @@ loopback next to its TLS listener, P1 waits for the source change.
    ([bucket-protection check](../operator/bucket-protection.md#bucket-protection-check)).
 2. In release N's node configuration set `"publication_bucket_check": true`
    (`internal/nodeclient/client.go:63`). Both settings require
-   `publication_reconciliation` (`internal/nodeclient/client.go:274`). This is
+   `publication_reconciliation` (`internal/nodeclient/client.go:273`). This is
    a reviewed config change and node restart, done before the window.
 3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for

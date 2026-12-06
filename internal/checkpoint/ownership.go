@@ -131,16 +131,29 @@ func readOwnership(fd int, m Manifest) (Ownership, bool, error) {
 	if err != nil {
 		return o, false, err
 	}
+	if o, err = decodeOwnership(b, m); err != nil {
+		return Ownership{}, false, err
+	}
+	return o, true, nil
+}
+
+// decodeOwnership accepts exactly the record bytes writeOwnership writes for
+// m. The caller has checked the file's type, mode, owner and link count.
+func decodeOwnership(b []byte, m Manifest) (Ownership, error) {
+	var o Ownership
+	if len(b) > ownershipMaxBytes {
+		return Ownership{}, ErrRecoveryRequired
+	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
-	if d.Decode(&o) != nil || !o.valid(m) || (o.Version == 1 && st.Size > 16384) {
-		return Ownership{}, false, ErrRecoveryRequired
+	if d.Decode(&o) != nil || !o.valid(m) || (o.Version == 1 && len(b) > 16384) {
+		return Ownership{}, ErrRecoveryRequired
 	}
 	want, _ := json.Marshal(o)
 	if !bytes.Equal(b, append(want, '\n')) {
-		return Ownership{}, false, ErrRecoveryRequired
+		return Ownership{}, ErrRecoveryRequired
 	}
-	return o, true, nil
+	return o, nil
 }
 
 func writeOwnership(fd int, m Manifest, o Ownership) error {

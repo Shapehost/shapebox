@@ -1,0 +1,237 @@
+package checkpoint
+
+import (
+	"sort"
+	"strconv"
+	"time"
+)
+
+// CKP-10 owner decisions (docs/design/checkpoint-damaged-recovery.md §6;
+// docs/decisions-brief.md S4 and S5): the periods, the tenant-visible reason
+// of a class, and the D5 persistence rule. These are pure functions over a
+// diagnosis. Slice S1 uses the D5 spacing to pace diagnoses and reports the
+// rest to operators; S2 (fence and tenant states) and S5 (operator disposal)
+// consume them. Nothing here authorizes an action.
+
+// DamagePolicy holds the CKP-10 periods (§6 Q4, decided 2026-12-05 and
+// 2026-12-06). A zero field selects its default; WithDefaults fills them and
+// Valid checks the bounds. Typed damaged collection has no minimum age
+// (Q4a), so it has no field.
+type DamagePolicy struct {
+	// OperatorDisposalMinAgeSeconds is how long a fenced damaged checkpoint
+	// is kept before an operator disposal may run (Q4a): 7 days.
+	OperatorDisposalMinAgeSeconds int64 `json:"operator_disposal_min_age_seconds,omitempty"`
+	// ForensicHoldSeconds keeps D4 and D7 bytes in a root-only forensic
+	// hold before a second plan may unlink them (Q4b): 30 days.
+	ForensicHoldSeconds int64 `json:"forensic_hold_seconds,omitempty"`
+	// OperatorPlanExpirySeconds bounds an operator disposal plan (Q4c):
+	// 15 minutes.
+	OperatorPlanExpirySeconds int64 `json:"operator_plan_expiry_seconds,omitempty"`
+	// RecordRetentionSeconds is the minimum time diagnoses, plans and
+	// receipts are kept (Q4d): at least 1 year, and for the life of the
+	// machine row. Nothing prunes them today; any later pruning must keep
+	// at least this long.
+	RecordRetentionSeconds int64 `json:"record_retention_seconds,omitempty"`
+	// D5Diagnoses and D5SpacingSeconds make a read failure persistent
+	// (Q4e, decided 2026-12-06): 3 diagnoses at least 10 minutes apart. The
+	// control plane also records at most one diagnosis per checkpoint per
+	// spacing.
+	D5Diagnoses      int   `json:"d5_diagnoses,omitempty"`
+	D5SpacingSeconds int64 `json:"d5_spacing_seconds,omitempty"`
+}
+
+const (
+	damageDay = 24 * 60 * 60
+
+	DefaultOperatorDisposalMinAgeSeconds = 7 * damageDay
+	DefaultForensicHoldSeconds           = 30 * damageDay
+	DefaultOperatorPlanExpirySeconds     = 15 * 60
+	DefaultRecordRetentionSeconds        = 365 * damageDay
+	DefaultD5Diagnoses                   = 3
+	DefaultD5SpacingSeconds              = 10 * 60
+)
+
+// DefaultDamagePolicy is the owner's decided policy.
+func DefaultDamagePolicy() DamagePolicy {
+	return DamagePolicy{}.WithDefaults()
+}
+
+// WithDefaults returns p with every zero field set to its default.
+func (p DamagePolicy) WithDefaults() DamagePolicy {
+	set := func(v *int64, d int64) {
+		if *v == 0 {
+			*v = d
+		}
+	}
+	set(&p.OperatorDisposalMinAgeSeconds, DefaultOperatorDisposalMinAgeSeconds)
+	set(&p.ForensicHoldSeconds, DefaultForensicHoldSeconds)
+	set(&p.OperatorPlanExpirySeconds, DefaultOperatorPlanExpirySeconds)
+	set(&p.RecordRetentionSeconds, DefaultRecordRetentionSeconds)
+	set(&p.D5SpacingSeconds, DefaultD5SpacingSeconds)
+	if p.D5Diagnoses == 0 {
+		p.D5Diagnoses = DefaultD5Diagnoses
+	}
+	return p
+}
+
+// Valid checks every field against its bounds. A configured value may
+// lengthen a period, never remove it: receipts are kept at least 1 year,
+// and a read failure is persistent only after two or more diagnoses.
+func (p DamagePolicy) Valid() bool {
+	in := func(v, lo, hi int64) bool { return v >= lo && v <= hi }
+	return in(p.OperatorDisposalMinAgeSeconds, 1*damageDay, 90*damageDay) &&
+		in(p.ForensicHoldSeconds, 1*damageDay, 365*damageDay) &&
+		in(p.OperatorPlanExpirySeconds, 60, 60*60) &&
+		in(p.RecordRetentionSeconds, 365*damageDay, 10*365*damageDay) &&
+		in(int64(p.D5Diagnoses), 2, 10) &&
+		in(p.D5SpacingSeconds, 60, damageDay)
+}
+
+// D5Spacing is D5SpacingSeconds as a duration.
+func (p DamagePolicy) D5Spacing() time.Duration {
+	return time.Duration(p.D5SpacingSeconds) * time.Second
+}
+
+// Tenant-visible reasons (§4.3, Q1 decided 2026-12-05). They never carry a
+// host path, an inode, errno text or a CKP-12 message.
+const (
+	DamageReasonArtifactDamaged    = "artifact_damaged"
+	DamageReasonArtifactMissing    = "artifact_missing"
+	DamageReasonArtifactUnreadable = "artifact_unreadable"
+	DamageReasonLegacyCheckpoint   = "legacy_checkpoint"
+	DamageReasonIntegritySuspect   = "integrity_suspect"
+	// DamageReasonOldBootCheckpoint is reserved for the old-boot slice,
+	// which Q6 defers until the reboot contract review; nothing produces it.
+	DamageReasonOldBootCheckpoint = "old_boot_checkpoint"
+)
+
+// Recovery sources a cold restart could use (§2.3).
+const (
+	DamageSourceOwnerDisks      = "owner_disks"
+	DamageSourceCheckpointDisks = "checkpoint_disks"
+)
+
+// DamageTenantNotice is what S2 shows the tenant for a damaged checkpoint:
+// the class-level reason and whether disk data is preserved (an authentic
+// disk pair exists). The disposal receipt hash is added by S5's event.
+type DamageTenantNotice struct {
+	Reason            string `json:"reason"`
+	DiskDataPreserved bool   `json:"disk_data_preserved"`
+}
+
+// DamageTenantReason maps a class to its tenant-visible reason. An intact
+// diagnosis has none. A damaged ownership journal (unclassified, Q10 open)
+// and an extra unexplained name are reported as integrity_suspect, the
+// stronger signal.
+func DamageTenantReason(d DamageDiagnosis) (string, bool) {
+	switch d.Class {
+	case DamageD1, DamageD2:
+		return DamageReasonArtifactDamaged, true
+	case DamageD3:
+		for _, o := range d.Objects[:5] {
+			if o.State == ObjectMissing {
+				return DamageReasonArtifactMissing, true
+			}
+		}
+		return DamageReasonIntegritySuspect, true
+	case DamageD5:
+		return DamageReasonArtifactUnreadable, true
+	case DamageD6:
+		return DamageReasonLegacyCheckpoint, true
+	case DamageD4, DamageD7, DamageUnclassified:
+		return DamageReasonIntegritySuspect, true
+	}
+	return "", false
+}
+
+// DamageRecoverySource names the first disk pair §2.3 lets a cold restart
+// use, or "" when none is authentic:
+//   - the source owner's retained pair when both disks match the manifest
+//     (Q8, decided 2026-12-06: a content match is enough for existing
+//     checkpoints). Q5 keeps this path open for D4 and D7;
+//   - otherwise the checkpoint copy's root and data, only when both were
+//     read intact and the class is not a tamper signal (D4, D7) or
+//     unclassified. For D6 the content alone authenticates them (Q8).
+//
+// It is an observation for the tenant notice. S3 re-checks the pair under
+// the fence before any clone, and requires a D5 to be persistent.
+func DamageRecoverySource(d DamageDiagnosis) string {
+	switch d.Class {
+	case DamageIntact, DamageUnclassified:
+		return ""
+	}
+	if d.SourceRoot.Status == SourceDiskMatches && d.SourceData.Status == SourceDiskMatches {
+		return DamageSourceOwnerDisks
+	}
+	switch d.Class {
+	case DamageD4, DamageD7:
+		return ""
+	}
+	if d.Objects[0].State == ObjectIntact && d.Objects[1].State == ObjectIntact {
+		return DamageSourceCheckpointDisks
+	}
+	return ""
+}
+
+// DamageTenantNoticeFor is the notice of a damaged diagnosis; ok is false for
+// an intact one.
+func DamageTenantNoticeFor(d DamageDiagnosis) (DamageTenantNotice, bool) {
+	reason, ok := DamageTenantReason(d)
+	if !ok {
+		return DamageTenantNotice{}, false
+	}
+	return DamageTenantNotice{Reason: reason, DiskDataPreserved: DamageRecoverySource(d) != ""}, true
+}
+
+// damageUnreadableSignature is the set of unreadable publication objects of
+// a D5 diagnosis with their errno classes, or "" when the diagnosis is not
+// a D5.
+func damageUnreadableSignature(d DamageDiagnosis) string {
+	if d.Class != DamageD5 {
+		return ""
+	}
+	sig := ""
+	for _, o := range d.Objects[:5] {
+		if o.State == ObjectUnreadable {
+			sig += o.Name + ":" + strconv.Itoa(o.Errno) + ";"
+		}
+	}
+	return sig
+}
+
+// DamageD5Persistent applies the Q4e rule to the diagnoses of one checkpoint
+// (any order): the newest diagnosis is a D5, and a run of consecutive
+// diagnoses ending with it reports unreadable for exactly the same objects
+// with the same errno classes and holds at least p.D5Diagnoses diagnoses each
+// at least p.D5Spacing after the one before. A diagnosis of another class or
+// signature ends the run, so a transient fault that heals is never
+// persistent. Diagnoses of another checkpoint or manifest make it false.
+func DamageD5Persistent(diagnoses []DamageDiagnosis, p DamagePolicy) bool {
+	if !p.Valid() || len(diagnoses) == 0 {
+		return false
+	}
+	sorted := append([]DamageDiagnosis(nil), diagnoses...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].ObservedAt.Before(sorted[j].ObservedAt) })
+	newest := sorted[len(sorted)-1]
+	for _, d := range sorted {
+		if d.CheckpointID != newest.CheckpointID || d.ManifestSHA256 != newest.ManifestSHA256 {
+			return false
+		}
+	}
+	sig := damageUnreadableSignature(newest)
+	if sig == "" {
+		return false
+	}
+	count, last := 1, newest.ObservedAt
+	for i := len(sorted) - 2; i >= 0 && count < p.D5Diagnoses; i-- {
+		d := sorted[i]
+		if damageUnreadableSignature(d) != sig {
+			break
+		}
+		if last.Sub(d.ObservedAt) >= p.D5Spacing() {
+			count++
+			last = d.ObservedAt
+		}
+	}
+	return count >= p.D5Diagnoses
+}

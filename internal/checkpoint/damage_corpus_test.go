@@ -16,7 +16,7 @@ import (
 // corpus (docs/design/checkpoint-damaged-recovery.md §7.3, §7.4). Each kind
 // damages one published, source-exited checkpoint the way its class
 // describes, names the per-object states a read-only diagnosis must observe
-// (S1 builds that reader), and the class those states derive. The corpus
+// (S1's reader, TestDamageReaderDiagnosesEveryCorpusKind, reports them), and the class those states derive. The corpus
 // then pins today's behaviour: every damaged kind is held by every strict
 // store path, nothing is removed, and only D1 is accepted by the existing
 // integrity inspector. Later slices turn rows from held into recovered and
@@ -170,7 +170,10 @@ func damageKinds() []damageKind {
 				t.Fatal(e)
 			}
 		}},
-		{name: "corrupt-provenance-and-replace-state", class: DamageD7, states: mm(ProvenanceObjectName, ObjectDigestMismatch, StateFileName, ObjectSubstituted), inject: func(t *testing.T, root string, m Manifest) {
+		// Without a usable record the reader cannot see that the state
+		// file's inode changed: the content and the store's metadata are
+		// intact (S1, damage_reader.go). D7 wins either way.
+		{name: "corrupt-provenance-and-replace-state", class: DamageD7, states: mm(ProvenanceObjectName, ObjectDigestMismatch), inject: func(t *testing.T, root string, m Manifest) {
 			replaceInode(StateFileName)(t, root, m)
 			if e := os.WriteFile(objectPath(root, m, ProvenanceObjectName), []byte("{}\n"), 0600); e != nil {
 				t.Fatal(e)

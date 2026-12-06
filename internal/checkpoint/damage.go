@@ -11,11 +11,12 @@ import (
 
 // CKP-10 slice S0 (docs/design/checkpoint-damaged-recovery.md §2.1, §7.3): the
 // damage diagnosis DTOs and the one function that derives a damage class from
-// per-object observations. Nothing in the product produces, accepts or acts on
-// these values yet. S1 adds the read-only helper probe that fills them; every
-// path that could act on a class (fence, cold restart, collection, operator
-// disposal) is a later slice behind its own owner decisions. A diagnosis never
-// authorizes a claim, a launch, a removal or a release.
+// per-object observations. Slice S1 produces them: Reader.DiagnoseDamage
+// (damage_reader.go) fills one under the store lock, the helper's damage
+// probe sends it, and the control plane records it. Nothing acts on a class
+// yet: every path that could (fence, cold restart, collection, operator
+// disposal) is a later slice. A diagnosis never authorizes a claim, a launch,
+// a removal or a release.
 
 // DamageDiagnosisVersion is the only diagnosis version a decoder accepts.
 const DamageDiagnosisVersion = 1
@@ -81,6 +82,12 @@ var DamageObjectNames = [7]string{RootFileName, DataFileName, MemoryFileName, St
 
 // MaxForeignNames bounds the extra directory names a diagnosis reports.
 const MaxForeignNames = 16
+
+// The POSIX file type bits of ObjectIdentity.Mode (S_IFMT, S_IFREG).
+const (
+	damageModeType    = 0170000
+	damageModeRegular = 0100000
+)
 
 // ObjectIdentity is the expected (provenance) or observed identity of one
 // object. Size and digest come from the manifest when there is no provenance.
@@ -180,13 +187,19 @@ func (o ObjectObservation) valid(name string) bool {
 		return false
 	}
 	// A missing object has no observation. An unreadable one may have its
-	// identity, never a digest. Every other state is a complete bounded read
-	// with a content digest.
+	// identity, never a digest. A name that is not a regular file (a symbolic
+	// link, a directory, a FIFO) is substituted with its identity and no
+	// digest: it has no content to read (slice S1). Every other state is a
+	// complete bounded read with a content digest.
 	switch o.State {
 	case ObjectMissing:
 		return o.Observed == nil
 	case ObjectUnreadable:
 		return o.Observed == nil || o.Observed.Inode != 0 && o.Observed.Bytes >= 0 && o.Observed.SHA256 == ""
+	case ObjectSubstituted:
+		if o.Observed != nil && o.Observed.SHA256 == "" {
+			return o.Observed.Inode != 0 && o.Observed.Bytes >= 0 && o.Observed.Mode&damageModeType != 0 && o.Observed.Mode&damageModeType != damageModeRegular
+		}
 	}
 	return o.Observed != nil && o.Observed.Inode != 0 && o.Observed.Bytes >= 0 && storeHash.MatchString(o.Observed.SHA256)
 }

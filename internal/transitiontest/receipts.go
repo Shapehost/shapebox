@@ -205,3 +205,33 @@ func Abort(r hostruntime.ResumeCommand) (hostruntime.CheckpointAbortCommand, hos
 	}
 	return c, result
 }
+
+// DamageDiagnosis is a self-consistent D1 diagnosis of m (CKP-10 S1): every
+// object intact except the memory file, and an authentic source pair. It
+// carries no host evidence.
+func DamageDiagnosis(m checkpoint.Manifest, trigger string, at time.Time) checkpoint.DamageDiagnosis {
+	var objects [7]checkpoint.ObjectObservation
+	for i, name := range checkpoint.DamageObjectNames {
+		observed := checkpoint.ObjectIdentity{Device: 1, Inode: uint64(10 + i), Bytes: 1, Mode: 0100600, UID: 1, Links: 1, SHA256: strings.Repeat("c", 64)}
+		objects[i] = checkpoint.ObjectObservation{Name: name, State: checkpoint.ObjectIntact, Observed: &observed}
+	}
+	objects[2].State = checkpoint.ObjectDigestMismatch
+	matches := checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskMatches}
+	d := checkpoint.DamageDiagnosis{Version: checkpoint.DamageDiagnosisVersion, CheckpointID: m.CheckpointID, ManifestSHA256: m.SHA256(), Trigger: trigger, Objects: objects, SourceRoot: matches, SourceData: matches, OwnershipPhase: "source_exited", OwnershipRevision: 1, Class: checkpoint.DamageD1, ObservedAt: at}
+	if !d.Valid() {
+		panic("invalid damage diagnosis")
+	}
+	return d
+}
+
+// DamageObservation is the helper's answer to a damage probe of r with
+// challenge, holding DamageDiagnosis of r's checkpoint.
+func DamageObservation(r hostruntime.ResumeCommand, challenge string) hostruntime.CheckpointDamageObservation {
+	at := r.IssuedAt
+	q := hostruntime.CheckpointDamageProbe{Version: 1, ChallengeID: challenge, Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: r, IssuedAt: at, ExpiresAt: at.Add(hostruntime.CheckpointDamageProbeWindow)}
+	o := hostruntime.CheckpointDamageObservation{Version: 1, Probe: q, RequestSHA256: q.SHA256(), Diagnosis: DamageDiagnosis(r.Manifest, q.Trigger, at)}
+	if !o.ValidFor(q) {
+		panic("invalid damage observation")
+	}
+	return o
+}
