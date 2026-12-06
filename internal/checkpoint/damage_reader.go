@@ -16,7 +16,7 @@ import (
 
 // CKP-10 slice S1 (docs/design/checkpoint-damaged-recovery.md §2.1): the
 // read-only damage diagnosis of one published checkpoint. Under the store
-// lock it observes the five publication objects, the provenance record, the
+// lock, without the orphan-temporary sweep, it observes the five publication objects, the provenance record, the
 // ownership journal and the directory, and derives the class. It opens
 // every name without following links, never writes, never repairs, never
 // backfills provenance and never removes anything. It reports; it decides
@@ -40,7 +40,7 @@ func (s *Reader) DiagnoseDamage(ctx context.Context, m Manifest, trigger string,
 		return DamageDiagnosis{}, ErrInvalid
 	}
 	var d DamageDiagnosis
-	e = s.withLocked(ctx, func(fd int) error {
+	e = s.withLockedNoSweep(ctx, func(fd int) error {
 		var e error
 		d, e = diagnoseDamageLocked(ctx, fd, m, raw)
 		return e

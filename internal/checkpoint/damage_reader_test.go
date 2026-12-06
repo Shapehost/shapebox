@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -261,5 +262,28 @@ func TestDamageReaderCancelled(t *testing.T) {
 	cancel()
 	if _, e := s.DiagnoseDamage(ctx, m, DamageTriggerResumePreclaim, damageSourceMatches, damageSourceMatches); e == nil {
 		t.Fatal("cancelled diagnosis returned")
+	}
+}
+
+// The diagnosis leaves a dead writer's orphan temporary in place: unlike the
+// other readers it does not sweep, so it changes nothing in the store.
+func TestDamageReaderLeavesOrphanTemporaries(t *testing.T) {
+	s, root, m := publishedDamageFixture(t)
+	orphan := filepath.Join(root, ".checkpoint-owner-"+strings.Repeat("a", 32))
+	if e := os.WriteFile(orphan, []byte("partial"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if d := diagnose(t, s, m); d.Class != DamageIntact {
+		t.Fatal("class", d.Class)
+	}
+	if _, e := os.Lstat(orphan); e != nil {
+		t.Fatal("the diagnosis swept an orphan temporary", e)
+	}
+	// An ordinary reader still sweeps it.
+	if _, e := s.Verify(context.Background(), m.CheckpointID, m.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Lstat(orphan); !os.IsNotExist(e) {
+		t.Fatal("Verify no longer sweeps", e)
 	}
 }
