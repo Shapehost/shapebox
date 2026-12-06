@@ -186,7 +186,7 @@ func TestFormatSBOMManifestRefusesMissingOrMalformedEntries(t *testing.T) {
 		t.Fatal("oversize SBOM entry accepted", e)
 	}
 	m = f.m
-	m.Format = 3
+	m.Format = FormatLicense + 1
 	if _, e := Canonical(m); !errors.Is(e, ErrInvalid) {
 		t.Fatal("unknown manifest format accepted", e)
 	}
