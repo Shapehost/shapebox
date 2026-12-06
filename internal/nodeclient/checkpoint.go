@@ -626,18 +626,16 @@ func (c *Client) readCheckpointInventory(pruneCompleted bool) (map[string]checkp
 }
 func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool) (map[string]checkpointState, error) {
 	out := map[string]checkpointState{}
-	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The journal is read by descriptor beneath the pinned state directory
+	// (SEC-86).
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "checkpoints"))
+	if os.IsNotExist(e) {
 		return out, nil
 	} else if e != nil {
 		return nil, e
 	}
-	f, e := os.Open(dir)
-	if e != nil {
-		return nil, e
-	}
-	entries, e := f.ReadDir(4097)
-	f.Close()
+	defer dir.Close()
+	entries, e := dir.ReadDir(4097)
 	if (e != nil && !errors.Is(e, io.EOF)) || len(entries) > 4096 {
 		return nil, errors.New("checkpoint inventory bound")
 	}
@@ -646,8 +644,7 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 	node := c.state.NodeID
 	c.mu.Unlock()
 	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		raw, e := readCheckpointState(path)
+		raw, e := readCheckpointStateAt(dir, entry.Name())
 		if e != nil {
 			return nil, e
 		}
@@ -655,7 +652,7 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 			if !removePending {
 				return nil, errors.New("incomplete checkpoint journal requires explicit reconciliation")
 			}
-			if e = os.Remove(path); e != nil {
+			if e = unlinkJournalAt(dir, entry.Name()); e != nil {
 				return nil, e
 			}
 			continue
@@ -669,10 +666,10 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 			return nil, errors.New("checkpoint node changed")
 		}
 		if pruneCompleted && s.Completed {
-			if e = os.Remove(path); e != nil {
+			if e = unlinkJournalAt(dir, entry.Name()); e != nil {
 				return nil, e
 			}
-			if e = syncQualificationDir(dir); e != nil {
+			if e = dir.Sync(); e != nil {
 				return nil, e
 			}
 			continue
@@ -690,7 +687,7 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 	if len(out) > 2048 {
 		return nil, errors.New("checkpoint retention bound")
 	}
-	return out, syncQualificationDir(dir)
+	return out, dir.Sync()
 }
 func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error) {
 	s := checkpointState{Version: 1, CheckpointID: o.ID}

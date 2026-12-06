@@ -21,6 +21,8 @@ import (
 // Engine uses only guest-owned /data-like storage. No caller supplies a path,
 // UID or mode. One unresolved transfer holds the entire staging allowance until
 // publication or explicit release; completed GET spools also retain that hold.
+// An uncertain PUT whose payload has left staging holds only its own transfer
+// (BRW-80): it refuses every operation on itself but no longer the allowance.
 // Context cancellation interrupts owned stream endpoints and joins their I/O.
 // A kernel filesystem operation already in progress may delay that join.
 type EpochProvider func(context.Context) (guestBootID, agentEpoch string, err error)
@@ -332,6 +334,17 @@ func (s *session) inspect(abandon func(*Command) bool) (Status, bool, error) {
 		}
 	}
 	out, e := s.status()
+	if e == nil && out.State == "absent" {
+		// A transfer an operator moved whole to the quarantine never comes
+		// back under the same ID (see Engine.Repair).
+		m, x := quarantineMarks(s.root, s.command.TransferID)
+		if x != nil {
+			return out, false, x
+		}
+		if m.repaired {
+			return out, false, &JournalError{s.command.TransferID, "", JournalRepaired}
+		}
+	}
 	if e != nil || out.State == "absent" {
 		return out, false, explain(s.root, s.command.TransferID, e)
 	}
@@ -503,40 +516,80 @@ func (s *session) capacity() error {
 		}
 		if e = privateDir(fd); e != nil {
 			unix.Close(fd)
+			return &JournalError{v.Name(), "", JournalUnsafeEntry}
+		}
+		held, e := s.holds(fd, v.Name())
+		if e != nil {
 			return e
 		}
-		// Another transfer's provably incomplete entries are quarantined here;
-		// anything it still holds keeps the staging allowance.
-		removed, e := repair(s.root, s.journal, &fd, v.Name(), never)
-		if e != nil {
-			if fd >= 0 {
-				unix.Close(fd)
-			}
-			var j *JournalError
-			if errors.As(e, &j) && j.Held() {
-				return ErrCapacity
-			}
-			return e
-		}
-		if removed {
-			continue
-		}
-		intent, e := readRecord(fd, "intent.json")
-		if e != nil || intent.Command.Validate() != nil || intent.Command.TransferID != v.Name() {
-			unix.Close(fd)
-			return ErrUncertain
-		}
-		other := &session{transfer: fd, command: intent.Command}
-		state, e := other.status()
-		unix.Close(fd)
-		if e != nil {
-			return explain(s.root, v.Name(), e)
-		}
-		if state.State != "released" && state.State != "committed" {
+		if held {
 			return ErrCapacity
 		}
 	}
 	return nil
+}
+
+// holds reports whether another transfer, open on fd (which holds closes),
+// keeps the staging allowance. Its provably incomplete entries are
+// quarantined first; anything it still holds keeps the allowance, except an
+// uncertain PUT whose payload has left staging (see unstaged).
+func (s *session) holds(fd int, id string) (bool, error) {
+	defer func() {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
+	}()
+	removed, e := repair(s.root, s.journal, &fd, id, never)
+	if e != nil {
+		var j *JournalError
+		if errors.As(e, &j) && j.Held() {
+			return !unstaged(s.root, fd, id), nil
+		}
+		return false, e
+	}
+	if removed {
+		return false, nil
+	}
+	intent, e := readRecord(fd, "intent.json")
+	if e != nil || intent.Command.Validate() != nil || intent.Command.TransferID != id {
+		return false, &JournalError{id, "intent.json", JournalUnreadable}
+	}
+	state, e := (&session{transfer: fd, command: intent.Command}).status()
+	if e != nil {
+		e = explain(s.root, id, e)
+		var j *JournalError
+		if errors.As(e, &j) && j.Kind == JournalInconsistent && j.Entry == "commit.json" && unstaged(s.root, fd, id) {
+			return false, nil
+		}
+		return false, e
+	}
+	switch state.State {
+	case "released", "committed":
+		return false, nil
+	case "uncertain":
+		return !unstaged(s.root, fd, id), nil
+	}
+	return true, nil
+}
+
+// unstaged reports a PUT whose commit was attempted (commit.json is in the
+// journal, or left it) and whose payload is no longer in the transfer: its
+// bytes have left staging, published or not, so it holds only itself (owner
+// decision 2026-12-05, BRW-80). Any doubt keeps the allowance.
+func unstaged(root, fd int, id string) bool {
+	if fd < 0 {
+		return false
+	}
+	var st unix.Stat_t
+	if unix.Fstatat(fd, "payload", &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+		return false
+	}
+	if e := unix.Fstatat(fd, "commit.json", &st, unix.AT_SYMLINK_NOFOLLOW); e != unix.ENOENT {
+		r, x := readRecord(fd, "commit.json")
+		return e == nil && x == nil && r.Command.Action == ActionPut && r.Command.TransferID == id && r.Identity != nil && r.Descriptor != nil
+	}
+	m, e := quarantineMarks(root, id)
+	return e == nil && m.commit
 }
 func (s *session) allocate() (*os.File, inode, error) {
 	if _, e := step("allocate:create"); e != nil {

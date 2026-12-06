@@ -17,6 +17,7 @@ type Engine interface {
 	Lookup(context.Context, guestfilestream.Command) (guestfilestream.Status, error)
 	Release(context.Context, guestfilestream.Command) (guestfilestream.Receipt, error)
 	Sweep(context.Context, time.Time) error
+	Repair(context.Context, guestfilestream.RepairRequest) (guestfilestream.RepairReport, error)
 	Close(context.Context) error
 }
 type EpochProvider func(context.Context) (string, string, error)
@@ -140,6 +141,14 @@ func (b *Bridge) ServeConn(ctx context.Context, c net.Conn) {
 	disconnected := make(chan struct{})
 	go func() { defer close(disconnected); var extra [1]byte; c.Read(extra[:]); cancel() }()
 	defer func() { c.Close(); <-disconnected }()
+	if q.Operation == "repair" {
+		report, e := b.engine.Repair(call, *q.Repair)
+		if e == nil && report.ValidFor(*q.Repair) {
+			h, _ := q.SHA256()
+			guestfilestream.WriteMetadata(c, Response{Version: guestfilestream.Version, RequestSHA256: h, Accepted: true, Repair: &report})
+		}
+		return
+	}
 	if q.Operation == "discover" {
 		boot, epoch, e := b.epochs(call)
 		if e != nil {
