@@ -134,9 +134,9 @@ Two changes are pending in other PRs:
   merged, read threat model §9.3, #852's B10 row and audit G6.4
   ([audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md)).
 - **Open security PRs** at the base: SEC-07 S4, audit events for suspend and
-  resume ([#836](https://github.com/ccycv/agents-cloud/pull/836)); BRW-31, a
-  per-session cgroup that kills escaped PTY descendants
-  ([#772](https://github.com/ccycv/agents-cloud/pull/772)).
+  resume ([#836](https://github.com/ccycv/agents-cloud/pull/836)).
+  BRW-31 is fixed in source by a per-session systemd scope that kills escaped
+  PTY descendants ([#772](https://github.com/ccycv/agents-cloud/pull/772)).
 
 For the full history before the sync, the register keeps every fix found in
 review ([Findings fixed during review](findings-register.md#findings-fixed-during-review)).
@@ -198,9 +198,9 @@ stays off).
 
 On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 (decisions brief batches B and C); they now have the status `accepted-risk`.
-[BRW-31](findings-register.md#brw-31) is to be fixed by
-[#772](https://github.com/ccycv/agents-cloud/pull/772) instead, and
-[CKP-37](findings-register.md#ckp-37) is not an acceptance item, so both stay
+[BRW-31](findings-register.md#brw-31) was fixed by
+[#772](https://github.com/ccycv/agents-cloud/pull/772) instead (now `fixed`), and
+[CKP-37](findings-register.md#ckp-37) is not an acceptance item, so it stays
 `accepted-risk-proposed`. The owner also accepted the open rows
 [SEC-87](findings-register.md#sec-87) and [SEC-88](findings-register.md#sec-88)
 (one CP process in beta; revisit with HA), so the register counts 51
@@ -221,7 +221,7 @@ recommendations below are the brief's (`docs/decisions-brief.md:451-468`).
 | Revocation latency | [SEC-34](findings-register.md#sec-34) | Accept the bounded intervals |
 | Design confirmations | [SEC-35](findings-register.md#sec-35), [SEC-36](findings-register.md#sec-36), [SEC-37](findings-register.md#sec-37), [BRW-41](findings-register.md#brw-41), [REL-13](findings-register.md#rel-13), [LNX-06](findings-register.md#lnx-06), [LNX-07](findings-register.md#lnx-07), [SNP-36](findings-register.md#snp-36), [SNP-37](findings-register.md#snp-37), [AND-05](findings-register.md#and-05), [OPS-23](findings-register.md#ops-23), [OPS-24](findings-register.md#ops-24), [INS-21](findings-register.md#ins-21), [INS-22](findings-register.md#ins-22) | Confirm as designed |
 | Tenant-visible residuals | [BRW-30](findings-register.md#brw-30), [SNP-34](findings-register.md#snp-34), [BRW-32](findings-register.md#brw-32), [BRW-33](findings-register.md#brw-33), [BRW-35](findings-register.md#brw-35), [BRW-36](findings-register.md#brw-36), [BRW-37](findings-register.md#brw-37), [BRW-38](findings-register.md#brw-38), [BRW-39](findings-register.md#brw-39) | Accept and add a tenant-facing limitations page |
-| Needs a small action | [BRW-31](findings-register.md#brw-31) | Fix instead of accepting (open PR [#772](https://github.com/ccycv/agents-cloud/pull/772)); not accepted |
+| Needs a small action | [BRW-31](findings-register.md#brw-31) | Fixed instead of accepted ([#772](https://github.com/ccycv/agents-cloud/pull/772), per-session systemd scope); in-guest check pending |
 | Other | [SNP-33](findings-register.md#snp-33), [SNP-35](findings-register.md#snp-35), [CKP-29](findings-register.md#ckp-29), [CKP-38](findings-register.md#ckp-38), [BRW-28](findings-register.md#brw-28), [OPS-22](findings-register.md#ops-22), [LAB-26](findings-register.md#lab-26), [LAB-28](findings-register.md#lab-28), [LAB-29](findings-register.md#lab-29), [SEC-89](findings-register.md#sec-89), [CKP-116](findings-register.md#ckp-116) | Per brief S6, S7, A2 and O4; the LAB rows are lab-only; SEC-89 accepted as is (members-visible); CKP-116 accepted as not reachable |
 | Not an acceptance item | [CKP-37](findings-register.md#ckp-37) | Needs a fresh installed transition acceptance; not accepted |
 
