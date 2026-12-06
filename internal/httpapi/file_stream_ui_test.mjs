@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import {
+  PUBLISH_REFUSED,
   REFUSED_BEFORE_OPEN,
   TRANSFER_CLOSE_MESSAGES,
 } from "./file_stream_controller.js";
@@ -71,6 +72,7 @@ function harness() {
   vm.runInNewContext(source, {
     window,
     FileStreamController: Controller,
+    PUBLISH_REFUSED,
     REFUSED_BEFORE_OPEN,
     TRANSFER_CLOSE_MESSAGES,
     Blob,
@@ -263,4 +265,22 @@ test("a typed close reason explains needs_attention and keeps the recovery advic
   h.controller.failWith = Object.assign(new Error("closed"), { closeReason: "<b>forged</b>" });
   await h.ui.start("get");
   assert.match(h.el("file-transfer-status").textContent, /^Transfer outcome needs checking/);
+});
+// BRW-83: a publish the guest refused because the name exists is terminal:
+// the message says so and a new upload may start at once.
+test("refused publish is terminal and names the existing file", async () => {
+  const h = harness();
+  const refused = new Error(PUBLISH_REFUSED);
+  refused.publishRefused = "target_exists";
+  h.controller.failWith = refused;
+  h.el("file-transfer-name").value = "taken.txt";
+  h.el("file-transfer-download").listeners.click();
+  await new Promise((r) => setTimeout(r));
+  assert.equal(h.el("file-transfer-status").textContent, PUBLISH_REFUSED);
+  assert.equal(h.el("file-transfer-retry").disabled, true);
+  assert.equal(h.el("file-transfer-upload").disabled, false);
+  h.controller.failWith = null;
+  h.el("file-transfer-download").listeners.click();
+  await new Promise((r) => setTimeout(r));
+  assert.equal(h.calls.filter((c) => c[0] === "download").length, 2);
 });

@@ -250,6 +250,8 @@ export function streamCloseReason(event) {
     ? reason
     : "";
 }
+export const PUBLISH_REFUSED =
+  "A file with this name already exists in the workspace. Nothing was uploaded and the transfer is released; upload again under another name.";
 function attention(error) {
   return typeof error?.closeReason === "string" && error.closeReason
     ? { closeReason: error.closeReason }
@@ -374,7 +376,10 @@ export class FileStreamController {
       this.active = null;
     } catch (error) {
       if (e === this.epoch)
-        this.emit("needs_attention", attention(error));
+        this.emit(
+          error?.publishRefused ? "target_exists" : "needs_attention",
+          attention(error),
+        );
       throw error;
     }
   }
@@ -511,7 +516,7 @@ export class FileStreamController {
       receipt(released.receipt, d, "released");
       this.onDownload(blob, a.q.name);
     } else {
-      const result = await this.call(a.path + "/commit", {}, e);
+      const result = await this.commit(a, e);
       if (
         result.phase !== "committed" ||
         !equal(result.descriptor, d) ||
@@ -520,6 +525,26 @@ export class FileStreamController {
         fail();
       receipt(result.receipt, d, "committed");
       a.record = result;
+    }
+  }
+  // commit publishes a staged upload. When the guest definitively refused the
+  // publish (409 conflict, reason "target_exists": the name already exists in
+  // the workspace), nothing was published and the transfer is released: the
+  // released record is read back and verified, and the error carries
+  // publishRefused so that no retry of the same transfer is offered.
+  async commit(a, e) {
+    try {
+      return await this.call(a.path + "/commit", {}, e);
+    } catch (error) {
+      if (error?.status !== 409 || error?.reason !== "target_exists") throw error;
+      const r = await this.call(a.path, undefined, e, true);
+      if (r.phase !== "released" || r.receipt?.failure !== "target_exists") throw error;
+      this.validateTerminal(r);
+      a.record = r;
+      this.active = null;
+      const refused = new Error(PUBLISH_REFUSED);
+      refused.publishRefused = "target_exists";
+      throw refused;
     }
   }
   validateTerminal(record) {
@@ -611,7 +636,7 @@ export class FileStreamController {
       r = await this.call(a.path + "/prepare", {}, e, true);
       a.record = r;
       if (r.phase === "prepared" && a.q.action === "put") {
-        const committed = await this.call(a.path + "/commit", {}, e);
+        const committed = await this.commit(a, e);
         this.validateTerminal(committed);
         if (
           committed.phase !== "committed" ||
@@ -627,7 +652,10 @@ export class FileStreamController {
       this.active = null;
     } catch (error) {
       if (e === this.epoch)
-        this.emit("needs_attention", attention(error));
+        this.emit(
+          error?.publishRefused ? "target_exists" : "needs_attention",
+          attention(error),
+        );
       throw error;
     }
   }
@@ -657,7 +685,10 @@ export class FileStreamController {
       this.active = null;
     } catch (error) {
       if (e === this.epoch)
-        this.emit("needs_attention", attention(error));
+        this.emit(
+          error?.publishRefused ? "target_exists" : "needs_attention",
+          attention(error),
+        );
       throw error;
     }
   }

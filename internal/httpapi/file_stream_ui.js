@@ -1,4 +1,4 @@
-import { FileStreamController, REFUSED_BEFORE_OPEN, TRANSFER_CLOSE_MESSAGES } from "/file-stream-controller.js";
+import { FileStreamController, PUBLISH_REFUSED, REFUSED_BEFORE_OPEN, TRANSFER_CLOSE_MESSAGES } from "/file-stream-controller.js";
 
 const LIMIT = 64 * 1024 * 1024;
 const activePhases = new Set([
@@ -13,6 +13,7 @@ const terminalPhases = new Set([
   "committed",
   "released",
   "canceled",
+  "target_exists",
 ]);
 const names = {
   idle: "Choose a file to upload, or enter a workspace filename to download.",
@@ -24,6 +25,7 @@ const names = {
   committed: "Upload committed.",
   released: "Transfer released.",
   canceled: "Transfer canceled before dispatch.",
+  target_exists: PUBLISH_REFUSED,
   allocated: "Upload reserved; bytes are not verified yet.",
   prepared: "Bytes prepared. Use Retry same transfer to finish.",
   releasing: "Cancellation is pending. Check status again.",
@@ -121,7 +123,12 @@ export class FileStreamUI {
     try {
       await fn();
     } catch (error) {
-      if (!this.dead && operation === this.operation) {
+      if (!this.dead && operation === this.operation && error?.publishRefused) {
+        // A definitive publish refusal is terminal (BRW-83): the transfer
+        // is released and a new upload may start.
+        this.phase = "target_exists";
+        this.changed({ phase: "target_exists" });
+      } else if (!this.dead && operation === this.operation) {
         this.phase = "needs_attention";
         this.changed({
           phase: "needs_attention",

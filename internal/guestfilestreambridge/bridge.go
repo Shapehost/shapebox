@@ -2,6 +2,7 @@ package guestfilestreambridge
 
 import (
 	"context"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"io"
 	"net"
@@ -176,10 +177,16 @@ func (b *Bridge) ServeConn(ctx context.Context, c net.Conn) {
 		status = guestfilestream.Status{Command: command, State: state, Descriptor: &d}
 	case "commit":
 		r, e := b.engine.Commit(call, command, *q.Descriptor)
+		state := "committed"
+		if errors.Is(e, guestfilestream.ErrTargetExists) {
+			// A definitive publish refusal (BRW-83): the transfer is
+			// released, and its receipt carries the typed failure.
+			state, e = "released", nil
+		}
 		if e != nil {
 			return
 		}
-		status = guestfilestream.Status{Command: command, State: "committed", Descriptor: q.Descriptor, Receipt: &r}
+		status = guestfilestream.Status{Command: command, State: state, Descriptor: q.Descriptor, Receipt: &r}
 	case "lookup":
 		status, e = b.engine.Lookup(call, command)
 		if e != nil {
