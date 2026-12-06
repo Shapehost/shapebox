@@ -177,6 +177,10 @@ Under the helper lifecycle lock, with the same lock order as claim, the helper p
 - **Class.** `Class`, derived deterministically from the observations by one function, in
   this priority order: D7 > D4 > D6 > D3 > D5 > D2 > D1. Tampering signals win.
 
+The probe is admitted like the refusal probe (route binding, busy set, other-alias
+exclusion), except that the probed checkpoint's own publication metadata need not read
+([CKP-117](../security/findings-register.md#ckp-117), §7.3).
+
 The diagnosis can never authorize a claim, a launch, a removal or a release. It may run
 again: it is not single-use, and each run gets a new challenge. **A D5 is diagnosed at
 least twice** (3 diagnoses at least 10 minutes apart, **HUMAN**, decided as Q4e on 2026-12-06,
@@ -732,6 +736,24 @@ one new helper route:
 - **Decisions as code.** The Q4 periods are configuration (`checkpoint_damage`) with the
   decided defaults; the class-to-reason mapping, the recovery source (with Q5 and Q8) and the
   D5 rule are pure functions in `internal/checkpoint/damage_policy.go` for S2 and S5.
+
+**S1 admission fix ([CKP-117](../security/findings-register.md#ckp-117), 2026-12-07).** On
+the helper's fleet path S1 admitted the damage probe through the refusal probe's
+admission, whose projection reads every capture's ownership metadata strictly. A
+missing or corrupt manifest, an extra entry or a damaged ownership journal of the probed
+checkpoint therefore refused before the diagnosis, and the node logged
+`helper_unavailable` (fail-closed, no diagnosis); S1's tests called the manager directly.
+The damage probe now has its own admission (`checkpointDamageProbeManager`). It keeps
+the route binding, the borrowed manager, the busy set and the other-alias exclusion. Its
+projection (`readCheckpointDamageProjection`) differs in one rule: when exactly the
+probed capture's metadata does not read, at the probe's suspend operation and manifest
+pin, and no resume or transition record names that capture, the projection records it
+as damaged, keeps its full hold and goes on; every other record and capture is read as
+before, and the probe must name a capture the owner published. Store reads run under
+`checkpoint.ReadOnlyContext`: no orphan sweep, and any store mutation refuses. Tests go
+through `PersistentFleet.ProbeCheckpointDamage` for every class, including a flipped and
+a missing manifest, a foreign entry, a missing directory and a damaged ownership journal
+(Q10, `unclassified`). S2 builds its fence on this admission.
 
 Not built in S1: the fence and tenant states (S2), cold restart (S3), typed damaged
 collection (S4), operator disposal with the second administrator, forensic hold and the
