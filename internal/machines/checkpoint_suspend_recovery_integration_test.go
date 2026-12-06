@@ -279,7 +279,7 @@ func TestCheckpointSuspendRecoveryStaleObservation(t *testing.T) {
 func TestCheckpointSuspendRecoveryRequiresSourceHoldsAndPresentTime(t *testing.T) {
 	t.Run("checkpoint reservation released", func(t *testing.T) {
 		s, db, ctx, cert, r := failedSuspendCheckpoint(t)
-		if _, e := db.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp() WHERE checkpoint_id=$1`, r.ID); e != nil {
+		if _, e := db.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(),release_receipt='{}'::jsonb WHERE checkpoint_id=$1`, r.ID); e != nil {
 			t.Fatal(e)
 		}
 		if _, _, e := s.CheckpointSuspendRecoveryProbe(ctx, cert, r.ID, r.SuspendCommand.SHA256()); !errors.Is(e, ErrConflict) {
