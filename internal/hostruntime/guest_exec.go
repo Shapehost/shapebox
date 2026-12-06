@@ -41,40 +41,51 @@ func execRead(path string, out any) error {
 	if e != nil {
 		return e
 	}
-	file := os.NewFile(uintptr(fd), path)
+	return execDecode(os.NewFile(uintptr(fd), path), out)
+}
+
+// execReadAt is execRead for the record name below the journal directory
+// descriptor (SEC-86).
+func execReadAt(dir *os.File, name string, out any) error {
+	file, e := openJournalAt(dir, name, unix.O_RDONLY|unix.O_NONBLOCK)
+	if e != nil {
+		return e
+	}
+	return execDecode(file, out)
+}
+
+// execDecode checks and decodes an opened exec record and closes it.
+func execDecode(file *os.File, out any) error {
 	defer file.Close()
 	var st unix.Stat_t
-	if e = unix.Fstat(fd, &st); e != nil {
+	if e := unix.Fstat(int(file.Fd()), &st); e != nil {
 		return e
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > 65536 {
 		return ErrRecoveryRequired
 	}
 	raw := make([]byte, st.Size)
-	if _, e = file.ReadAt(raw, 0); e != nil && len(raw) > 0 {
+	if _, e := file.ReadAt(raw, 0); e != nil && len(raw) > 0 {
 		return e
 	}
-	if e = decode(raw, out); e != nil {
+	if e := decode(raw, out); e != nil {
 		return ErrRecoveryRequired
 	}
 	return file.Sync()
 }
+
+// execDirectory creates the guest exec journal directory and checks it
+// beneath the pinned workspace (createTrustedJournal). The returned path is
+// for the journal's writers; its readers reopen it by descriptor
+// (openExecJournal).
 func execDirectory(workspace string) (string, error) {
-	if e := trusted(workspace, true); e != nil {
-		return "", e
-	}
-	dir := filepath.Join(workspace, "guest-exec")
-	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
-		return "", e
-	}
-	if e := trusted(dir, true); e != nil {
-		return "", e
-	}
-	st, e := os.Lstat(dir)
-	if e != nil || st.Mode().Perm() != 0700 {
-		return "", ErrRecoveryRequired
-	}
-	return dir, syncDir(workspace)
+	return createTrustedJournal(workspace, "guest-exec")
+}
+
+// openExecJournal opens the guest exec journal directory that execDirectory
+// returned beneath its pinned workspace (SEC-86).
+func openExecJournal(dir string) (*os.File, error) {
+	return openTrustedJournal(filepath.Dir(dir), filepath.Base(dir))
 }
 
 // Intent/hash tombstones are permanent within a bounded per-owner journal. A
@@ -83,13 +94,16 @@ func execDirectory(workspace string) (string, error) {
 // instantiated live manager. Offline or uninstantiated owners can retain files
 // until their next access; this is not a universal physical-deletion deadline.
 // Removal first publishes a durable tombstone.
+//
+// The journal is read by descriptor beneath the pinned workspace (SEC-86):
+// the directory, its records, the repairs it writes and its barrier.
 func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error) {
-	file, e := os.Open(dir)
+	journal, e := openExecJournal(dir)
 	if e != nil {
 		return nil, e
 	}
-	defer file.Close()
-	entries, e := file.ReadDir(guestExecLimit*4 + 1)
+	defer journal.Close()
+	entries, e := journal.ReadDir(guestExecLimit*4 + 1)
 	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, e
 	}
@@ -104,7 +118,7 @@ func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error
 		}
 		if parts[1] == "intent" {
 			var in guestExecIntent
-			if e = execRead(filepath.Join(dir, entry.Name()), &in); e != nil {
+			if e = execReadAt(journal, entry.Name(), &in); e != nil {
 				return nil, e
 			}
 			if (in.Version != 1 && in.Version != 2) || (in.Version == 1 && in.RequestWindowUnix != 0) || (in.Version == 2 && in.RequestWindowUnix < 1577836800) || in.ExecID != parts[0] || !digestPattern.MatchString(in.CommandSHA256) || !operationPattern.MatchString(in.StartOperationID) || in.StartedAt.IsZero() || !in.RetainUntil.After(in.StartedAt) {
@@ -124,14 +138,14 @@ func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error
 		}
 		if parts[1] == "terminal" {
 			var terminal guestexec.RetirementEntry
-			if e = execRead(filepath.Join(dir, entry.Name()), &terminal); e != nil || !execTerminalMatches(in, terminal) {
+			if e = execReadAt(journal, entry.Name(), &terminal); e != nil || !execTerminalMatches(in, terminal) {
 				return nil, ErrRecoveryRequired
 			}
 			continue
 		}
 		if parts[1] != "intent" {
 			var r guestexec.Result
-			if e = execRead(filepath.Join(dir, entry.Name()), &r); e != nil {
+			if e = execReadAt(journal, entry.Name(), &r); e != nil {
 				return nil, e
 			}
 			if r.Version != 1 || r.ExecID != in.ExecID || r.CommandSHA256 != in.CommandSHA256 || r.CompletedAt.IsZero() || len(r.Stdout)+len(r.Stderr) > guestexec.MaxOutputBytes {
@@ -140,11 +154,11 @@ func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error
 		}
 	}
 	for _, in := range intents {
-		if e = preserveExecTerminal(dir, in); e != nil {
+		if e = preserveExecTerminalAt(journal, in); e != nil {
 			return nil, e
 		}
 		if !now.Before(in.RetainUntil) {
-			if _, e = execExpire(dir, in); e != nil {
+			if _, e = execExpireAt(journal, in); e != nil {
 				return nil, e
 			}
 		}
@@ -152,12 +166,22 @@ func execInventory(dir string, now time.Time) (map[string]guestExecIntent, error
 	return intents, nil
 }
 func execExpire(dir string, in guestExecIntent) (guestexec.Result, error) {
+	journal, e := openExecJournal(dir)
+	if e != nil {
+		return guestexec.Result{}, e
+	}
+	defer journal.Close()
+	return execExpireAt(journal, in)
+}
+
+// execExpireAt is execExpire below the journal directory descriptor.
+func execExpireAt(journal *os.File, in guestExecIntent) (guestexec.Result, error) {
 	var r guestexec.Result
-	path := filepath.Join(dir, in.ExecID+".expired.json")
-	e := execRead(path, &r)
+	expired := in.ExecID + ".expired.json"
+	e := execReadAt(journal, expired, &r)
 	if os.IsNotExist(e) {
 		r = guestexec.Result{Version: 1, ExecID: in.ExecID, CommandSHA256: in.CommandSHA256, Status: "rejected", ErrorCode: "result_expired", StartedAt: in.StartedAt, CompletedAt: in.RetainUntil}
-		e = writeExclusive(dir, filepath.Base(path), r)
+		e = writeExclusiveAt(journal, expired, r)
 	}
 	if e != nil {
 		return r, e
@@ -165,19 +189,19 @@ func execExpire(dir string, in guestExecIntent) (guestexec.Result, error) {
 	if r.Version != 1 || r.ExecID != in.ExecID || r.CommandSHA256 != in.CommandSHA256 || r.Status != "rejected" || r.ErrorCode != "result_expired" || !r.StartedAt.Equal(in.StartedAt) || !r.CompletedAt.Equal(in.RetainUntil) || r.ExitCode != nil || r.TimedOut || r.Canceled || r.Truncated || len(r.Stdout)+len(r.Stderr) != 0 {
 		return r, ErrRecoveryRequired
 	}
-	result := filepath.Join(dir, in.ExecID+".result.json")
-	if _, e = os.Lstat(result); e == nil {
+	result := in.ExecID + ".result.json"
+	if _, e = lstatJournalAt(journal, result); e == nil {
 		var old guestexec.Result
-		if e = execRead(result, &old); e != nil {
+		if e = execReadAt(journal, result, &old); e != nil {
 			return r, e
 		}
-		if e = os.Remove(result); e != nil {
+		if e = unlinkJournalAt(journal, result); e != nil {
 			return r, e
 		}
 	} else if !os.IsNotExist(e) {
 		return r, e
 	}
-	return r, syncDir(dir)
+	return r, syncJournalDir(journal)
 }
 func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g executiongrant.Grant, public string) (guestexec.Result, error) {
 	var empty guestexec.Result
