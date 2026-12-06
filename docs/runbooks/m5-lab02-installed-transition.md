@@ -6991,10 +6991,11 @@ Filled by this tool's pins PR from its merge commit, like the G10 rows
 and both payloads' `PURGE_SHA` are `<pinned at merge>` and the payloads
 refuse):
 
-**Reset by the W6 binding PR** (the `w6` binding changes `spec.go` and the
-three payloads): every row and both payloads' `PURGE_SHA` are `<pinned at
-merge>` and `AWAITING` is true until its pins PR rebuilds `lab-m5-purge`
-twice from that merge and fills them.
+Filled at `a215ab4a` (#967's merge, the W6 purge binding, which had reset
+every row): `lab-m5-purge` built twice from `git archive a215ab4a` piped into
+fresh `golang:1.27.3` containers with empty caches and no volumes (release
+flags as in L.2), both `84ba2c5e52d8b13a4f581e9e324eb64df2d072aafb5130ac433409628b7711dc`, 9,314,874 B; the payload rows include the
+filled `PURGE_SHA`, and `AWAITING` is false. Part L for `w6` uses this pin.
 
 Earlier: filled at `1127d764` (#889's merge, the m-d purge binding, which had reset
 every row): `lab-m5-purge` built twice from `git archive 1127d764` piped into
@@ -7017,12 +7018,12 @@ M-A's part L ran with the earlier pin, filled at `7dfe1681` (#556's merge) by #5
 
 | File | SHA-256 |
 | --- | --- |
-| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `<pinned at merge>` |
+| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `84ba2c5e52d8b13a4f581e9e324eb64df2d072aafb5130ac433409628b7711dc` |
+| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `8cf86c48e0802af9985cfcaff634e86a2cdf5d18f809db110e62453e5c77ba1b` |
+| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `e643eb01dec683088097a29c5341cc023568e16cddc1be83870218606cdedcdd` |
+| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `648b9bd379d986690fe332d76858308fbd3f5d6941acdc6467bfa9831e47b943` |
+| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `95ed3d546d4250b65ce335ee1c5e47120081b45706b24d6eb58feb9886bb1903` |
+| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `697f2dcae4a3887fe13dbb64cdf707255752c14559eca7939b6e2908d5dc2407` |
 
 ## Settlement and stop table
 
