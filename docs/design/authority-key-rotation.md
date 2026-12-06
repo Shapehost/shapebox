@@ -137,7 +137,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:58-66`, `:158` |
 | Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:218-219` |
 | The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:211-213`, `:230-232` |
-| The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:107-133`, `:227-229` |
+| The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:107-133`, `:232-234` |
 | A presented certificate is accepted only if its fingerprint **and** serial are in `node_certificates`, its node is `Validating` and not revoked, and its row is `active` or inside `overlap` | `internal/enrollment/rotation.go:31`, `:50` |
 | The CP re-checks every leaf it issues against the CA PEM it returns | `internal/enrollment/rotation.go:103-108` |
 | Rotation and recovery receipts store the returned `ca_pem` | `internal/enrollment/rotation.go:212`; `migrations/0005_node_rotation.sql:30` |
@@ -175,10 +175,10 @@ is written up, not drilled, as the interim
 | `vmctl execution-key-init` writes an Ed25519 PKCS#8 key and prints `public_key` and `key_id` | `cmd/vmctl/execution_key.go:41-60` |
 | Every grant carries `key_id` = hex SHA-256 of the raw public key, inside the signed payload | `internal/executiongrant/grant.go:51`, `:128-131`, `:199` |
 | Verification refuses a grant whose `key_id` does not match the verifying key | `internal/executiongrant/grant.go:215` |
-| Generic grants live at most 90 s; checkpoint preparation grants up to 10 min | `internal/executiongrant/grant.go:30`; `internal/executiongrant/checkpoint.go:65`, `:73` |
+| Generic grants live at most 90 s; checkpoint preparation grants up to 10 min | `internal/executiongrant/grant.go:30`; `internal/executiongrant/checkpoint.go:73`, `:81` |
 | The CP signs only with the current key. `execution_retired_public_keys` (at most four) re-verify grants the CP retained earlier and never authorize new execution | `internal/config/config.go:42-50`, `:142-153`; `internal/machines/execution_key_rotation.go:13`, `:55-64` |
 | A key replaced for suspected compromise must not be listed. Its retained records then fail closed | `internal/machines/execution_key_rotation.go:22-24` |
-| The CP refuses an execution key equal to the node CA key | `cmd/control-plane/main.go:151-153`; `internal/cprecovery/keys.go:153-157` |
+| The CP refuses an execution key equal to the node CA key | `cmd/control-plane/main.go:156-158`; `internal/cprecovery/keys.go:153-157` |
 | The helper's `RuntimeTrust` pins one `public_key` and up to four `retired_public_keys`, and picks the verifier by the grant's `key_id` | `internal/localhelper/runtime.go:23-31`, `:44-51` |
 | The helper reads runtime trust once, at start | `internal/localhelper/server.go:83-84` |
 | `runtime-trust.json` is a pinned installer input, checked on replay | `internal/serviceinstall/runtime_config.go:76`, `:93-94`; `internal/serviceinstall/plan.go:65`; `internal/serviceinstall/replay.go:284` |
@@ -211,7 +211,7 @@ without a restart would therefore keep the generation, the checkpoints and the q
 | A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:182-183` |
 | Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:239-265` |
 | After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:419-427` |
-| The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:41`, `:121-133`; `cmd/control-plane/main.go:155-162` |
+| The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:41`, `:121-133`; `cmd/control-plane/main.go:160-167` |
 | The runbook accepts the shared authority only for the drill or decommissioning window | `docs/runbooks/disaster-recovery.md:295-301`, `:322-324` |
 
 ### 1.5 Observability today
@@ -289,8 +289,8 @@ within a deadline is **HUMAN** (Q3).
   Validation refuses the active CA itself, a CA whose key equals the execution key, and a
   non-CA certificate. At most one is allowed because two live predecessors would mean a
   rotation started before the last one finished.
-- **Startup.** `ClientCAs` becomes {active, verify-only} (`cmd/control-plane/main.go:140-142`).
-  Only the active CA signs (`cmd/control-plane/main.go:126`, `:133`).
+- **Startup.** `ClientCAs` becomes {active, verify-only} (`cmd/control-plane/main.go:145-147`).
+  Only the active CA signs (`cmd/control-plane/main.go:131`, `:138`).
 - **Issuer per certificate.** `node_certificates` gains a nullable `issuer_sha256`, the
   SHA-256 of the issuing CA certificate's DER. It is set at every insert (enrollment,
   rotation, recovery) from the CA the CP signed with. The migration does **not** backfill it.

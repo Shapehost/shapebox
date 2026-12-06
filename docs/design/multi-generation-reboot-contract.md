@@ -692,14 +692,14 @@ typed reason.
 
 - **`collected` (G1).** In executor order (F5 lists the writers):
   - `<op>.transition-execution.json`, decoded and checked with the projection's own rule
-    (`internal/hostruntime/checkpoint_projection.go:281-292`): grant scope, digest,
+    (`internal/hostruntime/checkpoint_projection.go:303-314`): grant scope, digest,
     `NodeGenerationSHA256 = target`;
   - the route `fleet/<op>.json`;
   - the store's version 3 ownership chain from `ClaimTransitionResume`
     (`internal/checkpoint/ownership_transition.go:201`) through collection;
   - `<op>.transition-resume-intent.json` and `<op>.transition-resumed.json`
-    (`checkpoint_projection.go:305-316`);
-  - zero or more predecessor disposals (`checkpoint_projection.go:256-264`) with their
+    (`checkpoint_projection.go:327-338`);
+  - zero or more predecessor disposals (`checkpoint_projection.go:278-286`) with their
     family records;
   - the successor's ordinary suspend records on the target generation;
   - the store's version 3 collection intent and receipt (`checkpoint.CollectTransition`,
@@ -739,7 +739,7 @@ typed reason.
 The raw `ContentSHA256` stays as it is today. Signature verification of retained grants
 on the host is an optional extra (Q5). The CP digest binding is the authority, in line
 with the projection's note that it "is conservative metadata, not signature authority"
-(`internal/hostruntime/checkpoint_projection.go:287-288`).
+(`internal/hostruntime/checkpoint_projection.go:309-310`).
 
 **Source-scan guard.** `TestRebootInventoryTransitionPhasesClassified` moves each bound
 phase from "pending" to "bound for class X". It keeps refusing any `.transition-` string
@@ -1121,7 +1121,7 @@ Steps 1 and 2 are blocked by none of them.
 | Q2 | **Issued, expired, unrecorded attempts** (`transition_delivery_uncertain`: at least one grant row, all expired, no host record) | (a) Stay held. (b) Accept with an explicit operator acknowledgement row. (c) Accept on host absence alone. | **(a).** Host absence is only node-asserted, and a lost dirent before the directory fsync is real absence after an execution grant (F6). (b) needs its own reviewed contract. | none (stays refused) |
 | Q3 | **Completeness source and set bound** | Source: (a) every accepted qualification of the node with the anchor's boot ID and lane identity, including retired and expired rows; (b) only unretired rows. Bound: n ≤ 4, or larger. Lane identity: (device, inode), so a lane directory recreated within one boot counts as a different root. | **(a), n ≤ 4, (device, inode).** Any accepted generation can carry incarnations. More than 4 helper generations in one boot refuses, and the root stays held. | 3 |
 | Q4 | **Non-transition straddles** (restart, `internal/machines/restart.go:103-170`; cold recovery, `internal/machines/checkpoint_cold.go:149-259`; both move a machine onto the current generation) | (a) Refuse, `generation_straddle_untyped`. (b) Accept a straddle at restart or cold recovery when both generations are set members and the command is typed. | **(a).** No typed cross-generation proof exists for these. (b) is a separate contract. | 3 |
-| Q5 | **Retained grant signatures in the read-only inventory** | (a) The CP digest binding of `.transition-execution.json` to its exact grant row is the authority. (b) The inventory also verifies the signature with the issuer key. | **(a).** The projection already says this is metadata, not signature authority (`internal/hostruntime/checkpoint_projection.go:287-288`). (b) adds a key dependency to a read-only path. | 5 |
+| Q5 | **Retained grant signatures in the read-only inventory** | (a) The CP digest binding of `.transition-execution.json` to its exact grant row is the authority. (b) The inventory also verifies the signature with the issuer key. | **(a).** The projection already says this is metadata, not signature authority (`internal/hostruntime/checkpoint_projection.go:309-310`). (b) adds a key dependency to a read-only path. | 5 |
 | Q6 | **Cgroup identity across members** | (a) Set validity clears cgroup identity for every member. (b) Members may differ in cgroup only if some accepted transition between them had `AllowCgroupRecreation=true`. Otherwise cgroup must be equal. | **(b)** for transition-linked members. For G4 peers with no transition link, require equal cgroup. That is stricter than the current draft's (a), and it closes a "cgroup changed without a policy" path. | 3 |
 | Q7 | **Acknowledged but uncollected `transition_running`** | (a) Stay held. (b) Retirement-only acceptance, with a rule for the source checkpoint's unreleased hold. | **(a)** until a separate design defines the hold rule. | none |
 | Q8 | **Repeated helpers in one boot** | Rollback to an *identical* generation yields the same digest, so it is one member and already fine. The question is only A → B → A′, where A′ has helper A but a different cgroup or another field. (a) Refuse: members need pairwise distinct helpers. (b) Allow repeated helpers when the members differ in cgroup. | **(a).** It keeps "helper → member" a function, so evidence maps to exactly one member. | 3 |

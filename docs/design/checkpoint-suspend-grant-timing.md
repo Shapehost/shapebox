@@ -14,7 +14,7 @@ Base: `codex/network-retention-integration` at `65500b6f`. Sources:
 
 - **The grant.** The CP signs the suspend grant for 30 s from its own clock when the node asks for
   it (`internal/machines/checkpoint_delivery.go:182`). That is also the most any checkpoint grant may
-  last (`executiongrant.CheckpointMaxLifetime`, `internal/executiongrant/checkpoint.go:72`). The node
+  last (`executiongrant.CheckpointMaxLifetime`, `internal/executiongrant/checkpoint.go:80`). The node
   refuses a longer grant (`internal/nodeclient/checkpoint.go:934`), and so does the signer
   (`SignCheckpoint`). The helper runs the whole suspend under a context whose deadline is the grant
   expiry (`internal/localhelper/runtime_checkpoint.go`, case `"suspend"`).
