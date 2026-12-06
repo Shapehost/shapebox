@@ -220,7 +220,7 @@ The export path mirrors snapshot export. Three new grant scopes,
   `internal/checkpoint/store.go:465`);
 - `begin` writes an **export reference** in the checkpoint directory. Collection, integrity
   recovery and disposal refuse while it exists. This is a new hold kind, `checkpoint_export`,
-  beside `HoldKinds` (`internal/machines/observability.go:296`);
+  beside `HoldKinds` (`internal/machines/observability.go:308`);
 - `read` returns bounded byte ranges of a named role, re-hashed by the node;
 - `release` removes the reference by identity.
 
@@ -1150,7 +1150,7 @@ suspend creates an ordinary `machine_checkpoints` row for M′ on T.
   - CKP-02 teardown of S's install.
 
   A revoked S never gets authority again (`internal/enrollment/store.go:485`). Its holds are
-  counted as holds on a revoked node (CKP-104, `internal/machines/observability.go:269`).
+  counted as holds on a revoked node (CKP-104, `internal/machines/observability.go:279-281`).
 
 **Refusals on ambiguous ownership.** Every R-step refuses, and never "repairs", on:
 
@@ -1378,7 +1378,7 @@ took `migrations/0088_session_record_retention.sql`, #963 took
 - S2: `machine_checkpoints.durability` with CHECK and default `local_only`, plus
   `durable_manifest_sha256` and `kvm_platform` (both immutable once set);
   `checkpoint_durable_uploads`; the hold kind `checkpoint_export`, added to `HoldKinds`
-  (`internal/machines/observability.go:296`);
+  (`internal/machines/observability.go:308`);
 - S3: `checkpoint_class_qualifications`;
 - S4: `node_fence_targets`, `machine_source_fences`;
 - S7a: the `machines_node_write_once` trigger; the new `transfer_fenced`, `transferred` and

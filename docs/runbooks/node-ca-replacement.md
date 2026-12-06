@@ -37,7 +37,7 @@ What it costs, in short:
   exists. A node pins exactly one CA (`internal/nodeclient/rotation.go:109-113`,
   `internal/nodeclient/client.go:720-723`), and only the active CA issues
   (`cmd/control-plane/main.go:152`), and enrollment, rotation and recovery all
-  return that one CA as `ca_pem` (`internal/enrollment/store.go:55-77`). So no
+  return that one CA as `ca_pem` (`internal/enrollment/store.go:62-83`). So no
   node can work under the old CA and the new CA at the same time. A host cannot
   be enrolled under the new CA before the switch: the old CA's `ca_pem` fails
   the new pin. A node on the old CA cannot rotate after it. Every workload must
