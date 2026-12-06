@@ -30,12 +30,11 @@ import (
 type damageKind struct {
 	name  string
 	class string
-	// strictAccepts marks the kinds the strict verifier accepts: the intact
-	// control and a legacy checkpoint (no provenance record) whose five
-	// objects still hold the manifest's bytes under the expected names, modes,
-	// owner and link count. Since CKP-110 a present provenance record must be
-	// valid and must name the exact directory and object identities, so a
-	// content-identical substitution and an invalid record are refused (see
+	// strictAccepts marks the one kind the strict verifier accepts: the
+	// intact control. Since CKP-110 the provenance record must exist, be
+	// valid and name the exact directory and object identities, so a
+	// content-identical substitution, an invalid record and a missing record
+	// (owner decision 2026-12-04) are refused (see
 	// TestDamageCorpusHeldByEveryStrictPath).
 	strictAccepts bool
 	states        map[string]string // object name -> state; absent means intact
@@ -157,10 +156,11 @@ func damageKinds() []damageKind {
 				t.Fatal(e)
 			}
 		}},
-		// Legacy: a checkpoint published before provenance existed. It keeps
-		// the strict content-only path (CKP-110; checkpoint-damaged-recovery.md
-		// §6 Q9): missing provenance is never treated as tampering here.
-		{name: "delete-provenance", strictAccepts: true, class: DamageD6, states: mm(ProvenanceObjectName, ObjectMissing), inject: unlinkObject(ProvenanceObjectName)},
+		// A deleted record, or a legacy checkpoint published before records
+		// existed: the strict paths cannot tell them apart, so both are held
+		// (CKP-110; checkpoint-damaged-recovery.md §6 Q9, owner decision
+		// 2026-12-04).
+		{name: "delete-provenance", class: DamageD6, states: mm(ProvenanceObjectName, ObjectMissing), inject: unlinkObject(ProvenanceObjectName)},
 		{name: "delete-provenance-and-flip-memory", class: DamageD6, states: mm(ProvenanceObjectName, ObjectMissing, MemoryFileName, ObjectDigestMismatch), inject: func(t *testing.T, root string, m Manifest) {
 			unlinkObject(ProvenanceObjectName)(t, root, m)
 			damageOriginal(t, root, m, MemoryFileName)
@@ -258,11 +258,11 @@ func TestDamageCorpusExpectedObservationsDeriveTheirClass(t *testing.T) {
 // The held corpus: each kind injected into a real published, source-exited
 // checkpoint. A damaged kind is refused by every strict store path, the
 // integrity inspector accepts only D1, and the store tree is unchanged by the
-// refusals. A strictAccepts kind (the intact control, and a legacy checkpoint
-// without a provenance record over intact bytes) is accepted by Verify and
-// ClaimResume; the integrity inspector still gives it no evidence. Since
-// CKP-110 a content-identical substituted inode or directory, a changed group
-// and an invalid provenance record are refused like every other damaged kind.
+// refusals. The strictAccepts kind (the intact control) is accepted by Verify
+// and ClaimResume; the integrity inspector still gives it no evidence. Since
+// CKP-110 a content-identical substituted inode or directory, a changed group,
+// an invalid provenance record and a missing one (legacy included) are
+// refused like every other damaged kind.
 func TestDamageCorpusHeldByEveryStrictPath(t *testing.T) {
 	for _, k := range damageKinds() {
 		t.Run(k.name, func(t *testing.T) {

@@ -216,6 +216,7 @@ func transitionExecutionOnDiskFixtureWith(t *testing.T, opts checkpointFixtureOp
 			t.Fatal(e)
 		}
 	}
+	writeFixturePublicationProvenance(t, filepath.Dir(artifactDir), s.Manifest)
 	if plan != nil {
 		for _, name := range []string{"checkpoint-resume-retirements", "checkpoint-resume-disposals", "checkpoint-resume-quarantine"} {
 			if _, err := checkpointDirectory(p.Workspace, name); err != nil {

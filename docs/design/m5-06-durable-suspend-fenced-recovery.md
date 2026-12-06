@@ -217,7 +217,7 @@ The export path mirrors snapshot export. Three new grant scopes,
 
 - `begin` opens the checkpoint store reader under the owner lock;
 - `begin` verifies the manifest against the pin (`checkpoint.Reader.Verify`,
-  `internal/checkpoint/store.go:466`);
+  `internal/checkpoint/store.go:465`);
 - `begin` writes an **export reference** in the checkpoint directory. Collection, integrity
   recovery and disposal refuse while it exists. This is a new hold kind, `checkpoint_export`,
   beside `HoldKinds` (`internal/machines/observability.go:296`);
@@ -1106,7 +1106,7 @@ durable disks remains a later extension (§11).
    attempt ID, M′ and its assignment, the source fence digest, T's host ID, boot ID and
    generation, and the time.
    Publication uses the store's existing atomic stage, fsync, rename and directory-fsync sequence
-   (`internal/checkpoint/store.go:470-618`).
+   (`internal/checkpoint/store.go:469-617`).
 5. The initial ownership is **version 3, `imported`**. Its validity rule replaces the two
    same-host rules of §1.1: runtime identities bind `HostBootID == import.HostBootID`, not
    `m.Compatibility.HostBootID`; the resume identity's node generation must equal
@@ -1316,7 +1316,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 | R2a: phase written, receipt lost | `relinquished` on disk | a lookup returns the receipt. The CP accepts identical bytes |
 | R3 import: crash before the intent | nothing | retry `begin` |
 | R3: crash after the intent, before seal | partial staging | `begin` replay returns the intent; writes resume or replay by role and index; or the import abort disposes the staging by identity |
-| R3: crash between seal stage and rename | the store's existing publish boundaries (`internal/checkpoint/store.go:573`, `:597`, `:601`, `:613`, `:618`) | the existing orphan sweep and replay rules. The import intent decides whether a found sealed record is this import's |
+| R3: crash between seal stage and rename | the store's existing publish boundaries (`internal/checkpoint/store.go:572`, `:596`, `:600`, `:612`, `:617`) | the existing orphan sweep and replay rules. The import intent decides whether a found sealed record is this import's |
 | Marker PUT ambiguous, node crash before the version check | a marker version for M′ on T may exist | the retry lists versions (§4.6). Its own marker means claim, and none means put again |
 | Marker written, crash before the claim | K consumed for every other consumer; the attempt can no longer be aborted | the claim is retried on T. If T is lost for good here, K is stranded (`transfer_marker_stranded`): a fail-closed state shown to the operator. Q5 governs it, like C3 |
 | R4 claim and launch | the existing claim, lost-ACK and dead-resume recovery, on the imported record; CP records on the attempt | the claim result moves the attempt to `claimed` and M and K to `transferred` in one transaction (§5.1) |

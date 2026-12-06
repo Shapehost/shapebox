@@ -59,14 +59,15 @@ This design proposes:
 
 The store has two verifiers:
 
-- `verifyLocked` (`internal/checkpoint/store.go:353-444`) is the ordinary, strict one.
-  Its callers are `Verify` (`store.go:466`), `ClaimResume`
+- `verifyLocked` (`internal/checkpoint/store.go:353-443`) is the ordinary, strict one.
+  Its callers are `Verify` (`store.go:465`), `ClaimResume`
   (`internal/checkpoint/ownership.go:263`), `Retire` (`ownership.go:390`) and `Collect`
   without integrity evidence (`internal/checkpoint/collection.go:254-260`). It reports
   every problem as `ErrStore` or an I/O error, without a class. Since
-  [CKP-110](../security/findings-register.md#ckp-110) it also refuses a present
-  `.provenance.json` that is invalid or does not name the directory and object identities it
-  reads; a checkpoint without one (D6) keeps the content-only check.
+  [CKP-110](../security/findings-register.md#ckp-110) it also refuses a checkpoint whose
+  `.provenance.json` is missing, invalid or does not name the directory and object identities
+  it reads. A missing record is refused too (owner decision 2026-12-04, §6 Q9): a deleted
+  record cannot be told apart from a legacy one, so D6 is held like D7.
 - `inspectDiskRecoveryLocked` (`internal/checkpoint/integrity.go:126-212`) is the
   integrity inspector. It returns evidence only for the same-inode memory or state case,
   and `ErrRecoveryRequired` for every other problem: "never infers corruption from failed
@@ -92,11 +93,11 @@ The class names (D1–D9) are new and used only in this design.
 | Class | Trigger (code evidence) | Recovered today? |
 |---|---|---|
 | **D1** same-inode memory/state digest mismatch | Memory or state digest differs, while the original inode, size, mode, owner, link count and mtime are stable (`integrity.go:159-200`, `ValidFor` `:30-43`) | **Yes**, but only at a pre-claim resume. A delete, historical collection, transition or reboot that finds it is held (D8). |
-| **D2** disk or manifest digest mismatch | Root, data or manifest bytes differ from the manifest (`integrity.go:201-203`; `store.go:436-438`) | No |
-| **D3** missing or extra entry | The directory does not have exactly five entries, or has an unknown name (`integrity.go:145-157`; `store.go:394-403`) | No |
+| **D2** disk or manifest digest mismatch | Root, data or manifest bytes differ from the manifest (`integrity.go:201-203`; `store.go:435-437`) | No |
+| **D3** missing or extra entry | The directory does not have exactly five entries, or has an unknown name (`integrity.go:145-157`; `store.go:393-402`) | No |
 | **D4** substituted inode or directory, or changed metadata | The directory identity differs from provenance (`integrity.go:141-144`: a replaced directory is a substitution signal, not a missing entry). Or a file's stat differs from provenance: device, inode, size, mode, UID/GID or link count (`integrity.go:165-169`). Or mtime/size changed during the read, or the name now points to another inode (`:178-184`) | No |
-| **D5** read failure | `openStoreFile` or `io.CopyBuffer` returns an error such as EIO (`integrity.go:160-163`, `:175-177`; `store.go:422-435`). It cannot be told apart from a transient fault | No |
-| **D6** legacy, no publication provenance | `.provenance.json` is absent (`integrity.go:129-135`). Provenance is published only from store `40888a01` on, and is never backfilled (`integrity.go:260-261`) | No |
+| **D5** read failure | `openStoreFile` or `io.CopyBuffer` returns an error such as EIO (`integrity.go:160-163`, `:175-177`; `store.go:421-434`). It cannot be told apart from a transient fault | No |
+| **D6** legacy, no publication provenance | `.provenance.json` is absent (`integrity.go:129-135`). Provenance is published only from store `40888a01` on, and is never backfilled (`integrity.go:260-261`). Since [CKP-110](../security/findings-register.md#ckp-110) (owner decision 2026-12-04) every strict store path refuses it, intact bytes or not: a legacy checkpoint needs recovery | No |
 | **D7** invalid provenance record | `.provenance.json` exists but does not validate or bind the pin (`integrity.go:95-97`) | No |
 | **D8** discovery outside a pre-claim resume | (a) Checkpoint delete: strict `Retire`/`Collect`, because there is no abort (`checkpoint_cleanup_manager.go:366-391`). (b) Historical collection: strict `Collect`. (c) Transition cleanup: strict `RetireTransition`/`CollectTransition` (`internal/checkpoint/ownership_transition_lifecycle.go:135`, `internal/checkpoint/collection_transition.go:122`) or strict `Retire`/`Collect` for an ordinary pin, and the drain post-condition refuses an integrity-marked receipt (`internal/hostruntime/checkpoint_transition_drain.go:156-159`). (d) After a reboot, see D9. In (b) and (c) the checkpoint is **superseded**: a successor already resumed from it, so its ownership is `resume_exited` or `retired`, not `source_exited` (`Retire` accepts `source_exited` or `resume_exited`, `internal/checkpoint/ownership.go:401-410`) | No, for any of D1–D7 |
 | **D9** old boot | Any checkpoint after a host reboot, intact or not. `ClaimResume` requires `current == m.Compatibility`, which includes `HostBootID` (`ownership.go:267`). The refusal probe requires the same host, boot and architecture (`internal/hostruntime/checkpoint_prelaunch.go:92-93`, `:103-105`). The reboot inventory refuses missing provenance, missing files, differing provenance and content mismatch (`internal/hostruntime/reboot_inventory_linux.go:963`, `:969`, `:976`, `:1100-1104`), and refuses an integrity-marked collection receipt (`internal/checkpoint/collection_snapshot.go:14`, `:31`, used by `internal/hostruntime/reboot_inventory_collections_linux.go:91`; `internal/hostruntime/reboot_inventory_ordinary_cleanup_linux.go:424`). For an owner that completed the accepted D1 recovery, the abort records `<resume>.abort-intent.json`/`.aborted.json` refuse first, as `unsupported checkpoint phase` (`reboot_inventory_linux.go:642`; [reboot-inventory-reader.md](../reboot-inventory-reader.md) rows `persistent-checkpoints` and "Cold recovery"), so the receipt refusal is the second of at least two ([CKP-102](../security/findings-register.md#ckp-102)) | Intact: reboot retirement plus collection with `--acknowledge-storage-loss` ([checkpoint-reboot-retirement.md](../checkpoint-reboot-retirement.md) §Commands, `AdmitRebootCollection`). Damaged: no. The whole owner's registration is refused |
@@ -564,9 +565,18 @@ and Q7 are product, retention and accounting decisions.
    bytes match the CP-pinned manifest. Refusing would move these cases into the diagnosis path. It
    would not affect legacy checkpoints, which have no provenance.
    **Implemented** as proposed by [CKP-110](../security/findings-register.md#ckp-110): both cases
-   are refused (`ErrRecoveryRequired`, nothing written) and stay held for S1's diagnosis; a
-   checkpoint without a record is unchanged. A legitimately published checkpoint passes as before,
-   because its record names the inodes the store published and nothing in the store rewrites them.
+   are refused (`ErrRecoveryRequired`, nothing written) and stay held for S1's diagnosis. A
+   legitimately published checkpoint passes as before, because its record names the inodes the
+   store published and nothing in the store rewrites them.
+   **Owner decision (2026-12-04): refuse a missing record outright.** The review of #923 found
+   that deleting the record of a new checkpoint made it look legacy, so the strict paths fell back
+   to the content-only check and the tamper signal was lost. Every strict path now refuses a
+   checkpoint without a record (`ErrRecoveryRequired`, nothing written, never backfilled). The
+   store cannot tell a deleted record from a legacy checkpoint published before `40888a01`, so
+   legacy checkpoints are held too and need recovery: S1's diagnosis classes them D6, and their
+   paths are those of §3.2 (cold restart from an authentic pair, or operator disposal). For the
+   same reason Q8's content-only authentication of a D6 checkpoint copy would also cover a new
+   checkpoint whose record was deleted; the diagnosis cannot tell them apart either.
 10. **Damaged ownership journal** (S0 finding). `.ownership.json` damage has no class in §1.2.
     Should it be a class of its own (operator only), or part of D7?
 
@@ -647,11 +657,12 @@ The corpus found two gaps in §1.2, now Q9 and Q10:
 - The strict store paths (`Verify`, `ClaimResume`, `Retire`) checked content, names, mode, owner and
   link count, but not publication provenance. A content-identical substituted inode or directory,
   and a missing or invalid `.provenance.json` over intact bytes, were therefore **accepted**, not
-  held. That covered D4 by substitution, D6 and D7 when the bytes are intact. Fixed for D4 and D7
-  by [CKP-110](../security/findings-register.md#ckp-110) (Q9): when a record exists, `verifyLocked`
-  and `PrepareUnlaunchedRetirement` refuse it unless it is valid and names the exact directory and
-  object identities whose bytes they hash. D6 (no record, legacy) keeps the content-only check and
-  is never backfilled; the corpus pins it as the one content-intact kind the strict paths accept.
+  held. That covered D4 by substitution, D6 and D7 when the bytes are intact. Fixed by
+  [CKP-110](../security/findings-register.md#ckp-110) (Q9): `verifyLocked` and
+  `PrepareUnlaunchedRetirement` refuse unless a record exists, is valid and names the exact
+  directory and object identities whose bytes they hash. A missing record (D6, legacy or
+  deleted) is refused too (owner decision 2026-12-04) and never backfilled; the intact control
+  is the only kind the strict paths accept.
 - The class function gives no class to a damaged `.ownership.json`. It returns `unclassified`,
   which stays held with no path.
 

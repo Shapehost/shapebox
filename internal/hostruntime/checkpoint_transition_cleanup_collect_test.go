@@ -110,6 +110,7 @@ func writeTransitionSuccessorAs(t *testing.T, m *PersistentManager, r Transition
 	if err := os.WriteFile(filepath.Join(payload, "manifest.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
+	writeFixturePublicationProvenance(t, filepath.Dir(payload), manifest)
 	owner := checkpoint.Ownership{Version: 1, CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256(), Revision: 1, Phase: "source_exited", SourceExit: &exit}
 	raw, _ = json.Marshal(owner)
 	if err := os.WriteFile(filepath.Join(m.p.Workspace, "checkpoint-artifacts", manifest.CheckpointID+".ownership.json"), append(raw, '\n'), 0600); err != nil {
