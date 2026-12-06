@@ -6137,7 +6137,7 @@ The same code serves every bound teardown. One binary binds them all
 | `m-b` | the [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) abandon teardown of the W5-stuck W2′ install (r4 `7b36a639`, dead node form, applied 23 November, [report](../reports/m5-lab02-mb3-2026-11-23.md)) | `m5-20261122` | **bound** with exact rows ([plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)); merged `64ebdc32` (#618), `PURGE_SHA` `711ed625…` pinned at that merge. Part L **done** 2026-11-24 (receipt `30047db5…`, [report](../reports/m5-lab02-purge-l-mb-2026-11-24.md)); part M of `install-20261122/private` after W2″ has fresh secrets |
 | `m-c` | the [M-C](#m-c-abandon-teardown-of-the-w3-stuck-installation-r4-abandon-mode-w3pp-e4-27-november) abandon teardown of the W3″-stuck W2″ install on r4's accept-loss route (r4 `49f6cfa3`, `w3pp-e4-cold`, applied 30 November, [report](../reports/m5-lab02-mc-2026-11-28.md#mc-r-r4-pass-accept-loss-teardown-applied-30-november)) | `m5-20261127` | **bound** with exact rows and `Loss` ([plan](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss)); merged `bf29e5dc` (#823), `PURGE_SHA` `300992d5…` pinned at that merge. Part L **not run**; part M (`install-20261127/private`) is REV_S4 step 8b |
 | `m-d` | the [M-D](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) abandon teardown of the W5‴-stuck W2‴ install (r4 `58a3b7f3`, `w5ppp-i5`, applied 1 December after the resume, [report](../reports/m5-lab02-md-2026-12-01.md)) | `m5-20261130` | **bound** with exact rows and two required lab files ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)); merged `1127d764` (#889), `PURGE_SHA` `75e00db2…` pinned at that merge. Part L **not run**; part M (`install-20261130/private`) is REV_S5 step 8b |
-| `w6` | the W6 success-path teardown ([M](#m-teardown-window-w6)) of the REV_S5 reinstall, the W2⁗ install (r4 `ba8a55d6` with the staged vmctl `512132de`, resumed and applied 6 December, [report](../reports/m5-lab02-w6-2026-12-04.md)); the W2′, W2″ and W2‴ installs never reached it (M-B, M-C and M-D replaced it) | `m5-20261204` | **bound** with exact rows ([binding](#w6-binding-checklist)); the archived console tail `helper-console` is kept. The binding PR is not merged, `PURGE_SHA` `<pinned at merge>`. Part L **not run**; part M (`install-20261204/private`) after part L |
+| `w6` | the W6 success-path teardown ([M](#m-teardown-window-w6)) of the REV_S5 reinstall, the W2⁗ install (r4 `ba8a55d6` with the staged vmctl `512132de`, resumed and applied 6 December, [report](../reports/m5-lab02-w6-2026-12-04.md)); the W2′, W2″ and W2‴ installs never reached it (M-B, M-C and M-D replaced it) | `m5-20261204` | **bound** with exact rows ([binding](#w6-binding-checklist)); the archived console tail `helper-console` is kept. Merged `a215ab4a` (#967), `PURGE_SHA` `84ba2c5e…` pinned at that merge (#971). Part L **not run**; part M (`install-20261204/private`) after part L |
 
 ### M5-H9 for M-C: the m-c purge binding (accept-loss)
 
@@ -6991,10 +6991,11 @@ Filled by this tool's pins PR from its merge commit, like the G10 rows
 and both payloads' `PURGE_SHA` are `<pinned at merge>` and the payloads
 refuse):
 
-**Reset by the W6 binding PR** (the `w6` binding changes `spec.go` and the
-three payloads): every row and both payloads' `PURGE_SHA` are `<pinned at
-merge>` and `AWAITING` is true until its pins PR rebuilds `lab-m5-purge`
-twice from that merge and fills them.
+Filled at `a215ab4a` (#967's merge, the W6 purge binding, which had reset
+every row): `lab-m5-purge` built twice from `git archive a215ab4a` piped into
+fresh `golang:1.27.3` containers with empty caches and no volumes (release
+flags as in L.2), both `84ba2c5e52d8b13a4f581e9e324eb64df2d072aafb5130ac433409628b7711dc`, 9,314,874 B; the payload rows include the
+filled `PURGE_SHA`, and `AWAITING` is false. Part L for `w6` uses this pin.
 
 Earlier: filled at `1127d764` (#889's merge, the m-d purge binding, which had reset
 every row): `lab-m5-purge` built twice from `git archive 1127d764` piped into
@@ -7017,12 +7018,12 @@ M-A's part L ran with the earlier pin, filled at `7dfe1681` (#556's merge) by #5
 
 | File | SHA-256 |
 | --- | --- |
-| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `<pinned at merge>` |
+| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `84ba2c5e52d8b13a4f581e9e324eb64df2d072aafb5130ac433409628b7711dc` |
+| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `8cf86c48e0802af9985cfcaff634e86a2cdf5d18f809db110e62453e5c77ba1b` |
+| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `e643eb01dec683088097a29c5341cc023568e16cddc1be83870218606cdedcdd` |
+| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `648b9bd379d986690fe332d76858308fbd3f5d6941acdc6467bfa9831e47b943` |
+| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `95ed3d546d4250b65ce335ee1c5e47120081b45706b24d6eb58feb9886bb1903` |
+| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `697f2dcae4a3887fe13dbb64cdf707255752c14559eca7939b6e2908d5dc2407` |
 
 ## Settlement and stop table
 
