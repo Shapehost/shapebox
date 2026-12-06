@@ -73,6 +73,12 @@ func TestCheckpointSuspendAbortMigration(t *testing.T) {
 	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger WHERE tgrelid='machine_checkpoints'::regclass AND tgname IN ('checkpoint_suspend_abort_guard','checkpoint_suspend_observation_guard','checkpoint_suspend_failure_once') AND NOT tgisinternal`).Scan(&triggers); e != nil || triggers != 3 {
 		t.Fatal("triggers", triggers, e)
 	}
+	// rv990: the 0086 deleted-owner collection trigger admits a settled
+	// suspend abort with a released checkpoint reservation, and nothing else.
+	var function string
+	if e := db.QueryRowContext(ctx, `SELECT pg_get_functiondef('require_deleted_reboot_collection'::regproc)`).Scan(&function); e != nil || !strings.Contains(function, "c.state<>'suspend_aborted' OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations h WHERE h.checkpoint_id=c.id AND h.released_at IS NULL)") {
+		t.Fatal("deleted-owner collection trigger", function, e)
+	}
 	if e := apply(ctx, db, plan); e != nil {
 		t.Fatal(e)
 	}

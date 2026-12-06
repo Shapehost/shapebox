@@ -94,13 +94,19 @@ type rebootDeletedOwnerRow struct {
 // delete operation row (CompleteDelete, AuthorizeDelete) locks the machine
 // FOR UPDATE first, and the reservation row is written only after it; the
 // rows are read here in that order, after the node's held machines.
+//
+// history is checkpoint history (decision B), except a settled suspend abort
+// (CKP-105 S4) whose checkpoint reservation is released: it published
+// nothing and holds nothing, and the host side (S5a) admits its settled
+// records beside a completed delete. Migration 0094 applies the same rule
+// to the deleted-owner collection trigger.
 func rebootDeletedOwnerRead(ctx context.Context, tx *sql.Tx, machine, generation string) (rebootDeletedOwnerRow, error) {
 	var r rebootDeletedOwnerRow
 	e := tx.QueryRowContext(ctx, `SELECT m.project_id,m.operation_id,m.node_id,m.desired_state,m.observed_state,COALESCE(m.current_operation_id,''),r.node_id,r.released_at IS NOT NULL AND r.compute_released_at IS NOT NULL,r.reboot_storage_release_receipt IS NULL,
  EXISTS(SELECT 1 FROM machine_incarnations i WHERE i.machine_id=m.id AND i.node_generation_sha256=$2),
  EXISTS(SELECT 1 FROM machine_reboot_retirements t WHERE t.machine_id=m.id),
  EXISTS(SELECT 1 FROM machine_reboot_collections c WHERE c.machine_id=m.id AND c.result IS NOT NULL),
- EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.machine_id=m.id)
+ EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.machine_id=m.id AND (c.state<>'suspend_aborted' OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations h WHERE h.checkpoint_id=c.id AND h.released_at IS NULL)))
  FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1 FOR SHARE OF m,r`, machine, generation).Scan(&r.project, &r.operation, &r.node, &r.desired, &r.observed, &r.current, &r.reserved, &r.released, &r.unreceipted, &r.incarnated, &r.retired, &r.collected, &r.history)
 	if errors.Is(e, sql.ErrNoRows) {
 		return r, ErrConflict

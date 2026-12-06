@@ -66,3 +66,21 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE TRIGGER checkpoint_suspend_abort_guard BEFORE UPDATE ON machine_checkpoints FOR EACH ROW EXECUTE FUNCTION preserve_checkpoint_suspend_abort();
+
+-- A deleted owner has no checkpoint history (0086, decision B), except a
+-- settled suspend abort whose checkpoint reservation is released: it
+-- published nothing and holds nothing (the host inventory, S5a, admits its
+-- settled records beside a completed delete). The deleted-owner collection
+-- trigger of 0086 is replaced with that one exception; everything else is
+-- unchanged.
+CREATE OR REPLACE FUNCTION require_deleted_reboot_collection() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.deletion_operation_id IS NOT NULL AND NOT (
+  EXISTS(SELECT 1 FROM machine_deletions d JOIN machines m ON m.id=d.machine_id WHERE d.operation_id=NEW.deletion_operation_id AND d.machine_id=NEW.machine_id AND d.node_id=NEW.node_id AND d.completed_at IS NOT NULL AND m.project_id=NEW.project_id AND m.desired_state='deleted' AND m.observed_state='deleted')
+  AND EXISTS(SELECT 1 FROM machine_reservations r WHERE r.machine_id=NEW.machine_id AND r.node_id=NEW.node_id AND r.released_at IS NOT NULL AND r.compute_released_at IS NOT NULL AND r.reboot_storage_release_receipt IS NULL)
+  AND NOT EXISTS(SELECT 1 FROM machine_reboot_retirements t WHERE t.machine_id=NEW.machine_id)
+  AND NOT EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.machine_id=NEW.machine_id AND (c.state<>'suspend_aborted' OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations h WHERE h.checkpoint_id=c.id AND h.released_at IS NULL)))) THEN
+  RAISE EXCEPTION 'deleted-owner reboot collection requires a completed deletion of a released, never fenced machine without checkpoint history' USING ERRCODE='23514',CONSTRAINT='reboot_deleted_collection_authority';
+ END IF;
+ RETURN NEW;
+END $$;

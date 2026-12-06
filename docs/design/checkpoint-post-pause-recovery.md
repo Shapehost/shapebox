@@ -1083,7 +1083,13 @@ if it is turned off; a receipt or refusal the node already holds is still accept
   suspend receipt; stop by the desired state. A settled `suspend_aborted` checkpoint is skipped like
   a canceled discovery by checkpoint cleanup, transition cleanup, ordinary-recovery accounting,
   reboot ownership, reboot retirement and collection busy checks, the cleaned-owner check and the
-  maintenance plan.
+  maintenance plan. The review of #990 (rv990) found two more readers that counted it: the transition
+  cleanup delivery's lineage count (`transitionCleanupLineage`), which refused every cleanup grant
+  after an abort, re-suspend and transition; and the deleted-owner reboot registration and
+  collection (`rebootDeletedOwnerRead` and the 0086 trigger `require_deleted_reboot_collection`,
+  replaced in this migration), which refused a deleted machine with a completed abort as
+  checkpoint history (`deleted_owner_scope`). Both now skip a settled abort whose checkpoint
+  reservation is released, as the host side (S5a) already does.
 
 **Differences from the text above:**
 
