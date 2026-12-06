@@ -9,6 +9,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -42,29 +43,32 @@ func validDeletionState(s deletionState, c machines.Command) bool {
 	return s.Completion == nil || (s.Receipt != nil && validDeletionCompletion(*s.Completion, s, c))
 }
 func (c *Client) readDeletions(commands map[string]machines.Command) (map[string]deletionState, error) {
-	dir := filepath.Join(c.cfg.StateDirectory, "runtime-deletions")
 	out := map[string]deletionState{}
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The outbox is read by descriptor beneath the pinned state directory
+	// (SEC-86).
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "runtime-deletions"))
+	if os.IsNotExist(e) {
 		return out, nil
 	} else if e != nil {
 		return nil, e
 	}
-	entries, e := os.ReadDir(dir)
+	defer dir.Close()
+	entries, e := dir.ReadDir(-1)
 	if e != nil {
 		return nil, e
 	}
+	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	if len(entries) > 2048 {
 		return nil, errors.New("deletion outbox exceeds bound")
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		path := filepath.Join(dir, name)
-		raw, e := readCommandFile(path)
+		raw, e := readCommandFileAt(dir, name)
 		if e != nil {
 			return nil, e
 		}
 		if strings.HasPrefix(name, ".pending-") {
-			if e = os.Remove(path); e != nil {
+			if e = unlinkJournalAt(dir, name); e != nil {
 				return nil, e
 			}
 			continue
@@ -80,7 +84,7 @@ func (c *Client) readDeletions(commands map[string]machines.Command) (map[string
 	if len(out) > 1024 {
 		return nil, errors.New("deletion retention required")
 	}
-	return out, syncQualificationDir(dir)
+	return out, dir.Sync()
 }
 func (c *Client) saveDeletion(s deletionState) error {
 	dir := filepath.Join(c.cfg.StateDirectory, "runtime-deletions")
