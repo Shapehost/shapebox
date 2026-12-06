@@ -341,9 +341,10 @@ func TestSEC90NodeWritersCloseDescriptors(t *testing.T) {
 
 // SEC-90: the checkpoint compaction and the exec retirement collection
 // re-read and remove records below the journal descriptor. The opened
-// journal is moved away and a directory holding the same record takes its
-// path; each must remove the opened directory's record and leave the one at
-// the path (a removal by path would do the opposite).
+// journal is moved away and either a directory holding the same record
+// takes its path ("replaced") or nothing does ("missing"); each must remove
+// the opened directory's record and leave the one at the path (a removal by
+// path would do the opposite, and a re-read by path fails "missing").
 func TestSEC90RemovalsActBelowDescriptor(t *testing.T) {
 	cp := sec90CheckpointState()
 	exec, entry := sec90RetiredExec()
@@ -359,40 +360,44 @@ func TestSEC90RemovalsActBelowDescriptor(t *testing.T) {
 			return collectRetiredExecsAt(d, []guestexec.RetirementEntry{entry})
 		}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			client := sec65Client(t)
-			if err := c.save(client); err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(client.cfg.StateDirectory, c.journal)
-			dir, err := openCommandJournal(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer dir.Close()
-			moved := path + "-opened"
-			if err = os.Rename(path, moved); err != nil {
-				t.Fatal(err)
-			}
-			if err = os.Mkdir(path, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			raw, err := os.ReadFile(filepath.Join(moved, c.record))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = os.WriteFile(filepath.Join(path, c.record), raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err = c.remove(dir); err != nil {
-				t.Fatal(err)
-			}
-			if _, err = os.Lstat(filepath.Join(moved, c.record)); !os.IsNotExist(err) {
-				t.Errorf("the opened journal's record was not removed: %v", err)
-			}
-			if _, err = os.Lstat(filepath.Join(path, c.record)); err != nil {
-				t.Errorf("the record now at the journal's path was removed: %v", err)
-			}
-		})
+		for _, phase := range []string{"replaced", "missing"} {
+			t.Run(c.name+"/"+phase, func(t *testing.T) {
+				client := sec65Client(t)
+				if err := c.save(client); err != nil {
+					t.Fatal(err)
+				}
+				path := filepath.Join(client.cfg.StateDirectory, c.journal)
+				dir, err := openCommandJournal(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer dir.Close()
+				moved := path + "-opened"
+				if err = os.Rename(path, moved); err != nil {
+					t.Fatal(err)
+				}
+				if phase == "replaced" {
+					if err = os.Mkdir(path, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					raw, err := os.ReadFile(filepath.Join(moved, c.record))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = os.WriteFile(filepath.Join(path, c.record), raw, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err = c.remove(dir); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = os.Lstat(filepath.Join(moved, c.record)); !os.IsNotExist(err) {
+					t.Errorf("the opened journal's record was not removed: %v", err)
+				}
+				if _, err = os.Lstat(filepath.Join(path, c.record)); phase == "replaced" && err != nil {
+					t.Errorf("the record now at the journal's path was removed: %v", err)
+				}
+			})
+		}
 	}
 }
