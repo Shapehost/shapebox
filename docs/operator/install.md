@@ -74,7 +74,10 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   a root-owned `migration_database_url_file`. The control plane logs in as a
   separate runtime role (`database_runtime_role`) that can only append audit
   events; with the split it does not migrate at start, and `vmctl bootstrap`
-  does not either, so run `vmctl db migrate` before both. Without the split
+  does not either, so run `vmctl db migrate` before both. The run also revokes
+  `TEMPORARY` on the database from `PUBLIC`
+  ([SEC-91](../security/findings-register.md#sec-91)), which needs the owner
+  role to own the database. Without the split
   every control-plane start logs `audit_role_split: off:`.
 
 ### Execution signing key
