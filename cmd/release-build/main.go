@@ -31,7 +31,7 @@ func run() error {
 	flag.StringVar(&o.SigningKeyFile, "signing-key-file", "", "protected external PKCS8 PEM")
 	flag.StringVar(&o.GoBinary, "go", "go", "Go 1.27.3 executable")
 	flag.StringVar(&o.Compat, "compat", "", "tracked repository-relative compatibility declaration; empty ships no compat.json")
-	flag.IntVar(&o.ManifestFormat, "manifest-format", 1, "signed manifest format: 1 (default, unchanged) or 2 (verifiers require one SBOM per binary)")
+	flag.IntVar(&o.ManifestFormat, "manifest-format", 1, "signed manifest format: 1 (default, unchanged), 2 (verifiers require one SBOM per binary) or 3 (also LICENSE, NOTICE and THIRD_PARTY_NOTICES)")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments")
