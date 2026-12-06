@@ -336,6 +336,42 @@ func publishedTransitionDrainLookAlikes(t *testing.T, workspace string) {
 		}
 		refuse("the other pin's provenance under "+id, path, swapped)
 	}
+	publishedTransitionDrainAcceptsMissingRecord(t, workspace, typed, ordinary)
+}
+
+// publishedTransitionDrainAcceptsMissingRecord pins the drain side of the
+// CKP-110 follow-up (coordinator 2026-12-06: drains unchanged). The owner
+// decision refuses a missing publication record on the strict store paths
+// only. A pin that is already collected (payload gone) and has no record is
+// still read as unpublished by the transition-cleaned drain, typed and
+// ordinary alike, so teardown of a history collected before records existed
+// is not held. The record is never written back by the drain.
+func publishedTransitionDrainAcceptsMissingRecord(t *testing.T, workspace, typed, ordinary string) {
+	t.Helper()
+	ctx := context.Background()
+	store := filepath.Join(workspace, "checkpoint-artifacts")
+	aside := t.TempDir()
+	for _, ids := range [][]string{{typed}, {ordinary}, {typed, ordinary}} {
+		for _, id := range ids {
+			if err := os.Rename(filepath.Join(store, id+".provenance.json"), filepath.Join(aside, id)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := VerifyTransitionCleanedCheckpointHistory(ctx, workspace); err != nil {
+			t.Errorf("drain refused collected pins %v without a publication record: %v", ids, err)
+		}
+		for _, id := range ids {
+			if _, err := os.Lstat(filepath.Join(store, id+".provenance.json")); !os.IsNotExist(err) {
+				t.Fatalf("drain wrote back the record of %s: %v", id, err)
+			}
+			if err := os.Rename(filepath.Join(aside, id), filepath.Join(store, id+".provenance.json")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := VerifyTransitionCleanedCheckpointHistory(ctx, workspace); err != nil {
+			t.Fatal("restored records", ids, err)
+		}
+	}
 }
 
 // transitionCleanedPins names the cleaned lineage's two pins: the typed pin
