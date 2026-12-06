@@ -3,7 +3,7 @@
 Status: **Accepted (owner decisions of 2026-12-05, recorded in §8). Slices S0 and S1
 implemented in [#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged); S2
 implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2); S3 implemented in
-[#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM) (§10.3).** S4–S6 are not implemented. #791 was design only.
+[#982](https://github.com/ccycv/agents-cloud/pull/982) (§10.3).** S4–S6 are not implemented. #791 was design only.
 The owner accepted option B carried out as A, with D as the fallback (§4), and answered Q1–Q6
 (§8). Sections that said **HUMAN** now cite the decision. §7 is adjusted to the answers. §10
 records how S0–S3 were built.
@@ -867,7 +867,7 @@ owner decisions of §8. It changes no guest and releases nothing.
 
 ### 10.3 S3
 
-[#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM) builds S3 on
+[#982](https://github.com/ccycv/agents-cloud/pull/982) builds S3 on
 `codex/network-retention-integration` at `4b79667b`. It is host-only, as §7 says: no migration,
 no CP route and no node delivery. Until S4 issues the command nothing reaches the abort, so the
 slice changes no running system.
