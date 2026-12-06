@@ -145,6 +145,7 @@ func checkpointCollectArtifactsFixture(t *testing.T, fleetIdentity ...bool) (*Pe
 			sparse(filepath.Join(storeDir, name), a.Bytes, 0600)
 			sparse(filepath.Join(captures, name), a.Bytes, 0600)
 		}
+		writeFixturePublicationProvenance(t, filepath.Join(p.Workspace, "checkpoint-artifacts"), s.Manifest)
 		owner := checkpoint.Ownership{Version: 1, CheckpointID: s.Manifest.CheckpointID, ManifestSHA256: s.Manifest.SHA256(), Revision: 1, Phase: "source_exited", SourceExit: &s.SourceExit}
 		if s.Manifest.CheckpointID == target.Manifest.CheckpointID {
 			identity := rc.ResumeIdentity()

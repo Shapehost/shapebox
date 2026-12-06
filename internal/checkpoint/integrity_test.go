@@ -273,15 +273,20 @@ func TestPublicationLegacyReplayDoesNotCreateProvenance(t *testing.T) {
 	if e := os.Remove(ledger); e != nil {
 		t.Fatal(e)
 	}
+	// CKP-110 (owner decision 2026-12-04): a checkpoint without a record is
+	// refused, not replayed, and the record is never backfilled.
 	blocked := forbiddenReader{t}
-	if _, e := s.Publish(ctx, m, Sources{blocked, blocked, blocked, blocked}); e != nil {
-		t.Fatal(e)
+	if _, e := s.Publish(ctx, m, Sources{blocked, blocked, blocked, blocked}); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("legacy replay accepted", e)
 	}
 	if found, e := s.ReadPublicationMetadata(ctx, m.CheckpointID, m.SHA256()); e != nil || found {
 		t.Fatal("legacy adopted", e)
 	}
-	if _, e := s.Verify(ctx, m.CheckpointID, m.SHA256()); e != nil {
-		t.Fatal("legacy full verification changed", e)
+	if _, e := s.Verify(ctx, m.CheckpointID, m.SHA256()); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("legacy full verification accepted", e)
+	}
+	if _, e := os.Lstat(ledger); !os.IsNotExist(e) {
+		t.Fatal("ledger backfilled", e)
 	}
 }
 
