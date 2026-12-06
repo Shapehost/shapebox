@@ -164,19 +164,10 @@ func (c *Client) StopRuntime(ctx context.Context, operation string) (hostruntime
 	return c.stopRuntimeLocked(ctx, command)
 }
 
-// A bounded scan cleans only private temporary files left by interrupted atomic
-// publication. Unknown names and unsafe entries fail closed before any replay.
-func boundedStopDirectory(dir, operation string) error {
-	journal, e := openCommandJournal(dir)
-	if e != nil {
-		return e
-	}
-	defer journal.Close()
-	return boundedStopDirectoryAt(journal, operation)
-}
-
-// boundedStopDirectoryAt is boundedStopDirectory below the outbox's
-// directory descriptor (SEC-86).
+// boundedStopDirectoryAt is a bounded scan of the stop outbox below its
+// directory descriptor (SEC-86, SEC-90). It cleans only private temporary
+// files left by interrupted atomic publication. Unknown names and unsafe
+// entries fail closed before any replay.
 func boundedStopDirectoryAt(dir *os.File, operation string) error {
 	entries, e := dir.ReadDir(2049)
 	if e != nil && e != io.EOF {
