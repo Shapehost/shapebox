@@ -417,6 +417,8 @@ func TestPublishRefusedForgedRecordsRefused(t *testing.T) {
 		{"no-receipt", func(r *diskRecord) { r.Receipt = nil }},
 		{"no-identity", func(r *diskRecord) { r.Identity = nil }},
 		{"descriptor-digest", func(r *diskRecord) { r.Receipt.DescriptorSHA256 = r.Receipt.CommandSHA256 }},
+		// A receipt for another command: valid shape, wrong binding.
+		{"command-digest", func(r *diskRecord) { r.Receipt.CommandSHA256 = r.Receipt.DescriptorSHA256 }},
 	} {
 		// Forged before the payload left staging, and after (when only the
 		// record chain, not the payload, can refuse it).
@@ -462,9 +464,48 @@ func TestPublishRefusedForgedRecordsRefused(t *testing.T) {
 			})
 		}
 	}
-	// A released.json with a failure but no refused.json, or with a receipt
-	// other than the refusal's, is refused too.
-	for _, tc := range []string{"failure-without-refusal", "receipt-differs"} {
+	// A refused.json beside a committed.json claims both outcomes of one
+	// publish: it settles nothing, before or after the payload left staging.
+	for _, at := range []string{"refused:unlink", "released.json:create"} {
+		t.Run("beside-committed/"+at, func(t *testing.T) {
+			e, root := engineFixture(t)
+			ctx := context.Background()
+			data := []byte("forged")
+			c := engineCommand("1", data)
+			d := preparedPut(t, e, c, data)
+			write(t, filepath.Join(root, "workspace", c.Name), "tenant")
+			setFault(t, func(s string, n int) (int, error) {
+				if s == at {
+					return -1, errStop
+				}
+				return -1, nil
+			})
+			if _, err := e.Commit(ctx, c, d); err == nil {
+				t.Fatal("crash not reached")
+			}
+			fault = nil
+			dir := journalDir(root, c.TransferID)
+			fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unix.Close(fd)
+			rc := receipt(c, &d, "committed")
+			if err = writeRecord(fd, "committed.json", diskRecord{Command: c, Descriptor: &d, Receipt: &rc}); err != nil {
+				t.Fatal(err)
+			}
+			if st, err := e.Lookup(ctx, c); err == nil {
+				t.Fatal("refusal beside committed.json read as", st.State)
+			}
+			if exists(filepath.Join(dir, "payload")) != (at == "refused:unlink") || exists(filepath.Join(dir, "released.json")) {
+				t.Fatal("refusal beside committed.json settled", names(t, dir))
+			}
+		})
+	}
+	// A released.json with a failure but no refused.json, with a receipt
+	// other than the refusal's, or with neither release.json nor
+	// refused.json behind it, is refused too.
+	for _, tc := range []string{"failure-without-refusal", "receipt-differs", "release-without-cause"} {
 		t.Run(tc, func(t *testing.T) {
 			e, root := engineFixture(t)
 			ctx := context.Background()
@@ -491,6 +532,15 @@ func TestPublishRefusedForgedRecordsRefused(t *testing.T) {
 				if err = writeRecord(fd, "release.json", diskRecord{Command: c}); err != nil {
 					t.Fatal(err)
 				}
+			} else if tc == "release-without-cause" {
+				// A plain released record of the committed-intent transfer,
+				// with no release.json and no refusal behind it.
+				r.Receipt.Failure = ""
+				os.Remove(filepath.Join(dir, "refused.json"))
+				os.Remove(filepath.Join(dir, "released.json"))
+				if err = writeRecord(fd, "released.json", r); err != nil {
+					t.Fatal(err)
+				}
 			} else {
 				r.Receipt.CompletedAt = r.Receipt.CompletedAt.Add(1)
 				os.Remove(filepath.Join(dir, "released.json"))
@@ -502,6 +552,38 @@ func TestPublishRefusedForgedRecordsRefused(t *testing.T) {
 				t.Fatal("forged release read as", st.State)
 			}
 		})
+	}
+}
+
+// The refusal already happened when the kernel answered EEXIST, so a request
+// context that ends at that moment still records and settles it: the commit
+// answers target_exists and the machine is free.
+func TestPublishRefusedSettlesAfterContextEnd(t *testing.T) {
+	e, root := engineFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	data := []byte("canceled")
+	c := engineCommand("1", data)
+	d := preparedPut(t, e, c, data)
+	write(t, filepath.Join(root, "workspace", c.Name), "tenant")
+	setFault(t, func(s string, n int) (int, error) {
+		if s == "commit:publish" {
+			cancel()
+		}
+		return -1, nil
+	})
+	r, err := e.Commit(ctx, c, d)
+	if !errors.Is(err, ErrTargetExists) {
+		t.Fatal("refusal after context end", err)
+	}
+	fault = nil
+	refusedReceipt(t, c, d, r)
+	dir := journalDir(root, c.TransferID)
+	if exists(filepath.Join(dir, "payload")) || !exists(filepath.Join(dir, "released.json")) {
+		t.Fatal("refusal after context end not settled", names(t, dir))
+	}
+	if _, err := e.Prepare(context.Background(), commandAt("2", "next.bin", c.AgentEpoch, []byte("n"))); err != nil {
+		t.Fatal("machine held after a settled refusal", err)
 	}
 }
 
