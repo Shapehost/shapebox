@@ -164,6 +164,34 @@ func TestObservabilityAlertingAggregates(t *testing.T) {
 		t.Fatal(e)
 	}
 
+	// seed writes settled release history directly: the rows the node's
+	// receipts would have written, without their operations and commands.
+	seed := func(statements ...string) {
+		t.Helper()
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback()
+		if _, e = tx.ExecContext(ctx, `SET LOCAL session_replication_role = replica`); e != nil {
+			t.Fatal("seeding needs a superuser test role: ", e)
+		}
+		for _, statement := range statements {
+			if _, e = tx.ExecContext(ctx, statement); e != nil {
+				t.Fatal(statement, e)
+			}
+		}
+		if e = tx.Commit(); e != nil {
+			t.Fatal(e)
+		}
+	}
+	// A retry copy whose typed disposal completed, and one a reboot
+	// collection released, are no longer holds either (CKP-104 review).
+	seed(`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,additional_disk_mib) SELECT repeat('d',32),checkpoint_id,project_id,machine_id,node_id,'operator','{}',256 FROM checkpoint_resume_attempts WHERE operation_id=repeat('9',32)`,
+		`INSERT INTO checkpoint_resume_disposals(operation_id,retirement_operation_id,resume_operation_id,checkpoint_id,issuer_id,reservation_kind,copy_disk_mib,command,result,completed_at) SELECT repeat('d',31)||'1',repeat('d',31)||'2',operation_id,checkpoint_id,'operator','attempt_additional',256,'{}','{}',clock_timestamp() FROM checkpoint_resume_attempts WHERE operation_id=repeat('d',32)`,
+		`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,additional_disk_mib) SELECT repeat('e',32),checkpoint_id,project_id,machine_id,node_id,'operator','{}',512 FROM checkpoint_resume_attempts WHERE operation_id=repeat('9',32)`,
+		`INSERT INTO machine_reboot_collection_copy_releases(resume_operation_id,checkpoint_id,collection_operation_id,copy_disk_mib,receipt) SELECT operation_id,checkpoint_id,repeat('e',31)||'1',512,'{}' FROM checkpoint_resume_attempts WHERE operation_id=repeat('e',32)`)
+
 	// The node-revoke gate counts these holds with the gauge's queries: it
 	// refuses the plain revoke and names every kind.
 	nodes := enrollment.NewStore(db, nil)
@@ -179,12 +207,33 @@ func TestObservabilityAlertingAggregates(t *testing.T) {
 	if gate["checkpoint"].Count != 1 || gate["checkpoint"].DiskMiB <= 0 || gate["cold_source"] != (enrollment.CheckpointHoldCount{Kind: "cold_source", Count: 1, DiskMiB: 32}) || gate["resume_copy"] != (enrollment.CheckpointHoldCount{Kind: "resume_copy", Count: 1, DiskMiB: 64}) {
 		t.Fatalf("gate holds %+v", refused.Holds)
 	}
+	// A cold recovery source disk released by its cleanup receipt is no
+	// longer a hold; the revoke is still refused for the others.
+	seed(`UPDATE machine_checkpoint_cold_recoveries SET source_disk_released_at=clock_timestamp(),source_cleanup_receipt='{}' WHERE operation_id=repeat('7',32)`)
+	_, e = nodes.RevokeNode(ctx, "admin", "node-a", enrollment.RevokeRequest{})
+	if !errors.As(e, &refused) {
+		t.Fatal("revoke with checkpoint holds not refused", e)
+	}
+	for _, h := range refused.Holds {
+		gate[h.Kind] = h
+	}
+	if gate["checkpoint"].Count != 1 || gate["cold_source"] != (enrollment.CheckpointHoldCount{Kind: "cold_source"}) || gate["resume_copy"] != (enrollment.CheckpointHoldCount{Kind: "resume_copy", Count: 1, DiskMiB: 64}) {
+		t.Fatalf("gate holds after the cold source release %+v", refused.Holds)
+	}
 
 	// After the accepted revoke the checkpoint reservation and the retry copy
 	// stay charged on the revoked node, and the node leaves the node-health
 	// aggregates.
 	if _, e = nodes.RevokeNode(ctx, "admin", "node-a", enrollment.RevokeRequest{AcceptCheckpointHoldLeak: true}); e != nil {
 		t.Fatal(e)
+	}
+	// The record keeps each kind in its own columns.
+	var record [6]int64
+	if e = db.QueryRowContext(ctx, `SELECT checkpoint_holds,checkpoint_disk_mib,cold_source_holds,cold_source_disk_mib,resume_copy_holds,resume_copy_disk_mib FROM node_revoke_checkpoint_holds WHERE node_id='node-a' AND basis='accepted'`).Scan(&record[0], &record[1], &record[2], &record[3], &record[4], &record[5]); e != nil {
+		t.Fatal("record", e)
+	}
+	if record != [6]int64{1, gate["checkpoint"].DiskMiB, 0, 0, 1, 64} {
+		t.Fatalf("record by kind %v, gate %+v", record, refused.Holds)
 	}
 	got = snap()
 	holds := map[string]HoldCount{}
