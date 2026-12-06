@@ -13,9 +13,9 @@ Base: `codex/network-retention-integration` at `65500b6f`. Sources:
 ## 1. What bounds a suspend today
 
 - **The grant.** The CP signs the suspend grant for 30 s from its own clock when the node asks for
-  it (`internal/machines/checkpoint_delivery.go:181`). That is also the most any checkpoint grant may
-  last (`executiongrant.CheckpointMaxLifetime`, `internal/executiongrant/checkpoint.go:65`). The node
-  refuses a longer grant (`internal/nodeclient/checkpoint.go:912`), and so does the signer
+  it (`internal/machines/checkpoint_delivery.go:182`). That is also the most any checkpoint grant may
+  last (`executiongrant.CheckpointMaxLifetime`, `internal/executiongrant/checkpoint.go:87`). The node
+  refuses a longer grant (`internal/nodeclient/checkpoint.go:934`), and so does the signer
   (`SignCheckpoint`). The helper runs the whole suspend under a context whose deadline is the grant
   expiry (`internal/localhelper/runtime_checkpoint.go`, case `"suspend"`).
 - **The snapshot create.** Since #784, `PUT /snapshot/create` has its own bound,
@@ -93,8 +93,8 @@ N (C9), and otherwise the next release.
 1. Add a separate maximum for `linux_checkpoint_suspend` in `executiongrant` (for example 60 s, to
    match `SnapshotCreateTimeout`). Do not raise `CheckpointMaxLifetime`, which every other
    checkpoint scope shares.
-2. Make the node's binding check (`internal/nodeclient/checkpoint.go:912`) use the per-scope maximum.
-3. Then change the CP's signing call (`checkpoint_delivery.go:181`).
+2. Make the node's binding check (`internal/nodeclient/checkpoint.go:934`) use the per-scope maximum.
+3. Then change the CP's signing call (`checkpoint_delivery.go:182`).
 
 Under version skew this fails closed. A raised CP with an older node has its grant refused before
 the helper is called, so no Pause happens. The suspend stays `suspending` with no host effect, and

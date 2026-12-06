@@ -198,7 +198,7 @@ before any fixture machine exists.
    - `vmctl user resume` of `VA`: expect `409`
      `{"error":"conflict","reason":"host_stack_unverified"}`;
    - `vmctl user suspend` of `VB`: expect the same `409`
-     (`internal/machines/checkpoint.go:136-143`);
+     (`internal/machines/checkpoint.go:167-174`);
    - observer and `vmctl user machines`: `VA` still `suspended` (never
      `resuming` or `resume_refused`); `VB` still `running`.
 4. Restore: unmount (G3, restore mode). Wait for two heartbeats. Observer:
@@ -284,9 +284,9 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    `retired` and its reservations released (observer and `vmctl user
    machines`). From source: the cleanup
    of a `suspended` machine needs no disarm and no `resume_refused`
-   (`internal/machines/checkpoint_cleanup.go:90-94`). It binds `VA`'s last
+   (`internal/machines/checkpoint_cleanup.go:91-95`). It binds `VA`'s last
    command's generation, not the current one
-   (`internal/machines/checkpoint_cleanup.go:200`), and the helper checks
+   (`internal/machines/checkpoint_cleanup.go:201`), and the helper checks
    that historical generation against the checkpoint's source
    (`internal/hostruntime/checkpoint_cleanup_manager.go:120-131`), not the
    current boot. This discards the disks: no typed route keeps them across a
