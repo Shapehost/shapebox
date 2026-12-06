@@ -16,7 +16,8 @@ var ErrSchema = errors.New("audit: session has no permanent current schema for t
 // temporary one. current_schema() never names the implicit pg_temp, but a
 // search_path that lists pg_temp (or another session's temporary schema)
 // first makes it the creation schema, and then current_schema() names it.
-const schemaQuery = `SELECT n.nspname, starts_with(n.nspname,'pg_temp_') OR starts_with(n.nspname,'pg_toast_temp_') FROM pg_catalog.pg_namespace n WHERE n.nspname=current_schema()`
+// Its functions and operator are named in pg_catalog, as in the writer.
+const schemaQuery = `SELECT n.nspname, pg_catalog.starts_with(n.nspname,'pg_temp_') OR pg_catalog.starts_with(n.nspname,'pg_toast_temp_') FROM pg_catalog.pg_namespace n WHERE n.nspname OPERATOR(pg_catalog.=) pg_catalog.current_schema()`
 
 // SessionSchema returns the current schema of a fresh connection of db. The
 // control plane calls it once at start, before it serves, and sets it as

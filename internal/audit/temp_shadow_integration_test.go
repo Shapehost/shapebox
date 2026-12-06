@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/rolesplittest"
 	"github.com/ccycv/agents-cloud/migrations"
@@ -161,5 +162,63 @@ func TestRuntimeRoleCannotCreateTemporaryAuditTable(t *testing.T) {
 	var temp int
 	if err = conn.QueryRowContext(ctx, `SELECT count(*) FROM pg_class WHERE relpersistence='t'`).Scan(&temp); err != nil || temp != 0 {
 		t.Fatal("a temporary relation exists", temp, err)
+	}
+}
+
+// TestRecordIgnoresSearchPathFunctions (SEC-91): a runtime role that may
+// create in some other schema (here one it was given CREATE on by hand,
+// which the start check does not look at) puts its own clock_timestamp,
+// current_setting and set_config there, and an injected search_path lists
+// that schema before pg_catalog. The configured writer calls only the
+// pg_catalog functions: its events are stamped by the real clock, its
+// isolation and held-head checks and its lock timeout are the real ones,
+// and they land in the real tables.
+func TestRecordIgnoresSearchPathFunctions(t *testing.T) {
+	f := rolesplittest.New(t)
+	ctx := context.Background()
+	if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Owner.ExecContext(ctx, `CREATE TABLE audited_action(id int PRIMARY KEY, n int NOT NULL DEFAULT 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
+		t.Fatal(err)
+	}
+	db := f.Runtime
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	schema, err := SessionSchema(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.Admin.ExecContext(ctx, `CREATE SCHEMA shadow_fn; GRANT USAGE, CREATE ON SCHEMA shadow_fn TO `+f.RuntimeRole); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE FUNCTION shadow_fn.clock_timestamp() RETURNS timestamptz LANGUAGE sql AS $$SELECT timestamptz '2000-01-01 00:00:00+00'$$`,
+		`CREATE FUNCTION shadow_fn.current_setting(text) RETURNS text LANGUAGE sql AS $$SELECT 'serializable'::text$$`,
+		`CREATE FUNCTION shadow_fn.current_setting(text, boolean) RETURNS text LANGUAGE sql AS $$SELECT 'held'::text$$`,
+		`CREATE FUNCTION shadow_fn.set_config(text, text, boolean) RETURNS text LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'shadow set_config'; END$$`,
+		`SET search_path = shadow_fn, pg_catalog, ` + f.Schema,
+	} {
+		if _, err = db.ExecContext(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	// Control: the shadow is in effect for unqualified calls.
+	var stamp time.Time
+	if err = db.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&stamp); err != nil || stamp.Year() != 2000 {
+		t.Fatal("unqualified clock_timestamp is not the shadow", stamp, err)
+	}
+	start := time.Now().Add(-time.Hour)
+	for i, r := range []Recorder{{Schema: schema}, {Schema: schema, LockTimeout: time.Second}} {
+		if err = record(t, ctx, db, r, i+1, revokeEvent(i+1)); err != nil {
+			t.Fatalf("writer %d under shadowing functions: %v", i+1, err)
+		}
+	}
+	var rows, early int64
+	if err = f.Admin.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE occurred_at < $1) FROM `+f.Schema+`.audit_events`, start).Scan(&rows, &early); err != nil || rows != 2 || early != 0 {
+		t.Fatalf("real chain: %d events, %d stamped by the shadow clock (%v)", rows, early, err)
 	}
 }
