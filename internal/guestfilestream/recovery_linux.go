@@ -24,7 +24,7 @@ const QuarantineDirectory = ".agents-cloud-file-stream-quarantine"
 const maxTransferEntries = 16
 const maxQuarantineEntries = 32
 
-var recordNames = map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "release.json": true, "released.json": true}
+var recordNames = map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "refused.json": true, "release.json": true, "released.json": true}
 
 type entryClass int
 
@@ -381,6 +381,24 @@ func repair(root, journal int, transfer *int, id string, abandon func(*Command) 
 		if e = r.move(kind, x); e != nil {
 			return false, e
 		}
+	}
+	// A transfer whose publish was definitively refused (refused.json is
+	// final, see refusePublish) only ever writes released.json next, with
+	// the receipt refused.json holds. A released.json.pending of it never
+	// took effect and settleRefused writes it again, so it is moved aside
+	// even for a live transfer (BRW-83).
+	if _, ok := p.finals["refused.json"]; ok {
+		kept := p.pending[:0]
+		for _, x := range p.pending {
+			if x.base != "released.json" {
+				kept = append(kept, x)
+				continue
+			}
+			if e = r.move(RecoveryAbandonedPending, x); e != nil {
+				return false, e
+			}
+		}
+		p.pending = kept
 	}
 	if len(p.pending) > 0 || p.orphan {
 		if !abandon(p.command) {

@@ -625,3 +625,63 @@ test("an untyped close and an upgrade refused over HTTP stay distinguishable", a
   g.sockets[0].onerror();
   await assert.rejects(pending, (error) => error.closeReason === "refused_before_open" && /refused the connection before it opened/.test(error.message));
 });
+// BRW-83: a commit the guest definitively refused because the name exists in
+// the workspace is terminal. The released record is verified, no retry is
+// offered, and anything else refused 409 stays needs_attention.
+for (const variant of ["target_exists", "other_conflict", "unreleased"]) {
+  test(`retry commit refused by the guest: ${variant}`, async () => {
+    const id = "c".repeat(32),
+      command = { transfer_id: id },
+      d = {
+        version: 2,
+        transfer_id: id,
+        command_sha256: "a".repeat(64),
+        size: 0,
+        content_sha256: hash(new Uint8Array()),
+      };
+    const dh = hash(Buffer.from(JSON.stringify(d)));
+    const prepared = { id, phase: "prepared", descriptor: d, command };
+    const released = {
+      ...prepared,
+      phase: variant === "unreleased" ? "prepared" : "released",
+      receipt: {
+        version: 2,
+        transfer_id: id,
+        command_sha256: d.command_sha256,
+        descriptor_sha256: dh,
+        state: "released",
+        completed_at: "2026-11-14T00:00:00Z",
+        failure: "target_exists",
+      },
+    };
+    const calls = [],
+      events = [];
+    let reads = 0;
+    const c = new FileStreamController({
+      request: async (path) => {
+        calls.push(path);
+        if (path.endsWith("/commit")) {
+          const error = new Error("conflict");
+          error.status = 409;
+          error.reason = variant === "other_conflict" ? "other" : "target_exists";
+          throw error;
+        }
+        if (path === "/owned") return reads++ === 0 ? prepared : released;
+        return prepared;
+      },
+      onChange: (s) => events.push(s.phase),
+      webSocket: () => assert.fail("must not resend"),
+    });
+    c.active = { path: "/owned", input: { key: "same" }, q: { action: "put" } };
+    if (variant === "target_exists") {
+      await assert.rejects(c.retry(), (e) => e.publishRefused === "target_exists");
+      assert.deepEqual(calls, ["/owned", "/owned/prepare", "/owned/commit", "/owned"]);
+      assert.equal(c.active, null);
+      assert.equal(events.at(-1), "target_exists");
+    } else {
+      await assert.rejects(c.retry(), (e) => !e.publishRefused);
+      assert.notEqual(c.active, null);
+      assert.equal(events.at(-1), "needs_attention");
+    }
+  });
+}
