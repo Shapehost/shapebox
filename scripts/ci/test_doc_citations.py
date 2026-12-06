@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Tests for doc_citations.py. Run: python3 -I -B scripts/ci/test_doc_citations.py"""
+
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import doc_citations as dc  # noqa: E402
+
+
+def git(root, *args):
+    subprocess.run(("git", "-C", root) + args, check=True, capture_output=True)
+
+
+class ExtractTest(unittest.TestCase):
+    def test_only_whole_span_file_citations(self):
+        text = (
+            "Not citations: `127.0.0.1:18443`, `https://x.test:8443/a`, `12:30`, `3:1`,\n"
+            "`1.1.1.1:53`, `db.internal:5432`, `data.ext4:1073741824`, `a.go:12 x`,\n"
+            "`{a.go:1,b.go:2}`, `fleet/X.json`, plain a.go:12 and (b.py:3).\n"
+            "\n"
+            "Citations: `internal/a/x.go:12`, `x.go:3-4`, `docs/a.md:4,9-11`, `y.py:2–5`.\n"
+        )
+        got = [(c.cited, c.specs, c.continuation) for c in dc.extract("docs/d.md", text)]
+        self.assertEqual(got, [
+            ("internal/a/x.go", "12", False), ("x.go", "3-4", False),
+            ("docs/a.md", "4,9-11", False), ("y.py", "2–5", False),
+        ])
+
+    def test_continuations_bind_within_row_or_paragraph(self):
+        text = (
+            "| W1 | `Start` (`fleet.go:560`) | `entries[id]` (`:510`) |\n"
+            "| W2 | orphan (`:7`) |\n"
+            "Para `journal.go:190`, and\n"
+            "wrapped `:200`.\n"
+            "\n"
+            "New paragraph `:5`.\n"
+        )
+        got = [(c.cited, c.specs, c.continuation, c.line) for c in dc.extract("d.md", text)]
+        self.assertEqual(got, [
+            ("fleet.go", "560", False, 1), ("fleet.go", "510", True, 1),
+            ("journal.go", "190", False, 3), ("journal.go", "200", True, 4),
+        ])
+
+    def test_names_before(self):
+        text = "Done. The issuer refuses `NewLeaf` in \"the CA cannot cover\" via CheckLifetime (`pki.go:186`)"
+        c = dc.extract("d.md", text)[0]
+        self.assertEqual(c.names, ["CheckLifetime", "the CA cannot cover", "NewLeaf"])
+        c = dc.extract("d.md", "| a | `x.go:1` | `y.go:2` |")[1]
+        self.assertEqual(c.names, [])
+
+    def test_content_verdict(self):
+        lines = ["package x", "", "func KeyID() {}", "x", "x", "x", "x", "x", "x", "y := key_id"]
+        self.assertEqual(dc.content_verdict(lines, "3", ["key_id"])[0], "ok")
+        self.assertEqual(dc.content_verdict(lines, "6", ["KeyID"])[0], "near")
+        self.assertEqual(dc.content_verdict(lines, "10", ["package x"]), ("stale", [1]))
+        self.assertEqual(dc.content_verdict(lines, "1", ["Absent"])[0], "absent")
+        self.assertEqual(dc.content_verdict(lines, "1", [])[0], "unchecked")
+
+    def test_range_problem(self):
+        lines = ["a", "", "c"]
+        self.assertEqual(dc.range_problem(lines, "1,3"), "")
+        self.assertEqual(dc.range_problem(lines, "1-2"), "line 2 is blank")
+        self.assertEqual(dc.range_problem(lines, "4"), "past the end of the file (3 lines)")
+        self.assertEqual(dc.range_problem(lines, "3-1"), "invalid line range")
+        self.assertEqual(dc.format_specs([(1, 1), (4, 6)], "1,2–3"), "1,4–6")
+
+    def test_scanned_docs_rule(self):
+        for p, want in {
+            "docs/design/a.md": True, "README.md": True, "SECURITY.md": True,
+            "docs/reports/x-2026-11-30.md": False, "docs/reports/sub/x-2026-11-30.md": False,
+            "docs/reports/evidence/a/private/n.md": False, "docs/runbooks/m5-x.md": False,
+            "docs/m5-node-renewal-crash.md": True, "docs/a.txt": False, "internal/a.md": False,
+        }.items():
+            self.assertEqual(dc.is_scanned_doc(p), want, p)
+
+
+class HunkMapperTest(unittest.TestCase):
+    def test_insert_delete_replace(self):
+        diff = "\n".join([
+            "@@ -2,0 +3,2 @@",   # two lines inserted after old line 2
+            "@@ -5,1 +6,0 @@",   # old line 5 deleted
+            "@@ -8,2 +9,3 @@",   # old 8-9 replaced by three lines
+        ])
+        fn = dc.hunk_mapper(diff)
+        self.assertEqual([fn(n) for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)],
+                         [1, 2, 5, 6, None, 7, 8, None, None, 12])
+
+
+class RepoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        git(self.root, "init", "-q")
+        git(self.root, "config", "user.email", "t@example.test")
+        git(self.root, "config", "user.name", "t")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, rel, text):
+        p = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(text)
+
+    def read(self, rel):
+        with open(os.path.join(self.root, rel)) as f:
+            return f.read()
+
+    def commit(self, msg):
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", msg)
+
+    def run_main(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = dc.main(["--root", self.root] + list(args))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_resolve(self):
+        self.write("internal/a/plan.go", "package a\n")
+        self.write("internal/b/plan.go", "package b\n")
+        self.write("internal/c/only.go", "package c\n")
+        self.write("docs/design/near.md", "x\n")
+        self.write("docs/reports/evidence/e/private/only2.go", "x\n")
+        repo = dc.Repo(self.root)
+        self.assertEqual(repo.resolve("docs/d.md", "only.go"), "internal/c/only.go")
+        self.assertEqual(repo.resolve("docs/design/x.md", "near.md"), "docs/design/near.md")
+        self.assertIsNone(repo.resolve("docs/d.md", "plan.go"))
+        self.assertEqual(repo.resolve("docs/d.md", "plan.go", ["internal/c", "internal/b"]), "internal/b/plan.go")
+        self.assertEqual(repo.resolve("docs/d.md", "a/plan.go"), "internal/a/plan.go")
+        self.assertIsNone(repo.resolve("docs/d.md", "only2.go"))
+        text = "`internal/a/x.go:1` then `plan.go:2` and `internal/b/`"
+        hints = dc.dir_hints(text)
+        self.assertEqual(dc.nearest_dirs(hints, text.index("`plan")), ["internal/a", "internal/b"])
+
+    def test_fix_follows_history(self):
+        code = "".join("func F%d() {}\n" % i for i in range(1, 21))
+        self.write("internal/x/x.go", code)
+        self.write("docs/d.md", "\n".join([
+            "# D",
+            "",
+            "`F5` is at `internal/x/x.go:5` and F7-F8 at `x.go:7-8`, `:9`.",
+            "Edited `F12` (`internal/x/x.go:12`); gone `F15` (`internal/x/x.go:15`).",
+            "Unchanged `F2` (`internal/x/x.go:2`). Wrong from the start: `func F3` (`internal/x/x.go:18`).",
+            "",
+        ]))
+        self.write("docs/reports/r-2026-11-30.md", "`internal/x/x.go:5`\n")
+        self.write("docs/runbooks/m5-x.md", "`internal/x/x.go:5`\n")
+        self.commit("one")
+        lines = code.splitlines()
+        lines[11] = "func F12(a int) {}"
+        del lines[14]
+        lines = lines[:3] + ["// new", "// lines"] + lines[3:]
+        self.write("internal/x/x.go", "\n".join(lines) + "\n")
+        self.commit("two")
+
+        rc, out, err = self.run_main()
+        self.assertEqual(rc, 0, err)
+        report = {ln.split("\t")[1]: ln for ln in out.splitlines()}
+        self.assertIn("history=moved\tmapped=7", report["internal/x/x.go:5"])
+        self.assertIn("history=fuzzy\tmapped=14", report["internal/x/x.go:12"])
+        self.assertIn("history=changed", report["internal/x/x.go:15"])
+        self.assertIn("content=stale", report["internal/x/x.go:18"])
+        self.assertNotIn("internal/x/x.go:2", report)
+        self.assertIn("continuation(uncertain)", report["internal/x/x.go:9"])
+
+        rc, out, err = self.run_main("--fix")
+        self.assertIn("4 fixed", err)
+        doc = self.read("docs/d.md")
+        self.assertIn("`internal/x/x.go:7` and F7-F8 at `x.go:9-10`, `:11`.", doc)
+        self.assertIn("(`internal/x/x.go:12`); gone", doc)  # fuzzy: not without --fix-fuzzy
+        self.assertIn("(`internal/x/x.go:2`)", doc)
+        self.assertEqual(self.read("docs/reports/r-2026-11-30.md"), "`internal/x/x.go:5`\n")
+        self.assertEqual(self.read("docs/runbooks/m5-x.md"), "`internal/x/x.go:5`\n")
+
+        git(self.root, "checkout", "-q", "--", "docs")
+        rc, out, err = self.run_main("--fix", "--fix-fuzzy")
+        self.assertIn("(`internal/x/x.go:14`); gone", self.read("docs/d.md"))
+
+    def test_broken_citation_fails(self):
+        self.write("internal/x/x.go", "package x\n\nfunc F() {}\n")
+        self.write("docs/d.md", "`internal/x/x.go:2` and `internal/x/x.go:9` and `internal/x/gone.go:1`\n")
+        self.commit("one")
+        rc, out, err = self.run_main()
+        self.assertEqual(rc, 1)
+        self.assertIn("3 structurally broken", err)
+        self.assertIn("line 2 is blank", out)
+        self.assertIn("past the end of the file (3 lines)", out)
+        self.assertIn("file does not exist", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
