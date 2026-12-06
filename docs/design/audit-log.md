@@ -1149,12 +1149,18 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     and `release_security_floor`; `USAGE, SELECT` on sequences; `USAGE` on the schema. It
     also revokes from `PUBLIC` what the start check refuses (`CREATE` on the schema,
     `TRUNCATE`, `REFERENCES` and `TRIGGER`, and everything on the audit and read-only
-    tables). Migration `0092` revokes `PUBLIC`'s privileges on the two audit tables; role
-    names differ per installation, so no migration grants to a named role.
+    tables). Migration `0092` revokes `PUBLIC`'s privileges on the two audit tables and pins
+    the `search_path` of the audit trigger functions (schema, then `pg_temp`): they run as
+    the caller and name `audit_events` unqualified, and a temporary table of that name, which
+    `TEMP` on the database (granted to `PUBLIC` by default) lets the runtime role create,
+    would otherwise answer their link and head checks. Role names differ per installation,
+    so no migration grants to a named role.
   - **Refusals.** Both the run and the CP start refuse a runtime role that is a superuser,
     has `CREATEROLE`, is a member of the owner of the schema or of any relation (even
     without `INHERIT`), is a member of `pg_read_server_files`, `pg_write_server_files` or
-    `pg_execute_server_program`, or may set `session_replication_role`; an `audit_*` table
+    `pg_execute_server_program` or of any superuser or `CREATEROLE` role, holds `CREATE` on
+    the database, owns a function in the schema, or may set `session_replication_role`; an
+    audit trigger function without that pinned `search_path`; an `audit_*` table
     without a rule (so `audit_checkpoints` must be given its privileges when it is built); a
     view over an audit table (DML through a view runs as its owner); and a `SECURITY
     DEFINER` function. The run also refuses a relation the owner cannot grant on, instead

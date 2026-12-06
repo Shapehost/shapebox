@@ -199,6 +199,24 @@ func roleAttributes(ctx context.Context, q interface {
 	if createRole {
 		return refuseRole("runtime role %s has CREATEROLE", role)
 	}
+	// SET ROLE reaches every role the runtime role is a member of, even
+	// WITH INHERIT FALSE: such a role must not be a superuser either.
+	var reach string
+	switch err := q.QueryRowContext(ctx, `SELECT r.rolname FROM pg_roles r WHERE r.rolname<>$1::name AND (r.rolsuper OR r.rolcreaterole) AND pg_has_role($1::name,r.oid,'MEMBER') ORDER BY r.rolname COLLATE "C" LIMIT 1`, role).Scan(&reach); {
+	case err == nil:
+		return refuseRole("runtime role %s is a member of %s, a superuser or CREATEROLE role", role, reach)
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	// CREATE on the database lets the role add a schema, for example one
+	// named after itself that "$user" in a search_path selects first.
+	var createDB bool
+	if err := q.QueryRowContext(ctx, `SELECT has_database_privilege($1::name,current_database(),'CREATE')`, role).Scan(&createDB); err != nil {
+		return err
+	}
+	if createDB {
+		return refuseRole("runtime role %s has CREATE on the database", role)
+	}
 	for _, r := range serverFileRoles {
 		var member bool
 		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$2::name) AND pg_has_role($1::name,$2::name,'MEMBER')`, role, r).Scan(&member); err != nil {
@@ -267,6 +285,28 @@ func checkRelations(ctx context.Context, q interface {
 	switch {
 	case err == nil:
 		return refuseRole("view %s reads an audit table", view)
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	// A function the runtime role owns, for example a trigger function,
+	// could be replaced by it.
+	var owned string
+	err = q.QueryRowContext(ctx, `SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1::name AND pg_has_role($2::name,p.proowner,'MEMBER') ORDER BY p.proname COLLATE "C" LIMIT 1`, schema, role).Scan(&owned)
+	switch {
+	case err == nil:
+		return refuseRole("runtime role %s is a member of the owner of function %s", role, owned)
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	// The audit trigger functions name audit_events unqualified. Without a
+	// pinned search_path ending in pg_temp (migration 0092), a temporary
+	// table of the same name, which any role with TEMP on the database can
+	// create, would be searched first and answer the trigger's checks.
+	var unpinned string
+	err = q.QueryRowContext(ctx, `SELECT p.proname FROM pg_trigger g JOIN pg_class c ON c.oid=g.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=g.tgfoid WHERE n.nspname=$1::name AND starts_with(c.relname,'audit_') AND NOT g.tgisinternal AND NOT EXISTS (SELECT 1 FROM unnest(p.proconfig) s WHERE s LIKE 'search\_path=%, pg\_temp' AND s NOT LIKE 'search\_path=pg\_temp%' AND s NOT LIKE 'search\_path="pg\_temp%') ORDER BY p.proname COLLATE "C" LIMIT 1`, schema).Scan(&unpinned)
+	switch {
+	case err == nil:
+		return refuseRole("audit trigger function %s has no pinned search_path; run vmctl db migrate", unpinned)
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}

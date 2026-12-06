@@ -124,8 +124,9 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
 
    The runtime role must not be a member of the owner role (even `WITH INHERIT FALSE`, since
    `SET ROLE` would reach it), of `pg_read_server_files`, `pg_write_server_files` or
-   `pg_execute_server_program`, and must not own the database. On PostgreSQL 15 or later it
-   must not have `SET` on `session_replication_role`.
+   `pg_execute_server_program`, or of any superuser or `CREATEROLE` role, must not own the
+   database or hold `CREATE` on it, and must own no function in the schema. On PostgreSQL 15
+   or later it must not have `SET` on `session_replication_role`.
 2. Write the two URL files. `database_url_file` holds the runtime role's URL and is owned by
    the control-plane account (`agents-cloud-cp`), mode `0600`, as before.
    `migration_database_url_file` holds the owner role's URL and is owned by the account that
@@ -151,7 +152,9 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    table above. It prints one JSON line (`migrated_version`, `runtime_role`,
    `security_floor`, `security_floor_raised`) and never a URL. Every statement is idempotent:
    run it after every install, upgrade and restore. A refused role (a superuser, a member of
-   the owner, a role that may create roles, a view over an audit table, a `SECURITY DEFINER`
+   the owner or of a superuser role, a role that may create roles, `CREATE` on the database, a
+   function the runtime role owns, an audit trigger function without a pinned `search_path`
+   (migration `0092` pins it), a view over an audit table, a `SECURITY DEFINER`
    function, an `audit_*` table without a rule, a relation the owner role does not own)
    fails with `database runtime role refused: <reason>` and applies nothing.
 5. Start the control plane. With the split it **does not migrate**. In one read-only

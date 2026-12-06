@@ -591,7 +591,10 @@ Migration `0092` (database role split for the audit log, register
 [audit log](audit.md#database-role-split)) revokes every privilege `PUBLIC`
 holds on `audit_events` and `audit_chain_head`. PostgreSQL grants `PUBLIC`
 nothing on a new table, so it changes nothing unless an operator added such a
-grant by hand. It grants nothing to a named role and rewrites no row. An older
+grant by hand. It also pins the `search_path` of the three audit trigger
+functions to the migration's schema followed by `pg_temp`, so that a
+temporary table named `audit_events` cannot answer their checks. It grants
+nothing to a named role and rewrites no row. An older
 control plane cannot start against the upgraded database. The role split
 itself is configuration, not a migration: an existing installation keeps
 running as one role, and every start logs `audit_role_split: off:` until the

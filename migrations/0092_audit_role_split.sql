@@ -26,6 +26,16 @@
 -- table, so on a database created by this release's migrations both
 -- statements change nothing; they remove a PUBLIC grant an operator may
 -- have added by hand. It changes no row.
+--
+-- It also pins the search_path of the three audit trigger functions to the
+-- migration's own (the selected schema, then pg_temp). They name
+-- audit_events unqualified and run as the caller; with the caller's
+-- search_path, a temporary table named audit_events, which any role with
+-- TEMP on the database may create, is searched first and would answer the
+-- link and head checks for the real table.
 
 REVOKE ALL ON TABLE audit_events FROM PUBLIC;
 REVOKE ALL ON TABLE audit_chain_head FROM PUBLIC;
+ALTER FUNCTION refuse_audit_change() SET search_path FROM CURRENT;
+ALTER FUNCTION check_audit_event_link() SET search_path FROM CURRENT;
+ALTER FUNCTION check_audit_chain_head() SET search_path FROM CURRENT;

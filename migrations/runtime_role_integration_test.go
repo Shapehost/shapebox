@@ -252,6 +252,10 @@ func TestApplyForRuntimeReconcilesPrivileges(t *testing.T) {
 func TestRuntimeRoleRefusals(t *testing.T) {
 	f, ctx := splitDatabase(t)
 	want := runtimeGrants(t, ctx, f)
+	var database string
+	if err := f.Admin.QueryRowContext(ctx, `SELECT quote_ident(current_database())`).Scan(&database); err != nil {
+		t.Fatal(err)
+	}
 	admin := func(q string) {
 		t.Helper()
 		if _, err := f.Admin.ExecContext(ctx, q); err != nil {
@@ -277,6 +281,24 @@ func TestRuntimeRoleRefusals(t *testing.T) {
 		{"session_replication_role", "may set session_replication_role", func() { admin("GRANT SET ON PARAMETER session_replication_role TO " + f.RuntimeRole) }, func() { admin("REVOKE SET ON PARAMETER session_replication_role FROM " + f.RuntimeRole) }},
 		{"unknown audit table", "audit relation audit_extra has no runtime privileges", func() { owner("CREATE TABLE audit_extra(id int)") }, func() { owner("DROP TABLE audit_extra") }},
 		{"view over an audit table", "view events_view reads an audit table", func() { owner("CREATE VIEW events_view AS SELECT seq FROM audit_events") }, func() { owner("DROP VIEW events_view") }},
+		{"member of a superuser role without inherit", "a superuser or CREATEROLE role", func() {
+			admin("CREATE ROLE " + f.RuntimeRole + "_su NOLOGIN SUPERUSER")
+			admin("GRANT " + f.RuntimeRole + "_su TO " + f.RuntimeRole + " WITH INHERIT FALSE")
+		}, func() { admin("DROP ROLE " + f.RuntimeRole + "_su") }},
+		{"member of a createrole role", "a superuser or CREATEROLE role", func() {
+			admin("CREATE ROLE " + f.RuntimeRole + "_cr NOLOGIN CREATEROLE")
+			admin("GRANT " + f.RuntimeRole + "_cr TO " + f.RuntimeRole)
+		}, func() { admin("DROP ROLE " + f.RuntimeRole + "_cr") }},
+		{"create on the database", "has CREATE on the database", func() { admin("GRANT CREATE ON DATABASE " + database + " TO " + f.RuntimeRole) }, func() { admin("REVOKE CREATE ON DATABASE " + database + " FROM " + f.RuntimeRole) }},
+		{"runtime-owned trigger function", "is a member of the owner of function check_audit_chain_head", func() {
+			admin("ALTER FUNCTION " + f.Schema + ".check_audit_chain_head() OWNER TO " + f.RuntimeRole)
+		}, func() { admin("ALTER FUNCTION " + f.Schema + ".check_audit_chain_head() OWNER TO " + f.OwnerRole) }},
+		{"unpinned audit trigger function", "audit trigger function check_audit_event_link has no pinned search_path", func() {
+			owner("ALTER FUNCTION check_audit_event_link() RESET search_path")
+		}, func() { owner("ALTER FUNCTION check_audit_event_link() SET search_path = " + f.Schema + ", pg_temp") }},
+		{"audit trigger function searching pg_temp first", "audit trigger function check_audit_chain_head has no pinned search_path", func() {
+			owner("ALTER FUNCTION check_audit_chain_head() SET search_path = pg_temp, " + f.Schema)
+		}, func() { owner("ALTER FUNCTION check_audit_chain_head() SET search_path = " + f.Schema + ", pg_temp") }},
 		{"security definer function", "function definer_fn is SECURITY DEFINER", func() {
 			owner("CREATE FUNCTION definer_fn() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'")
 		}, func() { owner("DROP FUNCTION definer_fn()") }},
@@ -362,5 +384,43 @@ func TestApplyForRuntimeMigratesAndRaisesTheFloor(t *testing.T) {
 	s, err := ReadSecurityFloor(ctx, f.Runtime)
 	if err != nil || s.Floor != 3 {
 		t.Fatal(s, err)
+	}
+}
+
+// TestAuditTriggersIgnoreTemporaryTables: a temporary table named
+// audit_events, which the runtime role may create (TEMP on the database is
+// granted to PUBLIC by default), does not answer the audit triggers' link
+// and head checks, because 0092 pins their search_path with pg_temp last.
+func TestAuditTriggersIgnoreTemporaryTables(t *testing.T) {
+	f, ctx := splitDatabase(t)
+	var config string
+	if err := f.Admin.QueryRowContext(ctx, `SELECT array_to_string(proconfig,';') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname='check_audit_chain_head'`, f.Schema).Scan(&config); err != nil || config != "search_path="+f.Schema+", pg_temp" {
+		t.Fatalf("check_audit_chain_head config %q: %v", config, err)
+	}
+	conn, err := f.Runtime.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	zero, hash, fake := strings.Repeat("00", 32), strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	insert := `INSERT INTO ` + f.Schema + `.audit_events(seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details,prev_hash,row_hash) VALUES($1,md5(random()::text),1,clock_timestamp(),'system','test','none','','\x'::bytea,false,'node.revoke','succeeded','','','node','n','','','{}',decode($2,'hex'),decode($3,'hex'))`
+	if _, err = conn.ExecContext(ctx, insert, 1, zero, hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.ExecContext(ctx, `CREATE TEMP TABLE audit_events(seq bigint, row_hash bytea)`); err != nil {
+		t.Fatal("the runtime role may create temporary tables by default", err)
+	}
+	if _, err = conn.ExecContext(ctx, `INSERT INTO pg_temp.audit_events VALUES (100, decode($1,'hex')), (200, decode($1,'hex'))`, fake); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.ExecContext(ctx, `UPDATE `+f.Schema+`.audit_chain_head SET seq=100,row_hash=decode($1,'hex')`, fake); sqlState(err) != "23514" {
+		t.Fatal("head moved to a row only a temporary table holds", err)
+	}
+	if _, err = conn.ExecContext(ctx, insert, 201, fake, hash); sqlState(err) != "23514" {
+		t.Fatal("unlinked event accepted through a temporary table", err)
+	}
+	var seq int64
+	if err = f.Admin.QueryRowContext(ctx, `SELECT seq FROM `+f.Schema+`.audit_chain_head`).Scan(&seq); err != nil || seq != 0 {
+		t.Fatal("head", seq, err)
 	}
 }
