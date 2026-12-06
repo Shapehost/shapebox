@@ -627,6 +627,24 @@ two keys are set (see
 An older release refuses those keys as unknown fields; remove them before a
 rollback.
 
+Migration `0093` (checkpoint damage diagnosis, register
+[CKP-10](../security/findings-register.md#ckp-10) slice S1,
+[design §2.1](../design/checkpoint-damaged-recovery.md#21-read-only-damage-diagnosis))
+adds two tables. `checkpoint_damage_probes` holds the one pending damage probe
+challenge per checkpoint. `checkpoint_damage_diagnoses` records each accepted
+diagnosis, append-only: a row-level guard refuses UPDATE and DELETE and a
+statement-level guard refuses TRUNCATE (SQLSTATE `23514`). No existing table,
+column or row changes. An older control plane cannot start against the
+upgraded database. Upgrade the control plane before the node agents: an older
+control plane answers the new node routes `/v1/nodes/checkpoints/damage-probe`
+and `damage-observed` with 404, and the node logs `checkpoint_damage_probe`
+`outcome=unsupported` and drops the diagnosis. The helper route
+`checkpoints/damage-probe` is new: an older helper answers 404 and the node
+logs `helper_unavailable`. A diagnosis changes nothing on the host or in the
+control plane's holds either way. The new configuration key
+`checkpoint_damage` is optional ([checkpoint damage](checkpoint-damage.md)); an
+older release refuses it as an unknown field, so remove it before a rollback.
+
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
 control plane first: a D1 control plane accepts such an owner without binding

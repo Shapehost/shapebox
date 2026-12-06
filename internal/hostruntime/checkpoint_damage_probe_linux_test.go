@@ -25,7 +25,7 @@ func damageProbeFor(c ResumeCommand) CheckpointDamageProbe {
 	return CheckpointDamageProbe{Version: 1, ChallengeID: strings.Repeat("d", 32), Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: c, IssuedAt: now, ExpiresAt: now.Add(CheckpointDamageProbeWindow)}
 }
 
-type workspaceEntry struct {
+type damageWorkspaceEntry struct {
 	path  string
 	ino   uint64
 	size  int64
@@ -33,11 +33,11 @@ type workspaceEntry struct {
 	mtime int64
 }
 
-// workspaceTree lists every path under the workspace with its identity, so a
+// damageWorkspaceTree lists every path under the workspace with its identity, so a
 // probe can be shown to change nothing (the lifecycle lock file aside).
-func workspaceTree(t *testing.T, root string) []workspaceEntry {
+func damageWorkspaceTree(t *testing.T, root string) []damageWorkspaceEntry {
 	t.Helper()
-	var out []workspaceEntry
+	var out []damageWorkspaceEntry
 	if e := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -52,7 +52,7 @@ func workspaceTree(t *testing.T, root string) []workspaceEntry {
 		if info.IsDir() {
 			mtime = 0 // a lock file's creation may touch its parent
 		}
-		out = append(out, workspaceEntry{rel, st.Ino, info.Size(), info.Mode(), mtime})
+		out = append(out, damageWorkspaceEntry{rel, st.Ino, info.Size(), info.Mode(), mtime})
 		return nil
 	}); e != nil {
 		t.Fatal(e)
@@ -85,7 +85,7 @@ func TestCheckpointDamageProbeDiagnosesAndChangesNothing(t *testing.T) {
 			m, a := integrityManagerFixture(t)
 			dir := filepath.Join(m.p.Workspace, "checkpoint-artifacts", a.Resume.Manifest.CheckpointID)
 			c.damage(t, dir)
-			before := workspaceTree(t, m.p.Workspace)
+			before := damageWorkspaceTree(t, m.p.Workspace)
 			q := damageProbeFor(a.Resume)
 			o, e := m.ProbeCheckpointDamage(context.Background(), q)
 			if e != nil || !o.ValidFor(q) || o.SHA256() == "" {
@@ -99,7 +99,7 @@ func TestCheckpointDamageProbeDiagnosesAndChangesNothing(t *testing.T) {
 			if o.Diagnosis.SourceRoot.Status == checkpoint.SourceDiskMatches || o.Diagnosis.SourceData.Status == checkpoint.SourceDiskMatches {
 				t.Fatal("source pair authenticated without its sealed ownership", o.Diagnosis.SourceRoot)
 			}
-			after := workspaceTree(t, m.p.Workspace)
+			after := damageWorkspaceTree(t, m.p.Workspace)
 			if len(after) != len(before) {
 				t.Fatalf("the probe changed the workspace:\n%v\n%v", before, after)
 			}

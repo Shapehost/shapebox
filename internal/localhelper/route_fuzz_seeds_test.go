@@ -137,8 +137,8 @@ func helperRouteRequests(tb testing.TB, node string) map[string]any {
 	sq := helperSuspendRecoveryProbe()
 	out[ckp+"suspend-recovery-probe"] = RuntimeSuspendRecoveryProbeRequest{Probe: sq, Grant: ck(executiongrant.CheckpointSuspendRecoveryProbeScope, sq.SHA256())}
 	out[ckp+"refusal-probe"] = checkpointRefusalRequest{Probe: refusal, Grant: ck(executiongrant.CheckpointResumeRefusalProbeScope, refusal.SHA256())}
-	dq := hostruntime.CheckpointDamageProbe{Version: 1, ChallengeID: id("6"), Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: refusal.Resume, IssuedAt: now, ExpiresAt: until}
-	out[ckp+"damage-probe"] = RuntimeCheckpointDamageProbeRequest{Probe: dq, Grant: ck(executiongrant.CheckpointDamageProbeScope, dq.SHA256())}
+	damageQ := hostruntime.CheckpointDamageProbe{Version: 1, ChallengeID: id("6"), Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: refusal.Resume, IssuedAt: now, ExpiresAt: until}
+	out[ckp+"damage-probe"] = RuntimeCheckpointDamageProbeRequest{Probe: damageQ, Grant: ck(executiongrant.CheckpointDamageProbeScope, damageQ.SHA256())}
 
 	out[ckp+"resume-disposal-lookup"] = checkpointResumeDisposalLookupRequest{Command: dc}
 	dprep := hostruntime.CheckpointResumeDisposalPreparationRequest{Version: 1, Command: dc, IssuedAt: now, ExpiresAt: until}
