@@ -146,69 +146,38 @@ func Scan(ctx context.Context, spec SourceSpec, root, data io.ReaderAt, emit Emi
 // error; successful return is byte-integrity evidence, not durable publication.
 // Writers and fetch callbacks must honor cancellation and bounded I/O deadlines.
 func Reconstruct(ctx context.Context, m Manifest, root, data io.WriterAt, fetch FetchRaw) error {
-	if ctx == nil || root == nil || data == nil || fetch == nil {
+	return ReconstructWith(ctx, m, root, data, fetch, Options{})
+}
+
+// ReconstructWith is Reconstruct with bounded read-ahead and an optional
+// per-run cache of verified chunks (see Options). Output writes and the
+// full-disk digests stay strictly in manifest order. With ReadAhead > 0, fetch
+// is called from several goroutines at once.
+func ReconstructWith(ctx context.Context, m Manifest, root, data io.WriterAt, fetch FetchRaw, o Options) error {
+	if fetch == nil {
 		return ErrInvalid
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := m.Validate(); err != nil {
-		return err
-	}
-	buffer := make([]byte, ChunkBytes)
-	for _, item := range []struct {
-		disk   Disk
-		output io.WriterAt
-	}{{m.Root, root}, {m.Data, data}} {
-		full := sha256.New()
-		for index, extent := range item.disk.Extents {
-			if err := ctx.Err(); err != nil {
-				return err
+	return reconstruction{opt: o, load: func(ctx context.Context, c Chunk, part []byte, _ *slotScratch) error {
+		stream, err := fetch(ctx, c)
+		if err != nil {
+			if stream != nil {
+				stream.Close()
 			}
-			part := buffer[:extent.Length]
-			if extent.Encoding == "zero" {
-				clear(part)
-			} else {
-				stream, err := fetch(ctx, Chunk{Index: index, Extent: extent})
-				if err != nil {
-					if stream != nil {
-						stream.Close()
-					}
-					return err
-				}
-				if stream == nil {
-					return ErrIntegrity
-				}
-				err = readExactChunk(ctx, stream, part)
-				closeErr := stream.Close()
-				if err != nil {
-					return err
-				}
-				if closeErr != nil {
-					return closeErr
-				}
-			}
-			sum := sha256.Sum256(part)
-			if hex.EncodeToString(sum[:]) != extent.SHA256 {
-				return ErrIntegrity
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			n, err := item.output.WriteAt(part, extent.Offset)
-			if err != nil {
-				return err
-			}
-			if n != len(part) {
-				return io.ErrShortWrite
-			}
-			full.Write(part)
+			return err
 		}
-		if !matchesDigest(full, item.disk.SHA256) {
+		if stream == nil {
 			return ErrIntegrity
 		}
-	}
-	return ctx.Err()
+		err = readExactChunk(ctx, stream, part)
+		closeErr := stream.Close()
+		if err != nil {
+			return err
+		}
+		return closeErr
+	}, key: func(c Chunk) string {
+		// The same object and checks as a v2 "raw" extent (chunks/raw/<sha>).
+		return chunkCacheKey(o.Scope, "raw", c.Extent.SHA256, c.Extent.Length, c.Extent.Length, c.Extent.SHA256)
+	}}.run(ctx, m, root, data)
 }
 func matchesDigest(h hash.Hash, want string) bool { return hex.EncodeToString(h.Sum(nil)) == want }
 

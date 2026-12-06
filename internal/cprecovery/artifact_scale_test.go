@@ -66,16 +66,20 @@ import (
 // verified once per referencing publication). Version is the manifest version
 // (2, the node's current format, by default). GetDelayMS adds a fixed delay to
 // every object GET in the in-process run only, to check the latency model.
+// Concurrency is --artifact-concurrency for both runs (0: the default); with
+// more than 1, shared chunks may be read once per run instead of once per
+// publication.
 type scaleTier struct {
-	Name       string `json:"name"`
-	Profile    string `json:"profile"`
-	Pubs       int    `json:"pubs"`
-	RootMiB    int64  `json:"root_mib"`
-	DataMiB    int64  `json:"data_mib"`
-	SharedPct  int    `json:"shared_pct"`
-	Version    int    `json:"version"`
-	GetDelayMS int    `json:"get_delay_ms"`
-	SkipCLI    bool   `json:"skip_cli"`
+	Name        string `json:"name"`
+	Profile     string `json:"profile"`
+	Pubs        int    `json:"pubs"`
+	RootMiB     int64  `json:"root_mib"`
+	DataMiB     int64  `json:"data_mib"`
+	SharedPct   int    `json:"shared_pct"`
+	Version     int    `json:"version"`
+	GetDelayMS  int    `json:"get_delay_ms"`
+	SkipCLI     bool   `json:"skip_cli"`
+	Concurrency int    `json:"concurrency"`
 }
 
 const (
@@ -439,7 +443,11 @@ type inProcess struct {
 
 func (e scaleEnv) verifyInProcess(t *testing.T, tier scaleTier, set ArtifactSet) inProcess {
 	t.Helper()
-	_, store, err := publicationconfig.Load(e.backendFile)
+	opts, err := ArtifactVerifyConcurrency(tier.Concurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, store, err := publicationconfig.LoadWith(e.backendFile, publicationconfig.LoadOptions{MaxConnections: opts.StoreConnections()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +482,7 @@ func (e scaleEnv) verifyInProcess(t *testing.T, tier scaleTier, set ArtifactSet)
 	}()
 	ru0 := rusage()
 	started := time.Now()
-	res, err := VerifyArtifacts(context.Background(), set, backends)
+	res, err := VerifyArtifactsWith(context.Background(), set, backends, opts)
 	wall := time.Since(started).Seconds()
 	ru1 := rusage()
 	close(stop)
@@ -502,12 +510,12 @@ type freshProcess struct {
 
 // verifyCLI runs the real binary on a backup directory that references the
 // tier, as an operator would: verify-backup --publication-backend.
-func (e scaleEnv) verifyCLI(t *testing.T, refs []ArtifactReference) freshProcess {
+func (e scaleEnv) verifyCLI(t *testing.T, refs []ArtifactReference, concurrency int) freshProcess {
 	t.Helper()
 	_, _, id := sourceKeys(t)
 	dir := sealedBackup(t, "https://ops18.example", id, refs)
 	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(e.cli, "verify-backup", "--backup", dir, "--publication-backend", e.backendFile)
+	cmd := exec.Command(e.cli, "verify-backup", "--backup", dir, "--publication-backend", e.backendFile, "--artifact-concurrency", strconv.Itoa(concurrency))
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	rx0 := loopbackRX()
 	started := time.Now()
@@ -552,6 +560,9 @@ func TestArtifactVerificationScale(t *testing.T) {
 		if tier.Version == 0 {
 			tier.Version = 2
 		}
+		if tier.Concurrency == 0 {
+			tier.Concurrency = DefaultArtifactVerifyConcurrency
+		}
 		if tier.Pubs <= 0 || tier.RootMiB <= 0 || tier.DataMiB <= 0 || tier.SharedPct < 0 || tier.SharedPct > 100 {
 			t.Fatalf("tier %q is malformed", tier.Name)
 		}
@@ -562,18 +573,23 @@ func TestArtifactVerificationScale(t *testing.T) {
 		in := e.verifyInProcess(t, tier, set)
 		fmt.Printf("ARTIFACT-SCALE-PHASE %s verify-end %d\n", tier.Name, time.Now().Unix())
 		row := map[string]any{"tier": tier, "logical_mib": s.logical >> 20, "expected_object_bytes": s.expectedBytes, "expected_gets": s.expectedGets, "seed_s": s.seconds, "in_process": in}
-		if in.Failures != 0 || in.Verified != tier.Pubs || in.BytesRead != s.expectedBytes || in.Gets != s.expectedGets {
-			t.Errorf("tier %s: verified %d/%d, failures %d, bytes %d (expected %d), gets %d (expected %d)", tier.Name, in.Verified, tier.Pubs, in.Failures, in.BytesRead, s.expectedBytes, in.Gets, s.expectedGets)
-		}
 		if e.cli != "" && !tier.SkipCLI {
 			runtime.GC()
 			debug.FreeOSMemory()
 			fmt.Printf("ARTIFACT-SCALE-PHASE %s cli-start %d\n", tier.Name, time.Now().Unix())
-			row["fresh_process"] = e.verifyCLI(t, s.refs)
+			row["fresh_process"] = e.verifyCLI(t, s.refs, tier.Concurrency)
 			fmt.Printf("ARTIFACT-SCALE-PHASE %s cli-end %d\n", tier.Name, time.Now().Unix())
 		}
 		objects, stored := e.purge(t)
 		row["stored_objects"], row["stored_bytes"] = objects, stored
+		// Serial verification reads every publication's objects; with the
+		// shared cache a stored object is read at least once and at most once
+		// per referencing publication.
+		exact := in.BytesRead == s.expectedBytes && in.Gets == s.expectedGets
+		bounded := in.BytesRead <= s.expectedBytes && in.BytesRead >= stored && in.Gets <= s.expectedGets && in.Gets >= int64(objects)
+		if in.Failures != 0 || in.Verified != tier.Pubs || (tier.Concurrency == 1 && !exact) || !bounded {
+			t.Errorf("tier %s: verified %d/%d, failures %d, bytes %d (expected %d, stored %d), gets %d (expected %d, objects %d)", tier.Name, in.Verified, tier.Pubs, in.Failures, in.BytesRead, s.expectedBytes, stored, in.Gets, s.expectedGets, objects)
+		}
 		fmt.Printf("ARTIFACT-SCALE %s\n", mustJSON(row))
 	}
 }

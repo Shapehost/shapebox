@@ -47,7 +47,10 @@ type RestoreOptions struct {
 	AttestationPath    string
 	SourceExecutionKey string
 	Backends           map[BackendKey]snapshotpublication.Backend
-	Timeout            time.Duration
+	// ArtifactVerify bounds artifact verification; the zero value means
+	// --artifact-concurrency DefaultArtifactVerifyConcurrency.
+	ArtifactVerify ArtifactVerifyOptions
+	Timeout        time.Duration
 }
 
 // VerifiedBackup is a backup whose files match its sealed manifest.
@@ -432,7 +435,11 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("artifacts")
-	verification, err := VerifyArtifacts(ctx, v.Artifacts, o.Backends)
+	verifyOptions := o.ArtifactVerify
+	if verifyOptions == (ArtifactVerifyOptions{}) {
+		verifyOptions, _ = ArtifactVerifyConcurrency(DefaultArtifactVerifyConcurrency)
+	}
+	verification, err := VerifyArtifactsWith(ctx, v.Artifacts, o.Backends, verifyOptions)
 	if err != nil {
 		return r, refuse("artifacts", err.Error())
 	}

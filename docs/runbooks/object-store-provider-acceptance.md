@@ -28,7 +28,7 @@ The delegate records each answer verbatim and stops if one is missing.
 
 | ID | Decision | Brief recommendation | Form |
 | --- | --- | --- | --- |
-| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:229`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
+| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:239`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
 | OBJ-2 | TLS: server certificate and CA for the provider endpoint | a lab CA whose certificate the node pins with `ca_file` | the public CA PEM's SHA-256 |
 | OBJ-3 | Versioning required, object lock for the publication bucket, noncurrent-version retention | versioning required; object lock only for the audit-anchor bucket | yes/no for each; retention days |
 | OBJ-4 | Credentials | three roles plus a separate test administrator, never shown in chat or Git | entered through the secret prompt into root-only files |
@@ -39,7 +39,7 @@ The delegate records each answer verbatim and stops if one is missing.
 - **Node destinations** must be HTTPS unless they are loopback HTTP with
   `allow_loopback_http`, and only `scope: "local"` may use loopback HTTP
   (`internal/publicationconfig/config.go:61`; the endpoint rule is
-  `internal/snapshotstore/s3.go:100-105`). A provider VM is therefore
+  `internal/snapshotstore/s3.go:108-113`). A provider VM is therefore
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
   which replaces the system roots (`internal/publicationconfig/config.go:37-45`).
 - **The contract tests** accept only an `http://127.0.0.1:` endpoint
@@ -217,7 +217,7 @@ tests on a fake tree only; none has run on any host:
     `Publication restore incomplete` line, and the cause was shown by the A6
     control (step 9) alone.
   - Each import retry reads the publication again from its first chunk, root
-    disk first (`internal/snapshotexport/stream.go:159-193`), but a failed
+    disk first (`internal/snapshotexport/pipeline.go:282-310`), but a failed
     import of one operation is retried only after a backoff of 15 s that
     doubles up to 10 min (`internal/nodeclient/publication_restore_failure.go:85-95`).
     So in A6 step 6's 10 minutes the line repeats about six times, not every
@@ -247,7 +247,7 @@ tests on a fake tree only; none has run on any host:
     rises and `AgentsCloudPublicationRestoreFailedTerminally` fires. Before:
     `pending` until an operator abort.
 - **A7.** Chunks are created with `If-None-Match: *`
-  (`internal/snapshotstore/s3.go:248`). The publication journal is written by
+  (`internal/snapshotstore/s3.go:262`). The publication journal is written by
   temp file and rename, and a leftover `.pending-*` file is removed on read
   (`internal/nodeclient/publication_journal.go:95-176`). A restarted agent
   resumes the same publication ID. The command inbox is the one record family

@@ -43,6 +43,9 @@ var regionPattern = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 var chunkPattern = regexp.MustCompile(`^projects/[A-Za-z0-9_-]{1,128}/chunks/(?:raw|gzip)/([0-9a-f]{64})$`)
 var manifestPattern = regexp.MustCompile(`^projects/[A-Za-z0-9_-]{1,128}/publications/[0-9a-f]{32}/manifest-v1\.json$`)
 
+// MaxStoreConns is the largest Config.MaxConns.
+const MaxStoreConns = 64
+
 // Config comes from trusted operator configuration, never a tenant request.
 // Credentials are supplied separately; no environment or metadata discovery runs.
 type Config struct {
@@ -52,6 +55,11 @@ type Config struct {
 	Endpoint          string
 	AllowLoopbackHTTP bool
 	RequestTimeout    time.Duration
+	// MaxConns bounds concurrent connections to the endpoint: 0 means 2, at
+	// most MaxStoreConns. A request waiting for a connection counts against
+	// its RequestTimeout, so callers that issue more concurrent requests than
+	// this (bounded artifact verification) should raise it to match.
+	MaxConns int
 	// RootCAPEM, when present, pins the HTTPS trust anchors for this endpoint and
 	// replaces system roots. It is trust configuration, not destination identity.
 	RootCAPEM []byte
@@ -120,12 +128,18 @@ func New(c Config, credentials aws.CredentialsProvider) (*Store, error) {
 	if c.RequestTimeout < 100*time.Millisecond || c.RequestTimeout > 2*time.Minute {
 		return nil, ErrInvalid
 	}
+	if c.MaxConns == 0 {
+		c.MaxConns = 2
+	}
+	if c.MaxConns < 1 || c.MaxConns > MaxStoreConns {
+		return nil, ErrInvalid
+	}
 	// The SDK sends "Expect: 100-continue" on PUTs over 2 MB. Waiting for the
 	// provider's answer before the body lets a PUT it refuses without reading
 	// the body (and closes the connection on) cost no body upload (SNP-57). A
 	// provider that never sends 100 Continue only delays such a PUT by
 	// ExpectContinueTimeout. See boundedResponseTransport for the request proto.
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, ExpectContinueTimeout: expectContinueTimeout, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 2, ForceAttemptHTTP2: true}
+	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, ExpectContinueTimeout: expectContinueTimeout, IdleConnTimeout: 30 * time.Second, MaxIdleConns: c.MaxConns, MaxIdleConnsPerHost: c.MaxConns, MaxConnsPerHost: c.MaxConns, ForceAttemptHTTP2: true}
 	client := &http.Client{Transport: boundedResponseTransport{next: transport}, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrUnavailable }}
 	api := s3.New(s3.Options{Region: c.Region, Credentials: credentials, BaseEndpoint: aws.String(strings.TrimSuffix(c.Endpoint, "/")), UsePathStyle: true, HTTPClient: client, RetryMaxAttempts: 1, RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired})
 	return &Store{api: api, bucket: c.Bucket, prefix: c.Prefix + "/", transport: transport}, nil

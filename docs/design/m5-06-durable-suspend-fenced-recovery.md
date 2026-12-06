@@ -118,8 +118,8 @@ the independent-host proof.
 - **Write-once objects and manifest last.** `Publish` uploads each chunk with `PutIfAbsent`,
   verifies it by exact read-back, publishes the canonical manifest only after both disks verify,
   and reads it back (`internal/snapshotpublication/engine.go:71-119`). The S3 adapter sends
-  `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:178-182`). Object
-  keys are a closed set of patterns (`internal/snapshotstore/s3.go:138-146`).
+  `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:192-196`). Object
+  keys are a closed set of patterns (`internal/snapshotstore/s3.go:152-160`).
 - **Pinned restore.** The node authenticates the manifest against the CP pin before it creates
   scratch files (`internal/nodeclient/publication_restore.go:247-255`). The engine restores from
   that single verified read (`internal/snapshotpublication/engine.go:213-216`).
@@ -166,7 +166,7 @@ the independent-host proof.
   owner gates (`docs/lab-evidence-plan.md:59`, `:69`). LW18 needs H-HOST and has no runbook
   (`docs/lab-evidence-plan.md:117`).
 - The 23 Nov owner answer to D-01 is "VMs only". The brief recommends renting a host only when
-  the two-host gates are the last beta blockers (`docs/decisions-brief.md:417`).
+  the two-host gates are the last beta blockers (`docs/decisions-brief.md:426`).
 
 ## 2. Durable checkpoint upload
 
@@ -238,7 +238,7 @@ projects/<project>/checkpoints/<checkpoint-id>/durable-v1.json        (DCM, writ
 projects/<project>/checkpoints/<checkpoint-id>/consumed.json          (mandatory consumption marker, §4.6)
 ```
 
-Each is a new closed key pattern in `objectLimit` (`internal/snapshotstore/s3.go:138-146`). The
+Each is a new closed key pattern in `objectLimit` (`internal/snapshotstore/s3.go:152-160`). The
 choice of prefix is deliberate:
 
 - **No cross-checkpoint deduplication.** Memory chunks do not join the shared
@@ -298,7 +298,7 @@ Plan §14 asks for snapshot authentication and encryption, or an explicit trust 
 notes that "memory snapshots can contain application secrets"
 (`firecracker-orchestrator-implementation-plan.md:446`). SEC-03 is a proposed beta blocker
 (`docs/security/findings-register.md:131`). The brief recommends a trust statement for beta and
-encryption before GA (`docs/decisions-brief.md:227-232`). This design therefore:
+encryption before GA (`docs/decisions-brief.md:237-242`). This design therefore:
 
 - **ships v1 with `protection.mode = "none"` only**. Durable admission refuses with
   `durable_protection_unconfigured` unless the operator has recorded an acknowledgement of the
@@ -310,7 +310,7 @@ encryption before GA (`docs/decisions-brief.md:227-232`). This design therefore:
     cannot be swapped, reordered or truncated;
   - object digests over ciphertext, so integrity still holds before decryption;
   - the data key wrapped by a CP-held key-encryption key (D-04 wrapping keys,
-    `docs/decisions-brief.md:134`) and handed to the target inside its import command, wrapped to
+    `docs/decisions-brief.md:144`) and handed to the target inside its import command, wrapped to
     the target node. Custody, rotation and backup of that key (plan §13: back up "the key
     material needed to decrypt snapshots", `firecracker-orchestrator-implementation-plan.md:435`)
     are Q4;
@@ -723,7 +723,7 @@ long one.
 holds bucket credentials (§2.2). The CP signs the claim grant (cross-host) or the resume grant
 (local) first. Then, before the helper's claim, the node:
 
-1. PUTs the marker with `If-None-Match: *` (`internal/snapshotstore/s3.go:178-182`);
+1. PUTs the marker with `If-None-Match: *` (`internal/snapshotstore/s3.go:192-196`);
 2. whatever the PUT returned (created, 412 or ambiguous), lists the key's versions and reads the
    **oldest** version that is not a delete marker, by its version ID;
 3. goes on to the claim if that version names this consumer. If it names another consumer, the
