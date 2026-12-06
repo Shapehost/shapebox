@@ -87,7 +87,21 @@ func readExecFile(path string) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	file := os.NewFile(uintptr(fd), path)
+	return readExecRecord(os.NewFile(uintptr(fd), path))
+}
+
+// readExecFileAt is readExecFile for the record name below the journal
+// directory descriptor (SEC-86).
+func readExecFileAt(dir *os.File, name string) ([]byte, error) {
+	file, e := openJournalAt(dir, name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	return readExecRecord(file)
+}
+
+// readExecRecord checks and reads an opened exec record and closes it.
+func readExecRecord(file *os.File) ([]byte, error) {
 	defer file.Close()
 	st, e := file.Stat()
 	if e != nil {
@@ -146,19 +160,17 @@ func (c *Client) saveExec(s execState) error {
 	return syncQualificationDir(dir)
 }
 func (c *Client) readExecs() (map[string]execState, error) {
-	dir := filepath.Join(c.cfg.StateDirectory, "guest-execs")
 	out := map[string]execState{}
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The inbox is read by descriptor beneath the pinned state directory
+	// (SEC-86).
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "guest-execs"))
+	if os.IsNotExist(e) {
 		return out, nil
 	} else if e != nil {
 		return nil, e
 	}
-	file, e := os.Open(dir)
-	if e != nil {
-		return nil, e
-	}
-	entries, e := file.ReadDir(execInboxLimit*2 + 1)
-	file.Close()
+	defer dir.Close()
+	entries, e := dir.ReadDir(execInboxLimit*2 + 1)
 	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, e
 	}
@@ -166,13 +178,12 @@ func (c *Client) readExecs() (map[string]execState, error) {
 		return nil, errors.New("exec inbox exceeds bound")
 	}
 	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		raw, e := readExecFile(path)
+		raw, e := readExecFileAt(dir, entry.Name())
 		if e != nil {
 			return nil, e
 		}
 		if strings.HasPrefix(entry.Name(), ".pending-") {
-			if e = os.Remove(path); e != nil {
+			if e = unlinkJournalAt(dir, entry.Name()); e != nil {
 				return nil, e
 			}
 			continue
@@ -195,7 +206,7 @@ func (c *Client) readExecs() (map[string]execState, error) {
 	if len(out) > execInboxLimit {
 		return nil, errors.New("exec inbox identity retention required")
 	}
-	return out, syncQualificationDir(dir)
+	return out, dir.Sync()
 }
 
 // Snapshot the current TLS identity under mu, then release it before network or

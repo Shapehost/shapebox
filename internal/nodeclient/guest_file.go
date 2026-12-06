@@ -82,7 +82,21 @@ func readFileState(path string) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	file := os.NewFile(uintptr(fd), path)
+	return readFileRecord(os.NewFile(uintptr(fd), path))
+}
+
+// readFileStateAt is readFileState for the record name below the journal
+// directory descriptor (SEC-86).
+func readFileStateAt(dir *os.File, name string) ([]byte, error) {
+	file, e := openJournalAt(dir, name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	return readFileRecord(file)
+}
+
+// readFileRecord checks and reads an opened file record and closes it.
+func readFileRecord(file *os.File) ([]byte, error) {
 	defer file.Close()
 	st, e := file.Stat()
 	if e != nil {
@@ -141,19 +155,17 @@ func (c *Client) saveFile(s fileState) error {
 	return syncQualificationDir(dir)
 }
 func (c *Client) readFiles(ctx context.Context) (map[string]fileState, error) {
-	dir := filepath.Join(c.cfg.StateDirectory, "guest-files")
 	out := map[string]fileState{}
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The inbox is read by descriptor beneath the pinned state directory
+	// (SEC-86).
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "guest-files"))
+	if os.IsNotExist(e) {
 		return out, nil
 	} else if e != nil {
 		return nil, e
 	}
-	file, e := os.Open(dir)
-	if e != nil {
-		return nil, e
-	}
-	entries, e := file.ReadDir(fileInboxLimit*2 + 1)
-	file.Close()
+	defer dir.Close()
+	entries, e := dir.ReadDir(fileInboxLimit*2 + 1)
 	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, e
 	}
@@ -164,13 +176,12 @@ func (c *Client) readFiles(ctx context.Context) (map[string]fileState, error) {
 		if e := ctx.Err(); e != nil {
 			return nil, e
 		}
-		path := filepath.Join(dir, entry.Name())
-		raw, e := readFileState(path)
+		raw, e := readFileStateAt(dir, entry.Name())
 		if e != nil {
 			return nil, e
 		}
 		if strings.HasPrefix(entry.Name(), ".pending-") {
-			if e = os.Remove(path); e != nil {
+			if e = unlinkJournalAt(dir, entry.Name()); e != nil {
 				return nil, e
 			}
 			continue
@@ -193,7 +204,7 @@ func (c *Client) readFiles(ctx context.Context) (map[string]fileState, error) {
 	if len(out) > fileInboxLimit {
 		return nil, errors.New("file inbox identity retention required")
 	}
-	return out, syncQualificationDir(dir)
+	return out, dir.Sync()
 }
 
 // Reuse the bounded authenticated POST transport, which releases the identity

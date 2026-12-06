@@ -61,12 +61,13 @@ blocked in the kernel, so a cancel can take a while to finish.
 An upload is saved into the machine by renaming it into place as its last
 step. If that rename fails after the platform has recorded that it is about to
 happen (for example because a file already exists at the destination), the
-transfer stays held as uncertain. It is not retried automatically. Today,
-while it is held, every later upload and download on that machine is refused
-(the held transfer keeps the machine's whole transfer allowance). A change so
-that it holds only its own transfer is decided but not released yet. The
-operator has no repair command for this yet either; until it ships, ask the
-platform operator, who may have to recreate the machine to clear it.
+transfer stays held as uncertain. It is not retried automatically. While it
+is held, every later upload and download on that machine is refused: the
+upload is still staged, so the held transfer keeps the machine's whole
+transfer allowance. (An uncertain upload whose bytes have already left
+staging holds only its own transfer.) The operator's journal repair command
+does not clear this case either; ask the platform operator, who may have to
+recreate the machine to clear it.
 
 ## Terminals and shells
 
