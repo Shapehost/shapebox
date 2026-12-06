@@ -229,9 +229,17 @@ func (s *recoveryInventorySnapshot) inspectDeletion(owner RecoveryOwnerProfile, 
 		}
 	}
 	// Decision B: only the version 1 families may lie beside the pair.
+	// CKP-105 S5a: an owner whose checkpoint history is settled suspend
+	// aborts alone is an ordinary owner, which the delete may remove; its
+	// journal is bound by inspectSuspendAborts.
+	settled := s.deletedOwnerSettledSuspends(base)
 	for _, names := range []map[string]bool{s.dirNames(base), s.fileNames(base)} {
 		for name := range names {
-			if !deletedOwnerFamilies[strings.Split(strings.TrimPrefix(name, base), "/")[0]] {
+			family := strings.Split(strings.TrimPrefix(name, base), "/")[0]
+			if settled && SettledSuspendFamily(family) {
+				continue
+			}
+			if !deletedOwnerFamilies[family] {
 				return nil, &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerHistory, Path: base + strings.Split(strings.TrimPrefix(name, base), "/")[0]}
 			}
 		}
@@ -343,4 +351,59 @@ func (s *recoveryInventorySnapshot) fileNames(prefix string) map[string]bool {
 		}
 	}
 	return out
+}
+
+// deletedOwnerSettledSuspends reports, by name only, a deleted owner whose
+// checkpoint families are the settled suspend abort closure alone (CKP-105
+// S5a): persistent-checkpoints holds whole triples of suspend intent, abort
+// intent and abort receipt and nothing else, and the capture staging and
+// store roots, if present, are empty. The records themselves are bound by
+// inspectSuspendAborts, and an unsettled suspend still refuses there.
+func (s *recoveryInventorySnapshot) deletedOwnerSettledSuspends(base string) bool {
+	journal := base + "persistent-checkpoints"
+	if _, ok := s.dirs[journal]; !ok {
+		return false
+	}
+	ids := map[string]int{}
+	for name := range s.dirs {
+		for _, family := range []string{"persistent-checkpoints", "checkpoint-captures", "checkpoint-artifacts"} {
+			if strings.HasPrefix(name, base+family+"/") {
+				return false
+			}
+		}
+	}
+	for name := range s.special {
+		if strings.HasPrefix(name, base+"persistent-checkpoints/") || strings.HasPrefix(name, base+"checkpoint-captures/") || strings.HasPrefix(name, base+"checkpoint-artifacts/") {
+			return false
+		}
+	}
+	for name := range s.files {
+		if strings.HasPrefix(name, base+"checkpoint-captures/") || strings.HasPrefix(name, base+"checkpoint-artifacts/") {
+			return false
+		}
+		leaf, ok := strings.CutPrefix(name, journal+"/")
+		if !ok {
+			continue
+		}
+		matched := false
+		for _, suffix := range []string{suspendAbortIntentSuffix, suspendAbortReceiptSuffix, suspendIntentSuffix} {
+			if id, cut := strings.CutSuffix(leaf, suffix); cut && operationPattern.MatchString(id) {
+				ids[id]++
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	if len(ids) == 0 {
+		return false
+	}
+	for _, n := range ids {
+		if n != 3 {
+			return false
+		}
+	}
+	return true
 }
