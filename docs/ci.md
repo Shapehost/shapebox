@@ -29,7 +29,10 @@ run of a commit pushed while an earlier run was still going.
   service container that exists only for one job; it is not a secret.
 - Every action is pinned by commit SHA (the tag is in a comment), and every
   container image by digest: `golang:1.27.3`, `postgres:16.16-trixie`,
-  `prom/prometheus:v2.55.1` and `prom/prometheus:v3.7.3`.
+  `prom/prometheus:v2.55.1` and `prom/prometheus:v3.7.3`. Docker rebuilds
+  official tags in place (the pinned `postgres:16.16-trixie` digest is the
+  2026-11-12 build; the tag has moved since), so a digest bump is a reviewed
+  change, never a silent one.
 - `GOTOOLCHAIN=local`, so the pinned Go 1.27.3 in the image is the compiler
   (see [development](development.md)), and `GOFLAGS=-mod=readonly`.
 - Go modules and the build cache are cached per job with `actions/cache`, keyed
@@ -71,7 +74,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (httpapi) | `go test -tags integration ./internal/httpapi` | 139 s | 5 min 59 s |
 | `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 2 min 25 s |
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
-| `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `AGENTS_CLOUD_TEST_DATABASE_URL`, found at run time (the job prints the list). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |
+| `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `AGENTS_CLOUD_TEST_DATABASE_URL`, found at run time (the job prints the list and fails if it is empty). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/vmctl` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
@@ -154,7 +157,7 @@ skipped test is not evidence.
 Run the job's `run:` lines in the same image, from a worktree root:
 
 ```sh
-labci-run.sh ci-unit 'export GOTOOLCHAIN=local GOFLAGS=-mod=readonly; go test -count=1 -skip "^TestInventoryRefuses$/^nested_mount$" $(go list ./... | grep -vE "/internal/(hostruntime|checkpoint)$")'
+labci-run.sh ci-unit 'export GOTOOLCHAIN=local GOFLAGS=-mod=readonly; go test -count=1 -skip "^TestInventoryRefuses$/^nested_mount$" $(go list ./... | grep -vE "/internal/(hostruntime|checkpoint|nodeclient)$")'
 LABCI_PG=1 labci-run.sh ci-pg 'export GOTOOLCHAIN=local; go test -tags integration -count=1 ./internal/machines'
 ```
 
@@ -194,25 +197,37 @@ fails; a reviewer should not merge over a red optional check without saying why.
 
 ### Settings
 
+All pull requests come from the owner's account, and GitHub never lets an
+author approve their own pull request. A rule that requires one approval would
+therefore turn every merge into an owner bypass, and a bypass that happens on
+every merge records nothing. The recommended ruleset requires the pull request
+and the checks, not an approval; the bypass stays for the exceptional merge.
+
 1. Merge this workflow into `codex/network-retention-integration` (and later
    `main`), then let one run finish so that the check names exist.
 2. Settings → Rules → Rulesets → New branch ruleset, targeting `main` and
    `codex/network-retention-integration`, enforcement Active:
    - Restrict deletions; block force pushes.
-   - Require a pull request before merging: 1 approval, dismiss stale
-     approvals when new commits are pushed, require conversation resolution.
-     Allowed merge method: merge commit (the project never squashes or
-     rebases).
+   - Require a pull request before merging, with **0 required approvals**
+     and conversation resolution required. Allowed merge method: merge
+     commit only (the project never squashes or rebases).
    - Require status checks to pass, with the five required checks above.
      Require branches to be up to date before merging.
    - Bypass list: the owner (Repository admin role), mode "For pull requests
-     only", so a bypass is still a pull request and GitHub records it. GitHub
-     does not let an author approve their own pull request, so with one
-     maintainer the bypass is how an owner-authored pull request merges.
+     only", so a bypass is still a pull request and GitHub records it. With 0
+     required approvals a bypass is needed only to merge over a red or missing
+     required check (a hosted outage, a known flaky test).
 3. Record each bypass merge (pull request, reason) in the pull request itself,
    and who enabled the ruleset and when in the GOV-01 row.
 4. Optionally require that actions are pinned by SHA
    (Settings → Actions → General); this workflow already complies.
+
+**Alternative: 1 required approval.** The same ruleset with 1 approval
+(dismiss stale approvals on new commits) is the stricter setting once a second
+maintainer or a review account can approve. With the owner as the only
+maintainer every merge then goes through the bypass, so the bypass log stops
+telling exceptional merges apart from ordinary ones. Switch to it when someone
+other than the author can approve.
 
 With the CLI (an admin token is needed; classic protection, example for the
 integration branch; a ruleset is the better fit because of the bypass list):

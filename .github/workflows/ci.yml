@@ -122,7 +122,11 @@ jobs:
       # CAP_SYS_ADMIN (EPERM without --privileged).
       - name: go test (all packages but hostruntime, checkpoint and nodeclient)
         run: |
-          mapfile -t pkgs < <(go list ./... | grep -vE '/internal/(hostruntime|checkpoint|nodeclient)$')
+          # go list on its own line so that its failure stops the step
+          # (process substitution would hide it from -e and pipefail).
+          all=$(go list ./...)
+          mapfile -t pkgs < <(grep -vE '/internal/(hostruntime|checkpoint|nodeclient)$' <<< "$all")
+          if [ "${#pkgs[@]}" -eq 0 ]; then echo "::error::go list found no packages"; exit 1; fi
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
             "${pkgs[@]}"
@@ -272,7 +276,14 @@ jobs:
                 xargs -rn1 dirname | sed 's#^\./##' | sort -u |
                 grep -vxE 'internal/(machines|httpapi|enrollment|nodeclient)|migrations|cmd/vmctl' |
                 sed 's#^#./#')
-            printf 'other PostgreSQL / integration packages:\n'; printf '  %s\n' "${pkgs[@]}"
+            # Process substitution hides a failed grep from pipefail, and
+            # `go test` with no package would test the repository root: an
+            # empty list must fail, never pass as "nothing to test".
+            if [ "${#pkgs[@]}" -eq 0 ]; then
+              echo "::error::package discovery for the other suite found no packages"
+              exit 1
+            fi
+            printf 'other PostgreSQL / integration packages (%d):\n' "${#pkgs[@]}"; printf '  %s\n' "${pkgs[@]}"
           else
             read -ra pkgs <<< "$PACKAGES"
           fi
