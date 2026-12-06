@@ -410,7 +410,7 @@ e. **Report** (T5). The CP records the receipt digest against the node row in a 
   `internal/m5purge`, their `cmd/lab-*` binaries, `scripts/lab/recover_retained_e604.py`
   and every pin, report and runbook section stay byte-identical. They are the reviewed tools
   for their own runs, and r4's `TEARDOWN_SHA` pins one binary
-  (`docs/runbooks/m5-lab02-installed-transition.md:2589`).
+  (`docs/runbooks/m5-lab02-installed-transition.md:2737`).
 - The new code lives in a new package (working name `internal/nodeteardown`). A T1 test
   fails if it imports any of them, or if any of them imports it.
 - A run those tools already tore down has no `service-install/` left. `teardown-plan`

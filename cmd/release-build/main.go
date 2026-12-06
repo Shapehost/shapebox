@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/release"
 	"github.com/ccycv/agents-cloud/internal/releasebuild"
 	"os"
 	"time"
@@ -23,22 +24,29 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// options registers the command's flags on fs.
+func options(fs *flag.FlagSet) *releasebuild.Options {
+	o := new(releasebuild.Options)
+	fs.StringVar(&o.Repository, "repository", ".", "clean source repository root")
+	fs.StringVar(&o.OutputDir, "output", "", "new private output directory outside source")
+	fs.StringVar(&o.Version, "version", "", "release vSemVer")
+	fs.StringVar(&o.SigningKeyFile, "signing-key-file", "", "protected external PKCS8 PEM")
+	fs.StringVar(&o.GoBinary, "go", "go", "Go 1.27.3 executable")
+	fs.StringVar(&o.Compat, "compat", "", "tracked repository-relative compatibility declaration; empty ships no compat.json")
+	fs.IntVar(&o.ManifestFormat, "manifest-format", release.FormatLicense, "signed manifest format: 3 (default: verifiers require one SBOM per binary, LICENSE, NOTICE and THIRD_PARTY_NOTICES), 2 (only the SBOMs) or 1 (neither; the only format the pinned verify-bootstrap.py accepts)")
+	return o
+}
+
 func run() error {
-	var o releasebuild.Options
-	flag.StringVar(&o.Repository, "repository", ".", "clean source repository root")
-	flag.StringVar(&o.OutputDir, "output", "", "new private output directory outside source")
-	flag.StringVar(&o.Version, "version", "", "release vSemVer")
-	flag.StringVar(&o.SigningKeyFile, "signing-key-file", "", "protected external PKCS8 PEM")
-	flag.StringVar(&o.GoBinary, "go", "go", "Go 1.27.3 executable")
-	flag.StringVar(&o.Compat, "compat", "", "tracked repository-relative compatibility declaration; empty ships no compat.json")
-	flag.IntVar(&o.ManifestFormat, "manifest-format", 1, "signed manifest format: 1 (default, unchanged), 2 (verifiers require one SBOM per binary) or 3 (also LICENSE, NOTICE and THIRD_PARTY_NOTICES)")
+	o := options(flag.CommandLine)
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	r, e := releasebuild.Build(ctx, o)
+	r, e := releasebuild.Build(ctx, *o)
 	if e != nil {
 		return e
 	}

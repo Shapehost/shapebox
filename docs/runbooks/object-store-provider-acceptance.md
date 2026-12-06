@@ -28,7 +28,7 @@ The delegate records each answer verbatim and stops if one is missing.
 
 | ID | Decision | Brief recommendation | Form |
 | --- | --- | --- | --- |
-| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:229`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
+| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:239`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
 | OBJ-2 | TLS: server certificate and CA for the provider endpoint | a lab CA whose certificate the node pins with `ca_file` | the public CA PEM's SHA-256 |
 | OBJ-3 | Versioning required, object lock for the publication bucket, noncurrent-version retention | versioning required; object lock only for the audit-anchor bucket | yes/no for each; retention days |
 | OBJ-4 | Credentials | three roles plus a separate test administrator, never shown in chat or Git | entered through the secret prompt into root-only files |

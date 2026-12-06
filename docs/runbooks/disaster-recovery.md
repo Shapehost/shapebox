@@ -451,13 +451,30 @@ That is the whole model: the role owns the target database and nothing
 else. Owning the database gives it `CREATE` on the database (for `CREATE
 SCHEMA <name>`) and, on PostgreSQL 15 and later, ownership of its `public`
 schema through `pg_database_owner` (for a `public`-schema backup). `USAGE` on
-language `plpgsql` is granted to `PUBLIC` by default. The restored
-installation then runs as the same role, which owns its schema; no `GRANT`
-is needed. If the control plane must run as a different role than the
-restore, that is outside this model: grant it yourself afterwards.
+language `plpgsql` is granted to `PUBLIC` by default. Without the SEC-07
+database role split, the restored installation then runs as the same role,
+which owns its schema; no `GRANT` is needed.
+
+**With the role split** ([audit log](../operator/audit.md#database-role-split)),
+this role is the target's **owner (migration) role**, and the target's
+`server.json` also sets `database_runtime_role` and
+`migration_database_url_file`. The restore then reads the owner role's URL
+from `migration_database_url_file` (run it as the account that owns that
+file), and every privilege check below applies to the owner role. Create the
+target's runtime role beside it, as in the audit-log set-up (it owns nothing
+and is not a member of the owner). The archive carries no grant
+(`--no-privileges`), so the restored runtime role can do nothing yet: after
+the restore, run `vmctl db migrate --config <target server.json>` as the same
+account, then start the control plane. Until then its start is refused with
+`database runtime role refused: … lacks …; run vmctl db migrate`. Key files
+the restore writes belong to the account that ran it; `chown` them to the
+control-plane account before the start, as for `vmctl execution-key-init`.
+A backup reads through `database_url_file`, so with the split it runs as the
+runtime role, which may read every table. The restore check
+(`verify-restore`) is unchanged.
 
 Before it writes anything, the restore checks these privileges as the
-role in `database_url_file`. A missing one is refused with a typed
+role in `database_url_file` (with the role split, `migration_database_url_file`). A missing one is refused with a typed
 `PrivilegeError` (wrapping the usual refusal). The error names the role,
 the privilege and the statement to run:
 
