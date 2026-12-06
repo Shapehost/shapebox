@@ -246,7 +246,7 @@ func TestManagedRoleRestore(t *testing.T) {
 		}
 	}
 	fenced := func(target restoreTarget, backup string) (Receipt, error) {
-		return Restore(ctx, RestoreOptions{Backup: backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, Timeout: 5 * time.Minute})
+		return Restore(ctx, RestoreOptions{Backup: backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute})
 	}
 
 	for schema, backup := range backups {

@@ -648,6 +648,37 @@ families beside a delete (`deleted_owner_history`). A deleted machine with a
 refuses `deleted_owner_file_outcome`, as such a machine was already refused
 before.
 
+Since OPS-05 K3 and K5 (owner decisions of 2026-12-05,
+[decisions brief](../decisions-brief.md) K3 and K5 Q5a), two operator
+commands changed. No migration and no wire change.
+
+- `control-plane-recovery restore --mode fenced` requires
+  `--source-execution-key retained|compromised`. It had defaulted to
+  `retained`. A fenced restore without it, or with any other value, now
+  refuses before it opens a publication backend or reads the backup, with
+  `fenced restore requires --source-execution-key: retained (…) or
+  compromised (…)`. Takeover still refuses the flag. **A script that runs a
+  fenced restore without the flag now fails;** add
+  `--source-execution-key retained` when the source execution key is not
+  known to be compromised, and `compromised` when it may be
+  ([disaster recovery](../runbooks/disaster-recovery.md)). In this repository:
+  `scripts/lab/control_plane_dr_drill_inner.sh` and
+  `scripts/lab/ops36_node_ca_drill.sh` pass `retained` now. The LW12a payload
+  `scripts/lab/lw12_dr/lw12-dr-restore.sh` is pinned
+  ([pins](../runbooks/control-plane-dr-drill.md#pins-of-the-lw12a-payloads))
+  and still omits the flag: it fails at its restore stage until it is changed
+  and re-pinned. The pinned M5 records are historical and are not run again.
+- `vmctl node-ca-init` makes a node CA valid **three years** (it was one).
+  `--validity-years 1|2|3` chooses another length; any other value refuses
+  before the directory is created. A fenced restore's fresh node CA and the
+  Compose initializer's CA are three years too. **An existing CA keeps its own
+  date:** nothing rewrites `ca.pem` or `ca-key.pem`, `node-ca-init` still
+  refuses an existing directory, and the 60-day and 14-day expiry alerts
+  ([alerts](../runbooks/alerts.md#agentscloudnodecaexpiring)) are unchanged.
+  An installation made before this change still reaches its one-year expiry
+  and needs the [node CA replacement](../runbooks/node-ca-replacement.md)
+  before it; the replacement's new CA then lasts three years.
+
 ## Rollback limits
 
 - Scheduled control-plane backup with `custody_identity_file`

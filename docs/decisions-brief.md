@@ -185,7 +185,7 @@ Blocks: OPS-05 slices past K2a; SEC-07 S2; OPS-36 drill; OPS-03 (manual `export-
   rotation §4.4). Plan (ii) for production. The design works with (i)
   (`docs/design/authority-key-rotation.md` §8 Q1). Keep Ed25519 (Q2).
 
-**K3. Node CA lifetime and OPS-36 interim path** (OPS-05 Q3, OPS-36) **[SEC]**, cheap. **Decided 2026-12-05: the interim procedure, owner as tracker (batch A).**
+**K3. Node CA lifetime and OPS-36 interim path** (OPS-05 Q3, OPS-36) **[SEC]**, cheap. **Decided 2026-12-05: the interim procedure, owner as tracker (batch A). The three-year default is built** ([#974](https://github.com/ccycv/agents-cloud/pull/974)): new CAs from `vmctl node-ca-init` (`--validity-years` 1 to 3), a fenced restore and the Compose initializer last three years; existing CAs keep their date; the 60/14-day alerts are unchanged. The lab drill of the runbook's host half is still to book.
 Is the one-year CA, followed by a new CA, revoke and re-enrollment before expiry, the accepted interim procedure? Who tracks each installation's expiry date?
 Blocks: OPS-36 (high).
 - Accept the interim procedure and name a tracker: no code, and an outage at the switch (capacity reaches zero).
@@ -200,7 +200,7 @@ Blocks: OPS-36 (high).
 - Q6, takeover follow-up: enforced deadline, or alert only. **Recommend alert only** for beta (proposed).
 - Q7, laggards: refuse cut-over until every node reports, or sign per node. **Recommend refuse, with named exclusions** (proposed).
 
-**K5. Fenced restore key disposition** (OPS-05 Q5, Q5a, Q5b) **[SEC]**, cheap. **Decided 2026-12-05: as recommended (batch A).**
+**K5. Fenced restore key disposition** (OPS-05 Q5, Q5a, Q5b) **[SEC]**, cheap. **Decided 2026-12-05: as recommended (batch A). Q5a is built** ([#974](https://github.com/ccycv/agents-cloud/pull/974)): `restore --mode fenced` refuses without `--source-execution-key retained|compromised` and names both choices. Q5b stays a later slice.
 - Q5 base: verify the bundle in custody (`verify-key-bundle`) instead of opening it on the target. **Recommend accept.** #698 already does this.
 - Q5a: `--source-execution-key` defaults to `retained`. Options: default `compromised`, or require the flag. **Recommend requiring the flag.** Forgetting it after a compromise silently keeps the old key as verify-only.
 - Q5b: a supported way to change the disposition later. **Recommend yes, as a later slice;** today it needs a hand edit of a protected receipt.

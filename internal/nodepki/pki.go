@@ -27,6 +27,16 @@ const MaxPEMBytes = 16384
 // issuer refuses to issue once the CA cannot cover a whole one (CanCover).
 const CertificateLifetime = time.Hour
 
+// Node CA validity in calendar years from creation (OPS-05 K3, OPS-36; owner
+// decision 2026-12-05). The default applies only to CAs created from now on:
+// an existing CA keeps the NotAfter in its certificate file, which nothing
+// rewrites. The bounds are what vmctl node-ca-init --validity-years accepts.
+const (
+	DefaultCAValidityYears = 3
+	MinCAValidityYears     = 1
+	MaxCAValidityYears     = 3
+)
+
 var nodeIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 
 type Issuer struct {
@@ -96,7 +106,18 @@ func serial() (*big.Int, error) {
 	}
 	return n, err
 }
+
+// CreateCA makes a node CA valid DefaultCAValidityYears from now.
 func CreateCA(now time.Time) (certPEM, keyPEM []byte, err error) {
+	return CreateCAValidFor(now, DefaultCAValidityYears)
+}
+
+// CreateCAValidFor makes a node CA valid the given number of calendar years
+// from now, within MinCAValidityYears..MaxCAValidityYears.
+func CreateCAValidFor(now time.Time, years int) (certPEM, keyPEM []byte, err error) {
+	if years < MinCAValidityYears || years > MaxCAValidityYears {
+		return nil, nil, errors.New("node CA validity must be 1 to 3 years")
+	}
 	public, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -105,7 +126,7 @@ func CreateCA(now time.Time) (certPEM, keyPEM []byte, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	cert := &x509.Certificate{SerialNumber: id, Subject: pkix.Name{CommonName: "Agents Cloud node CA"}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(1, 0, 0), IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+	cert := &x509.Certificate{SerialNumber: id, Subject: pkix.Name{CommonName: "Agents Cloud node CA"}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(years, 0, 0), IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, public, key)
 	if err != nil {
 		return nil, nil, err

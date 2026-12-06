@@ -30,12 +30,14 @@ t0=$(ts) # disaster declared: source server and schema are gone
 encoding=$(dbfield encoding); collation=$(dbfield collation); ctype=$(dbfield ctype)
 $pg/psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE agents_cloud_restored TEMPLATE template0 ENCODING '$encoding' LC_COLLATE '$collation' LC_CTYPE '$ctype'"
 # OPS-05 K1: the key bundle is checked in custody and never reaches the
-# fenced target, which gets fresh authority keys of its own.
+# fenced target, which gets fresh authority keys of its own. OPS-05 K5 Q5a:
+# the source execution key disposition is required; the drill's source key is
+# not compromised.
 $bin/control-plane-recovery verify-key-bundle --backup $d/backups/backup-1 --keys $d/key-custody/keys.bundle \
   --wrapping-key $d/key-custody/wrapping.key > $d/key-bundle.json
 t1=$(ts)
 $bin/control-plane-recovery restore --backup $d/backups/backup-1 --target-config $d/target/server.json --postgres-bin $pg \
-  --mode fenced --publication-backend $d/key-custody/publication-backend.json > $d/restore.json
+  --mode fenced --source-execution-key retained --publication-backend $d/key-custody/publication-backend.json > $d/restore.json
 t2=$(ts)
 $bin/control-plane --config $d/target/server.json > $d/cp.out 2> $d/cp.err &
 cp=$!

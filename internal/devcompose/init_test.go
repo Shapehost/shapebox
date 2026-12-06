@@ -37,6 +37,7 @@ func roots(t *testing.T) (string, string) {
 func noChown(int, int, int) error { return nil }
 func TestInitializeProtectedConfigTLSAndSeparatePassword(t *testing.T) {
 	a, b := roots(t)
+	start := time.Now()
 	if e := initialize(context.Background(), a, b, 9443, noChown); e != nil {
 		t.Fatal(e)
 	}
@@ -69,8 +70,13 @@ func TestInitializeProtectedConfigTLSAndSeparatePassword(t *testing.T) {
 	if c.NodeCACertFile != "/run/agents-cloud/node-ca.crt" || c.NodeCAKeyFile != "/run/agents-cloud/node-ca.key" || c.ExecutionSigningKeyFile != "/run/agents-cloud/execution.key" {
 		t.Fatal("authority paths")
 	}
-	if _, e := nodepki.LoadIssuer(read("node-ca.crt"), read("node-ca.key")); e != nil {
+	issuer, e := nodepki.LoadIssuer(read("node-ca.crt"), read("node-ca.key"))
+	if e != nil {
 		t.Fatal("invalid node issuer", e)
+	}
+	// OPS-05 K3: the Compose node CA has the three-year default.
+	if issuer.NotAfter().Before(start.AddDate(3, 0, 0).Truncate(time.Second)) || issuer.NotAfter().After(time.Now().AddDate(3, 0, 0)) {
+		t.Fatal("node issuer validity is not three years", issuer.NotAfter())
 	}
 	signer, e := executiongrant.NewSigner(read("execution.key"))
 	if e != nil {

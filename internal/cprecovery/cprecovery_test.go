@@ -492,7 +492,7 @@ func TestTargetConfigurationSeparation(t *testing.T) {
 		writeSecret(t, p, raw)
 		return p
 	}
-	if _, err = (RestoreOptions{Mode: ModeFenced, TargetConfigPath: write(func(*config.Config) {})}).targetConfig(v); err != nil {
+	if _, err = (RestoreOptions{Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, TargetConfigPath: write(func(*config.Config) {})}).targetConfig(v); err != nil {
 		t.Fatal("valid target refused", err)
 	}
 	for name, edit := range map[string]func(*config.Config){
@@ -501,7 +501,7 @@ func TestTargetConfigurationSeparation(t *testing.T) {
 		"missing CA":         func(c *config.Config) { c.NodeCACertFile, c.NodeCAKeyFile, c.ExecutionSigningKeyFile = "", "", "" },
 		"existing key file":  func(c *config.Config) { c.NodeCAKeyFile = srcCfg.NodeCAKeyFile },
 	} {
-		if _, err = (RestoreOptions{Mode: ModeFenced, TargetConfigPath: write(edit)}).targetConfig(v); err == nil {
+		if _, err = (RestoreOptions{Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, TargetConfigPath: write(edit)}).targetConfig(v); err == nil {
 			t.Fatal(name, "accepted")
 		}
 	}
@@ -605,7 +605,7 @@ func TestBackupRefusesInstallationWithoutAuthorityKeys(t *testing.T) {
 // OPS-15: a key-less backup sealed by an older release is refused at the key
 // stage with an explicit reason, before attestation or target configuration.
 func TestRestoreRefusesKeylessBackupBeforeTarget(t *testing.T) {
-	_, err := Restore(context.Background(), RestoreOptions{Backup: sealedBackup(t, "https://original.example", KeyIdentity{}, nil), Mode: ModeFenced})
+	_, err := Restore(context.Background(), RestoreOptions{Backup: sealedBackup(t, "https://original.example", KeyIdentity{}, nil), Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained})
 	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "keys: backup records no authority keys") {
 		t.Fatal("key-less backup not refused at the key stage", err)
 	}
@@ -614,7 +614,7 @@ func TestRestoreRefusesKeylessBackupBeforeTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Restore(context.Background(), RestoreOptions{Backup: sealedBackup(t, "https://original.example", keys, nil), Mode: ModeFenced})
+	_, err = Restore(context.Background(), RestoreOptions{Backup: sealedBackup(t, "https://original.example", keys, nil), Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained})
 	if !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "backup records no authority keys") {
 		t.Fatal("keyed backup refused at the key-less check", err)
 	}

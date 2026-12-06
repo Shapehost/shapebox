@@ -9,9 +9,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
 )
 
 // OPS-05 K1: a fenced restore's target gets fresh authority keys of its own.
@@ -66,7 +68,7 @@ func TestRestoreKeyOptionsByMode(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		"fenced default retains":        {RestoreOptions{Mode: ModeFenced}, SourceExecutionKeyRetained, true},
+		"fenced without disposition":    {RestoreOptions{Mode: ModeFenced}, "", false},
 		"fenced retained":               {RestoreOptions{Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained}, SourceExecutionKeyRetained, true},
 		"fenced compromised":            {RestoreOptions{Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyCompromised}, SourceExecutionKeyCompromised, true},
 		"fenced unknown disposition":    {RestoreOptions{Mode: ModeFenced, SourceExecutionKey: "revoked"}, "", false},
@@ -143,7 +145,8 @@ func TestFencedTargetRetiredKeysFollowDisposition(t *testing.T) {
 		retired     []string
 		ok          bool
 	}{
-		"retained, none listed":          {"", nil, true},
+		"no disposition":                 {"", nil, false},
+		"retained, none listed":          {SourceExecutionKeyRetained, nil, true},
 		"retained, source listed":        {SourceExecutionKeyRetained, []string{src}, true},
 		"retained, three others":         {SourceExecutionKeyRetained, otherPublicKeys(t, 3), true},
 		"retained, four others":          {SourceExecutionKeyRetained, otherPublicKeys(t, 4), false},
@@ -331,5 +334,69 @@ func TestVerifyKeyBundleInCustody(t *testing.T) {
 	}
 	if _, err := VerifyKeyBundle(sealedBackup(t, "https://original.example", KeyIdentity{}, nil), bundle, wrap); !errors.Is(err, ErrRefused) {
 		t.Fatal("key-less backup accepted", err)
+	}
+}
+
+// OPS-05 K5 Q5a: a fenced restore has no default source execution key
+// disposition. Without one it refuses before it reads the backup or touches
+// the target, and the refusal names both choices. An unknown value gives the
+// same list.
+func TestFencedRestoreRequiresSourceExecutionKey(t *testing.T) {
+	_, _, id := sourceKeys(t)
+	dir := sealedBackup(t, "https://original.example", id, nil)
+	absentTarget := filepath.Join(privateDir(t), "server.json")
+	for _, c := range []struct{ value, prefix string }{
+		{"", "keys: fenced restore requires --source-execution-key"},
+		{"kept", "keys: unknown --source-execution-key value; fenced restore requires --source-execution-key"},
+		{"Retained", "keys: unknown --source-execution-key value"},
+	} {
+		for _, backup := range []string{dir, filepath.Join(privateDir(t), "absent-backup")} {
+			r, err := Restore(context.Background(), RestoreOptions{Backup: backup, Mode: ModeFenced, SourceExecutionKey: c.value, TargetConfigPath: absentTarget})
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), c.prefix) {
+				t.Fatalf("%q: %v", c.value, err)
+			}
+			if !strings.Contains(err.Error(), "retained (") || !strings.Contains(err.Error(), "compromised (") {
+				t.Fatalf("%q: refusal does not list both choices: %v", c.value, err)
+			}
+			if r.BackupManifestSHA256 != "" || !r.Keys.empty() || r.SourceKeys != nil || r.SourceExecutionKey != "" {
+				t.Fatalf("%q: read the backup before refusing: %+v", c.value, r)
+			}
+			if !absent(absentTarget) {
+				t.Fatal("refusal touched the target")
+			}
+		}
+		if err := (RestoreOptions{Mode: ModeFenced, SourceExecutionKey: c.value}).CheckKeyInputs(); err == nil || !strings.Contains(err.Error(), "retained (") {
+			t.Fatalf("CheckKeyInputs %q: %v", c.value, err)
+		}
+	}
+	for _, v := range []string{SourceExecutionKeyRetained, SourceExecutionKeyCompromised} {
+		if err := (RestoreOptions{Mode: ModeFenced, SourceExecutionKey: v}).CheckKeyInputs(); err != nil {
+			t.Fatal(v, err)
+		}
+	}
+	if err := (RestoreOptions{Mode: ModeTakeover, KeyBundle: "/k", WrappingKey: "/w"}).CheckKeyInputs(); err != nil {
+		t.Fatal("takeover needs no disposition", err)
+	}
+	if err := (RestoreOptions{Mode: ModeTakeover, KeyBundle: "/k", WrappingKey: "/w", SourceExecutionKey: SourceExecutionKeyRetained}).CheckKeyInputs(); err == nil {
+		t.Fatal("takeover accepted a disposition")
+	}
+}
+
+// OPS-05 K3: the fresh node CA a fenced restore makes has the new default
+// validity (three years), whatever the source CA had.
+func TestFreshAuthorityCAUsesDefaultValidity(t *testing.T) {
+	_, _, id := sourceKeys(t)
+	before := time.Now()
+	m, _, err := freshAuthority(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+	issuer, err := nodepki.LoadIssuer([]byte(m.NodeCACertPEM), []byte(m.NodeCAKeyPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issuer.NotAfter().Before(before.AddDate(3, 0, 0).Truncate(time.Second)) || issuer.NotAfter().After(after.AddDate(3, 0, 0)) {
+		t.Fatalf("fresh CA NotAfter %s, want three years from now", issuer.NotAfter())
 	}
 }

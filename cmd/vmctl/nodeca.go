@@ -8,19 +8,24 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func nodeCA(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("node-ca-init", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	dir := flags.String("directory", "", "new private issuer directory")
+	years := flags.Int("validity-years", nodepki.DefaultCAValidityYears, "node CA validity in years (1 to 3)")
 	if err := flags.Parse(args); err != nil {
 		return errors.New("invalid issuer flags")
 	}
 	if flags.NArg() != 0 || !filepath.IsAbs(*dir) {
 		return errors.New("absolute new issuer directory required")
 	}
-	cert, key, err := nodepki.GenerateCA()
+	if *years < nodepki.MinCAValidityYears || *years > nodepki.MaxCAValidityYears {
+		return fmt.Errorf("--validity-years must be %d to %d (default %d)", nodepki.MinCAValidityYears, nodepki.MaxCAValidityYears, nodepki.DefaultCAValidityYears)
+	}
+	cert, key, err := nodepki.CreateCAValidFor(time.Now(), *years)
 	if err != nil {
 		return errors.New("issuer generation failed")
 	}

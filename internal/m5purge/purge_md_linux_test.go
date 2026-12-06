@@ -373,6 +373,9 @@ func TestOnlyTheLaunchMemoryIsVerifiedInPlace(t *testing.T) {
 	}
 	a := MD.Install.M5.Abandon
 	o := a.Quarantine + "/fleet/" + a.Owner
+	if want := o + "/persistent-disks/" + a.Launch.Op + "/jails/firecracker/" + a.Launch.Op + "/root/checkpoint-memory.bin"; launchMemory(MD) != want {
+		t.Fatalf("launch memory %q, want %q", launchMemory(MD), want)
+	}
 	if err := derive(MD, launchMemory(MD)); err == nil || strings.Contains(err.Error(), notImage) {
 		t.Fatalf("the launch memory copy: %v", err)
 	}
