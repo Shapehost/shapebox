@@ -1091,6 +1091,15 @@ if it is turned off; a receipt or refusal the node already holds is still accept
   and the node probe again. The CP keeps one abort per checkpoint (one command column, write-once),
   so S4 treats every typed helper refusal as final and holds the checkpoint; a stale abortable
   residue is unexpected under the manager lock (§10.3) and is routed with the held classes.
+  Review of #990: this fails closed (every hold stays, alert `AgentsCloudCheckpointSuspendRecoveryRequired`)
+  but leaves the checkpoint without a product exit, for every refusal class: the recorded observation
+  stays the abortable one, so the probe is not issued again (it needs `suspending`) and the R4 disposal
+  of S5b ([#989](https://github.com/ccycv/agents-cloud/pull/989)), which admits an `owner_lost`
+  observation only, does not take it. Accepted for a feature that is off by default and lab-only; S5b
+  or S6 must admit a refused abort (at least `owner_lost`) before the key is turned on outside a lab.
+  An admitted abort whose node is revoked or reports another generation before it settles is stuck
+  `suspend_aborting` the same way; alert `AgentsCloudCheckpointSuspendAbortStuck` covers it, since
+  `AgentsCloudCheckpointSuspendUnsettled` counts only `suspending`.
 - **The abort command carries `issued_at` no earlier than the observation**, because the helper may
   stamp its observation up to 5 s ahead of the CP clock (S2) and the command must not predate it.
 - **The suspend-recovery probe is not re-issued** once an abort is admitted: its authority requires

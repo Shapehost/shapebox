@@ -511,8 +511,11 @@ func (r SuspendAbortRefusalReport) Valid() bool {
 // suspend_aborting checkpoint, once: the checkpoint becomes the held
 // suspend_recovery_required and the machine observed recovery_required, the
 // abort operation fails with the refusal class, and every hold, reservation
-// and the suspend operation stay as they are (S5's operator disposal settles a
-// lost owner). An identical report is a replay; a different one conflicts.
+// and the suspend operation stay as they are. The checkpoint keeps the
+// abortable observation it was admitted on, so neither a new probe nor the R4
+// disposal (S5b, which admits an owner_lost observation only) takes it: it
+// has no product exit yet (design §10.5). An identical report is a replay; a
+// different one conflicts.
 func (s *Store) RefuseCheckpointSuspendAbort(ctx context.Context, leaf *x509.Certificate, input SuspendAbortRefusalReport) (CheckpointOperation, bool, error) {
 	var zero CheckpointOperation
 	if !input.Valid() {

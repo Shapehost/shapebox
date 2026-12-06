@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -490,4 +491,93 @@ func TestCheckpointSuspendAbortSchemaPairs(t *testing.T) {
 		t.Fatal("abort left without a receipt or refusal")
 	}
 	_ = a
+}
+
+// Q5 end to end (review of #990): after a completed abort the tenant
+// re-issues the suspend, which runs to its receipt on the same source; the
+// checkpoint delete then pins only the new checkpoint (the aborted one
+// published nothing), its cleanup receipt deletes the machine and releases
+// every hold once, and the aborted checkpoint stays settled with the
+// reservation release it already had.
+func TestCheckpointSuspendAbortThenSuspendThenCheckpointDelete(t *testing.T) {
+	s, db, ctx, cert, r, _ := observedFailedSuspend(t, hostruntime.SuspendResiduePausedUnpublished)
+	src := r.SuspendCommand.Source
+	a, _, e := s.AbortCheckpointSuspend(ctx, "operator", execProject, r.MachineID, "abort")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.CompleteCheckpointSuspendAbort(ctx, cert, suspendAbortReceipt(*a.SuspendAbortCommand)); e != nil {
+		t.Fatal(e)
+	}
+	abortRelease := func() string {
+		t.Helper()
+		var v string
+		if e := db.QueryRowContext(ctx, `SELECT c.state||' '||(h.released_at IS NOT NULL)::text||' '||h.release_receipt::text FROM machine_checkpoints c JOIN machine_checkpoint_reservations h ON h.checkpoint_id=c.id WHERE c.id=$1`, r.ID).Scan(&v); e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	settled := abortRelease()
+	if !strings.HasPrefix(settled, "suspend_aborted true ") || !strings.Contains(settled, "checkpoint_suspend_abort") {
+		t.Fatal("aborted checkpoint", settled)
+	}
+
+	// The tenant's new suspend, to its receipt.
+	again, _, e := s.Suspend(ctx, "operator", execProject, r.MachineID, "suspend-again")
+	if e != nil || again.ID == r.ID {
+		t.Fatal("re-suspend", e)
+	}
+	if again.Discovery.Source.StartOperationID != src.StartOperationID {
+		t.Fatal("re-suspend source", again.Discovery)
+	}
+	if _, e = s.AuthorizeCheckpointDiscovery(ctx, cert, again.ID, again.Discovery.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	h := strings.Repeat("e", 64)
+	compat := checkpoint.Compatibility{Architecture: "amd64", HostID: "lab", HostBootID: "01234567-89ab-cdef-0123-456789abcdee", HostKernel: "6.8", CPUFingerprintSHA256: h, MicrocodeFingerprintSHA256: h, FirecrackerVersion: "1.16.0", JailerVersion: "1.16.0", DeviceLayoutSHA256: h}
+	d := hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: again.Discovery, RequestSHA256: again.Discovery.SHA256(), Compatibility: compat, ProfileSHA256: again.Discovery.Source.ProfileSHA256, GuestBootID: again.Discovery.Source.GuestBootID, ObservedAt: again.Discovery.IssuedAt}
+	if again, _, e = s.CompleteCheckpointDiscovery(ctx, cert, d); e != nil || again.State != "suspending" || again.SuspendCommand == nil {
+		t.Fatal("re-suspend discovery", e)
+	}
+	if _, e = s.AuthorizeSuspend(ctx, cert, again.ID, again.SuspendCommand.SHA256()); e != nil {
+		t.Fatal("re-suspend grant", e)
+	}
+	sc := *again.SuspendCommand
+	now := sc.IssuedAt.Add(time.Microsecond)
+	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: again.ID, Source: sc.ManifestSource(), Compatibility: compat, Resources: sc.Resources, CreatedAt: now, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
+	suspended := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: src.StartOperationID, CommandSHA256: src.StartCommandSHA256, HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: now}, CompletedAt: now}
+	if _, _, e = s.CompleteSuspend(ctx, cert, suspended); e != nil {
+		t.Fatal("re-suspend receipt", e)
+	}
+	if status, _ := operationRow(t, db, ctx, sc.Source.SuspendOperationID); status != "succeeded" {
+		t.Fatal("re-suspend operation", status)
+	}
+	if status, _ := operationRow(t, db, ctx, src.SuspendOperationID); status != "failed" {
+		t.Fatal("aborted suspend operation changed", status)
+	}
+
+	// Checkpoint delete: only the new checkpoint is pinned.
+	del, _, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, r.MachineID, "checkpoint-delete")
+	if e != nil || del.CleanupCommand == nil {
+		t.Fatal("checkpoint delete", e)
+	}
+	cc := *del.CleanupCommand
+	if len(cc.Checkpoints) != 1 || cc.Checkpoints[0].CheckpointID != again.ID || cc.Checkpoints[0].ManifestSHA256 != manifest.SHA256() {
+		t.Fatal("cleanup pins", cc.Checkpoints)
+	}
+	if _, e = s.AuthorizeCheckpointCleanup(ctx, cert, del.ID, cc.SHA256()); e != nil {
+		t.Fatal("cleanup grant", e)
+	}
+	receipt := hostruntime.CheckpointCleanupResult{Version: 1, Command: cc, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: cc.StartOperationID, CommandSHA256: cc.StartCommandSHA256, DeleteOperationID: cc.OperationID, ProfileSHA256: cc.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}, CompletedAt: now, ArtifactsRemoved: true}
+	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil {
+		t.Fatal("cleanup receipt", e)
+	}
+	checkpointDeletedMachine(t, ctx, db, r.MachineID, src.StartOperationID, cc.OperationID)
+	var open int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_checkpoint_reservations h JOIN machine_checkpoints c ON c.id=h.checkpoint_id WHERE c.machine_id=$1 AND h.released_at IS NULL`, r.MachineID).Scan(&open); e != nil || open != 0 {
+		t.Fatal("checkpoint holds left", open, e)
+	}
+	if after := abortRelease(); after != settled {
+		t.Fatalf("aborted checkpoint changed by the cleanup:\n%s\n%s", settled, after)
+	}
 }

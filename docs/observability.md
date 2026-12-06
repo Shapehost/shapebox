@@ -546,6 +546,7 @@ not tuned on an installed system.
 | | [`AgentsCloudMachinesNeedRecovery`](runbooks/alerts.md#agentscloudmachinesneedrecovery) | `agents_cloud_machines{state=~"recovery_required\|resume_refused"}` (CP) | > 0 for 10m | warning |
 | Stuck suspend (CKP-105) | [`AgentsCloudCheckpointSuspendUnsettled`](runbooks/alerts.md#agentscloudcheckpointsuspendunsettled) | `agents_cloud_checkpoint_suspending_oldest_age_seconds` (CP) | > 5 min | warning |
 | | [`AgentsCloudCheckpointSuspendRecoveryRequired`](runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired) | `agents_cloud_checkpoints{state="suspend_recovery_required"}` (CP) | > 0 for 1m | warning |
+| | [`AgentsCloudCheckpointSuspendAbortStuck`](runbooks/alerts.md#agentscloudcheckpointsuspendabortstuck) | `agents_cloud_checkpoints{state="suspend_aborting"}` (CP) | > 0 for 10m | warning |
 | Stuck retirement (CKP-103) | [`AgentsCloudCheckpointRetirementStuck`](runbooks/alerts.md#agentscloudcheckpointretirementstuck) | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` (CP) | > 1 h for 5m | warning |
 | Holds on revoked nodes (CKP-104) | [`AgentsCloudRevokedNodeHoldsCharged`](runbooks/alerts.md#agentscloudrevokednodeholdscharged) | `agents_cloud_storage_holds_revoked_node` (CP) | > 0 for 15m | warning |
 | Reservations near capacity | [`AgentsCloudCapacityDiskNearlyFull`](runbooks/alerts.md#agentscloudcapacitydisknearlyfull) | `agents_cloud_capacity_reserved` / `_allocatable` `{resource="disk_mib"}` (CP) | > 90 % for 15m | warning |

@@ -101,6 +101,14 @@ stay as they were. See the runbook entry
 An unanswered Firecracker call (`undecided`) and any other error are retried
 with a fresh grant.
 
+A held abort has no product exit yet: the checkpoint keeps the abortable
+observation it was admitted on, so the node does not probe it again and the
+R4 residue disposal (slice S5b) does not take it. An admitted abort whose node
+is revoked, reboots or restarts its helper before the abort settles stays
+`suspend_aborting` the same way (alert
+[AgentsCloudCheckpointSuspendAbortStuck](../runbooks/alerts.md#agentscloudcheckpointsuspendabortstuck)).
+Both hold every reservation until a later slice or an installation teardown.
+
 ## Competing actions
 
 While the checkpoint is `suspend_aborting`, a delete, checkpoint delete, stop
