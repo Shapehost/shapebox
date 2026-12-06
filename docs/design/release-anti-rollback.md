@@ -53,12 +53,12 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/vmctl/release.go:80-88`, `docs/design/node-service-upgrade.md:716-717` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:769-775` |
 | F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:249`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:101` |
-| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:102`, `migrations/migrate.go:428-432`, `docs/operator/upgrade.md:190-195` |
+| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:460-464`, `docs/operator/upgrade.md:190-195` |
 | F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:206-211` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:61-71`, `:290` |
 | F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:424`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:374` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/hostruntime/artifacts.go:8`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:146-152` |
-| F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:657` |
+| F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:660` |
 
 ## 2. Threat and constraints
 

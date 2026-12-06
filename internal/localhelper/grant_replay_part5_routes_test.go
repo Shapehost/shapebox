@@ -117,3 +117,51 @@ func TestSEC15CheckpointSourceGrantReplayToAnotherGenerationAndAfterExpiry(t *te
 		}
 	}
 }
+
+// CKP-105 follow-up S2: the suspend recovery probe and the suspend bind the
+// same suspend operation, node and node generation. Neither grant authorizes
+// the other route, whichever digest it is signed over.
+func TestSEC15SuspendRecoveryProbeAndSuspendGrantsAreDisjoint(t *testing.T) {
+	s := sec15Signer(t)
+	observed := runtimeObservation()
+	now := time.Now().UTC()
+	suspend, _, _ := helperRecoveryCommands()
+	a := observed.Generation.Artifacts
+	suspend.Source.NodeGenerationSHA256 = observed.SHA256
+	suspend.Source.KernelSHA256, suspend.Source.RootFSSHA256, suspend.Source.DataDiskSHA256 = a.Kernel, a.RootFS, a.DataDisk
+	suspend.Source.FirecrackerSHA256, suspend.Source.JailerSHA256, suspend.Source.InitrdSHA256 = a.Firecracker, a.Jailer, a.Initrd
+	suspend.Resources = observed.Generation.EffectiveRuntimeProfile()
+	suspend.Source.RuntimeProfileSHA256 = suspend.Resources.SHA256()
+	probe := hostruntime.SuspendRecoveryProbe{Version: 1, ChallengeID: strings.Repeat("7", 32), Suspend: suspend, IssuedAt: now, ExpiresAt: now.Add(hostruntime.SuspendRecoveryProbeWindow)}
+	if !suspend.Valid() || !probe.Valid() {
+		t.Fatal("fixture")
+	}
+	src := suspend.Source
+	sign := func(scope, hash string) executiongrant.Grant {
+		g, e := s.SignCheckpoint(scope, hash, src.NodeID, src.NodeGenerationSHA256, src.SuspendOperationID, now, now.Add(20*time.Second))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return g
+	}
+	suspender := &sec15Part5Fake{}
+	h := &runtimeHandler{manager: suspender, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) { return observed, nil }}
+	for _, hash := range []string{suspend.SHA256(), probe.SHA256()} {
+		if w := sec15Post(h, checkpointPrefix+"suspend", RuntimeCheckpointSuspendRequest{Command: suspend, Grant: sign(executiongrant.CheckpointSuspendRecoveryProbeScope, hash)}); w.Code != 403 || suspender.calls != 0 {
+			t.Fatalf("probe grant reached suspend: %d calls=%d", w.Code, suspender.calls)
+		}
+	}
+	if w := sec15Post(h, checkpointPrefix+"suspend", RuntimeCheckpointSuspendRequest{Command: suspend, Grant: sign(executiongrant.CheckpointSuspendScope, suspend.SHA256())}); w.Code == 403 || suspender.calls != 1 {
+		t.Fatalf("own suspend grant: %d calls=%d", w.Code, suspender.calls)
+	}
+	observer := &suspendRecoveryObserverFake{}
+	p := &runtimeHandler{manager: observer, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}}
+	for _, hash := range []string{suspend.SHA256(), probe.SHA256()} {
+		if w := sec15Post(p, checkpointPrefix+"suspend-recovery-probe", RuntimeSuspendRecoveryProbeRequest{Probe: probe, Grant: sign(executiongrant.CheckpointSuspendScope, hash)}); w.Code != 403 || observer.calls != 0 {
+			t.Fatalf("suspend grant reached the probe: %d calls=%d", w.Code, observer.calls)
+		}
+	}
+	if w := sec15Post(p, checkpointPrefix+"suspend-recovery-probe", RuntimeSuspendRecoveryProbeRequest{Probe: probe, Grant: sign(executiongrant.CheckpointSuspendRecoveryProbeScope, probe.SHA256())}); w.Code != 200 || observer.calls != 1 {
+		t.Fatalf("own probe grant: %d %s calls=%d", w.Code, w.Body.String(), observer.calls)
+	}
+}

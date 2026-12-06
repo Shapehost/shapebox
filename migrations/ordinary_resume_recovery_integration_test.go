@@ -41,7 +41,7 @@ func TestOrdinaryResumeRecoveryUpgradePreservesUnacknowledgedHistory(t *testing.
 	snapshot := func(table string) string {
 		t.Helper()
 		var raw string
-		if err := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'suspend_failure'-'suspend_failure_recorded_at' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'suspend_failure'-'suspend_failure_recorded_at')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
 		return raw
