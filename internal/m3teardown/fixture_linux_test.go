@@ -17,27 +17,33 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/ccycv/agents-cloud/internal/idleexit"
 )
 
 // ---------- fake host ----------
 
 type fakeHost struct {
-	env        *Env
-	cpAcct     AccountSpec
-	id         HostIdentity
-	units      map[string]UnitState
-	procs      map[int]Process
-	exeSHA     map[int]string
-	extra      []Process
-	residue    map[string]bool
-	netns      []string
-	mounts     []string
-	fw         FirewallState
-	fwd        string // prepared | rolled_back | interrupted
-	drainErr   error
-	wsErr      error
-	accounts   map[string]AccountState
-	running    []string
+	env      *Env
+	cpAcct   AccountSpec
+	id       HostIdentity
+	units    map[string]UnitState
+	procs    map[int]Process
+	exeSHA   map[int]string
+	extra    []Process
+	residue  map[string]bool
+	netns    []string
+	mounts   []string
+	fw       FirewallState
+	fwd      string // prepared | rolled_back | interrupted
+	drainErr error
+	wsErr    error
+	accounts map[string]AccountState
+	running  []string
+	// exits are the ServiceExit observations of unrelated services
+	// (none: the unit is unknown); exitReads records every read.
+	exits      map[string]idleexit.Observation
+	exitReads  []string
 	listening  bool
 	sshdErr    error
 	sshdDrift  bool // the fragment changes another account's settings
@@ -224,6 +230,13 @@ func (h *fakeHost) RunningServices(context.Context) ([]string, error) {
 	out := append([]string(nil), h.running...)
 	sort.Strings(out)
 	return out, nil
+}
+func (h *fakeHost) ServiceExit(_ context.Context, name string) (idleexit.Observation, error) {
+	h.exitReads = append(h.exitReads, name)
+	if o, ok := h.exits[name]; ok {
+		return o, nil
+	}
+	return idleexit.Observation{}, errors.New("systemctl show " + name + " failed: unit unknown")
 }
 func (h *fakeHost) Self() int { return 4000 }
 func (h *fakeHost) Processes() ([]Process, error) {

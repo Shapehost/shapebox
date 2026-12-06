@@ -64,42 +64,49 @@ func TestSEC86HelperReadersCloseDescriptors(t *testing.T) {
 			if r.NeedsRoot && os.Geteuid() != 0 {
 				t.Skip("reader requires root")
 			}
-			fx := r.Build(t)
-			moved := fx.Target + ".sec86-moved"
-			refused := func() error {
-				if err := os.Rename(fx.Target, moved); err != nil {
-					t.Fatal(err)
+			// Each phase reads its own fixture: the refused phase renames the
+			// record, which changes its ctime and its directory's mtime, and a
+			// reader that pins the tree's metadata (the ordinary cleanup shard
+			// tree) then rightly refuses the old fixture (TST-141).
+			for _, phase := range []string{"read", "refused"} {
+				fx := r.Build(t)
+				moved := fx.Target + ".sec86-moved"
+				read := fx.Read
+				if phase == "refused" {
+					read = func() error {
+						if err := os.Rename(fx.Target, moved); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.Symlink(moved, fx.Target); err != nil {
+							t.Fatal(err)
+						}
+						err := fx.Read()
+						if e := os.Remove(fx.Target); e != nil {
+							t.Fatal(e)
+						}
+						if e := os.Rename(moved, fx.Target); e != nil {
+							t.Fatal(e)
+						}
+						if err == nil {
+							t.Fatal("read a symlinked record")
+						}
+						return nil
+					}
 				}
-				if err := os.Symlink(moved, fx.Target); err != nil {
-					t.Fatal(err)
-				}
-				err := fx.Read()
-				if e := os.Remove(fx.Target); e != nil {
-					t.Fatal(e)
-				}
-				if e := os.Rename(moved, fx.Target); e != nil {
-					t.Fatal(e)
-				}
-				if err == nil {
-					t.Fatal("read a symlinked record")
-				}
-				return nil
-			}
-			for name, read := range map[string]func() error{"read": fx.Read, "refused": refused} {
 				if err := read(); err != nil {
-					t.Fatalf("%s control: %v", name, err)
+					t.Fatalf("%s control: %v", phase, err)
 				}
 				gc := debug.SetGCPercent(-1)
 				before := open()
 				for range 20 {
 					if err := read(); err != nil {
-						t.Fatalf("%s: %v", name, err)
+						t.Fatalf("%s: %v", phase, err)
 					}
 				}
 				after := open()
 				debug.SetGCPercent(gc)
 				if after > before {
-					t.Errorf("%s: %d descriptors open before 20 reads, %d after", name, before, after)
+					t.Errorf("%s: %d descriptors open before 20 reads, %d after", phase, before, after)
 				}
 			}
 		})

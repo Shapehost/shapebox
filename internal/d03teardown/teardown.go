@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/ccycv/agents-cloud/internal/idleexit"
 )
 
 // Env binds the teardown to a filesystem root and host adapter. Production is
@@ -1111,6 +1113,11 @@ type Receipt struct {
 	OriginalRunPassed        bool            `json:"original_run_passed"`
 	RuntimeAcceptance        bool            `json:"runtime_acceptance"`
 	IndependentObservation   string          `json:"independent_observation"`
+	// RunningServicesIdleExited are the plan-time services the teardown
+	// never acted on that had exited by themselves cleanly by finish
+	// (idleexit.Verdict). Omitted when empty, so such a receipt is
+	// byte-identical to one written before the field existed.
+	RunningServicesIdleExited []string `json:"unrelated_running_services_idle_exited,omitempty"`
 }
 
 // Apply runs every journaled step. It is safe to re-run after interruption:
@@ -1886,6 +1893,15 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, restored Reco
 	if err != nil {
 		return nil, err
 	}
+	// A plan-time service the teardown never acted on that is gone now must
+	// have exited by itself cleanly (an on-demand daemon's idle exit, such as
+	// fwupd.service); it is recorded, anything else refuses (LAB-56).
+	idle, err := idleexit.Stopped(m.RunningServices, now, func(s string) bool { return s == HelperUnit }, func(s string) (idleexit.Observation, error) {
+		return e.Host.ServiceExit(ctx, s)
+	})
+	if err != nil {
+		return nil, err
+	}
 	have := map[string]bool{}
 	for _, s := range now {
 		have[s] = true
@@ -1893,9 +1909,6 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, restored Reco
 	before := map[string]bool{}
 	for _, s := range m.RunningServices {
 		before[s] = true
-		if s != HelperUnit && !have[s] {
-			return nil, fmt.Errorf("unrelated running service stopped: %s", s)
-		}
 	}
 	if have[HelperUnit] || have[NodeUnit] || have[RecoveryCPUnit] {
 		return nil, errors.New("installation service running")
@@ -1917,7 +1930,7 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, restored Reco
 		HelperStopped: m.Helper, HelperUnitRestoredSHA256: restored.SHA256, ForwardingSnapshot: fwd.Snapshot, NetworkUnitStopped: true,
 		Archived: archived, Anchors: anchors, ServicesAbsent: true, InstallPathsAbsent: true, AccountAbsent: true, ForwardingRemoved: true,
 		SchemaActions: "none", RetainedSchema: RetainedSchema, RetainedBackupSHA256: BackupDumpSHA256, FailedReportSHA256: FailedReportSHA256,
-		TypedReceiptsSHA256: TypedReceiptsSHA256, RunningServicesAdded: added, OriginalRunPassed: false, RuntimeAcceptance: false,
+		TypedReceiptsSHA256: TypedReceiptsSHA256, RunningServicesAdded: added, RunningServicesIdleExited: idle, OriginalRunPassed: false, RuntimeAcceptance: false,
 		IndependentObservation: "required: this receipt is the executor's own record, not the witness absence observation",
 	}
 	p := StateDir + "/" + receiptName
@@ -1929,6 +1942,7 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, restored Reco
 			return nil, err
 		}
 		prior.RunningServicesAdded, r.RunningServicesAdded = nil, nil
+		prior.RunningServicesIdleExited, r.RunningServicesIdleExited = nil, nil
 		if !reflect.DeepEqual(canonical(prior), canonical(r)) {
 			return nil, errors.New("existing teardown receipt differs")
 		}
