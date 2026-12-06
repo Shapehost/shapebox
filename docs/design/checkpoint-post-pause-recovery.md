@@ -310,7 +310,7 @@ admission, authorize, helper action, complete.
   The abort command embeds the observation digest. If the residue changed between the probe and
   the abort, the abort refuses and needs a new probe. A replay inside the window returns the
   receipt, or an `intent_without_result` answer (the SEC-15 journal rule: the tombstone as in
-  `internal/hostruntime/guest_exec.go:255`, durable by `writeExclusive`,
+  `internal/hostruntime/guest_exec.go:247`, durable by `writeExclusive`,
   `internal/hostruntime/journal.go:190`).
 - *Exactly once.* Admission takes an advisory lock on the idempotency key, as
   `checkpoint_prelaunch.go:167` does. The CP accepts exactly one receipt; a different one is a

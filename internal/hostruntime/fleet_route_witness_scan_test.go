@@ -238,6 +238,14 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 			if !ok || len(call.Args) < 1 {
 				return true
 			}
+			// f.writeRoute publishes a route below the fleet directory
+			// descriptor (SEC-90).
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "writeRoute" {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" {
+					writes = true
+				}
+				return true
+			}
 			id, ok := call.Fun.(*ast.Ident)
 			if !ok || (id.Name != "writeExclusive" && id.Name != "publicationAdmissionWrite") {
 				return true

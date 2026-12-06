@@ -170,19 +170,8 @@ func fileInventoryAt(ctx context.Context, journal *os.File, now time.Time) (map[
 	}
 	return intents, nil
 }
-func fileExpire(ctx context.Context, dir string, in guestFileIntent, now time.Time) (guestfile.Result, error) {
-	if e := ctx.Err(); e != nil {
-		return guestfile.Result{}, e
-	}
-	journal, e := openFileJournal(dir)
-	if e != nil {
-		return guestfile.Result{}, e
-	}
-	defer journal.Close()
-	return fileExpireAt(ctx, journal, in, now)
-}
-
-// fileExpireAt is fileExpire below the journal directory descriptor.
+// fileExpireAt publishes the expiry tombstone of in and removes its private
+// records, below the journal directory descriptor.
 func fileExpireAt(ctx context.Context, journal *os.File, in guestFileIntent, now time.Time) (guestfile.Result, error) {
 	var r guestfile.Result
 	if e := ctx.Err(); e != nil {

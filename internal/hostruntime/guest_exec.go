@@ -170,16 +170,8 @@ func execInventoryAt(journal *os.File, now time.Time) (map[string]guestExecInten
 	}
 	return intents, nil
 }
-func execExpire(dir string, in guestExecIntent) (guestexec.Result, error) {
-	journal, e := openExecJournal(dir)
-	if e != nil {
-		return guestexec.Result{}, e
-	}
-	defer journal.Close()
-	return execExpireAt(journal, in)
-}
-
-// execExpireAt is execExpire below the journal directory descriptor.
+// execExpireAt publishes the expiry tombstone of in and removes its result,
+// below the journal directory descriptor.
 func execExpireAt(journal *os.File, in guestExecIntent) (guestexec.Result, error) {
 	var r guestexec.Result
 	expired := in.ExecID + ".expired.json"

@@ -13,7 +13,7 @@ import (
 )
 
 // guestFileFamily is the owner's guest file journal (guest_file.go). Its
-// only writer, PersistentManager.File with fileExpire, keeps per file ID a
+// only writer, PersistentManager.File with fileExpireAt, keeps per file ID a
 // permanent <id>.intent.json, then <id>.result.json, and after retention
 // <id>.expired.json (it then removes the result).
 const guestFileFamily = "guest-files"
@@ -49,7 +49,7 @@ var guestFileErrorCodes = map[string]bool{
 //     reconstructed); a rejected or unknown result carries no content and
 //     a ValidateFor error code, and its completion time is the writer's host
 //     time, not before the intent;
-//   - an expiry tombstone equals byte for byte the one fileExpire derives
+//   - an expiry tombstone equals byte for byte the one fileExpireAt derives
 //     from its intent.
 //
 // A file ID is closed when it has a completed or rejected result or an
@@ -144,7 +144,7 @@ func (s *recoveryInventorySnapshot) inspectGuestFile(owner RecoveryOwnerProfile,
 		if e := s.consumeGuestFile(expired, "result", owner, &r); e != nil {
 			return e
 		}
-		// fileExpire derives the tombstone from the intent alone.
+		// fileExpireAt derives the tombstone from the intent alone.
 		want, e := json.Marshal(guestfile.Result{Version: 1, FileID: in.FileID, CommandSHA256: in.CommandSHA256, Status: "rejected", ErrorCode: "result_expired", StartedAt: in.StartedAt, CompletedAt: in.RetainUntil})
 		if e != nil || !bytes.Equal(s.files[expired].raw, want) {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalGuestFileBinding, Path: expired}
@@ -158,7 +158,7 @@ func (s *recoveryInventorySnapshot) inspectGuestFile(owner RecoveryOwnerProfile,
 		}
 		return nil
 	}
-	// fileExpire removes the result inode it finds beside a validated
+	// fileExpireAt removes the result inode it finds beside a validated
 	// tombstone even when a crashed exclusive write left it empty; if it
 	// stops before the removal, that empty record is its output.
 	if f := s.files[result]; hasExpired && f != nil && len(f.raw) == 0 && f.raw != nil {
@@ -178,7 +178,7 @@ func (s *recoveryInventorySnapshot) inspectGuestFile(owner RecoveryOwnerProfile,
 	if !guestFileResultShape(in, r) {
 		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalGuestFileRecord, Path: result}
 	}
-	// An unknown outcome is closed only by expiry (fileExpire leaves the
+	// An unknown outcome is closed only by expiry (fileExpireAt leaves the
 	// result beside the tombstone if it stops before removing it).
 	if r.Status == "unknown" && !hasExpired {
 		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnfinishedGuestFile, Path: result}
