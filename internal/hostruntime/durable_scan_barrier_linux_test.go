@@ -125,7 +125,7 @@ func TestJournalScanReadersBarrierTheirDirectory(t *testing.T) {
 	}
 	helpers := map[string]bool{"readJournalMode": true, "readJournalFile": true, "readCheckpointCleanupFile": true, "readCheckpointCleanupData": true, "readQualificationProvenance": true, "readQualificationProvenanceData": true, "readQualificationProvenanceMode": true, "readQualificationAcceptanceData": true, "readQualificationAcceptanceMode": true}
 	readers := map[string]string{"readJournalFile": "syncDir", "readCheckpointCleanupData": "syncDir", "readQualificationProvenanceData": "qualificationCaptureBarrier", "readQualificationAcceptanceData": "qualificationCaptureBarrier"}
-	before := map[string]bool{"readCheckpointAccountingProjectionBound": true}
+	before := map[string]bool{"readCheckpointAccountingProjectionWith": true}
 	fset := token.NewFileSet()
 	checked := 0
 	declared := map[string]bool{}
