@@ -73,7 +73,8 @@ func TestReleaseFormatLicenseRequiresLicenseFiles(t *testing.T) {
 			if e = releaseCommand(args, &out); e == nil || !strings.Contains(e.Error(), "invalid release artifact") || out.Len() != 0 {
 				t.Fatal("format-3 release without", name, "verified:", e, out.String())
 			}
-			dest := filepath.Join(protectedParent(t), "release")
+			parent := protectedParent(t)
+			dest := filepath.Join(parent, "release")
 			extract := append([]string{"extract"}, args[1:]...)
 			extract = append(extract, "--destination", dest)
 			out.Reset()
@@ -82,6 +83,10 @@ func TestReleaseFormatLicenseRequiresLicenseFiles(t *testing.T) {
 			}
 			if _, e = os.Lstat(dest); !os.IsNotExist(e) {
 				t.Fatal("refused extraction published", e)
+			}
+			// Nothing else is left behind either (extract stages beside the destination).
+			if left, e := os.ReadDir(parent); e != nil || len(left) != 0 {
+				t.Fatal("refused extraction left entries", left, e)
 			}
 			// The same manifest as format 1 is an ordinary release.
 			args1, _ := signedReceiptReleaseKey(t, files, 1, key)
