@@ -15,19 +15,23 @@
 -- (CompleteCheckpointCleanup writes cleanup_receipt once, while it is NULL;
 -- every hold release updates only a row whose released_at is NULL).
 -- Every pinned row is retired by the completion, so the pinned check runs
--- only for a retired row, and the hold check only for a released hold.
-CREATE FUNCTION checkpoint_cleanup_pinned(machine text, checkpoint text) RETURNS boolean LANGUAGE sql STABLE AS $$
- SELECT EXISTS(SELECT 1 FROM machine_checkpoints a WHERE a.machine_id=machine AND a.cleanup_receipt IS NOT NULL AND a.cleanup_command->'checkpoints' @> jsonb_build_array(jsonb_build_object('checkpoint_id',checkpoint)))
-$$;
+-- only for a retired row, and the hold check only for a released hold. Both
+-- lookups name the trigger's own schema (TG_TABLE_SCHEMA) and run only
+-- inside those branches, so a write in any other case plans no lookup and
+-- never depends on search_path.
 CREATE FUNCTION preserve_completed_checkpoint_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE pinned boolean;
 BEGIN
  IF OLD.cleanup_receipt IS NOT NULL THEN
   IF TG_OP='DELETE' OR NEW.cleanup_operation_id IS DISTINCT FROM OLD.cleanup_operation_id OR NEW.cleanup_command IS DISTINCT FROM OLD.cleanup_command OR NEW.cleanup_receipt IS DISTINCT FROM OLD.cleanup_receipt OR NEW.abort_receipt IS DISTINCT FROM OLD.abort_receipt OR NEW.suspend_receipt IS DISTINCT FROM OLD.suspend_receipt OR NEW.state IS DISTINCT FROM OLD.state OR NEW.machine_id IS DISTINCT FROM OLD.machine_id THEN
    RAISE EXCEPTION 'completed checkpoint delete is immutable' USING ERRCODE='23514',CONSTRAINT='machine_checkpoint_cleanup_history';
   END IF;
- ELSIF OLD.state='retired' AND checkpoint_cleanup_pinned(OLD.machine_id,OLD.id) THEN
-  IF TG_OP='DELETE' OR NEW.suspend_receipt IS DISTINCT FROM OLD.suspend_receipt OR NEW.state IS DISTINCT FROM OLD.state OR NEW.machine_id IS DISTINCT FROM OLD.machine_id THEN
-   RAISE EXCEPTION 'checkpoint pinned by a completed checkpoint delete is immutable' USING ERRCODE='23514',CONSTRAINT='machine_checkpoint_cleanup_history';
+ ELSIF OLD.state='retired' THEN
+  IF (TG_OP='DELETE' OR NEW.suspend_receipt IS DISTINCT FROM OLD.suspend_receipt OR NEW.state IS DISTINCT FROM OLD.state OR NEW.machine_id IS DISTINCT FROM OLD.machine_id) THEN
+   EXECUTE format('SELECT EXISTS(SELECT 1 FROM %1$I.machine_checkpoints c JOIN %1$I.machine_checkpoints a ON a.machine_id=c.machine_id WHERE c.id=$1 AND c.state=''retired'' AND a.cleanup_receipt IS NOT NULL AND a.cleanup_command->''checkpoints'' @> jsonb_build_array(jsonb_build_object(''checkpoint_id'',c.id)))', TG_TABLE_SCHEMA) INTO pinned USING OLD.id;
+   IF pinned THEN
+    RAISE EXCEPTION 'checkpoint pinned by a completed checkpoint delete is immutable' USING ERRCODE='23514',CONSTRAINT='machine_checkpoint_cleanup_history';
+   END IF;
   END IF;
  END IF;
  IF TG_OP='DELETE' THEN
@@ -37,9 +41,13 @@ BEGIN
 END $$;
 CREATE TRIGGER machine_checkpoint_cleanup_history BEFORE UPDATE OR DELETE ON machine_checkpoints FOR EACH ROW EXECUTE FUNCTION preserve_completed_checkpoint_cleanup();
 CREATE FUNCTION preserve_checkpoint_cleanup_release() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE pinned boolean;
 BEGIN
- IF OLD.released_at IS NOT NULL AND EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.id=OLD.checkpoint_id AND c.state='retired' AND checkpoint_cleanup_pinned(c.machine_id,c.id)) THEN
-  RAISE EXCEPTION 'checkpoint hold released by a completed checkpoint delete is immutable' USING ERRCODE='23514',CONSTRAINT='machine_checkpoint_cleanup_release_history';
+ IF OLD.released_at IS NOT NULL THEN
+  EXECUTE format('SELECT EXISTS(SELECT 1 FROM %1$I.machine_checkpoints c JOIN %1$I.machine_checkpoints a ON a.machine_id=c.machine_id WHERE c.id=$1 AND c.state=''retired'' AND a.cleanup_receipt IS NOT NULL AND a.cleanup_command->''checkpoints'' @> jsonb_build_array(jsonb_build_object(''checkpoint_id'',c.id)))', TG_TABLE_SCHEMA) INTO pinned USING OLD.checkpoint_id;
+  IF pinned THEN
+   RAISE EXCEPTION 'checkpoint hold released by a completed checkpoint delete is immutable' USING ERRCODE='23514',CONSTRAINT='machine_checkpoint_cleanup_release_history';
+  END IF;
  END IF;
  IF TG_OP='DELETE' THEN
   RETURN OLD;
