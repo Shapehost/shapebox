@@ -422,9 +422,9 @@ func TestPublicationJournalPowerLossAfterSlotReuseNeverOverfills(t *testing.T) {
 		return nil
 	}
 	real := publicationJournalSync
-	publicationJournalSync = func(d string) error {
+	publicationJournalSync = func(d *os.File) error {
 		e := real(d)
-		if e == nil && d == dir {
+		if e == nil && d.Name() == dir {
 			unsynced = map[string]bool{}
 		}
 		return e
@@ -474,8 +474,8 @@ func TestPublicationJournalSyncFailureKeepsSlotUsed(t *testing.T) {
 	writeRetentionJournal(t, c, records)
 	dir := filepath.Join(c.cfg.StateDirectory, "publications")
 	real := publicationJournalSync
-	publicationJournalSync = func(d string) error {
-		if d == dir {
+	publicationJournalSync = func(d *os.File) error {
+		if d.Name() == dir {
 			return syscall.EIO
 		}
 		return real(d)

@@ -77,7 +77,7 @@ func (c *Client) readStop(command machines.Command) (stopState, bool, error) {
 	if decodeCommandFile(raw, &s) != nil || !validStopState(s, command) {
 		return s, false, errors.New("invalid stop journal binding")
 	}
-	return s, true, dir.Sync()
+	return s, true, syncJournal(dir)
 }
 
 // stopRuntimeLocked and stopRuntimeLockedFor require lifecycleMu (not mu).
@@ -204,5 +204,5 @@ func boundedStopDirectoryAt(dir *os.File, operation string) error {
 	if count > 1024 || (count == 1024 && !found) {
 		return errors.New("stop retention required")
 	}
-	return dir.Sync()
+	return syncJournal(dir)
 }

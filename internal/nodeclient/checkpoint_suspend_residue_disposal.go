@@ -317,7 +317,7 @@ func pruneCompletedSuspendDisposalsAt(dir *os.File) error {
 		changed = true
 	}
 	if changed {
-		return dir.Sync()
+		return syncJournal(dir)
 	}
 	return nil
 }

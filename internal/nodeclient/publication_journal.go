@@ -96,12 +96,15 @@ func (c *Client) savePublication(s publicationState) error {
 	if !validPublicationState(s) {
 		return errors.New("invalid publication journal state")
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, "publications")
-	if e := c.ensureCommandInbox(dir); e != nil {
+	// The journal is created, checked and written by descriptor beneath the
+	// pinned state directory (SEC-90).
+	dir, e := c.ensureCommandJournal("publications")
+	if e != nil {
 		return e
 	}
-	path := filepath.Join(dir, s.Command.PublicationID+".json")
-	previous, e := readFileState(path)
+	defer dir.Close()
+	name := s.Command.PublicationID + ".json"
+	previous, e := readFileStateAt(dir, name)
 	if e == nil {
 		var old publicationState
 		if decodeCommandFile(previous, &old) != nil || !validPublicationState(old) || !publicationAdvance(old, s) {
@@ -114,44 +117,20 @@ func (c *Client) savePublication(s publicationState) error {
 	if e != nil || len(raw) > 65536 {
 		return errors.New("publication journal exceeds bound")
 	}
-	f, e := os.CreateTemp(dir, ".pending-")
-	if e != nil {
-		return e
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if e = f.Chmod(0600); e == nil {
-		_, e = f.Write(raw)
-	}
-	if e == nil {
-		e = f.Sync()
-	}
-	closeErr := f.Close()
-	if e != nil {
-		return e
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if e = os.Rename(name, path); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, name, raw)
 }
 func (c *Client) readPublications(ctx context.Context) (map[string]publicationState, error) {
 	out := map[string]publicationState{}
-	dir := filepath.Join(c.cfg.StateDirectory, "publications")
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The journal is read, repaired and fsynced by descriptor beneath the
+	// pinned state directory (SEC-90).
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "publications"))
+	if os.IsNotExist(e) {
 		return out, nil
 	} else if e != nil {
 		return nil, e
 	}
-	f, e := os.Open(dir)
-	if e != nil {
-		return nil, e
-	}
-	entries, e := f.ReadDir(publicationInboxLimit*2 + 1)
-	f.Close()
+	defer dir.Close()
+	entries, e := dir.ReadDir(publicationInboxLimit*2 + 1)
 	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, e
 	}
@@ -163,13 +142,12 @@ func (c *Client) readPublications(ctx context.Context) (map[string]publicationSt
 		if e = ctx.Err(); e != nil {
 			return nil, e
 		}
-		path := filepath.Join(dir, entry.Name())
-		raw, e := readFileState(path)
+		raw, e := readFileStateAt(dir, entry.Name())
 		if e != nil {
 			return nil, e
 		}
 		if strings.HasPrefix(entry.Name(), ".pending-") {
-			if e = os.Remove(path); e != nil {
+			if e = unlinkJournalAt(dir, entry.Name()); e != nil {
 				return nil, e
 			}
 			continue
@@ -184,5 +162,5 @@ func (c *Client) readPublications(ctx context.Context) (map[string]publicationSt
 	if len(out) > publicationInboxLimit {
 		return nil, errors.New("publication lifetime identity limit exceeded")
 	}
-	return out, syncQualificationDir(dir)
+	return out, syncJournal(dir)
 }

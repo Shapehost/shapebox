@@ -84,7 +84,7 @@ func (c *Client) readDeletions(commands map[string]machines.Command) (map[string
 	if len(out) > 1024 {
 		return nil, errors.New("deletion retention required")
 	}
-	return out, dir.Sync()
+	return out, syncJournal(dir)
 }
 func (c *Client) saveDeletion(s deletionState) error {
 	// The journal is created, checked and written by descriptor beneath the
