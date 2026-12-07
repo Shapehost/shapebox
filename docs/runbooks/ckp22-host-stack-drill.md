@@ -251,7 +251,7 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    (`internal/machines/checkpoint_resume.go:258-271`,
    `internal/machines/checkpoint_resume_generation.go:45`). Here the boot
    changed, so the refusal stands: the API returns `409` `no_capacity`
-   (`internal/httpapi/machines.go:223-224`) before any operation row is
+   (`internal/httpapi/machines.go:227-228`) before any operation row is
    written (`internal/machines/checkpoint_resume.go:272`). The helper is never
    asked and no refusal probe or `resume_refused` is recorded. That is
    deliberate: the helper's refusal probe and abort prove the source exit

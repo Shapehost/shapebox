@@ -4,7 +4,8 @@ Status: **Accepted (owner decisions of 2026-12-05, recorded in §8). Slices S0 a
 implemented in [#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged); S2
 implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2); S3 implemented in
 [#982](https://github.com/ccycv/agents-cloud/pull/982) (§10.3, merged); S5 split, its first part S5a (host
-recognition of a settled abort) implemented in [#986](https://github.com/ccycv/agents-cloud/pull/986) (§10.4).** S4, S5b and S6 are not implemented.
+recognition of a settled abort) implemented in [#986](https://github.com/ccycv/agents-cloud/pull/986) (§10.4), its second part S5b (the
+platform operator's R4 residue disposal, delete only afterwards) in §10.5.** S4 and S6 are not implemented.
 #791 was design only.
 The owner accepted option B carried out as A, with D as the fallback (§4), and answered Q1–Q6
 (§8). Sections that said **HUMAN** now cite the decision. §7 is adjusted to the answers. §10
@@ -176,10 +177,10 @@ disk, and it is already treated as a fence.
   Up to `CheckpointExit` the source VMM is the one live execution.
 - **The capture is never adopted silently** (`internal/hostruntime/checkpoint_backend.go:16-18`).
 - **Suspend failures are already logged**, as one bounded `checkpoint_suspend_failure` event
-  (`internal/localhelper/runtime_checkpoint.go:233-245`). The class comes from the resume
+  (`internal/localhelper/runtime_checkpoint.go:237-249`). The class comes from the resume
   diagnostic, and the stage is always `unknown` (`internal/hostruntime/failure_cause.go:114-128`).
   The 409 response carries no cause header. Resume does carry one
-  (`internal/localhelper/runtime_checkpoint.go:263-266`).
+  (`internal/localhelper/runtime_checkpoint.go:267-270`).
 - **Grants** bind scope, command digest, node, node generation and operation
   (`internal/machines/checkpoint_delivery.go:182`; SEC-15). The suspend grant lasts at most 30 s.
 - **Historical authority already exists.** `checkpointRecoveryCurrent` reports a loss without
@@ -259,7 +260,7 @@ Two variants:
   safely.
 - *Authority.* **A-inline has none.** The suspend grant lasts at most 30 s, and the failing call's
   context is already canceled when the snapshot timed out
-  (`internal/localhelper/runtime_checkpoint.go:229`). Rolling back after that would be a helper
+  (`internal/localhelper/runtime_checkpoint.go:233`). Rolling back after that would be a helper
   acting on a guest without a valid grant. A-inline would also change the outcome of an operation
   the CP still believes is in progress. Rejected. **A-commanded** gets fresh authority from B.
 
@@ -533,15 +534,15 @@ lookup after a lost response.
   `.suspend-failed.json`.
   - A suspend intent with an aborted or failed receipt is **settled**. It does not set `active`, and
     it does not count the `2 × (memory + disk + 64)` capture budget
-    (`internal/hostruntime/checkpoint_projection.go:504-514`).
+    (`internal/hostruntime/checkpoint_projection.go:555-565`).
   - An abort intent without a receipt sets `active`.
-- `sourceSeen` (`:505-507`) allows any number of settled suspends per source and at most one
+- `sourceSeen` (`:556-558`) allows any number of settled suspends per source and at most one
   unsettled one. `Suspend`'s refusal loop (`persistent_checkpoint_manager.go:108-112`) skips settled
   intents. So **a new suspend of the same running source, with a new checkpoint ID and operation, is
   admitted**.
 - `Suspend` and `Publish` refuse any command whose `SuspendOperationID` or `CheckpointID` matches a
   settled one. The aborted ID never publishes.
-- `checkpointOpenLocked` and `currentSuspendedCapture` (`checkpoint_projection.go:981-1035`) ignore
+- `checkpointOpenLocked` and `currentSuspendedCapture` (`checkpoint_projection.go:1032-1086`) ignore
   settled intents.
 - **The lifecycle fence cannot stay as it is.** `checkpointLifecycleFence`
   (`checkpoint_lifecycle_fence.go:12-41`) refuses whenever `persistent-checkpoints/` holds any
@@ -612,10 +613,10 @@ header.
 
 | Combination | Behaviour |
 | --- | --- |
-| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:799-813`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:701-702`) |
+| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:812-825`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:701-702`) |
 | Old CP, new node | `suspend-failure` and the probe answer 404. The node logs `unsupported` and drops them, as the CKP-12 report does (`internal/nodeclient/checkpoint_resume_failure.go:76-90`). Suspend retries stop on `intent_retained` either way, because they cannot succeed |
 | New node, old helper | the helper routes answer 404. The node logs it, and the checkpoint stays held |
-| Old helper on new on-disk records (downgrade) | unknown suffixes make the projection refuse (`internal/hostruntime/checkpoint_projection.go:460-461`), and REV_S3's reboot inventory refuses too. Fail closed |
+| Old helper on new on-disk records (downgrade) | unknown suffixes make the projection refuse (`internal/hostruntime/checkpoint_projection.go:482-483`), and REV_S3's reboot inventory refuses too. Fail closed |
 | Old CLI or UI | the new states are unknown strings, and no action is offered |
 
 ## 5. Reboot inventory and teardown (CKP-06, CKP-02)
@@ -760,7 +761,7 @@ The questions as they were asked:
 - SEC-15 ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)): the two new scopes join
   the replay matrix, so S2 and S3 extend its tests.
 
-## 10. Implementation status (S0–S3, S5a)
+## 10. Implementation status (S0–S3, S5a, S5b)
 
 ### 10.1 S0 and S1
 
@@ -950,7 +951,7 @@ owner with a completed abort (§10.3). So S5 is split:
 
 - **S5a** ([#986](https://github.com/ccycv/agents-cloud/pull/986), this section): host recognition of a **settled abort** (intent, abort intent,
   abort receipt) and the typed refusal of every unsettled suspend. It must land before or with S4.
-- **S5b** (not built): the R4 disposal `suspend-residue-dispose` and `.suspend-failed.json`, its
+- **S5b** (§10.5): the R4 disposal `suspend-residue-dispose` and `.suspend-failed.json`, its
   platform-operator admission, audit, grant scope, migration and node delivery; delete accepting a
   disposed R4 checkpoint and nothing else returning the machine to service (Q6); and the
   recognition of a **settled failure** by the same three consumers. Until S5b, a settled failure
@@ -1014,3 +1015,114 @@ abort beside a collected history accepted by the collected verifier and refused 
 
 **Lab evidence:** none (host-only; the S4 window covers it).
 
+
+### 10.5 S5b
+
+S5b ([#989](https://github.com/ccycv/agents-cloud/pull/989), this section) builds the second half of S5 as §10.4
+split it, on `codex/network-retention-integration` after S5a ([#986](https://github.com/ccycv/agents-cloud/pull/986)) and CKP-10 S1
+([#988](https://github.com/ccycv/agents-cloud/pull/988), migration `0093`) merged: the R4 residue disposal end to end, its
+platform-operator admission (Q6), and the recognition of a **settled failure** by the three
+consumers S5a taught the settled abort. Nothing returns the machine to service: it leaves by delete
+only.
+
+- **Helper.** `PersistentFleet.DisposeSuspendResidueReceipt`
+  (`internal/hostruntime/checkpoint_suspend_residue_disposal.go`) runs under the fleet's
+  checkpoint-activity gate and the manager lock, through S3's `suspendRecoveryManager` (it never
+  creates a manager): receipt replay; refusal of a suspend an abort settled; re-classification (a
+  live exact owner refuses `owner live`: R0/R1 go to the abort); the store-trace check before
+  anything is written (R2 refuses `publication traced`: the capture staging is CKP-10's input,
+  Q4); the class must be R4 and the residue equal to the observation (a subset only under this
+  command's earlier intent); the `O_EXCL` intent `<suspend>.suspend-dispose-intent.json`; removal by
+  identity with S3's `removeSuspendResidue` (fixed names only, `AT_SYMLINK_NOFOLLOW`, regular file,
+  device, inode, size, `nlink == 1`, owner; a missing object only under an earlier attempt's
+  intent; the capture directory is removed only when empty); the second trace check; the receipt
+  `<suspend>.suspend-failed.json`. No guest action. `LookupSuspendResidueDisposal` answers from the
+  journal: the receipt, or `intent` without a result.
+- **The dead owner's jail.** After a helper restart there is no session, so S2's probe never named
+  the jail outputs of an R4 owner, although they are on disk. `openSuspendSourceJail`
+  (`checkpoint_suspend_residue_disposal_linux.go`) opens
+  `persistent-disks/<start>/jails/firecracker/<start>/root` beneath the workspace descriptor, one
+  `O_NOFOLLOW|O_DIRECTORY` component at a time, and requires the directory the source's prepared
+  ownership record pinned (device and inode); a missing tree is "no jail", a link, a substituted
+  directory or a missing record beside an existing jail refuses. The probe (no session) and the
+  disposal both use it, so the R4 observation now names the jail outputs and the disposal removes
+  exactly what it names.
+- **Route and grant.** `checkpoints/suspend-residue-dispose` and `…-lookup`
+  (`internal/localhelper/runtime_checkpoint_suspend_residue_disposal.go`), typed 409 texts (`…
+  observation stale`, `… publication traced`, `… owner live`). Grant scope
+  `linux_checkpoint_suspend_residue_disposal`: the command digest, the node, the suspend's node
+  generation and the **disposal** operation. Its authority is **historical**, like the probe's
+  (§10.2): R4 is exactly the owner a helper restart or a reboot lost, and no guest is involved, so
+  the helper consults no current generation. A fresh receipt binds the grant at its completion, a
+  replay at entry (CKP-100). Added to the SEC-15 matrices: the executiongrant family matrix, the
+  part 4 helper route matrix (an eleventh, historical route), and a test that no suspend, probe,
+  abort, resume-abort or cleanup grant reaches the disposal and the disposal grant reaches neither
+  the abort nor the probe.
+- **Settled failure.** A suspend intent with a disposal intent and its receipt (and possibly the
+  abort intent a helper crash left, §4.5) is settled (`settledSuspendShape`). The projection moves
+  it to `settledSuspends`; a journal of settled suspends alone is no checkpoint history.
+  `checkpointLifecycleFence` keeps refusing an owner with a settled failure (start, restart, stop,
+  cold paths, shutdown classification); the new `checkpointRetirementFence` admits it for the two
+  paths that take a dead owner out of service, the operator's dead-owner retirement
+  (`RecoverStopped`, `vmctl node runtime-recover`) and `Delete`.
+- **Reboot inventory, deleted owner, drain.** `inspectSuspendAborts` binds each settled failure to
+  its exact retained intent, its receipt, this owner's source route and a store and capture staging
+  without any entry for its checkpoint (typed `suspend_disposal_record`, `suspend_disposal_binding`;
+  an unfinished disposal is `suspend_unsettled`). The deleted-owner allowlist and
+  `VerifySettledSuspendHistory` accept the settled-failure shapes beside the settled abort.
+- **CP.** Migration `0094`: the table `checkpoint_suspend_residue_disposals` (issuer, command,
+  receipt; guards refuse any change but the first receipt, DELETE and TRUNCATE) and the terminal
+  state `suspend_disposed` (in `machine_checkpoint_active`; entered only from
+  `suspend_recovery_required` with a completed disposal, never left). Admission
+  `POST /v1/projects/{p}/machines/{m}/checkpoint-suspend-residue-dispose` (`GET` reads it), step-up
+  sensitive: a **platform operator** with write membership of the project, as every checkpoint
+  operator family; a project writer who is not one gets the typed `403
+  platform_operator_required` (`ErrPlatformOperatorRequired`), anyone else the unknown answer. It
+  needs the held `owner_lost` observation of the machine's source (historical authority as in
+  §10.2), both holds, no stop row, and a node advertising `checkpoint_suspend_residue_disposal`;
+  one disposal per checkpoint, idempotent by key. SEC-07: the admission records
+  `checkpoint.dispose` with family `machine.checkpoint.suspend-residue-dispose`. Node routes
+  `suspend-residue-next`, `suspend-residue-authorize` (issuer re-checked) and
+  `suspend-residue-complete`, all in the cross-node authorization matrix. Completion, once (identical
+  bytes replay): the checkpoint becomes `suspend_disposed`, the disposal operation `succeeded`, the
+  suspend operation `failed` with reason `suspend_residue_disposed`. **Nothing is released**: the
+  machine stays `recovery_required` with both reservations.
+- **Delete only.** The ordinary `Delete` admits a `recovery_required` machine whose checkpoint is
+  `suspend_disposed` with its receipt, bound to the current source, when that checkpoint's
+  reservation is the machine's only checkpoint hold; no stop row is created (nothing runs).
+  `AuthorizeDelete` and `CompleteDelete` accept it; the completion binds the delete receipt to the
+  suspend source's profile and to a time after the disposal, and releases the machine reservation
+  and the checkpoint reservation (proof `kind=checkpoint_suspend_residue_disposal`). Start, resume,
+  suspend, stop and the checkpoint delete stay refused.
+- **Node.** `ReconcileSuspendResidueDisposals` runs in the resume-disposal worker: next, a journal
+  record in `checkpoint-suspend-disposals/` (the checkpoint journal is unchanged), the grant
+  binding check, the durable intent before the helper call, one lookup after a lost response, the
+  receipt posted once; a record is removed once the CP acknowledged its receipt, so the 64-record
+  bound limits retained work, not the node's lifetime number of disposals (review of #989). The heartbeat advertises the capability when the helper disposal and lookup
+  are installed.
+
+**Differences from the text above:**
+
+- **The operator acts in the project.** Q6 says "platform operator only". As every other checkpoint
+  operator route, the admission needs both the platform-operator flag and write membership; a
+  platform operator outside the project gets the unknown answer.
+- **The dead owner is retired by the existing operator path.** The disposal does not stop or retire
+  the owner. The host delete needs a stopped record, which a lost owner gets from
+  `vmctl node runtime-recover`; the retirement fence admits it beside a settled failure. The control
+  plane ignores the stopped observation (a `recovery_required` machine is sticky), so the retirement
+  does not return the machine to service.
+- **No completion audit event.** Like the other operator families, only the admission is audited;
+  their completion events wait for the written rule of the audit design §8 (SEC-07).
+- **The node's retained-suspend records stay.** The S1 record of the suspend and its checkpoint
+  journal record are not pruned by the disposal (as after S2).
+- **Lab evidence:** none (no lab02 window).
+- **A held observation that no longer matches has no exit (review of #989).** The CP probes a
+  checkpoint only while it is `suspending` (S2), so a held `owner_lost` observation is final, and
+  the disposal needs the residue to equal it. If the residue changed after the observation was
+  recorded, every disposal refuses `observation stale` and the machine stays `recovery_required`
+  with both holds. Known causes: an observation recorded by an S2 helper, which named no jail
+  outputs of a lost owner, while those outputs are still on disk; a device number of the jail or
+  capture filesystem that changed across a reboot; anyone removing a residue file by hand. This is
+  the same gap as S4's refused abort: a re-probe of a held checkpoint, or an operator path out of
+  it, is left to S6 or a later slice. Nothing runs in production yet, so no checkpoint is in
+  this state.
