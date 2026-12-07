@@ -3,7 +3,10 @@
 This pilot changes execution capacity for the existing source CI; it does not
 add deployment, Firecracker/KVM acceptance or production credentials. Tests
 must use the CPU only. `scripts/ci/check-cpu-only.sh` fails if graphics devices
-are visible, and the lab VM has no GPU or nested virtualization devices.
+are visible in the test container, and the lab VM has no GPU or nested
+virtualization devices. Runner-level Docker jobs perform the guard inside the
+same container as their tests; GitHub-hosted VMs can expose virtual DRM on the
+outer host, which is not passed into those containers.
 
 ## Routing and cost bounds
 

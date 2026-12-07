@@ -346,8 +346,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require CPU-only tests
-        run: bash scripts/ci/check-cpu-only.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -367,6 +365,7 @@ jobs:
             -e AGENTS_CLOUD_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/agents_cloud_test?sslmode=disable' \
             golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
             bash -euo pipefail -c '
+              sh scripts/ci/check-cpu-only.sh
               git config --global --add safe.directory /src
               go test -tags integration -count=1 -timeout 20m -v ./cmd/vmctl 2>&1 | tee /tmp/vmctl.log
               # The guard turns a wrong URL into a failure, but make sure the
@@ -436,8 +435,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require CPU-only tests
-        run: bash scripts/ci/check-cpu-only.sh
       # Both Prometheus lines the rules are kept valid for
       # (docs/observability.md, M7-04): v2.55.1 and v3.7.3.
       - name: promtool check rules and test rules (Prometheus v2.55.1 and v3.7.3)
@@ -448,8 +445,9 @@ jobs:
             echo "== ${image%@*}"
             docker run --rm --network none \
               -v "$PWD/packaging/prometheus:/p:ro" -w /p \
+              -v "$PWD/scripts/ci/check-cpu-only.sh:/check-cpu-only.sh:ro" \
               --entrypoint /bin/sh "$image" \
-              -c 'set -e; promtool --version | head -1; promtool check rules *.yml; promtool test rules tests/*.test.yml'
+              -c 'set -e; sh /check-cpu-only.sh; promtool --version | head -1; promtool check rules *.yml; promtool test rules tests/*.test.yml'
           done
 
   pilot-acceptance:

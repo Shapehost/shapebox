@@ -1,7 +1,6 @@
-#!/bin/bash
+#!/bin/sh
 # Fail before tests if the execution namespace exposes graphics devices.
-set -euo pipefail
-shopt -s nullglob
+set -eu
 for device in /dev/dri /dev/nvidia* /dev/kfd; do
   if [ -e "$device" ]; then
     echo "::error::GPU device visible to CI: $device"
