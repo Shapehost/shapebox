@@ -2,7 +2,17 @@
 
 package hostruntime
 
-import "golang.org/x/sys/unix"
+import (
+	"errors"
+	"fmt"
+
+	"golang.org/x/sys/unix"
+)
+
+// errPidfdProbe marks every pidfdExited failure, so a caller that gets it
+// through another function (CheckpointRuntimeIdentity) can tell "the probe
+// failed" from "the identity is not the launched process".
+var errPidfdProbe = errors.New("pidfd liveness probe failed")
 
 // pidfdPoller is unix.Poll. A session carries one only so a test can inject
 // a poll result; nil is unix.Poll.
@@ -21,7 +31,7 @@ type pidfdPoller func([]unix.PollFd, int) (int, error)
 // with POLLIN once the process is reaped, so any other readiness is an exit.
 func pidfdExited(fd int, poll pidfdPoller) (bool, error) {
 	if fd < 0 {
-		return false, ErrRecoveryRequired
+		return false, fmt.Errorf("%w: no pidfd", errPidfdProbe)
 	}
 	if poll == nil {
 		poll = unix.Poll
@@ -33,10 +43,10 @@ func pidfdExited(fd int, poll pidfdPoller) (bool, error) {
 			continue
 		}
 		if e != nil {
-			return false, e
+			return false, fmt.Errorf("%w: %w", errPidfdProbe, e)
 		}
 		if n != 0 && p[0].Revents&unix.POLLNVAL != 0 {
-			return false, ErrRecoveryRequired
+			return false, fmt.Errorf("%w: pidfd not open", errPidfdProbe)
 		}
 		return n != 0, nil
 	}

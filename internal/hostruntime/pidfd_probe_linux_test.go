@@ -66,7 +66,8 @@ func TestPidfdExitedRetriesEINTRAndReportsOtherFailures(t *testing.T) {
 	for _, times := range []int{0, 1, 7} {
 		calls := 0
 		exited, err := pidfdExited(fd, interruptingPoll(times, &calls))
-		if err != nil || exited || calls != times+1 {
+		// A real EINTR from the kernel's own poll adds calls.
+		if err != nil || exited || calls < times+1 {
 			t.Fatalf("live child, %d EINTR: exited=%v err=%v calls=%d", times, exited, err, calls)
 		}
 	}
@@ -80,11 +81,11 @@ func TestPidfdExitedRetriesEINTRAndReportsOtherFailures(t *testing.T) {
 			return 1, nil
 		},
 	} {
-		if exited, err := pidfdExited(fd, poll); err == nil || exited {
-			t.Fatalf("%s: exited=%v err=%v, want an error and no exit", name, exited, err)
+		if exited, err := pidfdExited(fd, poll); !errors.Is(err, errPidfdProbe) || exited {
+			t.Fatalf("%s: exited=%v err=%v, want a probe error and no exit", name, exited, err)
 		}
 	}
-	if exited, err := pidfdExited(-1, nil); err == nil || exited {
+	if exited, err := pidfdExited(-1, nil); !errors.Is(err, errPidfdProbe) || exited {
 		t.Fatalf("no pidfd: exited=%v err=%v", exited, err)
 	}
 	c.Process.Kill()
@@ -246,24 +247,33 @@ func TestPersistentSessionOwnerProbeEINTRIsNotExit(t *testing.T) {
 			t.Fatal("the owner itself is live", err)
 		}
 	})
-	// The re-check after Inspect fails while the first probe and the
-	// identity read succeeded: still Unknown, never an exit.
-	t.Run("failed_recheck_after_inspect_is_unknown", func(t *testing.T) {
-		s, _ := checkpointExitSessionFixture(t, same, "")
-		s.client = fakeFirecrackerAPI(t, "Paused")
-		calls := 0
-		s.pidfdPoll = func(p []unix.PollFd, timeout int) (int, error) {
-			calls++
-			if calls >= 3 {
-				return 0, unix.ENOMEM
+	// One probe fails while every other answers "live" (the child is live;
+	// the answers are synthetic so a real EINTR cannot shift which probe
+	// fails): probe 2 is inside the identity read, probe 3 is the re-check
+	// after Inspect. Either is Unknown, never an exit or a foreign identity.
+	for name, failing := range map[string]int{"failed_identity_probe_is_unknown": 2, "failed_recheck_after_inspect_is_unknown": 3} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := checkpointExitSessionFixture(t, same, "")
+			s.client = fakeFirecrackerAPI(t, "Paused")
+			calls := 0
+			s.pidfdPoll = func([]unix.PollFd, int) (int, error) {
+				calls++
+				if calls == failing {
+					return 0, unix.ENOMEM
+				}
+				return 0, nil
 			}
-			return unix.Poll(p, timeout)
-		}
-		owner, identity, _ := s.observeSuspendResidueOwner(context.Background())
-		if calls != 3 || owner != (suspendResidueOwner{Session: true, Unknown: true}) || identity != nil {
-			t.Fatalf("failed re-check observed as %+v identity %+v after %d probes", owner, identity, calls)
-		}
-	})
+			owner, identity, _ := s.observeSuspendResidueOwner(context.Background())
+			if calls != failing || owner != (suspendResidueOwner{Session: true, Unknown: true}) || identity != nil {
+				t.Fatalf("probe %d failing observed as %+v identity %+v after %d probes", failing, owner, identity, calls)
+			}
+			f := residueBase()
+			f.Owner = owner
+			if c, _, err := classifySuspendResidue(f); !errors.Is(err, errSuspendResidueUndecided) || c != "" {
+				t.Fatalf("classified %q %v", c, err)
+			}
+		})
+	}
 }
 
 // LNX-23 guard: pidfdExited is the package's only pidfd liveness probe. A

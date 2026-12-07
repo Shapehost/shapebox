@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
@@ -35,6 +36,8 @@ func (s *persistentSession) observeSuspendResidueOwner(ctx context.Context) (sus
 	}
 	identity, e := s.CheckpointRuntimeIdentity(ctx)
 	if e != nil {
+		// A probe failure inside the identity read proves nothing either.
+		o.Unknown = errors.Is(e, errPidfdProbe)
 		return o, nil, s.jailfd
 	}
 	o.IdentityEqual = true

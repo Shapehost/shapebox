@@ -317,7 +317,11 @@ func (s *persistentSession) CheckpointRuntimeIdentity(ctx context.Context) (chec
 	if e != nil || cg != s.ownership.Cgroup {
 		return z, ErrRecoveryRequired
 	}
-	if exited, e := s.pidfdExited(); e != nil || exited {
+	if exited, e := s.pidfdExited(); e != nil {
+		// Still ErrRecoveryRequired; the owner observation reads the probe
+		// failure as Unknown, not as a foreign identity (LNX-23).
+		return z, fmt.Errorf("%w: %w", ErrRecoveryRequired, e)
+	} else if exited {
 		return z, ErrRecoveryRequired
 	}
 	return checkpoint.RuntimeIdentity{OperationID: s.id, CommandSHA256: s.ownership.CommandSHA256, HostBootID: s.ownership.BootID, PID: process.PID, StartTicks: process.StartTicks, CgroupDevice: cg.Device, CgroupInode: cg.Inode}, nil
