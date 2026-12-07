@@ -20,8 +20,8 @@ outcomes in the [findings register](findings-register.md), the
   myself": the owner is reviewer and signer for beta. This is recorded as a
   limitation, a self-review rather than an independent one. Decisions brief
   item 8 had recommended "Name a reviewer and a date; give them the threat
-  model §8 checklist and the two designs" (`docs/decisions-brief.md:152`), and
-  G3 "one external or second reviewer" (`docs/decisions-brief.md:446-447`).
+  model §8 checklist and the two designs" (`docs/decisions-brief.md:155`), and
+  G3 "one external or second reviewer" (`docs/decisions-brief.md:449-450`).
 
 ## 1. What the review is asked to produce
 
@@ -43,7 +43,7 @@ outcomes in the [findings register](findings-register.md), the
      review. Q8: a content match authenticates existing checkpoints; a
      disk-seal digest for new ones is a later slice. Only Q10 (a damaged
      ownership journal) is still open;
-   - the audit log's security questions (brief K8, `docs/decisions-brief.md:224`;
+   - the audit log's security questions (brief K8, `docs/decisions-brief.md:227`;
      [design](../design/audit-log.md)).
 3. A second look at the 49 risks the owner accepted on 2026-12-05 (§6 below),
    reopening any that the review does not support (M7-06).
@@ -177,25 +177,25 @@ domain name.
 
 | Brief entry | IDs | Line |
 | --- | --- | --- |
-| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:167` |
-| K2 Authority key custody | D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1 | `docs/decisions-brief.md:179` |
-| K3 Node CA lifetime and the OPS-36 interim path | OPS-05 Q3, OPS-36 | `docs/decisions-brief.md:190` |
-| K4 Rotation mechanics | OPS-05 Q4, Q6, Q7 | `docs/decisions-brief.md:200` |
-| K5 Fenced restore key disposition | OPS-05 Q5, Q5a, Q5b | `docs/decisions-brief.md:205` |
-| K6 K7 successor key in beta | OPS-05 Q8 | `docs/decisions-brief.md:210` |
-| K7 Anti-rollback policy | REL-05 Q1–Q6 | `docs/decisions-brief.md:216` |
-| K8 Audit log security design | SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12 | `docs/decisions-brief.md:224` |
-| S1 Object store contract | D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1 | `docs/decisions-brief.md:239` |
-| S5 Damaged checkpoint security questions (decided 2026-12-05/06) | CKP-10 Q3, Q5, Q6, Q8 | `docs/decisions-brief.md:255` |
-| N1 Guest egress model | SEC-06, SEC-25 | `docs/decisions-brief.md:280` |
-| N3 Interrupted-create safety rules | LNX-18, LNX-19, CKP-02 Q2 | `docs/decisions-brief.md:289` |
-| N4 Preview domain checklist | SEC-08, D-04, BRW-01 | `docs/decisions-brief.md:296` |
-| U1 Node upgrade policy core | INS-01 Q1, Q2, Q3, Q5 | `docs/decisions-brief.md:314` |
-| U2 Upgrade scope extras | INS-01 Q3b, Q4, Q6, Q8, Q9 | `docs/decisions-brief.md:321` |
-| U3 Failed installation teardown | CKP-02 Q1, Q3, Q4, Q5, Q7 | `docs/decisions-brief.md:324` |
-| A1 IdP, MFA strength and password sessions | INS-02, INS-05, INS-13, D-04 | `docs/decisions-brief.md:343` |
+| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:170` |
+| K2 Authority key custody | D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1 | `docs/decisions-brief.md:182` |
+| K3 Node CA lifetime and the OPS-36 interim path | OPS-05 Q3, OPS-36 | `docs/decisions-brief.md:193` |
+| K4 Rotation mechanics | OPS-05 Q4, Q6, Q7 | `docs/decisions-brief.md:203` |
+| K5 Fenced restore key disposition | OPS-05 Q5, Q5a, Q5b | `docs/decisions-brief.md:208` |
+| K6 K7 successor key in beta | OPS-05 Q8 | `docs/decisions-brief.md:213` |
+| K7 Anti-rollback policy | REL-05 Q1–Q6 | `docs/decisions-brief.md:219` |
+| K8 Audit log security design | SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12 | `docs/decisions-brief.md:227` |
+| S1 Object store contract | D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1 | `docs/decisions-brief.md:242` |
+| S5 Damaged checkpoint security questions (decided 2026-12-05/06) | CKP-10 Q3, Q5, Q6, Q8 | `docs/decisions-brief.md:258` |
+| N1 Guest egress model | SEC-06, SEC-25 | `docs/decisions-brief.md:283` |
+| N3 Interrupted-create safety rules | LNX-18, LNX-19, CKP-02 Q2 | `docs/decisions-brief.md:292` |
+| N4 Preview domain checklist | SEC-08, D-04, BRW-01 | `docs/decisions-brief.md:299` |
+| U1 Node upgrade policy core | INS-01 Q1, Q2, Q3, Q5 | `docs/decisions-brief.md:317` |
+| U2 Upgrade scope extras | INS-01 Q3b, Q4, Q6, Q8, Q9 | `docs/decisions-brief.md:324` |
+| U3 Failed installation teardown | CKP-02 Q1, Q3, Q4, Q5, Q7 | `docs/decisions-brief.md:327` |
+| A1 IdP, MFA strength and password sessions | INS-02, INS-05, INS-13, D-04 | `docs/decisions-brief.md:346` |
 
-The brief's N2 (SEC-59, SEC-75; `docs/decisions-brief.md:285-287`) is not marked [SEC], but it
+The brief's N2 (SEC-59, SEC-75; `docs/decisions-brief.md:288-290`) is not marked [SEC], but it
 changes deny-probe evidence and guest flow limits. The threat model lists
 SEC-59 as §5 item 19. SEC-59 no longer waits on an accept-or-`icmp_error_drops`
 decision: the coordinator chose option B on 3 December 2026 and
@@ -217,12 +217,12 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 `accepted-risk` rows. The history of the count before that: the register summary
 (`docs/security/findings-register.md:92`), its human-decision table
 (`docs/security/findings-register.md:208`) and the decisions brief
-(`docs/decisions-brief.md:455`) all counted 51 proposals. The brief's table used to list
+(`docs/decisions-brief.md:499`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
 [#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
 and this PR corrected both figures from the rows. The groups and
-recommendations below are the brief's (`docs/decisions-brief.md:453-470`).
+recommendations below are the brief's (`docs/decisions-brief.md:497-514`).
 
 | Group (brief) | Rows | Brief recommendation (accepted 2026-12-05 unless noted) |
 | --- | --- | --- |

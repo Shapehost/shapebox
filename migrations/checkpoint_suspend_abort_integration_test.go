@@ -29,8 +29,8 @@ func TestCheckpointSuspendAbortMigration(t *testing.T) {
 	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "checkpoint_suspend_abort" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendAbortSQL))) {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
-	if Version == int64(v) && SHA256 != plan[v-1].checksum {
-		t.Fatal("SHA256 constant does not match the latest migration")
+	if Version95SHA256 != plan[v-1].checksum {
+		t.Fatal("migration 95 identity changed")
 	}
 	if plan[v-2].checksum != Version94SHA256 || Version94SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendResidueDisposalSQL))) {
 		t.Fatal("migration 94 identity changed")

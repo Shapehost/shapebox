@@ -106,9 +106,9 @@ func (c *Client) validateIssued(result issuedIdentity, key []byte) error {
 	if c.cfg.ExpectedNodeID != "" && result.NodeID != c.cfg.ExpectedNodeID {
 		return errors.New("issued node differs from expected identity")
 	}
-	expected, _ := pem.Decode(c.nodeCA)
-	returned, _ := pem.Decode([]byte(result.CAPEM))
-	if expected == nil || returned == nil || !bytes.Equal(expected.Bytes, returned.Bytes) {
+	// OPS-05 K3: ca_pem must name an active member of the trust set.
+	member, ok := c.trust.ActiveFor([]byte(result.CAPEM))
+	if !ok {
 		return errors.New("issuer pin mismatch")
 	}
 	block, rest := pem.Decode([]byte(result.CertificatePEM))
@@ -119,11 +119,9 @@ func (c *Client) validateIssued(result issuedIdentity, key []byte) error {
 	if err != nil {
 		return err
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(c.nodeCA) {
-		return errors.New("invalid issuer")
-	}
-	if _, err = cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+	// The root is that one member, never every member, so a recovery_only
+	// CA cannot authorize a new leaf.
+	if err = verifyUnder(member, cert); err != nil {
 		return errors.New("untrusted issued certificate")
 	}
 	if result.NodeID != c.state.NodeID || len(cert.URIs) != 1 || cert.URIs[0].String() != "spiffe://agents-cloud/nodes/"+c.state.NodeID || cert.IsCA {
