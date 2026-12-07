@@ -90,17 +90,27 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if e != nil {
 		return empty, false, e
 	}
-	var checkpointHeld bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints c JOIN machine_checkpoint_reservations r ON r.checkpoint_id=c.id WHERE c.machine_id=$1 AND r.released_at IS NULL)`, m.ID).Scan(&checkpointHeld); e != nil {
+	// CKP-105 S5b (owner decision Q6): a machine whose R4 suspend residue
+	// the platform operator disposed of is observed recovery_required and
+	// leaves service by this delete only; its checkpoint hold is released at
+	// the delete's completion.
+	_, _, disposed, e := suspendDisposedHold(ctx, tx, m, "suspended")
+	if e != nil {
 		return empty, false, e
 	}
-	if checkpointHeld {
-		return empty, false, ErrConflict
+	if !disposed {
+		var checkpointHeld bool
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints c JOIN machine_checkpoint_reservations r ON r.checkpoint_id=c.id WHERE c.machine_id=$1 AND r.released_at IS NULL)`, m.ID).Scan(&checkpointHeld); e != nil {
+			return empty, false, e
+		}
+		if checkpointHeld {
+			return empty, false, ErrConflict
+		}
 	}
 	if e = snapshotCaptureAbsent(ctx, tx, m.ID); e != nil {
 		return empty, false, e
 	}
-	if (m.ObservedState != "running" && m.ObservedState != "stopped") || (m.DesiredState != "running" && m.DesiredState != "stopped") {
+	if !disposed && ((m.ObservedState != "running" && m.ObservedState != "stopped") || (m.DesiredState != "running" && m.DesiredState != "stopped")) {
 		return empty, false, ErrConflict
 	}
 	c, e := loadCommand(ctx, tx, m.NodeID, m.CurrentOperationID)
@@ -200,7 +210,11 @@ func (s *Store) AuthorizeDelete(ctx context.Context, leaf *x509.Certificate, ope
 	if e != nil {
 		return empty, e
 	}
-	if m.CurrentOperationID != operation || m.DesiredState != "deleted" || (m.ObservedState != "stopped" && m.ObservedState != "deleted") {
+	_, _, disposed, e := suspendDisposedHold(ctx, tx, m, "deleted")
+	if e != nil {
+		return empty, e
+	}
+	if m.CurrentOperationID != operation || m.DesiredState != "deleted" || (m.ObservedState != "stopped" && m.ObservedState != "deleted" && !disposed) {
 		return empty, ErrConflict
 	}
 	var unfinished bool
@@ -286,7 +300,11 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 		}
 		return empty, true, tx.Commit()
 	}
-	if m.CurrentOperationID != c.OperationID || m.DesiredState != "deleted" || m.ObservedState != "stopped" || m.RuntimeStoppedAt == nil || m.ObservedRevision == math.MaxInt64 {
+	disposedCheckpoint, disposal, disposed, e := suspendDisposedHold(ctx, tx, m, "deleted")
+	if e != nil {
+		return empty, false, e
+	}
+	if m.CurrentOperationID != c.OperationID || m.DesiredState != "deleted" || (!disposed && (m.ObservedState != "stopped" || m.RuntimeStoppedAt == nil)) || m.ObservedRevision == math.MaxInt64 {
 		return empty, false, ErrConflict
 	}
 	var unfinished bool
@@ -296,13 +314,22 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 	if unfinished {
 		return empty, false, ErrConflict
 	}
-	var priorJSON []byte
-	if e = tx.QueryRowContext(ctx, `SELECT report FROM machine_runtime_observations WHERE machine_id=$1 AND applied_revision=$2`, m.ID, m.ObservedRevision).Scan(&priorJSON); e != nil {
-		return empty, false, e
-	}
-	var prior RuntimeObservation
-	if json.Unmarshal(priorJSON, &prior) != nil || prior.Status.ProfileSHA256 != r.ProfileSHA256 || prior.Status.StoppedAt == nil || r.DeletedAt.Before(*prior.Status.StoppedAt) {
-		return empty, false, ErrConflict
+	if disposed {
+		// The disposed owner never reported a stop (it was lost): the
+		// receipt binds the suspend source's profile and follows the
+		// disposal.
+		if r.ProfileSHA256 != disposedCheckpoint.SuspendCommand.Source.ProfileSHA256 || disposal.CompletedAt == nil || r.DeletedAt.Before(disposal.Receipt.CompletedAt) {
+			return empty, false, ErrConflict
+		}
+	} else {
+		var priorJSON []byte
+		if e = tx.QueryRowContext(ctx, `SELECT report FROM machine_runtime_observations WHERE machine_id=$1 AND applied_revision=$2`, m.ID, m.ObservedRevision).Scan(&priorJSON); e != nil {
+			return empty, false, e
+		}
+		var prior RuntimeObservation
+		if json.Unmarshal(priorJSON, &prior) != nil || prior.Status.ProfileSHA256 != r.ProfileSHA256 || prior.Status.StoppedAt == nil || r.DeletedAt.Before(*prior.Status.StoppedAt) {
+			return empty, false, ErrConflict
+		}
 	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
@@ -341,6 +368,13 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 	n, e := updated.RowsAffected()
 	if e != nil || n != 1 {
 		return empty, false, ErrConflict
+	}
+	if disposed {
+		// The terminal receipt: the disposed checkpoint's hold goes with the
+		// machine's (design §7 S5).
+		if e = releaseSuspendDisposedHold(ctx, tx, disposedCheckpoint, disposal, d.OperationID); e != nil {
+			return empty, false, e
+		}
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='deleted',observed_at=$2,observed_revision=observed_revision+1 WHERE id=$1`, m.ID, r.DeletedAt); e != nil {
 		return empty, false, e

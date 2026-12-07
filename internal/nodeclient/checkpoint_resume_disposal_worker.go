@@ -78,6 +78,12 @@ func (c *Client) RunResumeDisposalWorker(ctx context.Context, onError func()) {
 	for ctx.Err() == nil {
 		work, cancel := context.WithTimeout(ctx, executiongrant.CheckpointResumeDisposalPrepareMaxLifetime+100*time.Second)
 		err := c.ReconcileResumeDisposals(work)
+		// CKP-105 S5b: the platform operator's R4 residue disposals share
+		// this worker (and its worker_errors label) with the other
+		// operator disposals.
+		if e := c.ReconcileSuspendResidueDisposals(work); err == nil {
+			err = e
+		}
 		cancel()
 		if err != nil && ctx.Err() == nil && onError != nil {
 			onError()

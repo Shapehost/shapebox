@@ -39,6 +39,9 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-recover" {
 		return h.checkpointOrdinaryRecoveryRequest(w, r, actor, p[0], p[2])
 	}
+	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-suspend-residue-dispose" {
+		return h.checkpointSuspendResidueDisposalRequest(w, r, actor, p[0], p[2])
+	}
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-resume-retire" {
 		return h.checkpointResumeRetirementRequest(w, r, actor, p[0], p[2])
 	}
@@ -157,6 +160,8 @@ func isNodeCheckpointRoute(path string) bool {
 		return true
 	case "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete", "/v1/nodes/checkpoints/resume-retirement-refuse":
 		return true
+	case "/v1/nodes/checkpoints/suspend-residue-next", "/v1/nodes/checkpoints/suspend-residue-authorize", "/v1/nodes/checkpoints/suspend-residue-complete":
+		return true
 	case "/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/resume-failure", "/v1/nodes/checkpoints/suspend-failure", "/v1/nodes/checkpoints/suspend-recovery-probe", "/v1/nodes/checkpoints/suspend-recovery-observed", "/v1/nodes/checkpoints/damage-probe", "/v1/nodes/checkpoints/damage-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
 		return true
 	}
@@ -220,6 +225,9 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/resume-retirement-") {
 		return h.nodeCheckpointResumeRetirementRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/suspend-residue-") {
+		return h.nodeCheckpointSuspendResidueDisposalRequest(w, r)
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/cold-") {
 		return h.nodeCheckpointColdRequest(w, r)

@@ -164,7 +164,7 @@ func transitionCollectEligible(ctx context.Context, tx *sql.Tx, project, node st
 		return transitioned, successor, ErrConflict
 	}
 	var busy bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspend_recovery_required','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, m.ID).Scan(&busy); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspend_recovery_required','suspend_disposed','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, m.ID).Scan(&busy); e != nil {
 		return transitioned, successor, e
 	}
 	if busy {
