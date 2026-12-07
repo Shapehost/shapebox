@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -46,6 +47,14 @@ func TestResumeRetirementRefusalClientBindsCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// Read the request first, as the helper's decoder does. A
+				// server that answers and closes with the request unread
+				// resets the Unix socket (ECONNRESET at the client), which
+				// can lose the 409 body or the whole response (TST-148).
+				if _, err := io.Copy(io.Discard, r.Body); err != nil {
+					http.Error(w, "request", 400)
+					return
+				}
 				if r.URL.Path != checkpointPrefix+"resume-retirement-prepare" {
 					http.Error(w, "route", 404)
 					return
