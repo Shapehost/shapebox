@@ -225,3 +225,32 @@ func TestSEC90FamilyProbeAbsenceBelowPinnedWorkspace(t *testing.T) {
 		})
 	}
 }
+
+// SEC-90 slice 3 review (rv998): the journal's cleanup-record read
+// (readCheckpointCleanupDataAt, used for the .resume-recovery.json records)
+// refuses a record with a second name, as the path form did. Dropping the
+// link-count check passed every helper test.
+func TestSEC90CheckpointCleanupReadRefusesHardLink(t *testing.T) {
+	workspace, journal := sec90Journal(t)
+	name := strings.Repeat("1", 32) + ".resume-recovery.json"
+	if err := os.WriteFile(filepath.Join(journal, name), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j, err := openCheckpointJournal(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	if _, err = j.cleanupData(name); err != nil {
+		t.Fatalf("control: %v", err)
+	}
+	if err = os.Link(filepath.Join(journal, name), filepath.Join(workspace, "second-name")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = j.cleanupData(name); !errors.Is(err, ErrRecoveryRequired) {
+		t.Errorf("a hard-linked cleanup record was read: %v", err)
+	}
+	if _, err = j.cleanupFile(name); !errors.Is(err, ErrRecoveryRequired) {
+		t.Errorf("a hard-linked cleanup record was read with its barrier: %v", err)
+	}
+}
