@@ -323,7 +323,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	// resume. The other node is refused at checkpointNode (403, the unknown
 	// answer); the victim's own node reaches the record and is refused there
 	// (no fence was admitted: 409).
-	{Path: "/v1/nodes/checkpoints/damage-fence-next", Body: authzEmpty},
+	{Path: "/v1/nodes/checkpoints/damage-fence-next", Body: authzEmpty, Reach: reachIdle},
 	{Path: "/v1/nodes/checkpoints/damage-fence-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
 	{Path: "/v1/nodes/checkpoints/damage-fence-complete", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "damage-fence-result"},
 	// A valid transition report of the victim transition's own resume

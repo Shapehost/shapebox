@@ -294,11 +294,11 @@ type HoldCount struct {
 }
 
 // MachineStates mirrors machines_observed_state_check.
-var MachineStates = []string{"pending", "running", "stopped", "deleted", "suspended", "resuming", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered", "reboot_fenced", "reboot_retired"}
+var MachineStates = []string{"pending", "running", "stopped", "deleted", "suspended", "resuming", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered", "reboot_fenced", "reboot_retired", "checkpoint_damaged", "checkpoint_lost", "awaiting_operator_disposal"}
 
 // CheckpointStates mirrors the machine_checkpoints.state CHECK constraint
-// (migration 0091).
-var CheckpointStates = []string{"discovering", "suspending", "suspended", "resuming", "running", "retired", "cleaning", "aborting", "aborted", "collecting", "resume_retiring", "resume_retryable", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "resume_recovering", "suspend_recovery_required"}
+// (migration 0094).
+var CheckpointStates = []string{"discovering", "suspending", "suspended", "resuming", "running", "retired", "cleaning", "aborting", "aborted", "collecting", "resume_retiring", "resume_retryable", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "resume_recovering", "suspend_recovery_required", "damage_fencing", "damage_fenced"}
 
 // SnapshotStates mirrors the disk_snapshots.state CHECK constraint.
 var SnapshotStates = []string{"capturing", "ready", "deleting", "deleted"}

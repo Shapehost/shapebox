@@ -93,7 +93,7 @@ read-only.
 | `agents_cloud_http_streams_active` | gauge | `route_class` (events, websocket): open SSE/WebSocket sessions |
 | `agents_cloud_operation_step_duration_seconds` | histogram | `op_class` (create, start, stop, delete, suspend, resume, restore, checkpoint_transition, checkpoint_maintenance, snapshot_create, snapshot_delete, publication, admin, other), `step` (queue, progress, execute, direct, total), `outcome` (running, succeeded, failed, canceled) |
 | `agents_cloud_machines` | gauge | `state`: closed list of observed states (`machines.MachineStates`) plus `other` |
-| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states. `suspend_recovery_required` (migration 0091) is a failed suspend the probe found cannot be aborted; it is held (CKP-105, alert `AgentsCloudCheckpointSuspendRecoveryRequired`) |
+| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states. `suspend_recovery_required` (migration 0091) is a failed suspend the probe found cannot be aborted; it is held (CKP-105, alert `AgentsCloudCheckpointSuspendRecoveryRequired`). `damage_fencing` and `damage_fenced` (migration 0094) are a damaged checkpoint's fence in flight and done (CKP-10 S2, [checkpoint damage](operator/checkpoint-damage.md)) |
 | `agents_cloud_snapshots` | gauge | `state`: capturing, ready, deleting, deleted |
 | `agents_cloud_storage_holds` | gauge | `kind` (machine, snapshot, publication_staging, restore_staging, checkpoint, cold_source, resume_copy): unreleased holds |
 | `agents_cloud_storage_holds_disk_mib` | gauge | `kind`: disk MiB held by those holds |

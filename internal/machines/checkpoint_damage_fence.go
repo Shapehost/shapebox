@@ -329,8 +329,13 @@ func (s *Store) AuthorizeCheckpointDamageFence(ctx context.Context, leaf *x509.C
 		return zero, e
 	}
 	f, e := scanCheckpointDamageFence(tx.QueryRowContext(ctx, `SELECT `+checkpointDamageFenceColumns+` FROM checkpoint_damage_fences WHERE checkpoint_id=$1 FOR UPDATE`, r.ID))
+	if errors.Is(e, sql.ErrNoRows) {
+		// The node owns the checkpoint (checkpointNode); no fence is
+		// admitted for it.
+		return zero, ErrConflict
+	}
 	if e != nil {
-		return zero, nodeRecord(e)
+		return zero, e
 	}
 	if f.Result != nil || f.CommandSHA256 != hash {
 		return zero, ErrConflict
@@ -368,8 +373,11 @@ func (s *Store) CompleteCheckpointDamageFence(ctx context.Context, leaf *x509.Ce
 		return zero, false, e
 	}
 	f, e := scanCheckpointDamageFence(tx.QueryRowContext(ctx, `SELECT `+checkpointDamageFenceColumns+` FROM checkpoint_damage_fences WHERE checkpoint_id=$1 FOR UPDATE`, r.ID))
+	if errors.Is(e, sql.ErrNoRows) {
+		return zero, false, ErrConflict
+	}
 	if e != nil {
-		return zero, false, nodeRecord(e)
+		return zero, false, e
 	}
 	if !input.ValidFor(f.Command) {
 		return zero, false, ErrConflict
