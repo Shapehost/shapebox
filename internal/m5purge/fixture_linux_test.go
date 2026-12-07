@@ -6,10 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/ccycv/agents-cloud/internal/m3teardown"
 )
@@ -317,6 +322,11 @@ type fixture struct {
 	opts   fixtureOpts
 	// exact: the binding carries its exact rows (the M-B shape).
 	exact bool
+	// keepDir holds the keeper's hard links (see apply); kept maps a
+	// removal index to its link.
+	keepDir string
+	kept    map[int]string
+	keepN   int
 }
 
 func (f *fixture) p(logical string) string { return f.env.path(logical) }
@@ -642,8 +652,77 @@ func (f *fixture) mustPlan() (string, *Plan) {
 	return sha, p
 }
 
+// apply runs Apply with the fixture's inode keeper (TST-147). At each
+// before-unlink fault point (after every check of the file, just before its
+// unlink), once the test's own fault hook lets the unlink go ahead, the
+// keeper hard-links the file the plan names into a directory outside the
+// fixture tree, so the unlink frees the name but not the inode. A resume
+// after a crash between an unlink and its done record checks the removal's
+// recorded (dev, inode) for holders again. Were that inode freed, a file
+// another process creates and holds open (a parallel test binary on a disk
+// filesystem) could get the same number, and the resume would rightly refuse
+// it as held open. A crash at before-unlink itself leaves the file with its
+// one link.
 func (f *fixture) apply(sha string) (*Receipt, error) {
+	inner := f.env.Fault
+	defer func() { f.env.Fault = inner }()
+	f.env.Fault = func(point string) error {
+		if inner != nil {
+			if err := inner(point); err != nil {
+				return err
+			}
+		}
+		if i, ok := strings.CutPrefix(point, "before-unlink:"); ok {
+			return f.keepInode(sha, i)
+		}
+		return nil
+	}
 	return f.env.Apply(context.Background(), sha)
+}
+
+// keepInode hard-links removal index's file into the fixture's keep
+// directory (a second temporary directory on the same filesystem) and
+// records the link in kept.
+func (f *fixture) keepInode(sha, index string) error {
+	n, err := strconv.Atoi(index)
+	if err != nil {
+		return err
+	}
+	p, err := f.env.loadPlan(sha)
+	if err != nil {
+		return err
+	}
+	for _, r := range p.Removals {
+		if r.Index != n {
+			continue
+		}
+		if f.keepDir == "" {
+			f.keepDir = f.t.TempDir()
+			f.kept = map[int]string{}
+		}
+		f.keepN++
+		dst := filepath.Join(f.keepDir, fmt.Sprintf("%d-%d", n, f.keepN))
+		if err = os.Link(f.p(r.Path), dst); err != nil {
+			return fmt.Errorf("test fixture: keep the inode of %s: %w", r.Path, err)
+		}
+		f.kept[n] = dst
+		return nil
+	}
+	return fmt.Errorf("test fixture: no removal %d in the plan", n)
+}
+
+// assertKept requires that the keeper holds removal r's recorded inode
+// (still allocated, linked only from the keep directory), so no other file
+// can have reused its number when a resume checks it for holders.
+func (f *fixture) assertKept(r Removal) {
+	f.t.Helper()
+	var st unix.Stat_t
+	if err := unix.Lstat(f.kept[r.Index], &st); err != nil {
+		f.t.Fatalf("removal %d: no kept link: %v", r.Index, err)
+	}
+	if uint64(st.Dev) != r.Record.Device || st.Ino != r.Record.Inode || st.Nlink != 1 {
+		f.t.Fatalf("removal %d: kept link %d:%d (%d links), want the recorded %d:%d", r.Index, st.Dev, st.Ino, st.Nlink, r.Record.Device, r.Record.Inode)
+	}
 }
 
 // snapshot is every anchor's (bound and retained) full inventory and the

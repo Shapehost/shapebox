@@ -981,7 +981,7 @@ func TestCrashResume(t *testing.T) {
 			for _, pt := range points {
 				t.Run(fmt.Sprintf("%s/%s:%d", md.name, pt, idx), func(t *testing.T) {
 					f := newFixtureMode(t, md.mode)
-					sha, _ := f.mustPlan()
+					sha, plan := f.mustPlan()
 					before := f.snapshot()
 					point := fmt.Sprintf("%s:%d", pt, idx)
 					f.env.Fault = func(p string) error {
@@ -999,6 +999,21 @@ func TestCrashResume(t *testing.T) {
 						expectGone := i < idx || (i == idx && (pt == "after-unlink" || pt == "after-sync"))
 						if gone != expectGone {
 							t.Fatalf("%s after crash: gone=%v", p, gone)
+						}
+					}
+					// The unlinked file's inode stays allocated through the
+					// fixture's keeper, so the resume's holder check cannot meet
+					// another process's file that reused its number (TST-147).
+					if pt == "after-unlink" || pt == "after-sync" {
+						kept := 0
+						for _, r := range plan.Removals {
+							if r.Index == idx {
+								f.assertKept(r)
+								kept++
+							}
+						}
+						if kept != 1 {
+							t.Fatalf("plan has %d removals with index %d", kept, idx)
 						}
 					}
 					f.env.Fault = nil
