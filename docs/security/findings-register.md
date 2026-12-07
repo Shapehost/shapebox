@@ -332,8 +332,8 @@ Still open:
 
 ## Findings fixed during review
 
-**173** register entries were found by a review pass and fixed before or at
-merge. Another 13 review-found entries are still open (listed
+**174** register entries were found by a review pass and fixed before or at
+merge. Another 12 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
