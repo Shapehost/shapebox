@@ -367,7 +367,7 @@ func sec15P4StrictBodies(t *testing.T, raw []byte) (roundTrip []byte, refused ma
 
 func TestSEC15Part4HelperRoutesBindExactlyTheirFamily(t *testing.T) {
 	routes := sec15P4Routes(t)
-	if len(routes) != 12 {
+	if len(routes) != 13 {
 		t.Fatal("routes", len(routes))
 	}
 	for _, r := range routes {
