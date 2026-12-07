@@ -20,6 +20,13 @@
 // gives those verifiers a legacy variant or retires the historical mode that
 // calls them; the historical binaries stay buildable at their pinned commits.
 //
+// Check does not cover the pool host-link alias "agents-cloud:<claim ID>"
+// that the held-network verifiers and the staged-network release match: it
+// is spelled inline in internal/hostruntime and internal/serviceinstall, with
+// no single product source to compare. The slice that renames it gives it
+// one and adds it to ProductNames (until then those verifiers refuse an old
+// host's links, so the failure is closed, but without Check's message).
+//
 // No environment variable belongs to this layout: the historical tools read
 // none outside their tests, and the units they bind set none.
 //

@@ -65,7 +65,7 @@ func TestProductLayoutMatchesFrozen(t *testing.T) {
 	if err := legacylayout.Check(); err != nil {
 		t.Fatal(err)
 	}
-	if len(legacylayout.ProductNames()) < 14 {
+	if len(legacylayout.ProductNames()) < 15 {
 		t.Fatalf("ProductNames lost entries: %d", len(legacylayout.ProductNames()))
 	}
 }
@@ -293,6 +293,49 @@ func TestHistoricalToolsTakeNoLiveName(t *testing.T) {
 	}
 }
 
+// checksLayout: st is if err := legacylayout.Check(); err != nil { return nil, err }.
+func checksLayout(st ast.Stmt) bool {
+	is, ok := st.(*ast.IfStmt)
+	if !ok || is.Else != nil || len(is.Body.List) != 1 {
+		return false
+	}
+	as, ok := is.Init.(*ast.AssignStmt)
+	if !ok || as.Tok != token.DEFINE || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+		return false
+	}
+	errID, ok := as.Lhs[0].(*ast.Ident)
+	if !ok {
+		return false
+	}
+	c, ok := as.Rhs[0].(*ast.CallExpr)
+	if !ok || len(c.Args) != 0 {
+		return false
+	}
+	sel, ok := c.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Check" {
+		return false
+	}
+	if x, ok := sel.X.(*ast.Ident); !ok || x.Name != "legacylayout" {
+		return false
+	}
+	cond, ok := is.Cond.(*ast.BinaryExpr)
+	if !ok || cond.Op != token.NEQ {
+		return false
+	}
+	if l, ok := cond.X.(*ast.Ident); !ok || l.Name != errID.Name {
+		return false
+	}
+	if r, ok := cond.Y.(*ast.Ident); !ok || r.Name != "nil" {
+		return false
+	}
+	ret, ok := is.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 2 {
+		return false
+	}
+	r, ok := ret.Results[1].(*ast.Ident)
+	return ok && r.Name == errID.Name
+}
+
 // TestHistoricalHostAdaptersCheckLayout: each historical real-host adapter
 // refuses to run when the product layout left the frozen one.
 func TestHistoricalHostAdaptersCheckLayout(t *testing.T) {
@@ -311,19 +354,16 @@ func TestHistoricalHostAdaptersCheckLayout(t *testing.T) {
 		if found == nil {
 			t.Fatalf("%s: no NewHost", path)
 		}
+		// Exactly if err := legacylayout.Check(); err != nil { return nil, err }
+		// at the top level of NewHost: a discarded result does not refuse.
 		checked := false
-		ast.Inspect(found.Body, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := c.Fun.(*ast.SelectorExpr); ok {
-					if x, ok := sel.X.(*ast.Ident); ok && x.Name == "legacylayout" && sel.Sel.Name == "Check" {
-						checked = true
-					}
-				}
+		for _, st := range found.Body.List {
+			if checksLayout(st) {
+				checked = true
 			}
-			return true
-		})
+		}
 		if !checked {
-			t.Errorf("%s: NewHost does not call legacylayout.Check", path)
+			t.Errorf("%s: NewHost does not refuse on legacylayout.Check (if err := legacylayout.Check(); err != nil { return nil, err })", path)
 		}
 	}
 }

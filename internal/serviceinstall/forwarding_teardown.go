@@ -480,3 +480,8 @@ var forwardingCgroupRoots = []string{hostruntime.DelegatedCgroupRoot, "/sys/fs/c
 // verifier walks, for the frozen-layout check of the historical lab teardown
 // tools (internal/legacylayout).
 func TeardownCgroupRoots() []string { return append([]string(nil), forwardingCgroupRoots...) }
+
+// TeardownAccountName returns the runtime account name ParsePlan requires,
+// for the frozen-layout check of the historical lab teardown tools
+// (internal/legacylayout).
+func TeardownAccountName() string { return requiredAccount.Name }

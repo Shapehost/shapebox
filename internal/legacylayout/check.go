@@ -35,6 +35,7 @@ func ProductNames() []Name {
 		{"serviceinstall network unit", NetworkUnit, serviceinstall.NetworkUnitName},
 		{"serviceinstall mount target", NodeMountTarget, serviceinstall.TeardownMountTarget},
 		{"serviceinstall helper runtime directory", HelperRuntimeDir, serviceinstall.TeardownRuntimeDir},
+		{"serviceinstall runtime account", RuntimeAccount, serviceinstall.TeardownAccountName()},
 		{"serviceinstall runtime UID", fmt.Sprint(RuntimeUID), fmt.Sprint(serviceinstall.UID)},
 		{"serviceinstall runtime GID", fmt.Sprint(RuntimeUID), fmt.Sprint(serviceinstall.GID)},
 		{"serviceinstall drain cgroup roots", strings.Join(CgroupRoots(), " "), strings.Join(serviceinstall.TeardownCgroupRoots(), " ")},
