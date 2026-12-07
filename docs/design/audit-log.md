@@ -228,7 +228,8 @@ for the first release, keyed to §1:
   `transition_policy.revoke`, `node.maintenance.set`, `publication.collection.reassign`.
 - **lifecycle:** `machine.create`, `machine.stop`, `machine.start`, `machine.delete`,
   `machine.suspend`, `machine.resume`, `checkpoint.discovery.cancel`,
-  `checkpoint.resume.abort`, `checkpoint.machine.delete`, `publication.restore.abort`.
+  `checkpoint.resume.abort`, `checkpoint.damage.fence`, `checkpoint.machine.delete`,
+  `publication.restore.abort`.
 - **guest access:** `exec.start`, `exec_job.start`, `exec_job.cancel`, `terminal.open`,
   `terminal.attach`, `terminal.close`, `desktop.create`, `desktop.attach`, `desktop.revoke`,
   `file.read`, `file.write`, `file_stream.start`, `preview.create`, `preview.revoke`,

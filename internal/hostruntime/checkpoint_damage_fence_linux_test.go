@@ -167,7 +167,10 @@ func TestCheckpointDamageFenceRefusals(t *testing.T) {
 		cmd := f.fenceCommand(t)
 		rebooted := func(context.Context, Profile) (checkpoint.Compatibility, error) {
 			c := f.resume.Manifest.Compatibility
-			c.HostBootID = "01234567-89ab-cdef-0123-456789abcdef"
+			c.HostBootID = "fedcba98-7654-3210-fedc-ba9876543210"
+			if c.HostBootID == f.resume.Manifest.Compatibility.HostBootID {
+				t.Fatal("fixture boot")
+			}
 			return c, nil
 		}
 		if _, e := f.fleet.fenceCheckpointDamageReceipt(ctx, cmd, rebooted, nil); !errors.Is(e, ErrRecoveryRequired) {

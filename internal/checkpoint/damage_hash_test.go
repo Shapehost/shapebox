@@ -185,8 +185,9 @@ func TestDamageDiagnosisIncrementalEqualsUnbounded(t *testing.T) {
 		t.Fatal(e)
 	}
 	resetDamageHashes(t)
-	budgetAfter(t, 1)
+	budgetAfter(t, 4)
 	var got DamageDiagnosis
+	calls := 0
 	for i := 0; ; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 		got, e = s.DiagnoseDamage(ctx, m, DamageTriggerResumePreclaim, damageSourceMatches, damageSourceMatches)
@@ -194,9 +195,13 @@ func TestDamageDiagnosisIncrementalEqualsUnbounded(t *testing.T) {
 		if !errors.Is(e, ErrDamageHashIncomplete) {
 			break
 		}
-		if i > 64 {
+		if i > 100000 {
 			t.Fatal("no progress")
 		}
+		calls = i + 1
+	}
+	if calls < 2 {
+		t.Fatal("the budget never stopped a diagnosis")
 	}
 	if e != nil || !SameDamageObservations(got, full) {
 		t.Fatalf("incremental diagnosis differs: %v\n%+v\n%+v", e, got, full)

@@ -189,7 +189,7 @@ func (s *Store) FenceCheckpointDamage(ctx context.Context, actor, project, machi
 	}
 	var op string
 	var old []byte
-	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256 FROM operations WHERE project_id=$1 AND action='machine.checkpoint.damage_fence' AND idempotency_key=$2`, project, key).Scan(&op, &old)
+	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256 FROM operations WHERE project_id=$1 AND action='machine.checkpoint.damage-fence' AND idempotency_key=$2`, project, key).Scan(&op, &old)
 	if e == nil {
 		if !bytes.Equal(old, hash[:]) {
 			return zero, false, ErrConflict
@@ -263,7 +263,7 @@ func (s *Store) FenceCheckpointDamage(ctx context.Context, actor, project, machi
 	if !command.Valid() {
 		return zero, false, ErrConflict
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.checkpoint.damage_fence',$3,$4,$5)`, op, project, key, hash[:], string(raw)); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.checkpoint.damage-fence',$3,$4,$5)`, op, project, key, hash[:], string(raw)); e != nil {
 		return zero, false, e
 	}
 	body, _ := json.Marshal(command)

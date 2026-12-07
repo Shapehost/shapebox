@@ -184,6 +184,9 @@ var Actions = map[string]Spec{
 	"publication.restore.failed":  {TargetKind: "machine", Actors: nodeActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String, "class": String}},
 	"checkpoint.discovery.cancel": {TargetKind: "checkpoint", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machine_id": String, "suspend_operation_id": String}},
 	"checkpoint.resume.abort":     {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
+	// CKP-10 S2: a project writer's damage fence of a held resume; reason
+	// is the class-level tenant reason.
+	"checkpoint.damage.fence": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String, "reason": String}},
 	"checkpoint.machine.delete":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
 
 	// Checkpoint operator route admissions (design §2.2): one action per

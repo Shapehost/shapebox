@@ -78,7 +78,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 		if e != nil {
 			return empty, false, e
 		}
-		return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.damage.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID))
+		return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID))
 	}
 	var cold *CheckpointColdOperation
 	coldRow, coldErr := scanCold(tx.QueryRowContext(ctx, `SELECT `+coldColumns+` FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1 FOR UPDATE`, machine))

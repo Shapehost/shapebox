@@ -1,12 +1,15 @@
-# Checkpoint damage diagnosis
+# Checkpoint damage diagnosis and fence
 
-Status: slice S1 of the [damaged checkpoint design](../design/checkpoint-damaged-recovery.md)
+Status: slices S1 and S2 of the [damaged checkpoint design](../design/checkpoint-damaged-recovery.md)
 (register [CKP-10](../security/findings-register.md#ckp-10)). This page describes only
 what exists in source: a **read-only** diagnosis of a checkpoint that a resume could not
-use, its record, the operator read and the configured periods. Nothing here fences,
-recovers, collects or disposes of a checkpoint. A damaged checkpoint stays held exactly
-as before: every hold and reservation stays, and the tenant still sees the machine
-`resuming` (the tenant states and actions are slice S2).
+use, its record and the operator read (S1); the **damage fence** a project writer asks
+for, the tenant states `checkpoint_damaged`, `checkpoint_lost` and
+`awaiting_operator_disposal`, and the platform-account attribution while an operator is
+awaited (S2); and the configured periods. Nothing here recovers, collects or disposes of
+a checkpoint: every disk and checkpoint hold stays until a later slice's receipt (cold
+restart S3, typed damaged collection S4, operator disposal S5). There is no reset (owner
+decision Q2).
 
 ## When a diagnosis runs
 
@@ -50,6 +53,99 @@ logs `checkpoint_damage_probe` with `outcome=observed` and the class, or
 The diagnosis never changes the delivery's result, the machine, the checkpoint or any
 hold.
 
+### Large disks
+
+A diagnosis hashes every publication object and the source owner's disk pair in full,
+under the owner's lifecycle lock, and must answer inside its 30-second window. A disk of
+tens of GiB cannot be hashed in one window, so the hashing is incremental: each call
+hashes until five seconds before its deadline, keeps the partial SHA-256 state in the
+helper's memory, and the probe answers `helper_unavailable`. The node asks again after
+its 60-second spacing and the next call resumes from the saved offset; a large disk
+therefore needs several attempts before its first diagnosis is recorded. The saved
+state is bound to the file's device, inode, size, mode, owner, group, link count, mtime
+and ctime, so any change to the file starts its hash over; only files whose ctime is at
+least one second old are saved; entries expire after an hour, at most 64 are kept, and
+nothing is written to disk (a helper restart starts over). The lifecycle lock is held
+for one bounded call at a time, never for the whole hash, and the node holds its
+delivery lock only for the probe it is waiting on.
+
+## Fence
+
+When the latest recorded diagnosis of a held resume has a damage class (D1–D7; never
+`intact`, never `unclassified`), a project writer (owner, admin or operator) may fence
+it:
+
+```
+POST /v1/projects/<project>/machines/<machine>/checkpoint-damage-fence {"key": "<idempotency key>"}
+```
+
+The web UI shows it as **Stop held resume — damaged checkpoint**. It is admitted only
+while the resume is the machine's current, pre-claim resume with its compute held, no
+refusal observation, no abort and no earlier fence. A D5 read failure is fenced only
+once it is persistent (§6 Q4e: the configured number of diagnoses, each the configured
+spacing after the one before, all unreadable for the same objects and errno classes);
+until then the machine stays held and the UI says the checkpoint is checked again. The
+answer carries the operation, the class-level reason and whether disk data is preserved,
+never the diagnosis. The fence is idempotent by key; a second fence of the same resume
+is refused (409).
+
+The node delivers the fence from its own queue (`/v1/nodes/checkpoints/damage-fence-next`,
+then `-authorize` and `-complete`), with a 30-second grant of scope
+`linux_checkpoint_damage_fence` bound to the fence operation. The helper
+(`checkpoints/damage-fence`, through the same damage admission as the probe):
+
+1. re-runs the diagnosis under the lifecycle lock and requires exactly the same
+   observations (everything but the time). Changed damage refuses: a new diagnosis is
+   needed;
+2. requires the resume pre-claim: no resume, abort or cold record for it, no launch
+   marker, no checkpoint deletion in progress, and an ownership journal in phase
+   `source_exited` revision 1;
+3. requires the checkpoint's own host and boot (no old-boot fence, §6 Q6);
+4. publishes `persistent-checkpoints/<resume>.damage-fenced.json` and answers its
+   receipt.
+
+From then on the owner refuses every resume, abort, cold recovery, transition launch and
+other legacy mutation. A helper of an older release refuses the unknown record, and so
+does the reboot inventory: an owner with a fence is not registrable after a reboot until
+a later slice adds its adapter (fail closed). A lost response is recovered by exactly one
+lookup (`checkpoints/damage-fence-lookup`); a re-delivered command answers the helper's
+own receipt.
+
+On completion the control plane cancels the resume, releases its compute (as an abort
+does), keeps every disk and checkpoint hold, and records a `machine.checkpoint_damaged`
+event on the fence operation. The machine shows:
+
+| Observed state | Meaning | Tenant action in S2 |
+| --- | --- | --- |
+| `checkpoint_damaged` | An authentic disk pair exists (§2.3) | Delete, if the bytes wait for an operator (below); cold restart is slice S3 |
+| `checkpoint_lost` | No authentic disk pair exists | Delete, if the bytes wait for an operator; otherwise none until S4 |
+| `awaiting_operator_disposal` | The tenant deleted it; a platform operator must remove the held bytes (S5) | None |
+
+The tenant sees the class-level reason (`artifact_damaged`, `artifact_missing`,
+`artifact_unreadable`, `legacy_checkpoint`, `integrity_suspect`) in
+`checkpoint_damage` of the machine list, in the fence operation's observed state and in
+the event; never a class, path, inode, errno or CKP-12 text (Q1).
+
+## Quota while awaiting an operator
+
+The bytes of a D4, D6 or D7 checkpoint, and of a D3 with an unexplained extra name, wait
+for a platform operator. A project writer's `checkpoint-delete` of such a fenced machine
+records the deletion and moves the machine to `awaiting_operator_disposal`. From then on
+the machine's checkpoint-bound holds (its machine reservation, checkpoint reservations,
+cold-recovery source disks and resume copy holds) are charged to the **platform
+account**, not the project's quota (owner decision Q7): the project's admissions no
+longer count them. The rows stay unreleased, so node and fleet capacity still count
+them, and the ordinary machine delete still refuses while a checkpoint hold remains
+(§4.2): no deletion receipt stands for storage an operator still holds. The holds are
+released only by the operator disposal's receipt (S5). Snapshots, publication staging
+and restore references stay the tenant's.
+
+A delete of a fenced typed class (D1, D2, D3 without a foreign name, D5) is refused until
+the typed damaged collection (S4).
+
+The operator read lists each fence of the machine in `fences[]`: its class, reason,
+state and `quota_attribution` (`project` or `platform`).
+
 ## Reading diagnoses
 
 A platform administrator reads the recorded diagnoses of one machine:
@@ -68,7 +164,8 @@ diagnoses, newest first, and one summary per checkpoint:
 | `checkpoints[].latest_class` | The class of the newest diagnosis |
 | `checkpoints[].d5_persistent` | Whether a read failure is persistent under the configured rule (§6 Q4e) |
 | `checkpoints[].recovery_source` | `owner_disks` when the source owner's pair matches the manifest, `checkpoint_disks` when the checkpoint's own root and data were read intact and the class is not a tamper signal, empty when no authentic pair exists |
-| `checkpoints[].tenant_notice` | What slice S2 will show the tenant: the class-level `reason` and `disk_data_preserved` |
+| `checkpoints[].tenant_notice` | What the tenant is shown: the class-level `reason` and `disk_data_preserved` |
+| `fences[]` | The machine's damage fences: class, reason, state (`fencing`, `fenced`, `awaiting_operator_disposal`) and `quota_attribution` |
 | `policy` | The configured periods below |
 
 The design's tenant-visible reasons are `artifact_damaged` (D1, D2), `artifact_missing`
@@ -89,17 +186,19 @@ of the machine row; nothing prunes them today.
 ## Configuration
 
 The optional `checkpoint_damage` object of the control-plane configuration holds the
-periods of §6 Q4 in seconds. An omitted field keeps the decided default. The control
+periods of §6 Q4 in seconds. An omitted field keeps the decided default. The decided
+values are **floors** (a plan expiry is a ceiling): configuration may lengthen a waiting
+period or a retention, or shorten a plan's life, never weaken a decision. The control
 plane refuses to start with a value outside the bounds.
 
 | Key | Default (decision) | Bounds | Used by |
 | --- | --- | --- | --- |
-| `operator_disposal_min_age_seconds` | 604800, 7 days (Q4a) | 1 to 90 days | operator disposal, slice S5 |
-| `forensic_hold_seconds` | 2592000, 30 days (Q4b) | 1 to 365 days | D4/D7 forensic hold, slice S5 |
-| `operator_plan_expiry_seconds` | 900, 15 minutes (Q4c) | 60 to 3600 | operator disposal plans, slice S5 |
+| `operator_disposal_min_age_seconds` | 604800, 7 days (Q4a) | 7 to 90 days | operator disposal, slice S5 |
+| `forensic_hold_seconds` | 2592000, 30 days (Q4b) | 30 to 365 days | D4/D7 forensic hold, slice S5 |
+| `operator_plan_expiry_seconds` | 900, 15 minutes (Q4c) | 60 to 900 | operator disposal plans, slice S5 |
 | `record_retention_seconds` | 31536000, 1 year (Q4d) | 1 to 10 years | the floor for any later pruning |
-| `d5_diagnoses` | 3 (Q4e) | 2 to 10 | `d5_persistent` |
-| `d5_spacing_seconds` | 600, 10 minutes (Q4e) | 60 to 86400 | `d5_persistent`, and the minimum time between two diagnoses of one checkpoint |
+| `d5_diagnoses` | 3 (Q4e) | 3 to 10 | `d5_persistent` and the fence of a read failure |
+| `d5_spacing_seconds` | 600, 10 minutes (Q4e) | 600 to 86400 | `d5_persistent`, the fence of a read failure, and the minimum time between two diagnoses of one checkpoint |
 
-Typed damaged collection has no minimum age (Q4a), so it has no key. Only the D5 rule
-and the spacing act in S1; the other periods are read by the later slices named above.
+Typed damaged collection has no minimum age (Q4a), so it has no key. The D5 rule and the
+spacing act in S1 and S2; the other periods are read by the later slices named above.

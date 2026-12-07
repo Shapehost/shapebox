@@ -82,6 +82,10 @@ var rebootFenceExemptTables = map[string]string{
 	// through checkpointNode, which refuses a reboot-fenced machine.
 	"checkpoint_damage_probes":    "pending read-only damage probe challenge; grants only an observation, changes nothing",
 	"checkpoint_damage_diagnoses": "read-only damage diagnosis of a checkpoint; evidence only, grants and changes nothing",
+	// Damage fences (0094, CKP-10 S2) carry the machine table's fence
+	// function (reject_reboot_fenced_machine_write) on every write; DELETE is
+	// refused by their retention guard first.
+	"checkpoint_damage_fences": "damage fence of a machine's pre-claim resume; own reboot fence trigger",
 	// Dead-VMM observations (0077, INS-40) are a node's typed exit class of
 	// its own machine's current incarnation. The only writer calls
 	// rebootUnfenced, which refuses a reboot-fenced machine.

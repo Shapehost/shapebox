@@ -41,7 +41,7 @@ CREATE TABLE checkpoint_damage_fences (
  node_id text NOT NULL REFERENCES nodes(id),
  resume_operation_id text NOT NULL UNIQUE,
  operation_id text NOT NULL UNIQUE REFERENCES operations(id),
- challenge_id text NOT NULL REFERENCES checkpoint_damage_diagnoses(challenge_id),
+ challenge_id text NOT NULL CHECK(challenge_id ~ '^[0-9a-f]{32}$'),
  class text NOT NULL CHECK(class IN ('d1_same_inode_digest','d2_digest_mismatch','d3_missing_or_extra','d4_substituted','d5_unreadable','d6_legacy','d7_invalid_provenance')),
  reason text NOT NULL CHECK(reason IN ('artifact_damaged','artifact_missing','artifact_unreadable','legacy_checkpoint','integrity_suspect')),
  disk_data_preserved boolean NOT NULL,
@@ -76,4 +76,4 @@ BEGIN
 END $$;
 CREATE TRIGGER checkpoint_damage_fence_immutable BEFORE UPDATE OR DELETE ON checkpoint_damage_fences FOR EACH ROW EXECUTE FUNCTION guard_checkpoint_damage_fence();
 CREATE TRIGGER checkpoint_damage_fence_truncate BEFORE TRUNCATE ON checkpoint_damage_fences FOR EACH STATEMENT EXECUTE FUNCTION refuse_retained_history_truncate();
-CREATE TRIGGER reboot_fence_checkpoint_damage_fences BEFORE INSERT OR UPDATE ON checkpoint_damage_fences FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
+CREATE TRIGGER reboot_fence_checkpoint_damage_fences BEFORE INSERT OR UPDATE OR DELETE ON checkpoint_damage_fences FOR EACH ROW EXECUTE FUNCTION reject_reboot_fenced_machine_write();
