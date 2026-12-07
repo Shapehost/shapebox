@@ -79,7 +79,7 @@ digests. #445 pinned this premise on the real admission transaction
 | B5 | Per-command generation | Each routed command must have `c.NodeGeneration == OldGenerationSHA256` (`internal/machines/reboot_ownership.go:207`). |
 | B6 | Closure, progress, supersede, collection scope | `RebootOwnershipClosure.OldGenerationSHA256` (`internal/machines/reboot_ownership.go:23-44`, `:106`). Progress equality (`:280`). The retirement predecessor (`internal/machines/reboot_retirement.go:247`) and `RebootRetirementCommand.Supersedes` (`internal/hostruntime/reboot_retirement.go:482`). The collection's registration match on the CP (`internal/machines/reboot_collection.go:278`) and on the host (`internal/hostruntime/reboot_collection.go:292`). |
 | B7 | Cleaned owners | `rebootCleanedOwner` requires an incarnation on `OldGenerationSHA256` (`internal/machines/reboot_cleaned_owner.go:41`). It requires the accepted *ordinary* cleanup's source and resume identity to name it (`:63`). |
-| B8 | Host inventory request | `RecoveryInventoryRequest.OldGeneration` (`internal/hostruntime/reboot_inventory.go:252-266`). The retirement executor rebuilds it from the command (`internal/hostruntime/reboot_retirement_authority.go:118`), and so does the collection executor (`internal/hostruntime/reboot_collection_linux.go:427`). |
+| B8 | Host inventory request | `RecoveryInventoryRequest.OldGeneration` (`internal/hostruntime/reboot_inventory.go:261-275`). The retirement executor rebuilds it from the command (`internal/hostruntime/reboot_retirement_authority.go:118`), and so does the collection executor (`internal/hostruntime/reboot_collection_linux.go:427`). |
 | B9 | Host record generation checks | Suspend intent `Source.NodeGenerationSHA256 != q.OldGeneration.hash()` (`internal/hostruntime/reboot_inventory_linux.go:658`). The collection family (`internal/hostruntime/reboot_inventory_collections_linux.go:69`). The resume retirement source (`internal/hostruntime/reboot_inventory_resume_retirement_linux.go:150`). The ordinary resume source (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:236`). Qualification receipts on the root (`internal/hostruntime/reboot_inventory_qualification_linux.go:30-37`, `:77-80`). |
 | B10 | Host boot and root checks | Prepared `BootID` (`internal/hostruntime/reboot_inventory_linux.go:592`). Ordinary prepared `BootID` (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:252`). Pool prepared `BootID` (`internal/hostruntime/reboot_inventory_qualification_pool_linux.go:22`). Manifest `HostBootID` (`internal/hostruntime/reboot_retirement.go:496`). Root identity (`internal/hostruntime/reboot_inventory_linux.go:214-219`). Workspace device in plans (`internal/hostruntime/reboot_inventory_collections_linux.go:108`, `:114`; `internal/hostruntime/reboot_inventory_resume_retirement_linux.go:170`; `internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:286`, `:484`). Lane binding (`internal/hostruntime/reboot_inventory_linux.go:255-265`). |
 | B11 | Transition history | Refused before any owner record is bound. Families are refused during the walk (`internal/hostruntime/reboot_inventory_linux.go:95-98`). Phases and v3 metadata are refused right after it (`:248`, `internal/hostruntime/reboot_inventory_transition_linux.go:50-66`), with reason `transition_history_cross_generation` (`internal/hostruntime/reboot_inventory.go:15-29`). |
@@ -692,14 +692,14 @@ typed reason.
 
 - **`collected` (G1).** In executor order (F5 lists the writers):
   - `<op>.transition-execution.json`, decoded and checked with the projection's own rule
-    (`internal/hostruntime/checkpoint_projection.go:303-314`): grant scope, digest,
+    (`internal/hostruntime/checkpoint_projection.go:325-336`): grant scope, digest,
     `NodeGenerationSHA256 = target`;
   - the route `fleet/<op>.json`;
   - the store's version 3 ownership chain from `ClaimTransitionResume`
     (`internal/checkpoint/ownership_transition.go:201`) through collection;
   - `<op>.transition-resume-intent.json` and `<op>.transition-resumed.json`
-    (`checkpoint_projection.go:327-338`);
-  - zero or more predecessor disposals (`checkpoint_projection.go:278-286`) with their
+    (`checkpoint_projection.go:349-360`);
+  - zero or more predecessor disposals (`checkpoint_projection.go:300-308`) with their
     family records;
   - the successor's ordinary suspend records on the target generation;
   - the store's version 3 collection intent and receipt (`checkpoint.CollectTransition`,
@@ -739,7 +739,7 @@ typed reason.
 The raw `ContentSHA256` stays as it is today. Signature verification of retained grants
 on the host is an optional extra (Q5). The CP digest binding is the authority, in line
 with the projection's note that it "is conservative metadata, not signature authority"
-(`internal/hostruntime/checkpoint_projection.go:309-310`).
+(`internal/hostruntime/checkpoint_projection.go:331-332`).
 
 **Source-scan guard.** `TestRebootInventoryTransitionPhasesClassified` moves each bound
 phase from "pending" to "bound for class X". It keeps refusing any `.transition-` string
@@ -1121,7 +1121,7 @@ Steps 1 and 2 are blocked by none of them.
 | Q2 | **Issued, expired, unrecorded attempts** (`transition_delivery_uncertain`: at least one grant row, all expired, no host record) | (a) Stay held. (b) Accept with an explicit operator acknowledgement row. (c) Accept on host absence alone. | **(a).** Host absence is only node-asserted, and a lost dirent before the directory fsync is real absence after an execution grant (F6). (b) needs its own reviewed contract. | none (stays refused) |
 | Q3 | **Completeness source and set bound** | Source: (a) every accepted qualification of the node with the anchor's boot ID and lane identity, including retired and expired rows; (b) only unretired rows. Bound: n ≤ 4, or larger. Lane identity: (device, inode), so a lane directory recreated within one boot counts as a different root. | **(a), n ≤ 4, (device, inode).** Any accepted generation can carry incarnations. More than 4 helper generations in one boot refuses, and the root stays held. | 3 |
 | Q4 | **Non-transition straddles** (restart, `internal/machines/restart.go:108-175`; cold recovery, `internal/machines/checkpoint_cold.go:149-259`; both move a machine onto the current generation) | (a) Refuse, `generation_straddle_untyped`. (b) Accept a straddle at restart or cold recovery when both generations are set members and the command is typed. | **(a).** No typed cross-generation proof exists for these. (b) is a separate contract. | 3 |
-| Q5 | **Retained grant signatures in the read-only inventory** | (a) The CP digest binding of `.transition-execution.json` to its exact grant row is the authority. (b) The inventory also verifies the signature with the issuer key. | **(a).** The projection already says this is metadata, not signature authority (`internal/hostruntime/checkpoint_projection.go:309-310`). (b) adds a key dependency to a read-only path. | 5 |
+| Q5 | **Retained grant signatures in the read-only inventory** | (a) The CP digest binding of `.transition-execution.json` to its exact grant row is the authority. (b) The inventory also verifies the signature with the issuer key. | **(a).** The projection already says this is metadata, not signature authority (`internal/hostruntime/checkpoint_projection.go:331-332`). (b) adds a key dependency to a read-only path. | 5 |
 | Q6 | **Cgroup identity across members** | (a) Set validity clears cgroup identity for every member. (b) Members may differ in cgroup only if some accepted transition between them had `AllowCgroupRecreation=true`. Otherwise cgroup must be equal. | **(b)** for transition-linked members. For G4 peers with no transition link, require equal cgroup. That is stricter than the current draft's (a), and it closes a "cgroup changed without a policy" path. | 3 |
 | Q7 | **Acknowledged but uncollected `transition_running`** | (a) Stay held. (b) Retirement-only acceptance, with a rule for the source checkpoint's unreleased hold. | **(a)** until a separate design defines the hold rule. | none |
 | Q8 | **Repeated helpers in one boot** | Rollback to an *identical* generation yields the same digest, so it is one member and already fine. The question is only A → B → A′, where A′ has helper A but a different cgroup or another field. (a) Refuse: members need pairwise distinct helpers. (b) Allow repeated helpers when the members differ in cgroup. | **(a).** It keeps "helper → member" a function, so evidence maps to exactly one member. | 3 |
