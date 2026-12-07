@@ -252,3 +252,52 @@ func TestDamageD5Persistence(t *testing.T) {
 		t.Fatal("invalid policy accepted")
 	}
 }
+
+// S2: which diagnoses a fence may act on, which classes wait for an
+// operator, and that a re-run diagnosis is compared on everything but time.
+func TestDamageFenceableAndOperatorClasses(t *testing.T) {
+	cases := []struct {
+		name               string
+		states             map[string]string
+		dir                DirectoryObservation
+		fenceable, operator bool
+	}{
+		{"intact", nil, DirectoryObservation{}, false, false},
+		{"d1", map[string]string{MemoryFileName: ObjectDigestMismatch}, DirectoryObservation{}, true, false},
+		{"d2", map[string]string{RootFileName: ObjectDigestMismatch}, DirectoryObservation{}, true, false},
+		{"d3 missing", map[string]string{StateFileName: ObjectMissing}, DirectoryObservation{}, true, false},
+		{"d3 foreign", nil, DirectoryObservation{Foreign: []string{strings.Repeat("a", 64)}}, true, true},
+		{"d4", map[string]string{RootFileName: ObjectSubstituted}, DirectoryObservation{}, true, true},
+		{"d5", map[string]string{DataFileName: ObjectUnreadable}, DirectoryObservation{}, true, false},
+		{"d6", map[string]string{ProvenanceObjectName: ObjectMissing}, DirectoryObservation{}, true, true},
+		{"d7", map[string]string{ProvenanceObjectName: ObjectDigestMismatch}, DirectoryObservation{}, true, true},
+		{"unclassified", map[string]string{OwnershipObjectName: ObjectDigestMismatch}, DirectoryObservation{}, false, false},
+	}
+	for _, c := range cases {
+		d := damageFixture(t, c.states, c.dir, SourceDiskMatches, SourceDiskMatches)
+		if DamageFenceable(d) != c.fenceable || DamageOperatorDisposal(d) != c.operator {
+			t.Errorf("%s (%s): fenceable %v operator %v", c.name, d.Class, DamageFenceable(d), DamageOperatorDisposal(d))
+		}
+	}
+	d := damageFixture(t, map[string]string{MemoryFileName: ObjectDigestMismatch}, DirectoryObservation{}, SourceDiskMatches, SourceDiskMatches)
+	later := d
+	later.ObservedAt = later.ObservedAt.Add(time.Hour)
+	if !SameDamageObservations(d, later) {
+		t.Fatal("the time of observation was compared")
+	}
+	other := d
+	other.Objects[0].Observed = &ObjectIdentity{Device: 9, Inode: 99, Bytes: 4096, Mode: 0100600, Links: 1, SHA256: strings.Repeat("c", 64)}
+	if SameDamageObservations(d, other) {
+		t.Fatal("another observed identity of the same class compared equal")
+	}
+	source := d
+	source.SourceRoot = SourceDiskObservation{Status: SourceDiskDiffers}
+	if SameDamageObservations(d, source) {
+		t.Fatal("another source pair status compared equal")
+	}
+	broken := d
+	broken.Class = DamageD2
+	if SameDamageObservations(d, broken) || DamageFenceable(broken) {
+		t.Fatal("an invalid diagnosis compared or was fenceable")
+	}
+}
