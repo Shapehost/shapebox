@@ -798,6 +798,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	suspendRecovery := c.suspendRecoveryAdvertised()
 	suspendAbort := c.suspendAbortAdvertised()
 	suspendDisposal := c.suspendResidueDisposalAdvertised()
+	damageFence := c.checkpointDamageFenceAdvertised()
 	c.mu.Unlock()
 	caps := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "logical_cpus": runtime.NumCPU(), "reported_only": true}
 	if info, err := os.Stat("/dev/kvm"); err == nil {
@@ -822,6 +823,11 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	// node that advertises its delivery.
 	if suspendDisposal {
 		caps[machines.SuspendResidueDisposalCapability] = 1
+	}
+	// CKP-10 S2: the CP admits a damage fence only for a node that
+	// advertises its delivery.
+	if damageFence {
+		caps[machines.CheckpointDamageFenceCapability] = 1
 	}
 	// REL-05 A2: report the compiled epoch and the node floor, raising the floor
 	// first when that is due. A failed raise is retried at the next heartbeat; the

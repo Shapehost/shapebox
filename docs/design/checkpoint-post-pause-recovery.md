@@ -160,7 +160,7 @@ disk, and it is already treated as a fence.
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:15-30`; `internal/hostruntime/persistent.go:99`, `:273` |
 | Helper shutdown | an uncertain suspend reports `ErrRecoveryRequired`. The deferred fence kills the live child and keeps the intent | `internal/hostruntime/persistent_checkpoint_shutdown.go:53-58`, `:17-25` |
 | Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:971-973` (the suspend records are read at `:653-668`; the neighbouring `:907-911` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:907` |
-| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:729-731`, `:946`; `internal/machines/checkpoint_delivery.go:410` |
+| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:733-735`, `:950`; `internal/machines/checkpoint_delivery.go:410` |
 
 ### 1.4 Facts the design relies on
 
@@ -179,10 +179,10 @@ disk, and it is already treated as a fence.
   Up to `CheckpointExit` the source VMM is the one live execution.
 - **The capture is never adopted silently** (`internal/hostruntime/checkpoint_backend.go:16-18`).
 - **Suspend failures are already logged**, as one bounded `checkpoint_suspend_failure` event
-  (`internal/localhelper/runtime_checkpoint.go:237-249`). The class comes from the resume
+  (`internal/localhelper/runtime_checkpoint.go:241-253`). The class comes from the resume
   diagnostic, and the stage is always `unknown` (`internal/hostruntime/failure_cause.go:114-128`).
   The 409 response carries no cause header. Resume does carry one
-  (`internal/localhelper/runtime_checkpoint.go:267-270`).
+  (`internal/localhelper/runtime_checkpoint.go:271-274`).
 - **Grants** bind scope, command digest, node, node generation and operation
   (`internal/machines/checkpoint_delivery.go:182`; SEC-15). The suspend grant lasts at most 30 s.
 - **Historical authority already exists.** `checkpointRecoveryCurrent` reports a loss without
@@ -262,7 +262,7 @@ Two variants:
   safely.
 - *Authority.* **A-inline has none.** The suspend grant lasts at most 30 s, and the failing call's
   context is already canceled when the snapshot timed out
-  (`internal/localhelper/runtime_checkpoint.go:233`). Rolling back after that would be a helper
+  (`internal/localhelper/runtime_checkpoint.go:237`). Rolling back after that would be a helper
   acting on a guest without a valid grant. A-inline would also change the outcome of an operation
   the CP still believes is in progress. Rejected. **A-commanded** gets fresh authority from B.
 
@@ -336,7 +336,7 @@ admission, authorize, helper action, complete.
 
 **Crash consistency.** The CP rows commit in single transactions. The node keeps `Intent=true`
 before the helper call, then uses one lookup after a lost response. This is the CKP-18/CKP-100
-pattern (`internal/nodeclient/checkpoint.go:972-980`). See §4.5.
+pattern (`internal/nodeclient/checkpoint.go:976-984`). See §4.5.
 
 **Wire and migration.** These are listed in §4.6. Every addition is optional. Old peers either never
 see it (gated by a capability) or refuse it, which fails closed.
@@ -536,15 +536,15 @@ lookup after a lost response.
   `.suspend-failed.json`.
   - A suspend intent with an aborted or failed receipt is **settled**. It does not set `active`, and
     it does not count the `2 × (memory + disk + 64)` capture budget
-    (`internal/hostruntime/checkpoint_projection.go:555-565`).
+    (`internal/hostruntime/checkpoint_projection.go:602-612`).
   - An abort intent without a receipt sets `active`.
-- `sourceSeen` (`:556-558`) allows any number of settled suspends per source and at most one
+- `sourceSeen` (`:603-605`) allows any number of settled suspends per source and at most one
   unsettled one. `Suspend`'s refusal loop (`persistent_checkpoint_manager.go:108-112`) skips settled
   intents. So **a new suspend of the same running source, with a new checkpoint ID and operation, is
   admitted**.
 - `Suspend` and `Publish` refuse any command whose `SuspendOperationID` or `CheckpointID` matches a
   settled one. The aborted ID never publishes.
-- `checkpointOpenLocked` and `currentSuspendedCapture` (`checkpoint_projection.go:1032-1086`) ignore
+- `checkpointOpenLocked` and `currentSuspendedCapture` (`checkpoint_projection.go:1079-1133`) ignore
   settled intents.
 - **The lifecycle fence cannot stay as it is.** `checkpointLifecycleFence`
   (`checkpoint_lifecycle_fence.go:24-67`) refuses whenever `persistent-checkpoints/` holds any
@@ -615,10 +615,10 @@ header.
 
 | Combination | Behaviour |
 | --- | --- |
-| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:813-826`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:735-736`) |
+| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:814-827`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:739-740`) |
 | Old CP, new node | `suspend-failure` and the probe answer 404. The node logs `unsupported` and drops them, as the CKP-12 report does (`internal/nodeclient/checkpoint_resume_failure.go:76-90`). Suspend retries stop on `intent_retained` either way, because they cannot succeed |
 | New node, old helper | the helper routes answer 404. The node logs it, and the checkpoint stays held |
-| Old helper on new on-disk records (downgrade) | unknown suffixes make the projection refuse (`internal/hostruntime/checkpoint_projection.go:482-483`), and REV_S3's reboot inventory refuses too. Fail closed |
+| Old helper on new on-disk records (downgrade) | unknown suffixes make the projection refuse (`internal/hostruntime/checkpoint_projection.go:508-509`), and REV_S3's reboot inventory refuses too. Fail closed |
 | Old CLI or UI | the new states are unknown strings, and no action is offered |
 
 ## 5. Reboot inventory and teardown (CKP-06, CKP-02)

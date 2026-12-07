@@ -46,6 +46,10 @@ func transitionLaunchSourceFenceIn(ctx context.Context, j *checkpointJournal, p 
 		return ErrRecoveryRequired
 	}
 	suspended, found := g.suspended[c.Manifest.Source.SuspendOperationID]
+	// CKP-10 S2: a damage-fenced capture is never transitioned.
+	if g.checkpointDamageFenced(c.Manifest.Source.SuspendOperationID) {
+		return ErrRecoveryRequired
+	}
 	if !ok || !found || checkpoint.OwnershipSHA256(owner) != checkpoint.OwnershipSHA256(c.PriorOwnership) || suspended.Manifest.SHA256() != c.ManifestSHA256 || owner.SourceExit == nil || *owner.SourceExit != suspended.SourceExit {
 		return ErrRecoveryRequired
 	}
@@ -58,6 +62,9 @@ func transitionLaunchSourceFenceIn(ctx context.Context, j *checkpointJournal, p 
 	again, err := readCheckpointAccountingProjectionJ(ctx, j, p)
 	if err != nil {
 		return err
+	}
+	if again.checkpointDamageFenced(c.Manifest.Source.SuspendOperationID) {
+		return ErrRecoveryRequired
 	}
 	if claimed {
 		if again.transitionOwners[c.Manifest.Source.SuspendOperationID].SHA256() != typed.SHA256() {

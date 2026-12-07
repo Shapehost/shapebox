@@ -371,7 +371,8 @@ func (m *PersistentManager) resume(ctx context.Context, c ResumeCommand, observe
 	if err != nil {
 		return zero, err
 	}
-	if len(graph.aborts) != 0 {
+	// CKP-10 S2: a damage fence of this owner refuses every resume.
+	if len(graph.aborts) != 0 || len(graph.damageFenced) != 0 {
 		return zero, ErrRecoveryRequired
 	}
 	// A transition-consumed capture is never resumed again; only its settled

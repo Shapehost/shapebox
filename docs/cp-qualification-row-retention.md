@@ -96,7 +96,7 @@ must ship in the same release (§3).
    challenge refused by control plane (HTTP 409)`.
 3. On every later heartbeat the agent sends the same key, which is refused
    again. No new row and no new archive are written.
-4. `RotationDue`/`Rotate` (`cmd/node-agent/main.go:605`, `nodeclient/rotation.go:270-288`) run before
+4. `RotationDue`/`Rotate` (`cmd/node-agent/main.go:606`, `nodeclient/rotation.go:270-288`) run before
    the heartbeat and never consult qualification. `enrollment/rotation.go`
    has no row cap. **The certificate keeps rotating.**
 5. Within 15 minutes of the last acceptance (`internal/enrollment/qualification.go:190`), the CP
@@ -155,7 +155,7 @@ Nothing prunes this directory.
 
 The refusal is a **plain error**, not a typed deferral. It comes back from
 `prepareQualificationLocked` through `qualify`, and
-`qualificationHeartbeatError` passes it through unchanged. `cmd/node-agent/main.go:696`
+`qualificationHeartbeatError` passes it through unchanged. `cmd/node-agent/main.go:697`
 then returns it because it is neither accepted nor retryable. The agent
 **exits 1**. The next start finds the same full directory and exits again,
 until systemd's start limit stops the unit. Rotation stops, and the 1-h

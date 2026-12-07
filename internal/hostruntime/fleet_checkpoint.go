@@ -288,6 +288,10 @@ func checkpointRoutePending(v fleetEntry, g checkpointProjection) bool {
 	if r, ok := g.aborted[v.OperationID]; ok && r.Command.Resume.SHA256() == v.CommandSHA256 {
 		return false
 	}
+	// CKP-10 S2: a damage-fenced resume never runs; its route is settled.
+	if r, ok := g.damageFenced[v.OperationID]; ok && r.Command.Resume().SHA256() == v.CommandSHA256 {
+		return false
+	}
 	if v.OperationID == v.Owner {
 		return false
 	}

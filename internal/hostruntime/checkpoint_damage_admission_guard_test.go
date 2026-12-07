@@ -6,17 +6,28 @@ import (
 )
 
 // TestCheckpointDamageAdmissionCallerGuard: the damage admission (CKP-117)
-// tolerates the probed capture's unreadable metadata, so its projection may
-// admit only the read-only diagnosis. Each step may be named only by the one
-// function listed for it: a second product caller (a claim, an abort, a
-// collection, S2's fence) must be reviewed and listed here.
+// tolerates the probed capture's unreadable metadata, so only reviewed
+// callers may use it. Each step may be named only by the functions listed
+// for it, each exactly once.
+//
+// CKP-10 S2 review: the damage fence and its lookup are listed. The fence
+// truly needs the tolerance: a manifest, missing-entry, foreign-name or
+// substituted-directory checkpoint (D2, D3, D4) cannot pass the strict
+// projection, so a strict fence could never fence it and its machine would
+// stay held with no path; the lost-response lookup must read the same
+// receipt the fence wrote. Both stay bounded: they write only the fence
+// receipt in persistent-checkpoints, never the store; the re-run diagnosis
+// reads under checkpoint.ReadOnlyContext; and the fence additionally requires
+// an intact ownership journal in the pre-claim phase.
 func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	type site struct{ fn, recv string }
-	steps := map[string]site{
-		"checkpointDamageProbeManager":   {"ProbeCheckpointDamage", "PersistentFleet"},
-		"readCheckpointDamageProjection": {"checkpointDamageProbeManager", "PersistentFleet"},
-		"checkpointDamageTolerance":      {"readCheckpointDamageProjection", ""},
-		"damageTolerated":                {"readCheckpointAccountingProjectionIn", ""},
+	steps := map[string][]site{
+		"checkpointDamageProbeManager":     {{"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}},
+		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}},
+		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
+		"checkpointDamageTolerance":        {{"readCheckpointDamageProjectionIn", ""}},
+		"damageTolerated":                  {{"readCheckpointAccountingProjectionIn", ""}},
+		"checkpointDamageProjectionAdmits": {{"readCheckpointDamageProjectionIn", ""}},
 	}
 	recv := func(fn *ast.FuncDecl) string {
 		if fn.Recv == nil || len(fn.Recv.List) == 0 {
@@ -31,7 +42,7 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 		}
 		return "?"
 	}
-	seen := map[string]int{}
+	seen := map[string]map[site]int{}
 	for _, h := range hostruntimeFuncs(t) {
 		ast.Inspect(h.fn.Body, func(n ast.Node) bool {
 			// A selector's name is an *ast.Ident too, so this sees calls,
@@ -45,16 +56,26 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 			if !ok {
 				return true
 			}
-			if h.fn.Name.Name != want.fn || recv(h.fn) != want.recv {
-				t.Errorf("%s %s references the damage admission step %s: only %s may", h.file, h.fn.Name.Name, name, want.fn)
+			at := site{h.fn.Name.Name, recv(h.fn)}
+			listed := false
+			for _, w := range want {
+				listed = listed || w == at
 			}
-			seen[name]++
+			if !listed {
+				t.Errorf("%s %s references the damage admission step %s: only %v may", h.file, h.fn.Name.Name, name, want)
+			}
+			if seen[name] == nil {
+				seen[name] = map[site]int{}
+			}
+			seen[name][at]++
 			return true
 		})
 	}
-	for name := range steps {
-		if seen[name] != 1 {
-			t.Errorf("damage admission step %s referenced %d times, want 1 (guard is stale?)", name, seen[name])
+	for name, want := range steps {
+		for _, w := range want {
+			if seen[name][w] != 1 {
+				t.Errorf("damage admission step %s referenced %d times by %v, want 1 (guard is stale?)", name, seen[name][w], w)
+			}
 		}
 	}
 }

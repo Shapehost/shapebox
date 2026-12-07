@@ -29,7 +29,7 @@ func checkpointPreclaimProof(ctx context.Context, p Profile, c ResumeCommand, g 
 		}
 	}
 	s, ok := g.suspended[c.Manifest.Source.SuspendOperationID]
-	if !ok || s.Manifest.SHA256() != c.ManifestSHA256 {
+	if !ok || s.Manifest.SHA256() != c.ManifestSHA256 || g.checkpointDamageFenced(c.Manifest.Source.SuspendOperationID) {
 		return zero, ErrRecoveryRequired
 	}
 	binding := CheckpointCleanupCommand{Version: 1, OperationID: c.Identity.OperationID, MachineID: c.Manifest.Source.MachineID, NodeID: c.Manifest.Source.NodeID, NodeGenerationSHA256: c.Identity.NodeGenerationSHA256, StartOperationID: c.Manifest.Source.StartOperationID, StartCommandSHA256: c.Manifest.Source.StartCommandSHA256, DiskOwnerOperationID: c.Manifest.Source.DiskOwnerOperationID, ProfileSHA256: profileHash(p)}
@@ -448,6 +448,10 @@ func checkpointResumeFenceAt(dir *os.File, id string) error {
 		return ErrRecoveryRequired
 	}
 	if _, err := lstatJournalAt(dir, id+".abort-intent.json"); !os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
+	// CKP-10 S2: a damage fence fences this exact operation permanently.
+	if _, err := lstatJournalAt(dir, id+checkpointDamageFenceSuffix); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
 	return nil
