@@ -347,6 +347,10 @@ func TestPidfdLivenessProbeIsTheOnlyPollGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	poll := regexp.MustCompile(`unix\.(Poll|Ppoll)([^A-Za-z0-9_]|$)`)
+	// Other ways to ask the kernel "has it exited" without blocking, and an
+	// aliased unix or syscall import that would hide a poll from the regexp.
+	other := regexp.MustCompile(`(unix|syscall)\.(Select|EpollWait|Waitid|Wait4)([^A-Za-z0-9_]|$)|SYS_(POLL|PPOLL|WAITID|SELECT|PSELECT6|EPOLL_WAIT|EPOLL_PWAIT)`)
+	alias := regexp.MustCompile(`^\s*(?:import\s+)?([A-Za-z_][A-Za-z0-9_]*|\.)\s+"(?:golang\.org/x/sys/unix|syscall)"`)
 	seen := false
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -357,6 +361,9 @@ func TestPidfdLivenessProbeIsTheOnlyPollGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(raw), "\n") {
+			if m := alias.FindStringSubmatch(line); other.MatchString(line) || (m != nil && m[1] != "import") {
+				t.Errorf("%s:%d probes or polls outside pidfdExited (LNX-23): %s", name, i+1, strings.TrimSpace(line))
+			}
 			if !poll.MatchString(line) {
 				continue
 			}
