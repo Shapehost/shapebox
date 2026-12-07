@@ -330,6 +330,54 @@ func TestCheckpointDamageFenceRefusesChangedDamage(t *testing.T) {
 	}
 }
 
+// rv995: the completion binds the receipt to the admitted command, and the
+// Q5 incident cordons only an active node: a node already draining keeps its
+// mode and gets no maintenance transition, while the incident is still
+// audited with the mode it found.
+func TestCheckpointDamageFenceReceiptBindingAndDrainingNode(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	recordDamage(t, s, db, ctx, cert, current, "d4")
+	if _, _, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); e != nil {
+		t.Fatal(e)
+	}
+	next, e := s.NextCheckpointDamageFence(ctx, cert)
+	if e != nil || next == nil {
+		t.Fatal(e)
+	}
+	// A self-consistent receipt of another fence command for the same
+	// checkpoint is refused and changes nothing.
+	otherCmd := next.Command
+	otherCmd.OperationID = strings.Repeat("e7", 16)
+	d := otherCmd.Observation.Diagnosis
+	d.ObservedAt = time.Now().UTC()
+	foreign := hostruntime.CheckpointDamageFenceResult{Version: 1, Command: otherCmd, CommandSHA256: otherCmd.SHA256(), Diagnosis: d, CompletedAt: d.ObservedAt}
+	if !foreign.ValidFor(otherCmd) {
+		t.Fatal("receipt fixture")
+	}
+	if _, _, e = s.CompleteCheckpointDamageFence(ctx, cert, foreign); !errors.Is(e, ErrConflict) {
+		t.Fatal("a receipt of another command completed the fence", e)
+	}
+	if got := damageMachineState(t, ctx, db, current.MachineID); !strings.HasPrefix(got, "running/resuming/damage_fencing/false/") {
+		t.Fatal("refused completion changed state", got)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true,drain_only=true WHERE node_id=$1`, current.NodeID); e != nil {
+		t.Fatal(e)
+	}
+	completeDamageFence(t, s, ctx, cert)
+	// A completed fence leaves the node's queue.
+	if again, e := s.NextCheckpointDamageFence(ctx, cert); e != nil || again != nil {
+		t.Fatal("a completed fence is delivered again", again, e)
+	}
+	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "true/true/capacity/admin/unconfigured>active/1" {
+		t.Fatal("a draining node was re-moded or its incident lost", got)
+	}
+	var mode string
+	if e = db.QueryRowContext(ctx, `SELECT details->>'node_mode' FROM audit_events WHERE action='checkpoint.damage.incident' AND target_id=$1`, current.MachineID).Scan(&mode); e != nil || mode != NodeModeDraining {
+		t.Fatal("incident node_mode", mode, e)
+	}
+}
+
 // damageNodeIncident reads the node's maintenance flags, its latest
 // transition and the machine's incident audit events.
 func damageNodeIncident(t *testing.T, ctx context.Context, db *sql.DB, node, machine string) string {

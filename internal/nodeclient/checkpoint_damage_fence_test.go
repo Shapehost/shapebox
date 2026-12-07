@@ -20,13 +20,18 @@ import (
 // response), and the CP completion. A control plane without the route is
 // ignored; nothing is journaled on the node.
 func TestCheckpointDamageFenceDelivery(t *testing.T) {
-	for _, scenario := range []string{"fenced", "idle", "cp_unsupported", "no_helper", "wrong_scope", "wrong_operation", "foreign_node", "lost_response", "lost_response_not_found", "invalid_receipt", "changed_ack"} {
+	for _, scenario := range []string{"fenced", "idle", "cp_unsupported", "no_helper", "wrong_scope", "wrong_operation", "expired_grant", "foreign_node", "delivered_result", "lost_response", "lost_response_not_found", "invalid_receipt", "changed_ack"} {
 		t.Run(scenario, func(t *testing.T) {
 			command, resume := checkpointLifecycleFixture(t)
 			cmd, result := transitiontest.DamageFence(resume.Command, strings.Repeat("d", 32), strings.Repeat("f4", 16))
 			op := machines.CheckpointDamageFenceOperation{CheckpointID: resume.Command.Manifest.CheckpointID, MachineID: strings.Repeat("1", 32), NodeID: resume.Command.Manifest.Source.NodeID, OperationID: cmd.OperationID, CommandSHA256: cmd.SHA256(), Command: cmd}
-			if scenario == "foreign_node" {
+			switch scenario {
+			case "foreign_node":
 				op.NodeID = "node-z"
+			case "delivered_result":
+				// A pending fence never carries a receipt.
+				done := result
+				op.Result = &done
 			}
 			requests := map[string]int{}
 			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +54,8 @@ func TestCheckpointDamageFenceDelivery(t *testing.T) {
 						g.Scope = executiongrant.CheckpointDamageProbeScope
 					case "wrong_operation":
 						g.OperationID = cmd.Resume().Identity.OperationID
+					case "expired_grant":
+						g.IssuedAt, g.ExpiresAt = now.Add(-time.Minute), now.Add(-time.Second)
 					}
 					json.NewEncoder(w).Encode(map[string]any{"grant": executiongrant.Grant{Payload: g}})
 				case "/v1/nodes/checkpoints/damage-fence-complete":
@@ -135,7 +142,7 @@ func TestCheckpointDamageFenceDelivery(t *testing.T) {
 				if err != nil || len(requests) != 0 {
 					t.Fatal("a node without the helper fence asked the CP", err, requests)
 				}
-			case "wrong_scope", "wrong_operation", "foreign_node":
+			case "wrong_scope", "wrong_operation", "expired_grant", "foreign_node", "delivered_result":
 				if err == nil || fenced != 0 || completed != 0 {
 					t.Fatal("an unbound fence reached the helper", err, fenced, completed)
 				}
