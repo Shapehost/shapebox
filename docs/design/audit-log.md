@@ -85,13 +85,13 @@ stop application bugs, not the role that owns the table.
 | Admin inventory read | `internal/httpapi/provisioning.go:41`, `auth/provisioning.go:344` | none | — | **none**: reads are not recorded (the plan does not require it; §2.5) |
 | User disable | — | not implemented: `auth_users.disabled_at` is read but never written by product code | — | n/a; reserve `user.disable` |
 | Publication quota change | `internal/machines/publication.go:127` | upsert in place (`:159`) | — | **none**: no actor, previous value lost |
-| Machine quota change | `internal/machines/store.go:163` (`ConfigureQuota`) | `project_quotas` upsert in place (`:196`) | — | **none**: no actor, previous value lost |
-| Node capacity change | `internal/machines/store.go:90` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:141`); a maintenance transition with actor only when the mode changes (`:146`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
-| Template registration | `internal/machines/store.go:237` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:282`) | admin | durable, not chained |
+| Machine quota change | `internal/machines/store.go:220` (`ConfigureQuota`) | `project_quotas` upsert in place (`:253`) | — | **none**: no actor, previous value lost |
+| Node capacity change | `internal/machines/store.go:147` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:198`); a maintenance transition with actor only when the mode changes (`:203`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
+| Template registration | `internal/machines/store.go:294` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:339`) | admin | durable, not chained |
 | Publication collection reassign | `internal/machines/publication_collection_reassign.go:71` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable; now chained as `publication.collection.reassign` (§8) |
 | Artifact policy create and revoke | `internal/enrollment/artifact_policy.go`; revoke at `:135` | `node_artifact_policies.issuer_user_id` (`migrations/0007_node_artifact_policy.sql:3`); `revoked_at` | creator only | the revoker is not recorded |
 | Checkpoint transition policy create and revoke | `migrations/0050_checkpoint_transition_preparation.sql:2`, `:13` | insert-only tables with `issuer_id`, immutability triggers (`:12`, `:18`) | admin | durable; a model for the rest, but not chained |
-| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:75` (`SetNodeMaintenanceMode`); the plan read is `internal/machines/node_maintenance.go:269` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
+| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:78` (`SetNodeMaintenanceMode`); the plan read is `internal/machines/node_maintenance.go:269` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
 
 ### 1.3 Machine lifecycle and guest access: exec, terminal, files, desktop, preview
 
@@ -99,7 +99,7 @@ stop application bugs, not the role that owns the table.
 |---|---|---|---|---|
 | Machine create | `internal/machines/admission.go:270`, `:274` | `operations` row `machine.create` (desired state is only the template ID, `:87-89`) and `machines` row | **none** | The `operations` table has no actor column (`migrations/0001_operations.sql:3-14`). Who created a machine is not recorded |
 | Machine stop, start, delete | stop `internal/machines/stop.go:44` (operation `machine.stop`, `:109`); start `restart.go:15` (`Start`, operation `machine.start`, `:169`; there is no separate restart action); delete `internal/machines/deletion.go:49` (operation `machine.delete`, `:131`; a running machine also gets a `machine.stop` at `:147`; `machine_deletions` at `:163`) | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
-| User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:18` (operation `machine.checkpoint.cancel`, `:115`); resume abort `internal/machines/checkpoint_prelaunch.go:148` (`machine.checkpoint.abort`, `:225`); checkpoint machine delete `internal/machines/checkpoint_cleanup.go:19` (`machine.checkpoint.delete`, `:240`); publication-restore abort `internal/machines/publication_restore_abort.go:134` (`machine.restore.abort`, `:230`); exec job cancel `internal/machines/guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
+| User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:18` (operation `machine.checkpoint.cancel`, `:115`); resume abort `internal/machines/checkpoint_prelaunch.go:148` (`machine.checkpoint.abort`, `:225`); checkpoint machine delete `internal/machines/checkpoint_cleanup.go:19` (`machine.checkpoint.delete`, `:252`); publication-restore abort `internal/machines/publication_restore_abort.go:134` (`machine.restore.abort`, `:230`); exec job cancel `internal/machines/guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
 | Exec (one-shot) | `internal/machines/guest_exec.go:287` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
 | Terminal session open | `internal/machines/terminal_session.go:221` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:261`, `:300`, `:321`) |
@@ -148,7 +148,7 @@ stop application bugs, not the role that owns the table.
 | Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:249-261` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
 | Certificate rotation | `internal/enrollment/rotation.go:119`, `:227` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
 | Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:67`, `:141`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |
-| Execution-grant signing (CP to node or helper) | `internal/executiongrant/checkpoint.go:143`, `snapshot_export.go:29` | per-family grant tables | — | grants are authority, not actions. Audit the action that caused each grant, not the grant |
+| Execution-grant signing (CP to node or helper) | `internal/executiongrant/checkpoint.go:151`, `snapshot_export.go:29` | per-family grant tables | — | grants are authority, not actions. Audit the action that caused each grant, not the grant |
 | Qualification challenge and accept | `internal/enrollment/qualification.go:55`, `:136` | `node_qualifications` (`migrations/0006_node_qualification.sql:5`) | node | **pruned** to tombstones and anchors (`internal/enrollment/qualification_retention.go:113`; `migrations/0069_qualification_row_retention.sql:9`, `0071_qualification_anchor_retention.sql:21`) |
 | Qualification retire | `internal/enrollment/qualification_recovery.go:80` | tombstone | node | durable tombstone |
 
@@ -228,7 +228,9 @@ for the first release, keyed to §1:
   `transition_policy.revoke`, `node.maintenance.set`, `publication.collection.reassign`.
 - **lifecycle:** `machine.create`, `machine.stop`, `machine.start`, `machine.delete`,
   `machine.suspend`, `machine.resume`, `checkpoint.discovery.cancel`,
-  `checkpoint.resume.abort`, `checkpoint.machine.delete`, `publication.restore.abort`.
+  `checkpoint.resume.abort`, `checkpoint.damage.fence`, `checkpoint.machine.delete`,
+  `publication.restore.abort`; the control plane's `checkpoint.damage.incident` (a D4 or
+  D7 damage fence, CKP-10 Q5).
 - **guest access:** `exec.start`, `exec_job.start`, `exec_job.cancel`, `terminal.open`,
   `terminal.attach`, `terminal.close`, `desktop.create`, `desktop.attach`, `desktop.revoke`,
   `file.read`, `file.write`, `file_stream.start`, `preview.create`, `preview.revoke`,

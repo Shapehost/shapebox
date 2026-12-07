@@ -589,7 +589,7 @@ from them, and each has only a read cap):
 - `persistent-ownership/` (`.prepared` is never removed, see #592 R13);
 - `persistent/`;
 - `persistent-lineage/`;
-- `persistent-checkpoints/` (≤ 8,192 names, `checkpoint_projection.go:190`);
+- `persistent-checkpoints/` (≤ 8,192 names, `checkpoint_projection.go:208`);
 - `persistent-deletions/`;
 - `guest-exec/` and `guest-exec-jobs/`, unless exec retention
   ([exec-request-retention.md](exec-request-retention.md)) covers them;
