@@ -1138,7 +1138,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### TST — Test infrastructure
 
-146 findings.
+147 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|

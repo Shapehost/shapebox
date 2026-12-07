@@ -23,7 +23,7 @@ import (
 // protocol constants; formats added after it use shapebox/<name>/vN.
 //
 // TestFrozenFormatIdentifiers parses every non-test Go file. It fails when
-//   - one of the 119 literal agents-cloud/<name>/vN identifiers is missing
+//   - one of the 121 literal agents-cloud/<name>/vN identifiers is missing
 //     (renamed or removed), or a new agents-cloud/... identifier appears;
 //   - a new identifier of that shape uses any prefix but shapebox/;
 //   - a run-time family (frozenFormatFamilies) loses its fragment, moves it
@@ -32,12 +32,13 @@ import (
 //   - one of the 11 other-shape separators or the 8 backup format tags is
 //     no longer in its file.
 //
-// 119 literals + 20 family members + 11 other separators = 150 frozen
+// 121 literals + 20 family members + 11 other separators = 152 frozen
 // separators, plus the 8 backup format tags. All of it is pinned by digest,
 // so a sweep that rewrites the lists together with the source still fails.
 
-// frozenFormatIDs are the 119 literal agents-cloud/<name>/vN identifiers as
-// Go literals. They never change.
+// frozenFormatIDs are the 121 literal agents-cloud/<name>/vN identifiers as
+// Go literals: the plan's 119 (§4.3.3) and the two checkpoint damage fence
+// identifiers #995 added before this guard landed. They never change.
 var frozenFormatIDs = []string{
 	"agents-cloud/audit/v1\x00",
 	"agents-cloud/checkpoint-abort-command/v1",
@@ -51,6 +52,8 @@ var frozenFormatIDs = []string{
 	"agents-cloud/checkpoint-cold-origin/v1",
 	"agents-cloud/checkpoint-cold-recovery-command/v1",
 	"agents-cloud/checkpoint-damage-diagnosis/v1\x00",
+	"agents-cloud/checkpoint-damage-fence-command/v1",
+	"agents-cloud/checkpoint-damage-fence-result/v1",
 	"agents-cloud/checkpoint-damage-foreign-name/v1\x00",
 	"agents-cloud/checkpoint-damage-observation/v1",
 	"agents-cloud/checkpoint-damage-probe/v1",
@@ -225,7 +228,7 @@ var renamedFormatIDs = map[string]bool{
 }
 
 // frozenFormatSHA256 is the SHA-256 of frozenFormatLines. It never changes.
-const frozenFormatSHA256 = "ecec537da4645faa56e1e52c6d907f48e67a51b5223e18115b80d6b826df7743"
+const frozenFormatSHA256 = "2831a9ae4dd4aa921cc11f49ee347be3a99848035edf8cd0917c66b3e276dc0f"
 
 var (
 	// formatIDRE is the shape of a domain separator: prefix/name[/name]/vN,
@@ -430,8 +433,8 @@ func TestFrozenFormatIdentifiers(t *testing.T) {
 	for _, f := range frozenFormatFamilies {
 		members += len(f.Members)
 	}
-	if n := len(frozenFormatIDs) + members + len(frozenOtherSeparators); len(frozenFormatIDs) != 119 || n != 150 || len(frozenBackupFormats) != 8 {
-		t.Fatalf("%d literal identifiers, %d frozen separators, %d backup formats; want 119, 150, 8", len(frozenFormatIDs), n, len(frozenBackupFormats))
+	if n := len(frozenFormatIDs) + members + len(frozenOtherSeparators); len(frozenFormatIDs) != 121 || n != 152 || len(frozenBackupFormats) != 8 {
+		t.Fatalf("%d literal identifiers, %d frozen separators, %d backup formats; want 121, 152, 8", len(frozenFormatIDs), n, len(frozenBackupFormats))
 	}
 	frozen := map[string]bool{}
 	for _, id := range frozenFormatIDs {
