@@ -472,6 +472,24 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 			if e != nil || command.CheckpointDeletedOwner == nil || *command.CheckpointDeletedOwner != f.binding() || command.Version != 2 || command.DeletedOwner != nil || command.CleanedOwner != nil {
 				t.Fatal("checkpoint-deleted collection admission", e)
 			}
+			if variant == "suspended" {
+				// The grant re-derives the binding: a delete receipt
+				// rewritten past the 0096 guard, consistently with its
+				// hold, no longer names the admitted binding.
+				var receipt string
+				if e = f.db.QueryRowContext(f.ctx, `SELECT cleanup_receipt::text FROM machine_checkpoints WHERE id=$1`, f.anchor).Scan(&receipt); e != nil {
+					t.Fatal(e)
+				}
+				z := f.result
+				z.CompletedAt = z.CompletedAt.Add(time.Second)
+				quote := "'" + strings.ReplaceAll(receipt, "'", "''") + "'::jsonb"
+				f.tamper(t, `UPDATE machine_checkpoints SET cleanup_receipt=`+sqlJSON(t, z)+` WHERE id='`+f.anchor+`'`, `UPDATE machine_checkpoint_reservations SET release_receipt=`+sqlJSON(t, z)+` WHERE checkpoint_id='`+f.anchor+`'`)
+				_, e = f.s.AuthorizeRebootCollection(f.ctx, f.cert, command.OperationID, rebootObservation(next.Registration.CurrentGeneration))
+				f.tamper(t, `UPDATE machine_checkpoints SET cleanup_receipt=`+quote+` WHERE id='`+f.anchor+`'`, `UPDATE machine_checkpoint_reservations SET release_receipt=`+quote+` WHERE checkpoint_id='`+f.anchor+`'`)
+				if !errors.Is(e, ErrConflict) || deletedRefusalReason(e) != RebootRefusalCheckpointDeletionReceiptMismatch {
+					t.Fatal("grant for a changed checkpoint delete", e)
+				}
+			}
 			if _, e = f.s.AuthorizeRebootCollection(f.ctx, f.cert, command.OperationID, rebootObservation(next.Registration.CurrentGeneration)); e != nil {
 				t.Fatal("checkpoint-deleted collection grant", e)
 			}
