@@ -1,4 +1,4 @@
-# Rename to Shape Kiln (design, D-03)
+# Rename to Shapebox (design, D-03)
 
 Status: **Accepted** for Q1–Q8 (the owner's answers of 7 Dec 2026 are in §8). This is a plan
 only: nothing is renamed by this document. **Q9** (name clearance) is still open: it is an owner
@@ -11,10 +11,15 @@ has landed; it adds 11 lines to `.github/` (24 in total) and changes nothing els
 
 ## Summary
 
-The owner decided on 7 Dec 2026 that the project is rebranded from `agents-cloud` to **Shape
-Kiln**, a Shape.host project: product name "Shape Kiln", command-line tool `kiln`, and the Go
-module and repository under the Shape.host GitHub organisation (`shapehost`, decided as Q1). The rename must land before the
-repository goes public (Apache-2.0, already licensed). This supersedes the name part of G4
+The owner decided on 7 Dec 2026 that the project is rebranded from `agents-cloud` to **Shapebox**,
+a Shape.host project: product name "Shapebox", command-line tool `shapebox`, and the Go module and
+repository `github.com/shapehost/shapebox`. The rename must land before the repository goes public
+(Apache-2.0, already licensed). The same day the owner first chose "Shape Kiln" (CLI `kiln`,
+`github.com/shapehost/shape-kiln`), then changed it before anything was renamed: "we are not going
+to use Shape Klin  as domain, but if you did not changed already we can change to Shape Box"
+(verbatim), with the follow-up answers "Shapebox / shapehost/shapebox" (name form) and
+"shapebox (Recommended)" (CLI and on-host prefix). Only the name changed; every other G6 answer
+stands (§8). This supersedes the name part of G4
 (`bothy`) in the [decisions brief](../decisions-brief.md#process-and-governance); the licence
 part (Apache-2.0, public GitHub source) stands.
 
@@ -24,7 +29,7 @@ historical records that stay as they are (§5). The rest falls into five classes
 | Class | What | Proposal |
 |---|---|---|
 | 1 | Go module path (`go.mod`, 3,679 import lines in 1,841 Go files) | Rename now, one mechanical PR, first |
-| 2 | Command names | `vmctl` → `kiln`; the daemons keep their names (they are not on `PATH`) |
+| 2 | Command names | `vmctl` → `shapebox`; the daemons keep their names (they are not on `PATH`) |
 | 3 | User-facing strings and formats | Rename now. The 119 internal signed-format domain separators (and the other hashed separators of §4.3.3) stay frozen as opaque protocol constants (**HUMAN** Q5, decided); the release manifest's product and domain change together in a new manifest format (**HUMAN** Q6, decided) |
 | 4 | On-host install surface (units, paths, users, cgroups, metrics, env vars, DB defaults) | Rename in one "reinstall" release, no compatibility shims, because no install carries over (**HUMAN** Q3, Q4, decided) |
 | 5 | External (GitHub org and repo, links, images, domains) | Owner actions; transfer the repository, then make it public last |
@@ -88,18 +93,19 @@ Two facts shape the whole plan:
 
 | Thing | Today | New | Owner question |
 |---|---|---|---|
-| Product name (prose, UI) | Agents Cloud | Shape Kiln | decided |
-| Repository and archive slug | `agents-cloud` | `shape-kiln` | Q1, decided |
-| Go module | `github.com/ccycv/agents-cloud` | `github.com/shapehost/shape-kiln` | Q1, decided |
-| User CLI | `vmctl` | `kiln` | decided |
+| Product name (prose, UI) | Agents Cloud | Shapebox | decided |
+| Repository and archive slug | `agents-cloud` | `shapebox` | Q1, decided |
+| Go module | `github.com/ccycv/agents-cloud` | `github.com/shapehost/shapebox` | Q1, decided |
+| User CLI | `vmctl` | `shapebox` | decided |
 | Daemons | `control-plane`, `control-plane-recovery`, `node-agent`, `guest-agent` | unchanged | Q7, decided |
-| On-host prefix (units, paths, users) | `agents-cloud-` | `kiln-` | Q2, decided |
-| Env var prefix | `AGENTS_CLOUD_`, `AGENTS_` | `KILN_` | Q2, decided |
-| Metric prefix, alert prefix | `agents_cloud_`, `AgentsCloud` | `kiln_`, `Kiln` | Q2, decided |
-| New domain separators (formats added after the rename) | `agents-cloud/<name>/vN` | `kiln/<name>/vN` | Q5, decided |
+| On-host prefix (units, paths, users) | `agents-cloud-` | `shapebox-` | Q2, decided |
+| Env var prefix | `AGENTS_CLOUD_`, `AGENTS_` | `SHAPEBOX_` | Q2, decided |
+| Metric prefix, alert prefix | `agents_cloud_`, `AgentsCloud` | `shapebox_`, `Shapebox` | Q2, decided |
+| New domain separators (formats added after the rename) | `agents-cloud/<name>/vN` | `shapebox/<name>/vN` | Q5, decided |
 
-The short prefix `kiln` keeps unit names, paths and metric names short and matches the CLI. The
-cost is a higher chance of colliding with other software called kiln on the same host (§7).
+One name serves everywhere: the repository, the module, the CLI and every on-host prefix are
+`shapebox`. Nothing renamed here is length-bound: the 15-byte interface names keep the `ac`
+abbreviation (§4.4), and the link alias has no practical limit.
 
 ## 4. Inventory by class
 
@@ -114,7 +120,7 @@ cost is a higher chance of colliding with other software called kiln on the same
   `cmd/`, and the repository is private, so the Go proxy holds no copy. No vanity redirect,
   `retract` or forwarding module is needed.
 
-**Proposal: rename now, first, as one mechanical PR (R2)** to `github.com/shapehost/shape-kiln`
+**Proposal: rename now, first, as one mechanical PR (R2)** to `github.com/shapehost/shapebox`
 (Q1), once the Q9 checks are done. Mechanism:
 `go mod edit -module`, a literal rewrite of the import path in `*.go` and the guard strings, gofmt
 in a labci container, then the full unit run and all 18 hostruntime groups (the guard tests live
@@ -125,8 +131,8 @@ pinned binaries are built from their pinned commits, which this does not change.
 
 | Command | Shipped? | Proposal |
 |---|---|---|
-| `cmd/vmctl` | yes, user and operator CLI | **Rename to `cmd/kiln`** (R3): usage strings (157 lines in 58 Go files), the default state directory `~/.agents-cloud-user` (`cmd/vmctl/user.go:98` and 19 others) → `~/.kiln`, and 2,231 doc lines in 378 files that say `vmctl`. No `vmctl` alias: there are no users to keep. |
-| `cmd/control-plane`, `cmd/control-plane-recovery`, `cmd/node-agent`, `cmd/guest-agent` | yes (`internal/releasebuild/build.go:32`) | **Keep.** They run from `/opt/<prefix>/…/bin` under named units and never sit on `PATH`. A `kiln-` prefix costs churn in units, the Dockerfile and guard tables for little gain (Q7). |
+| `cmd/vmctl` | yes, user and operator CLI | **Rename to `cmd/shapebox`** (R3): usage strings (157 lines in 58 Go files), the default state directory `~/.agents-cloud-user` (`cmd/vmctl/user.go:98` and 19 others) → `~/.shapebox`, and 2,231 doc lines in 378 files that say `vmctl`. No `vmctl` alias: there are no users to keep. |
+| `cmd/control-plane`, `cmd/control-plane-recovery`, `cmd/node-agent`, `cmd/guest-agent` | yes (`internal/releasebuild/build.go:32`) | **Keep.** They run from `/opt/<prefix>/…/bin` under named units and never sit on `PATH`. A `shapebox-` prefix costs churn in units, the Dockerfile and guard tables for little gain (Q7). |
 | `cmd/release-build`, `cmd/dev-compose-init`, `cmd/reboot-inventory-inspect`, `cmd/soak-harness`, `cmd/android-acceptance`, `cmd/guest-bootstrap` | no (developer, lab or image build) | Keep. |
 | `cmd/lab-*` | no (lab) | Keep. The M5 and M3 ones are historical. |
 
@@ -157,7 +163,7 @@ pinned binaries are built from their pinned commits, which this does not change.
 
 The product check means any renamed release fails every existing verifier, so the verifier
 changes anyway. **Decided (R5, HUMAN Q6): change the product and the domain together** in a new
-manifest format (format 4: product `shape-kiln`, domain `kiln/release-manifest/v1`) with a new
+manifest format (format 4: product `shapebox`, domain `shapebox/release-manifest/v1`) with a new
 `scripts/release/verify-bootstrap-v4.py`; the old formats stay verifiable by their old verifiers
 at their old commits. One format break instead of two. The alternative is to rename only the
 product and keep the old domain string forever in the public verifier.
@@ -197,7 +203,7 @@ same reasoning applies to them, and the R1 guard lists them too:
 
 **Decided (HUMAN Q5): keep them frozen** as opaque protocol identifiers. R1 adds a guard that
 lists them (the 119 literal constants and the table above), so a later sweep cannot change one by
-accident, and documents that formats added after the rename use `kiln/<name>/vN`. The rejected
+accident, and documents that formats added after the rename use `shapebox/<name>/vN`. The rejected
 alternative was one format epoch that renames all of them before the first public release:
 possible because no deployed data exists, but a large diff in the most safety-critical code for
 no user-visible gain.
@@ -222,8 +228,8 @@ no user-visible gain.
 None of the frozen separators of §4.3.3 crosses the network as a string: they are hashed or
 signed on both ends, and only the digest or signature travels.
 
-**Proposal: rename now (R6)**, before any external client exists: `kiln-terminal-v1`,
-`__Host-kiln`, `__Host-kiln-preview`, `X-Kiln-…`, `spiffe://kiln/nodes/<id>`, `CN=Shape Kiln node CA`. The browser JS, the user client and the
+**Proposal: rename now (R6)**, before any external client exists: `shapebox-terminal-v1`,
+`__Host-shapebox`, `__Host-shapebox-preview`, `X-Shapebox-…`, `spiffe://shapebox/nodes/<id>`, `CN=Shapebox node CA`. The browser JS, the user client and the
 control plane ship in one release, and the reinstall (Q3) re-enrolls every node, so no
 dual-accept is needed. The SPIFFE check is a security check: R6 changes it exactly, with no
 "either name" fallback.
@@ -235,20 +241,20 @@ on-host names), all of them change in one release, R8, with no shims.
 
 | Surface | Today (examples) | Proposed | Where | Notes |
 |---|---|---|---|---|
-| Node units | `agents-cloud-node.service`, `agents-cloud-helper.service`, `agents-cloud-network.service` | `kiln-node.service`, `kiln-helper.service`, `kiln-network.service` | `internal/installer/service.go:16`, `internal/serviceinstall` | The helper unit name is also the delegated cgroup root (`internal/hostruntime/cgroup.go:3`) and appears in `scripts/ci/privileged-transition-guard.sh` |
-| CP units | `agents-cloud-control-plane.service`, `-backup.service`, `-backup.timer` | `kiln-control-plane…` | `packaging/systemd/` | Shipped in the archive (§4.3.2) |
-| Node paths | `/opt/agents-cloud-node`, `/etc/agents-cloud-node`, `/var/lib/agents-cloud-node`, `/var/lib/agents-cloud-helper`, `/run/agents-cloud-helper` | `/opt/kiln-node`, … | `internal/installer`, `internal/serviceinstall`, `internal/hostruntime` | Listed in `docs/security/host-path-inventory.md`; the hostpath guards check them |
-| Service paths | `/etc/agents-cloud-services`, `/opt/agents-cloud-services` | `/etc/kiln-services`, `/opt/kiln-services` | `internal/serviceinstall`, `internal/installer` | |
-| CP paths | `/opt/agents-cloud`, `/etc/agents-cloud`, `/var/lib/agents-cloud-backup`, `/run/agents-cloud` | `/opt/kiln`, `/etc/kiln`, … | `packaging/`, compose | |
-| Lock and marker files | `/run/agents-cloud-helper-network.lock`, `/run/agents-cloud-fleet-identity.lock`, `.agents-cloud-owner` | `kiln-…` | `internal/installer/apply.go:429`, `internal/hostruntime` | |
+| Node units | `agents-cloud-node.service`, `agents-cloud-helper.service`, `agents-cloud-network.service` | `shapebox-node.service`, `shapebox-helper.service`, `shapebox-network.service` | `internal/installer/service.go:16`, `internal/serviceinstall` | The helper unit name is also the delegated cgroup root (`internal/hostruntime/cgroup.go:3`) and appears in `scripts/ci/privileged-transition-guard.sh` |
+| CP units | `agents-cloud-control-plane.service`, `-backup.service`, `-backup.timer` | `shapebox-control-plane…` | `packaging/systemd/` | Shipped in the archive (§4.3.2) |
+| Node paths | `/opt/agents-cloud-node`, `/etc/agents-cloud-node`, `/var/lib/agents-cloud-node`, `/var/lib/agents-cloud-helper`, `/run/agents-cloud-helper` | `/opt/shapebox-node`, … | `internal/installer`, `internal/serviceinstall`, `internal/hostruntime` | Listed in `docs/security/host-path-inventory.md`; the hostpath guards check them |
+| Service paths | `/etc/agents-cloud-services`, `/opt/agents-cloud-services` | `/etc/shapebox-services`, `/opt/shapebox-services` | `internal/serviceinstall`, `internal/installer` | |
+| CP paths | `/opt/agents-cloud`, `/etc/agents-cloud`, `/var/lib/agents-cloud-backup`, `/run/agents-cloud` | `/opt/shapebox`, `/etc/shapebox`, … | `packaging/`, compose | |
+| Lock and marker files | `/run/agents-cloud-helper-network.lock`, `/run/agents-cloud-fleet-identity.lock`, `.agents-cloud-owner` | `shapebox-…` | `internal/installer/apply.go:429`, `internal/hostruntime` | |
 | Credentials directory | `/run/credentials/agents-cloud-node.service` | follows the unit name | `internal/nodeclient/credentials.go:9` | Derived by systemd |
-| Accounts | `agents-cloud-cp` (61003); helper and runtime accounts are numeric (61001, 61002) | `kiln-cp` | `packaging/sysusers.d/` | The numeric IDs stay |
-| Metrics | about 150 `agents_cloud_*` metric names | `kiln_*` | `cmd/control-plane/metrics.go:106`, `cmd/node-agent`, `internal/cprecovery` | Plus 3 alert files, their promtool tests, 3 Grafana dashboards, 68 distinct `AgentsCloud*` names (alerts and their anchors) and their runbook anchors (`docs/runbooks/alerts.md`). Done as R7, before R8 |
-| Operator env vars | `AGENTS_CLOUD_LOG_FORMAT` (`internal/telemetry/logging.go:15`), `AGENTS_CLOUD_BACKUP_*` passed to the off-site hook (`internal/cprecovery/schedule.go:552`), `AGENTS_CONTROL_PLANE_IMAGE`, `AGENTS_POSTGRES_IMAGE`, `AGENTS_HTTPS_PORT`, `AGENTS_PLATFORM` (compose) | `KILN_…` | | The backup hook variables are a contract with operator scripts: rename them now, before anyone writes one |
-| DB defaults | compose `POSTGRES_USER`/`POSTGRES_DB` `agents_cloud` | `kiln` | `packaging/compose.yaml` | The DSN is configuration, so only the defaults change; an existing volume keeps its names |
+| Accounts | `agents-cloud-cp` (61003); helper and runtime accounts are numeric (61001, 61002) | `shapebox-cp` | `packaging/sysusers.d/` | The numeric IDs stay |
+| Metrics | about 150 `agents_cloud_*` metric names | `shapebox_*` | `cmd/control-plane/metrics.go:106`, `cmd/node-agent`, `internal/cprecovery` | Plus 3 alert files, their promtool tests, 3 Grafana dashboards, 68 distinct `AgentsCloud*` names (alerts and their anchors) and their runbook anchors (`docs/runbooks/alerts.md`). Done as R7, before R8 |
+| Operator env vars | `AGENTS_CLOUD_LOG_FORMAT` (`internal/telemetry/logging.go:15`), `AGENTS_CLOUD_BACKUP_*` passed to the off-site hook (`internal/cprecovery/schedule.go:552`), `AGENTS_CONTROL_PLANE_IMAGE`, `AGENTS_POSTGRES_IMAGE`, `AGENTS_HTTPS_PORT`, `AGENTS_PLATFORM` (compose) | `SHAPEBOX_…` | | The backup hook variables are a contract with operator scripts: rename them now, before anyone writes one |
+| DB defaults | compose `POSTGRES_USER`/`POSTGRES_DB` `agents_cloud` | `shapebox` | `packaging/compose.yaml` | The DSN is configuration, so only the defaults change; an existing volume keeps its names |
 | Restore scratch DB prefix | `ac_backup_verify_` | keep | `internal/cprecovery/restorecheck.go:113` | Already neutral |
 | Network namespaces and links | `ac-persistent-<id>`, `ac-qualification-<id>`, `ac-smoke-*`, veth `acpo…` | **keep** | `internal/hostruntime/network_pool.go:41` | `ac` is an opaque abbreviation, short for the 15-byte interface name limit, and the reboot inventory and fences match on it |
-| Host link alias | `agents-cloud:<claim id>` on each pool veth | `kiln:<claim id>` | `internal/hostruntime/network_pool_linux.go:804` | Seen in `ip link`; the claim checks match on it, so it changes with the rest of R8 |
+| Host link alias | `agents-cloud:<claim id>` on each pool veth | `shapebox:<claim id>` | `internal/hostruntime/network_pool_linux.go:804` | Seen in `ip link`; the claim checks match on it, so it changes with the rest of R8 |
 | CP backup and recovery file formats | `agents-cloud-control-plane-backup-v1`, `-keys-v1`, `-backup-sealed-v1`, `-restore-receipt-v1`/`-v2`, `-custody-identity-v1`, `-backup-verification-v1`, `-backup-status-v1` | **keep** | `internal/cprecovery/backup.go:19`, `internal/cprecovery/keys.go:57` | Version tags inside JSON files, checked on restore; like the §4.3.3 separators they are format identifiers, not names users read. Freeze them with the R1 guard |
 | nft tables | no product table carries the name | — | | Nothing to do |
 
@@ -301,7 +307,7 @@ images branded from day one.
 | Repository | `github.com/ccycv/agents-cloud`, private | Owner creates the Shape.host org and transfers the repository with its name set to the slug from Q1. GitHub keeps issues, PRs and history and redirects the old URL while no new repository takes the old path |
 | PR and blob links | 3,010 `…/agents-cloud/pull/N` links, most in historical reports | Keep in historical docs (the redirect serves them). Rewrite in live docs after the transfer (R11), mechanical |
 | Go module | see §4.1 | No redirect needed |
-| Container images | built locally; compose takes the image from `AGENTS_CONTROL_PLANE_IMAGE` | When images are published: `ghcr.io/<org>/kiln-control-plane`. The Dockerfile source label changes in R4 |
+| Container images | built locally; compose takes the image from `AGENTS_CONTROL_PLANE_IMAGE` | When images are published: `ghcr.io/<org>/shapebox-control-plane`. The Dockerfile source label changes in R4 |
 | Domains | none owned for the product; the preview domain (N4) is still open | Owner checks the domains in §9; N4 may now take a Shape.host name |
 | `SECURITY.md` reporting URL | names the repository | R11, after the transfer |
 
@@ -329,9 +335,9 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
 | R0 | This design and the brief entry | — | doc | docscheck |
 | R1 | Residue guard with the full allowlist; frozen-domain-separator list; `serviceinstall` legacy layout used by the historical packages | — | ~400 | unit, the m3teardown and d03teardown suites, docscheck |
 | R2 | Module path | Q1, Q9 | ~3,700 import lines in ~1,850 files (mechanical) + ~20 guard strings | gofmt/vet, full unit run, all 18 hostruntime groups, PG suites, docscheck, citation re-map |
-| R3 | `vmctl` → `kiln` (directory, usage strings, state directory, docs) | R2 | ~2,400 (mostly docs) | unit, cmd/kiln integration tests, docscheck |
+| R3 | `vmctl` → `shapebox` (directory, usage strings, state directory, docs) | R2 | ~2,400 (mostly docs) | unit, cmd/shapebox integration tests, docscheck |
 | R4 | Prose and UI: README, SECURITY, NOTICE (drop the `bothy` sentence), UI title, unit descriptions, Dockerfile labels, live docs prose | R2 | ~300 | httpapi JS tests, docscheck |
-| R5 | Release format 4: product `shape-kiln`, archive and SBOM names, `share/kiln/`, domain (Q6), `verify-bootstrap-v4.py` | Q6, R4 | ~250 | release and releasebuild tests, a test-key build and verify dry run |
+| R5 | Release format 4: product `shapebox`, archive and SBOM names, `share/shapebox/`, domain (Q6), `verify-bootstrap-v4.py` | Q6, R4 | ~250 | release and releasebuild tests, a test-key build and verify dry run |
 | R6 | Wire identifiers: subprotocols, cookies, headers, SPIFFE URI, the audit setting | Q3 | ~300 incl. tests and JS | httpapi, userclient, nodeclient, enrollment, localhelper, noderelay suites, PG suites |
 | R7 | Metrics, alerts, dashboards, alert runbook anchors | Q2 | ~900 (packaging heavy) | promtool tests, unit |
 | R8 | On-host surface: units, paths, accounts, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot) |
@@ -339,7 +345,7 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
 | R10 | Test env vars and `agents_cloud_test` | #1001 (landed, `a6dd094b`); the coordinator agrees the `.github/` change | ~400 | full CI on the new names; labci runner update |
 | R11 | Live-doc links and `SECURITY.md` URL to the new repository | transfer done | ~500 | docscheck |
 
-R2 goes first, as asked. Q1 has fixed the path (`github.com/shapehost/shape-kiln`); R2 waits only
+R2 goes first, as asked. Q1 has fixed the path (`github.com/shapehost/shapebox`); R2 waits only
 for the owner's Q9 checks, because a clearance problem found after R2 would change the module path
 twice, the one cost this plan can avoid. R1 can land before Q1. R5–R7 are independent of each other. R8 is
 the only slice that needs a lab slot (and the lab host is dual-boot: the owner agrees the window
@@ -355,43 +361,46 @@ secrets scan has been re-run on the final history.
   Mitigation: R8 is one PR, guarded by the residue test, the host-path inventory guard and a real
   fresh install and teardown on a lab host.
 - **Historical tools change meaning.** Without R1's legacy layout, R8 would silently retarget the
-  historical teardown tools to `kiln-*` names.
+  historical teardown tools to `shapebox-*` names.
 - **Signed format drift.** A blind `sed` over the tree would change the 119 frozen domain
   separators and break every golden digest. R1's guard stops that; sweeps must use the allowlist,
   not a global replace.
 - **Citation and guard drift.** Large moves (R2, R3) shift cited lines and guarded file names.
   Each runs `doc_citations.py` and the hostruntime guard pattern.
-- **Name collisions.** "Kiln" is a common software name: other command-line tools and companies
-  already use it. A collision on `PATH` or in a distribution package name, or a trademark
-  conflict, would force a second rename. §9 asks the owner to check before R2.
+- **Name collisions.** A `shapebox` command already on `PATH`, a distribution package of that
+  name, or a trademark conflict with "Shapebox" or "ShapeBox" would force a second rename. §9 asks
+  the owner to check before R2 (Q9).
 - **Old links.** The GitHub redirect breaks if anyone later creates a repository at
   `ccycv/agents-cloud`. Historical reports rely on it. Accepted: they are records, and the PR
   numbers stay valid in the new repository.
 
 ## 8. Owner questions (HUMAN)
 
-Also listed in the [decisions brief](../decisions-brief.md#shape-kiln-rename-7-dec). The owner
-answered Q1–Q8 on 7 Dec 2026; each answer is quoted verbatim, with what it decides.
+Also listed in the [decisions brief](../decisions-brief.md#shapebox-rename-7-dec). The owner
+answered Q1–Q8 on 7 Dec 2026; each answer is quoted verbatim, with what it decides. The first
+answers to Q1, Q2 and Q4 named Shape Kiln; the owner's name change the same day (quoted in the
+Summary) replaced them, and the answers below are the current ones.
 
-1. **Q1. Organisation, repository and module path.** Answer: "github.com/shapehost/shape-kiln".
-   Organisation `shapehost`, repository `shape-kiln`, module path = the GitHub path (no vanity
-   domain).
-2. **Q2. On-host prefix.** Answer (with Q4): "Rename to kiln (Recommended)". `kiln`:
-   `kiln-node.service`, `/opt/kiln-node`, `KILN_*`, `kiln_*` metrics, account `kiln-cp`.
+1. **Q1. Organisation, repository and module path.** First answer: "github.com/shapehost/shape-kiln".
+   Changed to: "Shapebox / shapehost/shapebox". Organisation `shapehost`, repository `shapebox`,
+   module path `github.com/shapehost/shapebox` = the GitHub path (no vanity domain).
+2. **Q2. On-host prefix.** First answer (with Q4): "Rename to kiln (Recommended)". Changed to:
+   "shapebox (Recommended)", for the CLI and the prefix. `shapebox`:
+   `shapebox-node.service`, `/opt/shapebox-node`, `SHAPEBOX_*`, `shapebox_*` metrics, account `shapebox-cp`.
 3. **Q3. No install carries over.** Answer: "Yes, reinstall (Recommended)". The rename release
    is a fresh reinstall for nodes and the control plane (INS-01 Q7): no compatibility shims, no
    dual names, no migration.
 4. **Q4. Rename the on-host names, or keep them as invisible internal names.** Answer (with Q2):
-   "Rename to kiln (Recommended)".
+   rename, first as "Rename to kiln (Recommended)", now with the `shapebox` prefix.
 5. **Q5. Signed-format domain separators.** Answer (Q5–Q8 together): "Accept all (Recommended)".
    Freeze the 119 internal `agents-cloud/<name>/vN` identifiers with a guard; new formats use
-   `kiln/<name>/vN`. The guard also lists the other hashed separators of §4.3.3, which the same
+   `shapebox/<name>/vN`. The guard also lists the other hashed separators of §4.3.3, which the same
    reasoning covers.
 6. **Q6. Release manifest.** "Accept all (Recommended)": manifest format 4 changes the product
-   (`shape-kiln`) and the signature domain (`kiln/release-manifest/v1`) together, with a new
+   (`shapebox`) and the signature domain (`shapebox/release-manifest/v1`) together, with a new
    bootstrap verifier.
 7. **Q7. Daemon binary names.** "Accept all (Recommended)": the daemons keep their names; only
-   `vmctl` becomes `kiln`.
+   `vmctl` becomes `shapebox`.
 8. **Q8. Guest-visible names.** "Accept all (Recommended)": rename them at the next planned image
    rebuild (R9).
 9. **Q9. Name clearance before R2.** **Open: owner action.** The owner completes the trademark,
@@ -399,10 +408,11 @@ answered Q1–Q8 on 7 Dec 2026; each answer is quoted verbatim, with what it dec
 
 ## 9. Owner actions
 
-- Create (or confirm) the GitHub organisation `shapehost`; reserve the repository name `shape-kiln` (Q1).
-- Trademark search for "Shape Kiln" (and the `kiln` CLI) in the software classes; check existing
-  projects and packages called kiln.
-- Domains: decide whether the product gets a Shape.host subdomain (for docs, a vanity module path,
+- Create (or confirm) the GitHub organisation `shapehost`; reserve the repository name `shapebox` (Q1).
+- Trademark search for "Shapebox" (and the `shapebox` CLI) in the software classes; check existing
+  projects and packages called shapebox.
+- Domains: the owner will not use a Shape Kiln domain. Decide whether the product gets a
+  Shape.host subdomain (for docs, a vanity module path,
   or the N4 preview domain) and register it.
 - Transfer `ccycv/agents-cloud` into the organisation after R2 (any time before going public);
   re-enable branch protection and private vulnerability reporting on the new repository (G1, G5),
