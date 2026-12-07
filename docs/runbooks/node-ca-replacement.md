@@ -217,7 +217,7 @@ Write the post-switch configuration next to the current one, for example
 
 `node_ca_verify_cert_files` (OPS-05 K2a) holds at most one CA certificate,
 as a clean absolute path, separate from every other configured file, and needs
-a configured issuer (`internal/config/config.go:102`, `:220-234`). Startup
+a configured issuer (`internal/config/config.go:109`, `:227-241`). Startup
 refuses a verify-only CA that is the active CA or has its key, or has the
 execution key, and a non-CA certificate (`internal/nodepki/trust.go:57-58`,
 `cmd/control-plane/node_ca_trust.go:42-51`, `cmd/control-plane/main.go:162-163`).

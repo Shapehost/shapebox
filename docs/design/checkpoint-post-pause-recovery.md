@@ -160,7 +160,7 @@ disk, and it is already treated as a fence.
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:15-30`; `internal/hostruntime/persistent.go:99`, `:273` |
 | Helper shutdown | an uncertain suspend reports `ErrRecoveryRequired`. The deferred fence kills the live child and keeps the intent | `internal/hostruntime/persistent_checkpoint_shutdown.go:53-58`, `:17-25` |
 | Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:971-973` (the suspend records are read at `:653-668`; the neighbouring `:907-911` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:907` |
-| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:695-697`, `:909`; `internal/machines/checkpoint_delivery.go:410` |
+| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:729-731`, `:946`; `internal/machines/checkpoint_delivery.go:410` |
 
 ### 1.4 Facts the design relies on
 

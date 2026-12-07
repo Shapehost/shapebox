@@ -1194,7 +1194,7 @@ nor a new release.
 | The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:65`, `:74-75`; `internal/serviceinstall/apply.go:365-366`, `:375-376`, `:484`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
 | The CP strictly checks only `host_generation_sha256` and `host_stack` and stores the rest raw, within 16 KiB. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:329`, `:337-343`, `:346-350`, `:378` |
-| The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:841`, `:851` |
+| The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:847`, `:857` |
 
 ### 7.2 Two new no-drain classes
 
