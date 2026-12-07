@@ -14,6 +14,12 @@ import (
 // failed" from "the identity is not the launched process".
 var errPidfdProbe = errors.New("pidfd liveness probe failed")
 
+// pidfdEINTRRetries bounds the EINTR retries. A thread interrupted on every
+// poll gets an error (Unknown to the caller), never an unbounded spin. Each
+// retry needs a new signal; under a tgkill SIGURG flood about half the polls
+// are interrupted, so the bound is not reached by chance.
+const pidfdEINTRRetries = 1000
+
 // pidfdPoller is unix.Poll. A session carries one only so a test can inject
 // a poll result; nil is unix.Poll.
 type pidfdPoller func([]unix.PollFd, int) (int, error)
@@ -23,9 +29,10 @@ type pidfdPoller func([]unix.PollFd, int) (int, error)
 //
 // A zero-timeout poll still fails with EINTR when a signal is pending on the
 // calling thread: Go's async preemption (SIGURG), a GC stop or a profiler.
-// EINTR says nothing about the process, so the poll is retried. Reading it as
-// "exited" made a live owner look gone: a fail-open answer wherever "gone"
-// permits removal (suspend residue disposal). Every other failure, and a
+// EINTR says nothing about the process, so the poll is retried, at most
+// pidfdEINTRRetries times. Reading it as "exited" made a live owner look
+// gone: a fail-open answer wherever "gone" permits removal (suspend residue
+// disposal). Every other failure, and a
 // pidfd the kernel reports as not open (POLLNVAL), is an error: the caller
 // must treat it as unknown, never as exited and never as live. POLLHUP comes
 // with POLLIN once the process is reaped, so any other readiness is an exit.
@@ -36,11 +43,14 @@ func pidfdExited(fd int, poll pidfdPoller) (bool, error) {
 	if poll == nil {
 		poll = unix.Poll
 	}
-	for {
+	for retries := 0; ; retries++ {
 		p := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 		n, e := poll(p, 0)
 		if e == unix.EINTR {
-			continue
+			if retries < pidfdEINTRRetries {
+				continue
+			}
+			return false, fmt.Errorf("%w: interrupted %d times", errPidfdProbe, retries+1)
 		}
 		if e != nil {
 			return false, fmt.Errorf("%w: %w", errPidfdProbe, e)

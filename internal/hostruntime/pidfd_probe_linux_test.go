@@ -85,12 +85,19 @@ func TestPidfdExitedRetriesEINTRAndReportsOtherFailures(t *testing.T) {
 			t.Fatalf("%s: exited=%v err=%v, want a probe error and no exit", name, exited, err)
 		}
 	}
+	// A thread interrupted on every poll gets an error after a bounded number
+	// of retries: never an exit, never an unbounded spin.
+	calls := 0
+	always := func([]unix.PollFd, int) (int, error) { calls++; return 0, unix.EINTR }
+	if exited, err := pidfdExited(fd, always); !errors.Is(err, errPidfdProbe) || exited || calls != pidfdEINTRRetries+1 {
+		t.Fatalf("always interrupted: exited=%v err=%v calls=%d", exited, err, calls)
+	}
 	if exited, err := pidfdExited(-1, nil); !errors.Is(err, errPidfdProbe) || exited {
 		t.Fatalf("no pidfd: exited=%v err=%v", exited, err)
 	}
 	c.Process.Kill()
 	c.Wait() // reaped: the pidfd polls POLLIN|POLLHUP
-	calls := 0
+	calls = 0
 	if exited, err := pidfdExited(fd, interruptingPoll(3, &calls)); err != nil || !exited {
 		t.Fatalf("exited child: exited=%v err=%v", exited, err)
 	}
