@@ -20,7 +20,7 @@ outcomes in the [findings register](findings-register.md), the
   myself": the owner is reviewer and signer for beta. This is recorded as a
   limitation, a self-review rather than an independent one. Decisions brief
   item 8 had recommended "Name a reviewer and a date; give them the threat
-  model §8 checklist and the two designs" (`docs/decisions-brief.md:152`), and
+  model §8 checklist and the two designs" (`docs/decisions-brief.md:153`), and
   G3 "one external or second reviewer" (`docs/decisions-brief.md:447-448`).
 
 ## 1. What the review is asked to produce
