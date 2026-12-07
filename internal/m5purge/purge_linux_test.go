@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -879,7 +880,9 @@ func TestChangeAfterVerifyRefuses(t *testing.T) {
 	sha, _ := f.mustPlan()
 	f.env.Fault = func(point string) error {
 		if point == "after-intent:9" {
-			os.Chmod(f.p(expected(f.in)[9]), 0o600) // same mode: only ctime moves
+			p := f.p(expected(f.in)[9])
+			awaitCtimeTick(t, ctimeOf(t, p))
+			os.Chmod(p, 0o600) // same mode: only ctime moves
 		}
 		return nil
 	}
@@ -1140,6 +1143,41 @@ func (f *fixture) replaceWithCopy(logical string, uid int) {
 	}
 }
 
+// awaitCtimeTick returns once a metadata change made now gets a ctime later
+// than ctime (ns). Without multigrain timestamps an inode's ctime comes from
+// the kernel's coarse clock (one jiffy), so a change in the same tick as the
+// last one keeps the old ctime and a ctime-only change made at once is
+// invisible to any stat (TST-148). The probe is a file of its own, on the
+// fixture's filesystem (TMPDIR) and outside every anchor, so the test's own
+// change stays the only one the code under test sees.
+func awaitCtimeTick(t *testing.T, ctime int64) {
+	t.Helper()
+	probe := filepath.Join(t.TempDir(), "ctime-probe")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		if err := os.Chmod(probe, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if ctimeOf(t, probe) > ctime {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ctime clock did not pass %d within 10s", ctime)
+		}
+	}
+}
+
+func ctimeOf(t *testing.T, p string) int64 {
+	t.Helper()
+	var st unix.Stat_t
+	if err := unix.Lstat(p, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st.Ctim.Nano()
+}
+
 func TestRetainedAnchorsAreDiscovered(t *testing.T) {
 	f := newFixture(t, true)
 	got, err := f.env.retainedAnchors()
@@ -1161,6 +1199,7 @@ func TestRetainedAnchorsAreDiscovered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	awaitCtimeTick(t, inv1["unreadable"].Ctime)
 	os.Chmod(f.p(retainedNames[1]+"/unreadable"), 0)
 	inv2, _ := f.env.statInventory(retainedNames[1])
 	if reflect.DeepEqual(inv1, inv2) {
