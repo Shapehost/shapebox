@@ -1,6 +1,8 @@
 package checkpoint
 
 import (
+	"bytes"
+	"encoding/json"
 	"sort"
 	"strconv"
 	"time"
@@ -74,17 +76,21 @@ func (p DamagePolicy) WithDefaults() DamagePolicy {
 	return p
 }
 
-// Valid checks every field against its bounds. A configured value may
-// lengthen a period, never remove it: receipts are kept at least 1 year,
-// and a read failure is persistent only after two or more diagnoses.
+// Valid checks every field against its bounds. The owner's decided values
+// are floors, not just defaults (CKP-10 S2; rv988): configuration may make a
+// period safer, never weaker. An operator disposal waits at least 7 days, a
+// forensic hold lasts at least 30 days, records are kept at least 1 year,
+// and a read failure is persistent only after at least 3 diagnoses at least
+// 10 minutes apart. A plan is the one period where shorter is safer: the
+// decided 15 minutes is its ceiling.
 func (p DamagePolicy) Valid() bool {
 	in := func(v, lo, hi int64) bool { return v >= lo && v <= hi }
-	return in(p.OperatorDisposalMinAgeSeconds, 1*damageDay, 90*damageDay) &&
-		in(p.ForensicHoldSeconds, 1*damageDay, 365*damageDay) &&
-		in(p.OperatorPlanExpirySeconds, 60, 60*60) &&
-		in(p.RecordRetentionSeconds, 365*damageDay, 10*365*damageDay) &&
-		in(int64(p.D5Diagnoses), 2, 10) &&
-		in(p.D5SpacingSeconds, 60, damageDay)
+	return in(p.OperatorDisposalMinAgeSeconds, DefaultOperatorDisposalMinAgeSeconds, 90*damageDay) &&
+		in(p.ForensicHoldSeconds, DefaultForensicHoldSeconds, 365*damageDay) &&
+		in(p.OperatorPlanExpirySeconds, 60, DefaultOperatorPlanExpirySeconds) &&
+		in(p.RecordRetentionSeconds, DefaultRecordRetentionSeconds, 10*365*damageDay) &&
+		in(int64(p.D5Diagnoses), DefaultD5Diagnoses, 10) &&
+		in(p.D5SpacingSeconds, DefaultD5SpacingSeconds, damageDay)
 }
 
 // D5Spacing is D5SpacingSeconds as a duration.
@@ -234,4 +240,45 @@ func DamageD5Persistent(diagnoses []DamageDiagnosis, p DamagePolicy) bool {
 		}
 	}
 	return count >= p.D5Diagnoses
+}
+
+// DamageFenceable reports whether a damage fence (S2, §2.2) may act on d: a
+// valid diagnosis of a damage class. An intact checkpoint has nothing to
+// fence, and an unclassified one (a damaged ownership journal, §6 Q10 still
+// open) stays held with no path: the fence must prove the ownership phase,
+// which a damaged journal cannot give.
+func DamageFenceable(d DamageDiagnosis) bool {
+	switch d.Class {
+	case DamageIntact, DamageUnclassified:
+		return false
+	}
+	return d.Valid()
+}
+
+// DamageOperatorDisposal reports whether the held bytes of a fenced d wait for
+// a platform operator (§3.2, §5.1 item 2) rather than the typed damaged
+// collection (S4): the tamper-signal classes D4 and D7, legacy D6, and a D3
+// with an unexplained foreign name.
+func DamageOperatorDisposal(d DamageDiagnosis) bool {
+	switch d.Class {
+	case DamageD4, DamageD6, DamageD7:
+		return true
+	case DamageD3:
+		return len(d.Directory.Foreign) > 0
+	}
+	return false
+}
+
+// SameDamageObservations reports whether a and b observed exactly the same
+// checkpoint, pin, trigger, objects, directory, source pair, ownership and
+// class: everything but the time of observation (§2.2 step 2). Both must be
+// valid.
+func SameDamageObservations(a, b DamageDiagnosis) bool {
+	if !a.Valid() || !b.Valid() {
+		return false
+	}
+	a.ObservedAt, b.ObservedAt = time.Time{}, time.Time{}
+	x, e1 := json.Marshal(a)
+	y, e2 := json.Marshal(b)
+	return e1 == nil && e2 == nil && bytes.Equal(x, y)
 }

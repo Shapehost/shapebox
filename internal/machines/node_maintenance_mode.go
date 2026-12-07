@@ -28,6 +28,9 @@ const (
 const (
 	maintenanceSourceMode     = "maintenance_mode"
 	maintenanceSourceCapacity = "capacity"
+	// maintenanceSourceCheckpointDamage is the cordon of a D4 or D7 damage
+	// fence (CKP-10 S2, owner decision Q5; checkpoint_damage_fence.go).
+	maintenanceSourceCheckpointDamage = "checkpoint_damage"
 )
 
 // NodeMaintenanceTransition is a compare-and-set request: From must equal the

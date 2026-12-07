@@ -50,15 +50,28 @@ func observeDamageSourcePair(ctx context.Context, p Profile, m checkpoint.Manife
 			*out[i] = checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskDiffers}
 			continue
 		}
-		hashed, e := hashRetained(ctx, f, seal)
+		// Bounded incremental hashing (S2, checkpoint.DamageHashFile): a
+		// large disk is hashed across several bounded calls, each under
+		// the lifecycle lock, never in one long one.
+		var before, after unix.Stat_t
+		digest, n := "", int64(0)
+		if e = unix.Fstat(int(f.Fd()), &before); e == nil {
+			digest, n, e = checkpoint.DamageHashFile(ctx, f, &before)
+		}
+		if e == nil && (unix.Fstat(int(f.Fd()), &after) != nil || after.Ino != before.Ino || after.Dev != before.Dev || after.Size != before.Size || after.Mtim != before.Mtim || after.Ctim != before.Ctim || n != seal.Bytes) {
+			e = ErrRecoveryRequired
+		}
 		f.Close()
 		if c := ctx.Err(); c != nil {
 			return root, data, c
 		}
+		if errors.Is(e, checkpoint.ErrDamageHashIncomplete) {
+			return root, data, e
+		}
 		switch {
 		case e != nil:
 			*out[i] = damageSourceStatus(e)
-		case hashed.SHA256 != disk.artifact.SHA256:
+		case digest != disk.artifact.SHA256:
 			*out[i] = checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskDiffers}
 		default:
 			*out[i] = checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskMatches}

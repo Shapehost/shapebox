@@ -94,6 +94,10 @@ type CheckpointRuntime struct {
 	SuspendAbortLookup func(context.Context, string, hostruntime.SuspendAbortCommand) (hostruntime.SuspendAbortResult, bool, error)
 	Abort              func(context.Context, string, hostruntime.CheckpointAbortCommand, executiongrant.Grant) (hostruntime.CheckpointAbortResult, error)
 	AbortLookup        func(context.Context, string, hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, bool, error)
+	// DamageFence and DamageFenceLookup are the CKP-10 S2 helper fence and
+	// its lost-response lookup. Without both the node never delivers a fence.
+	DamageFence       func(context.Context, string, hostruntime.CheckpointDamageFenceCommand, executiongrant.Grant) (hostruntime.CheckpointDamageFenceResult, error)
+	DamageFenceLookup func(context.Context, string, hostruntime.CheckpointDamageFenceCommand) (hostruntime.CheckpointDamageFenceResult, bool, error)
 	Cleanup            func(context.Context, string, hostruntime.CheckpointCleanupCommand, executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error)
 	CleanupLookup      func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error)
 	Discover           func(context.Context, string, hostruntime.CheckpointDiscovery, executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error)
@@ -1128,6 +1132,11 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	defer func() {
 		if ctx.Err() == nil {
 			resultErr = errors.Join(resultErr, c.reconcileColdCheckpoint(ctx))
+		}
+		// CKP-10 S2: the damage fence has its own queue under the same
+		// journal mutex.
+		if ctx.Err() == nil {
+			resultErr = errors.Join(resultErr, c.reconcileCheckpointDamageFence(ctx))
 		}
 	}()
 	records, e := c.readCheckpointInventory(true)
