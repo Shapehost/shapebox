@@ -296,7 +296,7 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 		err = writeExclusive(dir, c.Identity.OperationID+".transition-execution.json", a)
 	}
 	if err == nil {
-		err = writeExclusive(f.dir, want.OperationID+".json", want)
+		err = f.writeRoute(want.OperationID, want)
 	}
 	f.mu.Unlock()
 	if err != nil {

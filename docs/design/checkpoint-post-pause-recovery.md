@@ -146,7 +146,7 @@ disk, and it is already treated as a fence.
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:15-30`; `internal/hostruntime/persistent.go:99`, `:273` |
 | Helper shutdown | an uncertain suspend reports `ErrRecoveryRequired`. The deferred fence kills the live child and keeps the intent | `internal/hostruntime/persistent_checkpoint_shutdown.go:53-58`, `:17-25` |
 | Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:971-973` (the suspend records are read at `:653-668`; the neighbouring `:907-911` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:907` |
-| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:713-715`, `:927`; `internal/machines/checkpoint_delivery.go:410` |
+| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:695-697`, `:909`; `internal/machines/checkpoint_delivery.go:410` |
 
 ### 1.4 Facts the design relies on
 
@@ -314,7 +314,7 @@ admission, authorize, helper action, complete.
   The abort command embeds the observation digest. If the residue changed between the probe and
   the abort, the abort refuses and needs a new probe. A replay inside the window returns the
   receipt, or an `intent_without_result` answer (the SEC-15 journal rule: the tombstone as in
-  `internal/hostruntime/guest_exec.go:271`, durable by `writeExclusive`,
+  `internal/hostruntime/guest_exec.go:273`, durable by `writeExclusive`,
   `internal/hostruntime/journal.go:215`).
 - *Exactly once.* Admission takes an advisory lock on the idempotency key, as
   `internal/machines/checkpoint_prelaunch.go:167` does. The CP accepts exactly one receipt; a different one is a
@@ -322,7 +322,7 @@ admission, authorize, helper action, complete.
 
 **Crash consistency.** The CP rows commit in single transactions. The node keeps `Intent=true`
 before the helper call, then uses one lookup after a lost response. This is the CKP-18/CKP-100
-pattern (`internal/nodeclient/checkpoint.go:953-961`). See §4.5.
+pattern (`internal/nodeclient/checkpoint.go:935-943`). See §4.5.
 
 **Wire and migration.** These are listed in §4.6. Every addition is optional. Old peers either never
 see it (gated by a capability) or refuse it, which fails closed.

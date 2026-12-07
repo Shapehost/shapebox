@@ -164,7 +164,7 @@ const (
 	// RecoveryRefusalGuestFileBinding: an intent that names no start route
 	// of this owner with a prepared runtime of the old boot, a result or
 	// tombstone for another file or command or without its intent, or a
-	// tombstone other than the one fileExpire derives.
+	// tombstone other than the one fileExpireAt derives.
 	RecoveryRefusalGuestFileBinding = "guest_file_binding"
 )
 

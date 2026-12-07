@@ -104,7 +104,7 @@ func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s 
 			// W6: a retired repair route is never routed again. A repair
 			// is not a new launch, so the root history budget does not
 			// apply (docs/fleet-route-retention.md §7).
-			err = writeExclusive(f.dir, target.OperationID+".json", target)
+			err = f.writeRoute(target.OperationID, target)
 		}
 	}
 	f.mu.Unlock()

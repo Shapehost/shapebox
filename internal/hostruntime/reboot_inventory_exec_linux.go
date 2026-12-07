@@ -107,7 +107,7 @@ func (s *recoveryInventorySnapshot) inspectGuestExec(owner RecoveryOwnerProfile,
 const guestExecWindowFloor = 1577836800
 
 // inspectGuestExecTerminal binds a retirement terminal record to exactly the
-// entry preserveExecTerminal derives. The writer creates it only for a
+// entry preserveExecTerminalAt derives. The writer creates it only for a
 // version 2 intent whose result completed with retirement version 1, and only
 // expiry (which keeps the terminal and its expired tombstone) removes that
 // result outside a retirement. A completed version 2 result without its

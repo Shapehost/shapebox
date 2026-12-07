@@ -238,6 +238,14 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 			if !ok || len(call.Args) < 1 {
 				return true
 			}
+			// f.writeRoute publishes a route below the fleet directory
+			// descriptor (SEC-90).
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "writeRoute" {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" {
+					writes = true
+				}
+				return true
+			}
 			id, ok := call.Fun.(*ast.Ident)
 			if !ok || (id.Name != "writeExclusive" && id.Name != "publicationAdmissionWrite") {
 				return true
@@ -245,6 +253,11 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 			if sel, ok := call.Args[0].(*ast.SelectorExpr); ok && sel.Sel.Name == "dir" {
 				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" {
 					writes = true
+					// SEC-90: a route record is created below the fleet
+					// directory descriptor (writeRoute), never by path.
+					if id.Name == "writeExclusive" && !strings.HasSuffix(h.file, "_test.go") {
+						t.Errorf("%s %s writes a route by path: use f.writeRoute (SEC-90)", h.file, h.fn.Name.Name)
+					}
 				}
 			}
 			return true
