@@ -141,9 +141,9 @@ the independent-host proof.
   `docs/checkpoint-reboot-retirement.md:25`). This is a host fact authenticated by the node
   certificate, not a database row. It proves that old-boot processes are gone. It requires the
   node to come back.
-- **Node revocation** sets `nodes.state='Revoked'` (`internal/enrollment/store.go:485`) and
+- **Node revocation** sets `nodes.state='Revoked'` (`internal/enrollment/store.go:496`) and
   withdraws publication credential holders. However, "the bucket credential itself stays valid at
-  the provider until it is rotated" (`internal/enrollment/store.go:499-500`). Revocation stops
+  the provider until it is rotated" (`internal/enrollment/store.go:510-511`). Revocation stops
   new CP authority. It does not stop a running VMM or the node's bucket access.
 - **Drill catalog.** `m7-host-power-loss` expects out-of-band power control, "BMC/PDU, or
   hypervisor destroy for a nested lab VM", whose log can be captured
@@ -327,7 +327,7 @@ tenant's disks too. The holders are:
 - every operator who can read a node's backend file;
 - the bucket provider and its administrators;
 - a revoked node, until its credential is rotated at the provider
-  (`internal/enrollment/store.go:499-500`).
+  (`internal/enrollment/store.go:510-511`).
 
 Memory holds whatever the guest held: keys, tokens, session secrets, and the plaintext of data
 the guest keeps encrypted on disk. Collection does not shorten this: on the versioned bucket
@@ -417,7 +417,7 @@ A mismatch found only at load time is found **after** the claim, so K is already
 
 The class therefore adds a **KVM platform** component. The helper observes it as root. No
 collector exists today: the tree reads none of these values, and the node reports only that
-`/dev/kvm` is present (`internal/nodeclient/client.go:804`). S2 writes the collector
+`/dev/kvm` is present (`internal/nodeclient/client.go:809`). S2 writes the collector
 (`KVM_CREATE_VM` and one scratch vCPU for `KVM_GET_TSC_KHZ`, closed again before it returns).
 
 | Sub-component | Observation | Why |
@@ -646,7 +646,7 @@ possible.
 
 - **Object-store lease or fence token: rejected as a fence.** A conditional-write lease can stop S
   from **writing** objects. It cannot stop S's VMM from running or the guest from causing side
-  effects, and S's bucket credential outlives revocation (`internal/enrollment/store.go:499-500`).
+  effects, and S's bucket credential outlives revocation (`internal/enrollment/store.go:510-511`).
   It is kept only as the **consumption marker** of §4.6.
 - **STONITH via BMC, PDU or provider API (E1-auto): later, HUMAN.** It is the same evidence kind
   as E1, but the CP or a fencing agent calls the API and records the response. It needs reviewed
@@ -947,7 +947,7 @@ any S-side path reads ever names T or M′.
 **R1 Fence intent and evidence.** The administrator's command is `vmctl admin checkpoint-fence
 --machine M --case planned|failover [--evidence FILE]`, with session step-up. It is one
 transaction, with the existing lock order: S's `nodes` row `FOR UPDATE` (only in C2, which
-revokes, as revocation does at `internal/enrollment/store.go:457`), then M `FOR UPDATE`, then K
+revokes, as revocation does at `internal/enrollment/store.go:468`), then M `FOR UPDATE`, then K
 `FOR UPDATE`. It:
 
 - checks K and the case (§4.4);
@@ -987,7 +987,7 @@ node:
    contradicted), Part A and the absence of a live attempt;
 3. check the target rules of §3.2, including the return rule;
 4. check quota. M′ replaces M, so the project's machine count is unchanged (`usage` counts
-   unreleased reservations, `internal/machines/store.go:57`, minus M's). Compute and disk are
+   unreleased reservations, `internal/machines/store.go:114`, minus M's). Compute and disk are
    M′'s, plus import staging. M's disk stays charged until its source cleanup, because those
    bytes still exist on S;
 5. insert the operation (`machine.restore.checkpoint_transfer`). Then insert M′ into `machines`:
@@ -1006,7 +1006,7 @@ node:
    selector, beside the cold-recovery exclusion. The claim moves M′ to observed `resuming`;
 6. insert M′'s `machine_reservations` row on T. Its FK finds M′ at statement end. Then insert
    M′'s import-staging reservation (`checkpoint_import_reservations`, which joins `usageWhere`,
-   `internal/machines/store.go:55`);
+   `internal/machines/store.go:112`);
 7. insert M′'s first `machine_incarnations` row (operation, M′, T, assignment, generation). The
    deferred FK from `machines` to its current incarnation is checked at commit;
 8. insert the `machine_transfer_attempts` row (`admitted`) with the immutable command. The
@@ -1149,7 +1149,7 @@ suspend creates an ordinary `machine_checkpoints` row for M′ on T.
   - after an E2 return of S: reboot retirement and collection of S's root;
   - CKP-02 teardown of S's install.
 
-  A revoked S never gets authority again (`internal/enrollment/store.go:485`). Its holds are
+  A revoked S never gets authority again (`internal/enrollment/store.go:496`). Its holds are
   counted as holds on a revoked node (CKP-104, `internal/machines/observability.go:279-281`).
 
 **Refusals on ambiguous ownership.** Every R-step refuses, and never "repairs", on:
@@ -1334,9 +1334,9 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
   (`docs/design/checkpoint-post-pause-recovery.md:610-612`).
 - **No new field on an existing strictly decoded response.** The node agent decodes every
   `/v1/nodes/checkpoints/*` response with unknown fields refused
-  (`internal/nodeclient/checkpoint_io.go:139`, `internal/nodeclient/commands.go:118-120`), and
+  (`internal/nodeclient/checkpoint_io.go:140`, `internal/nodeclient/commands.go:118-120`), and
   those responses embed `machines.CheckpointOperation` (for example
-  `internal/nodeclient/checkpoint.go:1047`). `vmctl user checkpoint-command-hash` decodes the same
+  `internal/nodeclient/checkpoint.go:1051`). `vmctl user checkpoint-command-hash` decodes the same
   type strictly too (`internal/userclient/checkpoint_command_hash.go:176-177`). A `durability`
   field on `CheckpointOperation` would make every old node refuse every ordinary checkpoint
   completion during a rolling upgrade, and `omitempty` does not help, because the default
@@ -1582,4 +1582,4 @@ part, and with H-HOST the shared second-host rows (`docs/lab-evidence-plan.md:11
   move them to a qualified same-class node before the upgrade (plan §13).
 - [Publication credential holders](publication-credential-holders.md) (SNP-06/SNP-13): the
   export and import nodes are credential holders. A revoked S's credential must be rotated
-  (`internal/enrollment/store.go:499-500`).
+  (`internal/enrollment/store.go:510-511`).

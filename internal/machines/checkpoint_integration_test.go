@@ -278,7 +278,7 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
 	if e != nil || desired.DesiredState != "superseded" || desired.DeleteOperationID != "" {
 		t.Fatal("completed checkpoint cleanup still requests ordinary delete", desired, e)
 	}
-	// A completed delete's receipt is immutable (migration 0096, CKP-102).
+	// A completed delete's receipt is immutable (migration 0098, CKP-102).
 	if _, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET cleanup_receipt=jsonb_set(cleanup_receipt,'{artifacts_removed}','false'::jsonb) WHERE id=$1`, r.ID); e == nil || !strings.Contains(e.Error(), "completed checkpoint delete is immutable") {
 		t.Fatal("completed cleanup receipt rewritten", e)
 	}

@@ -7,7 +7,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 )
 
-// Node CA rotation routes (OPS-05 K2b, docs/design/authority-key-rotation.md
+// Node CA rotation routes (OPS-05 K2b and the K3 cut-over, docs/design/authority-key-rotation.md
 // §2.7). Platform administrators only; every POST is CSRF-protected and
 // step-up sensitive like the other administrator mutations.
 const (
@@ -71,11 +71,20 @@ func (h *Handler) nodeCARotationRequest(w http.ResponseWriter, r *http.Request, 
 		}
 		writeJSON(w, 200, st)
 	default:
-		var input struct{}
+		var input struct {
+			FromCA  string   `json:"from_ca_sha256"`
+			ToCA    string   `json:"to_ca_sha256"`
+			Exclude []string `json:"exclude"`
+		}
 		if !decode(w, r, &input) {
 			return true
 		}
-		nodeCARotationError(w, h.enrollment.CutOverNodeCA(r.Context(), actor))
+		st, err := h.enrollment.CutOverNodeCA(r.Context(), actor, input.FromCA, input.ToCA, input.Exclude)
+		if err != nil {
+			nodeCARotationError(w, err)
+			return true
+		}
+		writeJSON(w, 200, st)
 	}
 	return true
 }

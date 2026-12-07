@@ -2,7 +2,6 @@ package hostruntime
 
 import (
 	"context"
-	"path/filepath"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
@@ -120,17 +119,7 @@ func (m *PersistentManager) ProbeCheckpointDamage(ctx context.Context, q Checkpo
 	if m.session != nil && m.active.OperationID != q.Resume.Manifest.Source.StartOperationID {
 		return z, ErrRecoveryRequired
 	}
-	manifest := q.Resume.Manifest
-	root, data, err := observeDamageSourcePair(ctx, m.p, manifest)
-	if err != nil {
-		return z, err
-	}
-	store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
-	if err != nil {
-		return z, err
-	}
-	d, err := store.DiagnoseDamage(ctx, manifest, q.Trigger, root, data)
-	store.Close()
+	d, err := diagnoseCheckpointDamage(ctx, m.p, q.Resume.Manifest, q.Trigger)
 	if err != nil {
 		return z, err
 	}

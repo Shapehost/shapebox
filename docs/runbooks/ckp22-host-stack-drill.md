@@ -284,9 +284,9 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    `retired` and its reservations released (observer and `vmctl user
    machines`). From source: the cleanup
    of a `suspended` machine needs no disarm and no `resume_refused`
-   (`internal/machines/checkpoint_cleanup.go:91-95`). It binds `VA`'s last
+   (`internal/machines/checkpoint_cleanup.go:103-107`). It binds `VA`'s last
    command's generation, not the current one
-   (`internal/machines/checkpoint_cleanup.go:206`), and the helper checks
+   (`internal/machines/checkpoint_cleanup.go:218`), and the helper checks
    that historical generation against the checkpoint's source
    (`internal/hostruntime/checkpoint_cleanup_manager.go:120-131`), not the
    current boot. This discards the disks: no typed route keeps them across a

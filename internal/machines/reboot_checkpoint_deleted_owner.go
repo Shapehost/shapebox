@@ -13,7 +13,7 @@ package machines
 // CheckpointDeletedOwner collection variant, which releases nothing either.
 // Owner decision 2026-12-05 (#913 Q1, option a): an owner deleted after a D1
 // integrity abort is collected like any other; the anchor's immutable abort
-// and cleanup receipts (migration 0096) are the retained evidence.
+// and cleanup receipts (migration 0098) are the retained evidence.
 
 import (
 	"bytes"
@@ -84,7 +84,7 @@ type rebootCheckpointDeletedHold struct {
 // their holds, and the delete operation (design §4.3). Every writer of these
 // rows (DeleteCheckpointMachine, CompleteCheckpointCleanup, checkpointNode)
 // locks the machine FOR UPDATE first; a completed anchor and its released
-// holds are immutable (migration 0096).
+// holds are immutable (migration 0098).
 func rebootCheckpointDeletedRead(ctx context.Context, tx *sql.Tx, machine, generation string) (rebootCheckpointDeletedRow, error) {
 	var r rebootCheckpointDeletedRow
 	e := tx.QueryRowContext(ctx, `SELECT m.project_id,m.operation_id,m.node_id,m.desired_state,m.observed_state,COALESCE(m.current_operation_id,''),r.node_id,r.released_at IS NOT NULL AND r.compute_released_at IS NOT NULL,r.reboot_storage_release_receipt IS NULL,

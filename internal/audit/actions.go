@@ -125,9 +125,13 @@ var Actions = map[string]Spec{
 
 	// Node CA rotation (OPS-05 K2b, docs/design/authority-key-rotation.md
 	// §6.1). Details hold public identities only: SHA-256 of the CA
-	// certificate DER and of its SPKI. ".cutover" comes with K3.
-	"authority.node_ca.stage":  {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "from_ca_sha256": String, "from_spki_sha256": String, "to_ca_sha256": String, "to_spki_sha256": String}},
-	"authority.node_ca.retire": {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "previous_phase": String, "ca_sha256": String, "spki_sha256": String}},
+	// certificate DER and of its SPKI. ".cutover" (K3) also counts the
+	// nodes, and one ".cutover_exclusion" event per excluded node names it
+	// (design §2.6) with its trust report class.
+	"authority.node_ca.stage":             {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "from_ca_sha256": String, "from_spki_sha256": String, "to_ca_sha256": String, "to_spki_sha256": String}},
+	"authority.node_ca.cutover":           {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "from_ca_sha256": String, "from_spki_sha256": String, "to_ca_sha256": String, "to_spki_sha256": String, "nodes": Int, "ready_nodes": Int, "excluded_nodes": Int}},
+	"authority.node_ca.cutover_exclusion": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "to_ca_sha256": String, "report": String}},
+	"authority.node_ca.retire":            {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "previous_phase": String, "ca_sha256": String, "spki_sha256": String}},
 
 	// Publication credential holders (SNP-06/SNP-13 S1,
 	// docs/design/publication-credential-holders.md §3.1). Details hold the
@@ -184,6 +188,12 @@ var Actions = map[string]Spec{
 	"publication.restore.failed":  {TargetKind: "machine", Actors: nodeActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String, "class": String}},
 	"checkpoint.discovery.cancel": {TargetKind: "checkpoint", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machine_id": String, "suspend_operation_id": String}},
 	"checkpoint.resume.abort":     {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
+	// CKP-10 S2: a project writer's damage fence of a held resume; reason
+	// is the class-level tenant reason.
+	"checkpoint.damage.fence": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String, "reason": String}},
+	// CKP-10 S2, owner decision Q5: a completed D4 or D7 fence is a
+	// security incident; node_mode is the node's mode before the cordon.
+	"checkpoint.damage.incident": {TargetKind: "machine", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Details: map[string]Kind{"checkpoint_id": String, "class": String, "node_id": String, "node_mode": String}},
 	// A project writer's abort of a suspend that failed after its durable
 	// intent (CKP-105 follow-up S4); the node's abort receipt completes it.
 	"checkpoint.suspend.abort":  {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}, Completion: receiptCompletion},

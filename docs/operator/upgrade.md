@@ -717,7 +717,29 @@ plane admits and hands out an abort only for such a node; an older node agent
 never sees one. An older release refuses the `checkpoint_suspend_abort` key as
 an unknown field; remove it before a rollback.
 
-Migration `0096` (reboot registration and collection of a checkpoint-deleted
+Migration `0096` (checkpoint damage fence, register
+[CKP-10](../security/findings-register.md#ckp-10) slice S2,
+[design §2.2](../design/checkpoint-damaged-recovery.md#22-damage-fence-the-abort-equivalent))
+adds the checkpoint states `damage_fencing` and `damage_fenced` to the
+`machine_checkpoints` state CHECK and to the unique `machine_checkpoint_active` index
+(rebuilt; every state of `0094` and `0095` is kept), the machine observed states `checkpoint_damaged`, `checkpoint_lost` and
+`awaiting_operator_disposal`, the outbox event type `machine.checkpoint_damaged`, the
+maintenance transition source `checkpoint_damage`, and the table
+`checkpoint_damage_fences`: one fence per checkpoint, its command immutable, its
+receipt and its tenant delete each written once, no DELETE or TRUNCATE (SQLSTATE
+`23514`), with the machine reboot fence trigger. It rewrites no row. An older control
+plane cannot start against the upgraded database. The decided `checkpoint_damage`
+periods are now floors: a configuration that shortened one of them (other than the plan
+expiry) is refused at start; remove or raise it before upgrading. Upgrade the control
+plane before the node agents: an older control plane answers the new node routes
+`/v1/nodes/checkpoints/damage-fence-next`, `-authorize` and `-complete` with 404 and the
+node does nothing. The helper routes `checkpoints/damage-fence` and
+`damage-fence-lookup` are new; an older helper answers 404, the fence stays pending and
+nothing changes. A helper of an older release refuses an owner whose
+`persistent-checkpoints/` holds a `.damage-fenced.json` record (fail closed), so do not
+roll a helper back past S2 while a fence exists ([checkpoint damage](checkpoint-damage.md)).
+
+Migration `0098` (reboot registration and collection of a checkpoint-deleted
 owner, register CKP-102 and CKP-118,
 [design](../design/reboot-checkpoint-deleted-owner.md) §10) adds the nullable
 column `machine_reboot_collections.checkpoint_cleanup_operation_id`

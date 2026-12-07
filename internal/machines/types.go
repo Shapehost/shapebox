@@ -121,6 +121,11 @@ type Machine struct {
 	// only: ObservedState, reservations and capacity are unchanged by it,
 	// and nothing restarts the machine. Absent otherwise (and on REV_S3).
 	VMMExit *MachineVMMExit `json:"vmm_exit,omitempty"`
+
+	// CheckpointDamage is set when the current resume is held on a damage
+	// diagnosis or fenced (CKP-10 S2): the class-level reason and the
+	// actions the tenant may take. Absent otherwise (and on REV_S3).
+	CheckpointDamage *MachineCheckpointDamage `json:"checkpoint_damage,omitempty"`
 }
 
 func NewStoreWithSigner(db *sql.DB, signer *executiongrant.Signer) *Store {

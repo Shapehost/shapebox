@@ -452,7 +452,7 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 				if !errors.Is(e, ErrConflict) || deletedRefusalReason(e) != RebootRefusalCheckpointDeletionReceiptMismatch {
 					t.Fatal("pin hold released by the wrong receipt registered", e)
 				}
-				// Migration 0096: the non-anchor pin and its released hold
+				// Migration 0098: the non-anchor pin and its released hold
 				// are retained history too.
 				for statement, constraint := range map[string]string{
 					`UPDATE machine_checkpoints SET state='suspended' WHERE id='` + target + `'`:                           "machine_checkpoint_cleanup_history",
@@ -474,7 +474,7 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 			}
 			if variant == "suspended" {
 				// The grant re-derives the binding: a delete receipt
-				// rewritten past the 0096 guard, consistently with its
+				// rewritten past the 0098 guard, consistently with its
 				// hold, no longer names the admitted binding.
 				var receipt string
 				if e = f.db.QueryRowContext(f.ctx, `SELECT cleanup_receipt::text FROM machine_checkpoints WHERE id=$1`, f.anchor).Scan(&receipt); e != nil {
@@ -618,7 +618,7 @@ func testTamperedCheckpointDeletedOwner(t *testing.T, variant string) {
 	f.register(t, f.reg(t, strings.Repeat("5", 32), f.graph))
 }
 
-// TestCheckpointDeletedAnchorIsImmutable pins migration 0096: once a
+// TestCheckpointDeletedAnchorIsImmutable pins migration 0098: once a
 // checkpoint delete completed, its anchor, every checkpoint it pinned and
 // their released holds refuse UPDATE of the bound columns and DELETE, and
 // both tables refuse TRUNCATE. The collection trigger refuses a

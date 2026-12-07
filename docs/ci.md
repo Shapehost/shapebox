@@ -24,7 +24,7 @@ run of a commit pushed while an earlier run was still going.
 - `permissions: contents: read` for the whole workflow. No job gets a token
   with write scope, and checkout does not keep its credentials
   (`persist-credentials: false`).
-- No secrets, no deploy, publish or release steps, and no self-hosted runners.
+- No secrets, no deploy, publish or release steps, with [bounded lab-first runners](ci-lab-hetzner.md) for trusted-owner jobs.
   The PostgreSQL password in the workflow is a fixed value for a throwaway
   service container that exists only for one job; it is not a secret.
 - Every action is pinned by commit SHA (the tag is in a comment), and every
@@ -59,7 +59,8 @@ commands passed on the lab host:
 
 ## Jobs
 
-The jobs run in parallel. The lab times below are from the lab-host runner
+The jobs may run in parallel when capacity is available; the single isolated lab
+slot serializes its jobs, with bounded cloud overflow. The lab times below are from the lab-host runner
 with `GOMAXPROCS=2` and `-p 2`, close to a 2-vCPU hosted runner, with a warm
 build cache. The hosted times are wall times of the whole job on
 `ubuntu-24.04`, including container start, checkout, cache restore and the build.

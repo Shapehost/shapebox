@@ -12,10 +12,10 @@ import (
 // rebootCheckpointDeletedOwnerVersion is this migration's number. If another
 // migration takes it first, renumber the file, this constant and the plan
 // entry together.
-const rebootCheckpointDeletedOwnerVersion = 96
+const rebootCheckpointDeletedOwnerVersion = 98
 
 // TestRebootCheckpointDeletedOwnerMigration (CKP-102 CD1/CD2, CKP-118) checks
-// the plan identity, then upgrades a version-95 schema: the collection table
+// the plan identity, then upgrades a version-97 schema: the collection table
 // gains the nullable checkpoint_cleanup_operation_id authority column, the
 // one-authority CHECK names four columns, the immutability, release and
 // collection-authority triggers and both TRUNCATE refusals exist, the
@@ -33,8 +33,8 @@ func TestRebootCheckpointDeletedOwnerMigration(t *testing.T) {
 	if Version == int64(v) && SHA256 != plan[v-1].checksum {
 		t.Fatal("SHA256 constant does not match the latest migration")
 	}
-	if plan[v-2].checksum != Version95SHA256 || Version95SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendAbortSQL))) {
-		t.Fatal("migration 95 identity changed")
+	if plan[v-2].checksum != Version97SHA256 || Version97SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(nodeCACutoverSQL))) {
+		t.Fatal("migration 97 identity changed")
 	}
 	if e := apply(ctx, db, plan[:v-1]); e != nil {
 		t.Fatal(e)

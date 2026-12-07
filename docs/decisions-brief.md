@@ -197,7 +197,7 @@ Blocks: OPS-36 (high).
   [runbook](runbooks/node-ca-replacement.md) lab drill, and raise the default lifetime to 3
   years in a later slice.
 
-**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap. **Decided 2026-12-05: as recommended (batch A).**
+**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap. **Decided 2026-12-05: as recommended (batch A). Q4 and Q7 are built for the node CA** ([#1000](https://github.com/ccycv/agents-cloud/pull/1000)): `vmctl node trust-stage` delivers a new CA to a node, and `node-ca-rotation cutover` refuses until every non-revoked node reports it, except `--exclude` nodes recorded with the cut-over. Q6 waits for K6's `rotation_due`.
 - Q4, new CA delivery: node-local operator command (proposed), or CP-delivered signed by the old CA. **Recommend node-local.** It keeps "never fetch trust roots".
 - Q6, takeover follow-up: enforced deadline, or alert only. **Recommend alert only** for beta (proposed).
 - Q7, laggards: refuse cut-over until every node reports, or sign per node. **Recommend refuse, with named exclusions** (proposed).

@@ -100,7 +100,7 @@ type rebootDeletedOwnerRow struct {
 // whose checkpoint reservation is released: neither published anything, the
 // delete's completion released the disposed hold, and the host side (S5a,
 // S5b) admits both settled journals beside a completed delete. Migration
-// 0096 applies the same rule to the deleted-owner collection trigger.
+// 0098 applies the same rule to the deleted-owner collection trigger.
 func rebootDeletedOwnerRead(ctx context.Context, tx *sql.Tx, machine, generation string) (rebootDeletedOwnerRow, error) {
 	var r rebootDeletedOwnerRow
 	e := tx.QueryRowContext(ctx, `SELECT m.project_id,m.operation_id,m.node_id,m.desired_state,m.observed_state,COALESCE(m.current_operation_id,''),r.node_id,r.released_at IS NOT NULL AND r.compute_released_at IS NOT NULL,r.reboot_storage_release_receipt IS NULL,

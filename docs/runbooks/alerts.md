@@ -441,10 +441,10 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:400-401`). A node that keeps the old file
+   (`internal/nodeclient/client.go:405-406`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:723-726`) and
-   at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:752-755`) and
+   at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:110-113`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
    `TestNodeStateBindsBothCAFileHashes` and `TestNodeCAPinIsExactAndReadOnce`
@@ -465,7 +465,7 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
       the old CA keeps authenticating for between about five and about
       fifty minutes after the switch. It is refused after its next rotation,
       which is due 15 minutes before its certificate expires
-      (`internal/nodeclient/rotation.go:287`). That rotation returns the
+      (`internal/nodeclient/rotation.go:285`). That rotation returns the
       new CA, which the node refuses (`issuer pin mismatch`), and the old
       certificate is already in its five-minute overlap
       (`internal/enrollment/rotation.go:197`). On a **restored
