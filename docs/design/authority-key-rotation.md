@@ -78,7 +78,7 @@ exclusions; §8):
   `cut_over`, with the source or the successor. `retire` in `cut_over`
   (already built) finishes the rotation.
 
-It deviates from the design in four places:
+It deviates from the design in five places:
 - The rebind record is its own file, `node-ca-rebind.json`, written by
   `trust-stage` directly, not a `node_ca_rebind` field of INS-01's
   `service-upgrade-pending.json`: the INS-01 journal and chain (U3a) are not
@@ -96,6 +96,12 @@ It deviates from the design in four places:
   successor becomes a laggard again.
 - No `AgentsCloudAuthorityRotationLaggards` alert or `node.trust.changed`
   observation event (§6); `status` lists the laggards.
+- No `trust_format_unsupported` preflight (INS-01 §7.3): the tool does not
+  read the installed release's `compat.json`, so it writes a format 2 set on a
+  node whose agent is pre-K3, and that agent then refuses to start. Until the
+  agent binds an apply, the tool allows only a repeat of it (`rebind_pending`),
+  so the way back is by hand: write the record's `from_set` back to
+  `node-ca.pem` byte for byte (operator `nodes.md`, "Node trust set").
 
 The rotation is rolling only for nodes that run a K3 agent. **The
 identity part of K6 is built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `KeyIdentity` records the node CA's public-key identity

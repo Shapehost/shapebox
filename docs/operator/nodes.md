@@ -1266,7 +1266,18 @@ bound in `identity.json` only when that record names exactly the bound hash
 and the file's hash, carries the old set, and the new set is the record's
 step applied to the old one with the installed certificate's issuer still
 `active`. It then binds the new hash. Any other change still stops it with
-`node state trust mismatch`. A node offline across the cut-over (its
+`node state trust mismatch`.
+
+The tool does not yet check that the node runs a K3 agent (INS-01's
+`trust_format_unsupported` preflight is not built). A pre-K3 agent refuses a
+format 2 file and does not start, and the tool then refuses every other step
+with `rebind_pending`. To go back, restore the old file byte for byte from the
+record, keeping its owner and mode, and start the agent again:
+`jq -r .from_set STATE_DIR/node-ca-rebind.json | base64 -d` gives the old
+bytes, whose SHA-256 is the record's `from_sha256`. The agent and the tool
+then see the bound set again.
+
+A node offline across the cut-over (its
 certificate expired under the old CA): stop the node unit, `stage` the new CA,
 then run expired-certificate recovery; `certificate-recovery-prepare` binds
 the set.
@@ -1296,9 +1307,12 @@ the original file back while the node is revoked. The same holds for a
   verify-only CA equal to the active CA or sharing its key, one with the
   execution signing key, and a non-CA certificate. An empty list (the
   default) keeps one trusted CA. This is only the control-plane half of a
-  rotation. Nodes still pin one CA ([REV_S3 nodes cannot rotate](../design/authority-key-rotation.md#73-compatibility-with-rev_s3-nodes)).
-  The [rotation commands](#node-ca-rotation) record the rotation state but
-  cannot cut over. On a restored installation, the
+  rotation. A node trusts the successor through its
+  [node trust set](#node-trust-set), and the
+  [rotation commands](#node-ca-rotation) cut over once every node reports it;
+  `REV_S3` and other pre-K3 nodes pin one CA
+  ([they cannot rotate](../design/authority-key-rotation.md#73-compatibility-with-rev_s3-nodes)).
+  On a restored installation, the
   recovery receipt's CA must be either the active CA or the verify-only CA
   (`cprecovery.Receipt.CheckKeySet`).
 - Execution signing key: the control plane signs runtime grants with
