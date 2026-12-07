@@ -25,7 +25,7 @@ inventory adapters (#680, #719 and P1 if release N has it), and for the
 multi-generation refusal (`reboot_registration_v3_unsupported`).
 
 It does **not** show: cold recovery from an old-boot checkpoint pair (gated on
-CKP-10 Q6, a human decision), any restore of old RAM, cross-host failover, or a
+CKP-10 Q6, decided 2026-12-05: not until the reboot contract review), any restore of old RAM, cross-host failover, or a
 second reboot before retirement completes.
 
 ## What must survive, and what must be refused
