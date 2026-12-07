@@ -1259,6 +1259,18 @@ func TestCreateInterruptRecoveryReceiptGapRevalidates(t *testing.T) {
 		return drain(ctx, p, pr, l)
 	}
 	r := RecoveryRequest{OperationID: x.in.Entry.OperationID, CommandSHA256: x.in.Entry.CommandSHA256, RecoveryID: strings.Repeat("e", 32)}
+	prepared, err := readPersistentPrepared(m.p.Workspace, r.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// TST-145: keep the pinned namespace's inode allocated (as a held
+	// descriptor keeps an nsfs inode) after the drain unlinks its name, so
+	// the substitute below can never reuse it. Without this the filesystem
+	// may hand the freed inode to the substitute, which then carries the
+	// pinned identity and is rightly accepted as the create's own.
+	if e := os.Link(k.netns(r.OperationID), filepath.Join(string(k), "held-netns")); e != nil {
+		t.Fatal(e)
+	}
 	receipt, err := m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted)
 	if err != nil || !receipt.Valid() || receipt.Cause != RecoveryCauseInterruptedCreate || receipt.PreparedSHA256 == "" || calls != 1 {
 		t.Fatal("recovery", err, receipt.Valid(), calls)
@@ -1270,6 +1282,9 @@ func TestCreateInterruptRecoveryReceiptGapRevalidates(t *testing.T) {
 	// A reappeared object (substitution) blocks the repair.
 	if e := createWrite(k.netns(r.OperationID), []byte("other"), 0600, 0, 0); e != nil {
 		t.Fatal(e)
+	}
+	if got, e := createObject(k.netns(r.OperationID)); e != nil || got == prepared.Namespace {
+		t.Fatal("substitute carries the pinned namespace identity", got, e)
 	}
 	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); err == nil {
 		t.Fatal("publication repaired over a substituted namespace")
