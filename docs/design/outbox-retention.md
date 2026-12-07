@@ -45,7 +45,7 @@ outbox backlog grows unbounded". Source: `docs/observability.md:125-127` at `7c4
 | # | Fact | Where |
 | --- | --- | --- |
 | F1 | `outbox_events` has an id, an operation FK, an event type, a JSON payload, timestamps, lease columns and `delivered_at`. A partial index covers the rows that are not delivered. No table has a foreign key to it. | `migrations/0001_operations.sql:15-29` |
-| F2 | There are three event types. `operation.requested` has revision 0. `operation.transitioned` and `machine.runtime_observed` have a revision > 0. `(operation_id, event_type, operation_revision)` is unique. | `migrations/0011_runtime_observations.sql:11-12`, `migrations/0002_operation_transitions.sql:19-26` |
+| F2 | There are four event types. `operation.requested` has revision 0. `operation.transitioned`, `machine.runtime_observed` and `machine.checkpoint_damaged` have a revision > 0. `machine.checkpoint_damaged` (CKP-10 S2) is the tenant notice of a completed damage fence, written once beside the fence operation's `operation.transitioned` row at the same revision. Nothing reads it (the event stream lists only requested and transitioned rows), and it is history: role (a), never pruned by O3. `(operation_id, event_type, operation_revision)` is unique. | `migrations/0011_runtime_observations.sql:11-12`, `migrations/0002_operation_transitions.sql:19-26`, `migrations/0094_checkpoint_damage_fence.sql:42-43` |
 | F3 | Writers. `operation.requested` comes from generic admission and from each machine, snapshot and publication admission. `operation.transitioned` comes from the generic transition and from `observationEvent` in 33 machine-lifecycle files. `machine.runtime_observed` comes from runtime observations and four lifecycle paths. Every write is in the transaction of the state change it records. | `internal/operations/store.go:106`, `internal/machines/admission.go:286`, `internal/operations/transitions.go:144`, `internal/machines/observations.go:266-280`, `internal/machines/deletion.go:361` |
 | F4 | `Claim` and `Ack` give at-least-once leased delivery, and consumers must deduplicate event IDs. Only tests call them. `Ack` is the only general setter of `delivered_at`. | `internal/operations/store.go:117-119`, `:147-149`, `:168-169`, `internal/operations/store_integration_test.go:157`, `docs/development.md:33` |
 | F5 | The only other write to `delivered_at` is publication cancel. It marks the publication's revision-0 `operation.requested` row as delivered, and that row stays part of the operation's event history. | `internal/machines/publication_cancel.go:141`, `:144-152` |
@@ -104,7 +104,7 @@ which C3 rules out. `Claim` and `Ack` stay as they are for a future consumer (Q1
 | Role | Rows | Rule |
 | --- | --- | --- |
 | (c) runtime log | `machine.runtime_observed` | May be pruned after a window X, which has no default (O3; Q2, D-06). The newest row of each operation is always kept |
-| (a) history and (b) command | `operation.requested`, `operation.transitioned` | Never pruned on their own (C1, C2). They go only in the same transaction as their `operations` row, under an OPS-14 design (O4, **HUMAN**) |
+| (a) history and (b) command | `operation.requested`, `operation.transitioned`, `machine.checkpoint_damaged` | Never pruned on their own (C1, C2). They go only in the same transaction as their `operations` row, under an OPS-14 design (O4, **HUMAN**) |
 
 **Load-bearing rows**, which are never pruned by O3 or by any later rule unless C1 and C2
 are met:
