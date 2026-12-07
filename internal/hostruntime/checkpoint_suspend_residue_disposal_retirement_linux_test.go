@@ -87,6 +87,14 @@ func TestSuspendResidueDisposalRetirementFenceExactShape(t *testing.T) {
 				t.Fatal(e)
 			}
 		},
+		"records renamed to another suspend": func(t *testing.T, dir string, s SuspendCommand, _ SuspendResidueDisposalResult) {
+			id, other := s.Source.SuspendOperationID, strings.Repeat("5", 32)
+			for _, suffix := range []string{suspendIntentSuffix, suspendDisposeIntentSuffix, suspendFailedSuffix} {
+				if e := os.Rename(filepath.Join(dir, id+suffix), filepath.Join(dir, other+suffix)); e != nil {
+					t.Fatal(e)
+				}
+			}
+		},
 		"another record beside the failure": func(t *testing.T, dir string, _ SuspendCommand, _ SuspendResidueDisposalResult) {
 			if e := writeExclusive(dir, strings.Repeat("3", 32)+".resume-intent.json", map[string]int{"version": 1}); e != nil {
 				t.Fatal(e)
