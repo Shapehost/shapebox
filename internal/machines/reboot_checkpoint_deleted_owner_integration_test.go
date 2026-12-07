@@ -455,8 +455,8 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 				// Migration 0096: the non-anchor pin and its released hold
 				// are retained history too.
 				for statement, constraint := range map[string]string{
-					`UPDATE machine_checkpoints SET state='suspended' WHERE id='` + target + `'`:                        "machine_checkpoint_cleanup_history",
-					`DELETE FROM machine_checkpoints WHERE id='` + target + `'`:                                         "machine_checkpoint_cleanup_history",
+					`UPDATE machine_checkpoints SET state='suspended' WHERE id='` + target + `'`:                           "machine_checkpoint_cleanup_history",
+					`DELETE FROM machine_checkpoints WHERE id='` + target + `'`:                                            "machine_checkpoint_cleanup_history",
 					`UPDATE machine_checkpoint_reservations SET release_receipt='{}' WHERE checkpoint_id='` + target + `'`: "machine_checkpoint_cleanup_release_history",
 				} {
 					var pg *pgconn.PgError
