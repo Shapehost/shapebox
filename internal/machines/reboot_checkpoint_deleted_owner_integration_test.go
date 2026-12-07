@@ -144,6 +144,8 @@ func newRebootCheckpointDeletedCP(t *testing.T, variant string, beforeComplete f
 		f.anchor, manifests = anchor, []checkpoint.Manifest{manifest}
 	case "resuspended", "collected":
 		manifests = checkpointDeletedResuspend(t, f, variant == "collected")
+	case "stopped":
+		manifests = checkpointDeletedStopped(t, f)
 	default:
 		current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "c102-"+variant)
 		f.resume = &current
@@ -280,6 +282,46 @@ func checkpointDeletedResuspend(t *testing.T, f *rebootCheckpointDeletedCP, coll
 	return []checkpoint.Manifest{target, successor.Manifest}
 }
 
+// checkpointDeletedStopped suspends the machine, resumes it and stops the
+// resumed runtime (no second suspend), through the real paths. Its delete
+// starts from a runtime no pinned suspend ended: outside version 1 on both
+// sides.
+func checkpointDeletedStopped(t *testing.T, f *rebootCheckpointDeletedCP) []checkpoint.Manifest {
+	t.Helper()
+	s, ctx, cert := f.s, f.ctx, f.cert
+	current, receipt := collectionResumeAttempt(t, s, ctx, cert, f.start, "c102-first", nil)
+	if _, _, e := s.CompleteResume(ctx, cert, receipt); e != nil {
+		t.Fatal("resume completion", e)
+	}
+	f.resume = &current
+	if _, _, e := s.Stop(ctx, "operator", execProject, current.MachineID, "c102-stop"); e != nil {
+		t.Fatal(e)
+	}
+	now := time.Now().UTC()
+	stopped := receipt.Status
+	stopped.State = "stopped"
+	stopped.StoppedAt = &now
+	stopped.Evidence.CleanupVerified = true
+	if _, _, e := s.ObserveRuntime(ctx, cert, RuntimeObservation{ReportKey: strings.Repeat("8", 32), OperationID: current.OperationID, CommandSHA256: current.SHA256(), ObservedAt: now, Status: stopped}); e != nil {
+		t.Fatal("stop observation", e)
+	}
+	return []checkpoint.Manifest{receipt.Command.Manifest}
+}
+
+// TestRebootRegistrationRefusesStoppedAfterResumeCheckpointDeletedOwner: a
+// machine stopped after a resume and then checkpoint-deleted refuses
+// checkpoint_deleted_owner_scope on the CP as on the host (design §10).
+func TestRebootRegistrationRefusesStoppedAfterResumeCheckpointDeletedOwner(t *testing.T) {
+	f := newRebootCheckpointDeletedCP(t, "stopped", nil)
+	if f.command.StartOperationID != f.resume.OperationID {
+		t.Fatal("delete does not start from the resumed runtime")
+	}
+	e := f.s.RegisterRebootRoot(f.ctx, "admin", f.reg(t, strings.Repeat("1", 32), f.graph))
+	if !errors.Is(e, ErrConflict) || deletedRefusalReason(e) != RebootRefusalCheckpointDeletedOwnerScope {
+		t.Fatal("stopped-after-resume checkpoint-deleted owner registered or wrong reason", e)
+	}
+}
+
 // deletedGraph registers the owner exactly as the reboot inventory records
 // it after the delete: its routes, the pin's store collection receipt with
 // its manifest, and the delete's canonical records.
@@ -349,7 +391,7 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 					target = f.command.Checkpoints[1].CheckpointID
 				}
 				var cleanup, other string
-				if e := f.db.QueryRowContext(f.ctx, `SELECT cleanup_receipt::text,COALESCE(collect_receipt::text,'') FROM machine_checkpoints a, machine_checkpoints o WHERE a.id=$1 AND o.id=$2`, f.anchor, target).Scan(&cleanup, &other); e != nil || (other != "") != (variant == "collected") {
+				if e := f.db.QueryRowContext(f.ctx, `SELECT a.cleanup_receipt::text,COALESCE(o.collect_receipt::text,'') FROM machine_checkpoints a, machine_checkpoints o WHERE a.id=$1 AND o.id=$2`, f.anchor, target).Scan(&cleanup, &other); e != nil || (other != "") != (variant == "collected") {
 					t.Fatal("pinned rows", other, e)
 				}
 				var held string
@@ -480,6 +522,11 @@ func testTamperedCheckpointDeletedOwner(t *testing.T, variant string) {
 		// The abort variant binds the generation inside Valid itself.
 		cases = append(cases,
 			tamperCase{"forged generation", f.graph, consistent(func(c *hostruntime.CheckpointCleanupCommand) { c.NodeGenerationSHA256 = strings.Repeat("6", 64) }), []string{restoreAnchor}, RebootRefusalCheckpointDeletionReceiptMismatch},
+			// The retryable variant's version 2 command is outside version 1.
+			tamperCase{"resume disposals", f.graph, consistent(func(c *hostruntime.CheckpointCleanupCommand) {
+				c.Version = 2
+				c.ResumeDisposals = []checkpoint.ResumeRetirementDisposalReference{{Version: 1, OperationID: strings.Repeat("6", 32), RetirementSHA256: strings.Repeat("6", 64), ReceiptSHA256: strings.Repeat("6", 64), DisposedAt: f.result.CompletedAt}}
+			}), []string{restoreAnchor}, RebootRefusalCheckpointDeletedOwnerScope},
 		)
 	}
 	for _, c := range cases {

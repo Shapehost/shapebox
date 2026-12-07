@@ -190,7 +190,9 @@ func rebootCheckpointDeletedBinding(r rebootCheckpointDeletedRow, owner, project
 	if !r.decoded || !z.ValidFor(c) || c.OperationID == "" || r.opStatus != "succeeded" || r.opAction != "machine.checkpoint.delete" || r.opProject != project {
 		return b, mismatch
 	}
-	if c.Cold != nil || c.Disposal != nil || c.LaunchRecovery != nil || c.ContainedRecovery != nil {
+	// Version 1 scope (design §10), as the host adapter: no cold field and
+	// no resume disposals (the retryable variant's version 2 command).
+	if c.Cold != nil || c.Disposal != nil || c.LaunchRecovery != nil || c.ContainedRecovery != nil || c.Version != 1 || len(c.ResumeDisposals) != 0 {
 		return b, deletedOwnerRefusal(RebootRefusalCheckpointDeletedOwnerScope)
 	}
 	if c.MachineID != r.anchor.MachineID || c.NodeID != node || c.NodeGenerationSHA256 != generation || c.DiskOwnerOperationID != owner || c.ProfileSHA256 != profile || !sameCheckpointJSON(*r.anchor.CleanupCommand, c) || !sameCheckpointJSON(*r.anchor.CleanupReceipt, z) {
@@ -210,6 +212,9 @@ func rebootCheckpointDeletedBinding(r rebootCheckpointDeletedRow, owner, project
 		pins[pin.CheckpointID] = pin.ManifestSHA256
 	}
 	seen := 0
+	// sources are the runtimes a pinned suspend ended; resumed the runtimes
+	// a completed resume started.
+	sources, resumed := map[string]bool{}, []string{}
 	for _, row := range r.checkpoints {
 		if row.State != "retired" {
 			return b, deletedOwnerRefusal(RebootRefusalCheckpointDeletedOwnerScope)
@@ -233,6 +238,10 @@ func rebootCheckpointDeletedBinding(r rebootCheckpointDeletedRow, owner, project
 		if pins[row.ID] != row.SuspendReceipt.Manifest.SHA256() {
 			return b, mismatch
 		}
+		sources[row.SuspendReceipt.Command.Source.StartOperationID] = true
+		if row.ResumeReceipt != nil {
+			resumed = append(resumed, row.ResumeReceipt.Command.Identity.OperationID)
+		}
 		seen++
 		if row.CollectReceipt != nil {
 			var recorded hostruntime.CheckpointCollectResult
@@ -248,6 +257,16 @@ func rebootCheckpointDeletedBinding(r rebootCheckpointDeletedRow, owner, project
 	}
 	if seen != len(c.Checkpoints) {
 		return b, mismatch
+	}
+	// Version 1 scope, as the host adapter's resume-exit rule: the delete
+	// starts from a runtime a pinned suspend ended, and so does every
+	// resumed runtime. A machine stopped after a resume, or the recovery
+	// variant's resume exit, has no such successor.
+	resumed = append(resumed, c.StartOperationID)
+	for _, op := range resumed {
+		if !sources[op] {
+			return b, deletedOwnerRefusal(RebootRefusalCheckpointDeletedOwnerScope)
+		}
 	}
 	if c.Abort != nil {
 		found := false
