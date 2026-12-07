@@ -522,7 +522,7 @@ A restricted ordinary launch that the CP later stops leaves at least:
   `persistent_shutdown_linux.go:90`, `:183`). The helper's stop handler
   always takes `StopAuthorized` (`internal/localhelper/runtime_stop.go:59`);
 - 3 pool records (`.intent`, `.active`, `.released`;
-  `network_pool_linux.go:963`, `:1074`, `:1352`), or 1 #592 tombstone.
+  `network_pool_linux.go:970`, `:1074`, `:1352`), or 1 #592 tombstone.
 
 An `isolated_no_nic` launch has no pool records. A restart adds 5 lineage
 records. A suspend or resume adds checkpoint records. That makes about
