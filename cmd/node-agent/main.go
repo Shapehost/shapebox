@@ -222,6 +222,10 @@ func run(args []string) error {
 	client.SetRuntimeSnapshotLookup(localhelper.RuntimeSnapshotLookup)
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
 	client.SetSuspendRecoveryObserver(localhelper.RuntimeSuspendRecoveryProbe)
+	client.SetSuspendResidueDisposer(localhelper.RuntimeSuspendResidueDisposal, func(ctx context.Context, socket string, c hostruntime.SuspendResidueDisposalCommand) (*hostruntime.SuspendResidueDisposalResult, bool, error) {
+		reply, err := localhelper.RuntimeSuspendResidueDisposalLookup(ctx, socket, c)
+		return reply.Result, reply.Intent, err
+	})
 	client.SetCheckpointRefusalObserver(localhelper.RuntimeCheckpointRefusalProbe)
 	client.SetCheckpointDamageObserver(localhelper.RuntimeCheckpointDamageProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
@@ -239,6 +243,7 @@ func run(args []string) error {
 		ColdDisposal: localhelper.DisposeCheckpointCold, ColdDisposalLookup: localhelper.LookupCheckpointColdDisposal,
 		Cold: localhelper.ColdRecoverCheckpoint, ColdLookup: localhelper.LookupCheckpointColdRecovery,
 		Abort: localhelper.RuntimeCheckpointAbort, AbortLookup: localhelper.RuntimeCheckpointAbortLookup,
+		SuspendAbort: nodeSuspendAbort, SuspendAbortLookup: nodeSuspendAbortLookup,
 		DamageFence: localhelper.RuntimeCheckpointDamageFence, DamageFenceLookup: localhelper.RuntimeCheckpointDamageFenceLookup,
 		Cleanup: func(ctx context.Context, path string, c hostruntime.CheckpointCleanupCommand, g executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error) {
 			r, _, _, e := helperCall(observability, ctx, "checkpoint_cleanup", telemetry.Correlation{Operation: c.OperationID, Machine: c.MachineID}, func(ctx context.Context) (hostruntime.CheckpointCleanupResult, error) {

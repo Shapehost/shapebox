@@ -72,19 +72,33 @@ func (s publicationRestoreState) valid() bool {
 	}
 	return s.Version == 1 && s.Spec.Valid() && (s.Prepared == nil || s.Prepared.ValidFor(s.Spec) && s.Prepared.State == "prepared")
 }
+
+// readPublicationRestore reads the record by descriptor beneath the pinned
+// state directory (SEC-90).
 func (c *Client) readPublicationRestore(command machines.Command) (publicationRestoreState, bool, error) {
+	var s publicationRestoreState
+	if _, err := command.PublicationRestoreSpec(); err != nil {
+		return s, false, err
+	}
+	dir, err := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "publication-restores"))
+	if os.IsNotExist(err) {
+		return s, false, nil
+	} else if err != nil {
+		return s, false, err
+	}
+	defer dir.Close()
+	return c.readPublicationRestoreAt(dir, command)
+}
+
+// readPublicationRestoreAt is readPublicationRestore below the journal
+// descriptor.
+func (c *Client) readPublicationRestoreAt(dir *os.File, command machines.Command) (publicationRestoreState, bool, error) {
 	var s publicationRestoreState
 	spec, err := command.PublicationRestoreSpec()
 	if err != nil {
 		return s, false, err
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, "publication-restores")
-	if err = commandDirectorySafe(dir); os.IsNotExist(err) {
-		return s, false, nil
-	} else if err != nil {
-		return s, false, err
-	}
-	raw, err := readFileState(filepath.Join(dir, command.OperationID+".json"))
+	raw, err := readFileStateAt(dir, command.OperationID+".json")
 	if os.IsNotExist(err) {
 		return s, false, nil
 	}
@@ -105,15 +119,25 @@ func (c *Client) savePublicationRestore(command machines.Command, s publicationR
 	if !s.valid() {
 		return errors.New("invalid publication restore state")
 	}
-	old, found, err := c.readPublicationRestore(command)
+	expected, err := command.PublicationRestoreSpec()
 	if err != nil {
 		return err
 	}
-	expected, _ := command.PublicationRestoreSpec()
 	a, _ := json.Marshal(expected)
 	b, _ := json.Marshal(s.Spec)
 	if string(a) != string(b) {
 		return errors.New("publication restore command differs")
+	}
+	// The journal is created, checked, read and written by descriptor
+	// beneath the pinned state directory (SEC-90).
+	dir, err := c.ensureCommandJournal("publication-restores")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	old, found, err := c.readPublicationRestoreAt(dir, command)
+	if err != nil {
+		return err
 	}
 	if found && old.Prepared != nil {
 		a, _ = json.Marshal(old.Prepared)
@@ -137,37 +161,11 @@ func (c *Client) savePublicationRestore(command machines.Command, s publicationR
 			}
 		}
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, "publication-restores")
-	if err = c.ensureCommandInbox(dir); err != nil {
-		return err
-	}
 	raw, err := json.Marshal(s)
 	if err != nil || len(raw) > 65536 {
 		return errors.New("publication restore journal exceeds bound")
 	}
-	f, err := os.CreateTemp(dir, ".pending-")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(raw)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(name, filepath.Join(dir, command.OperationID+".json")); err != nil {
-		return err
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, command.OperationID+".json", raw)
 }
 func (c *Client) publicationRestorePrepared(command machines.Command) (bool, error) {
 	if command.Version != 4 || command.Action != "machine.restore.publication" {
@@ -308,18 +306,16 @@ func (c *Client) importPublicationBytes(ctx context.Context, command machines.Co
 // Audit the bounded namespace only under publicationRestoreMu. Lifecycle reads
 // never remove temporary files, so they cannot race an atomic journal write.
 func (c *Client) auditPublicationRestores(ctx context.Context, commands map[string]machines.Command) error {
-	dir := filepath.Join(c.cfg.StateDirectory, "publication-restores")
-	if err := commandDirectorySafe(dir); os.IsNotExist(err) {
+	// Listed, repaired and fsynced by descriptor beneath the pinned state
+	// directory (SEC-90).
+	dir, err := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "publication-restores"))
+	if os.IsNotExist(err) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	entries, err := f.ReadDir(2049)
-	f.Close()
+	defer dir.Close()
+	entries, err := dir.ReadDir(2049)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
@@ -331,12 +327,11 @@ func (c *Client) auditPublicationRestores(ctx context.Context, commands map[stri
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		path := filepath.Join(dir, entry.Name())
 		if strings.HasPrefix(entry.Name(), ".pending-") {
-			if _, err = readFileState(path); err != nil {
+			if _, err = readFileStateAt(dir, entry.Name()); err != nil {
 				return err
 			}
-			if err = os.Remove(path); err != nil {
+			if err = unlinkJournalAt(dir, entry.Name()); err != nil {
 				return err
 			}
 			continue
@@ -346,7 +341,7 @@ func (c *Client) auditPublicationRestores(ctx context.Context, commands map[stri
 		if !ok || !qualificationHex32.MatchString(id) || entry.Name() != id+".json" || command.Version != 4 || command.Action != "machine.restore.publication" {
 			return errors.New("publication restore journal lacks command binding")
 		}
-		if _, found, err := c.readPublicationRestore(command); err != nil || !found {
+		if _, found, err := c.readPublicationRestoreAt(dir, command); err != nil || !found {
 			if err != nil {
 				return err
 			}
@@ -357,7 +352,7 @@ func (c *Client) auditPublicationRestores(ctx context.Context, commands map[stri
 	if records > 1024 {
 		return errors.New("publication restore lifetime identity limit exceeded")
 	}
-	return syncQualificationDir(dir)
+	return syncJournal(dir)
 }
 
 // ReconcilePublicationRestores makes one pass over the node's received

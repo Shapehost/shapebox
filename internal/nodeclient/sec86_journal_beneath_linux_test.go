@@ -52,11 +52,12 @@ func TestSEC86StopOutboxRefusesSymlinkBeneathState(t *testing.T) {
 }
 
 // SEC-86: the checks commandDirectorySafe made by path are made on the
-// descriptors. Each journal reader refuses a journal directory that is not
-// mode 0700 or not owned by the agent, and a state directory owned by another
-// user, with its typed refusal; the restored tree reads again.
+// descriptors. Each journal reader (and each SEC-90 slice 2 reader) refuses
+// a journal directory that is not mode 0700 or not owned by the agent, and a
+// state directory owned by another user, with its typed refusal; the
+// restored tree reads again.
 func TestSEC86JournalDirectoryChecksOnDescriptor(t *testing.T) {
-	for _, r := range sec65NodeReaders() {
+	for _, r := range append(sec65NodeReaders(), sec90NodeReaders()...) {
 		t.Run(r.Name, func(t *testing.T) {
 			fx := r.Build(t)
 			journal := filepath.Dir(fx.Target)

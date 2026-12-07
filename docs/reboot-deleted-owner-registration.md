@@ -86,7 +86,7 @@ It is reached through `PersistentFleet.Delete` (`fleet.go:698-718`), and through
 The workspace is the owner directory `fleet/<O>/` (`fleet.go:235`). The call is keyed by
 the machine's **current** operation `H` (the *head*). The CP passes
 `machine_deletions.create_operation_id`, which is `machines.current_operation_id` at
-delete time (`internal/machines/deletion.go:153`). `H == O` only when the machine was
+delete time (`internal/machines/deletion.go:163`). `H == O` only when the machine was
 never restarted. **The #598 report's sketch says `create_operation_id` equals the
 owner. That is wrong for restarted machines. The CP rule below binds `H`, not `O`.**
 
@@ -118,7 +118,7 @@ Order, with every durable step through the seam (`durable_persistent_delete_seam
 before returning (`internal/hostruntime/journal.go:215-250`). A failed write or data fsync truncates or
 unlinks the record (#453 D4). So when the CP sees a receipt, its bytes are
 durable on the host. `CompleteDelete` hashes `json.Marshal(r)` of the same struct
-(`internal/machines/deletion.go:241-242`). `DeleteReceipt` has not changed since
+(`internal/machines/deletion.go:255-256`). `DeleteReceipt` has not changed since
 `1b46c1ef` (#34), so **the CP's `receipt_sha256` equals the SHA-256 of the host file's
 bytes**. Intent and receipt are byte-equal by construction.
 
@@ -134,7 +134,7 @@ records.
 | `persistent-deletions/H.intent.json` | regular, UID 0, 0600, one link, ≤ 64 KiB, strict decode of `DeleteReceipt`, `Valid()`, `OriginalOperationID == H` |
 | `persistent-deletions/H.receipt.json` | same checks, and **bytes equal** to the intent |
 | receipt fields | `CommandSHA256 == routes[H].CommandSHA256`; `ProfileSHA256 == owner.ProfileSHA256`; `DeleteOperationID` matches the operation pattern and is not `O`, `H` or any route of the root |
-| `persistent/<m>.stopped.json` for every `m ∈ M` | already validated by the `persistent` adapter. `State == stopped`, `ValidObservation()`, and command equal to the route's. `DeletedAt ≥ StoppedAt` for `H` (the CP's rule, `internal/machines/deletion.go:304`) |
+| `persistent/<m>.stopped.json` for every `m ∈ M` | already validated by the `persistent` adapter. `State == stopped`, `ValidObservation()`, and command equal to the route's. `DeletedAt ≥ StoppedAt` for `H` (the CP's rule, `internal/machines/deletion.go:330`) |
 | `persistent-disks/<p>` for every prepared `p` of `O` | **absent**, members and non-members alike. `persistent-disks/` itself may be absent or an empty directory with its existing ownership rule |
 | every route of `O` | already accepted by the existing adapters. The head route `fleet/H.json` has `Owner == O` |
 | everything else in `fleet/<O>/` | only families in the v1 allowlist (§2.4); each still passes its own adapter |
@@ -159,7 +159,7 @@ are absent: they died with the old boot, and the collection result already asser
 ### 1.3 Interrupted and substituted states (all refuse)
 
 New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
-(**#598** `reboot_inventory.go:245-253`):
+(**#598** `reboot_inventory.go:254-262`):
 
 | State | How it arises | Reason |
 |---|---|---|
@@ -190,7 +190,7 @@ host-only completion path.
 
 ### 2.1 What proves the owner was deleted
 
-The authority is the row `CompleteDelete` writes (`internal/machines/deletion.go:236-365`)
+The authority is the row `CompleteDelete` writes (`internal/machines/deletion.go:250-399`)
 in one transaction:
 
 - `machine_deletions`: `completed_at`, `receipt_sha256` (the raw receipt digest),
@@ -407,7 +407,7 @@ ALTER TABLE machine_reboot_collections ADD CONSTRAINT machine_reboot_collections
 
 The immutability trigger is new. `machine_deletions` has only the reboot-fence trigger
 today (`migrations/0047_reboot_retirement.sql:73`). Its only writer is
-`CompleteDelete`'s single `UPDATE` (`internal/machines/deletion.go:357`), and the replay path never
+`CompleteDelete`'s single `UPDATE` (`internal/machines/deletion.go:391`), and the replay path never
 updates. The trigger therefore changes no behaviour. It makes the bound receipt digest
 as immutable as the 0063 collection rows that bind it.
 
@@ -495,7 +495,7 @@ root (`reboot_collection_linux.go:80-85`). The operator note must say so.
 Facts:
 
 - `CompleteDelete` sets `released_at` and `compute_released_at` and leaves
-  `disk_released_at` NULL (`internal/machines/deletion.go:337`).
+  `disk_released_at` NULL (`internal/machines/deletion.go:364`).
 - **Every accounting reader filters `released_at IS NULL` first.** That covers
   `usageWhere` (`internal/machines/store.go:114`), the hold observer
   (`internal/machines/observability.go:314`) and the M5 abandon report. So a

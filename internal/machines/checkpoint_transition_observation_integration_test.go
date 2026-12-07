@@ -3,6 +3,8 @@
 package machines
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -12,6 +14,14 @@ import (
 )
 
 func TestTransitionOwnershipObservationRetainsAllocations(t *testing.T) {
+	transitionOwnershipObservationThenCleanup(t, nil)
+}
+
+// transitionOwnershipObservationThenCleanup launches a transition, observes
+// its ownership and completes its transition cleanup. beforeCleanup, when
+// set, runs right before the cleanup admission.
+func transitionOwnershipObservationThenCleanup(t *testing.T, beforeCleanup func(*Store, *sql.DB, context.Context, TransitionOperation)) {
+	t.Helper()
 	s, db, ctx, cert, r := terminalTransitionFixture(t)
 	c := r.Command
 	q, _, err := s.prepareTransitionResume(ctx, cert, r.CheckpointID, c.SHA256())
@@ -127,6 +137,8 @@ func TestTransitionOwnershipObservationRetainsAllocations(t *testing.T) {
 	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_transition_owner_observations SET preparation_request=$2 WHERE challenge_id=$1`, observedRequest.ChallengeID, string(raw)); err == nil {
 		t.Fatal("challenge history mutable")
 	}
+	if beforeCleanup != nil {
+		beforeCleanup(s, db, ctx, r)
+	}
 	completeTransitionCleanupTest(t, s, db, ctx, cert, r)
-
 }

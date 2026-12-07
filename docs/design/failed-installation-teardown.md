@@ -56,7 +56,7 @@ the code cited below.
   `complete.json`, after the health check (`internal/serviceinstall/apply.go:281`). So a
   *failed* install, the case CKP-02 is about, has an intent and no file records. The runtime
   workspace has a typed read-only reader, the reboot inventory
-  (`internal/hostruntime/reboot_inventory.go:270`), but it still refuses many families. Kernel
+  (`internal/hostruntime/reboot_inventory.go:279`), but it still refuses many families. Kernel
   objects made before a create's prepared record have no pinned identity (LNX-18).
 - **Proposal.** Add `vmctl node teardown-plan` → `teardown-apply --plan-sha256` → receipt,
   plus `teardown-verify` and a later `teardown-purge`. It is one typed model, in the shape of
@@ -107,7 +107,7 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | `/run/agents-cloud-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:74`) | Removed by systemd at stop | none needed; d03 checks absence |
 | Account `agents-cloud` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:21-30`, `docs/operator/uninstall.md:54`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1803`) |
 | Reboot-recovery state directory and parents | **Pre-provisioned**; verified by record (`internal/serviceinstall/reboot_recovery.go:104-119`) | Plan records | none |
-| Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:96`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:270`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
+| Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:96`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:279`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
 | Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:235`) | Range in the fleet limits | archived with the workspace |
 | Delegated cgroups `…/agents-cloud-helper.service/{smoke,persistent}/<id>` | Helper (`internal/hostruntime/cgroup.go:3-8`) | Inode pinned in the prepared ownership record | systemd stop kills the unit's processes; typed deletion removes the directory (`internal/hostruntime/persistent_delete_linux.go:15`) |
 | netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:141`, `:233`; `internal/hostruntime/network_linux.go:34`; `internal/hostruntime/network_pool_linux.go:83`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:325`) | typed deletion and recovery; **nothing** in the LNX-18 window |
@@ -186,7 +186,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 - `node-revoke` requires `--confirm` with the same node ID and takes an optional reason
   (`cmd/vmctl/user_node_admin.go:48-49`). `RevokeWithReason` sets `Revoked` and records
   `node.revoke` with the reason in the same transaction
-  (`internal/enrollment/store.go:406-434`, `internal/audit/actions.go:56`, `:238-239`).
+  (`internal/enrollment/store.go:406-434`, `internal/audit/actions.go:56`, `:235-236`).
 - Revocation does not stop runtimes and does not release reservations
   (`docs/operator/nodes.md:127-128`). Checkpoint holds on a revoked node are counted
   separately, and "no receipt can release them" (`internal/machines/observability.go:228-230`,

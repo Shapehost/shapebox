@@ -197,6 +197,16 @@ test('dead resumed runtime exposes only explicit checkpoint cleanup with stable 
  const viewer=await machineApp(false);viewer.run("machines=[{id:'m1',desired_state:'running',observed_state:'recovery_required'}];renderMachines()");const before=viewer.calls.length;await viewer.run("beginMachine('checkpoint-delete','m1')");assert.equal(viewer.calls.length,before);assert.doesNotMatch(allText(viewer.get('machine-list')),/Delete checkpoint machine/);
 });
 
+test('failed suspend abort is offered to writers only, confirmed, and retried with the same key',async()=>{
+ const a=await machineApp();a.run("machines=[{id:'m1',desired_state:'suspended',observed_state:'running',suspend_abortable:true}];renderMachines()");assert.match(allText(a.get('machine-list')),/clock jumps forward/);
+ assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-suspend-abort')"),true);for(const action of ['start','stop','delete','checkpoint-delete','checkpoint-abort'])assert.equal(a.run(`machineActionAllowed(machines[0],'${action}')`),false);
+ a.run('window.confirm=()=>false');const before=a.calls.length;await a.run("beginMachine('checkpoint-suspend-abort','m1')");assert.equal(a.calls.length,before);
+ a.run('window.confirm=()=>true');a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run("beginMachine('checkpoint-suspend-abort','m1')");const first=a.calls.at(-1);assert.equal(first.path,'/v1/projects/p1/machines/m1/checkpoint-suspend-abort');
+ a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run('sendMachine()');assert.equal(a.calls.at(-1).options.body,first.options.body);
+ a.run("machineRequest=null;machines[0].suspend_abortable=false;renderMachines()");assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-suspend-abort')"),false);assert.doesNotMatch(allText(a.get('machine-list')),/Cancel failed suspend/);
+ const viewer=await machineApp(false);viewer.run("machines=[{id:'m1',desired_state:'suspended',observed_state:'running',suspend_abortable:true}];renderMachines()");const count=viewer.calls.length;await viewer.run("beginMachine('checkpoint-suspend-abort','m1')");assert.equal(viewer.calls.length,count);assert.doesNotMatch(allText(viewer.get('machine-list')),/Cancel failed suspend/);
+});
+
 test('prelaunch refusal distinguishes pending cancellation and retained checkpoint',async()=>{
  const a=await machineApp();a.run("machines=[{id:'m1',desired_state:'running',observed_state:'resume_refused'}];renderMachines()");assert.match(allText(a.get('machine-list')),/durably cancels/);assert.doesNotMatch(allText(a.get('machine-list')),/Idle and wake/);
  for(const action of ['start','stop','delete','checkpoint-delete'])assert.equal(a.run(`machineActionAllowed(machines[0],'${action}')`),false);

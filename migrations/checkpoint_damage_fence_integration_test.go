@@ -9,10 +9,10 @@ import (
 	"testing"
 )
 
-const checkpointDamageFenceVersion = 94
+const checkpointDamageFenceVersion = 96
 
 // TestCheckpointDamageFenceMigration (CKP-10 slice S2) checks the plan
-// identity, then upgrades a version-93 schema: the fence table and its
+// identity, then upgrades a version-95 schema: the fence table and its
 // guards exist, the new checkpoint, machine and event values are admitted
 // and the old ones kept, machine_checkpoints and machines keep their
 // columns, and TRUNCATE of the fences is refused. Row behavior (receipt and
@@ -25,8 +25,8 @@ func TestCheckpointDamageFenceMigration(t *testing.T) {
 	if int64(len(plan)) != Version || Version != int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "checkpoint_damage_fence" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointDamageFenceSQL))) || SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
-	if plan[v-2].checksum != Version93SHA256 || Version93SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointDamageDiagnosisSQL))) {
-		t.Fatal("migration 93 identity changed")
+	if plan[v-2].checksum != Version95SHA256 || Version95SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendAbortSQL))) {
+		t.Fatal("migration 95 identity changed")
 	}
 	if e := apply(ctx, db, plan[:v-1]); e != nil {
 		t.Fatal(e)
@@ -51,7 +51,7 @@ func TestCheckpointDamageFenceMigration(t *testing.T) {
 		t.Fatal(e)
 	}
 	if columns("machine_checkpoints") != checkpoints || columns("machines") != machines {
-		t.Fatal("0094 changed machine_checkpoints or machines columns")
+		t.Fatal("0096 changed machine_checkpoints or machines columns")
 	}
 	if got := columns("checkpoint_damage_fences"); got != "challenge_id:text:NO,checkpoint_id:text:NO,class:text:NO,command:jsonb:NO,command_sha256:text:NO,completed_at:timestamp with time zone:YES,deletion_operation_id:text:YES,deletion_requested_at:timestamp with time zone:YES,disk_data_preserved:boolean:NO,machine_id:text:NO,node_id:text:NO,operation_id:text:NO,operator_disposal:boolean:NO,project_id:text:NO,reason:text:NO,receipt:jsonb:YES,requested_at:timestamp with time zone:NO,requested_by:text:NO,resume_operation_id:text:NO" {
 		t.Fatal("fence columns", got)
@@ -82,7 +82,7 @@ func TestCheckpointDamageFenceMigration(t *testing.T) {
 		t.Fatal("triggers", triggers, e)
 	}
 	var active string
-	if e := db.QueryRowContext(ctx, `SELECT pg_get_indexdef('machine_checkpoint_active'::regclass)`).Scan(&active); e != nil || !strings.Contains(active, "'damage_fencing'") || !strings.Contains(active, "'damage_fenced'") || !strings.Contains(active, "'suspend_recovery_required'") {
+	if e := db.QueryRowContext(ctx, `SELECT pg_get_indexdef('machine_checkpoint_active'::regclass)`).Scan(&active); e != nil || !strings.Contains(active, "'damage_fencing'") || !strings.Contains(active, "'damage_fenced'") || !strings.Contains(active, "'suspend_recovery_required'") || !strings.Contains(active, "'suspend_disposed'") || !strings.Contains(active, "'suspend_aborting'") || strings.Contains(active, "'suspend_aborted'") {
 		t.Fatal("active index", active, e)
 	}
 	if _, e := db.ExecContext(ctx, `TRUNCATE checkpoint_damage_fences`); sqlState(e) != "23514" {

@@ -17,3 +17,8 @@ func removeSuspendResidue(Profile, SuspendCommand, int, []SuspendResidueObject, 
 func suspendPublicationTrace(context.Context, Profile, string) (checkpoint.PublicationTrace, error) {
 	return checkpoint.PublicationTrace{}, ErrRecoveryRequired
 }
+
+// openSuspendSourceJail needs the Linux jail layout.
+func openSuspendSourceJail(Profile, SuspendCommand) (int, func(), error) {
+	return -1, func() {}, ErrRecoveryRequired
+}

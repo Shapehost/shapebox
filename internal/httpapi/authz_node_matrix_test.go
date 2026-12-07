@@ -118,6 +118,9 @@ var authzNodeResources = map[string]string{
 	"reboot-registration": "a recovery root registration of the victim (placeholder registration and graph)",
 	"reboot-retirement":   "a pending reboot retirement under that registration (placeholder fence and command)",
 	"reboot-collection":   "a reboot storage collection of that retirement (placeholder command)",
+	// CKP-105 follow-up S5b: an admitted R4 residue disposal of the
+	// transition fixture's checkpoint, with no receipt.
+	"suspend-residue-disposal": "the R4 residue disposal admitted on the transition fixture's checkpoint",
 }
 
 // authzNodeReceipts are the receipts a row can carry. Each is built by the
@@ -164,17 +167,19 @@ var authzNodeReceipts = map[string]string{
 	"file-result":                               "the victim file's command and a completed result",
 	// The ordinary checkpoint lifecycle and cold recovery of the transition's
 	// checkpoint (internal/transitiontest/lifecycle.go).
-	"suspend-result":                 "the checkpoint's suspension receipt",
-	"discovery-result":               "the checkpoint's compatibility discovery",
-	"collect-result":                 "the checkpoint's collection receipt",
-	"cleanup-result":                 "the checkpoint's source cleanup receipt",
-	"resume-result":                  "the launched receipt of the checkpoint's bound ordinary resume",
-	"recovery-observation":           "a dead-resume observation of that resume",
-	"suspend-recovery-observation":   "an owner-lost suspend recovery observation of the variant's checkpoint",
-	"cold-result":                    "the cold recovery's fresh-boot receipt",
-	"cold-disposal-result":           "the cold attempt's disposal receipt",
-	"cold-launch-recovery-result":    "the cold executor collection receipt",
-	"cold-contained-recovery-result": "the contained cold cgroup collection receipt",
+	"suspend-result":                  "the checkpoint's suspension receipt",
+	"discovery-result":                "the checkpoint's compatibility discovery",
+	"collect-result":                  "the checkpoint's collection receipt",
+	"cleanup-result":                  "the checkpoint's source cleanup receipt",
+	"resume-result":                   "the launched receipt of the checkpoint's bound ordinary resume",
+	"recovery-observation":            "a dead-resume observation of that resume",
+	"suspend-recovery-observation":    "an owner-lost suspend recovery observation of the variant's checkpoint",
+	"suspend-abort-result":            "a running-unpublished suspend abort receipt of the variant's checkpoint",
+	"suspend-residue-disposal-result": "the helper receipt of that R4 residue disposal",
+	"cold-result":                     "the cold recovery's fresh-boot receipt",
+	"cold-disposal-result":            "the cold attempt's disposal receipt",
+	"cold-launch-recovery-result":     "the cold executor collection receipt",
+	"cold-contained-recovery-result":  "the contained cold cgroup collection receipt",
 	// Publication export and restore-abort requests built per variant from
 	// {id} (internal/transitiontest/publication.go).
 	"publication-result":               "an export result of the variant's publication",
@@ -346,6 +351,22 @@ var authzNodeRoutes = []authzNodeRoute{
 	// recorded on the fixture checkpoint (409).
 	{Path: "/v1/nodes/checkpoints/suspend-recovery-probe", Body: bodyCheckpoint, Resource: "checkpoint"},
 	{Path: "/v1/nodes/checkpoints/suspend-recovery-observed", Body: `{receipt}`, Resource: "checkpoint", Receipt: "suspend-recovery-observation"},
+	// CKP-105 follow-up S4: the suspend abort's grant, receipt and typed
+	// refusal for the victim's checkpoint. The other node is refused at
+	// checkpointNode (403, the unknown answer); the victim's own node
+	// reaches the record and is refused there: the fixture checkpoint has no
+	// suspend abort command (409).
+	{Path: "/v1/nodes/checkpoints/suspend-abort-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/suspend-abort-complete", Body: `{receipt}`, Resource: "checkpoint", Receipt: "suspend-abort-result"},
+	{Path: "/v1/nodes/checkpoints/suspend-abort-refuse", Body: `{"version":1,"checkpoint_id":"{id}","operation_id":"{id}","command_sha256":"{sha}","refusal":"owner_lost"}`, Resource: "checkpoint"},
+	// CKP-105 follow-up S5b: the R4 residue disposal of the transition
+	// fixture's checkpoint. The other node is refused at checkpointNode (403,
+	// the unknown answer); the victim's own node reaches the record and is
+	// refused there (409: another command digest, or a checkpoint that is not
+	// held for recovery).
+	{Path: "/v1/nodes/checkpoints/suspend-residue-next", Body: authzEmpty},
+	{Path: "/v1/nodes/checkpoints/suspend-residue-authorize", Body: bodyOp, Resource: "suspend-residue-disposal"},
+	{Path: "/v1/nodes/checkpoints/suspend-residue-complete", Body: `{receipt}`, Resource: "suspend-residue-disposal", Receipt: "suspend-residue-disposal-result"},
 	{Path: "/v1/nodes/checkpoints/recovery-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/recovery-observed", Body: `{receipt}`, Resource: "transition-checkpoint", Receipt: "recovery-observation"},
 	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "transition-preparation"},

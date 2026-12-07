@@ -522,7 +522,7 @@ A restricted ordinary launch that the CP later stops leaves at least:
   `persistent_shutdown_linux.go:90`, `:183`). The helper's stop handler
   always takes `StopAuthorized` (`internal/localhelper/runtime_stop.go:59`);
 - 3 pool records (`.intent`, `.active`, `.released`;
-  `network_pool_linux.go:984`, `:1095`, `:1373`), or 1 #592 tombstone.
+  `network_pool_linux.go:991`, `:1095`, `:1373`), or 1 #592 tombstone.
 
 An `isolated_no_nic` launch has no pool records. A restart adds 5 lineage
 records. A suspend or resume adds checkpoint records. That makes about
@@ -589,7 +589,7 @@ from them, and each has only a read cap):
 - `persistent-ownership/` (`.prepared` is never removed, see #592 R13);
 - `persistent/`;
 - `persistent-lineage/`;
-- `persistent-checkpoints/` (≤ 8,192 names, `checkpoint_projection.go:199`);
+- `persistent-checkpoints/` (≤ 8,192 names, `checkpoint_projection.go:190`);
 - `persistent-deletions/`;
 - `guest-exec/` and `guest-exec-jobs/`, unless exec retention
   ([exec-request-retention.md](exec-request-retention.md)) covers them;

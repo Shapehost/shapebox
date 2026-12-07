@@ -17,7 +17,7 @@ import (
 )
 
 // CKP-10 slice S2 (docs/design/checkpoint-damaged-recovery.md §2.2, §4;
-// migration 0094): the control plane's half of the damage fence and the
+// migration 0096): the control plane's half of the damage fence and the
 // tenant states it leads to.
 //
 //   - A project writer fences a pre-claim resume whose latest accepted
@@ -35,6 +35,20 @@ import (
 //     its checkpoint holds are then charged to the platform account, not
 //     the project's quota (Q7, usageWhere), and stay unreleased until the
 //     operator's disposal receipt (S5). No reset route exists (Q2).
+
+// CheckpointDamageFenceCapability is the heartbeat capability a node
+// advertises when it delivers damage fences (its helper has the fence and
+// lookup routes). The CP admits a fence, and offers one to the tenant, only
+// for a node that advertises it, so a fence is never left pending on a node
+// that cannot deliver it.
+const CheckpointDamageFenceCapability = "checkpoint_damage_fence"
+
+// checkpointDamageFenceCapable reports whether node advertises the fence.
+func checkpointDamageFenceCapable(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
+	var capable bool
+	e := tx.QueryRowContext(ctx, `SELECT COALESCE(capabilities->$2 = '1'::jsonb,false) FROM nodes WHERE id=$1`, node, CheckpointDamageFenceCapability).Scan(&capable)
+	return capable, e
+}
 
 // MachineCheckpointDamage is the tenant's view of a damaged checkpoint: the
 // class-level reason, never a class, path, inode, errno or CKP-12 text.
@@ -245,6 +259,12 @@ func (s *Store) FenceCheckpointDamage(ctx context.Context, actor, project, machi
 	}
 	if !ok {
 		return zero, false, ErrConflict
+	}
+	if capable, e := checkpointDamageFenceCapable(ctx, tx, r.NodeID); e != nil || !capable {
+		if e == nil {
+			e = ErrConflict
+		}
+		return zero, false, e
 	}
 	notice, ok := checkpoint.DamageTenantNoticeFor(o.Diagnosis)
 	if !ok {
@@ -587,6 +607,11 @@ func (s *Store) checkpointDamageView(ctx context.Context, tx *sql.Tx, m *Machine
 	if ok {
 		if _, e = checkpointPrelaunchCurrent(ctx, tx, r); e != nil {
 			ok = false
+		}
+	}
+	if ok {
+		if ok, e = checkpointDamageFenceCapable(ctx, tx, r.NodeID); e != nil {
+			return e
 		}
 	}
 	m.CheckpointDamage = &MachineCheckpointDamage{State: "diagnosed", Reason: notice.Reason, DiskDataPreserved: notice.DiskDataPreserved, FenceAvailable: ok, OperatorDisposal: checkpoint.DamageOperatorDisposal(o.Diagnosis), QuotaAttribution: "project"}

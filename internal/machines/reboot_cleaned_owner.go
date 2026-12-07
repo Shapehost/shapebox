@@ -41,7 +41,7 @@ func rebootCleanedOwner(ctx context.Context, tx *sql.Tx, registration hostruntim
  EXISTS(SELECT 1 FROM machine_incarnations i WHERE i.machine_id=m.id AND i.node_generation_sha256=$2),
  EXISTS(SELECT 1 FROM machine_reboot_retirements t WHERE t.machine_id=m.id),
  EXISTS(SELECT 1 FROM machine_reboot_collections c WHERE c.machine_id=m.id AND c.result IS NOT NULL),
- EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.state<>'retired') OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations h JOIN machine_checkpoints c ON c.id=h.checkpoint_id WHERE c.machine_id=m.id AND h.released_at IS NULL)
+ EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.state NOT IN('retired','suspend_aborted')) OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations h JOIN machine_checkpoints c ON c.id=h.checkpoint_id WHERE c.machine_id=m.id AND h.released_at IS NULL)
  FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1 FOR SHARE OF m,r`, o.MachineID, registration.OldGenerationSHA256).Scan(&project, &operation, &node, &desired, &observed, &current, &reserved, &released, &unreceipted, &incarnated, &fenced, &collected, &held)
 	if errors.Is(e, sql.ErrNoRows) {
 		return empty, ErrConflict

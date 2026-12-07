@@ -55,7 +55,7 @@ func readCheckpointRecord(file *os.File) ([]byte, error) {
 	if e != nil || len(raw) > limit || int64(len(raw)) != st.Size() {
 		return nil, errFileRecordSize
 	}
-	return raw, file.Sync()
+	return raw, syncJournal(file)
 }
 
 func (c *Client) checkpointPost(ctx context.Context, path string, input, output any) error {
@@ -76,6 +76,7 @@ func (c *Client) checkpointPost(ctx context.Context, path string, input, output 
 	case "/v1/nodes/checkpoints/transition-ambiguous-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-authorize", "/v1/nodes/checkpoints/transition-ambiguous-disposal-complete":
 	case "/v1/nodes/checkpoints/transition-disposal-prepare-authorize", "/v1/nodes/checkpoints/transition-disposal-authorize", "/v1/nodes/checkpoints/transition-disposal-complete":
 	case "/v1/nodes/checkpoints/transition-terminal-prepare-authorize", "/v1/nodes/checkpoints/transition-terminal-authorize", "/v1/nodes/checkpoints/transition-terminal-complete":
+	case "/v1/nodes/checkpoints/suspend-abort-authorize", "/v1/nodes/checkpoints/suspend-abort-complete", "/v1/nodes/checkpoints/suspend-abort-refuse":
 	case "/v1/nodes/checkpoints/damage-fence-next", "/v1/nodes/checkpoints/damage-fence-authorize", "/v1/nodes/checkpoints/damage-fence-complete":
 	case "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete":
 	case "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete", "/v1/nodes/checkpoints/resume-retirement-refuse":

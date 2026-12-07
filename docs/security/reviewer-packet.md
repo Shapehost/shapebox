@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:541`). The threat model
+  model not done" (`docs/security/findings-register.md:542`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: the owner. On 2026-12-05 the owner answered G3 with "I review it
@@ -33,7 +33,7 @@ outcomes in the [findings register](findings-register.md), the
      (`docs/design/multi-generation-reboot-contract.md:1112-1130`). Its steps 3
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
-     (`docs/design/checkpoint-damaged-recovery.md:522-603`; brief S5): the
+     (`docs/design/checkpoint-damaged-recovery.md:522-602`; brief S5): the
      owner decided all four (Q6 on 2026-12-05; Q3, Q5 and Q8 on 2026-12-06),
      so the reviewer confirms or reopens each answer. Q3: a second, distinct
      platform administrator confirms the destructive D4 and D7 disposals.
@@ -75,8 +75,8 @@ which the review gives input but does not decide.
 
 | Surface | Where it starts | Tests that cover it |
 | --- | --- | --- |
-| Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:136` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:636`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:651`, PostgreSQL) |
-| Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:428`) |
+| Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:136` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:641`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:651`, PostgreSQL) |
+| Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:446`) |
 | Node agent to root helper | `internal/localhelper/peer_linux.go:13` (peer UID); `internal/executiongrant/grant.go:205` (`Verify`) | SEC-15 restart-replay suites ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)) |
 | Guest (untrusted) to host | `internal/guestprotocol/README.md`; the host network policy `internal/hostruntime/network_policy.go` | `docs/testing/fuzzing.md` (SEC-14); `internal/hostruntime/network_policy_adversarial_test.go` |
 | Preview origin | `internal/previewgateway/gateway.go:134` (`ServeHTTP`) | B8 rows of the threat model |
@@ -216,7 +216,7 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 (one CP process in beta; revisit with HA), so the register counts 51
 `accepted-risk` rows. The history of the count before that: the register summary
 (`docs/security/findings-register.md:92`), its human-decision table
-(`docs/security/findings-register.md:206`) and the decisions brief
+(`docs/security/findings-register.md:207`) and the decisions brief
 (`docs/decisions-brief.md:455`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),

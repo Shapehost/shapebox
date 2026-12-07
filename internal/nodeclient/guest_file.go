@@ -77,16 +77,10 @@ func validFileState(s fileState) bool {
 	}
 	return s.Completion == nil || s.Result != nil
 }
-func readFileState(path string) ([]byte, error) {
-	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-	if e != nil {
-		return nil, e
-	}
-	return readFileRecord(os.NewFile(uintptr(fd), path))
-}
 
-// readFileStateAt is readFileState for the record name below the journal
-// directory descriptor (SEC-86).
+// readFileStateAt reads the file record name below the journal directory
+// descriptor (SEC-86): opened without following a symlink and without
+// blocking, then checked on its descriptor.
 func readFileStateAt(dir *os.File, name string) ([]byte, error) {
 	file, e := openJournalAt(dir, name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
@@ -110,7 +104,7 @@ func readFileRecord(file *os.File) ([]byte, error) {
 	if e != nil || len(raw) > 65536 || int64(len(raw)) != st.Size() {
 		return nil, errFileRecordSize
 	}
-	return raw, file.Sync()
+	return raw, syncJournal(file)
 }
 func (c *Client) saveFile(s fileState) error {
 	if !validFileState(s) {
@@ -182,7 +176,7 @@ func (c *Client) readFiles(ctx context.Context) (map[string]fileState, error) {
 	if len(out) > fileInboxLimit {
 		return nil, errors.New("file inbox identity retention required")
 	}
-	return out, dir.Sync()
+	return out, syncJournal(dir)
 }
 
 // Reuse the bounded authenticated POST transport, which releases the identity

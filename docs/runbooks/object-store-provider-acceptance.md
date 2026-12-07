@@ -111,7 +111,7 @@ the TLS mode (above).
    ([bucket-protection check](../operator/bucket-protection.md#bucket-protection-check)).
 2. In release N's node configuration set `"publication_bucket_check": true`
    (`internal/nodeclient/client.go:63`). Both settings require
-   `publication_reconciliation` (`internal/nodeclient/client.go:273`). This is
+   `publication_reconciliation` (`internal/nodeclient/client.go:277`). This is
    a reviewed config change and node restart, done before the window.
 3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for
@@ -199,11 +199,11 @@ tests on a fake tree only; none has run on any host:
   reference (`internal/machines/publication_restore.go:283-304`). The node
   then authenticates the manifest pin before it creates scratch files, and
   checks every chunk digest while it writes scratch, before the helper seals
-  the import (`internal/nodeclient/publication_restore.go:247-293`). A digest
+  the import (`internal/nodeclient/publication_restore.go:245-291`). A digest
   mismatch is `snapshot publication integrity mismatch`
   (`internal/snapshotexport/stream.go:12`). It is not a terminal state: the
   restore worker records the failure and retries
-  (`internal/nodeclient/publication_restore.go:462-478`). So "refused before a
+  (`internal/nodeclient/publication_restore.go:457-473`). So "refused before a
   machine is admitted" holds here only as "no import is sealed and no VMM is
   launched". On a node and control plane with SNP-56 (a) (owner answer to
   Q4) the restore then fails on its own: see the fourth consequence below.
@@ -233,7 +233,7 @@ tests on a fake tree only; none has run on any host:
     the root disk, so a retry stops at its first chunk read.
   - The worker handles the node's restores in operation-ID order, runs at
     most one import per pass, and goes on past a failing restore
-    (`internal/nodeclient/publication_restore.go:371-458`). A held `M6` (A6)
+    (`internal/nodeclient/publication_restore.go:366-453`). A held `M6` (A6)
     or A8b R1 no longer stops a later-sorted restore on lab02; an abort of the
     held restore is handled at the next pass, inside its backoff. Before: the
     worker returned at the first failure, so start no other publication
@@ -257,9 +257,9 @@ tests on a fake tree only; none has run on any host:
 - **A7.** Chunks are created with `If-None-Match: *`
   (`internal/snapshotstore/s3.go:262`). The publication journal is written by
   temp file and rename, and a leftover `.pending-*` file is removed on read
-  (`internal/nodeclient/publication_journal.go:95-176`). A restarted agent
+  (`internal/nodeclient/publication_journal.go:95-154`). A restarted agent
   resumes the same publication ID. The command inbox is the one record family
-  that is created empty first (`internal/nodeclient/commands.go:271-309`), so
+  that is created empty first (`internal/nodeclient/journal_write.go:139-175`), so
   the kill is judged with the node cgroup frozen, as in the
   [LW4 create-kill tool](lw4-create-kill-tool.md).
 - **A8.** A tombstone refuses new restores (`publicationNotTombstoned`,

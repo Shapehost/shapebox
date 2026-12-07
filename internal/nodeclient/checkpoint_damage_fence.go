@@ -21,6 +21,14 @@ import (
 // command, which the helper answers with its own receipt (CKP-100), or by
 // exactly one lookup after a lost helper response.
 
+// checkpointDamageFenceAdvertised reports whether this node delivers damage
+// fences: the helper fence, its lookup and a helper socket. The heartbeat
+// then advertises machines.CheckpointDamageFenceCapability. The caller holds
+// c.mu.
+func (c *Client) checkpointDamageFenceAdvertised() bool {
+	return c.checkpointRuntime.DamageFence != nil && c.checkpointRuntime.DamageFenceLookup != nil && c.cfg.HelperSocket != ""
+}
+
 type checkpointDamageFenceNext struct {
 	Fence *machines.CheckpointDamageFenceOperation `json:"fence"`
 }

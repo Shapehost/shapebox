@@ -240,7 +240,7 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 			return empty, e
 		}
 
-		rows, e = tx.QueryContext(ctx, `SELECT id,suspend_receipt FROM machine_checkpoints WHERE machine_id=$1 ORDER BY id`, machine)
+		rows, e = tx.QueryContext(ctx, `SELECT id,suspend_receipt FROM machine_checkpoints WHERE machine_id=$1 AND state<>'suspend_aborted' ORDER BY id`, machine)
 		if e != nil {
 			return empty, e
 		}

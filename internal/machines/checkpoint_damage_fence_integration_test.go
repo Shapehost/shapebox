@@ -105,6 +105,7 @@ func damageMachineState(t *testing.T, ctx context.Context, db *sql.DB, machine s
 func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
 	other := damageOtherNode(t, ctx, db)
 	// No diagnosis yet: nothing to fence, and the tenant sees nothing.
 	if _, _, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); !errors.Is(e, ErrConflict) {
@@ -115,6 +116,15 @@ func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 		t.Fatal("view before a diagnosis", e)
 	}
 	o := recordDamage(t, s, db, ctx, cert, current, "d4")
+	// A node that does not advertise the fence is offered none.
+	damageFenceCapable(t, ctx, db, current.NodeID, false)
+	if list, e = s.List(ctx, "viewer", execProject); e != nil || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.FenceAvailable {
+		t.Fatalf("fence offered on an incapable node %+v %v", list[0].CheckpointDamage, e)
+	}
+	if _, _, e = s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); !errors.Is(e, ErrConflict) {
+		t.Fatal("fence admitted for an incapable node", e)
+	}
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
 	list, e = s.List(ctx, "viewer", execProject)
 	if e != nil || list[0].CheckpointDamage == nil || *list[0].CheckpointDamage != (MachineCheckpointDamage{State: "diagnosed", Reason: checkpoint.DamageReasonIntegritySuspect, DiskDataPreserved: true, FenceAvailable: true, OperatorDisposal: true, QuotaAttribution: "project"}) {
 		t.Fatalf("diagnosed view %+v %v", list[0].CheckpointDamage, e)
@@ -260,6 +270,7 @@ func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 func TestCheckpointDamageFenceTypedClassesAndD5Persistence(t *testing.T) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
 	// Two D5 diagnoses taken minutes apart in real time are not persistent
 	// (Q4e: 3 diagnoses at least 10 minutes apart by their own clock): the
 	// machine stays held, with the reason shown and no fence.
@@ -309,6 +320,7 @@ func TestCheckpointDamageFenceTypedClassesAndD5Persistence(t *testing.T) {
 func TestCheckpointDamageFenceRefusesChangedDamage(t *testing.T) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
 	recordDamage(t, s, db, ctx, cert, current, "d1")
 	if _, _, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); e != nil {
 		t.Fatal(e)
@@ -337,6 +349,7 @@ func TestCheckpointDamageFenceRefusesChangedDamage(t *testing.T) {
 func TestCheckpointDamageFenceReceiptBindingAndDrainingNode(t *testing.T) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
 	recordDamage(t, s, db, ctx, cert, current, "d4")
 	if _, _, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); e != nil {
 		t.Fatal(e)
@@ -387,6 +400,19 @@ func damageNodeIncident(t *testing.T, ctx context.Context, db *sql.DB, node, mac
 		t.Fatal(e)
 	}
 	return out
+}
+
+// damageFenceCapable sets or clears the node's damage fence capability, as
+// its heartbeat would.
+func damageFenceCapable(t *testing.T, ctx context.Context, db *sql.DB, node string, on bool) {
+	t.Helper()
+	q := `UPDATE nodes SET capabilities=COALESCE(capabilities,'{}'::jsonb)-$2::text WHERE id=$1`
+	if on {
+		q = `UPDATE nodes SET capabilities=COALESCE(capabilities,'{}'::jsonb)||jsonb_build_object($2::text,1) WHERE id=$1`
+	}
+	if _, e := db.ExecContext(ctx, q, node, CheckpointDamageFenceCapability); e != nil {
+		t.Fatal(e)
+	}
 }
 
 // usageFor is the quota a project or node is charged.

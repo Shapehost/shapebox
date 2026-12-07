@@ -120,6 +120,11 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 			return empty, false, err
 		}
 		checkpoints = append(checkpoints, r)
+		// CKP-105 S4: a settled suspend abort published nothing and holds
+		// nothing; like a canceled discovery it pins no checkpoint.
+		if r.State == "suspend_aborted" {
+			continue
+		}
 		if r.State == "retired" {
 			if r.CollectReceipt != nil {
 				if r.CollectCommand == nil || !r.CollectReceipt.ValidFor(*r.CollectCommand) || r.SuspendReceipt == nil || r.CollectCommand.Target.Manifest.SHA256() != r.SuspendReceipt.Manifest.SHA256() {

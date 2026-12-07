@@ -441,9 +441,9 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:396-397`). A node that keeps the old file
+   (`internal/nodeclient/client.go:400-401`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:719-722`) and
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:723-726`) and
    at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
@@ -706,11 +706,23 @@ slices S2–S5). Nothing retries it and every hold stays charged.
    `suspend_observation` in `vmctl user checkpoint`; the node journal logs
    `checkpoint_suspend_recovery_probe` with the outcome and class, and the
    helper journal the same event. `running_unpublished` and
-   `paused_unpublished` stay `suspending` (the abort, slices S3–S4, is not
-   built yet); every other class moves the checkpoint to
+   `paused_unpublished` stay `suspending`; every other class moves the
+   checkpoint to `suspend_recovery_required` (see below).
+4. `running_unpublished` or `paused_unpublished` (slice S4): a project writer
+   can abort the suspend back to running with
+   `vmctl user checkpoint-suspend-abort --project <p> --machine <m>` (or
+   **Cancel failed suspend and resume** in the web UI) **only where the
+   operator enabled `checkpoint_suspend_abort`** in the control-plane config.
+   It is off by default until the S0(a) real-Firecracker check has run in a
+   lab window ([operator guide](../operator/checkpoint-suspend-abort.md)).
+   The abort is refused while the observation is older than five minutes
+   (`suspend_abort_observation_expired`); the node probes again. The guest
+   resumes in the same process, the suspend operation fails with the reason
+   `suspend_aborted`, and the tenant suspends again if they still want a
+   checkpoint. A typed helper refusal moves the checkpoint to
    `suspend_recovery_required` (see below).
-4. Record the evidence and escalate. Until the abort ships, the only exits
-   are the ones the [design](../design/checkpoint-post-pause-recovery.md)
+5. Otherwise record the evidence and escalate. With the abort off, the only
+   exits are the ones the [design](../design/checkpoint-post-pause-recovery.md)
    lists for W3″ (installation teardown); silence the alert with an expiry
    once escalated.
 
@@ -728,9 +740,30 @@ operation stay as they were, and the node stops delivering the checkpoint.
    name, device and inode; store trace; runtime identity) is the control
    plane's `machine_checkpoints.suspend_observation` record.
 2. By class (owner decisions of 2026-12-05, design §8):
-   - `owner_lost` (R4): the guest's RAM is gone. The residue disposal is a
-     platform-operator action (slice S5, not built yet); afterwards the
-     machine leaves service only by delete, and the tenant recreates it.
+   - `owner_lost` (R4): the guest's RAM is gone; the RAM copies the suspend
+     left at rest (jail snapshot outputs, capture staging) are the only
+     remaining copies of it. A platform operator who is a writer of the
+     project disposes of them (slice S5b; a project writer gets
+     `403 platform_operator_required`):
+     1. `POST /v1/projects/{project}/machines/{machine}/checkpoint-suspend-residue-dispose`
+        with `{"key": "<idempotency key>"}` (step-up applies). `GET` on the
+        same path reads the disposal and, once the node delivered it, the
+        helper's receipt. The node must advertise
+        `checkpoint_suspend_residue_disposal` (a node agent of this release
+        with its helper); otherwise the admission is `409`.
+     2. The node delivers it within a few seconds (`checkpoint_suspend_residue_disposal`
+        log lines; `outcome=disposed`). The checkpoint becomes
+        `suspend_disposed`, the suspend operation `failed` with reason
+        `suspend_residue_disposed`; every hold stays and the machine stays
+        `recovery_required`. The alert clears.
+     3. The machine leaves service by delete only (owner decision Q6): no
+        start, restart, resume or `persistent-recovery` returns it. On the
+        host, retire the dead owner first with
+        `vmctl node runtime-recover --helper-config … --operation <start op> --command-sha <start command sha> --recovery-id <new id>`
+        (the helper admits it beside the settled failure; start and restart
+        stay refused), then the project writer deletes the machine as usual.
+        The delete's completion releases the machine and the checkpoint
+        reservation. The tenant recreates the machine.
    - `publication_traced` (R2): a partial publication exists. It goes to the
      CKP-10 operator disposal
      ([damaged recovery](../design/checkpoint-damaged-recovery.md)).
@@ -740,8 +773,47 @@ operation stay as they were, and the node stops delivering the checkpoint.
    - `unclassifiable`: the helper found a record or object it cannot account
      for. Inspect the owner's `persistent-checkpoints/` journal and the jail
      before anything else.
+   - an abortable class with `suspend_abort.outcome` `refused` (slice S4):
+     the helper refused the admitted abort with `owner_lost` (the owner was
+     lost after the probe, R4 as above), `publication_traced` (R2 as above)
+     or `observation_stale` (the residue or runtime changed after the probe;
+     treat it as `unclassifiable`). The abort operation is `failed` with the
+     class; every hold stays. A refused abort has no product exit: the
+     recorded observation stays the abortable one it was admitted on, so the
+     probe is not issued again and the R4 residue disposal (slice S5b, which
+     admits only an `owner_lost` observation) does not take it. It stays held
+     until a later slice or an installation teardown.
 3. Do not restart the helper or delete files by hand. Record the evidence and
    escalate; silence the alert with an expiry once escalated.
+
+### AgentsCloudCheckpointSuspendAbortStuck
+
+A project writer's abort of a failed suspend
+([CKP-105](../security/findings-register.md#ckp-105), slice S4,
+[failed suspend abort](../operator/checkpoint-suspend-abort.md)) has been
+`suspend_aborting` for over ten minutes. Admission moved the checkpoint out
+of `suspending`, so [AgentsCloudCheckpointSuspendUnsettled](#agentscloudcheckpointsuspendunsettled)
+no longer covers it. A healthy abort settles within seconds of the node's
+next checkpoint poll. Every hold stays charged and the guest may still be
+paused.
+
+1. Is `checkpoint_suspend_abort` still on in the control-plane
+   configuration? With it off nothing hands the abort out and no grant is
+   signed (`suspend_abort_disabled`); turn it back on (lab only) or leave the
+   checkpoint held and escalate.
+2. Does the machine's node still heartbeat and advertise the
+   `checkpoint_suspend_abort` capability (`vmctl user nodes`)? An older or
+   stopped node agent never picks it up.
+3. Is the node revoked, or does it report another node generation than the
+   suspend's (a host reboot or helper restart)? Then no abort grant is ever
+   signed again: the abort's authority ended with the guest's owner. There is
+   no product exit yet (the R4 disposal, slice S5b, admits only a
+   `suspend_recovery_required` checkpoint); record the evidence and escalate.
+4. Read the node agent's `checkpoint_suspend_abort` log lines (outcome
+   `not_authorized`, `binding_mismatch`, `uncertain`, `refused`). `uncertain`
+   is a lost helper response that the next delivery resolves by lookup.
+5. Do not edit the checkpoint row, restart the helper or delete files by
+   hand. Silence the alert with an expiry once escalated.
 
 ### AgentsCloudRevokedNodeHoldsCharged
 

@@ -29,10 +29,13 @@ ALTER TABLE node_maintenance_transitions ADD CONSTRAINT node_maintenance_transit
 -- Fences are retained for the life of the machine row and at least one year
 -- (Q4d): no DELETE or TRUNCATE; the command is immutable, the receipt and
 -- the tenant delete are each written once.
+-- The state CHECK and machine_checkpoint_active keep every state of 0094
+-- (suspend_disposed) and 0095 (suspend_aborting, suspend_aborted) and add the
+-- fence's two.
 ALTER TABLE machine_checkpoints DROP CONSTRAINT machine_checkpoints_state_check;
-ALTER TABLE machine_checkpoints ADD CONSTRAINT machine_checkpoints_state_check CHECK(state IN ('discovering','suspending','suspended','resuming','running','retired','cleaning','aborting','aborted','collecting','resume_retiring','resume_retryable','transitioning','transition_running','transition_terminal','transition_cleaning','resume_recovering','suspend_recovery_required','damage_fencing','damage_fenced'));
+ALTER TABLE machine_checkpoints ADD CONSTRAINT machine_checkpoints_state_check CHECK(state IN ('discovering','suspending','suspended','resuming','running','retired','cleaning','aborting','aborted','collecting','resume_retiring','resume_retryable','transitioning','transition_running','transition_terminal','transition_cleaning','resume_recovering','suspend_recovery_required','suspend_disposed','suspend_aborting','suspend_aborted','damage_fencing','damage_fenced'));
 DROP INDEX machine_checkpoint_active;
-CREATE UNIQUE INDEX machine_checkpoint_active ON machine_checkpoints(machine_id) WHERE state IN ('discovering','suspending','suspended','resuming','resume_retiring','resume_retryable','transitioning','transition_terminal','resume_recovering','suspend_recovery_required','damage_fencing','damage_fenced');
+CREATE UNIQUE INDEX machine_checkpoint_active ON machine_checkpoints(machine_id) WHERE state IN ('discovering','suspending','suspended','resuming','resume_retiring','resume_retryable','transitioning','transition_terminal','resume_recovering','suspend_recovery_required','suspend_disposed','suspend_aborting','damage_fencing','damage_fenced');
 
 ALTER TABLE machines DROP CONSTRAINT machines_observed_state_check;
 ALTER TABLE machines ADD CONSTRAINT machines_observed_state_check CHECK(observed_state IN ('pending','running','stopped','deleted','suspended','resuming','recovery_required','resume_refused','cold_disposed','cold_target_recovered','cold_contained_recovered','reboot_fenced','reboot_retired','checkpoint_damaged','checkpoint_lost','awaiting_operator_disposal'));

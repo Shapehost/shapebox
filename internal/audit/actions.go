@@ -190,7 +190,10 @@ var Actions = map[string]Spec{
 	// CKP-10 S2, owner decision Q5: a completed D4 or D7 fence is a
 	// security incident; node_mode is the node's mode before the cordon.
 	"checkpoint.damage.incident": {TargetKind: "machine", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Details: map[string]Kind{"checkpoint_id": String, "class": String, "node_id": String, "node_mode": String}},
-	"checkpoint.machine.delete":  {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
+	// A project writer's abort of a suspend that failed after its durable
+	// intent (CKP-105 follow-up S4); the node's abort receipt completes it.
+	"checkpoint.suspend.abort":  {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}, Completion: receiptCompletion},
+	"checkpoint.machine.delete": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
 
 	// Checkpoint operator route admissions (design §2.2): one action per
 	// route family, with the operations action in details.family. The node

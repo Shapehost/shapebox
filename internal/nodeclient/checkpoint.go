@@ -86,19 +86,25 @@ type CheckpointRuntime struct {
 	ColdDisposalLookup          func(context.Context, string, hostruntime.CheckpointColdDisposalCommand) (hostruntime.CheckpointColdDisposalResult, bool, error)
 	Cold                        func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand, executiongrant.Grant) (hostruntime.CheckpointColdRecoveryResult, error)
 	ColdLookup                  func(context.Context, string, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.CheckpointColdRecoveryResult, bool, error)
-	Abort                       func(context.Context, string, hostruntime.CheckpointAbortCommand, executiongrant.Grant) (hostruntime.CheckpointAbortResult, error)
-	AbortLookup                 func(context.Context, string, hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, bool, error)
+	// SuspendAbort and SuspendAbortLookup deliver the CKP-105 S4 suspend
+	// abort. SuspendAbort returns *SuspendAbortRefused for the helper's typed
+	// final refusals. With both and a helper socket, the heartbeat advertises
+	// machines.SuspendAbortCapability.
+	SuspendAbort       func(context.Context, string, hostruntime.SuspendAbortCommand, executiongrant.Grant) (hostruntime.SuspendAbortResult, error)
+	SuspendAbortLookup func(context.Context, string, hostruntime.SuspendAbortCommand) (hostruntime.SuspendAbortResult, bool, error)
+	Abort              func(context.Context, string, hostruntime.CheckpointAbortCommand, executiongrant.Grant) (hostruntime.CheckpointAbortResult, error)
+	AbortLookup        func(context.Context, string, hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, bool, error)
 	// DamageFence and DamageFenceLookup are the CKP-10 S2 helper fence and
 	// its lost-response lookup. Without both the node never delivers a fence.
 	DamageFence       func(context.Context, string, hostruntime.CheckpointDamageFenceCommand, executiongrant.Grant) (hostruntime.CheckpointDamageFenceResult, error)
 	DamageFenceLookup func(context.Context, string, hostruntime.CheckpointDamageFenceCommand) (hostruntime.CheckpointDamageFenceResult, bool, error)
-	Cleanup           func(context.Context, string, hostruntime.CheckpointCleanupCommand, executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error)
-	CleanupLookup     func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error)
-	Discover          func(context.Context, string, hostruntime.CheckpointDiscovery, executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error)
-	Suspend           func(context.Context, string, hostruntime.SuspendCommand, executiongrant.Grant) (hostruntime.SuspendResult, error)
-	Resume            func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.ResumeResult, error)
-	SuspendLookup     func(context.Context, string, hostruntime.SuspendCommand) (hostruntime.SuspendResult, bool, error)
-	ResumeLookup      func(context.Context, string, machines.Command) (hostruntime.ResumeResult, bool, error)
+	Cleanup            func(context.Context, string, hostruntime.CheckpointCleanupCommand, executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error)
+	CleanupLookup      func(context.Context, string, hostruntime.CheckpointCleanupCommand) (hostruntime.CheckpointCleanupResult, bool, error)
+	Discover           func(context.Context, string, hostruntime.CheckpointDiscovery, executiongrant.Grant) (hostruntime.CheckpointDiscoveryResult, error)
+	Suspend            func(context.Context, string, hostruntime.SuspendCommand, executiongrant.Grant) (hostruntime.SuspendResult, error)
+	Resume             func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.ResumeResult, error)
+	SuspendLookup      func(context.Context, string, hostruntime.SuspendCommand) (hostruntime.SuspendResult, bool, error)
+	ResumeLookup       func(context.Context, string, machines.Command) (hostruntime.ResumeResult, bool, error)
 }
 
 func (c *Client) SetCheckpointRuntime(r CheckpointRuntime) {
@@ -130,6 +136,8 @@ type checkpointState struct {
 	TransitionTerminal *transitionTerminalState `json:"transition_terminal,omitempty"`
 
 	ResumeDisposal *resumeDisposalState `json:"resume_disposal,omitempty"`
+
+	SuspendAbort *suspendAbortState `json:"suspend_abort,omitempty"`
 
 	ResumeRetirement            *resumeRetirementState                              `json:"resume_retirement,omitempty"`
 	Collect                     *hostruntime.CheckpointCollectCommand               `json:"collect,omitempty"`
@@ -209,6 +217,16 @@ func (s checkpointState) result() any {
 	}
 	if s.Phase == "resume-disposal" && s.ResumeDisposal != nil && s.ResumeDisposal.Result != nil {
 		return s.ResumeDisposal.Result
+	}
+	if s.Phase == "suspend-abort" && s.SuspendAbort != nil {
+		// A journaled refusal is a pending settlement too: a lost CP ACK
+		// is replayed.
+		if s.SuspendAbort.Result != nil {
+			return s.SuspendAbort.Result
+		}
+		if s.SuspendAbort.Refusal != "" {
+			return s.SuspendAbort.Refusal
+		}
 	}
 
 	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil && s.ResumeRetirement.Result != nil {
@@ -316,6 +334,11 @@ func (s checkpointState) binding() (node, generation, op, hash string) {
 	if s.Phase == "resume-disposal" && s.ResumeDisposal != nil {
 		c := s.ResumeDisposal.Command
 		return c.Retirement.Command.Resume.Manifest.Source.NodeID, c.Retirement.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, c.SHA256()
+	}
+	if s.Phase == "suspend-abort" && s.SuspendAbort != nil {
+		c := s.SuspendAbort.Command
+		src := c.Suspend().Source
+		return src.NodeID, src.NodeGenerationSHA256, c.OperationID, c.SHA256()
 	}
 
 	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil {
@@ -455,6 +478,12 @@ func (s checkpointState) valid() bool {
 		return s.validResumeDisposal()
 	}
 	if s.ResumeDisposal != nil {
+		return false
+	}
+	if s.Phase == "suspend-abort" {
+		return s.validSuspendAbort()
+	}
+	if s.SuspendAbort != nil {
 		return false
 	}
 
@@ -655,7 +684,7 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 			if e = unlinkJournalAt(dir, entry.Name()); e != nil {
 				return nil, e
 			}
-			if e = dir.Sync(); e != nil {
+			if e = syncJournal(dir); e != nil {
 				return nil, e
 			}
 			continue
@@ -673,7 +702,7 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 	if len(out) > 2048 {
 		return nil, errors.New("checkpoint retention bound")
 	}
-	return out, dir.Sync()
+	return out, syncJournal(dir)
 }
 func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error) {
 	s := checkpointState{Version: 1, CheckpointID: o.ID}
@@ -687,6 +716,11 @@ func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error)
 		s.Phase = "abort"
 		s.Abort = o.AbortCommand
 		s.Resume = o.ResumeCommand
+	case "suspend_aborting":
+		s.Phase = "suspend-abort"
+		if o.SuspendAbortCommand != nil {
+			s.SuspendAbort = &suspendAbortState{Command: *o.SuspendAbortCommand}
+		}
 	case "collecting":
 		s.Phase = "collect"
 		s.Collect = o.CollectCommand
@@ -754,6 +788,9 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 	}
 	if s.Phase == "resume-disposal" {
 		return c.flushResumeDisposal(ctx, s)
+	}
+	if s.Phase == "suspend-abort" {
+		return c.flushSuspendAbort(ctx, s)
 	}
 
 	if s.Phase == "resume-retirement" {
@@ -1288,7 +1325,7 @@ func compactCheckpointRecordsAt(dir *os.File, records map[string]checkpointState
 		changed = true
 	}
 	if changed {
-		return dir.Sync()
+		return syncJournal(dir)
 	}
 	return nil
 }

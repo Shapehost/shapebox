@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -156,5 +157,52 @@ func TestCheckpointDamageFenceDelivery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The heartbeat advertises checkpoint_damage_fence exactly when the helper
+// fence, its lookup and a helper socket are installed, beside the CKP-105
+// capabilities.
+func TestHeartbeatAdvertisesDamageFence(t *testing.T) {
+	cp := newRevocationCP(t)
+	var reports []map[string]json.RawMessage
+	cp.set(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Sequence     int64                      `json:"sequence"`
+			Capabilities map[string]json.RawMessage `json:"capabilities"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		reports = append(reports, in.Capabilities)
+		json.NewEncoder(w).Encode(map[string]any{"id": revokedTestNode, "state": "Validating", "sequence": in.Sequence})
+	})
+	c := cp.enrolled(t)
+	fence := func(context.Context, string, hostruntime.CheckpointDamageFenceCommand, executiongrant.Grant) (hostruntime.CheckpointDamageFenceResult, error) {
+		return hostruntime.CheckpointDamageFenceResult{}, errors.New("unused")
+	}
+	lookup := func(context.Context, string, hostruntime.CheckpointDamageFenceCommand) (hostruntime.CheckpointDamageFenceResult, bool, error) {
+		return hostruntime.CheckpointDamageFenceResult{}, false, nil
+	}
+	steps := []struct {
+		name string
+		set  func()
+		want bool
+	}{
+		{"no runtime, no socket", func() {}, false},
+		{"runtime without a socket", func() { c.SetCheckpointRuntime(CheckpointRuntime{DamageFence: fence, DamageFenceLookup: lookup}) }, false},
+		{"socket without the lookup", func() {
+			c.cfg.HelperSocket = filepath.Join(t.TempDir(), "absent.sock")
+			c.SetCheckpointRuntime(CheckpointRuntime{DamageFence: fence})
+		}, false},
+		{"fence, lookup and socket", func() { c.SetCheckpointRuntime(CheckpointRuntime{DamageFence: fence, DamageFenceLookup: lookup}) }, true},
+	}
+	for i, step := range steps {
+		step.set()
+		if e := c.Heartbeat(context.Background()); e != nil {
+			t.Fatal(e)
+		}
+		v, ok := reports[i][machines.CheckpointDamageFenceCapability]
+		if ok != step.want || ok && string(v) != "1" {
+			t.Fatalf("%s: advertised %v %s", step.name, ok, v)
+		}
 	}
 }

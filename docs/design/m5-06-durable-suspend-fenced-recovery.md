@@ -121,7 +121,7 @@ the independent-host proof.
   `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:192-196`). Object
   keys are a closed set of patterns (`internal/snapshotstore/s3.go:152-160`).
 - **Pinned restore.** The node authenticates the manifest against the CP pin before it creates
-  scratch files (`internal/nodeclient/publication_restore.go:247-255`). The engine restores from
+  scratch files (`internal/nodeclient/publication_restore.go:245-253`). The engine restores from
   that single verified read (`internal/snapshotpublication/engine.go:213-216`).
 - **Helper-owned import.** Managed restore writes disks through `begin`/`write`/`seal` grants
   (`internal/executiongrant/publication_restore.go:9-11`), with a durable prepared record and
@@ -417,7 +417,7 @@ A mismatch found only at load time is found **after** the claim, so K is already
 
 The class therefore adds a **KVM platform** component. The helper observes it as root. No
 collector exists today: the tree reads none of these values, and the node reports only that
-`/dev/kvm` is present (`internal/nodeclient/client.go:800`). S2 writes the collector
+`/dev/kvm` is present (`internal/nodeclient/client.go:804`). S2 writes the collector
 (`KVM_CREATE_VM` and one scratch vCPU for `KVM_GET_TSC_KHZ`, closed again before it returns).
 
 | Sub-component | Observation | Why |
@@ -520,7 +520,7 @@ admission transaction **and again by T's helper** against its own observation:
    recovery for a planned move whose target failed. It is also the one-host path of S7a and S8
    (§8).
 6. **Capability.** T advertises `checkpoint_import: 1` in its heartbeat capabilities (the map at
-   `internal/nodeclient/client.go:799-832`).
+   `internal/nodeclient/client.go:803-842`).
 
 The CP shows the eligible targets per suspended durable checkpoint in `vmctl user checkpoint` and
 the node maintenance plan. This is the "suspend and move to a compatible host" choice of plan §13
@@ -747,7 +747,7 @@ the CP records them.
 | Marker written, node crashes before the claim | the retry finds its own marker and claims. Until then K is consumed for every other consumer. A crash here can strand K (§7.1) but never run it twice |
 | Versioning or object lock turned off later | the SEC-04 metrics report it. The CP refuses new durable admissions and every consumption of a durable K (`durable_bucket_unprotected`) until it is back |
 | Marker retention shorter than the CP backup retention plus the grace | refused at durable admission (`durable_bucket_unprotected`). The CP compares the marker retention it will request with the configured D-06 retention |
-| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:543`) |
+| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:544`) |
 | A node too old to write markers | a K whose durability left `local_only` is never resumed or claimed on a node without the capability `checkpoint_consumption_marker: 1` (§7.2). Upload admission already requires that capability on the source |
 | A root-compromised consumer node skips the marker | out of scope, like every host-root threat (§6.1) |
 
@@ -987,7 +987,7 @@ node:
    contradicted), Part A and the absence of a live attempt;
 3. check the target rules of §3.2, including the return rule;
 4. check quota. M′ replaces M, so the project's machine count is unchanged (`usage` counts
-   unreleased reservations, `internal/machines/store.go:114`, minus M's). Compute and disk are
+   unreleased reservations, `internal/machines/store.go:57`, minus M's). Compute and disk are
    M′'s, plus import staging. M's disk stays charged until its source cleanup, because those
    bytes still exist on S;
 5. insert the operation (`machine.restore.checkpoint_transfer`). Then insert M′ into `machines`:
@@ -1006,7 +1006,7 @@ node:
    selector, beside the cold-recovery exclusion. The claim moves M′ to observed `resuming`;
 6. insert M′'s `machine_reservations` row on T. Its FK finds M′ at statement end. Then insert
    M′'s import-staging reservation (`checkpoint_import_reservations`, which joins `usageWhere`,
-   `internal/machines/store.go:112`);
+   `internal/machines/store.go:55`);
 7. insert M′'s first `machine_incarnations` row (operation, M′, T, assignment, generation). The
    deferred FK from `machines` to its current incarnation is checked at commit;
 8. insert the `machine_transfer_attempts` row (`admitted`) with the immutable command. The
@@ -1074,7 +1074,7 @@ durable disks remains a later extension (§11).
 - an old S in C2 is revoked and receives nothing;
 - the new states appear only in `machines` and `machine_checkpoints` rows that the strictly
   decoded node responses never carry for M′ or K. A response for M (on S) that carries a state
-  is a CLI read, where the state field is a plain string (`internal/machines/types.go:102`).
+  is a CLI read, where the state field is a plain string (`internal/machines/types.go:111`).
 
 ### 5.2 Target pull and verification
 
@@ -1082,7 +1082,7 @@ durable disks remains a later extension (§11).
 (the managed-restore pattern, `internal/executiongrant/publication_restore.go:9-11`):
 
 1. The node fetches the DCM once and authenticates it against the command's DCM pin before
-   anything else (as `internal/nodeclient/publication_restore.go:247-255` does). It checks the
+   anything else (as `internal/nodeclient/publication_restore.go:245-253` does). It checks the
    embedded local manifest pin, then decodes and compares the local manifest with the command's.
 2. `begin`: the helper creates an import staging directory for K's checkpoint ID with a durable
    import intent. The intent binds the command digest, the attempt ID, M′ and T's current
@@ -1216,7 +1216,7 @@ T's inventory binds T's boot only.
 **Teardown.** The CKP-02 plan acts only on journal-attributed objects
 ([failed-installation teardown](failed-installation-teardown.md)). Its frozen shapes fail closed on
 the new families, as #791 notes for its suffixes
-(`docs/design/checkpoint-post-pause-recovery.md:647-653`). The next teardown revision must bind
+(`docs/design/checkpoint-post-pause-recovery.md:650-656`). The next teardown revision must bind
 `relinquished` and import records explicitly.
 
 **Interrupted import.** An import abort (scope `linux_checkpoint_import_abort`) removes an
@@ -1228,7 +1228,7 @@ durable, and a new attempt can be admitted.
 **Sealed-import disposal.** A sealed import that was never claimed is not removed by the import
 abort. This happens, for example, when T reboots after seal and before claim. It is handled by a
 separate typed disposal (scope `linux_checkpoint_import_dispose`) under the same rules as other
-disposals (`docs/design/checkpoint-post-pause-recovery.md:748-753`). The helper, under the
+disposals (`docs/design/checkpoint-post-pause-recovery.md:751-756`). The helper, under the
 checkpoint owner lock:
 - verifies that the record is K's import for this attempt (`import.json` digest);
 - verifies that its ownership is version 3 in phase `imported` with **no** `Resume` claim. A
@@ -1331,12 +1331,12 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 
 - **New routes and DTOs only.** The bytes of `SuspendCommand`, `SuspendResult` and `ResumeCommand`
   do not change. `internal/revs3frozen` tests pin them, as #791 does
-  (`docs/design/checkpoint-post-pause-recovery.md:607-609`).
+  (`docs/design/checkpoint-post-pause-recovery.md:610-612`).
 - **No new field on an existing strictly decoded response.** The node agent decodes every
   `/v1/nodes/checkpoints/*` response with unknown fields refused
-  (`internal/nodeclient/checkpoint_io.go:139`, `internal/nodeclient/commands.go:113-115`), and
+  (`internal/nodeclient/checkpoint_io.go:139`, `internal/nodeclient/commands.go:118-120`), and
   those responses embed `machines.CheckpointOperation` (for example
-  `internal/nodeclient/checkpoint.go:1014`). `vmctl user checkpoint-command-hash` decodes the same
+  `internal/nodeclient/checkpoint.go:1047`). `vmctl user checkpoint-command-hash` decodes the same
   type strictly too (`internal/userclient/checkpoint_command_hash.go:176-177`). A `durability`
   field on `CheckpointOperation` would make every old node refuse every ordinary checkpoint
   completion during a rolling upgrade, and `omitempty` does not help, because the default
@@ -1364,7 +1364,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 | Old S after a C2 fence | revoked; it gets nothing. Its heartbeats are refused and recorded (§4.3) |
 | Old S, any CP state of M | no response that an S node decodes carries M's new states or any transfer field. M's states appear only in user routes, as a plain string (§5.1) |
 | New CP, old target | the target is not eligible (§3.2 rule 6) |
-| Old CP, new node | the new node routes answer 404, and the node logs and drops them (`docs/design/checkpoint-post-pause-recovery.md:616`) |
+| Old CP, new node | the new node routes answer 404, and the node logs and drops them (`docs/design/checkpoint-post-pause-recovery.md:619`) |
 | Old helper on new on-disk records (downgrade) | unknown families and ownership version 3 make the projection and the reboot inventory refuse. This fails closed |
 | Mixed DCM versions | a reader refuses an unknown DCM version or `protection.mode` (§2.5) |
 

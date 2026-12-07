@@ -274,7 +274,7 @@ func TestOutboxSchemaAndScriptsHaveNoOtherReader(t *testing.T) {
 		// machine.checkpoint_damaged (revision > 0). It defines no trigger,
 		// view, function or foreign key on outbox_events, and nothing reads
 		// the new rows (F2, F9). A renumbered migration keeps this entry.
-		"migrations/0094_checkpoint_damage_fence.sql": true,
+		"migrations/0096_checkpoint_damage_fence.sql": true,
 		// Lab SSE proof fixture: inserts synthetic requested and transitioned
 		// rows and reads lease columns to show the event stream never leases.
 		// It reads no runtime row; scriptStatements pins its statements.

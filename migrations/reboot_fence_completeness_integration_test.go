@@ -82,7 +82,12 @@ var rebootFenceExemptTables = map[string]string{
 	// through checkpointNode, which refuses a reboot-fenced machine.
 	"checkpoint_damage_probes":    "pending read-only damage probe challenge; grants only an observation, changes nothing",
 	"checkpoint_damage_diagnoses": "read-only damage diagnosis of a checkpoint; evidence only, grants and changes nothing",
-	// Damage fences (0094, CKP-10 S2) carry the machine table's fence
+	// R4 residue disposals (0094, CKP-105 S5b) are the platform operator's
+	// admission and the node's receipt. The admission calls rebootUnfenced
+	// and every node writer goes through checkpointNode, which refuses a
+	// reboot-fenced machine; the disposal releases no hold (the delete does).
+	"checkpoint_suspend_residue_disposals": "platform-operator R4 residue disposal of a held checkpoint; releases nothing",
+	// Damage fences (0096, CKP-10 S2) carry the machine table's fence
 	// function (reject_reboot_fenced_machine_write) on every write; DELETE is
 	// refused by their retention guard first.
 	"checkpoint_damage_fences": "damage fence of a machine's pre-claim resume; own reboot fence trigger",
@@ -223,7 +228,7 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	snapshot := func(table string) string {
 		t.Helper()
 		var raw string
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal'-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal'-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal'-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation'-'suspend_abort_operation_id'-'suspend_abort_command'-'suspend_abort_receipt'-'suspend_abort_refusal'-'suspend_abort_refused_at' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal'-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation'-'suspend_abort_operation_id'-'suspend_abort_command'-'suspend_abort_receipt'-'suspend_abort_refusal'-'suspend_abort_refused_at')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
 			t.Fatal(e)
 		}
 		return raw

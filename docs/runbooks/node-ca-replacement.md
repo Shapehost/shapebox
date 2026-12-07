@@ -35,7 +35,7 @@ What it costs, in short:
 
 - **The whole fleet is out of service for the window.** No rolling path
   exists. A node pins exactly one CA (`internal/nodeclient/rotation.go:109-113`,
-  `internal/nodeclient/client.go:724-727`), and only the active CA issues
+  `internal/nodeclient/client.go:728-731`), and only the active CA issues
   (`cmd/control-plane/main.go:153`), and enrollment, rotation and recovery all
   return that one CA as `ca_pem` (`internal/enrollment/store.go:62-83`). So no
   node can work under the old CA and the new CA at the same time. A host cannot
@@ -181,7 +181,7 @@ optionally `--validity-years 1|2|3` (default 3; any other value refuses before
 the directory is created). It writes `ca.pem` and `ca-key.pem` (mode `0600`)
 into a new `0700` directory (`cmd/vmctl/nodeca.go:17-35`). The control plane reads the key with
 `config.ReadSecret`, which requires the file to be owned by its effective user
-(`internal/config/config.go:265-268`), hence the `chown`. The new CA is valid
+(`internal/config/config.go:272-275`), hence the `chown`. The new CA is valid
 three years (or `--validity-years`) **from now** (`internal/nodepki/pki.go:129`),
 so creating it days early costs those days.
 
@@ -217,7 +217,7 @@ Write the post-switch configuration next to the current one, for example
 
 `node_ca_verify_cert_files` (OPS-05 K2a) holds at most one CA certificate,
 as a clean absolute path, separate from every other configured file, and needs
-a configured issuer (`internal/config/config.go:102`, `:220-234`). Startup
+a configured issuer (`internal/config/config.go:109`, `:227-241`). Startup
 refuses a verify-only CA that is the active CA or has its key, or has the
 execution key, and a non-CA certificate (`internal/nodepki/trust.go:57-58`,
 `cmd/control-plane/node_ca_trust.go:42-51`, `cmd/control-plane/main.go:162-163`).
@@ -384,12 +384,12 @@ recorded, for each one that has not, that you accept what happens to it below.
    A refused verify-only CA stops startup. A field-level problem (two entries,
    or the same file as `node_ca_cert_file`) prints only
    `control plane failed: invalid configuration`, with no detail
-   (`internal/config/config.go:220-232`, `cmd/control-plane/main.go:68-70`).
+   (`internal/config/config.go:227-239`, `cmd/control-plane/main.go:68-70`).
    A certificate-level problem prints `control plane failed: invalid
    verify-only node CA certificate` (`cmd/control-plane/node_ca_trust.go:19`).
    The drill saw the first message for both of its field-level cases. A restored installation that fails
    its key check stops with `restored installation keys are missing, …`
-   (`cmd/control-plane/main.go:448-449`). In either case, put
+   (`cmd/control-plane/main.go:449-450`). In either case, put
    `CONFIG.pre-ops36` back and restart ([§8](#8-abort-and-rollback-points-what-is-irreversible)).
 
 2. **Check the switch:**
@@ -537,7 +537,7 @@ agent (`revocation marker names node …`,
 [re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
 A kept `identity.json` stops it earlier, with `node state trust mismatch`,
 because the identity binds the old CA file's hash
-(`internal/nodeclient/client.go:408-409`). The container drill saw both
+(`internal/nodeclient/client.go:412-413`). The container drill saw both
 refusals before it moved the directory.
 `DATA/service-install` must go too: while it exists, apply replays the old
 plan instead of installing (`internal/serviceinstall/apply.go:151-152`).
@@ -617,7 +617,7 @@ file by the SHA-256 of its bytes (`internal/serviceinstall/plan.go:75`,
 `internal/installer/applyplan.go:74`). **Check that hash before you apply.** A
 plan that still carries the old CA enrolls a node that pins the old CA. Its
 enrollment fails with `node issuer pin mismatch`
-(`internal/nodeclient/client.go:724-727`) after the ticket has been redeemed,
+(`internal/nodeclient/client.go:728-731`) after the ticket has been redeemed,
 and then needs another revoke, teardown and ticket. In the container drill the
 refused enrollment left the reserved node in the inventory, not revoked, with
 one certificate under the new CA. A second `enroll` from the same state
@@ -636,7 +636,7 @@ Review the rest of the plan as for a first install
 - On the host, the node's pin is the new CA. `identity.json` also holds the
   node's private key, so print only this field:
   `jq -r .node_ca_sha256 DATA/service-agent/identity.json` must equal
-  `sha256sum NEW_DIR/ca.pem` (`internal/nodeclient/client.go:97`, `:386`).
+  `sha256sum NEW_DIR/ca.pem` (`internal/nodeclient/client.go:97`, `:390`).
 - On the control-plane database, the new node's certificates name the new CA:
   `SELECT encode(issuer_sha256,'hex'), status, not_after FROM node_certificates WHERE node_id = 'NEW_NODE_ID';`
   shows the new CA's DER hash.
@@ -725,7 +725,7 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:47`).
 - **The receipt's CA must stay loaded.** With a verify-only CA configured, the
   receipt's CA must be exactly one of the two loaded CAs, and startup refuses
   otherwise (`internal/cprecovery/receipt_ca_set.go:25-50`,
-  `cmd/control-plane/main.go:448-449`). After the switch, the receipt's CA is
+  `cmd/control-plane/main.go:449-450`). After the switch, the receipt's CA is
   normally the old one, so `node_ca_verify_cert_files` must name it. A
   configuration that drops the receipt's CA is refused
   (`internal/cprecovery/receipt_ca_set.go:21-24`). K2b does not change that:
@@ -782,7 +782,7 @@ B0 only to roll the database back, and only before any new node has enrolled.
 - **Control plane.** The CA gauges and alerts (K0, #696) and
   `node_ca_verify_cert_files` (K2a, #700) exist only from the release after
   `REV_S3`. A `REV_S3` control plane decodes its configuration strictly
-  (`internal/config/config.go:113`; line 72 at `3cadf7d1`), so it refuses to start with that field.
+  (`internal/config/config.go:120`; line 72 at `3cadf7d1`), so it refuses to start with that field.
   On a `REV_S3` control plane, either upgrade it first
   ([upgrade](../operator/upgrade.md#control-plane); migrations 0069 to 0076 apply at its first start) or
   switch without a verify-only CA. In the second case, every node still

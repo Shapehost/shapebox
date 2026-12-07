@@ -88,5 +88,5 @@ func (s *Store) GetCheckpoint(ctx context.Context, actor, project, checkpointID 
 	if e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return r.TenantView(), tx.Commit()
 }
