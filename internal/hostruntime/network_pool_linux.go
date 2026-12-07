@@ -205,10 +205,17 @@ func createPoolJournal(workspace string) (*os.File, error) {
 	if st, e := journalStat(root); e != nil || !journalPrivateDirectory(st) {
 		return nil, ErrRecoveryRequired
 	}
-	e = unix.Mkdirat(int(root.Fd()), "persistent-network", 0o700)
+	return createPoolBeneath(root)
+}
+
+// createPoolBeneath creates the pool directory below the pinned and checked
+// workspace descriptor, fsyncs the workspace entry through it, and opens
+// and checks the pool directory beneath it.
+func createPoolBeneath(root *os.File) (*os.File, error) {
+	e := unix.Mkdirat(int(root.Fd()), "persistent-network", 0o700)
 	runtime.KeepAlive(root)
 	if e != nil && !errors.Is(e, unix.EEXIST) {
-		return nil, &os.PathError{Op: "mkdirat", Path: filepath.Join(workspace, "persistent-network"), Err: e}
+		return nil, &os.PathError{Op: "mkdirat", Path: filepath.Join(root.Name(), "persistent-network"), Err: e}
 	}
 	if e = syncJournalDir(root); e != nil {
 		return nil, e
