@@ -116,8 +116,8 @@ after its pre-checks:
   and never resumes."
 - `checkpoint_backend_linux.go:172-180`: `outputsAbsent` requires both jail output names to be
   absent. They are `checkpoint-<id>-memory.bin` and `checkpoint-<id>-state.bin`.
-- `checkpoint_backend_linux.go:181`: `pauseAndSnapshot` (`checkpoint_backend_linux.go:591-609`)
-  sends `Pause`, checks `Paused` (`checkpointPaused`, `checkpoint_backend_linux.go:87-106`),
+- `checkpoint_backend_linux.go:181`: `pauseAndSnapshot` (`checkpoint_backend_linux.go:595-613`)
+  sends `Pause`, checks `Paused` (`checkpointPaused`, `checkpoint_backend_linux.go:87-105`),
   checks the outputs are absent, then sends `CreateFullSnapshot`.
 - `checkpoint_backend_linux.go:184-271`: the four artifacts are copied into
   `checkpoint-captures/<id>/`. The disks are reflinked, and the memory and state files are copied
