@@ -221,7 +221,7 @@ no user-visible gain.
 | OIDC cookie `__Host-agents-cloud-oidc` | `internal/httpapi/oidc.go:20` | browsers |
 | Preview cookie `__Host-agents-cloud-preview` | `internal/previewgateway/gateway.go:28` | browsers (on preview hosts) |
 | Headers `X-Agents-Cloud-VMM-Exit`, `X-Agents-Cloud-Failure-Cause`, `Agents-Cloud-Relay-Refusals` | `internal/localhelper/vmm_exit.go:17`, `internal/localhelper/checkpoint_resume_diagnostic.go:16`, `internal/noderelay/noderelay.go:141` | node-local and CP ↔ node |
-| Node certificate SAN `spiffe://agents-cloud/nodes/<id>` | `internal/enrollment/store.go:297`, `internal/enrollment/rotation.go:110`, `internal/httpapi/request_limits.go:305`, `internal/nodeclient/client.go:762` | operators inspecting certificates; persisted in every issued node certificate |
+| Node certificate SAN `spiffe://agents-cloud/nodes/<id>` | `internal/enrollment/store.go:298`, `internal/enrollment/rotation.go:110`, `internal/httpapi/request_limits.go:305`, `internal/nodeclient/client.go:756` | operators inspecting certificates; persisted in every issued node certificate |
 | Node CA subject `CN=Agents Cloud node CA` | `internal/nodepki/pki.go:129` | operators inspecting certificates; persisted in the CA |
 | Postgres custom setting `agents_cloud.audit_head` | `internal/audit/record.go:124` | nobody (transaction-local) |
 
