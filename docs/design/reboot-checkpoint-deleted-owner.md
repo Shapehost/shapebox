@@ -2,7 +2,7 @@
 
 Status: **Accepted; CD0, CD1 and CD2 implemented** (version 1 scope, §10). Q1 (§9) was
 decided by the owner on 2026-12-05: option (a). CD0 is [#918](https://github.com/ccycv/agents-cloud/pull/918);
-CD1 and CD2 are PR-C102 (migration 0096). The rest of this note is the design as
+CD1 and CD2 are [#999](https://github.com/ccycv/agents-cloud/pull/999) (migration 0096). The rest of this note is the design as
 reviewed; §10 records what the implementation narrowed.
 This is the decision B extension that the
 [remaining-families design](reboot-inventory-remaining-families.md) §3.5 asks for
@@ -478,7 +478,7 @@ owner reaches `rebootCleanedOwner` and is refused.
 
 ## 10. Implementation (CD1 and CD2, version 1)
 
-Implemented in PR-C102 with migration `0096_reboot_checkpoint_deleted_owner.sql`. Where it
+Implemented in [#999](https://github.com/ccycv/agents-cloud/pull/999) with migration `0096_reboot_checkpoint_deleted_owner.sql`. Where it
 differs from §2–§5 it is narrower, and every excluded shape fails closed with a typed
 reason:
 
