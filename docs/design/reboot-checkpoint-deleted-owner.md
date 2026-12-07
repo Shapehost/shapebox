@@ -512,7 +512,11 @@ reason:
   and §4.2 dispatch as written, with the canonical re-encoding of the strictly decoded
   jsonb command and receipt (no digest column). Rule 7 requires every checkpoint row
   `retired`, so a settled suspend row beside a checkpoint delete refuses
-  `checkpoint_deleted_owner_scope`. Refusals: `checkpoint_deletion_pending`,
+  `checkpoint_deleted_owner_scope`. The class refuses the shapes the host adapter
+  leaves out of version 1 with the same reason: a version 2 command (resume disposals,
+  the retryable variant), and a delete start or completed resume whose runtime no
+  pinned suspend ended (a machine stopped after a resume, the recovery variant), so
+  the CP accepts exactly the host's shapes (review of #999). Refusals: `checkpoint_deletion_pending`,
   `checkpoint_deletion_receipt_mismatch`, `checkpoint_deleted_owner_scope`, plus the D1
   reasons it shares.
 - **Immutability (§4.3)**: once the anchor's `cleanup_receipt` is set, the anchor's
