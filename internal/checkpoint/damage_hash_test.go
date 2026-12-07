@@ -206,6 +206,27 @@ func TestDamageHashIdentityIncludesCtime(t *testing.T) {
 	})
 }
 
+// rv995: saved progress expires after damageHashTTL and is then dropped.
+func TestDamageHashEntriesExpire(t *testing.T) {
+	resetDamageHashes(t)
+	k := damageHashKey{dev: 1, ino: 2, size: 3}
+	now := time.Now()
+	damageHashStore(k, damageHashEntry{offset: 1, state: []byte{1}, saved: now.Add(-damageHashTTL)})
+	if _, ok := damageHashLoad(k, now); ok {
+		t.Fatal("an expired entry was resumed")
+	}
+	damageHashes.Lock()
+	n := len(damageHashes.m)
+	damageHashes.Unlock()
+	if n != 0 {
+		t.Fatal("an expired entry was kept")
+	}
+	damageHashStore(k, damageHashEntry{offset: 1, state: []byte{1}, saved: now.Add(-damageHashTTL + time.Minute)})
+	if _, ok := damageHashLoad(k, now); !ok {
+		t.Fatal("a fresh entry was dropped")
+	}
+}
+
 func TestDamageHashYoungFilesAreNeverSaved(t *testing.T) {
 	resetDamageHashes(t)
 	budgetAfter(t, 1)
