@@ -257,9 +257,9 @@ func TestDamageD5Persistence(t *testing.T) {
 // operator, and that a re-run diagnosis is compared on everything but time.
 func TestDamageFenceableAndOperatorClasses(t *testing.T) {
 	cases := []struct {
-		name               string
-		states             map[string]string
-		dir                DirectoryObservation
+		name                string
+		states              map[string]string
+		dir                 DirectoryObservation
 		fenceable, operator bool
 	}{
 		{"intact", nil, DirectoryObservation{}, false, false},
