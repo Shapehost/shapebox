@@ -10,7 +10,7 @@ measurements and the capacity proposal that LW11's concurrency and D-06 need.
 
 ## Rows
 
-From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:105` (LW11).
+From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:176` (LW11).
 
 | Row | What this page gives | What stays open |
 | --- | --- | --- |
@@ -213,7 +213,7 @@ memory, filesystem, nested VM) and the proposal below.
 ## Capacity proposal ("you generate, I confirm")
 
 The decisions brief sets the method for D-06: the coordinator measures on
-lab02 and proposes, and the owner confirms (`docs/decisions-brief.md:149`). The
+lab02 and proposes, and the owner confirms (`docs/decisions-brief.md:151`). The
 brief gives no format, so the report ends with this table. The owner answers
 each row `confirm` or a changed value; until then nothing is a supported
 limit.

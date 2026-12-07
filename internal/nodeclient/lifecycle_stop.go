@@ -36,42 +36,21 @@ func validStopState(s stopState, c machines.Command) bool {
 	return s.Completion == nil || (s.Status != nil && validStopCompletion(*s.Completion, s, c))
 }
 func (c *Client) saveStop(s stopState) error {
-	dir := filepath.Join(c.cfg.StateDirectory, "runtime-stops")
-	if e := c.ensureCommandInbox(dir); e != nil {
+	// The journal is created, checked and written by descriptor beneath the
+	// pinned state directory (SEC-90).
+	dir, e := c.ensureCommandJournal("runtime-stops")
+	if e != nil {
 		return e
 	}
-	if e := boundedStopDirectory(dir, s.OperationID); e != nil {
+	defer dir.Close()
+	if e := boundedStopDirectoryAt(dir, s.OperationID); e != nil {
 		return e
 	}
 	raw, e := json.Marshal(s)
 	if e != nil || len(raw) > 65536 {
 		return errors.New("invalid stop record")
 	}
-	f, e := os.CreateTemp(dir, ".pending-")
-	if e != nil {
-		return e
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if e = f.Chmod(0600); e != nil {
-		f.Close()
-		return e
-	}
-	if _, e = f.Write(raw); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Sync(); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	if e = os.Rename(name, filepath.Join(dir, s.OperationID+".json")); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, s.OperationID+".json", raw)
 }
 
 // readStop reads the outbox by descriptor beneath the pinned state directory
@@ -185,19 +164,10 @@ func (c *Client) StopRuntime(ctx context.Context, operation string) (hostruntime
 	return c.stopRuntimeLocked(ctx, command)
 }
 
-// A bounded scan cleans only private temporary files left by interrupted atomic
-// publication. Unknown names and unsafe entries fail closed before any replay.
-func boundedStopDirectory(dir, operation string) error {
-	journal, e := openCommandJournal(dir)
-	if e != nil {
-		return e
-	}
-	defer journal.Close()
-	return boundedStopDirectoryAt(journal, operation)
-}
-
-// boundedStopDirectoryAt is boundedStopDirectory below the outbox's
-// directory descriptor (SEC-86).
+// boundedStopDirectoryAt is a bounded scan of the stop outbox below its
+// directory descriptor (SEC-86, SEC-90). It cleans only private temporary
+// files left by interrupted atomic publication. Unknown names and unsafe
+// entries fail closed before any replay.
 func boundedStopDirectoryAt(dir *os.File, operation string) error {
 	entries, e := dir.ReadDir(2049)
 	if e != nil && e != io.EOF {

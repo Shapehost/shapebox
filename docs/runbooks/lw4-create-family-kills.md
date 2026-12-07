@@ -22,7 +22,7 @@ proof is the fault matrices with a fake kernel side
 (`internal/hostruntime/persistent_create_interrupt_linux_test.go`). This
 window runs the same kill points against the production proofs that the
 matrices do not reach: `inspectRecoveryResourcesLocation`, `recoveryDead`
-and `recoveryEmptyCgroup` (`docs/lnx-01-interrupted-create.md:263-266`).
+and `recoveryEmptyCgroup` (`docs/lnx-01-interrupted-create.md:264-267`).
 
 Do not edit the frozen `m5-*.md` runbooks. Never reboot lab02 in this window.
 
@@ -54,7 +54,7 @@ A refusal ends install A early and moves LW14 forward:
 
 The second matters for timing. `writeExclusive` creates the record's final
 name with `O_EXCL` first, then writes, fsyncs and closes it
-(`internal/hostruntime/journal.go:190-225`). Ownership records do the same
+(`internal/hostruntime/journal.go:215-250`). Ownership records do the same
 (`internal/hostruntime/persistent_ownership.go:215-239`). So a record exists
 **empty** for a moment. A kill timed to the record's appearance would often
 open W2. The trigger below therefore waits for the record to be closed after
@@ -77,7 +77,7 @@ lists the power-loss kill points for LW13 and runs none of them.
 | P-2 | Only fixture machines exist on lab02 | delegate | a helper kill kills every VMM in the unit (no `KillMode`; [INS-04 map (b) 1](../ins-04-oom-capacity.md#b-the-helper-itself-is-oom-killed)) |
 | P-3 | **Gap G1 closed**: the trigger payload, committed, tested and pinned | delegate drafts, independent review | see [Gaps](#gaps-before-this-window-can-run) |
 | P-4 | **Gap G2 closed**: the absence-observation payload, committed, tested and pinned | delegate drafts, independent review | read-only |
-| P-5 | One fixture project `P` with a template for each network mode: `isolated_no_nic` and `restricted_ipv4_egress` | delegate | the matrices cover `create-isolated` and `create-restricted` (`docs/lnx-01-interrupted-create.md:242-243`) |
+| P-5 | One fixture project `P` with a template for each network mode: `isolated_no_nic` and `restricted_ipv4_egress` | delegate | the matrices cover `create-isolated` and `create-restricted` (`docs/lnx-01-interrupted-create.md:243-244`) |
 | P-6 | §L and §O payloads committed, tested and pinned ([Pins of the LW4 payloads](#pins-of-the-lw4-payloads)) | delegate drafts, independent review | `lw4-mem-balloon.sh` (mutating), `lw4-ops10-observe.sh` (read-only); unit tests on a fake tree only, not run on any host |
 | P-7 | The node's `metrics_listen` is set (for §O) | delegate | if not, §O is "not configured"; §L still runs |
 
@@ -100,7 +100,7 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
   3. On the trigger, freeze the helper's own cgroup
      (`$H/supervisor/cgroup.freeze` = 1). The helper and the commands it runs
      (`ip`, `nft`, copies) are in `supervisor`; VMMs are not
-     (`internal/hostruntime/cgroup_linux.go:159-184`). Freezing therefore
+     (`internal/hostruntime/cgroup_linux.go:164-189`). Freezing therefore
      stops the create where it is, without touching other VMMs.
   4. While frozen, take the [§B record set](#b-names-and-reads). Then decide:
      - **thaw, do not kill**, if any route, intent, started or ownership
@@ -125,8 +125,8 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
      then applies the same rule to the inbox: thaw without a kill if any
      `command-inbox/*.json` is zero-length. `writeCommandImmutable` also
      creates with `O_EXCL` before it writes
-     (`internal/nodeclient/commands.go:236-272`), and an empty command or
-     receipt fails the whole inbox read (`internal/nodeclient/commands.go:198-220`),
+     (`internal/nodeclient/commands.go:271-307`), and an empty command or
+     receipt fails the whole inbox read (`internal/nodeclient/commands.go:233-255`),
      so the restarted agent would refuse every command. Otherwise it kills the
      node unit's `MainPID` and thaws.
   7. cgroup v2 delivers a fatal signal to a frozen task, so the SIGKILL in
@@ -152,14 +152,14 @@ the same ID:
 
 | Resource | Path or name | Source |
 |---|---|---|
-| fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:215`, `internal/hostruntime/fleet.go:581` |
-| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:227` |
+| fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:235`, `internal/hostruntime/fleet.go:601` |
+| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:247` |
 | lifecycle records | `$WS/fleet/<OWN>/persistent/<OP>.{intent,started,stopped}.json` | step map rows 5, 6, 12 |
 | disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:143`, `internal/hostruntime/persistent_linux.go:230-231` |
 | ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{prepared,launched,receipt}.json` | `internal/hostruntime/persistent_linux.go:190` |
 | network namespace | `ac-persistent-<OP>` (`/run/netns/…`) | `internal/hostruntime/persistent_linux.go:141-142` |
-| network claim | `$WS/persistent-network/<OP>.{intent,staged,activation-intent,active,released}.json` | `internal/hostruntime/network_pool_linux.go:314` |
-| host veth and nft tables | `acpo<OP[:10]>` (host), `acpi<OP[:10]>` (namespace); `inet acpn_<OP[:12]>` in the host, and `inet` + `arp` `acpn_<OP[:12]>` in the namespace; `tap0` in the namespace | `internal/hostruntime/network_pool_linux.go:81` |
+| network claim | `$WS/persistent-network/<OP>.{intent,staged,activation-intent,active,released}.json` | `internal/hostruntime/network_pool_linux.go:347` |
+| host veth and nft tables | `acpo<OP[:10]>` (host), `acpi<OP[:10]>` (namespace); `inet acpn_<OP[:12]>` in the host, and `inet` + `arp` `acpn_<OP[:12]>` in the namespace; `tap0` in the namespace | `internal/hostruntime/network_pool_linux.go:83` |
 | cgroup leaf | `$H/persistent/<OP>` | `internal/hostruntime/persistent_linux.go:141` |
 | node inbox | `<state>/command-inbox/<id>.command.json`, `.receipt.json` | `internal/nodeclient/commands.go:29` |
 | CP | machine row and `observed_state`; the reservation's `compute_released_at` | `internal/machines/stop.go:286` |
@@ -246,7 +246,7 @@ which is LNX-02). None runs here.
    ```
 
    (`cmd/vmctl/runtime_recovery.go:21-33`; the dispatch is at
-   `cmd/vmctl/main.go:39-41`; the request shape is
+   `cmd/vmctl/main.go:43-45`; the request shape is
    `internal/hostruntime/persistent_recovery.go:25-27`.) Expected receipt:
    `scope` `persistent_linux_recovery`, `cause` `create_interrupted`
    (K5–K9, `internal/hostruntime/persistent_recovery.go:52`) or
@@ -265,18 +265,18 @@ which is LNX-02). None runs here.
 
 The CP admits a create against the node's reported capacity. It never reads
 the host's free memory. The helper checks that itself before anything of the
-create exists. Fleet admission (`internal/hostruntime/fleet.go:573`, function
-at `internal/hostruntime/fleet.go:430-482`) sums the memory budget
+create exists. Fleet admission (`internal/hostruntime/fleet.go:593`, function
+at `internal/hostruntime/fleet.go:450-502`) sums the memory budget
 (`memory_mib + overhead_mib`) of every active runtime, adds the new one and the
 qualification reserve, checks the ancestor cgroups, and refuses with `ErrBusy`
 when `MemAvailable` is below that sum plus 256 MiB
 (`internal/hostruntime/qualification_lane.go:136-166`,
 `internal/hostruntime/fleet_linux.go:15-41`). This happens before the route
-record is written (`internal/hostruntime/fleet.go:581`). `ErrBusy`'s text is
+record is written (`internal/hostruntime/fleet.go:601`). `ErrBusy`'s text is
 `smoke busy` (`internal/hostruntime/journal.go:17`). If fleet admission
 passes, `persistentAdmission` checks the one runtime again before the start
 intent (`internal/hostruntime/persistent_linux.go:34-75`, called at
-`internal/hostruntime/persistent.go:176`). No real node has exercised either
+`internal/hostruntime/persistent.go:181`). No real node has exercised either
 check ([scheduling evidence](../scheduling-capacity-evidence.md#still-requires-two-physical-hosts-m2-gate)).
 Nothing in them needs a second host.
 
@@ -334,7 +334,7 @@ pair within a fixed tolerance. The node caches these values. The helper
 values are polled on their own 30 s ticker
 (`cmd/node-agent/helper_metrics.go:24`). The cgroup, OOM and filesystem
 values are refreshed once per run-loop iteration, after the heartbeat and the
-reconcile, followed by a 30 s sleep (`cmd/node-agent/main.go:678-708`). Their
+reconcile, followed by a 30 s sleep (`cmd/node-agent/main.go:682-712`). Their
 interval is therefore 30 s plus that iteration's work, not at most 30 s as
 [observability, node agent](../observability.md#node-agent) puts it.
 So the payload reads the host, waits 35 s, scrapes, and reads the host again.
@@ -349,7 +349,7 @@ ops10() { compose "$E/ops10-$1.sh" "$X/lw4-ops10-observe.sh" METRICS=<metrics_li
 ```
 
 `metrics_listen` and `metrics_filesystems` come from the node configuration
-(`internal/nodeclient/client.go:70`). If release N's node has no
+(`internal/nodeclient/client.go:71`). If release N's node has no
 `metrics_listen`, §O cannot run. Record "not configured": enabling it is a
 reviewed node configuration change before the window.
 

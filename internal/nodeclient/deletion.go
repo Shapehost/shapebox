@@ -87,39 +87,18 @@ func (c *Client) readDeletions(commands map[string]machines.Command) (map[string
 	return out, dir.Sync()
 }
 func (c *Client) saveDeletion(s deletionState) error {
-	dir := filepath.Join(c.cfg.StateDirectory, "runtime-deletions")
-	if e := c.ensureCommandInbox(dir); e != nil {
+	// The journal is created, checked and written by descriptor beneath the
+	// pinned state directory (SEC-90).
+	dir, e := c.ensureCommandJournal("runtime-deletions")
+	if e != nil {
 		return e
 	}
+	defer dir.Close()
 	raw, e := json.Marshal(s)
 	if e != nil || len(raw) > 65536 {
 		return errors.New("invalid deletion record size")
 	}
-	f, e := os.CreateTemp(dir, ".pending-")
-	if e != nil {
-		return e
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if e = f.Chmod(0600); e != nil {
-		f.Close()
-		return e
-	}
-	if _, e = f.Write(raw); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Sync(); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	if e = os.Rename(name, filepath.Join(dir, s.OperationID+".json")); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, s.OperationID+".json", raw)
 }
 func (c *Client) deleteAuthorization(ctx context.Context, command machines.Command) (machines.DeleteAuthorization, error) {
 	var a machines.DeleteAuthorization

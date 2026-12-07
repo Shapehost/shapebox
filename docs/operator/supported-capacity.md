@@ -7,7 +7,7 @@ and the owner's D-06 answers can go straight in. Until they do, **this release
 documents no supported capacity.** Do not size a deployment from this page.
 OPS-02 (a proposed beta blocker) stays open
 ([register](../security/findings-register.md#ops-02),
-`docs/security/findings-register.md:1031`).
+`docs/security/findings-register.md:1034`).
 
 It answers the M7 exit-gate clause "documented supported capacity"
 (`docs/implementation-tracker.md:558`) once it is filled in. The
@@ -20,7 +20,7 @@ it as G7.3 gap (b) and slice M7-S4.
    [multi-process load test](../runbooks/lab-load-test.md) ladder on lab02,
    L0 to L4 (`docs/runbooks/lab-load-test.md:112-125`). Each step's
    `report.json` is a receipt. LW7 needs LW1 first
-   (`docs/lab-evidence-plan.md:101`). It has not run.
+   (`docs/lab-evidence-plan.md:172`). It has not run.
 2. **Propose.** `scripts/lab/capacity_proposal.py --run-root <copy of the LW7 run root>`
    turns those receipts into the D-06 proposal table
    (`docs/runbooks/lab-load-test.md`, "Capacity proposal"). The capacity point
@@ -29,8 +29,8 @@ it as G7.3 gap (b) and slice M7-S4.
    Each proposed value names its step and the report file it came from.
 3. **Confirm (D-06).** The owner answers each row `confirm` or with a
    changed value. Decisions brief item 7 sets the method, "You generate, I
-   confirm" (`docs/decisions-brief.md:149`); S3 covers the related recovery
-   objectives (`docs/decisions-brief.md:247-248`).
+   confirm" (`docs/decisions-brief.md:151`); S3 covers the related recovery
+   objectives (`docs/decisions-brief.md:249-250`).
 4. **Publish.** Only confirmed values replace "pending LW7 measurement" below,
    each with a link to the LW7 report (`docs/reports/lw7-load-baselines-<DAY>.md`)
    and the owner's answer. The page then names the release it applies to.

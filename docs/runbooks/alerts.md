@@ -468,7 +468,7 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
       (`internal/nodeclient/rotation.go:287`). That rotation returns the
       new CA, which the node refuses (`issuer pin mismatch`), and the old
       certificate is already in its five-minute overlap
-      (`internal/enrollment/rotation.go:194`). On a **restored
+      (`internal/enrollment/rotation.go:197`). On a **restored
       installation**, the receipt's CA must stay loaded as active or
       verify-only (`internal/cprecovery/receipt_ca_set.go`,
       [§7](node-ca-replacement.md#7-restored-installations)).
@@ -512,7 +512,7 @@ node CA … cannot cover a node certificate` at startup in this state.
 
 The three node CA gauges are NaN only when no node CA is configured. A
 configured CA that cannot be read or loaded stops the control plane at
-startup (`cmd/control-plane/main.go:121-144`), so
+startup (`cmd/control-plane/main.go:136-156`), so
 [AgentsCloudControlPlaneDown](#agentscloudcontrolplanedown) fires instead. A
 configuration that drops `node_ca_cert_file` leaves NaN and no CA alert;
 nodes then fail mutual TLS and
