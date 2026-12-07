@@ -42,15 +42,22 @@ The delegate records each answer verbatim and stops if one is missing.
   `internal/snapshotstore/s3.go:108-113`). A provider VM is therefore
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
   which replaces the system roots (`internal/publicationconfig/config.go:37-53`).
-- **The contract tests** accept only an `http://127.0.0.1:` endpoint
-  (`internal/snapshotstore/contract_integration_test.go:35-41` and
-  `internal/snapshotstore/protection_integration_test.go:34-39`). They cannot
-  test the provider's TLS endpoint as it stands. **MISSING:** a small,
-  reviewed source change that lets both helpers take an `https://` endpoint
-  with an `AGENTS_CLOUD_TEST_S3_CA_FILE`, still refusing any non-test bucket
-  name. Until it merges, P1 runs over a plaintext loopback path on the
-  provider VM itself (below), and the report says that TLS was not part of
-  the contract run.
+- **The contract tests** take their endpoint from `loadContractSettings`
+  (`internal/snapshotstore/contract_integration_test.go:35` and
+  `internal/snapshotstore/protection_integration_test.go:33`;
+  `internal/snapshotstore/contract_env_test.go:134-141`). By default only an
+  `http://127.0.0.1:` endpoint is accepted (`:144-147`). Since
+  [#769](https://github.com/ccycv/agents-cloud/pull/769) a TLS mode
+  (`AGENTS_CLOUD_TEST_S3_TLS=1`) takes a bare `https://` endpoint, a region,
+  an owner-only credentials file and an optional
+  `AGENTS_CLOUD_TEST_S3_CA_FILE` (`:160-195`), and refuses a retention bucket
+  without the `agents-cloud-test-` marker (`:165-167`) or one that holds
+  anything outside the contract namespace
+  ([S3 contract suite](../testing/s3-contract-suite.md#tls-mode-agents_cloud_test_s3_tls1)).
+  P1 below is still written for the plaintext loopback path on the provider
+  VM itself. A TLS run of P1 needs marked test buckets in place of
+  `lw9-test-plain` and `lw9-test-ver`; until this runbook is changed for
+  that, the report says that TLS was not part of the contract run.
 - The protection tests **create and delete their own buckets**, including
   object-lock buckets, and delete versions with `BypassGovernanceRetention`
   (`internal/snapshotstore/protection_integration_test.go:55`, `:66`, `:72`).
@@ -94,7 +101,8 @@ Run it twice, with `lw9-test-plain` and then `lw9-test-ver`. Pass: every listed 
 reports `PASS` (a `SKIP` is a failure of this step). The tests' own cleanup
 reports nothing left under their prefixes. Record which multipart-listing
 behaviour the provider shows. If the provider cannot serve plaintext on its
-loopback next to its TLS listener, P1 waits for the source change.
+loopback next to its TLS listener, P1 waits until this step is written for
+the TLS mode (above).
 
 ## P2: versioning and object-lock check on the node
 
@@ -582,7 +590,7 @@ listings; the A6–A8 driver receipts (each payload's JSON, the A8 receipts
 from `$E`), every `lw9-store.sh` observation, the restore and machine
 outputs, and the answers to Q1–Q4; the validated O1 record. It states that the provider VM shares the
 LAN parent with lab02, so nothing here is off-host durability, and that
-without the contract-suite source change TLS was not part of P1.
+TLS was not part of P1 unless P1 ran in the contract suite's TLS mode.
 
 ## Pins of the LW9 drivers
 

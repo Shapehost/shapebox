@@ -75,24 +75,33 @@ R3 roll-forward is allowed and R2 goes to the CKP-10 operator disposal (Q4); bot
 `PersistentManager.suspend` (`internal/hostruntime/persistent_checkpoint_manager.go:36-44`, body in `suspendLocked`, `:47-293`) runs
 in this order:
 
+The step lines below were re-mapped to `2b4b6710` on 2026-12-07; at `6a969415` they were the
+bare line spans without a file name.
+
 1. **Receipt replay.** If `<suspend_op>.suspended.json` exists, the helper returns it after checking
-   the store owner's source exit (`:58-79`).
+   the store owner's source exit (`persistent_checkpoint_manager.go:67-89`).
 2. **Refusal of any prior intent.** If `persistent-checkpoints/` holds any record, and any suspend
    intent in the projection names the same source `StartOperationID`, the call fails with
-   `ErrRecoveryRequired` (`:80-102`). The comment says why: "retries never repeat Pause or snapshot
-   capture after an ambiguous write or lost acknowledgement".
-3. Profile, lineage, compatibility and network checks (`:104-165`).
-4. **The intent** `<suspend_op>.suspend-intent.json`, written with `O_EXCL` (`:175`). Then
-   `m.active.State = "suspending"`, which fences guest requests (`:179`), and guest exec is
-   canceled (`:180`).
-5. `CaptureCheckpoint` (`:186`), then the network equality check (`:191`), then `store.Publish`
-   (`:195`).
-6. `CheckpointExit` stops the VMM (`:200`). `RecordSourceExit` follows (`:210`), then the
-   resume-exit bookkeeping (`:213-240`) and the receipt (`:245`). Only then does
-   `m.active.State` become `"suspended"` (`:248`).
+   `ErrRecoveryRequired` (`persistent_checkpoint_manager.go:90-132`; now typed as
+   `ErrSuspendIntentRetained`, which still matches it). The comment says why: "retries never
+   repeat Pause or snapshot capture after an ambiguous write or lost acknowledgement".
+3. Profile, lineage, compatibility and network checks, then the store is opened
+   (`persistent_checkpoint_manager.go:133-203`).
+4. **The intent** `<suspend_op>.suspend-intent.json`, written with `O_EXCL`
+   (`persistent_checkpoint_manager.go:204`). Then `m.active.State = "suspending"`, which fences
+   guest requests (`persistent_checkpoint_manager.go:218`), and guest exec is canceled
+   (`persistent_checkpoint_manager.go:219`).
+5. `CaptureCheckpoint` (`persistent_checkpoint_manager.go:226`), then the network equality check
+   (`persistent_checkpoint_manager.go:231`), then `store.Publish`
+   (`persistent_checkpoint_manager.go:236`).
+6. `CheckpointExit` stops the VMM (`persistent_checkpoint_manager.go:242`). `RecordSourceExit`
+   follows (`persistent_checkpoint_manager.go:253`), then the resume-exit bookkeeping
+   (`persistent_checkpoint_manager.go:256-283`) and the receipt
+   (`persistent_checkpoint_manager.go:288`). Only then does `m.active.State` become
+   `"suspended"` (`persistent_checkpoint_manager.go:291`).
 
 **Every return after step 4 leaves `m.active.State == "suspending"` and the intent on disk.** Every
-later `Suspend` for that source refuses at `:98-101`. That includes returns before `Pause`, such as
+later `Suspend` for that source refuses at `persistent_checkpoint_manager.go:108-112`. That includes returns before `Pause`, such as
 a failed compatibility re-check, space check, clock capability or network observation
 (`internal/hostruntime/checkpoint_backend_linux.go:135-170`). So the stuck class is wider than
 "after Pause". It is **every failure after the intent**. In some of these cases the guest is
@@ -101,24 +110,27 @@ running, not paused.
 `CaptureCheckpoint` (`internal/hostruntime/checkpoint_backend_linux.go:122-282`) does these steps
 after its pre-checks:
 
-- `:162`: "From this point every failure retains the intent/capture and never resumes."
-- `:163-172`: `outputsAbsent` requires both jail output names to be absent. They are
-  `checkpoint-<id>-memory.bin` and `checkpoint-<id>-state.bin`.
-- `:173`: `pauseAndSnapshot` (`:572-586`) sends `Pause`, checks `Paused` (`checkpointPaused`,
-  `:87-106`), checks the outputs are absent, then sends `CreateFullSnapshot`.
-- `:183-262`: the four artifacts are copied into `checkpoint-captures/<id>/`. The disks are
-  reflinked, and the memory and state files are copied and hashed. Each jail output is unlinked
-  once its copy is synced (`:250-260`).
-- `:263`: a final `checkpointPaused` check.
+- `checkpoint_backend_linux.go:171`: "From this point every failure retains the intent/capture
+  and never resumes."
+- `checkpoint_backend_linux.go:173-181`: `outputsAbsent` requires both jail output names to be
+  absent. They are `checkpoint-<id>-memory.bin` and `checkpoint-<id>-state.bin`.
+- `checkpoint_backend_linux.go:182`: `pauseAndSnapshot` (`checkpoint_backend_linux.go:592-610`)
+  sends `Pause`, checks `Paused` (`checkpointPaused`, `checkpoint_backend_linux.go:87-106`),
+  checks the outputs are absent, then sends `CreateFullSnapshot`.
+- `checkpoint_backend_linux.go:185-272`: the four artifacts are copied into
+  `checkpoint-captures/<id>/`. The disks are reflinked, and the memory and state files are copied
+  and hashed. Each jail output is unlinked once its copy is synced
+  (`checkpoint_backend_linux.go:260-270`).
+- `checkpoint_backend_linux.go:274`: a final `checkpointPaused` check.
 
 `store.Publish` (`internal/checkpoint/store.go:506-662`) leaves a trace before it commits:
 
-- the stage directory `.checkpoint-stage-<nonce>` (`:519-520`);
-- the provenance record, written durably before the rename (`:604-608`). "An orphaned record
-  after a crash fences this ID";
-- the rename to `<checkpoint_id>/` (`:613`).
+- the stage directory `.checkpoint-stage-<nonce>` (`internal/checkpoint/store.go:556-557`);
+- the provenance record, written durably before the rename
+  (`internal/checkpoint/store.go:641-645`). "An orphaned record after a crash fences this ID";
+- the rename to `<checkpoint_id>/` (`internal/checkpoint/store.go:650`).
 
-A later `Publish` refuses any of these leftovers (`:486-514`). So a publication trace is visible on
+A later `Publish` refuses any of these leftovers (`internal/checkpoint/store.go:526-551`). So a publication trace is visible on
 disk, and it is already treated as a fence.
 
 ### 1.2 What W3″ showed
@@ -139,7 +151,7 @@ disk, and it is already treated as a fence.
 
 | Path | Why it refuses | Where |
 | --- | --- | --- |
-| Retry `Suspend` | the prior intent for the same source | `internal/hostruntime/persistent_checkpoint_manager.go:98-101` |
+| Retry `Suspend` | the prior intent for the same source | `internal/hostruntime/persistent_checkpoint_manager.go:108-112` |
 | CP suspend authority | `AuthorizeSuspend` needs state `suspending` and `checkpointFreshSuspend`. That calls `execRuntimeDesired`, which needs `observed_state='running'` and `runtime_current` | `internal/machines/checkpoint_delivery.go:157-187`, `:51-63`; `internal/machines/guest_exec.go:119`, `:138` |
 | CP abort or cancel | `AbortCheckpointResume` admits only `resuming` with a refusal observation, and `CancelCheckpointDiscovery` only `discovering` with no suspend command. Nothing admits `suspending` | `internal/machines/checkpoint_prelaunch.go:199-211`; `internal/machines/checkpoint_cancel.go:69-71` |
 | Lifecycle lookup | `persistentSession.Inspect` requires `State == "Running"`. `LookupSuspended` requires a retained session to be `suspended` | `internal/hostruntime/persistent_linux.go:473-476`; `internal/hostruntime/persistent_suspended_lookup.go:55-57` |
@@ -182,10 +194,10 @@ The probe (§4.2) and the abort (§4.3) both call it.
 
 | Class | Durable state | Live state | Reachable from |
 | --- | --- | --- | --- |
-| **R0 `running_unpublished`** | intent; no receipt; no store trace for the checkpoint ID; jail outputs absent; capture directory absent or empty | exact owner alive (pidfd not readable, runtime identity equal to `persistent-ownership` launched record), VM `Running` | a return between `:175` and `Pause`; a `Pause` that never took effect |
-| **R1 `paused_unpublished`** | as R0, except the jail outputs and capture files may exist, each a regular file owned by the runtime uid/gid with `nlink == 1` and within its size limit | exact owner alive, VM `Paused` | `pauseAndSnapshot` failures, the copy loop, the final paused check, the network check at `:191` (W3″ is R1) |
+| **R0 `running_unpublished`** | intent; no receipt; no store trace for the checkpoint ID; jail outputs absent; capture directory absent or empty | exact owner alive (pidfd not readable, runtime identity equal to `persistent-ownership` launched record), VM `Running` | a return between the intent (`persistent_checkpoint_manager.go:204`) and `Pause`; a `Pause` that never took effect |
+| **R1 `paused_unpublished`** | as R0, except the jail outputs and capture files may exist, each a regular file owned by the runtime uid/gid with `nlink == 1` and within its size limit | exact owner alive, VM `Paused` | `pauseAndSnapshot` failures, the copy loop, the final paused check, the network check at `persistent_checkpoint_manager.go:231` (W3″ is R1) |
 | **R2 `publication_traced`** | any of: a stage directory, `<id>.provenance.json`, a `<id>/` directory, or `<id>.ownership.json` with no source exit | owner alive or not | `store.Publish` failures (`internal/checkpoint/store.go:557-657`) |
-| **R3 `source_exited`** | a verified manifest, and ownership with `SourceExit` set; no receipt | owner gone by proof | failures from `RecordSourceExit` to the receipt (`persistent_checkpoint_manager.go:210-246`) |
+| **R3 `source_exited`** | a verified manifest, and ownership with `SourceExit` set; no receipt | owner gone by proof | failures from `RecordSourceExit` to the receipt (`persistent_checkpoint_manager.go:253-290`) |
 | **R4 `owner_lost`** | intent; no receipt; no store trace | no session, a readable pidfd, or a changed identity (helper restart, VMM crash, reboot) | any R0/R1 followed by a helper restart (§1.4) |
 | **unclassifiable** | anything else: an unknown name, a foreign object, an abort intent that disagrees, or more than one unsettled suspend | — | refuses, as today |
 
@@ -493,7 +505,7 @@ It writes:
 5. Remove the residue by identity:
    - Open each jail output with the existing checks (`openCheckpointOutput`: regular file, owner,
      size limit), and require the observed device and inode with `nlink == 1`. Unlink it, then
-     fsync the jail directory. This is the same identity check the copy loop uses at `:250-260`.
+     fsync the jail directory. This is the same identity check the copy loop uses at `checkpoint_backend_linux.go:260-270`.
    - In `checkpoint-captures/<id>/`, unlink only the four fixed artifact names, each by identity.
      Then `rmdir` the directory and fsync the parent.
    - An object that is already missing is accepted **only** under this abort intent (the rule in
@@ -524,8 +536,8 @@ lookup after a lost response.
     it does not count the `2 × (memory + disk + 64)` capture budget
     (`internal/hostruntime/checkpoint_projection.go:555-565`).
   - An abort intent without a receipt sets `active`.
-- `sourceSeen` (`:556-558`) allows any number of settled suspends per source and at most one
-  unsettled one. `Suspend`'s refusal loop (`persistent_checkpoint_manager.go:98-101`) skips settled
+- `sourceSeen` (`:505-507`) allows any number of settled suspends per source and at most one
+  unsettled one. `Suspend`'s refusal loop (`persistent_checkpoint_manager.go:108-112`) skips settled
   intents. So **a new suspend of the same running source, with a new checkpoint ID and operation, is
   admitted**.
 - `Suspend` and `Publish` refuse any command whose `SuspendOperationID` or `CheckpointID` matches a
@@ -649,7 +661,7 @@ none of it, and the decision is to tear the install down with the abandon mode
 
 - **Helper.** `checkpoint_suspend_failure` gains a real stage from a fixed set: `pre_pause`,
   `pause`, `paused_check`, `outputs_absent`, `snapshot_create`, `copy`, `final_paused`,
-  `network`, `publish`, `exit`, `receipt`. The refusal at `:98-101` gets its own class,
+  `network`, `publish`, `exit`, `receipt`. The refusal at `persistent_checkpoint_manager.go:108-112` gets its own class,
   `intent_retained`, so retries are no longer anonymous. The 409 carries the cause header. Probe,
   abort and disposal each log one bounded event with the class and the operation.
 - **Lifecycle lookup.** A new typed answer, `persistent_runtime_suspend_unsettled`, with the class,

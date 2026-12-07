@@ -37,7 +37,7 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
   D3 (a) form that #635 accepts. The prune keeps checkpoint owners `owner_fenced` until
   the inventory accepts the tombstone form that a D3 (b)/(c) prune would leave.
 - **`persistent-restarts`:** keep the refusal. No writer has ever existed (§3.4).
-- **Gated:** the cold families and the damage fence wait on CKP-10 Q6 (**HUMAN**).
+- **Gated:** the cold families and the damage fence wait on CKP-10 Q6 (**HUMAN**; decided 2026-12-05: no old-boot recovery until the reboot contract review, so they stay refused until that review).
   `persistent-deletions` waits on the CKP-99 implementation, which is decision-free. The
   CKP-38 decision A gates only the register row, not the adapter.
   `checkpoint-deletions` waits on a design extension of decision B (not a human decision).
@@ -215,7 +215,7 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 
 ### 3.5 Families that stay gated
 
-- **Cold families** and source `.cold-*` records: CKP-10 Q6 (**HUMAN**, F17). Registering
+- **Cold families** and source `.cold-*` records: CKP-10 Q6 (**HUMAN**, F17; decided 2026-12-05: not before the reboot contract review). Registering
   them decides whether a pre-reboot pair keeps booting a fresh owner. No decision-free
   slice was found.
 - **Damage fence** `.damage-fenced.json`: no writer exists yet. Its writer is CKP-10 slice S2 (gated on CKP-10 Q1, not this note's Q1), and registering a fenced owner waits on Q6.
@@ -241,7 +241,7 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 | S2 | snapshot restore after reboot | **HUMAN** Q1 | Lift the preserve-only rule |
 | D1 | `persistent-deletions` | none (CKP-99 design) | Already designed; register row waits on **HUMAN** CKP-38 A. Built in #821 (migration 0086) |
 | D2 | `guest-files`, `exec-retirement` beside a delete (built, see the D2 status); `checkpoint-deletions` | none for the first two; design review (decision B) for the rest | Deleted owner with guest file and exec retention history; deleted owner with checkpoint history |
-| C1 | cold families, damage fence | **HUMAN** CKP-10 Q6 | S6b |
+| C1 | cold families, damage fence | **HUMAN** CKP-10 Q6 (decided 2026-12-05: waits on the reboot contract review) | S6b |
 | — | `persistent-restarts` | — | None (§3.4) |
 
 Recommended order: P1 (it unblocks every real root), A0, N1, N2, F1′, S1, R1. D1 runs
@@ -473,7 +473,8 @@ drain.
    restored on the new boot? Recommended: yes. It is a cleanly stopped pair (F6), and
    restore already admits across generations. This differs from CKP-10 Q6, whose pair
    comes from a checkpoint with lost RAM state. Until answered, S1 preserves only.
-2. **CKP-10 Q6** (existing): old-boot cold recovery. It gates C1.
+2. **CKP-10 Q6** (existing): old-boot cold recovery. It gates C1. **Decided 2026-12-05:
+   no old-boot recovery until the reboot contract review**, so C1 waits on that review.
 3. **CKP-38 decision A** (existing): it gates only the CKP-38 register row, not D1.
 4. **CKP-10 Q1** (existing): it gates the damage fence writer (CKP-10 S2), not a slice
    here. Until S2 ships, `.damage-fenced.json` has no writer and C1 waits only on Q6.

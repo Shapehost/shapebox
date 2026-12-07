@@ -458,9 +458,9 @@ manifest) means a plan got further than the refusal; stop and report.
      `987` and the node as `61002` (all four IDs); exe `186efc53…` and
      `5a629e1d…`;
    - `owned_processes=3`: exactly the three main PIDs. The payload counts only
-     processes in the cgroups of the r2 tool's `ownedCgroups`
-     (`internal/m3teardown/teardown.go:299`) or below them; a test keeps its
-     `OWNED` list equal to that line;
+     processes in the cgroups of the teardown tool's `ownedCgroups` (since
+     r4, #501, assigned by `Use`: `internal/m3teardown/spec.go:434`) or below
+     them; a test keeps its `OWNED` list equal to that assignment;
    - the unrelated object store (section `== agents-cloud-local-object-store.service`):
      `ActiveState=active`, `MainPID` the object store (1011 on 17 and
      19 November, boot `d7a1d856…`),

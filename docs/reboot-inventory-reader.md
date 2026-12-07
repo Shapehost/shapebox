@@ -25,7 +25,7 @@ Limits: 16,384 total directory entries (including directories), 128 GiB total by
 | `persistent-disks` | Exact prepared root/data disk identities, sizes and ownership; work-directory firecracker/jailer pins (root-owned 0555), jailed executable identity, kernel and optional initrd pins (runtime-owned 0600); warm immutable memory/state backing payloads. Other files and unsupported object kinds refuse. |
 | `persistent-shutdown` | Added 2026-11-23 (this table omitted it; every authorized stop writes it, so every such root was refused). Root-owned 0700 directory; `<start>.{intent,request,fallback}.json` accepted only as the exact closure of a completed authorized stop: `persistent/<start>.stopped.json` carries the final evidence and each record equals the phase derived from it. Unfinished, substituted or unbound records refuse with typed reasons. See [reboot-inventory-shutdown-deletions-2026-11-23.md](reports/reboot-inventory-shutdown-deletions-2026-11-23.md). |
 | `persistent-deletions` | Since CKP-06 D1 (#821): accepted as the exact closure of one completed delete, with the control plane's deleted-owner class and a storage-only collection variant. See [Deleted owners](#deleted-owners-ckp-06-d1-ckp-99-2026-11-30). From 2026-11-23 until then it was refused with the typed reason `deleted_owner_history`, which now means a completed delete beside a family outside the version 1 allowlist. |
-| `checkpoint-cold-recovery`, `checkpoint-cold-launch-recovery`, `checkpoint-cold-contained-recovery`, `checkpoint-cold-disposal` | Refused with the typed reason `cold_recovery_history_ckp10_q6`, as are the source-side `.cold-*` records. Registering them means deciding whether a disk pair derived from a pre-reboot checkpoint may keep booting a fresh owner after the reboot: CKP-10 open question Q6 ([design](design/checkpoint-damaged-recovery.md) §6). The control plane also refuses a machine with cold recovery rows. The reserved CKP-10 damage fence `persistent-checkpoints/<resume>.damage-fenced.json` (no writer yet) is refused with the typed reason `damage_fence_ckp10_q6`. Both are refused by name before any owner record is bound, so no other validator's failure can mask the typed reason. |
+| `checkpoint-cold-recovery`, `checkpoint-cold-launch-recovery`, `checkpoint-cold-contained-recovery`, `checkpoint-cold-disposal` | Refused with the typed reason `cold_recovery_history_ckp10_q6`, as are the source-side `.cold-*` records. Registering them means deciding whether a disk pair derived from a pre-reboot checkpoint may keep booting a fresh owner after the reboot: CKP-10 question Q6 ([design](design/checkpoint-damaged-recovery.md) §6), decided on 2026-12-05: no old-boot recovery until the reboot contract review, so the refusal stays. The control plane also refuses a machine with cold recovery rows. The reserved CKP-10 damage fence `persistent-checkpoints/<resume>.damage-fenced.json` (no writer yet) is refused with the typed reason `damage_fence_ckp10_q6`. Both are refused by name before any owner record is bound, so no other validator's failure can mask the typed reason. |
 | `checkpoint-deletions` | Refused with the typed reason `checkpoint_cleanup_history`. Only a completed checkpoint delete writes it, and after an abort it is the only writer of an integrity-marked collection receipt. The control plane completes the delete by deleting the machine and releasing its holds, so the owner is a deleted owner with checkpoint history: it has no registration class or storage-only collection variant (decision B of [reboot-deleted-owner-registration.md](reboot-deleted-owner-registration.md)). CKP-102 remainder. |
 | Other collections and cleanup journals | Explicit refusal pending semantic adapters; never silently omitted or represented as successful recovery. The family audit below gives each one's current verdict and reason. |
 | Qualification, network pool/rebind, export/import/restore and paired-snapshot families | Explicit refusal, including otherwise empty unsupported directories. These need separate complete adapters before the real retained lab roots are eligible. Since 2026-11-26 each refuses with a typed reason naming its blocker (family audit below). |
@@ -267,7 +267,7 @@ Tests:
 
 ### Why the two new adapters are safe now
 
-Both families are terminal and closed, their exact writer output is checked byte for byte from the captured snapshot, and neither touches an undecided question (CKP-10 Q6 cold recovery, Q8 digest trust, CKP-38 deleted-owner accounting):
+Both families are terminal and closed, their exact writer output is checked byte for byte from the captured snapshot, and neither touches a question that was undecided when they were written (CKP-10 Q6 cold recovery, Q8 digest trust, CKP-38 deleted-owner accounting; all decided since, Q6 and CKP-38 on 2026-12-05, Q8 on 2026-12-06):
 
 - The exec retention fence only removes acknowledged, expired private output and keeps a replay floor. A committed receipt means every entry of the batch was removed; the inventory proves none remains and records the fence as observed. The CP rows it settles (`machine_execs`, `exec_helper_retirements`) are fenced by migration 0047 triggers.
 - Dead-owner recovery is a local root operator action with no control-plane row. Its receipt is the stop proof of an owner the CP still reserves, so the owner registers like any stopped runtime; its disks and runtime tree are bound exactly as for an ordinary stop.
@@ -413,8 +413,9 @@ their suspend receipt and the graph manifest, so an `aborted` checkpoint registe
 Retirement admission still refuses the machine: `aborted` is outside the busy sets'
 allowed states. `TestRebootRegistrationAcceptsAbortedCheckpointButNeverRetires` pins
 this. The root becomes registrable and its other owners can be retired. The aborted
-owner stays held until a human decides CKP-10 Q6 (cold recovery from an old-boot
-checkpoint) or the tenant deletes the checkpoint. Warm resume stays refused (the CP
+owner stays held until the tenant deletes the checkpoint: CKP-10 Q6 (cold recovery
+from an old-boot checkpoint) was decided on 2026-12-05 as no old-boot recovery until the
+reboot contract review. Warm resume stays refused (the CP
 resumes only `suspended` or `resume_retryable` checkpoints). Cold recovery is refused
 too. The helper boots one only on the checkpoint's host boot (`ColdCompatibilityMatches`,
 `checkpoint_cold_manager.go`) and refuses every other attempt before it writes anything.
@@ -424,7 +425,7 @@ accepted qualification for its reported generation must name the checkpoint's ho
 and host, or the admission refuses `no_capacity` (no proof) or the typed conflict
 `checkpoint_cold_old_boot` (another boot or host) and writes nothing. Before, it admitted
 an operation that held the machine and could never complete (found by the #675 review).
-Lifting the rule is CKP-10 Q6 (slice S6b).
+Lifting the rule is CKP-10 slice S6b, which Q6 (decided 2026-12-05) defers until the reboot contract review.
 
 Only one writer produces an integrity-marked collection receipt: `CollectDamaged`,
 called only by the checkpoint delete (`CleanupCheckpoint`), which the control plane
