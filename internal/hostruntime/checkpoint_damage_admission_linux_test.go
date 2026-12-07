@@ -4,10 +4,13 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
@@ -145,6 +148,7 @@ func TestCheckpointDamageProbeFleetRouteDiagnosesEveryClass(t *testing.T) {
 				t.Fatal(e)
 			}
 			before := damageWorkspaceTree(t, f.root)
+			strictBefore := strictDamageTree(t, f.root)
 			q := damageProbeFor(f.resume)
 			o, e := f.fleet.ProbeCheckpointDamage(context.Background(), q)
 			if e != nil || !o.ValidFor(q) || o.SHA256() == "" {
@@ -160,6 +164,18 @@ func TestCheckpointDamageProbeFleetRouteDiagnosesEveryClass(t *testing.T) {
 			for i := range before {
 				if before[i] != after[i] && !strings.HasSuffix(before[i].path, ".lock") {
 					t.Fatalf("the probe changed %s", before[i].path)
+				}
+			}
+			// The strict view: every inode, directory mtime, ctime, link
+			// count, owner and byte of the whole fleet workspace, with no
+			// lock-file or directory exemption.
+			if strictAfter := strictDamageTree(t, f.root); len(strictAfter) != len(strictBefore) {
+				t.Fatalf("the probe changed the workspace:\n%v\n%v", strictBefore, strictAfter)
+			} else {
+				for i := range strictBefore {
+					if strictBefore[i] != strictAfter[i] {
+						t.Fatalf("the probe changed %s:\n%+v\n%+v", strictBefore[i].path, strictBefore[i], strictAfter[i])
+					}
 				}
 			}
 			if f.fleet.checkpointActivities[f.owner] != nil {
@@ -211,6 +227,16 @@ func TestCheckpointDamageProbeFleetAdmissionKeepsLocks(t *testing.T) {
 		inventoryJSON(t, f.root, "fleet/"+alias.OperationID+".json", alias)
 		if _, e := f.fleet.ProbeCheckpointDamage(ctx, damageProbeFor(f.resume)); !errors.Is(e, ErrRecoveryRequired) {
 			t.Fatal("probed beside another pending alias", e)
+		}
+	})
+	t.Run("another record damaged", func(t *testing.T) {
+		// Only the probed capture's store metadata is tolerated: a
+		// malformed journal record beside it still refuses.
+		f := newDamageFleetFixture(t, false)
+		damage(t, f)
+		inventoryJSON(t, f.root, "fleet/"+f.owner+"/persistent-checkpoints/"+strings.Repeat("5", 32)+".suspend-intent.json", map[string]string{})
+		if _, e := f.fleet.ProbeCheckpointDamage(ctx, damageProbeFor(f.resume)); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("probed beside a malformed record", e)
 		}
 	})
 	t.Run("claimed resume", func(t *testing.T) {
@@ -295,4 +321,51 @@ func TestCheckpointDamageToleranceIsExact(t *testing.T) {
 	if tol.damageTolerated(g, id, r) {
 		t.Fatal("a transition-resumed capture tolerated")
 	}
+}
+
+type strictDamageEntry struct {
+	path            string
+	dev, ino, nlink uint64
+	mode, uid, gid  uint32
+	size            int64
+	mtime, ctime    syscall.Timespec
+	content         [sha256.Size]byte
+	link            string
+}
+
+// strictDamageTree is damageWorkspaceTree without its exemptions: it also
+// records directory mtimes, ctimes, link counts, owners and every regular
+// file's bytes, so a transient create-and-remove, a chmod, a link or a
+// same-size rewrite all show.
+func strictDamageTree(t *testing.T, root string) []strictDamageEntry {
+	t.Helper()
+	var out []strictDamageEntry
+	if e := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		var st syscall.Stat_t
+		if err = syscall.Lstat(path, &st); err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		x := strictDamageEntry{path: rel, dev: st.Dev, ino: st.Ino, nlink: st.Nlink, mode: st.Mode, uid: st.Uid, gid: st.Gid, size: st.Size, mtime: st.Mtim, ctime: st.Ctim}
+		switch {
+		case d.Type().IsRegular():
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			x.content = sha256.Sum256(raw)
+		case d.Type()&fs.ModeSymlink != 0:
+			if x.link, err = os.Readlink(path); err != nil {
+				return err
+			}
+		}
+		out = append(out, x)
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	return out
 }
