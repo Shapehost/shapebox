@@ -72,12 +72,12 @@ digests. #445 pinned this premise on the real admission transaction
 
 | # | Binding point | Single-generation rule today |
 |---|---|---|
-| B1 | Registration envelope | `RecoveryRootRegistration` has one `OldGeneration`/`OldGenerationSHA256` (`internal/hostruntime/reboot_retirement.go:396-416`). `valid()` hashes and ties it to the root (`:339`, `:442`). `generationGraphMatches` ties a v2 graph's `QualifiedGeneration` to it (`internal/hostruntime/reboot_generation_role.go:44-56`). |
+| B1 | Registration envelope | `RecoveryRootRegistration` has one `OldGeneration`/`OldGenerationSHA256` (`internal/hostruntime/reboot_retirement.go:396-416`). `valid()` (`:419-422`) requires `wellFormed`, which hashes it and ties it to the root (`:438`, `:442`). `generationGraphMatches` ties a v2 graph's `QualifiedGeneration` to it (`internal/hostruntime/reboot_generation_role.go:44-56`). |
 | B2 | Qualification of the old generation | One accepted `node_qualifications` row for `OldGenerationSHA256` (`internal/machines/reboot_ownership.go:55-62`). |
 | B3 | Held-owner scope | Held = open reservation on the node **and** some incarnation on `OldGenerationSHA256` (`internal/machines/reboot_ownership.go:100-102`). Every held machine must be a graph owner (`:115-119`). |
 | B4 | Per-incarnation generation | Every incarnation of every graph owner on the node must be on `OldGenerationSHA256` and must have a route in the graph (`internal/machines/reboot_ownership.go:166-186`). The routed operation count must equal the route count (`:193-195`). |
 | B5 | Per-command generation | Each routed command must have `c.NodeGeneration == OldGenerationSHA256` (`internal/machines/reboot_ownership.go:207`). |
-| B6 | Closure, progress, supersede, collection scope | `RebootOwnershipClosure.OldGenerationSHA256` (`internal/machines/reboot_ownership.go:23-44`, `:106`). Progress equality (`:280`). The retirement predecessor (`internal/machines/reboot_retirement.go:247`) and `RebootRetirementCommand.Supersedes` (`internal/hostruntime/reboot_retirement.go:482`). The collection's registration match on the CP (`internal/machines/reboot_collection.go:278`) and on the host (`internal/hostruntime/reboot_collection.go:292`). |
+| B6 | Closure, progress, supersede, collection scope | `RebootOwnershipClosure.OldGenerationSHA256` (`internal/machines/reboot_ownership.go:23-44`, `:106`). Progress equality (`:280`). The retirement predecessor (`internal/machines/reboot_retirement.go:247`) and `RebootRetirementCommand.Supersedes` (`internal/hostruntime/reboot_retirement.go:613`). The collection's registration match on the CP (`internal/machines/reboot_collection.go:278`) and on the host (`internal/hostruntime/reboot_collection.go:292`). |
 | B7 | Cleaned owners | `rebootCleanedOwner` requires an incarnation on `OldGenerationSHA256` (`internal/machines/reboot_cleaned_owner.go:41`). It requires the accepted *ordinary* cleanup's source and resume identity to name it (`:63`). |
 | B8 | Host inventory request | `RecoveryInventoryRequest.OldGeneration` (`internal/hostruntime/reboot_inventory.go:252-266`). The retirement executor rebuilds it from the command (`internal/hostruntime/reboot_retirement_authority.go:118`), and so does the collection executor (`internal/hostruntime/reboot_collection_linux.go:427`). |
 | B9 | Host record generation checks | Suspend intent `Source.NodeGenerationSHA256 != q.OldGeneration.hash()` (`internal/hostruntime/reboot_inventory_linux.go:658`). The collection family (`internal/hostruntime/reboot_inventory_collections_linux.go:69`). The resume retirement source (`internal/hostruntime/reboot_inventory_resume_retirement_linux.go:150`). The ordinary resume source (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:236`). Qualification receipts on the root (`internal/hostruntime/reboot_inventory_qualification_linux.go:30-37`, `:77-80`). |
@@ -859,8 +859,8 @@ it cannot classify.
 
 - v1 and v2 code paths are untouched. Their refusals stay, including the CP
   single-generation rule and the host's `transition_history_cross_generation`.
-- An older helper or CP sees v3 and refuses it, because `valid()` switches on the version
-  (`internal/hostruntime/reboot_retirement.go:339`) and the inventory checks
+- An older helper or CP sees v3 and refuses it, because `valid()` refuses version 3 and
+  `versionShapeValid` switches on the version (`internal/hostruntime/reboot_retirement.go:419-434`) and the inventory checks
   `validGenerationRole`. Mixed deployments fail closed.
 - A root registrable today under v2 must not become registrable under v3, because a
   one-member v3 set is refused. A root that needs v3 is never registrable under v2.
