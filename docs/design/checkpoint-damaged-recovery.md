@@ -570,8 +570,9 @@ periods are control-plane configuration with the decided values as defaults
    the suspect directory), or must the tenant wait for the security process?
    **Decided 2026-12-06: as proposed.** A D4 or D7 opens a security incident and puts the
    node into maintenance mode; a cold restart from the source owner's pair stays allowed
-   (`checkpoint.DamageRecoverySource` offers only that pair for D4 and D7). The incident
-   and maintenance steps come with the fence (S2) and S5.
+   (`checkpoint.DamageRecoverySource` offers only that pair for D4 and D7). S2 records the
+   incident and cordons the node when a D4 or D7 fence completes (§7.3); S5 adds the
+   operator's review and disposal.
 6. **Old-boot cold recovery (S6b).** May an authentic disk pair from a pre-reboot
    checkpoint boot a fresh owner on the new boot? This relaxes the same-boot binding of
    cold recovery. It needs a security review against the
@@ -795,6 +796,11 @@ routes; operator guide: [checkpoint damage](../operator/checkpoint-damage.md).
   fleet accounting still count them, and every row stays unreleased (§4.2), so machine
   delete still refuses. A delete of a typed class waits for S4. The operator read lists
   each fence with its `quota_attribution`.
+- **Incident (Q5).** A completed D4 or D7 fence is a security incident: the CP records a
+  `checkpoint.damage.incident` system audit event and cordons the node when it was
+  active (maintenance transition of source `checkpoint_damage`, by the requester); an
+  administrator lifts it through the capacity configuration after review. S3 must admit
+  the cold restart from the source pair on that cordoned node.
 - **Periods as floors.** The decided Q4 values are now floors (a plan expiry a ceiling):
   configuration may lengthen, never weaken them (rv988).
 - **Large disks (rv988).** A diagnosis must answer inside its 30 s window, which cannot
@@ -811,9 +817,8 @@ routes; operator guide: [checkpoint damage](../operator/checkpoint-damage.md).
   (§2.3).
 
 Not built in S2: cold restart (S3), typed damaged collection and the D8 triggers (S4),
-operator disposal with the second administrator, forensic hold, the D4/D7 incident and
-maintenance step (Q5) and the release of platform-attributed holds (S5), and the D5
-injector.
+operator disposal with the second administrator, forensic hold and the release of
+platform-attributed holds (S5), and the D5 injector.
 
 ### 7.4 Test plan per slice
 

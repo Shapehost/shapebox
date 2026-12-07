@@ -141,7 +141,7 @@ func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 		t.Fatal("a second fence", e)
 	}
 	// Admission changes only the checkpoint row: holds and machine stay.
-	if got := damageMachineState(t, ctx, db, current.MachineID); got != strings.Replace(before, "/resuming/", "/damage_fencing/", 1) {
+	if got := damageMachineState(t, ctx, db, current.MachineID); before != "running/resuming/resuming/false/true/1" || got != "running/resuming/damage_fencing/false/true/1" {
 		t.Fatal("admission changed holds or the machine", before, got)
 	}
 	// Another node sees nothing and cannot authorize or complete.
@@ -283,7 +283,7 @@ func TestCheckpointDamageFenceTypedClassesAndD5Persistence(t *testing.T) {
 		t.Fatal("lost state", got)
 	}
 	// A typed class is no security incident.
-	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "false/false/none/none/none/0" {
+	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "false/false/capacity/admin/unconfigured>active/0" {
 		t.Fatal("a typed class opened an incident", got)
 	}
 	list, _ = s.List(ctx, "operator", execProject)

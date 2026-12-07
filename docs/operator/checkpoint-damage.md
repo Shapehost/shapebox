@@ -121,6 +121,15 @@ event on the fence operation. The machine shows:
 | `checkpoint_lost` | No authentic disk pair exists | Delete, if the bytes wait for an operator; otherwise none until S4 |
 | `awaiting_operator_disposal` | The tenant deleted it; a platform operator must remove the held bytes (S5) | None |
 
+A completed **D4 or D7** fence (a substituted inode or directory, changed metadata, or an
+invalid provenance record) is a security incident (owner decision Q5): the control
+plane records a `checkpoint.damage.incident` audit event (actor `system`
+`control-plane`, details: checkpoint, class, node and the node's mode before) and, when
+the node was `active`, cordons it (a maintenance transition of source
+`checkpoint_damage` by the user who requested the fence). A cordoned node takes no new
+placement or runtime state; stop and delete still work. Review the host, then lift the
+cordon through the capacity configuration, as for any maintenance.
+
 The tenant sees the class-level reason (`artifact_damaged`, `artifact_missing`,
 `artifact_unreadable`, `legacy_checkpoint`, `integrity_suspect`) in
 `checkpoint_damage` of the machine list, in the fence operation's observed state and in

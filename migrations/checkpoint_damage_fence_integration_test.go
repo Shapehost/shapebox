@@ -53,7 +53,7 @@ func TestCheckpointDamageFenceMigration(t *testing.T) {
 	if columns("machine_checkpoints") != checkpoints || columns("machines") != machines {
 		t.Fatal("0094 changed machine_checkpoints or machines columns")
 	}
-	if got := columns("checkpoint_damage_fences"); got != "challenge_id:text:NO,checkpoint_id:text:NO,class:text:NO,command:jsonb:NO,command_sha256:text:NO,completed_at:timestamp with time zone:YES,deletion_operation_id:text:YES,deletion_requested_at:timestamp with time zone:YES,disk_data_preserved:boolean:NO,machine_id:text:NO,node_id:text:NO,operation_id:text:NO,operator_disposal:boolean:NO,project_id:text:NO,reason:text:NO,receipt:jsonb:YES,requested_at:timestamp with time zone:NO,resume_operation_id:text:NO" {
+	if got := columns("checkpoint_damage_fences"); got != "challenge_id:text:NO,checkpoint_id:text:NO,class:text:NO,command:jsonb:NO,command_sha256:text:NO,completed_at:timestamp with time zone:YES,deletion_operation_id:text:YES,deletion_requested_at:timestamp with time zone:YES,disk_data_preserved:boolean:NO,machine_id:text:NO,node_id:text:NO,operation_id:text:NO,operator_disposal:boolean:NO,project_id:text:NO,reason:text:NO,receipt:jsonb:YES,requested_at:timestamp with time zone:NO,requested_by:text:NO,resume_operation_id:text:NO" {
 		t.Fatal("fence columns", got)
 	}
 	// Every value the old constraints admitted is still admitted, and the
