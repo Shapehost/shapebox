@@ -608,3 +608,22 @@ func TestNodeTrustStageInputChecks(t *testing.T) {
 		t.Fatalf("record whose from_set is other bytes: %v", err)
 	}
 }
+
+// Dropping an active CA (OPS-05 §5.2, a compromised CA) records it as having
+// left the active role, so it cannot be staged again.
+func TestNodeTrustDropActiveIsFinal(t *testing.T) {
+	c1, c2 := newTrustCA(t), newTrustCA(t)
+	n := newTrustNode(t, c1.pem, c1)
+	n.apply(t, stageRequest(n, c2))
+	c := n.open(t)
+	installLeaf(t, c, c2)
+	c.Close()
+	dropped := n.apply(t, memberRequest(n, nodepki.NodeTrustStepDrop, c1))
+	if len(dropped.Removed) != 1 || dropped.Removed[0] != c1.spki() {
+		t.Fatalf("drop history %+v", dropped)
+	}
+	n.open(t).Close()
+	if _, err := TrustStagePlanFor(stageRequest(n, c1)); !errors.Is(err, nodepki.ErrTrustMemberReused) {
+		t.Fatalf("stage of a dropped active CA: %v", err)
+	}
+}
