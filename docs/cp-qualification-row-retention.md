@@ -251,7 +251,7 @@ Three paths reach it:
 | Option | Verdict |
 | --- | --- |
 | **A. CP retention of superseded rows with continuity anchors, plus node-local archive retention** | **Recommended** |
-| B. Per-epoch cap (`count … AND epoch=$current`) | **Rejected.** The CP epoch moves only on a generation change (`internal/enrollment/store.go:372`) or a certificate recovery (`internal/enrollment/certificate_recovery.go:249`). Renewals on one generation share an epoch, so the cap is still reached after 10.3 days |
+| B. Per-epoch cap (`count … AND epoch=$current`) | **Rejected.** The CP epoch moves only on a generation change (`internal/enrollment/store.go:383`) or a certificate recovery (`internal/enrollment/certificate_recovery.go:249`). Renewals on one generation share an epoch, so the cap is still reached after 10.3 days |
 | C. Rolling-rate cap (for example ≤ 256 new challenges per 24 h) instead of a lifetime cap | Useful **with** A, as the abuse bound the lifetime cap was standing in for. On its own the table still grows without bound |
 | D. Longer acceptance validity | Only postpones the cap, and weakens readiness freshness. Rejected |
 
