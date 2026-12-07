@@ -226,7 +226,7 @@ func TestPersistentSessionOwnerProbeEINTRIsNotExit(t *testing.T) {
 
 // LNX-23 guard: pidfdExited is the package's only pidfd liveness probe. A
 // direct unix.Poll elsewhere would bring back the EINTR-as-exit reading.
-func TestPidfdLivenessProbeIsTheOnlyPoll(t *testing.T) {
+func TestPidfdLivenessProbeIsTheOnlyPollGuard(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
