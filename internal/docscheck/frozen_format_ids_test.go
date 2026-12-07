@@ -27,8 +27,8 @@ import (
 //     (renamed or removed), or a new agents-cloud/... identifier appears;
 //   - a new identifier of that shape uses any prefix but kiln/;
 //   - a run-time family (frozenFormatFamilies) loses its fragment, moves it
-//     to another file, or its builders are called with another member set
-//     or with a member that is not a literal;
+//     to another file, builds it with another suffix, or its builders are
+//     called with another member set or with a member that is not a literal;
 //   - one of the 11 other-shape separators or the 8 backup format tags is
 //     no longer in its file.
 //
@@ -160,11 +160,12 @@ var frozenFormatIDs = []string{
 	"agents-cloud/unlaunched-resume-retirement/v1\x00",
 }
 
-// frozenFamily is a separator built at run time: Fragment + member + a
-// literal suffix, in File only. Builders are the functions of File's
-// package that take the member, with the index of that argument.
+// frozenFamily is a separator built at run time: Fragment + member +
+// Suffix, in File only. Builders are the functions of File's package that
+// take the member, with the index of that argument.
 type frozenFamily struct {
 	Fragment string
+	Suffix   string
 	File     string
 	Builders map[string]int
 	Members  []string
@@ -174,13 +175,13 @@ type frozenFamily struct {
 // change.
 var frozenFormatFamilies = []frozenFamily{
 	// "agents-cloud/" + kind + "/v1\x00": session, bootstrap and OIDC token hashes.
-	{"agents-cloud/", "internal/auth/auth.go", map[string]int{"tokenHash": 0},
+	{"agents-cloud/", "/v1\x00", "internal/auth/auth.go", map[string]int{"tokenHash": 0},
 		[]string{"bootstrap", "oidc-browser", "oidc-state", "session"}},
 	// "agents-cloud/preview-" + purpose + "/v1\x00": preview token hashes.
-	{"agents-cloud/preview-", "internal/machines/preview_session.go", map[string]int{"previewToken": 0, "previewTokenHash": 1},
+	{"agents-cloud/preview-", "/v1\x00", "internal/machines/preview_session.go", map[string]int{"previewToken": 0, "previewTokenHash": 1},
 		[]string{"bootstrap", "session"}},
 	// "agents-cloud/reboot/" + domain + "/v1\x00": reboot contract hashes.
-	{"agents-cloud/reboot/", "internal/hostruntime/reboot_retirement.go", map[string]int{"rebootHash": 0},
+	{"agents-cloud/reboot/", "/v1\x00", "internal/hostruntime/reboot_retirement.go", map[string]int{"rebootHash": 0},
 		[]string{"collection-authority", "collection-command", "collection-intent", "collection-owner-subgraph",
 			"collection-quarantined", "collection-repair", "command", "generation-set", "graph",
 			"prepared-retirement", "registration", "retirement-intent", "retirement-result", "root"}},
@@ -224,7 +225,7 @@ var renamedFormatIDs = map[string]bool{
 }
 
 // frozenFormatSHA256 is the SHA-256 of frozenFormatLines. It never changes.
-const frozenFormatSHA256 = "f512cd531ce5e2afac86f2989a015599576e2d04ffe8e67b2072d6269b4bacd4"
+const frozenFormatSHA256 = "ecec537da4645faa56e1e52c6d907f48e67a51b5223e18115b80d6b826df7743"
 
 var (
 	// formatIDRE is the shape of a domain separator: prefix/name[/name]/vN,
@@ -246,7 +247,7 @@ func frozenFormatLines() []string {
 		sort.Strings(b)
 		m := append([]string(nil), f.Members...)
 		sort.Strings(m)
-		lines = append(lines, "family\x1f"+f.Fragment+"\x1f"+f.File+"\x1f"+strings.Join(b, ",")+"\x1f"+strings.Join(m, ","))
+		lines = append(lines, "family\x1f"+f.Fragment+"\x1f"+f.Suffix+"\x1f"+f.File+"\x1f"+strings.Join(b, ",")+"\x1f"+strings.Join(m, ","))
 	}
 	for v, file := range frozenOtherSeparators {
 		lines = append(lines, "separator\x1f"+v+"\x1f"+file)
@@ -288,12 +289,42 @@ type callArg struct {
 	param bool
 }
 
-// scanGoSource returns the string literals (except import paths) and the
-// plain-identifier calls of every non-test Go file in the repository. It
-// skips .git, node_modules, private/ and testdata/ directories.
-func scanGoSource(t *testing.T, root string) ([]formatLiteral, []builderCall) {
+// formatConcat is one literal + expression + literal run of a string
+// concatenation in a non-test Go file: how a family separator is built.
+type formatConcat struct {
+	prefix, suffix string
+	file           string
+	line           int
+}
+
+// concatOperands flattens a chain of + into its operands.
+func concatOperands(e ast.Expr) []ast.Expr {
+	if b, ok := e.(*ast.BinaryExpr); ok && b.Op == token.ADD {
+		return append(concatOperands(b.X), concatOperands(b.Y)...)
+	}
+	if p, ok := e.(*ast.ParenExpr); ok {
+		return concatOperands(p.X)
+	}
+	return []ast.Expr{e}
+}
+
+func stringLit(e ast.Expr) (string, bool) {
+	l, ok := e.(*ast.BasicLit)
+	if !ok || l.Kind != token.STRING {
+		return "", false
+	}
+	v, err := strconv.Unquote(l.Value)
+	return v, err == nil
+}
+
+// scanGoSource returns the string literals (except import paths), the
+// literal + expression + literal concatenations and the plain-identifier
+// calls of every non-test Go file in the repository. It skips .git,
+// node_modules, private/ and testdata/ directories.
+func scanGoSource(t *testing.T, root string) ([]formatLiteral, []formatConcat, []builderCall) {
 	t.Helper()
 	var lits []formatLiteral
+	var concats []formatConcat
 	var calls []builderCall
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
@@ -321,6 +352,18 @@ func scanGoSource(t *testing.T, root string) ([]formatLiteral, []builderCall) {
 			imports[s.Path] = true
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
+			if b, ok := n.(*ast.BinaryExpr); ok && b.Op == token.ADD {
+				ops := concatOperands(b)
+				for i := 0; i+2 < len(ops); i++ {
+					pre, ok1 := stringLit(ops[i])
+					_, mid := stringLit(ops[i+1])
+					suf, ok2 := stringLit(ops[i+2])
+					if ok1 && ok2 && !mid {
+						concats = append(concats, formatConcat{pre, suf, rel, fset.Position(ops[i].Pos()).Line})
+					}
+				}
+				return true
+			}
 			lit, ok := n.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING || imports[lit] {
 				return true
@@ -376,7 +419,7 @@ func scanGoSource(t *testing.T, root string) ([]formatLiteral, []builderCall) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return lits, calls
+	return lits, concats, calls
 }
 
 func TestFrozenFormatIdentifiers(t *testing.T) {
@@ -397,8 +440,11 @@ func TestFrozenFormatIdentifiers(t *testing.T) {
 		}
 		frozen[id] = true
 	}
-	lits, calls := scanGoSource(t, repoRoot)
+	lits, concats, calls := scanGoSource(t, repoRoot)
 	for _, p := range checkFormatLiterals(lits, frozen) {
+		t.Error(p)
+	}
+	for _, p := range checkFamilySuffixes(concats) {
 		t.Error(p)
 	}
 	for _, p := range checkFamilyMembers(calls) {
@@ -461,6 +507,30 @@ func checkFormatLiterals(lits []formatLiteral, frozen map[string]bool) []string 
 	sort.Strings(missing)
 	for _, m := range missing {
 		out = append(out, "frozen signed-format identifier "+m+" is no longer in the Go source: it was renamed, moved or removed; frozen identifiers never change")
+	}
+	return out
+}
+
+// checkFamilySuffixes returns the guard's findings on how the run-time
+// families are built: each fragment is followed by a member and exactly its
+// frozen suffix, in its file (a v1 to v2 bump of a family is a new format).
+func checkFamilySuffixes(concats []formatConcat) []string {
+	var out []string
+	for _, f := range frozenFormatFamilies {
+		built := false
+		for _, c := range concats {
+			if c.prefix != f.Fragment {
+				continue
+			}
+			if c.file == f.File && c.suffix == f.Suffix {
+				built = true
+				continue
+			}
+			out = append(out, c.file+":"+strconv.Itoa(c.line)+": "+strconv.Quote(f.Fragment)+" + member + "+strconv.Quote(c.suffix)+" is not the frozen family "+strconv.Quote(f.Fragment+"<member>"+f.Suffix)+" of "+f.File+"; new formats use kiln/<name>/vN")
+		}
+		if !built {
+			out = append(out, "frozen family "+strconv.Quote(f.Fragment+"<member>"+f.Suffix)+" is no longer built in "+f.File+": frozen identifiers never change")
+		}
 	}
 	return out
 }
@@ -566,6 +636,36 @@ func TestFrozenFormatGuardRefuses(t *testing.T) {
 		"changed version":   {all(formatLiteral{"agents-cloud/csrf/v2", "x.go", 2}), "frozen; new formats use kiln"},
 	} {
 		p := checkFormatLiterals(c.lits, frozen)
+		if len(p) == 0 || !strings.Contains(strings.Join(p, "\n"), c.want) {
+			t.Errorf("%s: got %v, want %q", name, p, c.want)
+		}
+	}
+
+	builtAll := func(extra ...formatConcat) []formatConcat {
+		var out []formatConcat
+		for _, f := range frozenFormatFamilies {
+			out = append(out, formatConcat{f.Fragment, f.Suffix, f.File, 1})
+		}
+		return append(out, extra...)
+	}
+	if p := checkFamilySuffixes(builtAll(formatConcat{"kiln/", "/v1\x00", "x.go", 2})); len(p) != 0 {
+		t.Fatalf("frozen family builds refused: %v", p)
+	}
+	var unbuilt []formatConcat
+	for _, c := range builtAll() {
+		if c.prefix != "agents-cloud/reboot/" {
+			unbuilt = append(unbuilt, c)
+		}
+	}
+	for name, c := range map[string]struct {
+		concats []formatConcat
+		want    string
+	}{
+		"bumped suffix": {append(unbuilt, formatConcat{"agents-cloud/reboot/", "/v2\x00", "internal/hostruntime/reboot_retirement.go", 37}), `"/v2\x00" is not the frozen family`},
+		"unbuilt":       {unbuilt, `frozen family "agents-cloud/reboot/<member>/v1\x00" is no longer built`},
+		"moved build":   {builtAll(formatConcat{"agents-cloud/preview-", "/v1\x00", "internal/machines/other.go", 2}), "is not the frozen family"},
+	} {
+		p := checkFamilySuffixes(c.concats)
 		if len(p) == 0 || !strings.Contains(strings.Join(p, "\n"), c.want) {
 			t.Errorf("%s: got %v, want %q", name, p, c.want)
 		}
