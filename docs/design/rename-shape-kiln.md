@@ -61,7 +61,7 @@ Two facts shape the whole plan:
   asks the owner to confirm that for the control plane as well (Q3). If it holds, no class needs
   a compatibility shim, dual-accept code or a data migration.
 - **The name is part of signed and hashed formats.** 120 distinct `agents-cloud/<name>/vN`
-  domain separators are hashed into signatures, digests and hash chains (§4.3.3). About 28 more
+  domain separators are hashed into signatures, digests and hash chains (§4.3.3). 31 more
   hashed separators are built at run time or have another shape (§4.3.3). Changing one is a
   format change, not a string edit.
 
