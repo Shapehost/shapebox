@@ -574,3 +574,37 @@ func TestHeartbeatReportsNodeCATrust(t *testing.T) {
 		t.Fatalf("report %+v", r)
 	}
 }
+
+// The tool reads only private regular files, and explains a changed file
+// only by a record whose from_set hashes to the bound hash: the same CA in
+// other bytes is drift, even when the step would reproduce the file.
+func TestNodeTrustStageInputChecks(t *testing.T) {
+	c1, c2 := newTrustCA(t), newTrustCA(t)
+	n := newTrustNode(t, c1.pem, c1)
+	original := readFile(t, n.cfg.NodeCAFile)
+	if err := os.Chmod(n.cfg.NodeCAFile, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TrustStagePlanFor(stageRequest(n, c2)); err == nil {
+		t.Fatal("group-readable node-ca.pem accepted")
+	}
+	if err := os.Chmod(n.cfg.NodeCAFile, 0600); err != nil {
+		t.Fatal(err)
+	}
+	staged := &nodepki.NodeTrust{Format: 2, Members: []nodepki.NodeTrustMember{
+		{Role: nodepki.NodeTrustActive, Certificate: c1.issuer.Certificate(), ID: c1.id},
+		{Role: nodepki.NodeTrustActive, Certificate: c2.issuer.Certificate(), ID: c2.id},
+	}}
+	stagedBytes := staged.Encode()
+	other := append(append([]byte(nil), original...), '\n')
+	raw, _ := json.Marshal(NodeCARebind{Version: 1, Step: nodepki.NodeTrustStepStage, FromSHA256: sha256Hex(original), ToSHA256: sha256Hex(stagedBytes), FromSet: other, Removed: []string{}})
+	if err := os.WriteFile(filepath.Join(n.cfg.StateDirectory, NodeCARebindFile), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(n.cfg.NodeCAFile, stagedBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TrustStagePlanFor(stageRequest(n, c2)); !errors.Is(err, ErrTrustStageDrift) {
+		t.Fatalf("record whose from_set is other bytes: %v", err)
+	}
+}
