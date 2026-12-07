@@ -1,6 +1,6 @@
 # Damaged checkpoint recovery and operator disposal (design, CKP-10)
 
-Status: **Accepted, in progress.** Slices S0 and S1 are built (§7.3). Every §6 question
+Status: **Accepted, in progress.** Slices S0, S1 and S2 are built (§7.3). Every §6 question
 except Q10 is decided by the owner (2026-12-04 to 2026-12-06, §6); a **HUMAN** mark below
 names a point that one of those answers now settles. Q2 removes slice S7 for beta.
 
@@ -755,9 +755,65 @@ through `PersistentFleet.ProbeCheckpointDamage` for every class, including a fli
 a missing manifest, a foreign entry, a missing directory and a damaged ownership journal
 (Q10, `unclassified`). S2 builds its fence on this admission.
 
-Not built in S1: the fence and tenant states (S2), cold restart (S3), typed damaged
-collection (S4), operator disposal with the second administrator, forensic hold and the
-platform-account attribution (S5), and the D5 injector.
+**S2 status (2026-12-07).** S2 is built with migration `0094` (renumbered at merge if
+another migration lands first), three new node routes, one tenant route and two helper
+routes; operator guide: [checkpoint damage](../operator/checkpoint-damage.md).
+- **Fence (§2.2).** `CheckpointDamageFenceCommand` v1 embeds the latest accepted diagnosis
+  (`internal/hostruntime/checkpoint_damage_fence.go`). A project writer requests it
+  (`POST …/machines/{m}/checkpoint-damage-fence`); the node delivers it from its own queue
+  (`damage-fence-next`, `-authorize`, `-complete`; scope `linux_checkpoint_damage_fence`,
+  30 s). The helper re-runs the diagnosis under the lifecycle lock and requires the same
+  observations except `ObservedAt`, proves the resume pre-claim (no resume, abort or cold
+  record, no launch marker, no deletion, ownership `source_exited` revision 1, read from
+  the re-run diagnosis when the projection tolerated the capture's metadata) and the
+  checkpoint's own boot (Q6), then publishes `<resume>.damage-fenced.json`. A lost
+  response is recovered by one lookup. Only the `resume_preclaim` trigger is fenced: it
+  is the only trigger with a diagnosis; the D8 triggers (delete, historical collection,
+  transition) come with S4, so [CKP-101](../security/findings-register.md#ckp-101) stays
+  open.
+- **Admission review (CKP-117).** The fence and its lookup use the tolerant damage
+  admission; the caller guard lists them. They need it: a D2 manifest, a D3 missing entry
+  or foreign name and a D4 substituted directory cannot pass the strict projection, so a
+  strict fence could never fence them. They write only the fence receipt, never the
+  store, and the re-run diagnosis reads under `checkpoint.ReadOnlyContext`. The rule that
+  any transition record refuses the admission is now its own function with a test
+  (`checkpointDamageProjectionAdmits`, the rv991 gap).
+- **Closing the owner.** Any fence refuses, on that owner: the strict projection
+  (`readCheckpointProjectionBound`: abort, cold recovery, cleanup, retirement, ordinary
+  recovery), the resume claim, `checkpointResumeFence`, `checkpointPreclaimProof` and the
+  transition launch fence. The fenced resume route is settled (`checkpointRoutePending`).
+  A REV_S3 or S1 projection and the reboot inventory refuse the unknown name.
+- **States (§4.2).** On completion the CP cancels the resume, releases its compute,
+  keeps every disk and checkpoint hold, and shows `checkpoint_damaged` (an authentic pair
+  exists, §2.3) or `checkpoint_lost`. A D5 is fenced only once persistent (Q4e). The
+  `machine.checkpoint_damaged` event, the fence operation and the machine list carry the
+  class-level reason and `disk_data_preserved` only (Q1). The web UI renders every state;
+  there is no reset route (Q2).
+- **Delete and Q7.** A tenant delete of a fenced D4, D6, D7 or foreign-name D3 moves the
+  machine to `awaiting_operator_disposal`; its checkpoint-bound holds are then charged to
+  the platform account: the project quota (`projectQuotaUsage`) leaves them out, node and
+  fleet accounting still count them, and every row stays unreleased (§4.2), so machine
+  delete still refuses. A delete of a typed class waits for S4. The operator read lists
+  each fence with its `quota_attribution`.
+- **Periods as floors.** The decided Q4 values are now floors (a plan expiry a ceiling):
+  configuration may lengthen, never weaken them (rv988).
+- **Large disks (rv988).** A diagnosis must answer inside its 30 s window, which cannot
+  hash a disk of tens of GiB. Chosen: bounded incremental hashing
+  (`internal/checkpoint/damage_hash.go`), not a longer window. Each call hashes until five
+  seconds before its deadline and keeps the partial SHA-256 state in helper memory, bound
+  to the file's full identity including ctime (which user space cannot set) and saved
+  only for files whose ctime is at least one second old; the next probe resumes. Why: a
+  longer window would hold the owner's lifecycle lock and the node's delivery lock for
+  minutes per attempt, block other deliveries on the node, and need a new probe window in
+  the wire format and migration `0093`'s constraint; incremental hashing keeps every
+  window, lock and wire format of S1 and costs only more attempts for a large disk. The
+  bytes a cold restart boots are re-hashed from their own pinned descriptor anyway
+  (§2.3).
+
+Not built in S2: cold restart (S3), typed damaged collection and the D8 triggers (S4),
+operator disposal with the second administrator, forensic hold, the D4/D7 incident and
+maintenance step (Q5) and the release of platform-attributed holds (S5), and the D5
+injector.
 
 ### 7.4 Test plan per slice
 

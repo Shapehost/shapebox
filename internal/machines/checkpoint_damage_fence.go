@@ -268,7 +268,7 @@ func (s *Store) FenceCheckpointDamage(ctx context.Context, actor, project, machi
 	}
 	body, _ := json.Marshal(command)
 	operator := checkpoint.DamageOperatorDisposal(o.Diagnosis)
-	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_damage_fences(checkpoint_id,machine_id,project_id,node_id,resume_operation_id,operation_id,challenge_id,class,reason,disk_data_preserved,operator_disposal,command,command_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, r.ID, machine, project, r.NodeID, r.ResumeCommand.OperationID, op, o.Probe.ChallengeID, o.Diagnosis.Class, notice.Reason, notice.DiskDataPreserved, operator, string(body), command.SHA256()); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_damage_fences(checkpoint_id,machine_id,project_id,node_id,resume_operation_id,requested_by,operation_id,challenge_id,class,reason,disk_data_preserved,operator_disposal,command,command_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, r.ID, machine, project, r.NodeID, r.ResumeCommand.OperationID, actor, op, o.Probe.ChallengeID, o.Diagnosis.Class, notice.Reason, notice.DiskDataPreserved, operator, string(body), command.SHA256()); e != nil {
 		return zero, false, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='damage_fencing' WHERE id=$1`, r.ID); e != nil {
@@ -428,7 +428,54 @@ func (s *Store) CompleteCheckpointDamageFence(ctx context.Context, leaf *x509.Ce
 		return zero, false, e
 	}
 	f.Result = &input
-	return f, false, tx.Commit()
+	class := f.Command.Observation.Diagnosis.Class
+	if class != checkpoint.DamageD4 && class != checkpoint.DamageD7 {
+		return f, false, tx.Commit()
+	}
+	// Q5 (decided 2026-12-06): a substituted inode or directory, changed
+	// metadata, or invalid provenance is a security incident. The node is
+	// cordoned when it was active (no new placement or runtime state; stop
+	// and delete stay allowed) until an administrator reviews it and
+	// re-enables it through the capacity configuration, and the incident is
+	// recorded in the audit log. A cold restart from the source owner's
+	// pair stays allowed for this machine (S3).
+	var requester string
+	if e = tx.QueryRowContext(ctx, `SELECT requested_by FROM checkpoint_damage_fences WHERE checkpoint_id=$1`, r.ID).Scan(&requester); e != nil {
+		return zero, false, e
+	}
+	before, e := checkpointDamageIncidentCordon(ctx, tx, r.NodeID, requester)
+	if e != nil {
+		return zero, false, e
+	}
+	return f, false, audit.RecordAndCommit(ctx, tx, audit.System("control-plane", "checkpoint.damage.incident", audit.OutcomeSucceeded).Target(r.ProjectID, m.ID).Operation(f.OperationID).With("checkpoint_id", r.ID, "class", class, "node_id", r.NodeID, "node_mode", before))
+}
+
+// checkpointDamageIncidentCordon puts node into the cordoned maintenance mode
+// when it is active, recorded as a transition of source checkpoint_damage by
+// the user who requested the fence, and returns the mode it found. A node in
+// a maintenance mode already admits no new placement and is left as it is.
+// The caller holds the node's identity row lock (checkpointNode), the order
+// SetNodeMaintenanceMode uses.
+func checkpointDamageIncidentCordon(ctx context.Context, tx *sql.Tx, node, actor string) (string, error) {
+	var maintenance, drain bool
+	e := tx.QueryRowContext(ctx, `SELECT maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&maintenance, &drain)
+	if errors.Is(e, sql.ErrNoRows) {
+		return nodeModeUnconfigured, nil
+	}
+	if e != nil {
+		return "", e
+	}
+	from := nodeMode(maintenance, drain)
+	if from != NodeModeActive {
+		return from, nil
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true,drain_only=false WHERE node_id=$1`, node); e != nil {
+		return "", e
+	}
+	if _, _, e = recordMaintenanceTransition(ctx, tx, node, from, NodeModeCordoned, maintenanceSourceCheckpointDamage, actor); e != nil {
+		return "", e
+	}
+	return from, nil
 }
 
 // deleteDamagedCheckpointMachine is the tenant delete of a fenced checkpoint

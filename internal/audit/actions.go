@@ -187,6 +187,9 @@ var Actions = map[string]Spec{
 	// CKP-10 S2: a project writer's damage fence of a held resume; reason
 	// is the class-level tenant reason.
 	"checkpoint.damage.fence": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String, "reason": String}},
+	// CKP-10 S2, owner decision Q5: a completed D4 or D7 fence is a
+	// security incident; node_mode is the node's mode before the cordon.
+	"checkpoint.damage.incident": {TargetKind: "machine", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Details: map[string]Kind{"checkpoint_id": String, "class": String, "node_id": String, "node_mode": String}},
 	"checkpoint.machine.delete":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
 
 	// Checkpoint operator route admissions (design §2.2): one action per

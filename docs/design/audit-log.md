@@ -229,7 +229,8 @@ for the first release, keyed to §1:
 - **lifecycle:** `machine.create`, `machine.stop`, `machine.start`, `machine.delete`,
   `machine.suspend`, `machine.resume`, `checkpoint.discovery.cancel`,
   `checkpoint.resume.abort`, `checkpoint.damage.fence`, `checkpoint.machine.delete`,
-  `publication.restore.abort`.
+  `publication.restore.abort`; the control plane's `checkpoint.damage.incident` (a D4 or
+  D7 damage fence, CKP-10 Q5).
 - **guest access:** `exec.start`, `exec_job.start`, `exec_job.cancel`, `terminal.open`,
   `terminal.attach`, `terminal.close`, `desktop.create`, `desktop.attach`, `desktop.revoke`,
   `file.read`, `file.write`, `file_stream.start`, `preview.create`, `preview.revoke`,

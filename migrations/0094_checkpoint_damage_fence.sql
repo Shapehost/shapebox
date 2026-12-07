@@ -18,6 +18,14 @@
 -- keeps counting them (§4.2), so no deletion receipt can stand for storage
 -- an operator still holds. The operator disposal itself is slice S5.
 --
+-- A completed D4 or D7 fence is a security incident (owner decision Q5): the
+-- control plane records a system audit event and puts the node into
+-- maintenance (cordoned) when it was active, as a transition of source
+-- checkpoint_damage by the user who requested the fence. Leaving maintenance
+-- stays the administrator's capacity configuration.
+ALTER TABLE node_maintenance_transitions DROP CONSTRAINT node_maintenance_transitions_source_check;
+ALTER TABLE node_maintenance_transitions ADD CONSTRAINT node_maintenance_transitions_source_check CHECK(source IN ('maintenance_mode','capacity','checkpoint_damage'));
+
 -- Fences are retained for the life of the machine row and at least one year
 -- (Q4d): no DELETE or TRUNCATE; the command is immutable, the receipt and
 -- the tenant delete are each written once.
@@ -40,6 +48,7 @@ CREATE TABLE checkpoint_damage_fences (
  project_id text NOT NULL REFERENCES projects(id),
  node_id text NOT NULL REFERENCES nodes(id),
  resume_operation_id text NOT NULL UNIQUE,
+ requested_by text NOT NULL REFERENCES auth_users(id),
  operation_id text NOT NULL UNIQUE REFERENCES operations(id),
  challenge_id text NOT NULL CHECK(challenge_id ~ '^[0-9a-f]{32}$'),
  class text NOT NULL CHECK(class IN ('d1_same_inode_digest','d2_digest_mismatch','d3_missing_or_extra','d4_substituted','d5_unreadable','d6_legacy','d7_invalid_provenance')),
