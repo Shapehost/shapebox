@@ -563,3 +563,40 @@ func TestSuspendResidueDisposalClosesJournal(t *testing.T) {
 		t.Fatalf("%d descriptors open before the disposal, %d after", before, after)
 	}
 }
+
+// SEC-90: the fence's settled-journal reader reads every record below the
+// descriptor it is given. A settled failure's journal is opened, moved away,
+// and nothing ("missing") or an empty directory ("replaced") takes its
+// path: the reader must still find the settled failure (a read by path
+// finds nothing).
+func TestSettledSuspendJournalKindsReadsBelowDescriptor(t *testing.T) {
+	for _, phase := range []string{"replaced", "missing"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newR4Fixture(t)
+			if out, err := f.dispose(nil); err != nil || !out.Result.ValidFor(f.c) {
+				t.Fatal("disposal", err)
+			}
+			path := filepath.Join(f.x.m.p.Workspace, "persistent-checkpoints")
+			dir, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			names, err := dir.Readdirnames(-1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Rename(path, path+".opened"); err != nil {
+				t.Fatal(err)
+			}
+			if phase == "replaced" {
+				if err = os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if aborted, failed, ok := settledSuspendJournalKinds(dir, names); !ok || aborted != 0 || failed != 1 {
+				t.Fatalf("settled journal below the descriptor: aborted %d, failed %d, ok %v", aborted, failed, ok)
+			}
+		})
+	}
+}
