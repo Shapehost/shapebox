@@ -95,6 +95,10 @@ func TestPidfdExitedRetriesEINTRAndReportsOtherFailures(t *testing.T) {
 	if exited, err := pidfdExited(-1, nil); !errors.Is(err, errPidfdProbe) || exited {
 		t.Fatalf("no pidfd: exited=%v err=%v", exited, err)
 	}
+	// A failed probe never proves the launched process alive.
+	if ownershipPIDAlive(-1) == nil {
+		t.Fatal("failed probe reported alive")
+	}
 	c.Process.Kill()
 	c.Wait() // reaped: the pidfd polls POLLIN|POLLHUP
 	calls = 0
@@ -278,6 +282,31 @@ func TestPersistentSessionOwnerProbeEINTRIsNotExit(t *testing.T) {
 			f.Owner = owner
 			if c, _, err := classifySuspendResidue(f); !errors.Is(err, errSuspendResidueUndecided) || c != "" {
 				t.Fatalf("classified %q %v", c, err)
+			}
+		})
+	}
+}
+
+// LNX-23 (review): Inspect fails closed on a failed probe, but never as a
+// VMM exit: a typed exit class would be reported upward (the helper's
+// X-Agents-Cloud-VMM-Exit header) for an owner that may be live.
+func TestPersistentSessionInspectProbeFailureIsNoExit(t *testing.T) {
+	same := func(v uint64) uint64 { return v }
+	for name, poll := range map[string]pidfdPoller{
+		"ENOMEM":   func([]unix.PollFd, int) (int, error) { return 0, unix.ENOMEM },
+		"POLLNVAL": func(p []unix.PollFd, _ int) (int, error) { p[0].Revents = unix.POLLNVAL; return 1, nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := checkpointExitSessionFixture(t, same, "")
+			s.client = fakeFirecrackerAPI(t, "Running")
+			s.pidfdPoll = poll
+			_, err := s.Inspect(context.Background())
+			var exit *VMMExitError
+			if !errors.Is(err, ErrRecoveryRequired) || errors.As(err, &exit) {
+				t.Fatalf("failed probe inspected as %v", err)
+			}
+			if s.exitClass != "" {
+				t.Fatalf("failed probe classified an exit %q", s.exitClass)
 			}
 		})
 	}
