@@ -255,7 +255,7 @@ one same-boot transition on installed lab02 services:
    *before* the change.
 6. **Templates and policies.** A template names one artifact policy
    (`internal/machines/admission.go:146`), and templates are insert-only
-   (`internal/machines/store.go:282`). A node qualified on new artifacts is `Ready` only
+   (`internal/machines/store.go:339`). A node qualified on new artifacts is `Ready` only
    once some unrevoked pool policy equals them (H.4). New machines on it need a template
    that names that policy.
 7. **Certificates.** One hour, rotated within 15 minutes of expiry (`docs/operator/nodes.md:267-271`).

@@ -497,7 +497,7 @@ Facts:
 - `CompleteDelete` sets `released_at` and `compute_released_at` and leaves
   `disk_released_at` NULL (`internal/machines/deletion.go:337`).
 - **Every accounting reader filters `released_at IS NULL` first.** That covers
-  `usageWhere` (`internal/machines/store.go:57`), the hold observer
+  `usageWhere` (`internal/machines/store.go:114`), the hold observer
   (`internal/machines/observability.go:314`) and the M5 abandon report. So a
   NULL `disk_released_at` on a released row counts nothing today.
 - Two authority rules key on `disk_released_at IS NOT NULL`:

@@ -129,7 +129,7 @@ This design must not weaken any of them.
   (`internal/httpapi/assets.go:113`). Delete is refused: `DeleteCheckpointMachine` accepts
   only `stopped`, `suspended`, `resume_refused`, `recovery_required` or a cold row, and
   refuses a checkpoint that is `resuming`, `cleaning` or `collecting`
-  (`internal/machines/checkpoint_cleanup.go:91-95`, `:121`). For D8(a), the tenant asked
+  (`internal/machines/checkpoint_cleanup.go:103-107`, `:133`). For D8(a), the tenant asked
   for a delete and sees it never finish.
 - **Operator.** The node journal and the CP hold the typed CKP-12 cause, for example
   stage `manager_store`, class `recovery_required`. It is "diagnostic evidence only … not
@@ -213,7 +213,7 @@ From then on, every Resume, cold recovery, transition admission and qualificatio
 names this checkpoint refuses.
 
 The fence is a new file name in `persistent-checkpoints/`. A REV_S3 helper's projection
-reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:460-461`), so
+reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:486-487`), so
 a downgraded helper fails closed instead of ignoring the fence. The CP moves the row to
 state `damage_fenced` and the machine to observed `checkpoint_damaged` (§4.2).
 
@@ -658,8 +658,8 @@ its own.
   (logged `not_recorded` with status 403), and the node drops the report, the CKP-12
   pattern (`internal/nodeclient/checkpoint_resume_failure.go:59-81`). Nothing advances.
 - The new on-disk fence and intent names make a REV_S3 projection refuse
-  (`checkpoint_projection.go:460-461`), which is fail-closed on downgrade. The projection
-  reads every name in `persistent-checkpoints/` (`:195`), and no existing suffix matches
+  (`checkpoint_projection.go:486-487`), which is fail-closed on downgrade. The projection
+  reads every name in `persistent-checkpoints/` (`:213`), and no existing suffix matches
   `.damage-fenced.json`. This holds only for records in that directory, so the operator
   disposal intent, tombstones and receipt must also live there under new suffixes. Any
   record placed elsewhere must show its own REV_S3 refusal in S5's tests. A REV_S3 reboot

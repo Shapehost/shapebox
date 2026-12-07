@@ -175,7 +175,7 @@ is written up, not drilled, as the interim
 | `vmctl execution-key-init` writes an Ed25519 PKCS#8 key and prints `public_key` and `key_id` | `cmd/vmctl/execution_key.go:41-60` |
 | Every grant carries `key_id` = hex SHA-256 of the raw public key, inside the signed payload | `internal/executiongrant/grant.go:51`, `:128-131`, `:199` |
 | Verification refuses a grant whose `key_id` does not match the verifying key | `internal/executiongrant/grant.go:215` |
-| Generic grants live at most 90 s; checkpoint preparation grants up to 10 min | `internal/executiongrant/grant.go:30`; `internal/executiongrant/checkpoint.go:80`, `:88` |
+| Generic grants live at most 90 s; checkpoint preparation grants up to 10 min | `internal/executiongrant/grant.go:30`; `internal/executiongrant/checkpoint.go:88`, `:96` |
 | The CP signs only with the current key. `execution_retired_public_keys` (at most four) re-verify grants the CP retained earlier and never authorize new execution | `internal/config/config.go:73-76`, `:199-210`; `internal/machines/execution_key_rotation.go:13`, `:55-64` |
 | A key replaced for suspected compromise must not be listed. Its retained records then fail closed | `internal/machines/execution_key_rotation.go:22-24` |
 | The CP refuses an execution key equal to the node CA key | `cmd/control-plane/main.go:157-159`; `internal/cprecovery/keys.go:153-157` |
@@ -223,7 +223,7 @@ without a restart would therefore keep the generation, the checkpoints and the q
 - Nothing exports the **CA's** remaining validity or the execution key's age. The manifest
   records `node_ca_not_after` (`internal/cprecovery/keys.go:157`), but nothing reads it.
 - SEC-07 lists `certificate.rotate` and the recovery actions, but no authority-key actions
-  (`docs/design/audit-log.md:245-249`).
+  (`docs/design/audit-log.md:247-251`).
 
 ### 1.6 What a shared copy actually allows
 
@@ -693,7 +693,7 @@ New actions for the registry (`docs/design/audit-log.md:214`), all **atomic** wi
 - `authority.node_ca.stage`, `.cutover`, `.retire`;
 - `authority.execution_key.stage`, `.cutover`, `.retire`, `.revoke`;
 - `authority.restore.fresh` (written as the first event of the restored chain, alongside
-  SEC-07's new epoch, `docs/design/audit-log.md:505-514`).
+  SEC-07's new epoch, `docs/design/audit-log.md:507-516`).
 
 `details` hold public identities only: CA certificate SHA-256, `key_id`, phase, excluded
 nodes, and `reason ∈ {scheduled, compromise, restore, takeover_follow_up}`. Never key bytes.

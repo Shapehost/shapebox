@@ -257,7 +257,7 @@ It takes only `--node`, `--from`, `--to` and connection flags
 specification** (it never had `node-capacity-set`, for example because it
 never qualified). Such a node cannot receive work, and the plan already reports
 it as `"maintenance_mode":"cordoned"` (`internal/machines/node_maintenance.go:299-304`,
-`internal/machines/node_maintenance_mode.go:93-96`). For such a node, skip the
+`internal/machines/node_maintenance_mode.go:96-99`). For such a node, skip the
 two `node-maintenance-set` commands of this section and of
 [§3.3](#33-cordon-and-verify-the-node-is-empty), and go on with the plan's
 checks. The container drill met exactly this case: its nodes never qualified. While `draining`, machines on the

@@ -95,7 +95,7 @@ Findings:
 | # | Fact | Where |
 | --- | --- | --- |
 | F1 | Destination identity is SHA-256 over the `Destination` only (version, ID, scope, endpoint, bucket, prefix, region, loopback flag, contract). Credentials and CA are outside it: "trust material rather than destination identity". So two nodes with different credentials for one bucket report **the same** identity. | `internal/publicationconfig/config.go:25-35`, `:37-53`, `:68-74` |
-| F2 | The node reads that identity at start and opens the full credential only when it needs the store. | `cmd/node-agent/main.go:274-280`, `internal/publicationconfig/config.go:140` |
+| F2 | The node reads that identity at start and opens the full credential only when it needs the store. | `cmd/node-agent/main.go:275-281`, `internal/publicationconfig/config.go:140` |
 | F3 | The CP's own identity comes from its config. A publication row records it at admission. | `internal/httpapi/server.go:128`, `internal/machines/publication_admission.go:181` |
 | F4 | A tombstone's first collector is the source node (`collector_node_id = node_id`). | `internal/machines/publication_retention.go:286` |
 | F5 | Hand-out: a node that reports no identity gets only tombstones where it is still the source. A node that reports one gets only tombstones with the same identity. | `internal/machines/publication_collection_scale.go:290-292`, `:322` |

@@ -987,7 +987,7 @@ node:
    contradicted), Part A and the absence of a live attempt;
 3. check the target rules of §3.2, including the return rule;
 4. check quota. M′ replaces M, so the project's machine count is unchanged (`usage` counts
-   unreleased reservations, `internal/machines/store.go:57`, minus M's). Compute and disk are
+   unreleased reservations, `internal/machines/store.go:114`, minus M's). Compute and disk are
    M′'s, plus import staging. M's disk stays charged until its source cleanup, because those
    bytes still exist on S;
 5. insert the operation (`machine.restore.checkpoint_transfer`). Then insert M′ into `machines`:
@@ -1006,7 +1006,7 @@ node:
    selector, beside the cold-recovery exclusion. The claim moves M′ to observed `resuming`;
 6. insert M′'s `machine_reservations` row on T. Its FK finds M′ at statement end. Then insert
    M′'s import-staging reservation (`checkpoint_import_reservations`, which joins `usageWhere`,
-   `internal/machines/store.go:55`);
+   `internal/machines/store.go:112`);
 7. insert M′'s first `machine_incarnations` row (operation, M′, T, assignment, generation). The
    deferred FK from `machines` to its current incarnation is checked at commit;
 8. insert the `machine_transfer_attempts` row (`admitted`) with the immutable command. The
@@ -1334,9 +1334,9 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
   (`docs/design/checkpoint-post-pause-recovery.md:607-609`).
 - **No new field on an existing strictly decoded response.** The node agent decodes every
   `/v1/nodes/checkpoints/*` response with unknown fields refused
-  (`internal/nodeclient/checkpoint_io.go:138`, `internal/nodeclient/commands.go:113-115`), and
+  (`internal/nodeclient/checkpoint_io.go:139`, `internal/nodeclient/commands.go:113-115`), and
   those responses embed `machines.CheckpointOperation` (for example
-  `internal/nodeclient/checkpoint.go:1010`). `vmctl user checkpoint-command-hash` decodes the same
+  `internal/nodeclient/checkpoint.go:1014`). `vmctl user checkpoint-command-hash` decodes the same
   type strictly too (`internal/userclient/checkpoint_command_hash.go:176-177`). A `durability`
   field on `CheckpointOperation` would make every old node refuse every ordinary checkpoint
   completion during a rolling upgrade, and `omitempty` does not help, because the default
