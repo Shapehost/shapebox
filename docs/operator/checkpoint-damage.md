@@ -24,7 +24,15 @@ resume (`/v1/nodes/checkpoints/damage-probe`). The control plane issues one only
   minutes), and fewer than 64 are recorded.
 
 The node sends the challenge and its grant (scope `linux_checkpoint_damage_probe`) to the
-helper route `checkpoints/damage-probe`. Under the owner's lifecycle lock the helper
+helper route `checkpoints/damage-probe`. The helper admits the probe as it admits the
+refusal probe: the resume's warm route must be this command's own, the owner must have
+no other checkpoint activity, and no other route of the owner may be pending. One
+difference ([CKP-117](../security/findings-register.md#ckp-117)): the probed checkpoint's
+own publication metadata does not have to read, because a missing or corrupt manifest, an
+extra entry or a damaged ownership journal is often the damage being diagnosed. That
+exception covers only that checkpoint, at its manifest pin, while no resume or
+transition record names it; every other record of the owner is read as strictly as
+before. The admission sweeps no orphan temporaries and writes nothing. Under the owner's lifecycle lock the helper
 observes the five publication objects, `.provenance.json`, `.ownership.json`, the
 publication directory and the source owner's retained disk pair, derives the class
 (D1–D7, `intact` or `unclassified`) and answers. The node posts the diagnosis to

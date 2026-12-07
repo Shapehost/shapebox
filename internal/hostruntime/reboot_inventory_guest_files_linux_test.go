@@ -297,7 +297,7 @@ func TestRebootInventoryAcceptsGuestFileWriterOutput(t *testing.T) {
 
 // TestRebootInventoryAcceptsGuestFileClosedForms covers the other closed
 // states the writer leaves: an empty journal directory (File creates it
-// before it validates a command), and fileExpire's window between
+// before it validates a command), and fileExpireAt's window between
 // publishing the tombstone and removing the result, with the result valid,
 // unknown, or empty from an interrupted write.
 func TestRebootInventoryAcceptsGuestFileClosedForms(t *testing.T) {
@@ -552,7 +552,7 @@ func TestRebootInventoryRefusesTamperedGuestFile(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
-		// Tombstone: only the one fileExpire derives from the intent.
+		// Tombstone: only the one fileExpireAt derives from the intent.
 		{"tombstone_completion", binding, "expired", "expired", func(t *testing.T, f guestFileInventoryFixture) {
 			f.tombstone(t, func(r *guestfile.Result) { r.CompletedAt = r.CompletedAt.Add(time.Second) })
 		}},

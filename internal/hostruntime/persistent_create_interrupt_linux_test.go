@@ -1392,7 +1392,7 @@ func TestCreateInterruptReceiptCauseBindsStartProof(t *testing.T) {
 // step order to the production create path.
 func TestCreateInterruptDriverMirrorsProductionOrder(t *testing.T) {
 	for file, needles := range map[string][]string{
-		"fleet.go":            {`writeExclusive(f.dir, id+".json", v)`, `m, e := f.manager(v)`, `return m.Start(ctx, id, hash)`},
+		"fleet.go":            {`f.writeRoute(id, v)`, `m, e := f.manager(v)`, `return m.Start(ctx, id, hash)`},
 		"persistent.go":       {`lock, e := persistentProfileLock(m.p)`, `history, e := m.history()`, `m.checkRetained(history)`, `dir := filepath.Join(m.p.Workspace, "persistent")`, `if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {`, `if e = syncDir(m.p.Workspace); e != nil {`, `writeExclusive(dir, id+".intent.json", status)`, `startPersistentSession(withCreateWindowLock(startCtx, m.lock), m.p, id, commandSHA256)`, `writeExclusive(dir, id+".started.json", m.active)`},
 		"persistent_linux.go": {`os.Mkdir(parent, 0700)`, `os.Mkdir(s.work, 0700)`, `copyPinned(ctx, item.a, item.path, 0555, 0, 0)`, `os.MkdirAll(s.jail, 0700)`, `reflinkPinned(ctx, item.a, dest`, `if e = syncDir(dir); e != nil`, `s.recordCreateKernelIntent(commandSHA)`, `window = withCreateWindowLock(ctx, windowLock)`, `fixedCommand(window, "netns", "add", s.namespace)`, `s.network.Setup(window, p.UID)`, `createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())`, `s.prepareOwnership(ctx, commandSHA, cgFile)`, `startGuardedPersistentCommand(ctx, s.command, beforeSpawn, s.releaseUnspawned)`, `s.recordLaunchedOwnership()`},
 		"network_pool_linux.go": {`writePool(n.workspace, ".intent.json", n.claim)`, `"/usr/sbin/nft", "-f", "-"); e != nil {

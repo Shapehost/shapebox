@@ -115,8 +115,8 @@ func openTrustedRoot(root string) (*os.File, error) {
 }
 
 // openTrustedBeneath opens the journal directory name below the pinned root
-// and checks it as trusted does, and its mode as execDirectory and
-// fileDirectory do.
+// and checks it as trusted does, and its mode (0700) as the guest exec and
+// guest file journals require.
 func openTrustedBeneath(root *os.File, name string) (*os.File, error) {
 	d, e := openJournalBeneath(root, name)
 	if journalLinkRefused(e) {
@@ -149,31 +149,48 @@ func openTrustedJournal(root, name string) (*os.File, error) {
 	return openTrustedBeneath(r, name)
 }
 
-// createTrustedJournal is the directory step of execDirectory and
-// fileDirectory. The workspace must be trusted (every component, by path);
-// it is then pinned, the journal directory is created and checked below
-// that descriptor, and the workspace entry is made durable through it. It
-// returns the directory's path for the journal's writers.
+// createTrustedJournal is the directory step of execDirectory (and the test
+// fixtures' fileDirectory): createTrustedJournalAt, returning the path.
 func createTrustedJournal(workspace, name string) (string, error) {
-	if e := trusted(workspace, true); e != nil {
+	dir, e := createTrustedJournalAt(workspace, name)
+	if e != nil {
 		return "", e
+	}
+	dir.Close()
+	return filepath.Join(workspace, name), nil
+}
+
+// createTrustedJournalAt creates the journal directory name and returns its
+// descriptor, for the journal's writers (SEC-90). The workspace must be
+// trusted (every component, by path); it is then pinned, the journal
+// directory is created and checked below that descriptor, and the workspace
+// entry is made durable through it. Every record the writer then creates,
+// reads, unlinks or fsyncs is relative to the returned descriptor, so an
+// exchange of the workspace or the journal after this call cannot redirect
+// it. The caller closes the descriptor.
+func createTrustedJournalAt(workspace, name string) (*os.File, error) {
+	if e := trusted(workspace, true); e != nil {
+		return nil, e
 	}
 	root, e := openTrustedRoot(workspace)
 	if e != nil {
-		return "", e
+		return nil, e
 	}
 	defer root.Close()
 	e = unix.Mkdirat(int(root.Fd()), name, 0o700)
 	runtime.KeepAlive(root)
 	if e != nil && !errors.Is(e, unix.EEXIST) {
-		return "", &os.PathError{Op: "mkdirat", Path: filepath.Join(workspace, name), Err: e}
+		return nil, &os.PathError{Op: "mkdirat", Path: filepath.Join(workspace, name), Err: e}
 	}
 	dir, e := openTrustedBeneath(root, name)
 	if e != nil {
-		return "", e
+		return nil, e
 	}
-	dir.Close()
-	return filepath.Join(workspace, name), syncJournalDir(root)
+	if e = syncJournalDir(root); e != nil {
+		dir.Close()
+		return nil, e
+	}
+	return dir, nil
 }
 
 // openFleetJournal opens the fleet directory beneath its pinned workspace

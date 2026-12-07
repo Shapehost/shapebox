@@ -137,19 +137,21 @@ func (l *Layout) CheckOutside(t testing.TB, label string) {
 	if events := l.watch.drain(t); len(events) > 0 {
 		t.Errorf("%s: sentinel directory touched: %s", label, strings.Join(events, ", "))
 	}
-	outside := func(m map[string]string) map[string]string {
-		out := map[string]string{}
-		for p, v := range m {
-			if p == "outside" || strings.HasPrefix(p, "outside"+string(filepath.Separator)) {
-				out[p] = v
-			}
-		}
-		return out
-	}
-	if d := Diff(outside(l.before), outside(Snapshot(t, l.Base))); d != "" {
+	if d := Diff(outsideOnly(l.before), outsideOnly(Snapshot(t, l.Base))); d != "" {
 		t.Errorf("%s: sentinel tree changed: %s", label, d)
 	}
 	l.Arm(t)
+}
+
+// outsideOnly keeps the sentinel tree's entries of a Snapshot of Base.
+func outsideOnly(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for p, v := range m {
+		if p == "outside" || strings.HasPrefix(p, "outside"+string(filepath.Separator)) {
+			out[p] = v
+		}
+	}
+	return out
 }
 
 // Close stops the watch.
