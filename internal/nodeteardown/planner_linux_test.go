@@ -537,8 +537,16 @@ func TestPlanWorkspaceAttribution(t *testing.T) {
 		"typed owner family": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner+"/checkpoint-cold-recovery", 0700, 0, 0)
+		}, ws + "/fleet/" + owner + "/checkpoint-cold-recovery", hostruntime.RecoveryRefusalColdRecoveryHistory, true},
+		// A completed checkpoint delete (CKP-102, design CD1) is admitted
+		// by name to the inventory's content checks; before CD1 it was
+		// typed checkpoint_cleanup_history.
+		"checkpoint-deleted owner needs request": {func(f *fixture) {
+			f.mkdir(ws+"/fleet", 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner+"/checkpoint-deletions", 0700, 0, 0)
-		}, ws + "/fleet/" + owner + "/checkpoint-deletions", hostruntime.RecoveryRefusalCheckpointCleanupHistory, true},
+		}, ws, ReasonInventoryRequired, true},
 		// A completed machine delete (CKP-99, CKP-06 D1) is admitted by
 		// name to the inventory's content checks; before D1 it was typed
 		// deleted_owner_history.

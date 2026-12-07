@@ -469,9 +469,6 @@ func inventoryPathRefusal(name string) error {
 		if inventoryTransitionFamily(parts[2]) {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalTransitionHistory, Path: name}
 		}
-		if parts[2] == checkpointCleanupFamily {
-			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointCleanupHistory, Path: name}
-		}
 		if inventoryColdRecoveryFamily(parts[2]) {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalColdRecoveryHistory, Path: name}
 		}
@@ -507,7 +504,10 @@ func inventorySupportedFamily(name string) bool {
 		checkpointNetworkFamily,
 		// A completed machine delete (CKP-99, CKP-06 D1,
 		// reboot_inventory_deletions_linux.go).
-		persistentDeletionFamily:
+		persistentDeletionFamily,
+		// A completed checkpoint delete (CKP-102, design CD1,
+		// reboot_inventory_checkpoint_deletions_linux.go).
+		checkpointCleanupFamily:
 		return true
 	}
 	return false
@@ -521,6 +521,11 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		}
 	}
 
+	// A completed checkpoint delete holds only its version 1 history
+	// (CKP-102, design CD1); refuse anything else by name first.
+	if e := s.checkpointDeletionScope(owner); e != nil {
+		return e
+	}
 	prepared := map[string]PersistentOwnership{}
 	launched := map[string]LaunchedOwnership{}
 	starts := map[string]PersistentStatus{}
@@ -707,6 +712,14 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 	}
+	// A completed checkpoint delete (CKP-102, design CD1), first: it holds
+	// only its allowlisted families and refuses a machine delete or ordinary
+	// cleanup beside it. Its authority and store collections are bound below,
+	// once the checkpoint records are.
+	checkpointDeleted, e := s.parseCheckpointDeletion(q, owner, routes, stops)
+	if e != nil {
+		return e
+	}
 	// A completed delete (CKP-99, CKP-06 D1), first: a deleted owner may
 	// hold only the allowlisted families, so any other history refuses
 	// deleted_owner_history before its own adapter runs. The guest file and
@@ -798,7 +811,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		}
 		// A collected runtime, a disposed ordinary failed copy or a runtime
 		// removed by a completed ordinary cleanup is absent.
-		retired := retiredResumes[id] || ordinary.runtimeRemoved(id) || cleaned.removed(id) || deleted.removed(id)
+		retired := retiredResumes[id] || ordinary.runtimeRemoved(id) || cleaned.removed(id) || deleted.removed(id) || checkpointDeleted.removed(id)
 		for _, phases := range restarts {
 			record := phases[".intent.json"]
 			if record.Spec.PreviousOperationID == id && len(phases) == 5 {
@@ -1001,6 +1014,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	if len(resumes) != len(resumed)+len(history.retired)+len(ordinary.terminals) || len(suspends) != len(suspended) {
 		return inventoryFailure("incomplete checkpoint")
 	}
+	if checkpointDeleted != nil {
+		// The writer's own authority rule over the inventoried history.
+		if e := s.bindCheckpointDeletionAuthority(checkpointDeleted, owner, suspends, suspended, resumes, resumed, aborts); e != nil {
+			return e
+		}
+	}
 	for id, command := range suspends {
 		result, ok := suspended[id]
 		if !ok || !result.ValidFor(command) {
@@ -1021,8 +1040,8 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		abort, aborted := aborts.forCheckpoint(m.CheckpointID)
 		_, historical := collected[m.CheckpointID]
 		if aborted && (historical || cleaned.collected(m.CheckpointID)) {
-			// An abort fences an unclaimed retained checkpoint; no
-			// collection or cleanup can follow it without checkpoint-deletions.
+			// An abort fences an unclaimed retained checkpoint; only the
+			// owner's completed checkpoint delete may collect it after.
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointAbortOwnership, Path: base + "checkpoint-artifacts/" + m.CheckpointID + ".ownership.json"}
 		}
 		if collection, ok := collected[m.CheckpointID]; ok {
@@ -1041,6 +1060,19 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		}
 		if cleaned.collected(m.CheckpointID) {
 			if e := s.bindOrdinaryCleanupCheckpoint(owner, cleaned, id, result, suspended, ordinary); e != nil {
+				return e
+			}
+			continue
+		}
+		if checkpointDeleted.collected(m.CheckpointID) {
+			// Collected by the completed checkpoint delete, with the reader
+			// its command assigns this pin; an aborted pin carries exactly
+			// the owner's bound abort.
+			var fenced *CheckpointAbortResult
+			if aborted {
+				fenced = &abort
+			}
+			if e := s.bindCheckpointDeletionPin(owner, checkpointDeleted, id, result, fenced, resumes, resumed, exited); e != nil {
 				return e
 			}
 			continue
@@ -1128,6 +1160,11 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 	}
+	if checkpointDeleted != nil {
+		if e := s.bindCheckpointDeletionPlans(q, owner, checkpointDeleted, suspended, resumed); e != nil {
+			return e
+		}
+	}
 	if e := history.complete(resumes, resumed); e != nil {
 		return e
 	}
@@ -1157,12 +1194,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			return inventoryFailure("resume runtime identity")
 		}
 		manifestPath := base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + "/manifest.json"
-		if _, ok := collected[command.Manifest.CheckpointID]; ok || cleaned.collected(command.Manifest.CheckpointID) {
+		if _, ok := collected[command.Manifest.CheckpointID]; ok || cleaned.collected(command.Manifest.CheckpointID) || checkpointDeleted.collected(command.Manifest.CheckpointID) {
 			manifestPath = base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + ".collected.json"
 		}
 		s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", manifestPath)
 		s.edge("command_parent", base+"persistent-checkpoints/"+id+".resumed.json", base+"persistent-checkpoints/"+id+".resume-intent.json")
-		if retiredResumes[id] || cleaned.removed(id) {
+		if retiredResumes[id] || cleaned.removed(id) || checkpointDeleted.removed(id) {
 			continue
 		}
 		jail := base + "persistent-disks/" + id + "/jails/firecracker/" + id + "/root/"

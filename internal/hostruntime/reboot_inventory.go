@@ -58,17 +58,10 @@ const RecoveryRefusalColdRecoveryHistory = "cold_recovery_history_ckp10_q6"
 // inventory semantics wait for CKP-10 Q6 and slice S6a.
 const RecoveryRefusalDamageFence = "damage_fence_ckp10_q6"
 
-// RecoveryRefusalCheckpointCleanupHistory is the typed refusal for an owner
-// directory holding checkpoint-deletions. Only a completed checkpoint delete
-// (CheckpointCleanupCommand) writes it, and after an abort it is the only
-// writer of an integrity-marked collection receipt (CollectDamaged, called
-// only by CleanupCheckpoint). The
-// control plane completes the delete by deleting the machine and releasing
-// its holds, so the owner is a deleted owner with checkpoint history: like
-// persistent-deletions (decision B of docs/reboot-deleted-owner-registration.md)
-// it has no control-plane registration class or storage-only collection
-// variant. CKP-102 remainder.
-const RecoveryRefusalCheckpointCleanupHistory = "checkpoint_cleanup_history"
+// checkpoint_cleanup_history, the name refusal of checkpoint-deletions, is
+// retired: the checkpoint-deleted owner adapter (CKP-102, design CD1,
+// reboot_inventory_checkpoint_deletions_linux.go) accepts a completed
+// checkpoint delete and refuses every other shape with its own typed reason.
 
 // Refusal reasons of the completed checkpoint abort adapter
 // (reboot_inventory_checkpoint_abort_linux.go).
