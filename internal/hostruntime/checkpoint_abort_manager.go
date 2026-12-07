@@ -259,6 +259,21 @@ func (m *PersistentManager) abortCheckpointReceipt(ctx context.Context, c Checkp
 }
 
 func (f *PersistentFleet) checkpointPrelaunchManager(ctx context.Context, c ResumeCommand) (*PersistentManager, func(), context.Context, error) {
+	return f.checkpointPrelaunchManagerWith(ctx, c, readCheckpointProjection)
+}
+
+// checkpointDamageProbeManager is the damage probe's admission (CKP-117): the
+// prelaunch admission with the same route binding, borrowed manager, busy set
+// and other-alias exclusion, whose projection tolerates exactly the probed
+// capture's unreadable publication metadata (readCheckpointDamageProjection).
+// Only ProbeCheckpointDamage uses it; it admits a diagnosis, nothing else.
+func (f *PersistentFleet) checkpointDamageProbeManager(ctx context.Context, c ResumeCommand) (*PersistentManager, func(), context.Context, error) {
+	return f.checkpointPrelaunchManagerWith(ctx, c, func(ctx context.Context, p Profile) (checkpointProjection, error) {
+		return readCheckpointDamageProjection(ctx, p, c)
+	})
+}
+
+func (f *PersistentFleet) checkpointPrelaunchManagerWith(ctx context.Context, c ResumeCommand, project func(context.Context, Profile) (checkpointProjection, error)) (*PersistentManager, func(), context.Context, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	entries, err := f.entries()
@@ -297,7 +312,7 @@ func (f *PersistentFleet) checkpointPrelaunchManager(ctx context.Context, c Resu
 	if f.checkpointActivities[source.Owner] != nil {
 		return nil, nil, nil, ErrBusy
 	}
-	graph, err := readCheckpointProjection(ctx, m.p)
+	graph, err := project(ctx, m.p)
 	if err != nil {
 		return nil, nil, nil, err
 	}

@@ -4,7 +4,7 @@ Status: **NOT DRILLED.** Reviewed source and plan only. No provider has been
 qualified, and this page credits no register row. It is the "installed
 provider acceptance runbook" that the [lab evidence plan](../lab-evidence-plan.md)
 lists as missing for **LW9** (`docs/lab-evidence-plan.md:103`). It also
-covers the object-store outage drill of **LW10** (`docs/lab-evidence-plan.md:104`).
+covers the object-store outage drill of **LW10** (`docs/lab-evidence-plan.md:175`).
 
 Policies, versioning and object lock follow
 [publication bucket protection](../operator/bucket-protection.md). Retention
@@ -28,7 +28,7 @@ The delegate records each answer verbatim and stops if one is missing.
 
 | ID | Decision | Brief recommendation | Form |
 | --- | --- | --- | --- |
-| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:239`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
+| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:241`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
 | OBJ-2 | TLS: server certificate and CA for the provider endpoint | a lab CA whose certificate the node pins with `ca_file` | the public CA PEM's SHA-256 |
 | OBJ-3 | Versioning required, object lock for the publication bucket, noncurrent-version retention | versioning required; object lock only for the audit-anchor bucket | yes/no for each; retention days |
 | OBJ-4 | Credentials | three roles plus a separate test administrator, never shown in chat or Git | entered through the secret prompt into root-only files |
@@ -38,22 +38,29 @@ The delegate records each answer verbatim and stops if one is missing.
 
 - **Node destinations** must be HTTPS unless they are loopback HTTP with
   `allow_loopback_http`, and only `scope: "local"` may use loopback HTTP
-  (`internal/publicationconfig/config.go:61`; the endpoint rule is
+  (`internal/publicationconfig/config.go:69`; the endpoint rule is
   `internal/snapshotstore/s3.go:108-113`). A provider VM is therefore
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
-  which replaces the system roots (`internal/publicationconfig/config.go:37-45`).
-- **The contract tests** accept only an `http://127.0.0.1:` endpoint
-  (`internal/snapshotstore/contract_integration_test.go:35-41` and
-  `internal/snapshotstore/protection_integration_test.go:34-39`). They cannot
-  test the provider's TLS endpoint as it stands. **MISSING:** a small,
-  reviewed source change that lets both helpers take an `https://` endpoint
-  with an `AGENTS_CLOUD_TEST_S3_CA_FILE`, still refusing any non-test bucket
-  name. Until it merges, P1 runs over a plaintext loopback path on the
-  provider VM itself (below), and the report says that TLS was not part of
-  the contract run.
+  which replaces the system roots (`internal/publicationconfig/config.go:37-53`).
+- **The contract tests** take their endpoint from `loadContractSettings`
+  (`internal/snapshotstore/contract_integration_test.go:35` and
+  `internal/snapshotstore/protection_integration_test.go:33`;
+  `internal/snapshotstore/contract_env_test.go:134-141`). By default only an
+  `http://127.0.0.1:` endpoint is accepted (`:144-147`). Since
+  [#769](https://github.com/ccycv/agents-cloud/pull/769) a TLS mode
+  (`AGENTS_CLOUD_TEST_S3_TLS=1`) takes a bare `https://` endpoint, a region,
+  an owner-only credentials file and an optional
+  `AGENTS_CLOUD_TEST_S3_CA_FILE` (`:160-195`), and refuses a retention bucket
+  without the `agents-cloud-test-` marker (`:165-167`) or one that holds
+  anything outside the contract namespace
+  ([S3 contract suite](../testing/s3-contract-suite.md#tls-mode-agents_cloud_test_s3_tls1)).
+  P1 below is still written for the plaintext loopback path on the provider
+  VM itself. A TLS run of P1 needs marked test buckets in place of
+  `lw9-test-plain` and `lw9-test-ver`; until this runbook is changed for
+  that, the report says that TLS was not part of the contract run.
 - The protection tests **create and delete their own buckets**, including
   object-lock buckets, and delete versions with `BypassGovernanceRetention`
-  (`internal/snapshotstore/protection_integration_test.go:56`, `:63`, `:69`).
+  (`internal/snapshotstore/protection_integration_test.go:55`, `:66`, `:72`).
   They need the test-administrator credential, never a node credential. The
   bucket-policy guard (below) must not cover the test buckets.
 
@@ -72,11 +79,11 @@ The suite (all `-tags integration`):
 
 | Test | Checks |
 | --- | --- |
-| `TestContractCollectionRetainsSharedChunksOnRealS3` (`internal/snapshotstore/contract_integration_test.go:120`) | collection deletes only unreferenced chunks, manifest last |
-| `TestContractMultipartCleanupOwnedOnlyOnRealS3` (`internal/snapshotstore/contract_integration_test.go:184`) | the stale multipart sweep aborts only owned keys under the prefix, and how the provider lists multipart uploads ([provider behaviour table](../operator/bucket-protection.md#stale-multipart-sweep)) |
-| `TestContractSweepCollectsCanceledUploadDebtOnRealS3` (`internal/snapshotstore/contract_integration_test.go:250`) | sweep collection of a canceled upload's chunks (SNP-28) |
-| `TestContractBucketProtectionReportsProvider` (`internal/snapshotstore/protection_integration_test.go:85`) | versioning and object-lock reads, including unknown |
-| `TestContractBucketWriterOnVersionedBucket` (`internal/snapshotstore/protection_integration_test.go:123`) | tamper and rollback refused on pinned reads; delete-marker removal recovers the pinned publication |
+| `TestContractCollectionRetainsSharedChunksOnRealS3` (`internal/snapshotstore/contract_integration_test.go:129`) | collection deletes only unreferenced chunks, manifest last |
+| `TestContractMultipartCleanupOwnedOnlyOnRealS3` (`internal/snapshotstore/contract_integration_test.go:193`) | the stale multipart sweep aborts only owned keys under the prefix, and how the provider lists multipart uploads ([provider behaviour table](../operator/bucket-protection.md#stale-multipart-sweep)) |
+| `TestContractSweepCollectsCanceledUploadDebtOnRealS3` (`internal/snapshotstore/contract_integration_test.go:259`) | sweep collection of a canceled upload's chunks (SNP-28) |
+| `TestContractBucketProtectionReportsProvider` (`internal/snapshotstore/protection_integration_test.go:88`) | versioning and object-lock reads, including unknown |
+| `TestContractBucketWriterOnVersionedBucket` (`internal/snapshotstore/protection_integration_test.go:126`) | tamper and rollback refused on pinned reads; delete-marker removal recovers the pinned publication |
 
 Build once, then run on the provider VM against its plaintext loopback
 listener (interim; see above):
@@ -94,7 +101,8 @@ Run it twice, with `lw9-test-plain` and then `lw9-test-ver`. Pass: every listed 
 reports `PASS` (a `SKIP` is a failure of this step). The tests' own cleanup
 reports nothing left under their prefixes. Record which multipart-listing
 behaviour the provider shows. If the provider cannot serve plaintext on its
-loopback next to its TLS listener, P1 waits for the source change.
+loopback next to its TLS listener, P1 waits until this step is written for
+the TLS mode (above).
 
 ## P2: versioning and object-lock check on the node
 
@@ -102,8 +110,8 @@ loopback next to its TLS listener, P1 waits for the source change.
    **default retention rule**: object lock without one counts as absent
    ([bucket-protection check](../operator/bucket-protection.md#bucket-protection-check)).
 2. In release N's node configuration set `"publication_bucket_check": true`
-   (`internal/nodeclient/client.go:62`). Both settings require
-   `publication_reconciliation` (`internal/nodeclient/client.go:273`). This is
+   (`internal/nodeclient/client.go:63`). Both settings require
+   `publication_reconciliation` (`internal/nodeclient/client.go:277`). This is
    a reviewed config change and node restart, done before the window.
 3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for
@@ -121,7 +129,7 @@ loopback next to its TLS listener, P1 waits for the source change.
    versioning, and record the suspend time, the time the gauge went to 0 and
    the re-enable time.
 5. Then set `"require_bucket_versioning": true`
-   (`internal/nodeclient/client.go:67`) and restart the node once. Pass: `run`
+   (`internal/nodeclient/client.go:68`) and restart the node once. Pass: `run`
    starts. The refusal path (versioning off at start) is source-tested. Do not
    provoke it on install A's only node.
 
@@ -251,7 +259,7 @@ tests on a fake tree only; none has run on any host:
   temp file and rename, and a leftover `.pending-*` file is removed on read
   (`internal/nodeclient/publication_journal.go:95-176`). A restarted agent
   resumes the same publication ID. The command inbox is the one record family
-  that is created empty first (`internal/nodeclient/commands.go:257-295`), so
+  that is created empty first (`internal/nodeclient/commands.go:271-309`), so
   the kill is judged with the node cgroup frozen, as in the
   [LW4 create-kill tool](lw4-create-kill-tool.md).
 - **A8.** A tombstone refuses new restores (`publicationNotTombstoned`,
@@ -260,7 +268,7 @@ tests on a fake tree only; none has run on any host:
   starts (`internal/machines/observations.go:206-210`), or until the machine
   is deleted or the restore aborted. `deferred_reason` is computed only when a
   due tombstone is handed out after grace
-  (`internal/machines/publication_retention.go:448-473`). A restore that
+  (`internal/machines/publication_retention.go:462-487`). A restore that
   completes in seconds has therefore released its reference long before
   grace ends. To see `deferred_reason=restore_reference`, the restore must be
   held past grace. A8b holds it with a failure class that never counts
@@ -582,7 +590,7 @@ listings; the A6–A8 driver receipts (each payload's JSON, the A8 receipts
 from `$E`), every `lw9-store.sh` observation, the restore and machine
 outputs, and the answers to Q1–Q4; the validated O1 record. It states that the provider VM shares the
 LAN parent with lab02, so nothing here is off-host durability, and that
-without the contract-suite source change TLS was not part of P1.
+TLS was not part of P1 unless P1 ran in the contract suite's TLS mode.
 
 ## Pins of the LW9 drivers
 

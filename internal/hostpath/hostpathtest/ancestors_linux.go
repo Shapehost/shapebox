@@ -12,6 +12,11 @@ package hostpathtest
 // and record bytes, so a reader that followed the link would accept it),
 // while the reader is called repeatedly.
 //
+// A writer (Record.Writes, SEC-90) runs the same races: its record must be
+// created, renamed, removed and fsynced in the genuine tree, never in the
+// copy, so it passes when no call blocks, every error is its typed refusal
+// and the sentinel tree is neither touched nor changed.
+//
 // A reader passes when no call blocks, every error is its typed refusal and
 // the copy is never opened or read: an accepted call then read the genuine
 // tree. A reader that loses and is listed in known (reader name to the
@@ -95,14 +100,19 @@ func mirror(t *testing.T, src, dst string) {
 }
 
 // problems is Check without failing: the sentinel events and the tree
-// change since Arm.
-func (l *Layout) problems(t *testing.T) []string {
+// change since Arm. For a writer (writes) it is CheckOutside without
+// failing: only the sentinel tree must be unchanged.
+func (l *Layout) problems(t *testing.T, writes bool) []string {
 	t.Helper()
 	var out []string
 	if events := l.watch.drain(t); len(events) > 0 {
 		out = append(out, "sentinel directory touched: "+strings.Join(events, ", "))
 	}
-	if d := Diff(l.before, Snapshot(t, l.Base)); d != "" {
+	before, after := l.before, Snapshot(t, l.Base)
+	if writes {
+		before, after = outsideOnly(before), outsideOnly(after)
+	}
+	if d := Diff(before, after); d != "" {
 		out = append(out, "tree changed: "+d)
 	}
 	return out
@@ -144,7 +154,7 @@ func RunAncestorRaces(t *testing.T, readers []Reader, known map[string]string) {
 					if bad := exchangeAt(t, fx, d, alt); bad != "" {
 						lost = append(lost, bad)
 					}
-					lost = append(lost, l.problems(t)...)
+					lost = append(lost, l.problems(t, fx.Writes)...)
 					if len(lost) == 0 {
 						return
 					}

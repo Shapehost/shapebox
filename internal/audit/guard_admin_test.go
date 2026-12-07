@@ -67,6 +67,8 @@ var adminSites = map[string]string{
 	"internal/machines/checkpoint_ordinary_recovery_repair.go RequestOrdinaryResumeRecoveryRepair":         "checkpoint.repair",
 	"internal/machines/checkpoint_ordinary_cleanup_repair.go RepairOrdinaryResumeCleanup":                  "checkpoint.repair",
 	"internal/machines/checkpoint_ordinary_disposal_repair.go RepairOrdinaryResumeDisposal":                "checkpoint.repair",
+	"internal/machines/checkpoint_suspend_residue_disposal.go DisposeCheckpointSuspendResidue":             "checkpoint.dispose",
+	"internal/machines/checkpoint_suspend_residue_disposal.go GetCheckpointSuspendResidueDisposal":         "read: the R4 residue disposal record",
 
 	"internal/machines/checkpoint_transition_preparation.go transitionPolicyFresh":           "recheck: the policy's approving administrator, at preparation and acceptance",
 	"internal/machines/checkpoint_transition_terminal.go transitionRecoveryCurrent":          "recheck: the transition's issuer, before a recovery request",
@@ -80,6 +82,7 @@ var adminSites = map[string]string{
 	"internal/machines/checkpoint_ordinary_recovery_repair.go ordinaryRepairCurrent":         "recheck: the repair's issuer, at node delivery",
 	"internal/machines/checkpoint_ordinary_cleanup_repair.go ordinaryCleanupRepairFresh":     "recheck: the repair's issuer, at node delivery",
 	"internal/machines/checkpoint_ordinary_disposal_repair.go ordinaryDisposalRepairFresh":   "recheck: the repair's issuer, at node delivery",
+	"internal/machines/checkpoint_suspend_residue_disposal.go suspendDisposalIssuer":         "recheck: the R4 residue disposal's issuer, at node delivery",
 	"internal/enrollment/certificate_recovery.go RedeemCertificateRecovery":                  "certificate.recovery.redeem",
 
 	"internal/enrollment/store.go Issue":                                                 "enrollment.ticket.issue",

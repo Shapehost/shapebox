@@ -56,7 +56,7 @@ func TestCheckpointDamageDiagnosisMigration(t *testing.T) {
 	if _, e := db.ExecContext(ctx, `TRUNCATE checkpoint_damage_diagnoses`); sqlState(e) != "23514" {
 		t.Fatal("TRUNCATE of retained diagnoses", e)
 	}
-	if e := apply(ctx, db, plan); e != nil {
+	if e := apply(ctx, db, plan[:v]); e != nil {
 		t.Fatal(e)
 	}
 }

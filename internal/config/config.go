@@ -39,7 +39,7 @@ type Config struct {
 	PublicationCollectorHolders string `json:"publication_collector_holders,omitempty"`
 	// CheckpointSuspendAbort enables the project-writer abort of a suspend
 	// that failed after its durable intent (CKP-105 follow-up S4,
-	// docs/design/checkpoint-post-pause-recovery.md §10.5). Off by default:
+	// docs/design/checkpoint-post-pause-recovery.md §10.6). Off by default:
 	// the helper's abort relies on Firecracker serving one API request at a
 	// time, which the S0(a) real-Firecracker test must first pin in a lab
 	// window. While off, no abort is admitted and no abort grant is signed.

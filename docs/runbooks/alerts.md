@@ -441,9 +441,9 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:396-397`). A node that keeps the old file
+   (`internal/nodeclient/client.go:400-401`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:719-722`) and
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:723-726`) and
    at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
@@ -468,7 +468,7 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
       (`internal/nodeclient/rotation.go:287`). That rotation returns the
       new CA, which the node refuses (`issuer pin mismatch`), and the old
       certificate is already in its five-minute overlap
-      (`internal/enrollment/rotation.go:194`). On a **restored
+      (`internal/enrollment/rotation.go:197`). On a **restored
       installation**, the receipt's CA must stay loaded as active or
       verify-only (`internal/cprecovery/receipt_ca_set.go`,
       [§7](node-ca-replacement.md#7-restored-installations)).
@@ -512,7 +512,7 @@ node CA … cannot cover a node certificate` at startup in this state.
 
 The three node CA gauges are NaN only when no node CA is configured. A
 configured CA that cannot be read or loaded stops the control plane at
-startup (`cmd/control-plane/main.go:121-144`), so
+startup (`cmd/control-plane/main.go:136-156`), so
 [AgentsCloudControlPlaneDown](#agentscloudcontrolplanedown) fires instead. A
 configuration that drops `node_ca_cert_file` leaves NaN and no CA alert;
 nodes then fail mutual TLS and
@@ -740,9 +740,30 @@ operation stay as they were, and the node stops delivering the checkpoint.
    name, device and inode; store trace; runtime identity) is the control
    plane's `machine_checkpoints.suspend_observation` record.
 2. By class (owner decisions of 2026-12-05, design §8):
-   - `owner_lost` (R4): the guest's RAM is gone. The residue disposal is a
-     platform-operator action (slice S5, not built yet); afterwards the
-     machine leaves service only by delete, and the tenant recreates it.
+   - `owner_lost` (R4): the guest's RAM is gone; the RAM copies the suspend
+     left at rest (jail snapshot outputs, capture staging) are the only
+     remaining copies of it. A platform operator who is a writer of the
+     project disposes of them (slice S5b; a project writer gets
+     `403 platform_operator_required`):
+     1. `POST /v1/projects/{project}/machines/{machine}/checkpoint-suspend-residue-dispose`
+        with `{"key": "<idempotency key>"}` (step-up applies). `GET` on the
+        same path reads the disposal and, once the node delivered it, the
+        helper's receipt. The node must advertise
+        `checkpoint_suspend_residue_disposal` (a node agent of this release
+        with its helper); otherwise the admission is `409`.
+     2. The node delivers it within a few seconds (`checkpoint_suspend_residue_disposal`
+        log lines; `outcome=disposed`). The checkpoint becomes
+        `suspend_disposed`, the suspend operation `failed` with reason
+        `suspend_residue_disposed`; every hold stays and the machine stays
+        `recovery_required`. The alert clears.
+     3. The machine leaves service by delete only (owner decision Q6): no
+        start, restart, resume or `persistent-recovery` returns it. On the
+        host, retire the dead owner first with
+        `vmctl node runtime-recover --helper-config … --operation <start op> --command-sha <start command sha> --recovery-id <new id>`
+        (the helper admits it beside the settled failure; start and restart
+        stay refused), then the project writer deletes the machine as usual.
+        The delete's completion releases the machine and the checkpoint
+        reservation. The tenant recreates the machine.
    - `publication_traced` (R2): a partial publication exists. It goes to the
      CKP-10 operator disposal
      ([damaged recovery](../design/checkpoint-damaged-recovery.md)).

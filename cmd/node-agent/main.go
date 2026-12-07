@@ -222,6 +222,10 @@ func run(args []string) error {
 	client.SetRuntimeSnapshotLookup(localhelper.RuntimeSnapshotLookup)
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
 	client.SetSuspendRecoveryObserver(localhelper.RuntimeSuspendRecoveryProbe)
+	client.SetSuspendResidueDisposer(localhelper.RuntimeSuspendResidueDisposal, func(ctx context.Context, socket string, c hostruntime.SuspendResidueDisposalCommand) (*hostruntime.SuspendResidueDisposalResult, bool, error) {
+		reply, err := localhelper.RuntimeSuspendResidueDisposalLookup(ctx, socket, c)
+		return reply.Result, reply.Intent, err
+	})
 	client.SetCheckpointRefusalObserver(localhelper.RuntimeCheckpointRefusalProbe)
 	client.SetCheckpointDamageObserver(localhelper.RuntimeCheckpointDamageProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{

@@ -121,6 +121,15 @@ const (
 	// launched runtime and route, or a store and capture staging without
 	// any entry for its checkpoint; or a receipt without its abort intent.
 	RecoveryRefusalSuspendAbortBinding = "suspend_abort_binding"
+	// RecoveryRefusalSuspendDisposalRecord: an R4 residue disposal intent or
+	// receipt (CKP-105 S5b) that does not validate as the live projection
+	// reader validates it.
+	RecoveryRefusalSuspendDisposalRecord = "suspend_disposal_record"
+	// RecoveryRefusalSuspendDisposalBinding: a settled failure that does not
+	// bind its exact retained intent, its receipt and this owner's source
+	// route, or a store and capture staging without any entry for its
+	// checkpoint; or a receipt without its disposal intent.
+	RecoveryRefusalSuspendDisposalBinding = "suspend_disposal_binding"
 )
 
 // Refusal reasons of the guest exec retention fence adapter
@@ -155,7 +164,7 @@ const (
 	// RecoveryRefusalGuestFileBinding: an intent that names no start route
 	// of this owner with a prepared runtime of the old boot, a result or
 	// tombstone for another file or command or without its intent, or a
-	// tombstone other than the one fileExpire derives.
+	// tombstone other than the one fileExpireAt derives.
 	RecoveryRefusalGuestFileBinding = "guest_file_binding"
 )
 

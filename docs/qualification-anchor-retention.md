@@ -80,11 +80,11 @@ The historical readers are these:
 
 | # | Reader | Reads | Which anchors can ever change its answer |
 | --- | --- | --- | --- |
-| R1 | Restart, `machines/restart_generation.go:26` (from `restart.go:113`) | The newest accepted row of `(node, old.NodeGeneration)`, **receipt body**: strict decode, `ValidQualificationEvidence`, the digest and the operation ID, then `restartCgroupInodeCompatible` (`:77`) against the current row | Only an anchor of a generation that is (a) the `NodeGeneration` of some machine's current command on the node and (b) from the **current boot**. `restartCgroupInodeCompatible` lets only the cgroup inode differ. For an older-boot generation both "absent" and "present" give `ErrNoCapacity`. |
-| R2 | Reboot ownership, `machines/reboot_ownership.go:49`. Called by `RegisterRebootRoot` (`reboot_retirement.go:103`), `ConfirmRebootRoot` (`:159`), `AdmitRebootRetirement` (`:212`), collection (`reboot_collection.go:275`) and cleaned-owner collection (`reboot_cleaned_owner.go:183`) | `EXISTS` of an accepted row with `generation_sha256` and `receipt->'host_generation'` equal to the registration's `OldGeneration`. Retired rows are included. No body is read | Anchors of **older boots only**: the registration requires `OldGeneration.BootID != CurrentGeneration.BootID` (`hostruntime/reboot_retirement.go:398`). There is **no age bound**. A later registration may replace an expired one, or follow another reboot (`:573`), as long as the host keeps that boot's records. The answer matters while any CP record can still be recovered under that generation: held machines (open reservation plus an incarnation on it) and cleaned owners. |
-| R3 | Transition preparation and delivery: `transitionQualificationsFresh`, `machines/checkpoint_transition_preparation.go:140`, called by preparation (`:191`) and again at delivery (`checkpoint_transition_delivery.go:40`) | `EXISTS` of an accepted source row with `host_generation` equal to the evidence's source qualification. Retired rows included, no body read | Only **current-boot** anchors. `ValidateCheckpointTransitionDiff` (`hostruntime/checkpoint_transition.go:95-124`) compares source and target with only the helper, artifact-helper, node-executable and, with `AllowCgroupRecreation`, cgroup fields cleared, so the boot IDs must match. The target must be the node's current Ready row (`:147`). An older-boot source is refused before `:140`. |
+| R1 | Restart, `machines/restart_generation.go:26` (from `restart.go:115`) | The newest accepted row of `(node, old.NodeGeneration)`, **receipt body**: strict decode, `ValidQualificationEvidence`, the digest and the operation ID, then `restartCgroupInodeCompatible` (`:79`) against the current row | Only an anchor of a generation that is (a) the `NodeGeneration` of some machine's current command on the node and (b) from the **current boot**. `restartCgroupInodeCompatible` lets only the cgroup inode differ. For an older-boot generation both "absent" and "present" give `ErrNoCapacity`. |
+| R2 | Reboot ownership, `machines/reboot_ownership.go:56`. Called by `RegisterRebootRoot` (`machines/reboot_retirement.go:104`), `ConfirmRebootRoot` (`:172`), `AdmitRebootRetirement` (`:225`), collection (`machines/reboot_collection.go:283`) and cleaned-owner collection (`reboot_cleaned_owner.go:184`) | `EXISTS` of an accepted row with `generation_sha256` and `receipt->'host_generation'` equal to the registration's `OldGeneration`. Retired rows are included. No body is read | Anchors of **older boots only**: the registration requires `OldGeneration.BootID != CurrentGeneration.BootID` (`hostruntime/reboot_retirement.go:438`). There is **no age bound**. A later registration may replace an expired one, or follow another reboot (`:613`), as long as the host keeps that boot's records. The answer matters while any CP record can still be recovered under that generation: held machines (open reservation plus an incarnation on it) and cleaned owners. |
+| R3 | Transition preparation and delivery: `transitionQualificationsFresh`, `machines/checkpoint_transition_preparation.go:140`, called by preparation (`:207`) and again at delivery (`internal/machines/checkpoint_transition_delivery.go:40`) | `EXISTS` of an accepted source row with `host_generation` equal to the evidence's source qualification. Retired rows included, no body read | Only **current-boot** anchors. `ValidateCheckpointTransitionDiff` (`hostruntime/checkpoint_transition.go:95-124`) compares source and target with only the helper, artifact-helper, node-executable and, with `AllowCgroupRecreation`, cgroup fields cleared, so the boot IDs must match. The target must be the node's current Ready row (`:147`). An older-boot source is refused before `internal/machines/checkpoint_transition_preparation.go:156`. |
 | R4 | Multi-generation v3 completeness (`design/multi-generation-reboot-contract.md` §4.1, **Proposed**; the CP refuses v3 typed today, `machines/reboot_v3.go`) | `DISTINCT generation_sha256` of accepted rows of one **old** boot and workspace (boot ID, workspace device and inode taken from `host_generation`), retired and expired rows included. No body read | Every generation of each older boot that can still be registered (as R2). The design's premise "rows are never deleted … the set of accepted rows only grows" (§4.1 notes) is already false after #632 for non-anchors. It must hold for the **pair set**. |
-| R5 | Recovery: `QualificationStatus` and `RetireQualification` (`enrollment/qualification_recovery.go:35`, `:111`) and `Challenge`'s idempotent lookup (`qualification.go:76`) | One row **by request key** | Only the row of the key the node holds. The node holds only its newest key and clears it once the archive returns (A.2). A pruned key gets its tombstone (`pruned`), so the node reports a restored state directory, not another database. Anchors play no part. |
+| R5 | Recovery: `QualificationStatus` and `RetireQualification` (`enrollment/qualification_recovery.go:35`, `:111`) and `Challenge`'s idempotent lookup (`internal/enrollment/qualification.go:77`) | One row **by request key** | Only the row of the key the node holds. The node holds only its newest key and clears it once the archive returns (A.2). A pruned key gets its tombstone (`pruned`), so the node reports a restored state directory, not another database. Anchors play no part. |
 | R6 | Audit and lab observation: `observe-qualification.sh:591` (40 newest), `:593` (pending), `observe-terminal.sh:81` (one window, run during it), reports | Live rows; captured challenge IDs and receipt hashes | The 40 newest and the pending rows are kept by rule 2 and by the age rule. Reports cite values captured at the time, and a tombstone checks a challenge ID and receipt hash. No report joins an old receipt body. |
 
 ### 1.1 Are anchors older than the current boot ever read?
@@ -117,8 +117,8 @@ acceptable. It must be dropped on **both** paths, with one rule for both.
   `restartCgroupInodeCompatible` (`restart_generation.go:77`). That compares
   the whole `HostGeneration` struct, apart from the cgroup inode, with the
   current Ready row. That row passes the full current
-  `ValidQualificationEvidence` at `:44`. It is also joined to a non-revoked
-  artifact policy with an equal manifest (`restart.go:106`).
+  `ValidQualificationEvidence` at `:41`. It is also joined to a non-revoked
+  artifact policy with an equal manifest (`restart.go:108`).
   - So every policy-bearing field of the prior generation equals a value the
     CP accepts today: boot, helper, artifacts, preflight policy digest,
     resource envelope, runtime profile and kernel.
@@ -128,7 +128,7 @@ acceptable. It must be dropped on **both** paths, with one rule for both.
     is a current-rules qualification of the same configuration.
   - The old receipt's smoke evidence describes one smoke run in a delegated
     cgroup that has since been recreated. The replacement command and every
-    delivery grant are bound to the current generation (`:17-19`).
+    delivery grant are bound to the current generation (`:19-21`).
 - **It is not "honoured forever".**
   - R1 honours only generations of the **current boot**, because `BootID` is
     in the compared struct. A compacted generation stops being usable by
@@ -355,7 +355,7 @@ at its next heartbeat. This is self-healing, within 24 h, and needs a test
 
 | Reader | Change |
 | --- | --- |
-| R2 `reboot_ownership.go:49`, R3 `checkpoint_transition_preparation.go:140` (preparation and delivery) | One statement: `EXISTS(<live, as now>) OR EXISTS(SELECT 1 FROM node_qualification_anchors WHERE node_id=$1 AND generation_sha256=$2 AND host_generation=$3::jsonb)` |
+| R2 `machines/reboot_ownership.go:56`, R3 `machines/checkpoint_transition_preparation.go:156` (preparation and delivery) | One statement: `EXISTS(<live, as now>) OR EXISTS(SELECT 1 FROM node_qualification_anchors WHERE node_id=$1 AND generation_sha256=$2 AND host_generation=$3::jsonb)` |
 | R1 `restart_generation.go:26` | Read the newest live accepted row of `old.NodeGeneration` first. Only if there is none, read the ledger row (`ORDER BY accepted_at DESC, challenge_id LIMIT 1`). Under READ COMMITTED each statement takes its own snapshot, so this order matters: a prune that commits between the reads has already committed its ledger row. Reading the ledger first could see neither. A single `UNION ALL` statement is equally correct. Then apply **one rule to both paths** (§1.2): strict decode of `host_generation`, the hash equal to `old.NodeGeneration`, the host-generation part of `ValidQualificationEvidence` through a new exported `HostGeneration` method, then `restartCgroupInodeCompatible` as now. The live path keeps its receipt-integrity checks (strict receipt decode, receipt hash, operation ID). It no longer applies the smoke predicate to the *prior* receipt. Anything else is `ErrNoCapacity` |
 | R4 v3 completeness (when step 7 implements it) | `SELECT generation_sha256 FROM <live accepted> UNION SELECT generation_sha256 FROM node_qualification_anchors`, with the same boot and workspace filters. Amend §4.1's note to "the ledger is append-only, so the set of accepted pairs only grows". The step-3b source-scan guard then covers the ledger too |
 | R5, R6 | No change. The status reply's `pruned` object keeps its wire fields. The retirement fields stay in the database only, because A.2 refuses a `pruned` that carries `retired_at` |
@@ -897,9 +897,9 @@ Each reader claim was checked against the code at `6ab00915`. Every
   challenge, with no CP qualification rows.
 - The M5 transition chain uses only `observe-qualification.sh`. The purge
   tools do not touch the table.
-- The other `receipt` readers (`checkpoint_network.go:20`, `network.go:30`,
+- The other `receipt` readers (`machines/checkpoint_network.go:20`, `machines/network.go:30`,
   `resource_capacity.go:20`, `runtime_profile_capability.go:22`,
-  `snapshot.go:318`) join the current row only.
+  `machines/snapshot.go:319`) join the current row only.
 
 The decisions:
 

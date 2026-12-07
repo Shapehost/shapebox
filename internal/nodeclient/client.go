@@ -242,6 +242,10 @@ type Client struct {
 	// suspendRecoveryProbedAt (checkpointMu) spaces its CP requests.
 	suspendRecoveryObserver SuspendRecoveryObserver
 	suspendRecoveryProbedAt map[string]time.Time
+	// suspendResidueDisposer and suspendResidueLookup are the CKP-105 S5b
+	// helper R4 residue disposal and its lookup.
+	suspendResidueDisposer SuspendResidueDisposer
+	suspendResidueLookup   SuspendResidueDisposalLookup
 
 	relays relayHandoff
 
@@ -804,6 +808,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	probe, generationProbe, smoke := c.helperProbe, c.generationProbe, c.qualificationSmoke
 	suspendRecovery := c.suspendRecoveryAdvertised()
 	suspendAbort := c.suspendAbortAdvertised()
+	suspendDisposal := c.suspendResidueDisposalAdvertised()
 	c.mu.Unlock()
 	caps := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "logical_cpus": runtime.NumCPU(), "reported_only": true}
 	if info, err := os.Stat("/dev/kvm"); err == nil {
@@ -823,6 +828,11 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	// only for a node that advertises it.
 	if suspendAbort {
 		caps[machines.SuspendAbortCapability] = 1
+	}
+	// CKP-105 follow-up S5b: the CP admits an R4 residue disposal only for a
+	// node that advertises its delivery.
+	if suspendDisposal {
+		caps[machines.SuspendResidueDisposalCapability] = 1
 	}
 	// REL-05 A2: report the compiled epoch and the node floor, raising the floor
 	// first when that is due. A failed raise is retried at the next heartbeat; the

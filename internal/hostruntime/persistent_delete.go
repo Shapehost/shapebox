@@ -33,7 +33,7 @@ func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash,
 	return m.deleteLocked(ctx, originalID, commandHash, deleteID, false)
 }
 func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, commandHash, deleteID string, workspaceLocked bool) (DeleteReceipt, error) {
-	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+	if err := checkpointRetirementFence(m.p.Workspace); err != nil {
 		return DeleteReceipt{}, err
 	}
 	if m.guestExecPending() {

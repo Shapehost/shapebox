@@ -82,6 +82,11 @@ var rebootFenceExemptTables = map[string]string{
 	// through checkpointNode, which refuses a reboot-fenced machine.
 	"checkpoint_damage_probes":    "pending read-only damage probe challenge; grants only an observation, changes nothing",
 	"checkpoint_damage_diagnoses": "read-only damage diagnosis of a checkpoint; evidence only, grants and changes nothing",
+	// R4 residue disposals (0094, CKP-105 S5b) are the platform operator's
+	// admission and the node's receipt. The admission calls rebootUnfenced
+	// and every node writer goes through checkpointNode, which refuses a
+	// reboot-fenced machine; the disposal releases no hold (the delete does).
+	"checkpoint_suspend_residue_disposals": "platform-operator R4 residue disposal of a held checkpoint; releases nothing",
 	// Dead-VMM observations (0077, INS-40) are a node's typed exit class of
 	// its own machine's current incarnation. The only writer calls
 	// rebootUnfenced, which refuses a reboot-fenced machine.

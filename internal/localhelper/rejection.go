@@ -24,15 +24,16 @@ type HelperRejection struct {
 	vmmExit string
 	body    []byte
 	// refusal is the fixed plain-text 409 answer of the suspend abort
-	// route (CKP-105 S3), bounded; SuspendAbortRefusal reads it.
+	// route (CKP-105 S3) and of the R4 residue disposal route (S5b),
+	// bounded; SuspendAbortRefusal reads it.
 	refusal string
 }
 
 // suspendAbortRefusalLimit bounds the suspend abort route's 409 text.
 const suspendAbortRefusalLimit = 128
 
-// SuspendAbortRefusal returns the suspend abort route's typed 409 answer, or
-// "" for every other rejection.
+// SuspendAbortRefusal returns the suspend abort or residue disposal route's
+// typed 409 answer, or "" for every other rejection.
 func (e *HelperRejection) SuspendAbortRefusal() string {
 	if e == nil {
 		return ""
@@ -88,7 +89,7 @@ func newHelperRejectionFor(response *http.Response, path string) error {
 			}
 		}
 	}
-	if path == checkpointPrefix+"suspend-abort" && response.StatusCode == http.StatusConflict {
+	if (path == checkpointPrefix+"suspend-abort" || path == checkpointPrefix+"suspend-residue-dispose") && response.StatusCode == http.StatusConflict {
 		b, e := io.ReadAll(io.LimitReader(response.Body, suspendAbortRefusalLimit+1))
 		if e == nil && len(b) <= suspendAbortRefusalLimit {
 			rejection.refusal = strings.TrimSuffix(string(b), "\n")

@@ -1,6 +1,9 @@
 -- Control-plane abort of a checkpoint suspend that failed after its durable
 -- intent (register CKP-105 follow-up, slice S4 of
 -- docs/design/checkpoint-post-pause-recovery.md, migration part 3).
+-- It was proposed as 0093 and 0094; #988 and #989 (S5b) took those numbers.
+-- The state CHECK and machine_checkpoint_active below keep 0094's
+-- suspend_disposed.
 --
 -- A project writer admits the abort of a 'suspending' checkpoint whose last
 -- recorded observation (0091) is abortable (running_unpublished or
@@ -17,9 +20,9 @@
 -- The command, receipt and refusal are written once and never change or
 -- clear; the abort command always embeds the recorded observation.
 ALTER TABLE machine_checkpoints DROP CONSTRAINT machine_checkpoints_state_check;
-ALTER TABLE machine_checkpoints ADD CONSTRAINT machine_checkpoints_state_check CHECK(state IN ('discovering','suspending','suspended','resuming','running','retired','cleaning','aborting','aborted','collecting','resume_retiring','resume_retryable','transitioning','transition_running','transition_terminal','transition_cleaning','resume_recovering','suspend_recovery_required','suspend_aborting','suspend_aborted'));
+ALTER TABLE machine_checkpoints ADD CONSTRAINT machine_checkpoints_state_check CHECK(state IN ('discovering','suspending','suspended','resuming','running','retired','cleaning','aborting','aborted','collecting','resume_retiring','resume_retryable','transitioning','transition_running','transition_terminal','transition_cleaning','resume_recovering','suspend_recovery_required','suspend_disposed','suspend_aborting','suspend_aborted'));
 DROP INDEX machine_checkpoint_active;
-CREATE UNIQUE INDEX machine_checkpoint_active ON machine_checkpoints(machine_id) WHERE state IN ('discovering','suspending','suspended','resuming','resume_retiring','resume_retryable','transitioning','transition_terminal','resume_recovering','suspend_recovery_required','suspend_aborting');
+CREATE UNIQUE INDEX machine_checkpoint_active ON machine_checkpoints(machine_id) WHERE state IN ('discovering','suspending','suspended','resuming','resume_retiring','resume_retryable','transitioning','transition_terminal','resume_recovering','suspend_recovery_required','suspend_disposed','suspend_aborting');
 
 ALTER TABLE machine_checkpoints
  ADD COLUMN suspend_abort_operation_id text UNIQUE REFERENCES operations(id),

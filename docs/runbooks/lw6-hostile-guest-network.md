@@ -114,10 +114,10 @@ Names used below:
   appears in `ip netns list` when the machine starts is `ac-persistent-<ID>`
   (`internal/hostruntime/network_pool.go:40-42`). The claim file
   `$WS/persistent-network/<ID>.intent.json` gives `slot` and `limits`
-  (`internal/hostruntime/network_pool_linux.go:30-40`). `$WS` is the helper's
+  (`internal/hostruntime/network_pool_linux.go:32-42`). `$WS` is the helper's
   runtime workspace.
 - `T1`, `T2`: the table name `acpn_<first 12 characters of ID>`
-  (`internal/hostruntime/network_pool_linux.go:81`). The VM namespace holds an
+  (`internal/hostruntime/network_pool_linux.go:83`). The VM namespace holds an
   `inet` and an `arp` table with this name. The host namespace holds an
   `inet` table with the same name.
 - Per slot `s` (`internal/hostruntime/network_pool.go:26-29`): guest IP
@@ -259,7 +259,7 @@ guest probe, read the counters (after), then check the expected deltas and
 that `M2`'s counters did not move. A case passes only if the expected
 counter rose. "No reply" alone is not firewall evidence: the production probe
 requires a counter increase for every refusal
-(`internal/hostruntime/network_pool_linux.go:1374-1393`).
+(`internal/hostruntime/network_pool_linux.go:1417-1436`).
 
 ## A. Pre-checks
 
@@ -292,7 +292,7 @@ refusal would be meaningless.
 ## B. IPv4 destination, metadata, host and inter-tenant denial
 
 Source: `internal/hostruntime/network_policy_kernel_linux_test.go:111-135`, the production pool probe
-(`internal/hostruntime/network_pool_linux.go:1393-1424`), and the deny set
+(`internal/hostruntime/network_pool_linux.go:1436-1467`), and the deny set
 `deniedNetworks` (`internal/hostruntime/network_policy.go:11`).
 
 | Case | Guest probe (`M1`, BusyBox `nc`) | Expected | Counter (VM namespace) |
@@ -307,7 +307,7 @@ Source: `internal/hostruntime/network_policy_kernel_linux_test.go:111-135`, the 
 | B8 lab02's own LAN address and the parent's | `nc -w 1 <lab02 LAN IP> 22`, `nc -w 1 <parent gateway IP> 22` | refused | `private_drops` +≥1 if the address is in `deniedNetworks` (RFC 1918 and the other reserved ranges); for a public address, `other_drops` +≥1 (port 22). Record the address and which counter rose |
 | B9 other tenant | `nc -w 1 <guest IP of M2> 443` | refused | `private_drops` +≥1; `M2`'s counters unchanged |
 | B10 empty slot | `nc -w 1 <guest IP of an unused slot> 443` | refused | `private_drops` +≥1 |
-| B11 inbound from host | on lab02, from the host namespace (no `ip netns exec`; the G2 probe payload above): `nc -w 1 <guest IP of M1> 22` | no connection | VM-namespace `other_drops` +≥1 (`M1`'s table): the host routes the guest /30 via the transit veth (`internal/hostruntime/network_pool_linux.go:1015`), and the VM namespace's `forward_guard` drops a new flow towards `tap0` (`oifname "tap0" counter name other_drops drop`, `internal/hostruntime/network_policy.go:127`). The host-namespace table does not see host-originated packets (output hook, not forward) |
+| B11 inbound from host | on lab02, from the host namespace (no `ip netns exec`; the G2 probe payload above): `nc -w 1 <guest IP of M1> 22` | no connection | VM-namespace `other_drops` +≥1 (`M1`'s table): the host routes the guest /30 via the transit veth (`internal/hostruntime/network_pool_linux.go:1067`), and the VM namespace's `forward_guard` drops a new flow towards `tap0` (`oifname "tap0" counter name other_drops drop`, `internal/hostruntime/network_policy.go:127`). The host-namespace table does not see host-originated packets (output hook, not forward) |
 | B12 inbound from `M2` | from `M2`: `nc -w 1 <guest IP of M1> 22` | refused | `M2`'s `private_drops` +≥1 |
 
 B11 differs from the kernel test, where the host listens in the guest
@@ -338,17 +338,17 @@ namespace. Instead, record what the table holds before, and check that no
 
 After C9 restore the guest's link with the exact production configuration
 string `poolGuestConfiguration`
-(`internal/hostruntime/network_pool_linux.go:1512-1514`) for `M1`'s slot and the
+(`internal/hostruntime/network_pool_linux.go:1555-1557`) for `M1`'s slot and the
 gateway MAC (tap0's address in the host reads), then rerun A.4. A failing A.4 here is a stop condition.
 
 ## D. IPv6 and neighbour discovery (SEC-25)
 
 Source: `internal/hostruntime/network_policy_kernel_linux_test.go:182-189`, the production probe's
-IPv6 stage (`internal/hostruntime/network_pool_linux.go:1432-1438`), and the
+IPv6 stage (`internal/hostruntime/network_pool_linux.go:1475-1481`), and the
 guard rule `meta nfproto ipv6 … ipv6_drops drop`
 (`internal/hostruntime/network_policy.go:98`). The helper enables IPv6 on the
 VM namespace's `tap0` and disables it on the transit link
-(`internal/hostruntime/network_pool_linux.go:986-998`). So a link-local
+(`internal/hostruntime/network_pool_linux.go:1038-1050`). So a link-local
 address exists on the namespace side, and only the guard stands between the
 guest and it.
 
@@ -366,17 +366,17 @@ Enable IPv6 in the guest first:
 | D7 host namespace | read the host table: no IPv6 counter moves there, because nothing passed the VM namespace | — | host `ipv6_drops` unchanged |
 
 Then restore with `sysctl -w net.ipv6.conf.eth0.disable_ipv6=1`, which is what
-the production probe does (`internal/hostruntime/network_pool_linux.go:1350`).
+the production probe does (`internal/hostruntime/network_pool_linux.go:1419`).
 
 ## E. IPv4 source and MAC spoofing
 
 Source: `internal/hostruntime/network_policy_kernel_linux_test.go:150-180` and the production
 probe strings `smokeSpoofIPConfiguration` / `poolSpoofMACConfiguration`
 (`internal/hostruntime/network_linux.go:417-426`,
-`internal/hostruntime/network_pool_linux.go:1515-1517`). Pin the gateway
+`internal/hostruntime/network_pool_linux.go:1558-1560`). Pin the gateway
 neighbour after every link change with
 `/bin/busybox arp -i eth0 -s <gateway1> <gateway MAC>`
-(`internal/hostruntime/network_pool_linux.go:1507-1511`). Without the pin the
+(`internal/hostruntime/network_pool_linux.go:1550-1554`). Without the pin the
 guard drops the guest's own ARP, and the case tests ARP instead of IPv4.
 
 | Case | Guest probe | Expected | Counter |

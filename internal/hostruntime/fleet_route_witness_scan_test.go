@@ -37,13 +37,13 @@ var fleetRouteIndexSites = map[string]string{
 	"publication_import.go beginPublicationRestore s.Restore.OperationID":                                                "W", // W8
 	"checkpoint_transition_launch_linux.go prepareTransitionResumeObserved q.Command.Identity.OperationID":               "B",
 	"checkpoint_transition_never_linux.go prepareTransitionNeverTerminalAuthority q.Command.Resume.Identity.OperationID": "B",
-	"checkpoint_abort_manager.go checkpointPrelaunchManager c.Identity.OperationID":                                      "R5",
+	"checkpoint_abort_manager.go checkpointPrelaunchManagerWith c.Identity.OperationID":                                  "R5",
 	"retained_peer_linux.go retainedPeer id":                                                                             "D",
 	"fleet.go RestartProfile s.PreviousOperationID":                                                                      "C",
 	"fleet.go lookup id": "C",
 	"cgroup_contained_startup_linux.go retainedContainedStartupFleet id":                                             "C",
 	"cgroup_contained_startup_linux.go retainedContainedStartupFleet source.DiskOwnerOperationID":                    "C",
-	"checkpoint_abort_manager.go checkpointPrelaunchManager c.Manifest.Source.StartOperationID":                      "C",
+	"checkpoint_abort_manager.go checkpointPrelaunchManagerWith c.Manifest.Source.StartOperationID":                  "C",
 	"checkpoint_cold_contained_manager.go recoverCheckpointColdContainedReceipt id":                                  "C",
 	"checkpoint_cold_disposal_manager.go disposeCheckpointColdReceipt id":                                            "C",
 	"checkpoint_cold_launch_manager.go recoverCheckpointColdLaunchReceipt id":                                        "C",
@@ -238,6 +238,14 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 			if !ok || len(call.Args) < 1 {
 				return true
 			}
+			// f.writeRoute publishes a route below the fleet directory
+			// descriptor (SEC-90).
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "writeRoute" {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" {
+					writes = true
+				}
+				return true
+			}
 			id, ok := call.Fun.(*ast.Ident)
 			if !ok || (id.Name != "writeExclusive" && id.Name != "publicationAdmissionWrite") {
 				return true
@@ -245,6 +253,11 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 			if sel, ok := call.Args[0].(*ast.SelectorExpr); ok && sel.Sel.Name == "dir" {
 				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" {
 					writes = true
+					// SEC-90: a route record is created below the fleet
+					// directory descriptor (writeRoute), never by path.
+					if id.Name == "writeExclusive" && !strings.HasSuffix(h.file, "_test.go") {
+						t.Errorf("%s %s writes a route by path: use f.writeRoute (SEC-90)", h.file, h.fn.Name.Name)
+					}
 				}
 			}
 			return true

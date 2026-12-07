@@ -2,7 +2,7 @@
 
 Status: DRAFT. Source on `codex/network-retention-integration`. Design:
 [post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §4 and
-§10.5. Register: [CKP-105](../security/findings-register.md#ckp-105).
+§10.6. Register: [CKP-105](../security/findings-register.md#ckp-105).
 
 **The abort is off by default and must stay off in production until the S0(a)
 real-Firecracker check has run in a lab window.** The helper's abort removes

@@ -184,6 +184,15 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 		}
 		return r
 	},
+	// CKP-105 follow-up S5b: the receipt of the seeded R4 residue disposal.
+	"suspend-residue-disposal-result": func(*authzNodeMatrix, authzNodeValues) any {
+		c := authzSuspendDisposal()
+		r := hostruntime.SuspendResidueDisposalResult{Version: 1, Command: c, CommandSHA256: c.SHA256(), Removed: []hostruntime.SuspendResidueObject{}, CompletedAt: c.IssuedAt.Add(time.Second)}
+		if !r.ValidFor(c) {
+			panic("invalid suspend residue disposal receipt")
+		}
+		return r
+	},
 	"recovery-observation": func(*authzNodeMatrix, authzNodeValues) any {
 		return transitiontest.RecoveryObservation(authzOrdinaryResume())
 	},
@@ -412,6 +421,15 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 	op(cold, "checkpoint.cold-recovery")
 	exec(`INSERT INTO machine_checkpoint_cold_recoveries(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,receipt,source_disk_mib) SELECT $1,id,project_id,machine_id,node_id,$3,'{}','{}',256 FROM machine_checkpoints WHERE id=$2`, cold, checkpoint, issuer)
 	exec(`INSERT INTO checkpoint_transition_owner_observations(challenge_id,resume_operation_id,issuer_id,preparation_request) VALUES($1,$2,$3,$4)`, x.observation.ChallengeID, resumeOp, issuer, marshal(x.observation))
+	// CKP-105 follow-up S5b: an admitted R4 residue disposal of the
+	// checkpoint, without its receipt. The checkpoint is retired, so the
+	// victim's own node is refused after the node binding.
+	residue := authzSuspendDisposal()
+	if residue.Suspend().CheckpointID != checkpoint {
+		t.Fatal("suspend residue disposal fixture names another checkpoint")
+	}
+	op(residue.OperationID, "machine.checkpoint.suspend-residue-dispose")
+	exec(`INSERT INTO checkpoint_suspend_residue_disposals(operation_id,checkpoint_id,machine_id,project_id,node_id,issuer_id,command_sha256,command) SELECT $1,id,machine_id,project_id,node_id,$3,$4,$5 FROM machine_checkpoints WHERE id=$2`, residue.OperationID, checkpoint, issuer, residue.SHA256(), marshal(residue))
 
 	hash := func() string { return authzHex(t) + authzHex(t) }
 	for name, id := range map[string]string{
@@ -436,6 +454,7 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 		"ordinary-recovery-repair":        recoveryRepair.RepairID,
 		"ordinary-disposal-repair":        transitiontest.OrdinaryDisposalRepairID,
 		"ordinary-cleanup-repair":         transitiontest.OrdinaryCleanupRepairID,
+		"suspend-residue-disposal":        residue.OperationID,
 	} {
 		x.victim[name] = authzNodeValues{id, hash()}
 	}
@@ -590,4 +609,21 @@ func (x *authzNodeMatrix) seedReboot(t *testing.T) {
 	x.victim["reboot-retirement"] = authzNodeValues{retirement, hash()}
 	x.victim["reboot-collection"] = authzNodeValues{collection, hash()}
 	x.markers = append(x.markers, machine, create, registration, retirement, collection)
+}
+
+// authzSuspendDisposal is an R4 residue disposal command of the transition
+// fixture's checkpoint (CKP-105 follow-up S5b): a held owner_lost observation
+// with nothing at rest, under fixed identifiers and times.
+func authzSuspendDisposal() hostruntime.SuspendResidueDisposalCommand {
+	c, _ := transitiontest.Suspend()
+	r, _ := transitiontest.Resume()
+	c.CheckpointID = r.Manifest.CheckpointID
+	at := c.IssuedAt.Add(time.Minute)
+	q := hostruntime.SuspendRecoveryProbe{Version: 1, ChallengeID: strings.Repeat("d6", 16), Suspend: c, IssuedAt: at, ExpiresAt: at.Add(hostruntime.SuspendRecoveryProbeWindow)}
+	o := hostruntime.SuspendRecoveryObservation{Version: 1, Probe: q, RequestSHA256: q.SHA256(), Class: hostruntime.SuspendResidueOwnerLost, Residue: []hostruntime.SuspendResidueObject{}, ObservedAt: at}
+	d := hostruntime.SuspendResidueDisposalCommand{Version: 1, OperationID: strings.Repeat("d5", 16), Observation: o, IssuedAt: at.Add(time.Second)}
+	if !d.Valid() {
+		panic("invalid suspend residue disposal fixture")
+	}
+	return d
 }

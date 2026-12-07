@@ -115,6 +115,7 @@ var authzIdempotentActions = []string{
 	"machine.checkpoint.resume-dispose",
 	"machine.checkpoint.resume-retire",
 	"machine.checkpoint.suspend_abort",
+	"machine.checkpoint.suspend-residue-dispose",
 	"machine.create",
 	"machine.delete",
 	"machine.restore",
@@ -394,6 +395,11 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("checkpoint-cold-recover-contained"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_termination":true,"acknowledge_target_data_loss":true}`},
 	{Method: "POST", Path: authzMachine("checkpoint-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","retirement_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "GET", Path: authzMachine("checkpoint-resume-disposals/{id}"), Class: authzProject, AdminMember: true, ProbeMayRefuse: authzGhostIDRoutes["GET "+authzMachine("checkpoint-resume-disposals/{id}")]},
+	// CKP-105 follow-up S5b: the platform operator's R4 residue disposal.
+	// The fixture machine holds no R4 checkpoint: the authorized probe
+	// reaches the state check (409).
+	{Method: "POST", Path: authzMachine("checkpoint-suspend-residue-dispose"), Class: authzProject, AdminMember: true, Body: authzKey},
+	{Method: "GET", Path: authzMachine("checkpoint-suspend-residue-dispose"), Class: authzProject, AdminMember: true},
 	{Method: "POST", Path: authzMachine("checkpoint-resume-retire"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","historical_helper_sha256":"` + hex64a + `","historical_provenance_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recover"), Class: authzProject, AdminMember: true, Body: authzOrdinaryRecoverBody},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recovery-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","recovery_command_sha256":"` + hex64a + `","prior_execution_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},

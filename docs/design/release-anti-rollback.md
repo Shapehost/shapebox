@@ -11,7 +11,7 @@ start raise, the gauges and the diagnostics field (A3). No start refuses yet: th
 which needs Q2. The `path:line` citations below still refer to the base commit named here.
 
 Base: `codex/network-retention-integration` at `1b00d1c1` (after #734). Every `path:line`
-citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744).
+citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [REL-05](../security/findings-register.md#rel-05) (medium), "Release verification
 has no freshness or anti-rollback check". Sources: `docs/operator/known-gaps.md:18`,
@@ -44,21 +44,21 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | # | Fact | Where |
 | --- | --- | --- |
 | F1 | The signature authenticates bytes to a pinned key. It does not establish that a release is current. | `docs/signed-release-archives.md:7` |
-| F2 | The verifier requires the operator's expected version, OS and arch, and refuses a manifest that names another. A mirror cannot swap v1.2 in for a requested v1.4. It also cannot relabel a format-2 manifest as format 1 under the same signature. | `internal/release/manifest.go:51`, `internal/release/archive.go:52`, `internal/release/sbom_test.go:295` |
+| F2 | The verifier requires the operator's expected version, OS and arch, and refuses a manifest that names another. A mirror cannot swap v1.2 in for a requested v1.4. It also cannot relabel a format-2 manifest as format 1 under the same signature. | `internal/release/manifest.go:61`, `internal/release/archive.go:52`, `internal/release/sbom_test.go:295` |
 | F3 | An older signed release verifies when it is named explicitly. There is no freshness or anti-rollback guarantee. | `docs/signed-release-archives.md:19`, `docs/supported-versions.md:27` |
-| F4 | `compat.json` version 1 is a signed manifest entry with no epoch field. The strict reader accepts only version 1 and the canonical bytes, and refuses any unknown field. | `internal/release/compat.go:33-45`, `:54`, `:92-106` |
+| F4 | `compat.json` version 1 is a signed manifest entry with no epoch field. The strict reader accepts only version 1 and the canonical bytes, and refuses any unknown field. | `internal/release/compat.go:43-57`, `:54`, `:126-140` |
 | F5 | `node_rollback_floor` is a data-compatibility floor ("reads every byte this release writes"). It may not be newer than the release itself. | `internal/release/compat.go:91-95`, `docs/design/node-service-upgrade.md:703-708` |
-| F6 | The INS-01 floor rule: a downgrade target must be at or above the floor of every release that has run since the target last ran. The floors come from the installed chain's receipts, never from the target. Only the node enforces it. | `docs/design/node-service-upgrade.md:421-427`, `:703-708` |
-| F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:719-724` |
+| F6 | The INS-01 floor rule: a downgrade target must be at or above the floor of every release that has run since the target last ran. The floors come from the installed chain's receipts, never from the target. Only the node enforces it. | `docs/design/node-service-upgrade.md:422-428`, `:704-709` |
+| F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:720-725` |
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/vmctl/release.go:80-88`, `docs/design/node-service-upgrade.md:716-717` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:769-775` |
-| F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:101` |
-| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:460-464`, `docs/operator/upgrade.md:190-195` |
-| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:206-211` |
-| F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:61-71`, `:290` |
-| F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:424`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:374` |
-| F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/hostruntime/artifacts.go:8`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:146-152` |
-| F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:661` |
+| F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:109` |
+| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:476-480`, `docs/operator/upgrade.md:214-219` |
+| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:251-256` |
+| F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:62-72`, `:291` |
+| F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:425`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:387` |
+| F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/hostruntime/artifacts.go:8`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:152-158` |
+| F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:663` |
 
 ## 2. Threat and constraints
 
@@ -140,7 +140,7 @@ The floor is the highest epoch that has run.
 - The node agent and helper are one executable, but only the node agent reads the file. The
   helper still starts. A helper without a running node agent gets no grants.
 - The upgrade tools also derive the floor from the chain: the highest `security_epoch` over
-  every receipt with outcome `completed` (`docs/design/node-service-upgrade.md:869`). That
+  every receipt with outcome `completed` (`docs/design/node-service-upgrade.md:870`). That
   differs from the INS-01 data floor on purpose. The data floor counts every release whose
   helper ran, because that helper may have written bytes. The security floor counts only a
   release that passed health stage 2. An override record (§3.3) is part of the chain: the
@@ -148,7 +148,7 @@ The floor is the highest epoch that has run.
   the latest override. Older receipts stay in place for the data floor, which no override
   touches. The effective floor is the maximum of the chain and the file.
 - **Lifetime.** The file lives only as long as the agent state directory. Re-using a host
-  after revocation removes the whole directory (`docs/operator/nodes.md:207-211`), and a
+  after revocation removes the whole directory (`docs/operator/nodes.md:257-261`), and a
   fresh install starts a new chain. So a re-enrolled node starts at floor 0, whatever ran
   there before. That includes every node after a fenced CP restore, which revokes all
   nodes (§3.4). After that, only an operator `--min-security-epoch` (A6) or the CP (Q3) can
@@ -161,7 +161,7 @@ The floor is the highest epoch that has run.
   lowering function (§3.3).
 - In the `migrations.Apply` transaction, after the schema check, the CP refuses to start if
   its compiled epoch is below the row (`below_security_floor`). If its epoch is higher, it
-  raises the row. `vmctl bootstrap` applies migrations too (`cmd/vmctl/main.go:117`), so it
+  raises the row. `vmctl bootstrap` applies migrations too (`cmd/vmctl/main.go:127`), so it
   makes the same check.
 - Every CP binary older than this migration already refuses the database by F11. That covers
   C4 for pre-mechanism releases.
@@ -194,7 +194,7 @@ Nothing lowers the floor implicitly. The proposed override:
 - The node floor rises only once the apply reaches `completed` (stage 14), that is, after
   the new node agent ran and passed health stage 2 (§3.2). An automatic rollback happens
   before stage 11, so it never meets a raised floor. That stays true if INS-01 Q2 adds an
-  automatic rollback on a failed stage 2 (`docs/design/node-service-upgrade.md:860-862`),
+  automatic rollback on a failed stage 2 (`docs/design/node-service-upgrade.md:861-863`),
   because a failed stage 2 never reaches `completed`. Receipts that end `rolled_back`,
   `node_unverified` or `rollback_failed` do not count.
 - After stage 11, a way back needs an operator downgrade plan (INS-01). The plan must pass
@@ -214,7 +214,7 @@ Nothing lowers the floor implicitly. The proposed override:
   (#682, #726). The floor row is ordinary data in the backup, so a restore brings back the
   floor at backup time. A `pg_dump` archive loads table data before it creates
   triggers, so the "only rises" trigger does not block the restore. A backup taken with the
-  current release before an upgrade (`docs/operator/upgrade.md:206-210`) therefore holds
+  current release before an upgrade (`docs/operator/upgrade.md:251-255`) therefore holds
   the lower floor, and a DR restore of it runs the older CP, as today. Starting a newer CP on the
   restored database raises the row again. A fenced restore also revokes every node and
   writes fresh authority keys (K1, #698), so every node re-enrolls and starts at floor 0
@@ -225,7 +225,7 @@ Nothing lowers the floor implicitly. The proposed override:
 Every floor is an interlock against mistakes (§2), not a boundary against any of these:
 
 - **The node agent itself.** `DATA/service-agent` is owned by UID 61002 with mode 0700
-  (`internal/serviceinstall/apply.go:238`), and the agent runs as that user
+  (`internal/serviceinstall/apply.go:229`), and the agent runs as that user
   (`internal/serviceinstall/units.go:21-22`). So a compromised node agent can rewrite
   `security-floor.json`:
   - It can raise it, even to 65535. Every later release then refuses to start on that
@@ -256,7 +256,7 @@ Every floor is an interlock against mistakes (§2), not a boundary against any o
 | `upgrade-plan`, apply stage 1 (U3) | effective floor (§3.2) against the target's epoch, beside the INS-01 data floor | already refused as a target (`release_compat_missing`) |
 | node-agent start | compiled epoch against `security-floor.json`, then raise | a REV_S3 agent has no check and reports no epoch |
 | CP start | compiled epoch against the floor row, then raise | an older CP refuses the database through F11 |
-| CP fleet (**HUMAN**, Q3) | The node reports its epoch as an optional heartbeat capability (a REV_S3-era CP stores unknown capabilities unread, `docs/design/node-service-upgrade.md:882`). The CP shows it in the node listing and counts nodes below the CP's floor in a gauge. Enforcing more is Q3. Artifact-policy revocation (F15) already works today | reported as `unknown` and counted below any floor ≥ 1. Refuse or exempt is Q4 |
+| CP fleet (**HUMAN**, Q3) | The node reports its epoch as an optional heartbeat capability (a REV_S3-era CP stores unknown capabilities unread, `docs/design/node-service-upgrade.md:883`). The CP shows it in the node listing and counts nodes below the CP's floor in a gauge. Enforcing more is Q3. Artifact-policy revocation (F15) already works today | reported as `unknown` and counted below any floor ≥ 1. Refuse or exempt is Q4 |
 
 **Refuse vs warn.** A check that a person or tool asked to assert a floor refuses when the
 epoch is unknown, because epoch 0 is below every positive floor. A check that only reports

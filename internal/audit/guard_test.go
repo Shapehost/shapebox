@@ -61,6 +61,7 @@ var operationSites = map[string]string{
 	"internal/machines/checkpoint_ordinary_resume_disposal.go machine.checkpoint.ordinary-resume-dispose":                "checkpoint.dispose",
 	"internal/machines/checkpoint_ordinary_disposal_repair.go machine.checkpoint.ordinary-disposal-repair":               "checkpoint.repair",
 	"internal/machines/checkpoint_ordinary_cleanup_repair.go machine.checkpoint.ordinary-cleanup-repair":                 "checkpoint.repair",
+	"internal/machines/checkpoint_suspend_residue_disposal.go machine.checkpoint.suspend-residue-dispose":                "checkpoint.dispose",
 	"internal/machines/checkpoint_transition_admission.go machine.checkpoint-transition":                                 "checkpoint.transition via internal/machines/checkpoint_transition_transport.go admitCheckpointTransitionTx",
 	"internal/machines/checkpoint_transition_cancel.go machine.checkpoint-transition-cancel":                             "checkpoint.transition",
 	"internal/machines/checkpoint_transition_terminal.go machine.checkpoint-transition-terminal":                         "checkpoint.transition",

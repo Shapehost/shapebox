@@ -648,7 +648,7 @@ retained suspend intent, `<suspend>.suspend-abort-intent.json` and
 until slice S4 no control plane issues the command, so an upgraded helper
 behaves as before. Downgrade: once a helper has written either record, an
 older helper refuses that owner's checkpoint journal (it knows neither name),
-and so does the reboot inventory until slice S5 accepts the settled records.
+and so does the reboot inventory until slice S5a accepts the settled records.
 
 Migration `0093` (checkpoint damage diagnosis, register
 [CKP-10](../security/findings-register.md#ckp-10) slice S1,
@@ -668,9 +668,32 @@ control plane's holds either way. The new configuration key
 `checkpoint_damage` is optional ([checkpoint damage](checkpoint-damage.md)); an
 older release refuses it as an unknown field, so remove it before a rollback.
 
-Migration `0094` (control-plane abort of a failed checkpoint suspend,
+Migration `0094` (R4 residue disposal, register
+[CKP-105](../security/findings-register.md#ckp-105) follow-up slice S5b,
+[post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.5)
+adds the table `checkpoint_suspend_residue_disposals` (one platform-operator
+disposal per checkpoint, its command and, once delivered, the helper's
+receipt; a row guard refuses UPDATE of anything but the first receipt and
+DELETE, a statement guard refuses TRUNCATE) and the terminal checkpoint state
+`suspend_disposed`, which stays in `machine_checkpoint_active`. No existing
+column or row changes. An older control plane cannot start against the
+upgraded database. Upgrade the control plane, then the node agents and
+helpers together: the control plane admits a disposal only for a node that
+advertises `checkpoint_suspend_residue_disposal`, which a node agent of this
+release does when its helper socket is configured. The helper gains the
+routes `checkpoints/suspend-residue-dispose` and
+`checkpoints/suspend-residue-dispose-lookup`, the grant scope
+`linux_checkpoint_suspend_residue_disposal` and two journal records beside a
+retained suspend intent, `<suspend>.suspend-dispose-intent.json` and
+`<suspend>.suspend-failed.json`; the R4 probe now also names the jail outputs
+of a lost owner. Downgrade: once a helper has written either record, an older
+helper, reboot inventory or drain verifier refuses that owner's journal (they
+know neither name). The node agent's delivery journal is the new directory
+`checkpoint-suspend-disposals/` under its state directory. An `owner_lost` observation that an older (S2) helper recorded names no jail outputs; if the lost owner's jail outputs are still on disk, the disposal of that checkpoint refuses `observation stale`, and a held observation is never probed again ([post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.5).
+
+Migration `0095` (control-plane abort of a failed checkpoint suspend,
 register CKP-105 follow-up slice S4,
-[post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.5,
+[post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.6,
 [failed suspend abort](checkpoint-suspend-abort.md)) adds the checkpoint states
 `suspend_aborting` and `suspend_aborted` to the `machine_checkpoints` state
 CHECK and `suspend_aborting` to the unique `machine_checkpoint_active` index

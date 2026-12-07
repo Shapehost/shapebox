@@ -458,9 +458,9 @@ manifest) means a plan got further than the refusal; stop and report.
      `987` and the node as `61002` (all four IDs); exe `186efc53…` and
      `5a629e1d…`;
    - `owned_processes=3`: exactly the three main PIDs. The payload counts only
-     processes in the cgroups of the r2 tool's `ownedCgroups`
-     (`internal/m3teardown/teardown.go:299`) or below them; a test keeps its
-     `OWNED` list equal to that line;
+     processes in the cgroups of the teardown tool's `ownedCgroups` (since
+     r4, #501, assigned by `Use`: `internal/m3teardown/spec.go:434`) or below
+     them; a test keeps its `OWNED` list equal to that assignment;
    - the unrelated object store (section `== agents-cloud-local-object-store.service`):
      `ActiveState=active`, `MainPID` the object store (1011 on 17 and
      19 November, boot `d7a1d856…`),
@@ -842,7 +842,7 @@ in [B.2r step 2](#b2r-rerun-after-the-refused-19-november-plan), with the same
 `MainPID` as the B.3 observation; the three runtime roots `absent`. The
 installation does not create, adopt or change the object store or its account.
 UID/GID 61003 stays taken, so the shipped CP sysusers file allocates another
-system ID (`scripts/lab/m3_lab02_install.py:409`; 987 on 18 November). Read the
+system ID (`scripts/lab/m3_lab02_install.py:412`; 987 on 18 November). Read the
 fresh CP ID from the `cp-prepare` receipt; do not assume 987.
 
 ### D.2 Route account and tunnel
@@ -1879,7 +1879,7 @@ the report. Deleting snapshots or backups is outside this step.
 | O-3 | Rebuild the minimal Linux rootfs (and `--network-rebind`/`--preview` variants) with the new agent | only matters for non-M3 workflows |
 | O-4 | `observe-terminal.sh`: **done.** The database selection came with PR #452 (optional `DB=` from the `cp-prepare` receipt; see H2). The lab-tooling maintenance after #471/#472 reads the NODE row from `node_inventory` (`inventory_state`, raw `stored_state` beside it) and adds the `node_qualifications` times ([observation report](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) | none: its rows in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins) were pinned at merge `f01b9f1d` (PR #476) |
 | O-5 | Commit a `slot-chain.sh` equivalent (wait for `rotation.last`, then `gate-watch.sh`, then `run.sh` once) | the operator runs E.6 by hand, as the procedure already describes |
-| O-6 | **Done in source by teardown revision r3: see [Fresh-cycle 2 teardown](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3); the lab run waits for its pins PR, H2′, H3′ and H6′.** Original item: a reviewed teardown revision for the fresh installation (new journal, receipts, anchors). Keep the object store (`agents-cloud-local-object-store.service`, `agents-cloud-store` 61003, `/var/lib/agents-cloud-local-store`, `/var/lib/agents-cloud/local-object-store` and its backing file) as an unrelated, preserved lab prerequisite, as r2 does (`plan.go:502`, `checkUnrelated`). Take the CP UID/GID from the fresh `cp-prepare` receipt, not r2's fixed 987. Keep `observe-service-cgroups.sh`'s `OWNED` equal to the new tool's `ownedCgroups`. Bind the fresh install tool, not 18 November's: `internal/m3teardown`'s `ToolSHA256` (`6754ca3c…`), `ToolTestSHA256` and `ToolDir` (`m3-install-6754ca3c-20261118`) describe the torn-down installation only. The fresh tool is `scripts/lab/m3_lab02_install.py` `f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee` (P-7, merge `990e7a1e`), with tests `13386d66164db140dd30b2ce2953c3ae6a9a9b65666349a505bc96c079ef2589`, in `/opt/agents-cloud-lab/m3-install-<TOOL8>-<DAY of D>`; freeze those bytes as new testdata, as `testdata/install-20261118/` does for the old run. Its `node-prepare` receipt adds `relay_project_percent` (`checkReceipts` decodes receipts leniently, so r2 is unaffected; bind the value in the new revision) | needed before M5 reuses the fixed service identity |
+| O-6 | **Done in source by teardown revision r3: see [Fresh-cycle 2 teardown](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3); the lab run waits for its pins PR, H2′, H3′ and H6′.** Original item: a reviewed teardown revision for the fresh installation (new journal, receipts, anchors). Keep the object store (`agents-cloud-local-object-store.service`, `agents-cloud-store` 61003, `/var/lib/agents-cloud-local-store`, `/var/lib/agents-cloud/local-object-store` and its backing file) as an unrelated, preserved lab prerequisite, as r2 does (`internal/m3teardown/plan.go:726`, `checkUnrelated`). Take the CP UID/GID from the fresh `cp-prepare` receipt, not r2's fixed 987. Keep `observe-service-cgroups.sh`'s `OWNED` equal to the new tool's `ownedCgroups`. Bind the fresh install tool, not 18 November's: `internal/m3teardown`'s `ToolSHA256` (`6754ca3c…`), `ToolTestSHA256` and `ToolDir` (`m3-install-6754ca3c-20261118`) describe the torn-down installation only. The fresh tool is `scripts/lab/m3_lab02_install.py` `f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee` (P-7, merge `990e7a1e`), with tests `13386d66164db140dd30b2ce2953c3ae6a9a9b65666349a505bc96c079ef2589`, in `/opt/agents-cloud-lab/m3-install-<TOOL8>-<DAY of D>`; freeze those bytes as new testdata, as `testdata/install-20261118/` does for the old run. Its `node-prepare` receipt adds `relay_project_percent` (`checkReceipts` decodes receipts leniently, so r2 is unaffected; bind the value in the new revision) | needed before M5 reuses the fixed service identity |
 
 ## Gap list: human-only vs delegate
 

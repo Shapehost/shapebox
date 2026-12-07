@@ -19,7 +19,7 @@ This page covers four things:
 
 | Component | Credential | Calls it makes | Where |
 | --- | --- | --- | --- |
-| Every node with `publication_reconciliation` | One access key per destination, in the protected backend file (`credentials_file`). The installer gives every node the same path. | `PutObject` with `If-None-Match: *`, `GetObject`; at most every 6 h, whenever the control plane has no collection for it, `ListMultipartUploads` and `AbortMultipartUpload` for uploads older than 24 h (stale multipart sweep, `internal/nodeclient/publication_collection.go:21-24`, `:68`); as collector also `DeleteObject` and `ListObjectsV2`. With `publication_bucket_check`: `GetBucketVersioning`, `GetObjectLockConfiguration` | `internal/publicationconfig/config.go:125` (`Load`), `internal/serviceinstall/publication_config.go:90`, `internal/serviceinstall/apply.go:461`, `cmd/node-agent/main.go:271` |
+| Every node with `publication_reconciliation` | One access key per destination, in the protected backend file (`credentials_file`). The installer gives every node the same path. | `PutObject` with `If-None-Match: *`, `GetObject`; at most every 6 h, whenever the control plane has no collection for it, `ListMultipartUploads` and `AbortMultipartUpload` for uploads older than 24 h (stale multipart sweep, `internal/nodeclient/publication_collection.go:21-24`, `:69`); as collector also `DeleteObject` and `ListObjectsV2`. With `publication_bucket_check`: `GetBucketVersioning`, `GetObjectLockConfiguration` | `internal/publicationconfig/config.go:140` (`Load`), `internal/serviceinstall/publication_config.go:90`, `internal/serviceinstall/apply.go:344`, `cmd/node-agent/main.go:276` |
 | `control-plane-recovery` (artifact verification) | The same backend files, given with `--publication-backend` | `GetObject` only | `cmd/control-plane-recovery/main.go:202`, `internal/cprecovery/artifacts.go:297` |
 | The control plane service | None. It records manifest digests and hands out collection plans, but never contacts the bucket. | — | — |
 
@@ -34,7 +34,7 @@ credential must be allowed to delete.
 | --- | --- | --- |
 | `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:262`; callers `internal/snapshotpublication/engine.go:97`, `:118`, `versioned.go:54`, `:85` |
 | `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:289`, `:325` |
-| `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; every node, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:220`; caller `internal/nodeclient/publication_collection.go:246`, cadence and age `:21-24`, `:226` |
+| `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; every node, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:220`; caller `internal/nodeclient/publication_collection.go:252`, cadence and age `:21-24`, `:232` |
 
 The product itself never overwrites an object. The only deletions are
 collections, which the control plane plans and pins.
@@ -47,7 +47,7 @@ are their content digests.
 
 | Action by a writer | Detected? | Where |
 | --- | --- | --- |
-| Overwrite a chunk | Yes, refused on every read: chunk hash and full disk hash (`ErrIntegrity`) | `internal/snapshotexport/stream.go:148` (`Reconstruct`), `compressed.go:397` |
+| Overwrite a chunk | Yes, refused on every read: chunk hash and full disk hash (`ErrIntegrity`) | `internal/snapshotexport/stream.go:148` (`Reconstruct`), `compressed.go:401` |
 | Overwrite a manifest, even with another canonical manifest bound to the same source | Yes, refused before any output write: the digest differs from the control-plane pin (`ErrConflict`) | `internal/snapshotpublication/versioned.go:217`, `internal/nodeclient/publication_restore.go:253`, `:288`, `internal/cprecovery/artifacts.go:297` |
 | Roll an object back to an older version (versioned bucket: delete the newest version) | Same as overwrite: the older bytes are refused | as above |
 | Delete a chunk or manifest | Reported missing (`ErrNotFound`) **only when read**: at restore, at control-plane recovery verification, or at collection. Without versioning, the data cannot be recovered. | as above |
@@ -275,7 +275,7 @@ and lifecycle expiration is performed by the provider, not by a principal.
 
 At most every 6 h, when it has no collection, every node aborts multipart uploads older than 24 hours whose keys are under
 the destination prefix and have the publication shape
-(`internal/snapshotstore/maintenance.go:148`; cadence and age `internal/nodeclient/publication_collection.go:21-24`, `:226`; the store itself refuses an age under one hour). The product never makes
+(`internal/snapshotstore/maintenance.go:148`; cadence and age `internal/nodeclient/publication_collection.go:21-24`, `:232`; the store itself refuses an age under one hour). The product never makes
 multipart uploads itself, so this only reclaims space left by interrupted
 third-party tooling. A key under a look-alike prefix (`PREFIXd/...`, `PREFIX`
 without its slash, a sibling installation) is never aborted.

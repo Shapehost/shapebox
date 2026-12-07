@@ -2,7 +2,7 @@
 
 **Status:** investigation and design proposal (#628). It answers the claim
 in #627 ("This should be verified and tracked separately"). Read at
-`0996befc` (`codex/network-retention-integration`). Where `REV_S3`
+`0996befc` (`codex/network-retention-integration`). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit. Where `REV_S3`
 `3cadf7d1` differs, this doc says so. No lab access and no PG run was used for
 §1–§6. Everything there comes from reading the code. **A.1 (the control-plane
 part) is implemented for the release after `REV_S3`**, migration `0069`; see
@@ -15,13 +15,13 @@ archive) is implemented too, in [Implementation of A.2](#implementation-of-a2)
 The node side moved after the freeze (the malformed-reply and unknown-key
 changes), so at `3cadf7d1`:
 
-| Cited here (at `0996befc`) | At `3cadf7d1` |
+| At `0996befc` (this doc's original base) | At `3cadf7d1` |
 | --- | --- |
-| `nodeclient/qualification.go:101-107` (`qualificationRefusal`) | `:86-92` |
-| `nodeclient/qualification.go:283-288` (`qualificationHeartbeatError`) | `:140-145` |
-| `nodeclient/qualification.go:544` / `:555` / `:558` | `:370` / `:381` / `:384` |
-| `nodeclient/recovery.go:369-375` (archive cap) | `:259-265` |
-| `cmd/node-agent/main.go:601` / `:630` | `:590` / `:620` (`:559` and `:568` are the same) |
+| `nodeclient/qualification.go:101-107` at `0996befc` (`qualificationRefusal`) | `:86-92` at `3cadf7d1` |
+| `nodeclient/qualification.go:283-288` at `0996befc` (`qualificationHeartbeatError`) | `:140-145` at `3cadf7d1` |
+| `nodeclient/qualification.go:544` at `0996befc` / `:555` at `0996befc` / `:558` at `0996befc` | `:370` at `3cadf7d1` / `:381` at `3cadf7d1` / `:384` at `3cadf7d1` |
+| `nodeclient/recovery.go:369-375` at `0996befc` (archive cap) | `:259-265` at `3cadf7d1` |
+| `cmd/node-agent/main.go:601` at `0996befc` / `:630` at `0996befc` | `:590` at `3cadf7d1` / `:620` at `3cadf7d1` (`:559` at `3cadf7d1` and `:568` at `3cadf7d1` are the same) |
 
 The behaviour is the same at both: the 409 is non-retryable
 (`nodeclient/client.go`, `Retryable` only for 429 and 5xx), so it becomes
@@ -61,10 +61,10 @@ must ship in the same release (§3).
   then `if count >= 1024 || pending { return ErrUnavailable }`. The count
   covers all rows of the node: every epoch, accepted, unaccepted-expired and
   retired.
-- `internal/httpapi/nodes.go:475-476`: `ErrUnavailable` → **HTTP 409
+- `internal/httpapi/nodes.go:543-544`: `ErrUnavailable` → **HTTP 409
   `unavailable`**. This is the same body as a stale heartbeat
-  (`enrollment/qualification.go:50`), an expired or retired replayed key
-  (`:82`) or a pending challenge, so an operator cannot tell them apart.
+  (`enrollment/qualification.go:51`), an expired or retired replayed key
+  (`:83`) or a pending challenge, so an operator cannot tell them apart.
 - There is no SQL constraint. Migration `0006` has no CHECK on the number of
   rows. Nothing deletes a row: `grep DELETE FROM node_qualifications` finds
   nothing in code, migrations or scripts. Outside tests and docs, the table
@@ -72,8 +72,8 @@ must ship in the same release (§3).
   retirement `UPDATE`s), `internal/machines` (reads only), migrations
   `0006`–`0008` (schema and the inventory view) and three lab read scripts.
   No `cmd/` admin tool, r4 or the purge tool touches it, and its FK to
-  `nodes` has no `ON DELETE`. `qualification_recovery.go:100` only
-  sets `retired_at`. `docs/operator/nodes.md:363` documents "never deletes
+  `nodes` has no `ON DELETE`. `qualification_recovery.go:111` only
+  sets `retired_at`. `docs/operator/nodes.md:668` documents "never deletes
   these rows" as a property. `build-execution.md:284` listed the limit back in
   M1 ("Safe retention remains necessary … 1,024 qualification rows/node").
 - #557 and #577 (`36399907`, `f5950659`) changed only `internal/hostruntime`
@@ -86,20 +86,20 @@ must ship in the same release (§3).
 ### What happens at the cap (today, and at `REV_S3`)
 
 1. Renewal 1,025: `prepareQualificationLocked` archives progress 1,024
-   (`nodeclient/qualification.go:558`, `accepted_renewal`), makes a new key
+   (`nodeclient/qualification.go:722`, `accepted_renewal`), makes a new key
    and posts the challenge. The CP answers 409.
-2. `qualificationRefusal` (`:101-107`) maps a non-retryable 4xx to
-   `qualificationRefused`. `qualificationHeartbeatError` (`:283-288`) wraps it
+2. `qualificationRefusal` (`:157-167`) maps a non-retryable 4xx to
+   `qualificationRefused`. `qualificationHeartbeatError` (`:395-400`) wraps it
    as `QualificationDeferred`. `main.go:568/600` treats it as an accepted
    heartbeat. The log says: `Qualification refused by control plane; not
    Ready, repeating the same request at the next heartbeat: qualification
    challenge refused by control plane (HTTP 409)`.
 3. On every later heartbeat the agent sends the same key, which is refused
    again. No new row and no new archive are written.
-4. `RotationDue`/`Rotate` (`main.go:559`, `rotation.go:265-283`) run before
+4. `RotationDue`/`Rotate` (`cmd/node-agent/main.go:605`, `nodeclient/rotation.go:270-288`) run before
    the heartbeat and never consult qualification. `enrollment/rotation.go`
    has no row cap. **The certificate keeps rotating.**
-5. Within 15 minutes of the last acceptance (`qualification.go:165`), the CP
+5. Within 15 minutes of the last acceptance (`internal/enrollment/qualification.go:190`), the CP
    shows `Validating`. Every reader that requires `node_inventory.state='Ready'`
    or a current qualification refuses: admission, restart, delivery,
    checkpoint resume and transition, snapshot and publication restore, guest
@@ -111,10 +111,10 @@ must ship in the same release (§3).
 
 ## 2. Renewal cadence and days to the cap
 
-- The acceptance is valid for 15 min (`qualification.go:165`).
+- The acceptance is valid for 15 min (`internal/enrollment/qualification.go:190`).
 - The agent renews when `now + 1 min ≥ ValidUntil`
-  (`nodeclient/qualification.go:555`). It checks once per loop iteration, and
-  there are 30 s (`main.go:30`) after each iteration's work.
+  (`nodeclient/qualification.go:719`). It checks once per loop iteration, and
+  there are 30 s (`cmd/node-agent/main.go:30`) after each iteration's work.
 - So the next challenge comes 14 min 0–32 s after acceptance, and the
   challenge to acceptance takes the smoke time S.
 - Observed at M-B (`m5-node-renewal-crash.md` §1):
@@ -147,15 +147,15 @@ node can add up to ≈ 3.2 MB a day.
 
 ## 3. The second cap: node-local `qualification-history`
 
-`internal/nodeclient/recovery.go:369-375` (`:259-263` at `3cadf7d1`):
+`internal/nodeclient/recovery.go:369-375` at `0996befc` (`:259-263` at `3cadf7d1`):
 `archiveQualification` refuses to write a new archive once
 `<state>/qualification-history` holds 1,024 entries. Each renewal and each
-generation change writes one archive (`qualification.go:544`, `:558`).
+generation change writes one archive (`internal/nodeclient/qualification.go:708`, `:722`).
 Nothing prunes this directory.
 
 The refusal is a **plain error**, not a typed deferral. It comes back from
 `prepareQualificationLocked` through `qualify`, and
-`qualificationHeartbeatError` passes it through unchanged. `main.go:630`
+`qualificationHeartbeatError` passes it through unchanged. `cmd/node-agent/main.go:696`
 then returns it because it is neither accepted nor retryable. The agent
 **exits 1**. The next start finds the same full directory and exits again,
 until systemd's start limit stops the unit. Rotation stops, and the 1-h
@@ -172,7 +172,7 @@ changes while the progress holds only a key (the challenge was refused, for
 example a stale-generation 409, or the CP was unreachable). Each such
 archive moves the node-local cap one renewal **ahead** of the CP cap, and
 then the fatal cap is hit first. Explicit retirement
-(`qualification-recover`, `recovery.go:206`) also writes an archive, so at
+(`qualification-recover`, `internal/nodeclient/recovery.go:209`) also writes an archive, so at
 the node-local cap the recovery command fails too.
 
 Three paths reach it:
@@ -194,9 +194,9 @@ Three paths reach it:
 | Reader | Needs |
 | --- | --- |
 | `nodes.qualification_id` FK (`0006:23`) and every `JOIN … q.id=n.qualification_id` | The current row |
-| `Challenge` idempotence (`:76`), `QualificationStatus`/`RetireQualification` (`qualification_recovery.go:31`) | The row of the key the node holds. The node holds one key, always its newest. With no row, recovery ends typed as `qualificationRecordMissing` / `errQualificationKeyUnknown` (`recovery.go:272-289`). That is safe, but it needs inspection, so the newest rows must never be removed |
-| `restart_generation.go:26` | The newest accepted row per `(node, generation_sha256)` |
-| `reboot_ownership.go:49`, `checkpoint_transition_preparation.go:140` | At least one accepted row per `(node, generation_sha256, receipt->'host_generation')`, **retired rows included** |
+| `Challenge` idempotence (`:76`), `QualificationStatus`/`RetireQualification` (`qualification_recovery.go:35`) | The row of the key the node holds. The node holds one key, always its newest. With no row, recovery ends typed as `qualificationRecordMissing` / `errQualificationKeyUnknown` (`internal/nodeclient/recovery.go:487-506`). That is safe, but it needs inspection, so the newest rows must never be removed |
+| `restart_generation.go:28` | The newest accepted row per `(node, generation_sha256)` |
+| `reboot_ownership.go:56`, `machines/checkpoint_transition_preparation.go:156` | At least one accepted row per `(node, generation_sha256, receipt->'host_generation')`, **retired rows included** |
 | Multi-generation v3 completeness (`design/multi-generation-reboot-contract.md` §4, Proposed) | `DISTINCT generation_sha256` of accepted rows per old boot, retired and expired rows included. One anchor per generation keeps that set unchanged |
 | `observe-qualification.sh:591-593`, `observe-terminal.sh:81` | The newest **40** rows (`ORDER BY issued_at DESC LIMIT 40`) and the pending ones (`LIMIT 8`). A keep window smaller than 40 only shortens their output, but the runbook compares these rows across windows, so keep at least 40 |
 | Node-local `qualification-history` | No product reader: only `archiveQualification` itself (replay check) and the lab `service_split_smoke.py` read it |
@@ -204,11 +204,11 @@ Three paths reach it:
 
 ## 5. Impact on `REV_S3` and M5
 
-- `REV_S3` `3cadf7d1` has the same code (`count >= 1024` at `:95`, archive cap
-  at `recovery.go:259`, the same cadence). The defect is in the frozen release.
+- `REV_S3` `3cadf7d1` has the same code (`count >= 1024` at `:95` at `3cadf7d1`, archive cap
+  at `nodeclient/recovery.go:259` at `3cadf7d1`, the same cadence). The defect is in the frozen release.
 - **The runbook's premise is wrong.**
-  - `m5-lab02-installed-transition.md` ("REV_S3 time bound", `:7159` at
-    `0996befc`) drops the 10-day window from D.7 "for W2″–W6", because #557
+  - `docs/runbooks/m5-lab02-installed-transition.md:7159` at
+    `0996befc` ("REV_S3 time bound") drops the 10-day window from D.7 "for W2″–W6", because #557
     and #577 removed the lane-journal ceiling.
   - `m5-rev-s-review.md:1242` concludes the same ("is **not** needed").
   - Both analyses covered only the helper's journal and pool. The CP row cap
@@ -251,7 +251,7 @@ Three paths reach it:
 | Option | Verdict |
 | --- | --- |
 | **A. CP retention of superseded rows with continuity anchors, plus node-local archive retention** | **Recommended** |
-| B. Per-epoch cap (`count … AND epoch=$current`) | **Rejected.** The CP epoch moves only on a generation change (`store.go:294`) or a certificate recovery (`certificate_recovery.go:241`). Renewals on one generation share an epoch, so the cap is still reached after 10.3 days |
+| B. Per-epoch cap (`count … AND epoch=$current`) | **Rejected.** The CP epoch moves only on a generation change (`internal/enrollment/store.go:372`) or a certificate recovery (`internal/enrollment/certificate_recovery.go:249`). Renewals on one generation share an epoch, so the cap is still reached after 10.3 days |
 | C. Rolling-rate cap (for example ≤ 256 new challenges per 24 h) instead of a lifetime cap | Useful **with** A, as the abuse bound the lifetime cap was standing in for. On its own the table still grows without bound |
 | D. Longer acceptance validity | Only postpones the cap, and weakens readiness freshness. Rejected |
 
@@ -274,7 +274,7 @@ A row is removed only if **all** of these hold:
 5. it is not an **anchor**. An anchor is the newest accepted row
    (retired rows included) for each distinct
    `(generation_sha256, receipt->'host_generation')` of the node. That keeps
-   the results of `restart_generation.go:26`, both `EXISTS` checks and the v3
+   the results of `restart_generation.go:28`, both `EXISTS` checks and the v3
    `DISTINCT` set unchanged;
 6. it is not retired. Retired rows are rare (one per operator recovery) and
    are recovery evidence, kept like #557's fences.
@@ -292,7 +292,7 @@ is not enough (review, #628):
   normal operation (rule 2 keeps its newest), but a rolled-back or restored
   state directory would. The invariant "one key, one challenge, forever"
   should not depend on that.
-- `QualificationStatus` (`qualification_recovery.go:31`) for a pruned key
+- `QualificationStatus` (`qualification_recovery.go:35`) for a pruned key
   would answer "no row", which the node reports as `qualificationRecordMissing`
   ("another or restored control-plane database"). That message would be
   wrong.
@@ -332,7 +332,7 @@ new row's `INSERT`.
   state removes about one row per challenge.
 
 **Crash safety.** It is all one PG transaction under the node's identity
-lock, the `nodes` row `FOR UPDATE` (`enrollment/rotation.go:16`
+lock, the `nodes` row `FOR UPDATE` (`enrollment/rotation.go:19`
 `lockIdentity`). That lock serializes with heartbeat, rotation, accept,
 retire and revocation, so a crash rolls back everything, tombstones
 included. A replayed key is the newest row (rule 2) and never a victim, so
@@ -343,7 +343,7 @@ the set cannot change during the prune. A reader's statement sees the
 table either before or after the delete, and both give the same answer.
 
 The same `nodes` row lock is also taken by machine paths (admission's
-`FOR UPDATE SKIP LOCKED` at `internal/machines/admission.go:224`, the
+`FOR UPDATE SKIP LOCKED` at `internal/machines/admission.go:231`, the
 checkpoint cancel, cleanup and recovery paths). A long prune would make
 admission skip the node and delay those paths, so the 64-row bound matters.
 Use a bounded `DELETE … WHERE id IN (SELECT … LIMIT 64) RETURNING *` into
@@ -460,9 +460,9 @@ Branch `codex/cp-qualification-row-retention`, for the release after `REV_S3`
   within 24 h cannot have been pruned, because its `expires_at` is later still.
   Order: pending (`unavailable`), cap, rate. A replay of an issued key is
   answered before all three.
-- **Readers.** Restart (`restart_generation.go:26`), reboot ownership
-  (`reboot_ownership.go:49`), transition preparation
-  (`checkpoint_transition_preparation.go:140`), the multi-generation
+- **Readers.** Restart (`restart_generation.go:28`), reboot ownership
+  (`reboot_ownership.go:56`), transition preparation
+  (`machines/checkpoint_transition_preparation.go:156`), the multi-generation
   `DISTINCT` set, recovery status, `observe-qualification.sh:591` (40 newest)
   and `:593` (pending) are checked in PG against a ledger of every issued
   challenge (below). Every other reader joins only the current row. G8

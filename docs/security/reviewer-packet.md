@@ -13,15 +13,15 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:539`). The threat model
+  model not done" (`docs/security/findings-register.md:541`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: the owner. On 2026-12-05 the owner answered G3 with "I review it
   myself": the owner is reviewer and signer for beta. This is recorded as a
   limitation, a self-review rather than an independent one. Decisions brief
   item 8 had recommended "Name a reviewer and a date; give them the threat
-  model §8 checklist and the two designs" (`docs/decisions-brief.md:150`), and
-  G3 "one external or second reviewer" (`docs/decisions-brief.md:444-445`).
+  model §8 checklist and the two designs" (`docs/decisions-brief.md:152`), and
+  G3 "one external or second reviewer" (`docs/decisions-brief.md:446-447`).
 
 ## 1. What the review is asked to produce
 
@@ -33,8 +33,17 @@ outcomes in the [findings register](findings-register.md), the
      (`docs/design/multi-generation-reboot-contract.md:1112-1130`). Its steps 3
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
-     (`docs/design/checkpoint-damaged-recovery.md:514-555`; brief S5);
-   - the audit log's security questions (brief K8, `docs/decisions-brief.md:222`;
+     (`docs/design/checkpoint-damaged-recovery.md:522-602`; brief S5): the
+     owner decided all four (Q6 on 2026-12-05; Q3, Q5 and Q8 on 2026-12-06),
+     so the reviewer confirms or reopens each answer. Q3: a second, distinct
+     platform administrator confirms the destructive D4 and D7 disposals.
+     Q5: a D4 or D7 opens a security incident and puts the node into
+     maintenance mode, while a cold restart from the source owner's pair
+     stays allowed. Q6: no old-boot cold recovery until the reboot contract
+     review. Q8: a content match authenticates existing checkpoints; a
+     disk-seal digest for new ones is a later slice. Only Q10 (a damaged
+     ownership journal) is still open;
+   - the audit log's security questions (brief K8, `docs/decisions-brief.md:224`;
      [design](../design/audit-log.md)).
 3. A second look at the 49 risks the owner accepted on 2026-12-05 (§6 below),
    reopening any that the review does not support (M7-06).
@@ -66,8 +75,8 @@ which the review gives input but does not decide.
 
 | Surface | Where it starts | Tests that cover it |
 | --- | --- | --- |
-| Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:136` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:633`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:647`, PostgreSQL) |
-| Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:419`) |
+| Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:136` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:641`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:651`, PostgreSQL) |
+| Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:451`) |
 | Node agent to root helper | `internal/localhelper/peer_linux.go:13` (peer UID); `internal/executiongrant/grant.go:205` (`Verify`) | SEC-15 restart-replay suites ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)) |
 | Guest (untrusted) to host | `internal/guestprotocol/README.md`; the host network policy `internal/hostruntime/network_policy.go` | `docs/testing/fuzzing.md` (SEC-14); `internal/hostruntime/network_policy_adversarial_test.go` |
 | Preview origin | `internal/previewgateway/gateway.go:134` (`ServeHTTP`) | B8 rows of the threat model |
@@ -83,9 +92,9 @@ which the review gives input but does not decide.
    after them.
 3. Skim the two designs that wait on you: the
    [multi-generation reboot contract](../design/multi-generation-reboot-contract.md)
-   (§4 authority model, §6 threat analysis at `:868`, §9 questions at `:1097`)
+   (§4 authority model, §6 threat analysis at `docs/design/multi-generation-reboot-contract.md:874`, §9 questions at `:1112`)
    and [damaged-checkpoint recovery](../design/checkpoint-damaged-recovery.md)
-   (§5 safety rules, §6 questions at `docs/design/checkpoint-damaged-recovery.md:512`).
+   (§5 safety rules, §6 questions at `docs/design/checkpoint-damaged-recovery.md:520`).
 4. Choose the boundaries you want to test yourself first. The authorization
    matrix and its guards are the broadest single check of B1–B3.
 5. Book the lab dependencies in §7 with the coordinator, if you want to watch
@@ -122,7 +131,7 @@ The closest baseline is the threat model's last source sync, PR
 - **Lab tooling only**: the M5 lab teardown routes (#802, #810, #814, #816,
   #820) and purge binding (#823). #802 adds two read-only helpers to product
   packages whose only caller is the lab teardown
-  (`internal/m3teardown/m5_host_linux.go:409`).
+  (`internal/m3teardown/m5_host_linux.go:411`).
 - **Register**: no SEC or BRW row changed status in this window. CKP-99 was
   fixed and CKP-106 added.
 
@@ -162,30 +171,31 @@ Blockers 9–11 (DR, soak, capacity) are operational.
 
 **[SEC] decisions in the decisions brief.** The owner decides them. Reviewer
 input is requested where a design asks for it. On 2026-12-05 the owner decided
-all of them as the brief recommends, except S5 Q3, Q5 and Q8, which wait on
-this review; A1 still needs the IdP name and N4 the domain name.
+all of them as the brief recommends, and S5 Q3, Q5 and Q8 on 2026-12-06
+("Accept all three (Recommended)"); A1 still needs the IdP name and N4 the
+domain name.
 
 | Brief entry | IDs | Line |
 | --- | --- | --- |
-| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:165` |
-| K2 Authority key custody | D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1 | `:162` |
-| K3 Node CA lifetime and the OPS-36 interim path | OPS-05 Q3, OPS-36 | `:173` |
-| K4 Rotation mechanics | OPS-05 Q4, Q6, Q7 | `:183` |
-| K5 Fenced restore key disposition | OPS-05 Q5, Q5a, Q5b | `:188` |
-| K6 K7 successor key in beta | OPS-05 Q8 | `:193` |
-| K7 Anti-rollback policy | REL-05 Q1–Q6 | `:199` |
-| K8 Audit log security design | SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12 | `:207` |
-| S1 Object store contract | D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1 | `:222` |
-| S5 Damaged checkpoint security questions | CKP-10 Q3, Q5, Q6, Q8 | `:238` |
-| N1 Guest egress model | SEC-06, SEC-25 | `:252` |
-| N3 Interrupted-create safety rules | LNX-18, LNX-19, CKP-02 Q2 | `:261` |
-| N4 Preview domain checklist | SEC-08, D-04, BRW-01 | `:268` |
-| U1 Node upgrade policy core | INS-01 Q1, Q2, Q3, Q5 | `:286` |
-| U2 Upgrade scope extras | INS-01 Q3b, Q4, Q6, Q8, Q9 | `:293` |
-| U3 Failed installation teardown | CKP-02 Q1, Q3, Q4, Q5, Q7 | `:296` |
-| A1 IdP, MFA strength and password sessions | INS-02, INS-05, INS-13, D-04 | `:315` |
+| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:167` |
+| K2 Authority key custody | D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1 | `docs/decisions-brief.md:179` |
+| K3 Node CA lifetime and the OPS-36 interim path | OPS-05 Q3, OPS-36 | `docs/decisions-brief.md:190` |
+| K4 Rotation mechanics | OPS-05 Q4, Q6, Q7 | `docs/decisions-brief.md:200` |
+| K5 Fenced restore key disposition | OPS-05 Q5, Q5a, Q5b | `docs/decisions-brief.md:205` |
+| K6 K7 successor key in beta | OPS-05 Q8 | `docs/decisions-brief.md:210` |
+| K7 Anti-rollback policy | REL-05 Q1–Q6 | `docs/decisions-brief.md:216` |
+| K8 Audit log security design | SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12 | `docs/decisions-brief.md:224` |
+| S1 Object store contract | D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1 | `docs/decisions-brief.md:239` |
+| S5 Damaged checkpoint security questions (decided 2026-12-05/06) | CKP-10 Q3, Q5, Q6, Q8 | `docs/decisions-brief.md:255` |
+| N1 Guest egress model | SEC-06, SEC-25 | `docs/decisions-brief.md:280` |
+| N3 Interrupted-create safety rules | LNX-18, LNX-19, CKP-02 Q2 | `docs/decisions-brief.md:289` |
+| N4 Preview domain checklist | SEC-08, D-04, BRW-01 | `docs/decisions-brief.md:296` |
+| U1 Node upgrade policy core | INS-01 Q1, Q2, Q3, Q5 | `docs/decisions-brief.md:314` |
+| U2 Upgrade scope extras | INS-01 Q3b, Q4, Q6, Q8, Q9 | `docs/decisions-brief.md:321` |
+| U3 Failed installation teardown | CKP-02 Q1, Q3, Q4, Q5, Q7 | `docs/decisions-brief.md:324` |
+| A1 IdP, MFA strength and password sessions | INS-02, INS-05, INS-13, D-04 | `docs/decisions-brief.md:343` |
 
-The brief's N2 (SEC-59, SEC-75; `:257-259`) is not marked [SEC], but it
+The brief's N2 (SEC-59, SEC-75; `docs/decisions-brief.md:285-287`) is not marked [SEC], but it
 changes deny-probe evidence and guest flow limits. The threat model lists
 SEC-59 as §5 item 19. SEC-59 no longer waits on an accept-or-`icmp_error_drops`
 decision: the coordinator chose option B on 3 December 2026 and
@@ -207,12 +217,12 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 `accepted-risk` rows. The history of the count before that: the register summary
 (`docs/security/findings-register.md:92`), its human-decision table
 (`docs/security/findings-register.md:206`) and the decisions brief
-(`docs/decisions-brief.md:453`) all counted 51 proposals. The brief's table used to list
+(`docs/decisions-brief.md:455`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
 [#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
 and this PR corrected both figures from the rows. The groups and
-recommendations below are the brief's (`docs/decisions-brief.md:451-468`).
+recommendations below are the brief's (`docs/decisions-brief.md:453-470`).
 
 | Group (brief) | Rows | Brief recommendation (accepted 2026-12-05 unless noted) |
 | --- | --- | --- |
@@ -234,18 +244,18 @@ lab plan starts every LW window after M5 W6 ([lab evidence plan](../lab-evidence
 "Inputs and assumptions"). Item 4's node CA part, the drill of the interim
 [node CA replacement runbook](../runbooks/node-ca-replacement.md)
 ([OPS-36](findings-register.md#ops-36)), is LW12, not LW10. LW12 needs LW11
-(the 72 h soak), H-KEY and H-VM2 (`docs/lab-evidence-plan.md:106`).
+(the 72 h soak), H-KEY and H-VM2 (`docs/lab-evidence-plan.md:177`).
 
 | Window | Rows | What it shows | Procedure | Prerequisites and blockers |
 | --- | --- | --- | --- | --- |
-| **LW6** Hostile guest network (`docs/lab-evidence-plan.md:100`) | [SEC-25](findings-register.md#sec-25), [SEC-02](findings-register.md#sec-02) part, LNX-03 part | A real Firecracker guest on lab02 tries ARP, IP and MAC spoofing, fragments, IPv4 options, IPv6 and neighbour discovery, metadata, inter-tenant and host access, and pushes the per-guest limits. Each attempt has an expected drop and counter, and a second tenant must be unaffected. Threat model §5 items 1–3 | [LW6 runbook](../runbooks/lw6-hostile-guest-network.md): **NOT DRILLED** (`docs/runbooks/lw6-hostile-guest-network.md:3`). It needs a reviewed guest probe binary for the raw-frame cases (gap G1) and a pinned host-side probe payload for B11, inbound from the host (`docs/runbooks/lw6-hostile-guest-network.md:173-176`) | LW1 (release N installed). The N1 egress decision comes **after** this run (brief N1). 5–7 h on lab02 |
-| **LW10** Resilience drills, no reboot (`docs/lab-evidence-plan.md:104`) | [SEC-27](findings-register.md#sec-27), OPS-21, OPS-20 part | Execution-key rotation and node certificate rotation on an installed node, plus partition, database outage, object-store outage and node drain, with the original signer preserved across key replacement. Threat model §5 item 4 | [Resilience drills](../runbooks/resilience-drills.md) with `cmd/lab-resilience-drill`: specification ready, no drill run on an installed host (`docs/runbooks/resilience-drills.md:5`) | LW9; **H-KEY** (key custody for the drills, `docs/lab-evidence-plan.md:63`) and **H-OBJ** (a lab object store, `:60`); **H-VM2** for the drain (`:59`). 1–1.5 days |
+| **LW6** Hostile guest network (`docs/lab-evidence-plan.md:100`) | [SEC-25](findings-register.md#sec-25), [SEC-02](findings-register.md#sec-02) part, LNX-03 part | A real Firecracker guest on lab02 tries ARP, IP and MAC spoofing, fragments, IPv4 options, IPv6 and neighbour discovery, metadata, inter-tenant and host access, and pushes the per-guest limits. Each attempt has an expected drop and counter, and a second tenant must be unaffected. Threat model §5 items 1–3 | [LW6 runbook](../runbooks/lw6-hostile-guest-network.md): **NOT DRILLED** (`docs/runbooks/lw6-hostile-guest-network.md:3`). It needs a reviewed guest probe binary for the raw-frame cases (gap G1) and a pinned host-side probe payload for B11, inbound from the host (`docs/runbooks/lw6-hostile-guest-network.md:238-241`) | LW1 (release N installed). The N1 egress decision comes **after** this run (brief N1). 5–7 h on lab02 |
+| **LW10** Resilience drills, no reboot (`docs/lab-evidence-plan.md:175`) | [SEC-27](findings-register.md#sec-27), OPS-21, OPS-20 part | Execution-key rotation and node certificate rotation on an installed node, plus partition, database outage, object-store outage and node drain, with the original signer preserved across key replacement. Threat model §5 item 4 | [Resilience drills](../runbooks/resilience-drills.md) with `cmd/lab-resilience-drill`: specification ready, no drill run on an installed host (`docs/runbooks/resilience-drills.md:5`) | LW9; **H-KEY** (key custody for the drills, `docs/lab-evidence-plan.md:116`) and **H-OBJ** (a lab object store, `:112`); **H-VM2** for the drain (`:59`). 1–1.5 days |
 
 Other lab windows touch security rows but are not prerequisites for the
 threat-model review: LW3 for [BRW-16](findings-register.md#brw-16) and the
-SEC-28 part (`docs/lab-evidence-plan.md:97`), and LW15 for
+SEC-28 part (`docs/lab-evidence-plan.md:168`), and LW15 for
 [SEC-26](findings-register.md#sec-26), managed Android ADB
-(`docs/lab-evidence-plan.md:114`).
+(`docs/lab-evidence-plan.md:191`).
 
 A review can sign off on the source and design before LW6, LW10 and LW12 run.
 In that case it should list §5 items 1, 3 and 4 as conditions, and the rows
@@ -270,7 +280,7 @@ This extends the tracker's milestone sign-off template
 - Commands, test names and run IDs, and the observed results:
 - §8 checklist, one line per item: confirmed / changed / rejected, with reason:
 - Reboot contract Q1–Q11: answer for each, or "deferred" with the blocked step:
-- CKP-10 Q3, Q5, Q6, Q8: answer for each:
+- CKP-10 Q3, Q5, Q6, Q8 (decided by the owner): confirm or reopen each:
 - Audit log security questions (brief K8): answer for each:
 - Accepted risks (49 accepted by the owner 2026-12-05, plus SEC-87 and SEC-88):
   confirm / reopen per row, or per group with the exceptions listed:

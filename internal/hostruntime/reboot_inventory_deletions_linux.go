@@ -354,9 +354,9 @@ func (s *recoveryInventorySnapshot) fileNames(prefix string) map[string]bool {
 }
 
 // deletedOwnerSettledSuspends reports, by name only, a deleted owner whose
-// checkpoint families are the settled suspend abort closure alone (CKP-105
-// S5a): persistent-checkpoints holds whole triples of suspend intent, abort
-// intent and abort receipt and nothing else, and the capture staging and
+// checkpoint families are the settled suspend closure alone (CKP-105 S5a,
+// S5b): persistent-checkpoints holds whole settled suspends (a settled abort
+// or a settled failure, settledSuspendShape) and nothing else, and the capture staging and
 // store roots, if present, are empty. The records themselves are bound by
 // inspectSuspendAborts, and an unsettled suspend still refuses there.
 func (s *recoveryInventorySnapshot) deletedOwnerSettledSuspends(base string) bool {
@@ -364,7 +364,7 @@ func (s *recoveryInventorySnapshot) deletedOwnerSettledSuspends(base string) boo
 	if _, ok := s.dirs[journal]; !ok {
 		return false
 	}
-	ids := map[string]int{}
+	var leaves []string
 	for name := range s.dirs {
 		for _, family := range []string{"persistent-checkpoints", "checkpoint-captures", "checkpoint-artifacts"} {
 			if strings.HasPrefix(name, base+family+"/") {
@@ -381,27 +381,18 @@ func (s *recoveryInventorySnapshot) deletedOwnerSettledSuspends(base string) boo
 		if strings.HasPrefix(name, base+"checkpoint-captures/") || strings.HasPrefix(name, base+"checkpoint-artifacts/") {
 			return false
 		}
-		leaf, ok := strings.CutPrefix(name, journal+"/")
-		if !ok {
-			continue
-		}
-		matched := false
-		for _, suffix := range []string{suspendAbortIntentSuffix, suspendAbortReceiptSuffix, suspendIntentSuffix} {
-			if id, cut := strings.CutSuffix(leaf, suffix); cut && operationPattern.MatchString(id) {
-				ids[id]++
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return false
+		if leaf, ok := strings.CutPrefix(name, journal+"/"); ok {
+			leaves = append(leaves, leaf)
 		}
 	}
-	if len(ids) == 0 {
+	// CKP-105 S5b: a settled failure (the R4 residue disposal) is a settled
+	// shape too; its owner was dead and the delete removed it.
+	sets, ok := settledSuspendNameSets(leaves)
+	if !ok || len(sets) == 0 {
 		return false
 	}
-	for _, n := range ids {
-		if n != 3 {
+	for _, set := range sets {
+		if settledSuspendShape(set) == "" {
 			return false
 		}
 	}

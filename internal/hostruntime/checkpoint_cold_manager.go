@@ -306,7 +306,7 @@ func (f *PersistentFleet) coldRecoverCheckpointReceipt(ctx context.Context, c Ch
 	if e = writeExclusive(filepath.Join(old.p.Workspace, "persistent-checkpoints"), c.Abort.Command.Resume.Identity.OperationID+".cold-claim.json", c); e != nil {
 		return z, e
 	}
-	if e = writeExclusive(f.dir, id+".json", v); e != nil {
+	if e = f.writeRoute(id, v); e != nil {
 		return z, e
 	}
 	m, e := f.manager(v)
