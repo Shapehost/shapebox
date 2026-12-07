@@ -834,7 +834,9 @@ owner decisions of §8. It changes no guest and releases nothing.
   bounded `Inspect`, `checkpoint_suspend_recovery_live_linux.go`), then the durable half (S0), and
   classifies with `classifySuspendResidue`. The route `checkpoints/suspend-recovery-probe` answers
   `SuspendRecoveryObservation`, or 409 `suspend recovery probe undecided` while `Inspect` is
-  unanswered.
+  unanswered. A failed pidfd poll is also undecided, never an exit: the poll retries `EINTR`
+  (`pidfdExited`, `internal/hostruntime/pidfd_probe_linux.go`), because reading a pending signal as
+  an exit made a live owner look lost ([LNX-23](../security/findings-register.md#lnx-23)).
 - **Grant scope** `linux_checkpoint_suspend_recovery_probe`: the probe digest, the node, the
   suspend's node generation and the **suspend** operation. Added to the SEC-15 matrices: the
   executiongrant family matrix, the part 4 helper route matrix (a ninth route), and a part 5 test

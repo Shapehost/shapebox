@@ -88,8 +88,7 @@ func (s *persistentSession) checkpointPaused(ctx context.Context) error {
 	if s.stopped || s.pidfd < 0 || s.jailfd < 0 {
 		return ErrRecoveryRequired
 	}
-	poll := []unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}
-	if n, e := unix.Poll(poll, 0); e != nil || n != 0 {
+	if exited, e := s.pidfdExited(); e != nil || exited {
 		return ErrRecoveryRequired
 	}
 	v, e := s.client.Inspect(ctx)
@@ -99,7 +98,7 @@ func (s *persistentSession) checkpointPaused(ctx context.Context) error {
 	if e = verifyRuntimeIsolation(s.proc, s.jail, s.cg, s.ns, s.p, &s.evidence); e != nil {
 		return e
 	}
-	if n, e := unix.Poll(poll, 0); e != nil || n != 0 {
+	if exited, e := s.pidfdExited(); e != nil || exited {
 		return ErrRecoveryRequired
 	}
 	return nil
@@ -318,7 +317,7 @@ func (s *persistentSession) CheckpointRuntimeIdentity(ctx context.Context) (chec
 	if e != nil || cg != s.ownership.Cgroup {
 		return z, ErrRecoveryRequired
 	}
-	if n, e := unix.Poll([]unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}, 0); e != nil || n != 0 {
+	if exited, e := s.pidfdExited(); e != nil || exited {
 		return z, ErrRecoveryRequired
 	}
 	return checkpoint.RuntimeIdentity{OperationID: s.id, CommandSHA256: s.ownership.CommandSHA256, HostBootID: s.ownership.BootID, PID: process.PID, StartTicks: process.StartTicks, CgroupDevice: cg.Device, CgroupInode: cg.Inode}, nil

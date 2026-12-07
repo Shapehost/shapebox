@@ -83,6 +83,7 @@ type persistentSession struct {
 	id, work, jail, cg, namespace, ns, proc, vsock string
 	command                                        *exec.Cmd
 	pidfd                                          int
+	pidfdPoll                                      pidfdPoller // nil: the real poll (LNX-23 tests inject EINTR)
 	jailfd                                         int
 	client                                         *firecracker.Client
 	done                                           chan error
@@ -497,12 +498,11 @@ func (s *persistentSession) Inspect(ctx context.Context) (Evidence, error) {
 	if s.stopped || s.pidfd < 0 {
 		return s.evidence, ErrRecoveryRequired
 	}
-	poll := []unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}
-	n, e := unix.Poll(poll, 0)
+	exited, e := s.pidfdExited()
 	if e != nil {
 		return s.evidence, ErrRecoveryRequired
 	}
-	if n != 0 {
+	if exited {
 		// A readable pidfd is an exited owner: classify it, still fail closed.
 		return s.evidence, s.vmmExitError()
 	}
@@ -517,9 +517,9 @@ func (s *persistentSession) Inspect(ctx context.Context) (Evidence, error) {
 	if s.serial.over() {
 		return s.evidence, errors.New("serial output bound exceeded")
 	}
-	if n, e = unix.Poll(poll, 0); e != nil {
+	if exited, e = s.pidfdExited(); e != nil {
 		return s.evidence, ErrRecoveryRequired
-	} else if n != 0 {
+	} else if exited {
 		return s.evidence, s.vmmExitError()
 	}
 	return s.evidence, nil
