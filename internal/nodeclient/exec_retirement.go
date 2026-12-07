@@ -232,5 +232,5 @@ func collectRetiredExecsAt(dir *os.File, entries []guestexec.RetirementEntry) er
 			return e
 		}
 	}
-	return dir.Sync()
+	return syncJournal(dir)
 }

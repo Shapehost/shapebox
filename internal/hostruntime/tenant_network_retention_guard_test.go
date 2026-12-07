@@ -20,7 +20,7 @@ import (
 // here: like #557, a reader outside the fleet lock must take the pool lock,
 // and every reader must accept each T0-T4 state the tenant prune leaves.
 var tenantPoolReaders = map[string]string{
-	"internal/hostruntime/network_pool_linux.go:createPoolJournal":                                                          "R1 pool directory primitive for the writer (writePool): created and opened by descriptor beneath the pinned workspace (SEC-90)",
+	"internal/hostruntime/network_pool_linux.go:createPoolBeneath":                                                          "R1 pool directory primitive for the writer (writePool, through createPoolJournal): created and opened by descriptor beneath the pinned workspace (SEC-90)",
 	"internal/hostruntime/network_pool_linux.go:openPoolBeneath":                                                            "R1 pool directory primitive (createPoolJournal for writePool, openPoolJournal for readPoolRecordBytes): opens and checks the pool directory below the pinned workspace descriptor (SEC-86, SEC-90)",
 	"internal/hostruntime/network_pool_linux.go:readPool":                                                                   "R1 readPool: midpoints through poolRetiring",
 	"internal/hostruntime/network_pool_linux.go:readPoolRecords":                                                            "R1 readPoolRecords: wrapper of readPoolRecordBytes",

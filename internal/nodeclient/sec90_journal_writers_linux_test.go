@@ -72,12 +72,13 @@ func sec90SuspendDisposal(t *testing.T, completed bool) suspendDisposalRecord {
 	return r
 }
 
-// sec90NodeWriters are the writers SEC-90 slice 1 moved onto descriptors.
-// Each one rewrites the record its fixture published (the checkpoint
-// compaction and the exec retirement collection rewrite it and then remove
-// it), so the journal stays bounded however many calls a race makes.
+// sec90NodeWriters are the writers SEC-90 moved onto descriptors: slice 1's
+// here, then slice 2's (sec90Slice2NodeWriters). Each one rewrites the
+// record its fixture published (the checkpoint compaction and the exec
+// retirement collection rewrite it and then remove it), so the journal
+// stays bounded however many calls a race makes.
 func sec90NodeWriters() []hostpathtest.Reader {
-	return []hostpathtest.Reader{
+	return append([]hostpathtest.Reader{
 		{Name: "checkpoint-save", Build: func(t *testing.T) hostpathtest.Record {
 			c, s := sec65Client(t), sec90CheckpointState()
 			return sec90Record(t, c, "checkpoints", s.key()+".json", func() error { return c.saveCheckpoint(s) })
@@ -144,7 +145,7 @@ func sec90NodeWriters() []hostpathtest.Reader {
 			s := fileState{Version: 1, ID: command.FileID, Hash: hash, ExpiresAt: command.ExpiresAt, PrivateUntil: command.PayloadExpiresAt(), Intent: true, Command: &command, Result: &result, ResultHash: fileResultHash(result)}
 			return sec90Record(t, c, "guest-files", command.FileID+".json", func() error { return c.saveFile(s) })
 		}},
-	}
+	}, sec90Slice2NodeWriters()...)
 }
 
 // No node journal writer is a known loser: SEC-90 creates and opens each

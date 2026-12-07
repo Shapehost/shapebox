@@ -52,58 +52,35 @@ func (c *Client) saveSnapshot(s snapshotState) error {
 	if !validSnapshotState(s) {
 		return errors.New("invalid snapshot inbox state")
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, "snapshots")
-	if err := c.ensureCommandInbox(dir); err != nil {
+	// The inbox is created, checked and written by descriptor beneath the
+	// pinned state directory (SEC-90).
+	dir, err := c.ensureCommandJournal("snapshots")
+	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, s.Command.OperationID+".json")
-	if _, err := readFileState(path); err != nil && !os.IsNotExist(err) {
+	defer dir.Close()
+	name := s.Command.OperationID + ".json"
+	if _, err := readFileStateAt(dir, name); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	raw, err := json.Marshal(s)
 	if err != nil || len(raw) > 65536 {
 		return errors.New("invalid snapshot inbox size")
 	}
-	f, err := os.CreateTemp(dir, ".pending-")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if err = f.Chmod(0600); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err = f.Write(raw); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(name, path); err != nil {
-		return err
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, name, raw)
 }
 func (c *Client) readSnapshots(ctx context.Context) (map[string]snapshotState, error) {
 	out := map[string]snapshotState{}
-	dir := filepath.Join(c.cfg.StateDirectory, "snapshots")
-	if err := commandDirectorySafe(dir); os.IsNotExist(err) {
+	// The inbox is read, repaired and fsynced by descriptor beneath the
+	// pinned state directory (SEC-90).
+	dir, err := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "snapshots"))
+	if os.IsNotExist(err) {
 		return out, nil
 	} else if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := f.ReadDir(snapshotInboxLimit*2 + 1)
-	f.Close()
+	defer dir.Close()
+	entries, err := dir.ReadDir(snapshotInboxLimit*2 + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
@@ -114,13 +91,12 @@ func (c *Client) readSnapshots(ctx context.Context) (map[string]snapshotState, e
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		path := filepath.Join(dir, entry.Name())
-		raw, err := readFileState(path)
+		raw, err := readFileStateAt(dir, entry.Name())
 		if err != nil {
 			return nil, err
 		}
 		if strings.HasPrefix(entry.Name(), ".pending-") {
-			if err = os.Remove(path); err != nil {
+			if err = unlinkJournalAt(dir, entry.Name()); err != nil {
 				return nil, err
 			}
 			continue
@@ -134,7 +110,7 @@ func (c *Client) readSnapshots(ctx context.Context) (map[string]snapshotState, e
 	if len(out) > snapshotInboxLimit {
 		return nil, errors.New("snapshot identity retention bound reached")
 	}
-	return out, syncQualificationDir(dir)
+	return out, syncJournal(dir)
 }
 func (c *Client) flushSnapshot(ctx context.Context, s snapshotState) error {
 	if s.Completion != nil {

@@ -121,7 +121,7 @@ the independent-host proof.
   `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:192-196`). Object
   keys are a closed set of patterns (`internal/snapshotstore/s3.go:152-160`).
 - **Pinned restore.** The node authenticates the manifest against the CP pin before it creates
-  scratch files (`internal/nodeclient/publication_restore.go:247-255`). The engine restores from
+  scratch files (`internal/nodeclient/publication_restore.go:245-253`). The engine restores from
   that single verified read (`internal/snapshotpublication/engine.go:213-216`).
 - **Helper-owned import.** Managed restore writes disks through `begin`/`write`/`seal` grants
   (`internal/executiongrant/publication_restore.go:9-11`), with a durable prepared record and
@@ -1082,7 +1082,7 @@ durable disks remains a later extension (§11).
 (the managed-restore pattern, `internal/executiongrant/publication_restore.go:9-11`):
 
 1. The node fetches the DCM once and authenticates it against the command's DCM pin before
-   anything else (as `internal/nodeclient/publication_restore.go:247-255` does). It checks the
+   anything else (as `internal/nodeclient/publication_restore.go:245-253` does). It checks the
    embedded local manifest pin, then decodes and compares the local manifest with the command's.
 2. `begin`: the helper creates an import staging directory for K's checkpoint ID with a durable
    import intent. The intent binds the command digest, the attempt ID, M′ and T's current
@@ -1334,7 +1334,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
   (`docs/design/checkpoint-post-pause-recovery.md:608-610`).
 - **No new field on an existing strictly decoded response.** The node agent decodes every
   `/v1/nodes/checkpoints/*` response with unknown fields refused
-  (`internal/nodeclient/checkpoint_io.go:138`, `internal/nodeclient/commands.go:113-115`), and
+  (`internal/nodeclient/checkpoint_io.go:138`, `internal/nodeclient/commands.go:118-120`), and
   those responses embed `machines.CheckpointOperation` (for example
   `internal/nodeclient/checkpoint.go:1010`). `vmctl user checkpoint-command-hash` decodes the same
   type strictly too (`internal/userclient/checkpoint_command_hash.go:176-177`). A `durability`

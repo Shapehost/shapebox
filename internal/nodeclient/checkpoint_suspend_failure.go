@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -59,21 +60,19 @@ var (
 	resumeDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
-func (c *Client) suspendFailurePath(sha string) string {
-	return filepath.Join(c.cfg.StateDirectory, suspendFailureDirectory, sha+".json")
-}
-
 // readSuspendFailure returns the retained-suspend record of this suspend
 // state, if any. A record that does not decode strictly or names another
-// checkpoint is an error: the delivery stops rather than guess.
+// checkpoint is an error: the delivery stops rather than guess. The record
+// is read by descriptor beneath the pinned state directory (SEC-90).
 func (c *Client) readSuspendFailure(s checkpointState) (*suspendFailureRecord, error) {
-	dir := filepath.Join(c.cfg.StateDirectory, suspendFailureDirectory)
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, suspendFailureDirectory))
+	if os.IsNotExist(e) {
 		return nil, nil
 	} else if e != nil {
 		return nil, e
 	}
-	raw, e := readCommandFile(c.suspendFailurePath(s.SHA256))
+	defer dir.Close()
+	raw, e := readCommandFileAt(dir, s.SHA256+".json")
 	if os.IsNotExist(e) {
 		return nil, nil
 	}
@@ -88,16 +87,19 @@ func (c *Client) readSuspendFailure(s checkpointState) (*suspendFailureRecord, e
 }
 
 // saveSuspendFailure writes r durably (temporary file, fsync, rename,
-// directory fsync), bounded by suspendFailureRecordLimit.
+// directory fsync), bounded by suspendFailureRecordLimit, below the
+// directory's descriptor, created and opened beneath the pinned state
+// directory (SEC-90).
 func (c *Client) saveSuspendFailure(r suspendFailureRecord) error {
 	if !r.valid() {
 		return errors.New("invalid checkpoint suspend failure record")
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, suspendFailureDirectory)
-	if e := c.ensureCommandInbox(dir); e != nil {
+	dir, e := c.ensureCommandJournal(suspendFailureDirectory)
+	if e != nil {
 		return e
 	}
-	entries, e := os.ReadDir(dir)
+	defer dir.Close()
+	entries, e := dir.ReadDir(-1)
 	if e != nil {
 		return e
 	}
@@ -118,45 +120,26 @@ func (c *Client) saveSuspendFailure(r suspendFailureRecord) error {
 	if e != nil {
 		return e
 	}
-	f, e := os.CreateTemp(dir, ".pending-")
-	if e != nil {
-		return e
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	defer f.Close()
-	if e = f.Chmod(0600); e != nil {
-		return e
-	}
-	if _, e = f.Write(raw); e != nil {
-		return e
-	}
-	if e = f.Sync(); e != nil {
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	if e = os.Rename(name, c.suspendFailurePath(r.CommandSHA256)); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, r.CommandSHA256+".json", raw)
 }
 
 // pruneSuspendFailures removes the records whose suspend has no checkpoint
 // journal record any more (keys lists the live journal keys), so the
-// directory never outlives the work it describes.
+// directory never outlives the work it describes. The directory is listed,
+// pruned and fsynced below its descriptor (SEC-90).
 func (c *Client) pruneSuspendFailures(keys map[string]checkpointState) error {
-	dir := filepath.Join(c.cfg.StateDirectory, suspendFailureDirectory)
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, suspendFailureDirectory))
+	if os.IsNotExist(e) {
 		return nil
 	} else if e != nil {
 		return e
 	}
-	entries, e := os.ReadDir(dir)
+	defer dir.Close()
+	entries, e := dir.ReadDir(-1)
 	if e != nil {
 		return e
 	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	changed := false
 	for _, entry := range entries {
 		name := entry.Name()
@@ -169,13 +152,13 @@ func (c *Client) pruneSuspendFailures(keys map[string]checkpointState) error {
 		if _, live := keys["suspend-"+strings.TrimSuffix(name, ".json")]; live {
 			continue
 		}
-		if e = os.Remove(filepath.Join(dir, name)); e != nil {
+		if e = unlinkJournalAt(dir, name); e != nil {
 			return e
 		}
 		changed = true
 	}
 	if changed {
-		return syncQualificationDir(dir)
+		return syncJournal(dir)
 	}
 	return nil
 }

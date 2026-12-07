@@ -67,10 +67,15 @@ func (c *Client) ReceiveCommand(ctx context.Context) (*machines.CommandReceipt, 
 	if e != nil {
 		return nil, e
 	}
-	if e = c.ensureCommandInbox(dir); e != nil {
+	// The inbox is created, checked and written by descriptor beneath the
+	// pinned state directory, and the receipt lands next to its command
+	// (SEC-90).
+	inbox, e := c.ensureCommandJournal("command-inbox")
+	if e != nil {
 		return nil, e
 	}
-	if e = writeCommandImmutable(dir, command.OperationID+".command.json", body); e != nil {
+	defer inbox.Close()
+	if e = writeImmutableAt(inbox, command.OperationID+".command.json", body); e != nil {
 		return nil, e
 	}
 	var receipt machines.CommandReceipt
@@ -85,7 +90,7 @@ func (c *Client) ReceiveCommand(ctx context.Context) (*machines.CommandReceipt, 
 	if e != nil {
 		return nil, e
 	}
-	if e = writeCommandImmutable(dir, command.OperationID+".receipt.json", raw); e != nil {
+	if e = writeImmutableAt(inbox, command.OperationID+".receipt.json", raw); e != nil {
 		return nil, e
 	}
 	return &receipt, nil
@@ -122,58 +127,9 @@ func decodeCommandFile(data []byte, value any) error {
 	return nil
 }
 
-// commandDirectorySafe checks a journal directory, a direct child of the
-// state directory, and that the state directory is still an owned,
-// non-symlink directory (SEC-65): a state root swapped for a link or for
-// another user's directory is refused rather than followed. Open checks its
-// mode once.
-func commandDirectorySafe(path string) error {
-	if e := stateDirectoryCurrent(filepath.Dir(path)); e != nil {
-		return e
-	}
-	st, e := os.Lstat(path)
-	if e != nil {
-		return e
-	}
-	owner, ok := st.Sys().(*syscall.Stat_t)
-	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0700 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errUnsafeCommandInbox
-	}
-	return nil
-}
-
-func stateDirectoryCurrent(path string) error {
-	st, e := os.Lstat(path)
-	if e != nil {
-		return e
-	}
-	owner, ok := st.Sys().(*syscall.Stat_t)
-	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errUnsafeStateDirectory
-	}
-	return nil
-}
-func (c *Client) ensureCommandInbox(dir string) error {
-	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
-		return e
-	}
-	if e := commandDirectorySafe(dir); e != nil {
-		return e
-	}
-	// A prior call may have created the directory but failed before publishing
-	// its parent entry durably. Re-sync that entry on every retry before ACK.
-	return syncQualificationDir(c.cfg.StateDirectory)
-}
-func readCommandFile(path string) ([]byte, error) {
-	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if e != nil {
-		return nil, e
-	}
-	return readCommandRecord(os.NewFile(uintptr(fd), path))
-}
-
-// readCommandFileAt is readCommandFile for the record name below the journal
-// directory descriptor (SEC-86).
+// readCommandFileAt reads the command record name below the journal
+// directory descriptor (SEC-86): opened without following a symlink and
+// without blocking, then checked on its descriptor.
 func readCommandFileAt(dir *os.File, name string) ([]byte, error) {
 	f, e := openJournalAt(dir, name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
@@ -209,18 +165,23 @@ func (c *Client) readCommandInbox(dir string) (map[string]machines.Command, map[
 	node := c.nodeID()
 	commands := map[string]machines.Command{}
 	receipts := map[string]machines.CommandReceipt{}
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The inbox is read by descriptor beneath the pinned state directory
+	// (SEC-90).
+	inbox, e := openCommandJournal(dir)
+	if os.IsNotExist(e) {
 		return commands, receipts, nil
 	} else if e != nil {
 		return nil, nil, e
 	}
-	entries, e := os.ReadDir(dir)
-	if e != nil {
+	defer inbox.Close()
+	entries, e := inbox.ReadDir(2049)
+	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, nil, e
 	}
 	if len(entries) > 2048 {
 		return nil, nil, errors.New("command inbox exceeds bound")
 	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	for _, entry := range entries {
 		name := entry.Name()
 		var id string
@@ -230,7 +191,7 @@ func (c *Client) readCommandInbox(dir string) (map[string]machines.Command, map[
 			if !qualificationHex32.MatchString(id) {
 				return nil, nil, errors.New("invalid command record name")
 			}
-			data, e := readCommandFile(filepath.Join(dir, name))
+			data, e := readCommandFileAt(inbox, name)
 			if e != nil {
 				return nil, nil, e
 			}
@@ -244,7 +205,7 @@ func (c *Client) readCommandInbox(dir string) (map[string]machines.Command, map[
 			if !qualificationHex32.MatchString(id) {
 				return nil, nil, errors.New("invalid receipt record name")
 			}
-			data, e := readCommandFile(filepath.Join(dir, name))
+			data, e := readCommandFileAt(inbox, name)
 			if e != nil {
 				return nil, nil, e
 			}
@@ -267,43 +228,4 @@ func (c *Client) readCommandInbox(dir string) (map[string]machines.Command, map[
 		}
 	}
 	return commands, receipts, nil
-}
-func writeCommandImmutable(dir, name string, data []byte) error {
-	path := filepath.Join(dir, name)
-	fd, e := syscall.Open(path, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW, 0600)
-	if os.IsExist(e) {
-		old, e := readCommandFile(path)
-		if e != nil {
-			return e
-		}
-		if !bytes.Equal(old, data) {
-			return errors.New("immutable command record conflict")
-		}
-		fd, e = syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-		if e != nil {
-			return e
-		}
-		f := os.NewFile(uintptr(fd), path)
-		defer f.Close()
-		if e = f.Sync(); e != nil {
-			return e
-		}
-		return syncQualificationDir(dir)
-	}
-	if e != nil {
-		return e
-	}
-	f := os.NewFile(uintptr(fd), path)
-	if _, e = f.Write(data); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Sync(); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
 }

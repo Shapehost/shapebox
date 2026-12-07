@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,14 +39,17 @@ func (c *Client) CommandInboxRecords() (commands, receipts int, err error) {
 // opens or parses records, so it is safe beside a running agent and reveals no
 // operation content. A missing inbox counts as empty.
 func CommandInboxRecords(stateDirectory string) (commands, receipts int, err error) {
-	dir := filepath.Join(stateDirectory, "command-inbox")
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The inbox is listed by descriptor beneath the pinned state directory
+	// (SEC-90).
+	dir, e := openCommandJournal(filepath.Join(stateDirectory, "command-inbox"))
+	if os.IsNotExist(e) {
 		return 0, 0, nil
 	} else if e != nil {
 		return 0, 0, e
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	defer dir.Close()
+	entries, err := dir.ReadDir(2049)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return 0, 0, err
 	}
 	if len(entries) > 2048 {
