@@ -84,10 +84,22 @@ func newCheckpointDeletedInventory(t *testing.T, variant string) checkpointDelet
 	}
 	f := checkpointDeletedInventory{q: q, suspended: suspended, abort: abort}
 	manifest := suspended.Manifest
-	// The capture staging the suspend leaves beside the published store:
-	// root-owned copies equal to the manifest, which the delete removes
-	// under its exact-inode plan.
-	capture := filepath.Join(f.base(), "checkpoint-captures", manifest.CheckpointID)
+	stageCheckpointCapture(t, f.base(), manifest)
+	if _, e := InspectRecoveryInventory(context.Background(), q); e != nil {
+		t.Fatal("owner before its checkpoint delete refused", e)
+	}
+	src := suspended.Command.Source
+	f.command = CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("7", 32), MachineID: src.MachineID, NodeID: q.NodeID, NodeGenerationSHA256: q.OldGeneration.hash(), StartOperationID: src.StartOperationID, StartCommandSHA256: src.StartCommandSHA256, DiskOwnerOperationID: src.DiskOwnerOperationID, ProfileSHA256: src.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256()}}, Abort: abort}
+	f.result = runCheckpointDelete(t, fleet, f.command)
+	return f
+}
+
+// stageCheckpointCapture writes the capture staging a suspend leaves beside
+// the published store: root-owned copies equal to the manifest, which the
+// delete removes under its exact-inode plan.
+func stageCheckpointCapture(t *testing.T, base string, manifest checkpoint.Manifest) {
+	t.Helper()
+	capture := filepath.Join(base, "checkpoint-captures", manifest.CheckpointID)
 	if e := os.MkdirAll(capture, 0700); e != nil {
 		t.Fatal(e)
 	}
@@ -101,21 +113,21 @@ func newCheckpointDeletedInventory(t *testing.T, variant string) checkpointDelet
 		}
 		file.Close()
 	}
-	if _, e := InspectRecoveryInventory(context.Background(), q); e != nil {
-		t.Fatal("owner before its checkpoint delete refused", e)
-	}
-	src := suspended.Command.Source
-	f.command = CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("7", 32), MachineID: src.MachineID, NodeID: q.NodeID, NodeGenerationSHA256: q.OldGeneration.hash(), StartOperationID: src.StartOperationID, StartCommandSHA256: src.StartCommandSHA256, DiskOwnerOperationID: src.DiskOwnerOperationID, ProfileSHA256: src.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256()}}, Abort: abort}
-	if !f.command.Valid() {
+}
+
+// runCheckpointDelete runs the real writer (CleanupCheckpoint) for c through
+// the owner's manager, built exactly as the fleet's checkpoint admission
+// builds it.
+func runCheckpointDelete(t *testing.T, fleet *PersistentFleet, c CheckpointCleanupCommand) CheckpointCleanupResult {
+	t.Helper()
+	if !c.Valid() {
 		t.Fatal("invalid checkpoint delete command")
 	}
-	// The owner's manager, built exactly as the fleet's checkpoint
-	// admission builds it, runs the real writer (CleanupCheckpoint).
 	entries, e := fleet.entries()
 	if e != nil {
 		t.Fatal(e)
 	}
-	source, ok := entries[src.DiskOwnerOperationID]
+	source, ok := entries[c.DiskOwnerOperationID]
 	if !ok {
 		t.Fatal("owner route")
 	}
@@ -127,15 +139,15 @@ func newCheckpointDeletedInventory(t *testing.T, variant string) checkpointDelet
 	p.PersistentNetworkMode = source.NetworkMode
 	p.networkWorkspace = fleet.p.Workspace
 	m := &PersistentManager{ctx: context.Background(), p: p}
-	f.result, e = m.CleanupCheckpoint(context.Background(), f.command)
+	result, e := m.CleanupCheckpoint(context.Background(), c)
 	if m.lock != nil {
 		m.lock.Close()
 		m.lock = nil
 	}
-	if e != nil || !f.result.ValidFor(f.command) {
+	if e != nil || !result.ValidFor(c) {
 		t.Fatal("checkpoint delete", e)
 	}
-	return f
+	return result
 }
 
 // TestRebootInventoryAcceptsCheckpointDeletedOwner is the CKP-102 CD1 case:
