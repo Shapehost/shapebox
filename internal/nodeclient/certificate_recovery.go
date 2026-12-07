@@ -76,8 +76,14 @@ func (c *Client) verifyRecoveryPredecessor(raw []byte) error {
 	if now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) || leaf.IsCA || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+c.state.NodeID {
 		return errors.New("recovery requires exact expired node identity")
 	}
-	ca, e := parseRecoveryCertificate(c.nodeCA)
-	if e != nil || !ca.IsCA || now.Before(ca.NotBefore) || !now.Before(ca.NotAfter) {
+	// OPS-05 K3: the predecessor's issuer is the member of the trust set
+	// whose key signed it, active or recovery_only (design §2.5).
+	member, ok := c.trust.IssuerOf(leaf)
+	if !ok {
+		return errors.New("expired identity signature is not trusted")
+	}
+	ca := member.Certificate
+	if !ca.IsCA || now.Before(ca.NotBefore) || !now.Before(ca.NotAfter) {
 		return errors.New("recovery issuer is not currently trusted")
 	}
 	roots := x509.NewCertPool()
@@ -186,10 +192,13 @@ func (c *Client) archiveCompletedRecovery() error {
 	if err != nil || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+c.state.NodeID {
 		return errors.New("invalid completed recovery")
 	}
-	ca, err := parseRecoveryCertificate(c.nodeCA)
-	if err != nil || !bytes.Equal([]byte(p.Replacement.CAPEM), c.nodeCA) {
+	// The replacement's CA must still be a member of the trust set (a
+	// later demote keeps it as recovery_only).
+	issuer, ok := c.trust.IssuerOf(leaf)
+	if !ok || !bytes.Equal([]byte(p.Replacement.CAPEM), issuer.PEM()) {
 		return errors.New("recovery issuer changed")
 	}
+	ca := issuer.Certificate
 	roots := x509.NewCertPool()
 	roots.AddCert(ca)
 	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: leaf.NotBefore.Add(time.Second), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {

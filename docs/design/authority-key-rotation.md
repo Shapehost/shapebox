@@ -34,12 +34,76 @@ It deviates from §2.7 in four places:
   it abandons the rotation.
 - `stage` also refuses a verify-only CA that already signed a node certificate, usable or not.
 
-Not built:
-- `cutover`. It answers a typed `cutover_unavailable`, because it needs K3's
-  `node_ca_trust` report and the laggard policy (Q7).
-- Releasing the restored-installation receipt pin for a retired CA.
+Not built in K2b: `cutover` (it answered a typed `cutover_unavailable`), and
+releasing the restored-installation receipt pin for a retired CA (still not
+built).
 
-K2b alone does not make the rotation rolling. **The
+**K2b `cutover` and K3 are built** (this slice, with the owner's decisions of
+2026-12-05, K4: Q4 node-local delivery, Q6 alert only, Q7 refuse with named
+exclusions; §8):
+- *Node trust set* (§2.4, §2.5; INS-01 §7.3 format 2). `node-ca.pem` is format
+  1 (one block, one `active` member) or the canonical format 2 JSON document
+  with one or two members of distinct keys, roles `active` and
+  `recovery_only`, at least one `active` (`nodepki.ParseNodeTrust`). A pre-K3
+  agent finds no PEM block in format 2 and fails closed. The agent accepts a
+  new certificate only when `ca_pem` is an `active` member, and verifies it
+  under that member alone; the start-time and delivery self-checks select the
+  member that issued the installed certificate; recovery verifies the expired
+  predecessor under its own issuing member, `active` or `recovery_only`.
+- *Steps* (`nodepki.CheckNodeTrustStep`): `stage`, `demote`, `drop`,
+  `unstage` as INS-01 §7.3 defines them, with `installed_issuer_required`,
+  `trust_set_full`, `trust_member_reused` and `trust_added_not_valid`.
+- *Node-local delivery* (Q4): `vmctl node trust-stage`, root on the node, plan
+  then `--apply --to-sha256`. It writes a rebind record
+  (`node-ca-rebind.json`, public certificates only) and then `node-ca.pem`,
+  never `identity.json`. The agent rebinds `node_ca_sha256` at open only
+  through a record that names exactly the bound hash and the file's hash,
+  carries the old set, and whose step holds with the installed issuer still
+  `active` (§2.4 "The state binding", as amended by INS-01 §7.3).
+- *Report* (§2.4 "Reporting", INS-01 §7.5): heartbeat capability
+  `node_ca_trust` version 1. The CP parses a known version strictly (a
+  malformed one refuses the heartbeat) and stores any other version, which
+  counts as not staged.
+- *Cut-over* (§2.6, §2.7, Q7): `vmctl user node-ca-rotation cutover
+  --from-ca-sha256 H1 --to-ca-sha256 H2 [--exclude NODE]…` moves `staged` to
+  `cut_over` only on the CP still running the staged configuration, and only
+  when every non-revoked node's latest report lists the successor (by
+  certificate and key) as `active`, or the node is named. Migration 0097
+  records the exclusions with the cut-over. `status` gains `readiness` (counts
+  and up to 64 laggards with a reason) and `excluded`. The audit events
+  `authority.node_ca.cutover` and one `authority.node_ca.cutover_exclusion`
+  per excluded node are written atomically with it (SEC-07).
+- *Startup* (§2.7): in `staged` the CP starts only with the source CA active
+  (the swapped configuration is refused until the cut-over is recorded); in
+  `cut_over`, with the source or the successor. `retire` in `cut_over`
+  (already built) finishes the rotation.
+
+It deviates from the design in five places:
+- The rebind record is its own file, `node-ca-rebind.json`, written by
+  `trust-stage` directly, not a `node_ca_rebind` field of INS-01's
+  `service-upgrade-pending.json`: the INS-01 journal and chain (U3a) are not
+  built. So the installer does not know of the change: on an installed node
+  `teardown-plan` refuses the changed `node-ca.pem` (content mismatch) until
+  the original bytes are back, and `upgrade-verify` does not exist yet. The
+  tool does not restart the node unit and has no health stage; the operator
+  restarts the agent.
+- No `--expired-identity` mode: any step is allowed on a node whose
+  certificate expired, because the tool does not restart anything; the
+  installed-issuer rule still holds, and the rebind happens at the next open
+  (`certificate-recovery-prepare`).
+- `cutover` counts every non-revoked node, with no heartbeat-freshness rule:
+  the report is the latest heartbeat's, and a node that stops reporting the
+  successor becomes a laggard again.
+- No `AgentsCloudAuthorityRotationLaggards` alert or `node.trust.changed`
+  observation event (§6); `status` lists the laggards.
+- No `trust_format_unsupported` preflight (INS-01 §7.3): the tool does not
+  read the installed release's `compat.json`, so it writes a format 2 set on a
+  node whose agent is pre-K3, and that agent then refuses to start. Until the
+  agent binds an apply, the tool allows only a repeat of it (`rebind_pending`),
+  so the way back is by hand: write the record's `from_set` back to
+  `node-ca.pem` byte for byte (operator `nodes.md`, "Node trust set").
+
+The rotation is rolling only for nodes that run a K3 agent. **The
 identity part of K6 is built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `KeyIdentity` records the node CA's public-key identity
 (`node_ca_spki_sha256`, SHA-256 of the SubjectPublicKeyInfo re-encoded from the parsed key) in manifests, bundle headers and
 receipts, and after a fenced restore the startup gate refuses any loaded CA, active or
@@ -53,7 +117,7 @@ optional `custody_identity_file` compares each verified entry's recorded keys wi
 takeover's own bundle comparison. It reports `key_identity` in `status.json`, exits non-zero and
 keeps the entry on a mismatch, and exports
 `agents_cloud_backup_key_identity_unexported` for `AgentsCloudBackupKeyIdentityUnexported` (§6.2).
-K3–K8 (and the rest of K6: `KeyIdentity`/bundle v2 and `rotation_due`) are not built either. The INS-01 amendment that K3 and
+K4–K8 (and the rest of K6: `KeyIdentity`/bundle v2 and `rotation_due`) are not built. The INS-01 amendment that K3 and
 K4 depend on is proposed as a dated addendum, `docs/design/node-service-upgrade.md` §7
 (2026-11-27, Proposed). Its code citations are against `52e1c54b`. §2.4, §3.3 and §7.1 below
 point to it.
@@ -109,7 +173,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
      new CA, then issues under the new one. Leaf certificates last an hour, so every online
      node moves to the new CA within about an hour of cut-over. The old CA is retired when no
      live node certificate chains to it. Nodes need a **trust set** instead of today's
-     single pinned CA hash (`internal/nodeclient/client.go:392-393`).
+     single pinned CA hash (`internal/nodeclient/client.go:397-398`).
   3. **Scheduled execution-key rotation** on the existing `key_id` and
      `retired_public_keys` mechanism (§3). The node helper reloads its trust in place,
      without a restart. A restart ends running machines and moves the node generation. Nodes
@@ -125,6 +189,8 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   restart (§7.3).
 - **Not decided here** (§8): key custody (D-04), an HSM or KMS, overlap and lifetime lengths,
   how a new CA reaches nodes, laggard handling, and whether the successor key ships in beta.
+  The owner decided custody, the lifetime, CA delivery, the takeover follow-up, laggards
+  and the successor key on 2026-12-05 (§8, `docs/decisions-brief.md` K2–K6).
 
 ## 1. Today
 
@@ -151,13 +217,13 @@ row: "mTLS client certificate verified against node CA and current DB identity"
 
 | Fact | Evidence |
 |---|---|
-| Node trust roots are operator inputs, never fetched | `internal/nodeclient/client.go:354-360` |
-| The node authenticates the CP with a **separate** server CA (`server_ca_file`), not the node CA | `internal/nodeclient/client.go:566-570` |
-| `identity.json` binds the server URL and the SHA-256 of **both** CA files. A changed file stops the agent with `node state trust mismatch` | `internal/nodeclient/client.go:361-362`, `:392-393` |
-| Enrollment and rotation require the first certificate of the returned `ca_pem` to equal the first certificate of the pinned file (DER compare of the first PEM block). Startup and every delivery path re-run the same check on the installed identity | `internal/nodeclient/client.go:715-718`; `internal/nodeclient/rotation.go:109-111`; `internal/nodeclient/client.go:437` |
+| Node trust roots are operator inputs, never fetched | `internal/nodeclient/client.go:356-362` |
+| The node authenticates the CP with a **separate** server CA (`server_ca_file`), not the node CA | `internal/nodeclient/client.go:560-564` |
+| `identity.json` binds the server URL and the SHA-256 of **both** CA files. A changed file stops the agent with `node state trust mismatch` | `internal/nodeclient/client.go:363-364`, `:397-398` |
+| Enrollment and rotation require the first certificate of the returned `ca_pem` to equal the first certificate of the pinned file (DER compare of the first PEM block). Startup and every delivery path re-run the same check on the installed identity | `internal/nodeclient/client.go:725-728`; `internal/nodeclient/rotation.go:109-111`; `internal/nodeclient/client.go:447` |
 | The issued leaf must then verify under a root pool built from **every** certificate in the pinned file | `internal/nodeclient/rotation.go:122-126` |
 | Expired-certificate recovery requires the pinned CA to be currently valid, and a completed recovery's CA to equal the pin | `internal/nodeclient/certificate_recovery.go:80-81`, `:199-200` |
-| The agent rotates within 15 minutes of expiry. The old leaf overlaps for at most five minutes | `internal/nodeclient/rotation.go:287`; `internal/enrollment/rotation.go:197`; `docs/operator/nodes.md:267-271` |
+| The agent rotates within 15 minutes of expiry. The old leaf overlaps for at most five minutes | `internal/nodeclient/rotation.go:285`; `internal/enrollment/rotation.go:197`; `docs/operator/nodes.md:267-271` |
 | The installer pins `node-ca.pem` and `server-ca.pem` in the plan, passes them as systemd credentials, and replay compares their hashes | `internal/serviceinstall/apply.go:419`, `:338-339`; `internal/serviceinstall/units.go:26-27`; `internal/serviceinstall/replay.go:289-291` |
 | `service-apply` refuses a host with any existing installation path, so no product command changes an installed node's inputs | `internal/serviceinstall/apply.go:181-185`, `:301-304` |
 
@@ -257,7 +323,7 @@ This bounds the risk honestly, so the proposal is not oversold.
    existing rotation (`internal/enrollment/rotation.go:119`). The CP simply signs with the
    new issuer and returns the new CA as `ca_pem`.
 4. **Trust roots stay operator inputs.** Nodes do not fetch CAs from the CP. This keeps the
-   rule at `internal/nodeclient/client.go:354`. A CP-delivered alternative is **HUMAN** (Q4).
+   rule at `internal/nodeclient/client.go:356`. A CP-delivered alternative is **HUMAN** (Q4).
 5. **Every step is explicit.** No timer moves a rotation forward. A command checks the
    precondition of the next phase and refuses if it is not met.
 
@@ -317,7 +383,7 @@ within a deadline is **HUMAN** (Q3).
 - **The file.** `node-ca.pem` may hold one or two `CERTIFICATE` blocks within the existing
   16 KiB bound. A strict parser refuses anything else.
 - **The state binding.** `identity.json` keeps `node_ca_sha256`, now the hash of the
-  canonical trust-set bytes (`internal/nodeclient/client.go:392`). Accidental drift still stops the agent. A
+  canonical trust-set bytes (`internal/nodeclient/client.go:397`). Accidental drift still stops the agent. A
   deliberate change goes through a new root-run local command. *Amended by INS-01 §7.3
   (2026-11-27):* the command is `vmctl node trust-stage --plan P --plan-sha256 H`, a class
   (i-T) apply. The node service is not stopped first; the apply restarts the node unit once,
@@ -329,10 +395,10 @@ within a deadline is **HUMAN** (Q3).
   must verify under that CA alone. Today the root pool takes every certificate in the file
   (`internal/nodeclient/rotation.go:122-126`). K3 must build it from the named active member
   only, or a recovery-only CA (§2.5) would still authorize a new leaf. The startup and
-  delivery self-checks (`internal/nodeclient/client.go:437`) select the member that issued the
+  delivery self-checks (`internal/nodeclient/client.go:447`) select the member that issued the
   installed leaf, not the file's first block.
 - **Reporting.** The heartbeat's capabilities object gains `node_ca_trust`, the sorted list
-  of trust-set CA fingerprints. Capabilities are stored raw (`internal/enrollment/store.go:378`),
+  of trust-set CA fingerprints. Capabilities are stored raw (`internal/enrollment/store.go:389`),
   so an older CP ignores the field. The report is only what the node agent says. A
   compromised agent can claim C2 without having it, but the only effect is that its own node
   fails closed at R2. Readiness counts a report only if it arrived after the node's latest
@@ -543,7 +609,7 @@ is the same case without a receipt.
 |---|---|---|---|
 | **A. Fresh authority on fenced restore** (proposal) | `restore --mode fenced` generates a new node CA and execution key for the target, or takes operator-supplied ones that it checks differ from the source. It never decrypts the source's private keys. The source public identities are recorded as history | Shared private keys, for good. The key bundle and wrapping key no longer travel to drill targets | Re-enrolled hosts get the new CA and key at install, which re-enrollment already requires (`docs/runbooks/disaster-recovery.md:265-269`) |
 | B. Forced rotation after restore | The target starts with source keys, and a rotation (§2, §3) must finish within a deadline | Bounded sharing window | Fenced nodes are all revoked, so there is nothing to rotate *to*. The window has no purpose in fenced mode |
-| C. Installation identity binding | A random `installation_id` is put in grants or node state, and nodes refuse another installation's commands | An honest but misdirected CP | Nothing against key compromise: the key holder forges the field. A new grant field breaks REV_S3 helpers' strict decode. Nodes already bind `server_url` and both CA hashes (`internal/nodeclient/client.go:392`) |
+| C. Installation identity binding | A random `installation_id` is put in grants or node state, and nodes refuse another installation's commands | An honest but misdirected CP | Nothing against key compromise: the key holder forges the field. A new grant field breaks REV_S3 helpers' strict decode. Nodes already bind `server_url` and both CA hashes (`internal/nodeclient/client.go:397`) |
 
 **Proposal: A for fenced mode.** B only for takeover (§4.3). C is rejected as a security
 control. The distinct keys of option A *are* the installation binding. A non-secret
@@ -725,8 +791,8 @@ only registered metrics.
 |---|---|---|---|
 | K0 | Tests pinning §1 facts (CA lifetime, single pin, state binding, issuer cliff, trust read once). CA-remaining gauge and alert | no | — |
 | K1 | Fresh authority on fenced restore, receipt v2, `verify-key-bundle` | no | Q5 |
-| K2 | CP verify-only CA, `issuer_sha256` migration (next free number at merge; K2a took `0076`, so SEC-07 S1 takes a later one), rotation state, `node-ca-rotation` commands, audit events. **K2a built** ([#700](https://github.com/ccycv/agents-cloud/pull/700)): verify-only CA, trust set, migration 0076, rotation-aware receipt CA pin. The rest is K2b | no | SEC-07 S1 for audit (else a TODO hook); K2b `cutover` also needs K3's report and Q7 |
-| K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool | yes | INS-01 U3a (journal, chain and class (i)) to reach installed nodes; the INS-01 amendment for class (i-T), proposed as INS-01 §7.3 (§2.4); Q4 |
+| K2 | CP verify-only CA, `issuer_sha256` migration (next free number at merge; K2a took `0076`, so SEC-07 S1 takes a later one), rotation state, `node-ca-rotation` commands, audit events. **K2a built** ([#700](https://github.com/ccycv/agents-cloud/pull/700)): verify-only CA, trust set, migration 0076, rotation-aware receipt CA pin. **K2b built** ([#725](https://github.com/ccycv/agents-cloud/pull/725)), **its `cutover` built with K3** (migration 0097, Q7 decided) | no | SEC-07 S1 for audit; K2b `cutover` also needs K3's report and Q7 |
+| K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool. **Built with K2b `cutover`**, except the INS-01 journal integration (see the status section) | yes | INS-01 U3a (journal, chain and class (i)) to integrate with the installer on installed nodes; the INS-01 amendment for class (i-T), proposed as INS-01 §7.3 (§2.4); Q4 (decided 2026-12-05: node-local) |
 | K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3a; the INS-01 amendment for the reload-only class (i-R), proposed as INS-01 §7.4 (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |
 | K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** ([#804](https://github.com/ccycv/agents-cloud/pull/804): `export-keys --identity-output`, `custody_identity_file`, `AgentsCloudBackupKeyIdentityUnexported`) | no | K2 |
@@ -773,9 +839,9 @@ removes the shared authority for the default restore mode, which is the headline
   (§3.3). REV_S3 nodes therefore cannot take part in an emergency revoke except by
   dropping K1 outright (§3.2).
 - **Node CA: REV_S3 cannot rotate.** Its agent binds one CA hash and refuses a different
-  `ca_pem` (`internal/nodeclient/client.go:392-393`, `internal/nodeclient/rotation.go:109-111`). At R2 such a node fails closed
+  `ca_pem` (`internal/nodeclient/client.go:397-398`, `internal/nodeclient/rotation.go:109-111`). At R2 such a node fails closed
   within the hour. It must be upgraded before R1, or excluded and re-enrolled.
-- **Heartbeat reports.** New capability keys are stored raw (`internal/enrollment/store.go:324`). A REV_S3 CP
+- **Heartbeat reports.** New capability keys are stored raw (`internal/enrollment/store.go:325`). A REV_S3 CP
   ignores them, and a new CP treats a missing report as "not staged".
 - **Restore.** Receipt v2 is read only by the CP release that wrote it. A v1 receipt keeps
   today's behaviour.
@@ -793,7 +859,9 @@ Items marked **[security design]** decide security properties.
 
    Who holds the wrapping key and the bundles, and who may run a rotation? Are old bundles
    destroyed with the key they wrap (§4.4, proposed)? This design works with (i). It does
-   not choose.
+   not choose. **Decided 2026-12-05 (K2):** (i) files on the CP host for beta, the wrapped bundle and
+   the audit public key held off-host by the owner, old bundles destroyed with their key;
+   keep Ed25519 (Q2); a separate signer or HSM before production.
 2. **[security design] HSM or KMS.** If (iii), the algorithm matters. Both keys are Ed25519
    today. `nodepki` already accepts P-256 for the CA (`internal/nodepki/pki.go:54-62`). The execution grant is
    Ed25519 only. Is changing the grant algorithm acceptable? It is a wire change for every
@@ -819,7 +887,9 @@ Items marked **[security design]** decide security properties.
    command (proposed; keeps "never fetch trust roots")? Or CP-delivered, signed by the old
    CA key? CP delivery removes a node visit, but lets a CA-key holder push a CA of its own.
    The INS-01 amendment (`docs/design/node-service-upgrade.md` §7.3) covers only operator
-   delivery. CP delivery would need a class of its own.
+   delivery. CP delivery would need a class of its own. **Decided 2026-12-05 (K4, batch A of
+   `docs/decisions-brief.md`): node-local operator command; nodes never fetch trust roots.**
+   Built as `vmctl node trust-stage` (status section).
 5. **Fenced restore without the bundle.** Accept that a fenced drill no longer opens the
    bundle on the target, with `verify-key-bundle` run in custody instead (proposed)? Or keep
    opening it without installing it? K1 (#698) adds two **[security design]** parts. (a) The
@@ -833,13 +903,17 @@ Items marked **[security design]** decide security properties.
    reads anything, and the refusal lists both choices); (b) yes, as a later slice.
 6. **[security design] Takeover follow-up.** Must a takeover be followed by a rotation of both
    keys, and within what deadline? Is it enforced (the CP refuses new enrollments after the
-   deadline) or alerted only (proposed)?
+   deadline) or alerted only (proposed)? **Decided 2026-12-05 (K4): alert only.** Not
+   built: it is K6's `rotation_due`.
 7. **Laggards.** Refuse cut-over until the whole fleet reports (proposed), with named
    exclusions? Or sign per node with the old key or CA, keeping it live longer?
+   **Decided 2026-12-05 (K4): refuse cut-over until every enrolled node reports, with named
+   exclusions.** Built for the node CA (`cutover --exclude`, recorded with the cut-over and
+   in its audit events); the execution-key cut-over (K5) takes the same rule.
 8. **[security design] Successor key (K7) in beta.** Without it, an execution-key compromise
    means visiting every node as root while nodes are cordoned. With it, S is a fleet-wide
    trust-replacement key that outranks K1, and it sits dormant in custody (§5.1). Which risk
-   is acceptable for beta, and who holds S?
+   is acceptable for beta, and who holds S? **Decided 2026-12-05: no K7 in beta.**
 
 The review settled the former question 9 (how to register the one-year CA cliff). It is
 recorded as its own finding,

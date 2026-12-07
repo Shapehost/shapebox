@@ -228,7 +228,9 @@ type Client struct {
 	cfg             Config
 	state           state
 	rootPEM, nodeCA []byte
-	lock            *os.File
+	// trust is nodeCA parsed (OPS-05 K3), read once at open.
+	trust *nodepki.NodeTrust
+	lock  *os.File
 
 	checkpointRefusalObserver CheckpointRefusalObserver
 	// checkpointDamageObserver is the CKP-10 S1 helper damage probe;
@@ -389,6 +391,9 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	if client.nodeCA, err = readPublic(c.NodeCAFile); err != nil {
 		return nil, err
 	}
+	if client.trust, err = nodepki.ParseNodeTrust(client.nodeCA); err != nil {
+		return nil, errors.New("invalid node CA trust set")
+	}
 	serverHash := sha256.Sum256(client.rootPEM)
 	nodeHash := sha256.Sum256(client.nodeCA)
 	data, err := readStateSecretAt(root, "identity.json")
@@ -420,7 +425,12 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 		if d.Decode(&struct{}{}) != io.EOF {
 			return nil, errors.New("trailing node state")
 		}
-		if client.state.ServerURL != c.ServerURL || client.state.ServerCAHash != hex.EncodeToString(serverHash[:]) || client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) || client.state.Sequence < 0 {
+		if client.state.ServerURL != c.ServerURL || client.state.ServerCAHash != hex.EncodeToString(serverHash[:]) || client.state.Sequence < 0 {
+			return nil, errors.New("node state trust mismatch")
+		}
+		// OPS-05 K3: a changed node CA file is accepted only through the
+		// rebind record of vmctl node trust-stage (node_trust.go).
+		if client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) && client.rebindNodeTrust(root, nodeHash) != nil {
 			return nil, errors.New("node state trust mismatch")
 		}
 	}
@@ -465,7 +475,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 		if len(client.state.NodeID) != 32 || len(client.state.CertificatePEM) == 0 {
 			return nil, errors.New("installed certificate required for historical recovery")
 		}
-		if err = client.validateIssued(issuedIdentity{NodeID: client.state.NodeID, CertificatePEM: string(client.state.CertificatePEM), CAPEM: string(client.nodeCA)}, client.state.KeyPEM); err != nil {
+		if err = client.validateIssued(client.installedIdentity(client.state.NodeID), client.state.KeyPEM); err != nil {
 			return nil, err
 		}
 	}
@@ -728,9 +738,8 @@ func (c *Client) enroll(ctx context.Context) error {
 	if err = c.post(ctx, "/v1/node-enrollments/redeem", map[string]string{"token": strings.TrimSpace(string(ticket)), "csr_pem": string(csrPEM)}, &result, false); err != nil {
 		return oversizedRetry("enrollment", err)
 	}
-	expectedCA, _ := pem.Decode(c.nodeCA)
-	returnedCA, _ := pem.Decode([]byte(result.CAPEM))
-	if expectedCA == nil || returnedCA == nil || !bytes.Equal(expectedCA.Bytes, returnedCA.Bytes) {
+	member, ok := c.trust.ActiveFor([]byte(result.CAPEM))
+	if !ok {
 		return errors.New("node issuer pin mismatch")
 	}
 	certBlock, rest := pem.Decode([]byte(result.CertificatePEM))
@@ -741,11 +750,7 @@ func (c *Client) enroll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(c.nodeCA) {
-		return errors.New("invalid node CA")
-	}
-	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+	if verifyUnder(member, leaf) != nil {
 		return errors.New("issued certificate is not trusted")
 	}
 	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+result.NodeID || len(result.NodeID) != 32 || leaf.IsCA {
@@ -794,6 +799,9 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		return err
 	}
 	sequence, node := c.state.Sequence, c.state.NodeID
+	// OPS-05 K3: the trust set loaded at open, and the member that issued
+	// the certificate this heartbeat authenticates with.
+	trustReport := c.nodeCATrustReport(c.state.CertificatePEM)
 	probe, generationProbe, smoke := c.helperProbe, c.generationProbe, c.qualificationSmoke
 	suspendRecovery := c.suspendRecoveryAdvertised()
 	suspendAbort := c.suspendAbortAdvertised()
@@ -834,6 +842,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	// report then still carries the floor as it is on disk.
 	floor, _ := observeSecurityFloor(c.cfg.StateDirectory, c.securityEpoch())
 	caps[SecurityFloorCapability] = floor.capability()
+	caps[nodepki.NodeCATrustCapability] = trustReport
 	var generation string
 	var generationErr error
 	var observed *hostruntime.GenerationObservation
@@ -901,7 +910,7 @@ func (c *Client) EnsureEnrolled(ctx context.Context) error {
 	if len(c.state.NodeID) != 32 {
 		return errors.New("invalid installed node identity")
 	}
-	return c.validateIssued(issuedIdentity{NodeID: c.state.NodeID, CertificatePEM: string(c.state.CertificatePEM), CAPEM: string(c.nodeCA)}, c.state.KeyPEM)
+	return c.validateIssued(c.installedIdentity(c.state.NodeID), c.state.KeyPEM)
 }
 
 // Scheduling hints are replaced, never merged with previous observations.

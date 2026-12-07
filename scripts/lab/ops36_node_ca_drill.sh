@@ -16,6 +16,9 @@
 # AGENTS_CLOUD_TEST_DATABASE_URL must name that disposable database.
 # OPS36_OVERLAP_WAIT (seconds, default 330) is how long the drop-off check
 # waits after a forced rotation; OPS36_SKIP_CLIFF=1 skips the cliff phase.
+# The last phase drills the rolling rotation of OPS-05 K2b cutover and K3 on
+# the surviving node (node-local trust-stage, cut-over with an exclusion,
+# swapped restart, rotation, retire, demote).
 # OPS36_DIR (default /tmp/ops36-drill) and OPS36_RESTORED_DB (default
 # ops36_restored) let ops36_node_ca_drill_mutants.sh run it more than once.
 set -uo pipefail
@@ -434,5 +437,84 @@ if [ -n "$PGBIN" ] && [ -x "$PGBIN/psql" ]; then
 else
   note "§7 not drilled: no PostgreSQL 16 client tools (pg_restore must match the server major)"
 fi
+#### K3 rolling rotation (OPS-05 K2b cutover and K3; owner decisions 2026-12-05, K4 Q4 and Q7) ####
+# The surviving node A2 runs a K3 agent: the new CA is staged on it by the
+# node-local trust-stage, the cut-over waits for its report, node E (enrolled
+# here, never staged) is the named exclusion, and A2 moves to the successor at
+# its next rotation with no revocation or re-enrollment.
+A2N=$D/nodes/A2
+tstage() { "$B/vmctl" node trust-stage --node-ca-file "$A2N/node-ca.pem" --state-dir "$A2N/state" "$@"; }
+step k3-node-ca-init ok "K3 successor CA (node-ca-init)" -- "$B/vmctl" node-ca-init --directory "$D/k3-ca"
+read -r K3_PEM K3_DER K3_NOTAFTER < <("$B/drill-tool" hash "$D/k3-ca/ca.pem")
+note "K3 successor pem=$K3_PEM der=$K3_DER not_after=$K3_NOTAFTER"
+cfg "$D/etc/k3-staged.json" "$D/new-ca" "$D/k3-ca/ca.pem"
+cfg "$D/etc/k3-swapped.json" "$D/k3-ca" "$D/new-ca/ca.pem"
+cfg "$D/etc/k3-final.json" "$D/k3-ca"
+cp "$D/etc/k3-staged.json" "$CONFIG"
+step k3-start-staged ok "CP with the new CA active and the successor verify-only" -- start_cp k3staged
+NEWE=$(ticket E ops36-node-E)
+node_cfg E "$D/new-ca/ca.pem" "$NEWE"
+step k3-enroll-E ok "node E enrolls (never staged: it will lag)" -- agent enroll E
+step k3-stage ok "node-ca-rotation stage" -- vm node-ca-rotation stage --verify-ca-sha256 "$K3_DER"
+step k3-heartbeat-A2-before ok "A2 heartbeats with its one-CA set" -- agent heartbeat A2
+step k3-cutover-laggard fail "cutover refused while no node reports the successor" -- vm node-ca-rotation cutover --from-ca-sha256 "$NEW_DER" --to-ca-sha256 "$K3_DER"
+refusal k3-cutover-laggard "does not report the successor CA"
+step k3-status-staged ok "status lists the laggards" -- vm node-ca-rotation status
+contains k3-laggard-A2 "A2 lags: its report lacks the successor" "$O/k3-status-staged.out" "\"node_id\":\"$NEWA\",\"reason\":\"not_trusted\""
+contains k3-laggard-E "E lags: no report yet" "$O/k3-status-staged.out" "\"node_id\":\"$NEWE\",\"reason\":\"no_report\""
+step k3-plan-A2 ok "trust-stage plan on A2 (writes nothing)" -- tstage --step stage --ca-cert "$D/k3-ca/ca.pem"
+K3_TO=$("$B/drill-tool" jget "$O/k3-plan-A2.out" to_sha256)
+check k3-plan-unchanged "the plan left node-ca.pem as it was" "$NEW_PEM" "$(sha256sum "$A2N/node-ca.pem" | cut -d' ' -f1)"
+step k3-apply-wrong fail "trust-stage apply with another hash" -- tstage --step stage --ca-cert "$D/k3-ca/ca.pem" --apply --to-sha256 "$NEW_PEM"
+refusal k3-apply-wrong "plan_changed"
+step k3-apply-A2 ok "trust-stage apply on A2" -- tstage --step stage --ca-cert "$D/k3-ca/ca.pem" --apply --to-sha256 "$K3_TO"
+check k3-file-A2 "node-ca.pem is the planned set" "$K3_TO" "$(sha256sum "$A2N/node-ca.pem" | cut -d' ' -f1)"
+check k3-bound-before "identity.json binds the old file until the agent opens" "$NEW_PEM" "$("$B/drill-tool" jget "$A2N/state/identity.json" node_ca_sha256)"
+step k3-heartbeat-A2 ok "A2 opens (rebinds) and reports the two-CA set" -- agent heartbeat A2
+check k3-bound-after "identity.json binds the staged set" "$K3_TO" "$("$B/drill-tool" jget "$A2N/state/identity.json" node_ca_sha256)"
+check k3-report-A2 "the CP stored A2's report of the staged set" "$K3_TO" "$(sqlq "SELECT capabilities->'node_ca_trust'->>'set_sha256' FROM nodes WHERE id='$NEWA'")"
+step k3-cutover-E fail "cutover still refused: node E lags" -- vm node-ca-rotation cutover --from-ca-sha256 "$NEW_DER" --to-ca-sha256 "$K3_DER"
+refusal k3-cutover-E "does not report the successor CA"
+stop_cp
+step k3-swapped-refused ok "refused: the successor active before the cut-over is recorded" -- refused_cp k3swap "$D/etc/k3-swapped.json"
+refusal k3-swapped-refused "no cut-over is recorded"
+step k3-restart-staged ok "CP restarts with the staged configuration" -- start_cp k3staged2
+step k3-cutover ok "cutover with node E named as an exclusion" -- vm node-ca-rotation cutover --from-ca-sha256 "$NEW_DER" --to-ca-sha256 "$K3_DER" --exclude "$NEWE"
+check k3-phase "phase is cut_over" cut_over "$("$B/drill-tool" jget "$O/k3-cutover.out" phase)"
+K3_SPKI=$("$B/drill-tool" jget "$O/k3-cutover.out" to.spki_sha256)
+NEW_SPKI=$("$B/drill-tool" jget "$O/k3-cutover.out" from.spki_sha256)
+check k3-audit "one cut-over event and one exclusion event naming E" "1 1" "$(sqlq "SELECT count(*) FILTER (WHERE action='authority.node_ca.cutover'), count(*) FILTER (WHERE action='authority.node_ca.cutover_exclusion' AND target_id='$NEWE') FROM audit_events" | tr '\t' ' ')"
+stop_cp
+cp "$D/etc/k3-swapped.json" "$CONFIG"
+step k3-start-swapped ok "CP restarts with the successor active, the old CA verify-only" -- start_cp k3swapped
+step k3-heartbeat-A2-swapped ok "A2 still heartbeats on its old-CA certificate" -- agent heartbeat A2
+step k3-rotate-A2 ok "A2 rotates under the successor (no revocation, no re-enrollment)" -- agent rotate A2
+ROT_A2=$(ts)
+check k3-issuer-A2 "A2's active certificate is the successor's" "$K3_DER" "$(sqlq "SELECT encode(issuer_sha256,'hex') FROM node_certificates WHERE node_id='$NEWA' AND status='active'")"
+step k3-heartbeat-A2-new ok "A2 heartbeats under the successor" -- agent heartbeat A2
+step k3-rotate-E fail "excluded node E refuses the successor" -- agent rotate E
+refusal k3-rotate-E "issuer pin mismatch"
+step k3-revoke-E ok "revoke the excluded node (an accepted loss)" -- vm node-revoke --node "$NEWE" --confirm "$NEWE"
+step k3-demote-issuer fail "trust-stage refuses to demote the issuer of A2's certificate" -- tstage --step demote --spki-sha256 "$K3_SPKI"
+refusal k3-demote-issuer "installed_issuer_required"
+stop_cp
+cp "$D/etc/k3-final.json" "$CONFIG"
+step k3-start-final ok "CP restarts without the old CA" -- start_cp k3final
+# A2 acknowledged its rotation, which retires its old certificate at once
+# (internal/enrollment/rotation.go AcknowledgeRotation), and E is revoked: no
+# usable certificate under the old CA is left, so retire needs no wait (the
+# drill observed this; a node that has not rotated yet holds it up to an hour).
+note "A2 rotated at $ROT_A2; certificates: $(sqlq "SELECT encode(issuer_sha256,'hex'), status FROM node_certificates WHERE node_id='$NEWA' ORDER BY not_after" | tr '\t\n' ' ;')"
+step k3-retire ok "retire the old CA: the rotation ends" -- vm node-ca-rotation retire --ca-cert "$D/new-ca/ca.pem" --confirm "$NEW_DER"
+check k3-steady "phase is steady again" steady "$("$B/drill-tool" jget "$O/k3-retire.out" phase)"
+step k3-demote-plan ok "trust-stage plan: demote the old CA on A2" -- tstage --step demote --spki-sha256 "$NEW_SPKI"
+K3_DEMOTED=$("$B/drill-tool" jget "$O/k3-demote-plan.out" to_sha256)
+step k3-demote ok "trust-stage apply: demote" -- tstage --step demote --spki-sha256 "$NEW_SPKI" --apply --to-sha256 "$K3_DEMOTED"
+step k3-heartbeat-A2-final ok "A2 heartbeats with the old CA recovery-only" -- agent heartbeat A2
+check k3-report-final "the CP stored A2's report of the demoted set" "$K3_DEMOTED" "$(sqlq "SELECT capabilities->'node_ca_trust'->>'set_sha256' FROM nodes WHERE id='$NEWA'")"
+step k3-restage-old fail "the demoted CA cannot be staged back" -- tstage --step stage --ca-cert "$D/new-ca/ca.pem"
+refusal k3-restage-old "trust_member_reused"
+stop_cp
+
 DONE=1
 note "done; diffs=$DIFFS"

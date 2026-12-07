@@ -18,26 +18,25 @@
 The node CA that `vmctl node-ca-init` creates is valid for three years by
 default (one year for a CA created before the OPS-05 K3 lifetime decision of
 2026-12-05; an existing CA keeps its own date), and nothing renews it ([OPS-36](../security/findings-register.md#ops-36)). A
-rotation that keeps nodes enrolled is designed but only partly built
+rotation that keeps nodes enrolled is built for nodes that run a K3 node agent
 ([OPS-05](../security/findings-register.md#ops-05),
-[design](../design/authority-key-rotation.md) §2). K2b, the control plane's
-rotation state and `vmctl user node-ca-rotation status|stage|retire`
-([nodes](../operator/nodes.md#node-ca-rotation)), is built. **K2b alone does
-not make the rotation rolling.** Nodes still pin one CA, and `cutover` is
-refused until K3 (the node trust set) is built, so nothing on this page
-changes. K3–K8 are not built. Until they reach every
-node, the only way to move an installation to a new CA is the one on this
-page: **create a new CA, then take every node out of service, revoke it,
-tear its host down, and enroll the host again with a new node ID under the
-new CA.**
+[design](../design/authority-key-rotation.md) §2): the node-local
+`vmctl node trust-stage` gives each node a second CA, and
+`vmctl user node-ca-rotation cutover` waits until every node reports it
+([nodes](../operator/nodes.md#node-ca-rotation)). Use that rotation when every
+node runs a K3 agent. **This page stays the path** for `REV_S3` and other
+pre-K3 nodes, which pin exactly one CA and report nothing, and for an
+installation whose CA expires before its nodes run a K3 agent: **create a new
+CA, then take every node out of service, revoke it, tear its host down, and
+enroll the host again with a new node ID under the new CA.**
 
 What it costs, in short:
 
 - **The whole fleet is out of service for the window.** No rolling path
-  exists. A node pins exactly one CA (`internal/nodeclient/rotation.go:109-113`,
-  `internal/nodeclient/client.go:728-731`), and only the active CA issues
+  exists for pre-K3 nodes. Such a node pins exactly one CA (`internal/nodeclient/rotation.go:109-113`,
+  `internal/nodeclient/client.go:752-755`), and only the active CA issues
   (`cmd/control-plane/main.go:153`), and enrollment, rotation and recovery all
-  return that one CA as `ca_pem` (`internal/enrollment/store.go:62-83`). So no
+  return that one CA as `ca_pem` (`internal/enrollment/store.go:63-84`). So no
   node can work under the old CA and the new CA at the same time. A host cannot
   be enrolled under the new CA before the switch: the old CA's `ca_pem` fails
   the new pin. A node on the old CA cannot rotate after it. Every workload must
@@ -404,9 +403,9 @@ recorded, for each one that has not, that you accept what happens to it below.
 3. **The window for a node that is still enrolled.** The control plane now
    issues under the new CA only. A node still on the old CA authenticates with
    its current certificate until its next rotation, which is due 15 minutes
-   before that certificate expires (`internal/nodeclient/rotation.go:287`).
+   before that certificate expires (`internal/nodeclient/rotation.go:285`).
    That rotation returns the new CA, which the node refuses with
-   `issuer pin mismatch` (`internal/nodeclient/rotation.go:109-113`). The
+   `issuer pin mismatch` (`internal/nodeclient/rotation.go:110-113`). The
    rotation has already put the old certificate into its five-minute overlap
    (`internal/enrollment/rotation.go:197`), so the node drops off about five
    minutes later. Each such node works for between about 5 and about 50
@@ -537,7 +536,7 @@ agent (`revocation marker names node …`,
 [re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
 A kept `identity.json` stops it earlier, with `node state trust mismatch`,
 because the identity binds the old CA file's hash
-(`internal/nodeclient/client.go:412-413`). The container drill saw both
+(`internal/nodeclient/client.go:417-418`). The container drill saw both
 refusals before it moved the directory.
 `DATA/service-install` must go too: while it exists, apply replays the old
 plan instead of installing (`internal/serviceinstall/apply.go:151-152`).
@@ -617,7 +616,7 @@ file by the SHA-256 of its bytes (`internal/serviceinstall/plan.go:75`,
 `internal/installer/applyplan.go:74`). **Check that hash before you apply.** A
 plan that still carries the old CA enrolls a node that pins the old CA. Its
 enrollment fails with `node issuer pin mismatch`
-(`internal/nodeclient/client.go:728-731`) after the ticket has been redeemed,
+(`internal/nodeclient/client.go:752-755`) after the ticket has been redeemed,
 and then needs another revoke, teardown and ticket. In the container drill the
 refused enrollment left the reserved node in the inventory, not revoked, with
 one certificate under the new CA. A second `enroll` from the same state
@@ -636,7 +635,7 @@ Review the rest of the plan as for a first install
 - On the host, the node's pin is the new CA. `identity.json` also holds the
   node's private key, so print only this field:
   `jq -r .node_ca_sha256 DATA/service-agent/identity.json` must equal
-  `sha256sum NEW_DIR/ca.pem` (`internal/nodeclient/client.go:97`, `:390`).
+  `sha256sum NEW_DIR/ca.pem` (`internal/nodeclient/client.go:97`, `:395`).
 - On the control-plane database, the new node's certificates name the new CA:
   `SELECT encode(issuer_sha256,'hex'), status, not_after FROM node_certificates WHERE node_id = 'NEW_NODE_ID';`
   shows the new CA's DER hash.

@@ -252,10 +252,14 @@ func TestCertificateRecoveryRejectsExpiredIssuerWithoutNetwork(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	c := &Client{nodeCA: ca, state: state{NodeID: strings.Repeat("1", 32)}}
+	trust, e := nodepki.ParseNodeTrust(ca)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := &Client{nodeCA: ca, trust: trust, state: state{NodeID: strings.Repeat("1", 32)}}
 	leaf := recoveryTestLeaf(t, ca, key, csr, c.state.NodeID, true)
-	if e = c.verifyRecoveryPredecessor(leaf); e == nil {
-		t.Fatal("expired trust root accepted")
+	if e = c.verifyRecoveryPredecessor(leaf); e == nil || e.Error() != "recovery issuer is not currently trusted" {
+		t.Fatalf("expired trust root accepted: %v", e)
 	}
 }
 
