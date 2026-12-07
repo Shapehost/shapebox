@@ -177,6 +177,11 @@ func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_damaged/damage_fenced/true/true/1" {
 		t.Fatal("fenced state", got)
 	}
+	// Q5: a D4 fence is a security incident: the node is cordoned by a
+	// checkpoint_damage transition of the requester, and audited once.
+	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "true/false/checkpoint_damage/operator/active>cordoned/1" {
+		t.Fatal("incident", got)
+	}
 	var resumeStatus, fenceStatus, event string
 	if e = db.QueryRowContext(ctx, `SELECT (SELECT status FROM operations WHERE id=$1),(SELECT status FROM operations WHERE id=$2),(SELECT payload::text FROM outbox_events WHERE operation_id=$2 AND event_type='machine.checkpoint_damaged')`, current.OperationID, f.OperationID).Scan(&resumeStatus, &fenceStatus, &event); e != nil || resumeStatus != "canceled" || fenceStatus != "succeeded" {
 		t.Fatal("operations", resumeStatus, fenceStatus, e)
@@ -277,6 +282,10 @@ func TestCheckpointDamageFenceTypedClassesAndD5Persistence(t *testing.T) {
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_lost/damage_fenced/true/true/1" {
 		t.Fatal("lost state", got)
 	}
+	// A typed class is no security incident.
+	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "false/false/none/none/none/0" {
+		t.Fatal("a typed class opened an incident", got)
+	}
 	list, _ = s.List(ctx, "operator", execProject)
 	if v := list[0].CheckpointDamage; v == nil || v.State != "fenced" || v.DeleteAvailable || v.DiskDataPreserved {
 		t.Fatalf("lost view %+v", v)
@@ -319,6 +328,17 @@ func TestCheckpointDamageFenceRefusesChangedDamage(t *testing.T) {
 	if got := damageMachineState(t, ctx, db, current.MachineID); !strings.HasPrefix(got, "running/resuming/damage_fencing/false/") {
 		t.Fatal("refused completion changed state", got)
 	}
+}
+
+// damageNodeIncident reads the node's maintenance flags, its latest
+// transition and the machine's incident audit events.
+func damageNodeIncident(t *testing.T, ctx context.Context, db *sql.DB, node, machine string) string {
+	t.Helper()
+	var out string
+	if e := db.QueryRowContext(ctx, `SELECT c.maintenance::text||'/'||c.drain_only::text||'/'||COALESCE((SELECT source||'/'||actor_id||'/'||from_mode||'>'||to_mode FROM node_maintenance_transitions WHERE node_id=$1 ORDER BY sequence DESC LIMIT 1),'none/none/none')||'/'||(SELECT count(*) FROM audit_events WHERE action='checkpoint.damage.incident' AND target_id=$2)::text FROM node_capacities c WHERE c.node_id=$1`, node, machine).Scan(&out); e != nil {
+		t.Fatal(e)
+	}
+	return out
 }
 
 // usageFor is the quota a project or node is charged.
