@@ -208,6 +208,20 @@ func TestCheckpointDamageFenceRefusals(t *testing.T) {
 		}
 		noReceipt(t, f)
 	})
+	t.Run("deletion in progress", func(t *testing.T) {
+		// rv995: a checkpoint deletion in progress on the owner refuses the
+		// fence (§2.2 step 3: no deletion in progress).
+		f := newDamageFenceFixture(t, false)
+		flip(t, f, checkpoint.MemoryFileName)
+		cmd := f.fenceCommand(t)
+		if e := os.Mkdir(filepath.Join(f.fleet.managerProfile(t, f.owner).Workspace, "checkpoint-deletions"), 0700); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := f.fleet.fenceCheckpointDamageReceipt(ctx, cmd, f.sameBoot, nil); e == nil {
+			t.Fatal("fenced beside a deletion in progress")
+		}
+		noReceipt(t, f)
+	})
 	t.Run("abort record", func(t *testing.T) {
 		f := newDamageFenceFixture(t, false)
 		g := checkpointProjection{suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, aborts: map[string]CheckpointAbortCommand{f.resume.Identity.OperationID: {}}, aborted: map[string]CheckpointAbortResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, owners: map[string]checkpoint.Ownership{}}
