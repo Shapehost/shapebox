@@ -57,7 +57,7 @@ func checkpointFence(workspace string, retirement bool) error {
 	// §4.4). Suspends settled as failed (S5b) pass the retirement fence only;
 	// anything else keeps the fence.
 	if len(names) != 0 {
-		_, failed, ok := settledSuspendJournalKinds(path, names)
+		_, failed, ok := settledSuspendJournalKinds(f, names)
 		if !ok || (failed != 0 && !retirement) {
 			return ErrRecoveryRequired
 		}

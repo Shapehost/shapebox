@@ -475,3 +475,56 @@ func TestSuspendResidueDisposalAfterAbortCrash(t *testing.T) {
 		t.Fatal("abort of a disposed suspend")
 	}
 }
+
+// SEC-90: the disposal's intent and receipt are created below the journal
+// descriptor it opened, never by path. After the intent, the opened
+// persistent-checkpoints directory is moved away and a directory holding the
+// same names takes its path ("replaced"), or nothing does ("missing"): the
+// receipt lands in the opened directory only, and the replacement gets no
+// record.
+func TestSuspendResidueDisposalWritesBelowOpenedJournal(t *testing.T) {
+	for _, phase := range []string{"replaced", "missing"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newR4Fixture(t)
+			path := filepath.Join(f.x.m.p.Workspace, "persistent-checkpoints")
+			moved := path + ".opened"
+			out, err := f.dispose(func(at string) error {
+				if at != "intent_written" {
+					return nil
+				}
+				if err := os.Rename(path, moved); err != nil {
+					t.Fatal(err)
+				}
+				if phase == "replaced" {
+					if err := os.Mkdir(path, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					entries, err := os.ReadDir(moved)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, e := range entries {
+						raw, err := os.ReadFile(filepath.Join(moved, e.Name()))
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err = os.WriteFile(filepath.Join(path, e.Name()), raw, 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				return nil
+			})
+			if err != nil || !out.Result.ValidFor(f.c) {
+				t.Fatal("disposal", err)
+			}
+			id := f.x.suspend.Source.SuspendOperationID
+			if !exists(t, filepath.Join(moved, id+suspendFailedSuffix)) || !exists(t, filepath.Join(moved, id+suspendDisposeIntentSuffix)) {
+				t.Fatal("the records are not in the opened journal")
+			}
+			if exists(t, filepath.Join(path, id+suspendFailedSuffix)) {
+				t.Fatal("the receipt was written by path")
+			}
+		})
+	}
+}

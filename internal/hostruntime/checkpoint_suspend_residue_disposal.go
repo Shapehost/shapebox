@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"path/filepath"
+	"os"
 	"strings"
 	"time"
 )
@@ -302,9 +302,16 @@ func (m *PersistentManager) disposeSuspendResidueReceipt(ctx context.Context, c 
 		return z, err
 	}
 	// The durable intent before the first unlink.
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
+	// The journal is opened once beneath the pinned workspace, and the
+	// intent and the receipt are created O_EXCL|O_NOFOLLOW below that
+	// descriptor and made durable through it (SEC-90).
+	journal, err := openTrustedJournal(m.p.Workspace, "persistent-checkpoints")
+	if err != nil {
+		return z, err
+	}
+	defer journal.Close()
 	if !replay {
-		if err = writeExclusive(dir, id+suspendDisposeIntentSuffix, c); err != nil {
+		if err = writeExclusiveAt(journal, id+suspendDisposeIntentSuffix, c); err != nil {
 			return z, err
 		}
 	}
@@ -342,7 +349,7 @@ func (m *PersistentManager) disposeSuspendResidueReceipt(ctx context.Context, c 
 	if err = receiptHook(hook, "before_receipt"); err != nil {
 		return z, err
 	}
-	if err = writeExclusive(dir, id+suspendFailedSuffix, r); err != nil {
+	if err = writeExclusiveAt(journal, id+suspendFailedSuffix, r); err != nil {
 		return z, err
 	}
 	m.suspendFailure = nil
@@ -408,19 +415,21 @@ func settledSuspendShape(set map[string]bool) string {
 	return ""
 }
 
-// settledSuspendJournalKinds reports whether every record in dir belongs to a
+// settledSuspendJournalKinds reports whether every record in the journal
+// directory dir (an open descriptor; every record is read below it, SEC-90)
+// belongs to a
 // settled suspend, each record strictly decoded and bound to the others, and
 // how many suspends are settled as aborted and as failed. A settled abort's
 // owner is an ordinary owner again; a settled failure's owner is a dead owner
 // whose only way out of service is the delete (owner decision Q6), so only the
 // retirement paths (dead-owner retirement and delete) accept it.
-func settledSuspendJournalKinds(dir string, names []string) (aborted, failed int, ok bool) {
+func settledSuspendJournalKinds(dir *os.File, names []string) (aborted, failed int, ok bool) {
 	sets, ok := settledSuspendNameSets(names)
 	if !ok || len(sets) == 0 {
 		return 0, 0, false
 	}
 	read := func(name string, out any) bool {
-		raw, err := readJournalFile(filepath.Join(dir, name), true)
+		raw, err := readJournalAt(dir, name, true)
 		return err == nil && decode(raw, out) == nil
 	}
 	for id, set := range sets {
@@ -456,7 +465,7 @@ func settledSuspendJournalKinds(dir string, names []string) (aborted, failed int
 	}
 	// One directory barrier for every record read above: the names that
 	// lift the fence are durable.
-	if syncDir(dir) != nil {
+	if syncJournalDir(dir) != nil {
 		return 0, 0, false
 	}
 	return aborted, failed, true

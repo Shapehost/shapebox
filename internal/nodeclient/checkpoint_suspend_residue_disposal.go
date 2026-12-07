@@ -71,18 +71,24 @@ func (r suspendDisposalRecord) valid() bool {
 	return !r.Completed || r.Result != nil
 }
 
-func (c *Client) suspendDisposalPath(operation string) string {
-	return filepath.Join(c.cfg.StateDirectory, suspendDisposalDirectory, operation+".json")
-}
-
+// readSuspendDisposal reads the record of operation by descriptor beneath
+// the pinned state directory (SEC-86, SEC-90). A missing journal or record
+// is no record.
 func (c *Client) readSuspendDisposal(operation string) (*suspendDisposalRecord, error) {
-	dir := filepath.Join(c.cfg.StateDirectory, suspendDisposalDirectory)
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, suspendDisposalDirectory))
+	if os.IsNotExist(e) {
 		return nil, nil
 	} else if e != nil {
 		return nil, e
 	}
-	raw, e := readCommandFile(c.suspendDisposalPath(operation))
+	defer dir.Close()
+	return readSuspendDisposalAt(dir, operation)
+}
+
+// readSuspendDisposalAt reads the record of operation below the journal
+// descriptor.
+func readSuspendDisposalAt(dir *os.File, operation string) (*suspendDisposalRecord, error) {
+	raw, e := readCommandFileAt(dir, operation+".json")
 	if os.IsNotExist(e) {
 		return nil, nil
 	}
@@ -96,17 +102,21 @@ func (c *Client) readSuspendDisposal(operation string) (*suspendDisposalRecord, 
 	return &r, nil
 }
 
-// saveSuspendDisposal writes r durably (temporary file, fsync, rename,
-// directory fsync), bounded by suspendDisposalRecordLimit.
+// saveSuspendDisposal writes r durably, bounded by
+// suspendDisposalRecordLimit. The journal is created, checked and written by
+// descriptor beneath the pinned state directory (SEC-90): a temporary file
+// created O_EXCL below the descriptor, fsynced, renamed over the record below
+// it, and the directory fsynced through it.
 func (c *Client) saveSuspendDisposal(r suspendDisposalRecord) error {
 	if !r.valid() {
 		return errors.New("invalid checkpoint suspend disposal record")
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, suspendDisposalDirectory)
-	if e := c.ensureCommandInbox(dir); e != nil {
+	dir, e := c.ensureCommandJournal(suspendDisposalDirectory)
+	if e != nil {
 		return e
 	}
-	entries, e := os.ReadDir(dir)
+	defer dir.Close()
+	entries, e := dir.ReadDir(-1)
 	if e != nil {
 		return e
 	}
@@ -124,32 +134,10 @@ func (c *Client) saveSuspendDisposal(r suspendDisposalRecord) error {
 		return errors.New("checkpoint suspend disposal record bound")
 	}
 	raw, e := json.Marshal(r)
-	if e != nil {
-		return e
+	if e != nil || len(raw) > 65536 {
+		return errors.New("invalid checkpoint suspend disposal record size")
 	}
-	f, e := os.CreateTemp(dir, ".pending-")
-	if e != nil {
-		return e
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	defer f.Close()
-	if e = f.Chmod(0600); e != nil {
-		return e
-	}
-	if _, e = f.Write(raw); e != nil {
-		return e
-	}
-	if e = f.Sync(); e != nil {
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	if e = os.Rename(name, c.suspendDisposalPath(r.Command.OperationID)); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, r.Command.OperationID+".json", raw)
 }
 
 // suspendDisposalNext is the CP's answer to suspend-residue-next.
@@ -289,13 +277,14 @@ func (c *Client) ReconcileSuspendResidueDisposals(ctx context.Context) error {
 // acknowledged (Completed): the CP holds the receipt and never delivers that
 // disposal again. A record that does not decode strictly stops the pass.
 func (c *Client) pruneCompletedSuspendDisposals() error {
-	dir := filepath.Join(c.cfg.StateDirectory, suspendDisposalDirectory)
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, suspendDisposalDirectory))
+	if os.IsNotExist(e) {
 		return nil
 	} else if e != nil {
 		return e
 	}
-	entries, e := os.ReadDir(dir)
+	defer dir.Close()
+	entries, e := dir.ReadDir(-1)
 	if e != nil {
 		return e
 	}
@@ -308,20 +297,20 @@ func (c *Client) pruneCompletedSuspendDisposals() error {
 		if !suspendDisposalRecordName.MatchString(name) || !entry.Type().IsRegular() {
 			return errors.New("invalid checkpoint suspend disposal inventory")
 		}
-		r, e := c.readSuspendDisposal(strings.TrimSuffix(name, ".json"))
+		r, e := readSuspendDisposalAt(dir, strings.TrimSuffix(name, ".json"))
 		if e != nil {
 			return e
 		}
 		if r == nil || !r.Completed {
 			continue
 		}
-		if e = os.Remove(filepath.Join(dir, name)); e != nil {
+		if e = unlinkJournalAt(dir, name); e != nil {
 			return e
 		}
 		changed = true
 	}
 	if changed {
-		return syncQualificationDir(dir)
+		return dir.Sync()
 	}
 	return nil
 }
