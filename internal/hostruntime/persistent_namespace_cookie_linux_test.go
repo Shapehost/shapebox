@@ -225,30 +225,38 @@ type kernelNetns struct {
 	cookie uint64
 }
 
-// newKernelNetns creates a network namespace on a throwaway thread and returns
+// newKernelNetns creates a network namespace on a locked thread and returns
 // a descriptor that holds it, its nsfs inode and its cookie read from a
-// socket made inside it (not through netnsCookieFD).
+// socket made inside it (not through netnsCookieFD). The thread then returns
+// to its original namespace (or stays locked and is retired).
 func newKernelNetns() (kernelNetns, error) {
 	done := make(chan struct {
 		n kernelNetns
 		e error
 	}, 1)
 	go func() {
-		runtime.LockOSThread() // never unlocked: the thread exits with the goroutine
-		var n kernelNetns
-		e := unix.Unshare(unix.CLONE_NEWNET)
+		runtime.LockOSThread()
+		n := kernelNetns{fd: -1}
+		own, e := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 		if e == nil {
-			n.fd, e = unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
-		}
-		if e == nil {
-			var st unix.Stat_t
-			if e = unix.Fstat(n.fd, &st); e == nil {
-				n.inode = st.Ino
-				var s int
-				if s, e = unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0); e == nil {
-					n.cookie, e = unix.GetsockoptUint64(s, unix.SOL_SOCKET, unix.SO_NETNS_COOKIE)
-					unix.Close(s)
+			defer unix.Close(own)
+			e = unix.Unshare(unix.CLONE_NEWNET)
+			if e == nil {
+				n.fd, e = unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+			}
+			if e == nil {
+				var st unix.Stat_t
+				if e = unix.Fstat(n.fd, &st); e == nil {
+					n.inode = st.Ino
+					var s int
+					if s, e = unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0); e == nil {
+						n.cookie, e = unix.GetsockoptUint64(s, unix.SOL_SOCKET, unix.SO_NETNS_COOKIE)
+						unix.Close(s)
+					}
 				}
+			}
+			if unix.Setns(own, unix.CLONE_NEWNET) == nil {
+				runtime.UnlockOSThread()
 			}
 		}
 		done <- struct {
@@ -322,6 +330,8 @@ func reuseKernelNetns(t *testing.T, path string) (ObjectIdentity, uint64, kernel
 		t.Fatal("own namespace refused", e)
 	}
 	r.close()
+	// Reading the cookie left no thread of this process in the namespace.
+	threadsLeft(t, first.inode)
 	// The drain deletes it; its inode number returns to the pool.
 	if e = unix.Unmount(path, unix.MNT_DETACH); e != nil {
 		t.Fatal(e)
@@ -332,7 +342,7 @@ func reuseKernelNetns(t *testing.T, path string) (ObjectIdentity, uint64, kernel
 			unix.Close(fd)
 		}
 	}()
-	for len(held) < 1500 {
+	for len(held) < 4000 {
 		n, e := newKernelNetns()
 		if e != nil {
 			t.Fatal("create namespace", e)
@@ -368,11 +378,11 @@ func TestRecoveryNamespaceRefusesReusedInodeOnKernel(t *testing.T) {
 	var cookie uint64
 	var reused kernelNetns
 	ok := false
-	for attempt := 0; attempt < 25 && !ok; attempt++ {
+	for attempt := 0; attempt < 20 && !ok; attempt++ {
 		identity, cookie, reused, ok = reuseKernelNetns(t, path)
 	}
 	if !ok {
-		t.Fatal("no namespace reused a freed inode number in 25 attempts")
+		t.Fatal("no namespace reused a freed inode number in 20 attempts")
 	}
 	if reused.cookie == cookie {
 		t.Fatal("kernel reused the namespace cookie")

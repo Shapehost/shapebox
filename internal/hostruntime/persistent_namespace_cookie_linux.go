@@ -19,10 +19,13 @@ import (
 // namespace-ID ioctl (NS_GET_ID) is not in 6.8, the supported host kernel.
 
 // netnsCookieFD returns the cookie of the network namespace nsfs descriptor
-// fd refers to. It enters that namespace on a dedicated OS thread, makes a
-// socket there and reads the socket's SO_NETNS_COOKIE. The thread stays locked
-// and exits with its goroutine, so it never runs anything else in the
-// switched namespace. It needs CAP_SYS_ADMIN (setns). Tests replace it.
+// fd refers to. It enters that namespace on a dedicated, locked OS thread,
+// makes a socket there, reads the socket's SO_NETNS_COOKIE and enters the
+// thread's original namespace again. Only then is the thread unlocked; if
+// it cannot return, it stays locked and is retired with its goroutine (the
+// runtime ends it, or parks it for good if it is the main thread), so no
+// other goroutine ever runs in the switched namespace. It needs CAP_SYS_ADMIN
+// (setns). Tests replace it.
 var netnsCookieFD = func(fd int) (uint64, error) {
 	type result struct {
 		cookie uint64
@@ -31,17 +34,29 @@ var netnsCookieFD = func(fd int) (uint64, error) {
 	done := make(chan result, 1)
 	go func() {
 		runtime.LockOSThread()
-		if e := unix.Setns(fd, unix.CLONE_NEWNET); e != nil {
-			done <- result{err: e}
-			return
-		}
-		s, e := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		own, e := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 		if e != nil {
+			runtime.UnlockOSThread()
 			done <- result{err: e}
 			return
 		}
-		cookie, e := unix.GetsockoptUint64(s, unix.SOL_SOCKET, unix.SO_NETNS_COOKIE)
-		unix.Close(s)
+		defer unix.Close(own)
+		if e = unix.Setns(fd, unix.CLONE_NEWNET); e != nil {
+			runtime.UnlockOSThread()
+			done <- result{err: e}
+			return
+		}
+		var cookie uint64
+		s, e := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if e == nil {
+			cookie, e = unix.GetsockoptUint64(s, unix.SOL_SOCKET, unix.SO_NETNS_COOKIE)
+			unix.Close(s)
+		}
+		if back := unix.Setns(own, unix.CLONE_NEWNET); back != nil {
+			done <- result{err: back}
+			return
+		}
+		runtime.UnlockOSThread()
 		done <- result{cookie, e}
 	}()
 	r := <-done
