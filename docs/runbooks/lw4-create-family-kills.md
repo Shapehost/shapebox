@@ -123,10 +123,11 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
      node unit's cgroup instead
      (`/sys/fs/cgroup/system.slice/agents-cloud-node.service/cgroup.freeze`),
      then applies the same rule to the inbox: thaw without a kill if any
-     `command-inbox/*.json` is zero-length. `writeCommandImmutable` also
+     `command-inbox/*.json` is zero-length. The inbox writer
+     (`writeImmutableAt`, `writeCommandImmutable` before SEC-90 slice 2) also
      creates with `O_EXCL` before it writes
-     (`internal/nodeclient/commands.go:271-307`), and an empty command or
-     receipt fails the whole inbox read (`internal/nodeclient/commands.go:233-255`),
+     (`internal/nodeclient/journal_write.go:139-175`), and an empty command or
+     receipt fails the whole inbox read (`internal/nodeclient/commands.go:194-216`),
      so the restarted agent would refuse every command. Otherwise it kills the
      node unit's `MainPID` and thaws.
   7. cgroup v2 delivers a fatal signal to a frozen task, so the SIGKILL in
