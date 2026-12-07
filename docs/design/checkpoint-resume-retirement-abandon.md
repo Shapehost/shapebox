@@ -265,7 +265,7 @@ refusing the machine, because `resume_abandoned` is not `running`, `suspended` o
    during the hold.
 4. **Two-person rule.** Must a second, distinct platform administrator approve the exact
    plan hash? Recommended: **yes**. It deletes bytes that no tenant action proved
-   disposable, as CKP-10 Q3 proposes for D4 and D7.
+   disposable, as CKP-10 Q3 requires for D4 and D7 (decided 2026-12-06).
 5. **Admission conditions and tenant notice.** What minimum unsettled age is needed?
    What does the tenant see? Recommended: **1 hour** (the stuck-retirement alert
    threshold), and the resume `failed` with reason `abandoned_by_operator` and the
