@@ -15,7 +15,8 @@ import (
 // (damage-fence-next), so a node or control plane without it never sees the
 // other's records: a REV_S3 or S1 control plane answers 404 or 403 and the
 // node does nothing, and a node without this code never asks. Nothing is
-// journaled on the node: the helper's fence is idempotent and its receipt is
+// journaled on the node (a proven fence only removes the fenced resume's
+// result-less journal entry): the helper's fence is idempotent and its receipt is
 // durable, so a lost CP acknowledgment is recovered by re-delivering the same
 // command, which the helper answers with its own receipt (CKP-100), or by
 // exactly one lookup after a lost helper response.
@@ -74,6 +75,21 @@ func (c *Client) reconcileCheckpointDamageFence(ctx context.Context) error {
 		}
 	} else if !v.ValidFor(cmd) {
 		return errors.New("invalid checkpoint damage fence receipt")
+	}
+	// rv995: the helper's durable fence proves the fenced resume can never
+	// run or produce a result, and the CP no longer delivers it, so its
+	// result-less resume journal entry would otherwise stay forever and use
+	// one of the 16 regular journal slots. It is removed before the CP
+	// completion: after a crash between the two, the fence is still pending,
+	// is delivered again, and the helper replays its receipt.
+	records, e := c.readCheckpoints()
+	if e != nil {
+		return e
+	}
+	if e = c.compactCheckpointRecords(records, func(old checkpointState) bool {
+		return old.Phase == "resume" && old.CheckpointID == op.CheckpointID && old.Resume != nil && old.Resume.CheckpointResume != nil && old.Resume.CheckpointResume.SHA256() == resume.SHA256() && old.result() == nil
+	}); e != nil {
+		return e
 	}
 	var reply struct {
 		Fence  machines.CheckpointDamageFenceOperation `json:"fence"`

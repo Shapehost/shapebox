@@ -22,7 +22,7 @@ import (
 func TestCheckpointDamageFenceDelivery(t *testing.T) {
 	for _, scenario := range []string{"fenced", "idle", "cp_unsupported", "no_helper", "wrong_scope", "wrong_operation", "foreign_node", "lost_response", "lost_response_not_found", "invalid_receipt", "changed_ack"} {
 		t.Run(scenario, func(t *testing.T) {
-			_, resume := checkpointLifecycleFixture(t)
+			command, resume := checkpointLifecycleFixture(t)
 			cmd, result := transitiontest.DamageFence(resume.Command, strings.Repeat("d", 32), strings.Repeat("f4", 16))
 			op := machines.CheckpointDamageFenceOperation{CheckpointID: resume.Command.Manifest.CheckpointID, MachineID: strings.Repeat("1", 32), NodeID: resume.Command.Manifest.Source.NodeID, OperationID: cmd.OperationID, CommandSHA256: cmd.SHA256(), Command: cmd}
 			if scenario == "foreign_node" {
@@ -70,6 +70,15 @@ func TestCheckpointDamageFenceDelivery(t *testing.T) {
 			client := open()
 			defer client.Close()
 			client.cfg.HelperSocket = "/fake/helper.sock"
+			// rv995: the resume the fence cancels left a result-less journal
+			// entry when it was attempted.
+			attempted := checkpointState{Version: 1, Phase: "resume", CheckpointID: op.CheckpointID, SHA256: command.CheckpointResume.SHA256(), Resume: &command, Intent: true}
+			if command.CheckpointResume.SHA256() != cmd.Resume().SHA256() {
+				t.Fatal("fixture resume")
+			}
+			if e := client.saveCheckpoint(attempted); e != nil {
+				t.Fatal(e)
+			}
 			fenced, looked := 0, 0
 			if scenario != "no_helper" {
 				client.SetCheckpointRuntime(CheckpointRuntime{
@@ -99,6 +108,16 @@ func TestCheckpointDamageFenceDelivery(t *testing.T) {
 			}
 			err := client.reconcileCheckpointDamageFence(context.Background())
 			completed := requests["/v1/nodes/checkpoints/damage-fence-complete"]
+			records, e := client.readCheckpoints()
+			if e != nil {
+				t.Fatal(e)
+			}
+			_, kept := records[attempted.key()]
+			// Only a valid helper fence receipt (direct or by the one lookup)
+			// frees the fenced resume's journal slot, before the completion.
+			if proven := scenario == "fenced" || scenario == "lost_response" || scenario == "changed_ack"; kept == proven {
+				t.Fatal("fenced resume journal entry kept", kept, "with a proven fence", proven)
+			}
 			switch scenario {
 			case "fenced":
 				if err != nil || fenced != 1 || looked != 0 || completed != 1 {
