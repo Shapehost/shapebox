@@ -236,6 +236,7 @@ func TestNodeCATrustReport(t *testing.T) {
 		"nil members":    map[string]any{"version": 1, "set_sha256": r.SetSHA256, "installed_issuer_spki_sha256": ""},
 		"short set hash": NodeCATrustReport{Version: 1, SetSHA256: "ab", Members: r.Members},
 		"unsorted":       swapped,
+		"duplicate":      NodeCATrustReport{Version: 1, SetSHA256: r.SetSHA256, Members: []NodeCATrustReportItem{r.Members[0], r.Members[0]}},
 		"bad role":       NodeCATrustReport{Version: 1, SetSHA256: r.SetSHA256, Members: []NodeCATrustReportItem{{SPKISHA256: r.Members[0].SPKISHA256, CertSHA256: r.Members[0].CertSHA256, Role: "verify_only"}}},
 		"three members":  NodeCATrustReport{Version: 1, SetSHA256: r.SetSHA256, Members: append(append([]NodeCATrustReportItem{}, r.Members...), NodeCATrustReportItem{SPKISHA256: strings.Repeat("f", 64), CertSHA256: strings.Repeat("f", 64), Role: "active"})},
 		"bad issuer":     NodeCATrustReport{Version: 1, SetSHA256: r.SetSHA256, Members: r.Members, InstalledIssuerSPKISHA256: "AB"},
