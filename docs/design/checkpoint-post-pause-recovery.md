@@ -124,12 +124,12 @@ after its pre-checks:
 
 `store.Publish` (`internal/checkpoint/store.go:506-662`) leaves a trace before it commits:
 
-- the stage directory `.checkpoint-stage-<nonce>` (`internal/checkpoint/store.go:532-533`);
+- the stage directory `.checkpoint-stage-<nonce>` (`internal/checkpoint/store.go:556-557`);
 - the provenance record, written durably before the rename
-  (`internal/checkpoint/store.go:617-621`). "An orphaned record after a crash fences this ID";
-- the rename to `<checkpoint_id>/` (`internal/checkpoint/store.go:626`).
+  (`internal/checkpoint/store.go:641-645`). "An orphaned record after a crash fences this ID";
+- the rename to `<checkpoint_id>/` (`internal/checkpoint/store.go:650`).
 
-A later `Publish` refuses any of these leftovers (`internal/checkpoint/store.go:502-527`). So a publication trace is visible on
+A later `Publish` refuses any of these leftovers (`internal/checkpoint/store.go:526-551`). So a publication trace is visible on
 disk, and it is already treated as a fence.
 
 ### 1.2 What W3″ showed
