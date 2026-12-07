@@ -310,7 +310,7 @@ None of these mentions a generation. What is generation-specific is what the fen
   retirable and collectable.
 - **G2. Transition-cleaned owners.** A machine deleted by an accepted transition cleanup
   (`checkpoint_transition_lifecycle` kind `cleanup` has a result;
-  `internal/machines/checkpoint_transition_cleanup_delivery.go:200-216`) is a cleaned
+  `internal/machines/checkpoint_transition_cleanup_delivery.go:202-218`) is a cleaned
   owner. This is the transition analogue of 0067: storage-only collection, never retired.
 - **G3. Admitted, never-issued attempts ("undelivered").** An attempt with **no execution
   grant row** and no host record of any kind can be fenced by the reboot retirement. The

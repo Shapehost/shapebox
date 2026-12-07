@@ -691,6 +691,32 @@ helper, reboot inventory or drain verifier refuses that owner's journal (they
 know neither name). The node agent's delivery journal is the new directory
 `checkpoint-suspend-disposals/` under its state directory. An `owner_lost` observation that an older (S2) helper recorded names no jail outputs; if the lost owner's jail outputs are still on disk, the disposal of that checkpoint refuses `observation stale`, and a held observation is never probed again ([post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.5).
 
+Migration `0095` (control-plane abort of a failed checkpoint suspend,
+register CKP-105 follow-up slice S4,
+[post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.6,
+[failed suspend abort](checkpoint-suspend-abort.md)) adds the checkpoint states
+`suspend_aborting` and `suspend_aborted` to the `machine_checkpoints` state
+CHECK and `suspend_aborting` to the unique `machine_checkpoint_active` index
+(it is rebuilt), five nullable columns (`suspend_abort_operation_id`, unique
+and referencing `operations`; `suspend_abort_command` and
+`suspend_abort_receipt`, `jsonb` objects of at most 65,536 bytes;
+`suspend_abort_refusal` of a fixed set; `suspend_abort_refused_at`), seven
+CHECKs (among them: the command embeds the recorded observation exactly, the
+aborting state has a command and no outcome, the aborted state has its
+receipt), a replaced `machine_checkpoint_suspend_recovery_required` CHECK that
+also admits a refused abort, and a `BEFORE UPDATE` row trigger,
+`checkpoint_suspend_abort_guard`, that refuses any change of a recorded
+command, receipt or refusal, reopening a settled abort, admitting an abort
+from any state but `suspending`, and leaving `suspend_aborting` except by its
+receipt or refusal (SQLSTATE `23514`). It rewrites no row. An older control
+plane cannot start against the upgraded database. The abort itself stays off
+until `checkpoint_suspend_abort` is set (it must stay off outside a lab until
+the S0(a) real-Firecracker check has run). Upgrade the control plane before
+the node agents: a node advertises `checkpoint_suspend_abort` and the control
+plane admits and hands out an abort only for such a node; an older node agent
+never sees one. An older release refuses the `checkpoint_suspend_abort` key as
+an unknown field; remove it before a rollback.
+
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
 control plane first: a D1 control plane accepts such an owner without binding

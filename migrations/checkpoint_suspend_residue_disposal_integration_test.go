@@ -24,7 +24,7 @@ func TestCheckpointSuspendResidueDisposalMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
 	v := checkpointSuspendResidueDisposalVersion
-	if int64(len(plan)) != Version || Version != int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "checkpoint_suspend_residue_disposal" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendResidueDisposalSQL))) || SHA256 != plan[v-1].checksum {
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "checkpoint_suspend_residue_disposal" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendResidueDisposalSQL))) || Version94SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
 	if plan[v-2].checksum != Version93SHA256 || Version93SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointDamageDiagnosisSQL))) {
@@ -44,7 +44,7 @@ func TestCheckpointSuspendResidueDisposalMigration(t *testing.T) {
 	if columns("checkpoint_suspend_residue_disposals") != "" {
 		t.Fatal("disposal table before 0094")
 	}
-	if e := apply(ctx, db, plan); e != nil {
+	if e := apply(ctx, db, plan[:v]); e != nil {
 		t.Fatal(e)
 	}
 	if columns("machine_checkpoints") != checkpoints || columns("machines") != machines {

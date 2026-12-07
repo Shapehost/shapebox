@@ -807,6 +807,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	sequence, node := c.state.Sequence, c.state.NodeID
 	probe, generationProbe, smoke := c.helperProbe, c.generationProbe, c.qualificationSmoke
 	suspendRecovery := c.suspendRecoveryAdvertised()
+	suspendAbort := c.suspendAbortAdvertised()
 	suspendDisposal := c.suspendResidueDisposalAdvertised()
 	c.mu.Unlock()
 	caps := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "logical_cpus": runtime.NumCPU(), "reported_only": true}
@@ -822,6 +823,11 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	// node that advertises it.
 	if suspendRecovery {
 		caps[machines.SuspendRecoveryCapability] = 1
+	}
+	// CKP-105 follow-up S4: the CP admits and hands out a suspend abort
+	// only for a node that advertises it.
+	if suspendAbort {
+		caps[machines.SuspendAbortCapability] = 1
 	}
 	// CKP-105 follow-up S5b: the CP admits an R4 residue disposal only for a
 	// node that advertises its delivery.

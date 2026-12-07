@@ -298,7 +298,7 @@ var MachineStates = []string{"pending", "running", "stopped", "deleted", "suspen
 
 // CheckpointStates mirrors the machine_checkpoints.state CHECK constraint
 // (migration 0091).
-var CheckpointStates = []string{"discovering", "suspending", "suspended", "resuming", "running", "retired", "cleaning", "aborting", "aborted", "collecting", "resume_retiring", "resume_retryable", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "resume_recovering", "suspend_recovery_required", "suspend_disposed"}
+var CheckpointStates = []string{"discovering", "suspending", "suspended", "resuming", "running", "retired", "cleaning", "aborting", "aborted", "collecting", "resume_retiring", "resume_retryable", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "resume_recovering", "suspend_recovery_required", "suspend_disposed", "suspend_aborting", "suspend_aborted"}
 
 // SnapshotStates mirrors the disk_snapshots.state CHECK constraint.
 var SnapshotStates = []string{"capturing", "ready", "deleting", "deleted"}

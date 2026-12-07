@@ -129,7 +129,7 @@ This design must not weaken any of them.
   (`internal/httpapi/assets.go:113`). Delete is refused: `DeleteCheckpointMachine` accepts
   only `stopped`, `suspended`, `resume_refused`, `recovery_required` or a cold row, and
   refuses a checkpoint that is `resuming`, `cleaning` or `collecting`
-  (`internal/machines/checkpoint_cleanup.go:91-95`, `:121`). For D8(a), the tenant asked
+  (`internal/machines/checkpoint_cleanup.go:91-95`, `:126`). For D8(a), the tenant asked
   for a delete and sees it never finish.
 - **Operator.** The node journal and the CP hold the typed CKP-12 cause, for example
   stage `manager_store`, class `recovery_required`. It is "diagnostic evidence only … not

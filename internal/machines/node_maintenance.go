@@ -314,7 +314,7 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	if e != nil {
 		return plan, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT v.id,v.project_id,v.desired_state,v.observed_state,v.runtime_current,v.node_generation_sha256,c.id,c.state,c.suspend_receipt FROM machine_runtime_inventory v LEFT JOIN LATERAL (SELECT id,state,suspend_receipt FROM machine_checkpoints k WHERE k.machine_id=v.id AND k.node_id=v.node_id AND k.state NOT IN ('retired','aborted') ORDER BY k.created_at DESC,k.id LIMIT 1) c ON true WHERE v.node_id=$1 AND v.observed_state<>'deleted' ORDER BY v.created_at,v.id LIMIT $2`, node, MaxMaintenancePlanMachines+1)
+	rows, e := tx.QueryContext(ctx, `SELECT v.id,v.project_id,v.desired_state,v.observed_state,v.runtime_current,v.node_generation_sha256,c.id,c.state,c.suspend_receipt FROM machine_runtime_inventory v LEFT JOIN LATERAL (SELECT id,state,suspend_receipt FROM machine_checkpoints k WHERE k.machine_id=v.id AND k.node_id=v.node_id AND k.state NOT IN ('retired','aborted','suspend_aborted') ORDER BY k.created_at DESC,k.id LIMIT 1) c ON true WHERE v.node_id=$1 AND v.observed_state<>'deleted' ORDER BY v.created_at,v.id LIMIT $2`, node, MaxMaintenancePlanMachines+1)
 	if e != nil {
 		return plan, e
 	}

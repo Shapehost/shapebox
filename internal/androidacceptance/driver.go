@@ -137,7 +137,7 @@ func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time
 	return m, e
 }
 
-var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_retryable", "resume_recovering", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "cleaning", "suspend_recovery_required", "suspend_disposed"}
+var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_retryable", "resume_recovering", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "cleaning", "suspend_recovery_required", "suspend_disposed", "suspend_aborting", "suspend_aborted"}
 
 func (d *Driver) waitCheckpoint(ctx context.Context, id, state string) (machines.CheckpointOperation, error) {
 	var c machines.CheckpointOperation
