@@ -35,7 +35,7 @@ func frozenLayout() []string {
 		legacylayout.ServiceNetworkConfig, legacylayout.ServiceHelperConfig, legacylayout.UnitDir,
 		legacylayout.WantsDir, legacylayout.NodeUnit, legacylayout.HelperUnit, legacylayout.NetworkUnit,
 		legacylayout.NodeMountTarget, legacylayout.NodeCredentialsDir, legacylayout.HelperRuntimeDir,
-		legacylayout.HelperStateDir, legacylayout.RuntimeAccount, strconv.Itoa(legacylayout.RuntimeUID),
+		legacylayout.RuntimeAccount, strconv.Itoa(legacylayout.RuntimeUID),
 		legacylayout.HelperCgroupRoot, legacylayout.NodeCgroup, legacylayout.HelperCgroup,
 		legacylayout.M0Cgroup, legacylayout.HelperSmokeCgroup, legacylayout.HelperPersistCgroup,
 		strings.Join(legacylayout.CgroupRoots(), " "),
@@ -44,7 +44,7 @@ func frozenLayout() []string {
 
 // frozenLayoutSHA256 is the SHA-256 of frozenLayout joined by newlines. It
 // never changes.
-const frozenLayoutSHA256 = "ee0ed8d06c0186c6bd179a3160c7e689ddaddb13306add222d9438f56d4e0622"
+const frozenLayoutSHA256 = "f168e3d266223c0b5099ef3f85bf9f173d7f027dafc6b5cbc2e1b34a1e2730ec"
 
 func TestFrozenLayoutUnchanged(t *testing.T) {
 	sum := sha256.Sum256([]byte(strings.Join(frozenLayout(), "\n")))
@@ -109,7 +109,6 @@ func TestHistoricalConstantsMatchFrozen(t *testing.T) {
 		{"m3teardown.MountTarget", m3teardown.MountTarget, legacylayout.NodeMountTarget},
 		{"m3teardown.NodeCredentials", m3teardown.NodeCredentials, legacylayout.NodeCredentialsDir},
 		{"m3teardown.HelperRuntimeDir", m3teardown.HelperRuntimeDir, legacylayout.HelperRuntimeDir},
-		{"m3teardown.HelperConsoleRoot", m3teardown.HelperConsoleRoot, legacylayout.HelperStateDir},
 		{"m3teardown.NodeUser", m3teardown.NodeUser, legacylayout.RuntimeAccount},
 		{"m3teardown.NodeUID", m3teardown.NodeUID, legacylayout.RuntimeUID},
 		{"m3teardown.NodeGID", m3teardown.NodeGID, legacylayout.RuntimeUID},

@@ -23,6 +23,10 @@
 // No environment variable belongs to this layout: the historical tools read
 // none outside their tests, and the units they bind set none.
 //
+// The helper's state tree (/var/lib/agents-cloud-helper) is not repeated
+// here: m3teardown's TestM5ConsoleTailIsTheHelpersTree requires that only the
+// console tail and m3teardown name it.
+//
 // The values are frozen: the layout digest pinned in the package tests fails
 // on any change.
 package legacylayout
@@ -54,7 +58,6 @@ const (
 	NodeMountTarget      = "/var/lib/agents-cloud-node"
 	NodeCredentialsDir   = "/run/credentials/" + NodeUnit
 	HelperRuntimeDir     = "/run/agents-cloud-helper"
-	HelperStateDir       = "/var/lib/agents-cloud-helper"
 
 	// RuntimeAccount is the pre-provisioned nologin account of the node
 	// service and the helper sockets; its UID and GID are both RuntimeUID.
