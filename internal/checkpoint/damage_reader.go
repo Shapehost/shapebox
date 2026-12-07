@@ -230,19 +230,31 @@ func readDamageObject(ctx context.Context, dir int, name string, keep int64) (da
 		r.state = ObjectSubstituted
 		return r, nil
 	}
-	h := sha256.New()
-	var buf limitedBuffer
-	buf.limit = keep
-	n, e := io.CopyBuffer(io.MultiWriter(h, &buf), ctxReader{ctx, f}, make([]byte, 64<<10))
+	var n int64
+	if keep > 0 {
+		// A store record: small, decoded from the kept bytes, never cached.
+		h := sha256.New()
+		var buf limitedBuffer
+		buf.limit = keep
+		n, e = io.CopyBuffer(io.MultiWriter(h, &buf), ctxReader{ctx, f}, make([]byte, 64<<10))
+		id.SHA256 = digestOf(h)
+		r.kept = buf.b
+	} else {
+		// A publication object: bounded incremental hashing (S2,
+		// damage_hash.go). Running out of budget is not an observation.
+		id.SHA256, n, e = DamageHashFile(ctx, f, &before)
+		if errors.Is(e, ErrDamageHashIncomplete) {
+			return r, e
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return r, err
 	}
 	if e != nil {
 		r.state, r.errno = ObjectUnreadable, damageErrno(e)
+		id.SHA256 = ""
 		return r, nil
 	}
-	id.SHA256 = digestOf(h)
-	r.kept = buf.b
 	var after, linked unix.Stat_t
 	afterErr := unix.Fstat(fd, &after)
 	linkErr := unix.Fstatat(dir, name, &linked, unix.AT_SYMLINK_NOFOLLOW)
