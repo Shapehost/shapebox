@@ -273,28 +273,8 @@ func inspectRecoveryResourcesLocation(ctx context.Context, p Profile, prepared P
 			return r, e
 		}
 	}
-	r.nsPath = filepath.Join("/run/netns", "ac-persistent-"+prepared.OperationID)
-	r.namespace, st, e = recoveryOpen(r.nsPath, prepared.Namespace, false, !containedLive)
-	if e != nil {
-		return r, e
-	}
-	if r.namespace == nil {
-		if e = recoveryNamespaceUnused(ctx, prepared.Namespace, -1); e != nil {
-			return r, e
-		}
-	}
-	if r.namespace != nil {
-		var fs unix.Statfs_t
-		if unix.Fstatfs(int(r.namespace.Fd()), &fs) != nil || fs.Type != unix.NSFS_MAGIC || st.Uid != 0 {
-			return r, ErrRecoveryRequired
-		}
-		if !containedLive {
-			if e = recoveryNamespaceUnused(ctx, prepared.Namespace, int(r.namespace.Fd())); e != nil {
-				return r, e
-			}
-		}
-	}
-	if e = recoveryNamespaceAliases(ctx, "/run/netns", filepath.Base(r.nsPath), prepared.Namespace); e != nil {
+	r.nsPath = filepath.Join(recoveryNetnsDir, "ac-persistent-"+prepared.OperationID)
+	if e = r.pinNamespace(ctx, prepared, containedLive); e != nil {
 		return r, e
 	}
 
@@ -308,6 +288,43 @@ func inspectRecoveryResourcesLocation(ctx context.Context, p Profile, prepared P
 		}
 	}
 	return r, nil
+}
+// recoveryNetnsDir holds the named network namespaces (ip netns).
+const recoveryNetnsDir = "/run/netns"
+
+// pinNamespace opens the create's namespace at r.nsPath by its pinned
+// identity: the nsfs (dev, inode) and, for a record that has one, the
+// namespace cookie (LNX-22). Absence is accepted only when it is optional
+// and no process or descriptor still reaches the pinned inode. Once the
+// namespace is held its inode cannot be reused, so the unused and alias
+// scans below compare against the same namespace.
+func (r *recoveryResources) pinNamespace(ctx context.Context, prepared PersistentOwnership, containedLive bool) error {
+	var st unix.Stat_t
+	var e error
+	r.namespace, st, e = recoveryOpen(r.nsPath, prepared.Namespace, false, !containedLive)
+	if e != nil {
+		return e
+	}
+	if r.namespace == nil {
+		if e = recoveryNamespaceUnused(ctx, prepared.Namespace, -1); e != nil {
+			return e
+		}
+	}
+	if r.namespace != nil {
+		var fs unix.Statfs_t
+		if unix.Fstatfs(int(r.namespace.Fd()), &fs) != nil || fs.Type != unix.NSFS_MAGIC || st.Uid != 0 {
+			return ErrRecoveryRequired
+		}
+		if e = recoveryNamespaceCookie(r.namespace, prepared.NamespaceCookie); e != nil {
+			return e
+		}
+		if !containedLive {
+			if e = recoveryNamespaceUnused(ctx, prepared.Namespace, int(r.namespace.Fd())); e != nil {
+				return e
+			}
+		}
+	}
+	return recoveryNamespaceAliases(ctx, filepath.Dir(r.nsPath), filepath.Base(r.nsPath), prepared.Namespace)
 }
 func (r *recoveryResources) inspectIsolatedNamespace(ctx context.Context) error {
 	n := &smokeNetwork{namespace: filepath.Base(r.nsPath)}

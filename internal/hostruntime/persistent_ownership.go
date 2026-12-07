@@ -49,6 +49,15 @@ type PersistentOwnership struct {
 	DataDisk             ObjectIdentity  `json:"data_disk"`
 	Cgroup               ObjectIdentity  `json:"cgroup"`
 	Namespace            ObjectIdentity  `json:"namespace"`
+	// NamespaceCookie (LNX-22) is the network namespace cookie
+	// (SO_NETNS_COOKIE) of Namespace: a per-boot 64-bit ID the kernel takes
+	// from a counter when it creates the namespace and never hands out
+	// again, unlike the nsfs inode number, which returns to the pool when
+	// the namespace is freed. Helpers since LNX-22 always record it;
+	// recovery then requires it (recoveryNamespaceCookie). Zero is a record
+	// from an older helper: it is omitted from the JSON, so the record's
+	// SHA-256 is unchanged, and recovery keeps the (dev, inode) check alone.
+	NamespaceCookie      uint64          `json:"namespace_cookie,omitempty"`
 	RootSize             int64           `json:"root_size"`
 	DataSize             int64           `json:"data_size"`
 	PreparedAtUTC        time.Time       `json:"prepared_at_utc"`
