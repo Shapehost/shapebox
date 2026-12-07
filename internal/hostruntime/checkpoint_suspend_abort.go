@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
@@ -535,48 +534,4 @@ func (m *PersistentManager) abortSuspendReceipt(ctx context.Context, c SuspendAb
 	m.active.State = "running"
 	m.suspendFailure = nil
 	return freshReceipt(r), nil
-}
-
-// settledSuspendJournal is the one predicate for "every checkpoint record of
-// this owner is a settled suspend" (§4.4): dir holds, for each of its suspend
-// operations, exactly the suspend intent, the abort intent and the abort
-// receipt, each strictly decoded and bound to the others. Such an owner is an
-// ordinary owner again: the lifecycle fence, and through it the checkpoint
-// stop path and the helper shutdown classification, give it ordinary rules.
-func settledSuspendJournal(dir string, names []string) bool {
-	if len(names) == 0 || len(names)%3 != 0 {
-		return false
-	}
-	ids := map[string]int{}
-	for _, name := range names {
-		matched := false
-		for _, suffix := range []string{suspendAbortIntentSuffix, suspendAbortReceiptSuffix, suspendIntentSuffix} {
-			if id, ok := strings.CutSuffix(name, suffix); ok && operationPattern.MatchString(id) {
-				ids[id]++
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return false
-		}
-	}
-	read := func(name string, out any) bool {
-		raw, err := readJournalFile(filepath.Join(dir, name), true)
-		return err == nil && decode(raw, out) == nil
-	}
-	for id, n := range ids {
-		var intent SuspendCommand
-		var abort SuspendAbortCommand
-		var receipt SuspendAbortResult
-		if n != 3 || !read(id+suspendIntentSuffix, &intent) || !read(id+suspendAbortIntentSuffix, &abort) || !read(id+suspendAbortReceiptSuffix, &receipt) {
-			return false
-		}
-		if !intent.Valid() || intent.Source.SuspendOperationID != id || abort.Suspend().SHA256() != intent.SHA256() || !receipt.ValidFor(abort) {
-			return false
-		}
-	}
-	// One directory barrier for every record read above: the names that
-	// lift the fence are durable.
-	return syncDir(dir) == nil
 }

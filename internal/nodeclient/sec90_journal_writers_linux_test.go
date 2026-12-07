@@ -24,6 +24,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/guestfile"
 	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
 // sec90Record publishes the fixture's record once with write and returns
@@ -53,6 +54,22 @@ func sec90RetiredExec() (execState, guestexec.RetirementEntry) {
 	entry := guestexec.RetirementEntry{ExecID: command.ExecID, CommandSHA256: hash, StartOperationID: command.StartOperationID, RequestWindowUnix: command.RequestWindowUnix, ExpiresAt: command.ExpiresAt, ResultSHA256: completion.ResultSHA256, Status: "completed"}
 	s := execState{Version: 1, ID: command.ExecID, Hash: hash, Window: command.RequestWindowUnix, ExpiresAt: command.ExpiresAt, PrivateUntil: command.ExpiresAt.Add(guestexec.ResultLifetime), Intent: true, Retired: true, Collectible: true, Completion: &completion, ResultHash: completion.ResultSHA256}
 	return s, entry
+}
+
+// sec90SuspendDisposal is a node delivery record of an R4 residue
+// disposal: with completed set, its receipt was acknowledged by the CP.
+func sec90SuspendDisposal(t *testing.T, completed bool) suspendDisposalRecord {
+	t.Helper()
+	x := newSuspendDisposalHarness(t)
+	r := suspendDisposalRecord{Version: 1, Command: x.command, Intent: true}
+	if completed {
+		result := hostruntime.SuspendResidueDisposalResult{Version: 1, Command: x.command, CommandSHA256: x.command.SHA256(), Removed: x.command.Observation.Residue, CompletedAt: x.command.IssuedAt}
+		r.Result, r.Completed = &result, true
+	}
+	if !r.valid() {
+		t.Fatal("suspend disposal fixture")
+	}
+	return r
 }
 
 // sec90NodeWriters are the writers SEC-90 moved onto descriptors: slice 1's
@@ -100,6 +117,21 @@ func sec90NodeWriters() []hostpathtest.Reader {
 					return err
 				}
 				return c.collectRetiredExecs([]guestexec.RetirementEntry{entry})
+			})
+		}},
+		// CKP-105 S5b: the R4 residue disposal delivery journal, its
+		// writer and the prune of acknowledged records.
+		{Name: "suspend-disposal-save", Build: func(t *testing.T) hostpathtest.Record {
+			c, r := sec65Client(t), sec90SuspendDisposal(t, false)
+			return sec90Record(t, c, suspendDisposalDirectory, r.Command.OperationID+".json", func() error { return c.saveSuspendDisposal(r) })
+		}},
+		{Name: "suspend-disposal-prune", Build: func(t *testing.T) hostpathtest.Record {
+			c, r := sec65Client(t), sec90SuspendDisposal(t, true)
+			return sec90Record(t, c, suspendDisposalDirectory, r.Command.OperationID+".json", func() error {
+				if err := c.saveSuspendDisposal(r); err != nil {
+					return err
+				}
+				return c.pruneCompletedSuspendDisposals()
 			})
 		}},
 		{Name: "guest-file", Build: func(t *testing.T) hostpathtest.Record {
@@ -340,8 +372,9 @@ func TestSEC90NodeWritersCloseDescriptors(t *testing.T) {
 	}
 }
 
-// SEC-90: the checkpoint compaction and the exec retirement collection
-// re-read and remove records below the journal descriptor. The opened
+// SEC-90: the checkpoint compaction, the exec retirement collection and the
+// suspend disposal prune re-read and remove records below the journal
+// descriptor. The opened
 // journal is moved away and either a directory holding the same record
 // takes its path ("replaced") or nothing does ("missing"); each must remove
 // the opened directory's record and leave the one at the path (a removal by
@@ -349,6 +382,7 @@ func TestSEC90NodeWritersCloseDescriptors(t *testing.T) {
 func TestSEC90RemovalsActBelowDescriptor(t *testing.T) {
 	cp := sec90CheckpointState()
 	exec, entry := sec90RetiredExec()
+	disposal := sec90SuspendDisposal(t, true)
 	for _, c := range []struct {
 		name, journal, record string
 		save                  func(*Client) error
@@ -359,6 +393,10 @@ func TestSEC90RemovalsActBelowDescriptor(t *testing.T) {
 		}},
 		{"guest-exec-retirement-collect", "guest-execs", exec.ID + ".json", func(c *Client) error { return c.saveExec(exec) }, func(d *os.File) error {
 			return collectRetiredExecsAt(d, []guestexec.RetirementEntry{entry})
+		}},
+		// CKP-105 S5b: the prune of CP-acknowledged disposal records.
+		{"suspend-disposal-prune", suspendDisposalDirectory, disposal.Command.OperationID + ".json", func(c *Client) error { return c.saveSuspendDisposal(disposal) }, func(d *os.File) error {
+			return pruneCompletedSuspendDisposalsAt(d)
 		}},
 	} {
 		for _, phase := range []string{"replaced", "missing"} {

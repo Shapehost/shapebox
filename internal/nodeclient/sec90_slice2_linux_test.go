@@ -547,7 +547,7 @@ func sec90Barriers(t *testing.T, fx hostpathtest.Record, write func() error) []s
 // the new inode, the immutable record, or no record after a removal.
 // Dropping any of these barriers fails here.
 func TestSEC90NodeWriterBarriers(t *testing.T) {
-	removals := map[string]bool{"checkpoint-compact": true, "guest-exec-retirement-collect": true, "suspend-failure-prune": true}
+	removals := map[string]bool{"checkpoint-compact": true, "guest-exec-retirement-collect": true, "suspend-failure-prune": true, "suspend-disposal-prune": true}
 	for _, r := range sec90NodeWriters() {
 		t.Run(r.Name, func(t *testing.T) {
 			fx := r.Build(t)

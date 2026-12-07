@@ -13,6 +13,21 @@ const checkpointLifecycleFenceNames = 8192
 // bypassing checkpoint ownership. Close/stopLocked deliberately remain unfenced
 // so service shutdown can still terminate an owned child.
 func checkpointLifecycleFence(workspace string) error {
+	return checkpointFence(workspace, false)
+}
+
+// checkpointRetirementFence is the fence of the two paths that take a dead
+// owner out of service: the dead-owner retirement (RecoverStopped) and the
+// delete. Beside settled suspend aborts it also admits suspends settled as
+// failed by the R4 residue disposal (CKP-105 S5b): their owner is dead, and
+// owner decision Q6 lets it leave service by delete only. Start, restart and
+// every other lifecycle path keep checkpointLifecycleFence, which refuses
+// them, so no path returns such an owner to service.
+func checkpointRetirementFence(workspace string) error {
+	return checkpointFence(workspace, true)
+}
+
+func checkpointFence(workspace string, retirement bool) error {
 	if err := execRetirementLifecycleFence(workspace); err != nil {
 		return err
 	}
@@ -39,9 +54,13 @@ func checkpointLifecycleFence(workspace string) error {
 	}
 	// An owner whose only records are settled suspend aborts is an ordinary
 	// owner again (CKP-105 S3, docs/design/checkpoint-post-pause-recovery.md
-	// §4.4); anything else keeps the fence.
-	if len(names) != 0 && !settledSuspendJournal(path, names) {
-		return ErrRecoveryRequired
+	// §4.4). Suspends settled as failed (S5b) pass the retirement fence only;
+	// anything else keeps the fence.
+	if len(names) != 0 {
+		_, failed, ok := settledSuspendJournalKinds(f, names)
+		if !ok || (failed != 0 && !retirement) {
+			return ErrRecoveryRequired
+		}
 	}
 	after, err := os.Lstat(path)
 	if err != nil || !os.SameFile(actual, after) || !after.IsDir() || after.Mode().Perm() != 0700 || !ownedByCurrentUser(after) {

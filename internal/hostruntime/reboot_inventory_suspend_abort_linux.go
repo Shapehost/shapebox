@@ -41,13 +41,26 @@ import (
 // settled abort (after a reboot every such case is R4), or an abort intent
 // without its receipt. A record that does not validate, or a triple that is
 // not bound as above, refuses with its own typed reason.
+//
+// CKP-105 S5b adds the settled failure: the R4 residue disposal leaves the
+// retained intent, persistent-checkpoints/<suspend>.suspend-dispose-intent.json
+// and persistent-checkpoints/<suspend>.suspend-failed.json (and, when a helper
+// crash ended an abort before its receipt, that abort intent). The disposal
+// removed the RAM copies at rest; nothing was published and no guest ran on.
+// The owner is a dead owner, which the existing route, preparation and launch
+// closure accepts as an owner running at the reboot; its runtime is not
+// matched (it was lost before the disposal). The inventory accepts the
+// failure only bound to its exact retained intent, this owner's source route
+// and a store and capture staging without any entry for its checkpoint.
 type inventorySuspendAborts struct {
-	intents map[string]SuspendAbortCommand
-	aborted map[string]SuspendAbortResult
+	intents   map[string]SuspendAbortCommand
+	aborted   map[string]SuspendAbortResult
+	disposals map[string]SuspendResidueDisposalCommand
+	failed    map[string]SuspendResidueDisposalResult
 }
 
 func newInventorySuspendAborts() *inventorySuspendAborts {
-	return &inventorySuspendAborts{intents: map[string]SuspendAbortCommand{}, aborted: map[string]SuspendAbortResult{}}
+	return &inventorySuspendAborts{intents: map[string]SuspendAbortCommand{}, aborted: map[string]SuspendAbortResult{}, disposals: map[string]SuspendResidueDisposalCommand{}, failed: map[string]SuspendResidueDisposalResult{}}
 }
 
 // parse classifies one persistent-checkpoints record. It reports false for a
@@ -76,6 +89,25 @@ func (a *inventorySuspendAborts) parse(name, leaf string, owner RecoveryOwnerPro
 			return refuse()
 		}
 		a.aborted[r.Command.Suspend().Source.SuspendOperationID] = r
+	case strings.HasSuffix(leaf, suspendDisposeIntentSuffix):
+		var c SuspendResidueDisposalCommand
+		if e := consume("intent", &c); e != nil {
+			return true, e
+		}
+		s := c.Suspend()
+		if !c.Valid() || leaf != s.Source.SuspendOperationID+suspendDisposeIntentSuffix || s.Source.ProfileSHA256 != owner.ProfileSHA256 {
+			return true, &RecoveryInventoryRefusal{Reason: RecoveryRefusalSuspendDisposalRecord, Path: name}
+		}
+		a.disposals[s.Source.SuspendOperationID] = c
+	case strings.HasSuffix(leaf, suspendFailedSuffix):
+		var r SuspendResidueDisposalResult
+		if e := consume("result", &r); e != nil {
+			return true, e
+		}
+		if !r.ValidFor(r.Command) || leaf != r.Command.Suspend().Source.SuspendOperationID+suspendFailedSuffix {
+			return true, &RecoveryInventoryRefusal{Reason: RecoveryRefusalSuspendDisposalRecord, Path: name}
+		}
+		a.failed[r.Command.Suspend().Source.SuspendOperationID] = r
 	default:
 		return false, nil
 	}
@@ -100,7 +132,67 @@ func (s *recoveryInventorySnapshot) inspectSuspendAborts(owner RecoveryOwnerProf
 		}
 	}
 	settled := map[string]SuspendCommand{}
+	// CKP-105 S5b: settled failures first; an abort intent beside one is the
+	// abort a helper crash ended before its receipt.
+	for id := range a.failed {
+		if _, ok := a.disposals[id]; !ok {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalSuspendDisposalBinding, Path: checkpoints + id + suspendFailedSuffix}
+		}
+	}
+	disposalIDs := make([]string, 0, len(a.disposals))
+	for id := range a.disposals {
+		disposalIDs = append(disposalIDs, id)
+	}
+	sort.Strings(disposalIDs)
+	for _, id := range disposalIDs {
+		c := a.disposals[id]
+		intentPath := checkpoints + id + suspendIntentSuffix
+		disposalPath := checkpoints + id + suspendDisposeIntentSuffix
+		receiptPath := checkpoints + id + suspendFailedSuffix
+		refuse := func(path string) error {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalSuspendDisposalBinding, Path: path}
+		}
+		intent, ok := suspends[id]
+		if !ok || intent.SHA256() == "" || intent.SHA256() != c.Suspend().SHA256() {
+			return refuse(disposalPath)
+		}
+		if _, done := suspended[id]; done {
+			return refuse(disposalPath)
+		}
+		if _, done := a.aborted[id]; done {
+			return refuse(disposalPath)
+		}
+		r, done := a.failed[id]
+		if !done {
+			// The disposal stopped before its receipt: not settled.
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalSuspendUnsettled, Path: intentPath}
+		}
+		if !r.ValidFor(c) {
+			return refuse(receiptPath)
+		}
+		src := intent.Source
+		sourceRoute, ok := routes[src.StartOperationID]
+		if !ok || sourceRoute.Owner != owner.OwnerOperationID || sourceRoute.CommandSHA256 != src.StartCommandSHA256 {
+			return refuse(receiptPath)
+		}
+		if err := s.settledSuspendStoreAbsent(base, intent.CheckpointID, refuse); err != nil {
+			return err
+		}
+		settled[id] = intent
+		s.edge("command_parent", intentPath, s.routePath(src.StartOperationID))
+		if abort, ok := a.intents[id]; ok {
+			if abort.Suspend().SHA256() != intent.SHA256() {
+				return refuse(checkpoints + id + suspendAbortIntentSuffix)
+			}
+			s.edge("command_parent", checkpoints+id+suspendAbortIntentSuffix, intentPath)
+		}
+		s.edge("command_parent", disposalPath, intentPath)
+		s.edge("command_parent", receiptPath, disposalPath)
+	}
 	for _, id := range ids {
+		if _, failed := settled[id]; failed {
+			continue
+		}
 		c := a.intents[id]
 		intentPath := checkpoints + id + suspendIntentSuffix
 		abortPath := checkpoints + id + suspendAbortIntentSuffix
@@ -136,17 +228,8 @@ func (s *recoveryInventorySnapshot) inspectSuspendAborts(owner RecoveryOwnerProf
 		}
 		// Nothing was published and no capture remains: the store holds no
 		// entry for the checkpoint ID (the R2 rule the abort checked twice).
-		store := base + "checkpoint-artifacts/" + intent.CheckpointID
-		capture := base + "checkpoint-captures/" + intent.CheckpointID
-		for name := range s.files {
-			if name == store || strings.HasPrefix(name, store+".") || strings.HasPrefix(name, store+"/") || strings.HasPrefix(name, capture+"/") {
-				return refuse(name)
-			}
-		}
-		for name := range s.dirs {
-			if name == store || strings.HasPrefix(name, store+"/") || name == capture || strings.HasPrefix(name, capture+"/") {
-				return refuse(name)
-			}
+		if err := s.settledSuspendStoreAbsent(base, intent.CheckpointID, refuse); err != nil {
+			return err
 		}
 		settled[id] = intent
 		s.edge("command_parent", intentPath, s.routePath(src.StartOperationID))
@@ -186,6 +269,25 @@ func (s *recoveryInventorySnapshot) inspectSuspendAborts(owner RecoveryOwnerProf
 	if len(unsettled) != 0 {
 		sort.Strings(unsettled)
 		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalSuspendUnsettled, Path: checkpoints + unsettled[0] + suspendIntentSuffix}
+	}
+	return nil
+}
+
+// settledSuspendStoreAbsent refuses any store entry (the checkpoint's
+// directory, a sibling record or a stage beneath it) and any capture staging
+// for checkpoint id: a settled suspend published nothing and left no capture.
+func (s *recoveryInventorySnapshot) settledSuspendStoreAbsent(base, id string, refuse func(string) error) error {
+	store := base + "checkpoint-artifacts/" + id
+	capture := base + "checkpoint-captures/" + id
+	for name := range s.files {
+		if name == store || strings.HasPrefix(name, store+".") || strings.HasPrefix(name, store+"/") || strings.HasPrefix(name, capture+"/") {
+			return refuse(name)
+		}
+	}
+	for name := range s.dirs {
+		if name == store || strings.HasPrefix(name, store+"/") || name == capture || strings.HasPrefix(name, capture+"/") {
+			return refuse(name)
+		}
 	}
 	return nil
 }

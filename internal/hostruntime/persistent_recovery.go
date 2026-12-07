@@ -119,7 +119,7 @@ func (m *PersistentManager) recoverStoppedWith(ctx context.Context, r RecoveryRe
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+	if err := checkpointRetirementFence(m.p.Workspace); err != nil {
 		return RecoveryReceipt{}, err
 	}
 	if e := ctx.Err(); e != nil {

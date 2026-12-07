@@ -214,6 +214,10 @@ func machineError(w http.ResponseWriter, err error) {
 		failure(w, 400, "invalid_request")
 	case errors.Is(err, machines.ErrRawAndroidAccess):
 		failure(w, 403, "raw_android_access_not_offered")
+	case errors.Is(err, machines.ErrPlatformOperatorRequired):
+		// CKP-105 S5b (owner decision Q6): a project writer asked for an
+		// action only the platform operator may admit.
+		failure(w, 403, "platform_operator_required")
 	case errors.Is(err, machines.ErrUnauthorized):
 		failure(w, 403, "unauthorized")
 	case errors.Is(err, machines.ErrConflict):

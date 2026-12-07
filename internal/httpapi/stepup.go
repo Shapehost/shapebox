@@ -42,6 +42,8 @@ var sensitiveProjectActions = map[string]bool{
 	"checkpoint-ordinary-resume-cleanup": true, "checkpoint-ordinary-resume-cleanup-repair": true,
 	"checkpoint-ordinary-resume-dispose": true, "checkpoint-ordinary-resume-disposal-repair": true,
 	"collection-reassign": true,
+	// CKP-105 S5b: the platform operator's irreversible R4 residue disposal.
+	"checkpoint-suspend-residue-dispose": true,
 }
 
 // sensitiveBrowserRoute classifies the session-authenticated mutations that
