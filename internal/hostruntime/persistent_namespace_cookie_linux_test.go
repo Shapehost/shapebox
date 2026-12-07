@@ -388,26 +388,31 @@ func TestRecoveryNamespaceRefusesReusedInodeOnKernel(t *testing.T) {
 		t.Fatal("kernel reused the namespace cookie")
 	}
 	ctx := context.Background()
-	// The (dev, inode) pin alone takes the substitute for the create's own
-	// (the LNX-22 finding; still the rule for records without a cookie)...
-	old := &recoveryResources{nsPath: path}
-	if e := old.pinNamespace(ctx, PersistentOwnership{Namespace: identity}, false); e != nil || old.namespace == nil {
-		t.Fatal("expected the cookie-less record to accept the reused number", e)
-	}
-	old.close()
-	// ...the cookie refuses it.
-	r := &recoveryResources{nsPath: path}
-	e := r.pinNamespace(ctx, PersistentOwnership{Namespace: identity, NamespaceCookie: cookie}, false)
-	r.close()
-	if !errors.Is(e, ErrRecoveryRequired) {
-		t.Fatal("namespace with a reused inode accepted as the create's own", e)
-	}
-	// The substitute's own cookie names it.
-	r = &recoveryResources{nsPath: path}
-	e = r.pinNamespace(ctx, PersistentOwnership{Namespace: identity, NamespaceCookie: substitute.cookie}, false)
-	r.close()
-	if e != nil {
-		t.Fatal("the substitute's own cookie refused", e)
+	// Both recovery modes: a contained helper that is still live
+	// (containedLive) skips the unused scan but not the cookie.
+	for _, containedLive := range []bool{false, true} {
+		// The (dev, inode) pin alone takes the substitute for the create's
+		// own (the LNX-22 finding; still the rule for records without a
+		// cookie)...
+		old := &recoveryResources{nsPath: path}
+		if e := old.pinNamespace(ctx, PersistentOwnership{Namespace: identity}, containedLive); e != nil || old.namespace == nil {
+			t.Fatal("expected the cookie-less record to accept the reused number", containedLive, e)
+		}
+		old.close()
+		// ...the cookie refuses it.
+		r := &recoveryResources{nsPath: path}
+		e := r.pinNamespace(ctx, PersistentOwnership{Namespace: identity, NamespaceCookie: cookie}, containedLive)
+		r.close()
+		if !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("namespace with a reused inode accepted as the create's own", containedLive, e)
+		}
+		// The substitute's own cookie names it.
+		r = &recoveryResources{nsPath: path}
+		e = r.pinNamespace(ctx, PersistentOwnership{Namespace: identity, NamespaceCookie: substitute.cookie}, containedLive)
+		r.close()
+		if e != nil {
+			t.Fatal("the substitute's own cookie refused", containedLive, e)
+		}
 	}
 }
 
