@@ -237,6 +237,25 @@ type CheckpointDamageReport struct {
 	Policy      checkpoint.DamagePolicy   `json:"policy"`
 	Checkpoints []CheckpointDamageSummary `json:"checkpoints"`
 	Diagnoses   []CheckpointDamageRecord  `json:"diagnoses"`
+	// Fences are the machine's damage fences (S2), with the Q7 quota
+	// attribution of their holds.
+	Fences []CheckpointDamageFenceSummary `json:"fences"`
+}
+
+// CheckpointDamageFenceSummary is the operator's view of one fence.
+type CheckpointDamageFenceSummary struct {
+	CheckpointID        string     `json:"checkpoint_id"`
+	OperationID         string     `json:"operation_id"`
+	ChallengeID         string     `json:"challenge_id"`
+	Class               string     `json:"class"`
+	Reason              string     `json:"reason"`
+	DiskDataPreserved   bool       `json:"disk_data_preserved"`
+	OperatorDisposal    bool       `json:"operator_disposal"`
+	State               string     `json:"state"`
+	QuotaAttribution    string     `json:"quota_attribution"`
+	RequestedAt         time.Time  `json:"requested_at"`
+	CompletedAt         *time.Time `json:"completed_at,omitempty"`
+	DeletionOperationID string     `json:"deletion_operation_id,omitempty"`
 }
 
 // CheckpointDamageDiagnoses is the platform operator's read of the recorded
@@ -289,6 +308,34 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 		byCheckpoint[r.CheckpointID] = append(byCheckpoint[r.CheckpointID], o.Diagnosis)
 	}
 	if e = rows.Err(); e != nil {
+		return out, e
+	}
+	fences, e := tx.QueryContext(ctx, `SELECT checkpoint_id,operation_id,challenge_id,class,reason,disk_data_preserved,operator_disposal,requested_at,completed_at,COALESCE(deletion_operation_id,'') FROM checkpoint_damage_fences WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, checkpointDamageReadLimit)
+	if e != nil {
+		return out, e
+	}
+	out.Fences = []CheckpointDamageFenceSummary{}
+	for fences.Next() {
+		var f CheckpointDamageFenceSummary
+		var completed sql.NullTime
+		if e = fences.Scan(&f.CheckpointID, &f.OperationID, &f.ChallengeID, &f.Class, &f.Reason, &f.DiskDataPreserved, &f.OperatorDisposal, &f.RequestedAt, &completed, &f.DeletionOperationID); e != nil {
+			fences.Close()
+			return out, e
+		}
+		f.RequestedAt = f.RequestedAt.UTC()
+		f.State, f.QuotaAttribution = "fencing", "project"
+		if completed.Valid {
+			at := completed.Time.UTC()
+			f.CompletedAt, f.State = &at, "fenced"
+		}
+		if f.DeletionOperationID != "" {
+			f.State, f.QuotaAttribution = "awaiting_operator_disposal", "platform"
+		}
+		out.Fences = append(out.Fences, f)
+	}
+	e = fences.Err()
+	fences.Close()
+	if e != nil {
 		return out, e
 	}
 	policy := s.checkpointDamagePolicy()
