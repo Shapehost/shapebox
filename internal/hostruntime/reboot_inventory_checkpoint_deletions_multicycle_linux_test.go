@@ -148,9 +148,10 @@ func TestRebootInventoryAcceptsMultiCycleCheckpointDeletedOwner(t *testing.T) {
 					})
 				}},
 				{"command starts from the first runtime", RecoveryRefusalCheckpointDeletionRecord, func(t *testing.T) {
-					rewriteDeletionRecords(t, f.checkpointDeletedInventory, func(c *CheckpointCleanupCommand, _ *CheckpointCleanupResult) {
+					rewriteDeletionRecords(t, f.checkpointDeletedInventory, func(c *CheckpointCleanupCommand, z *CheckpointCleanupResult) {
 						c.StartOperationID = target.Source.StartOperationID
 						c.StartCommandSHA256 = target.Source.StartCommandSHA256
+						z.Deleted.OriginalOperationID, z.Deleted.CommandSHA256 = c.StartOperationID, c.StartCommandSHA256
 					})
 				}},
 			}
