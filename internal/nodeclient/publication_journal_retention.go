@@ -35,8 +35,9 @@ const (
 )
 
 // publicationJournalSync makes namespace changes in the journal directory
-// durable. A variable only so the power-loss tests can observe each sync.
-var publicationJournalSync = syncQualificationDir
+// durable, through its descriptor. A variable only so the power-loss tests
+// can observe each sync.
+var publicationJournalSync = syncJournal
 
 // errPublicationRetirementRefused marks a typed control-plane refusal of one
 // record (it keeps the record and does not stop the batch).
@@ -179,13 +180,22 @@ func (c *Client) retirePublication(ctx context.Context, s publicationState, in m
 // removePublication unlinks a confirmed terminal record and syncs the
 // directory. It re-reads the record first and refuses to remove anything but
 // the exact terminal record that was confirmed.
+//
+// The record is re-read, unlinked and the directory fsynced below the
+// journal's descriptor, opened beneath the pinned state directory (SEC-90).
 func (c *Client) removePublication(s publicationState, in machines.PublicationJournalRetirementRequest) error {
-	dir := filepath.Join(c.cfg.StateDirectory, "publications")
-	if e := commandDirectorySafe(dir); e != nil {
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "publications"))
+	if e != nil {
 		return e
 	}
-	path := filepath.Join(dir, s.Command.PublicationID+".json")
-	raw, e := readFileState(path)
+	defer dir.Close()
+	return c.removePublicationAt(dir, s, in)
+}
+
+// removePublicationAt is removePublication below the journal descriptor.
+func (c *Client) removePublicationAt(dir *os.File, s publicationState, in machines.PublicationJournalRetirementRequest) error {
+	name := s.Command.PublicationID + ".json"
+	raw, e := readFileStateAt(dir, name)
 	if e != nil {
 		return e
 	}
@@ -200,7 +210,7 @@ func (c *Client) removePublication(s publicationState, in machines.PublicationJo
 	if e = c.publicationFault("unlink", in.PublicationID); e != nil {
 		return e
 	}
-	if e = os.Remove(path); e != nil {
+	if e = unlinkJournalAt(dir, name); e != nil {
 		return e
 	}
 	if e = c.publicationFault("unlinked", in.PublicationID); e != nil {

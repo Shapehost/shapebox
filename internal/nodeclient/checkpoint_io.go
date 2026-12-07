@@ -55,7 +55,7 @@ func readCheckpointRecord(file *os.File) ([]byte, error) {
 	if e != nil || len(raw) > limit || int64(len(raw)) != st.Size() {
 		return nil, errFileRecordSize
 	}
-	return raw, file.Sync()
+	return raw, syncJournal(file)
 }
 
 func (c *Client) checkpointPost(ctx context.Context, path string, input, output any) error {

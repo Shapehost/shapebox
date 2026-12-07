@@ -115,7 +115,7 @@ func readExecRecord(file *os.File) ([]byte, error) {
 	if e != nil || len(raw) > 65536 {
 		return nil, errExecRecordSize
 	}
-	return raw, file.Sync()
+	return raw, syncJournal(file)
 }
 func (c *Client) saveExec(s execState) error {
 	if !validExecState(s) {
@@ -184,7 +184,7 @@ func (c *Client) readExecs() (map[string]execState, error) {
 	if len(out) > execInboxLimit {
 		return nil, errors.New("exec inbox identity retention required")
 	}
-	return out, dir.Sync()
+	return out, syncJournal(dir)
 }
 
 // Snapshot the current TLS identity under mu, then release it before network or

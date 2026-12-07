@@ -5,13 +5,13 @@ package nodeclient
 // SEC-86: the agent's journal directories opened by descriptor beneath the
 // pinned state directory.
 //
-// commandDirectorySafe and stateDirectoryCurrent check the state directory
-// and a journal directory by path (SEC-65, SEC-80); a reader that then lists
-// the journal and opens its records by path follows either directory if it
-// is exchanged with a symlink between the check and the open
-// (renameat2 RENAME_EXCHANGE). The readers below instead open the state
-// directory once without following a final symlink, open the journal below
-// it with openat2 (no symlink or magic link in any component, never above
+// The SEC-65 and SEC-80 checks of the state directory and a journal
+// directory were made by path (commandDirectorySafe, now test-only); a
+// reader that then lists the journal and opens its records by path follows
+// either directory if it is exchanged with a symlink between the check and
+// the open (renameat2 RENAME_EXCHANGE). The readers below instead open the
+// state directory once without following a final symlink, open the journal
+// below it with openat2 (no symlink or magic link in any component, never above
 // the state directory), make the same checks on the descriptors, and list,
 // read, unlink and fsync relative to the journal descriptor.
 //
@@ -50,8 +50,7 @@ func openJournalAt(dir *os.File, rel string, flags int, mode uint32) (*os.File, 
 }
 
 // openStateRoot opens the state directory without following a final symlink
-// and checks it on its descriptor as stateDirectoryCurrent does: a directory
-// owned by the current user. A symlink or another object is
+// and checks it on its descriptor: a directory owned by the current user. A symlink or another object is
 // errUnsafeStateDirectory; any other error (a missing directory) is returned
 // as is.
 func openStateRoot(state string) (*os.File, error) {
@@ -95,14 +94,23 @@ func openPrivateBeneath(root *os.File, name string, unsafe error) (*os.File, err
 		dir.Close()
 		return nil, e
 	}
+	if journalOpenedHook != nil {
+		journalOpenedHook(dir)
+	}
 	return dir, nil
 }
 
-// openCommandJournal is commandDirectorySafe and the open of the journal
-// directory path, a direct child of the state directory, by descriptor: the
-// state directory pinned and checked, then the journal opened and checked
-// beneath it. A missing state or journal directory is returned as is
-// (os.IsNotExist), as commandDirectorySafe returns it.
+// journalOpenedHook is test-only: when set, openPrivateBeneath calls it with
+// every journal descriptor it returns, so a test can move the opened journal
+// away and put another directory (or nothing) at its path before the caller
+// acts below the descriptor (SEC-90 slice 2). It is nil in production and
+// never configured from the environment.
+var journalOpenedHook func(*os.File)
+
+// openCommandJournal opens the journal directory path, a direct child of
+// the state directory, by descriptor: the state directory pinned and
+// checked, then the journal opened and checked beneath it. A missing state
+// or journal directory is returned as is (os.IsNotExist).
 func openCommandJournal(path string) (*os.File, error) {
 	root, e := openStateRoot(filepath.Dir(path))
 	if e != nil {
