@@ -324,11 +324,17 @@ func TestCheckpointDamageProjectionAdmitsNoTransitionRecord(t *testing.T) {
 	}
 	other := strings.Repeat("7", 32)
 	for name, add := range map[string]func(*checkpointProjection){
-		"transition owner":                func(g *checkpointProjection) { g.transitionOwners[other] = checkpoint.TransitionOwnership{} },
-		"transition authorization":        func(g *checkpointProjection) { g.transitionAuthorizations[other] = TransitionExecutionAuthorization{} },
-		"transition predecessor disposed": func(g *checkpointProjection) { g.transitionPredecessorDisposed[other] = TransitionPredecessorDisposalResult{} },
-		"unpublished capture":             func(g *checkpointProjection) { delete(g.suspended, id) },
-		"another checkpoint":              func(g *checkpointProjection) { s := g.suspended[id]; s.Manifest.CheckpointID = other; g.suspended[id] = s },
+		"transition owner":         func(g *checkpointProjection) { g.transitionOwners[other] = checkpoint.TransitionOwnership{} },
+		"transition authorization": func(g *checkpointProjection) { g.transitionAuthorizations[other] = TransitionExecutionAuthorization{} },
+		"transition predecessor disposed": func(g *checkpointProjection) {
+			g.transitionPredecessorDisposed[other] = TransitionPredecessorDisposalResult{}
+		},
+		"unpublished capture": func(g *checkpointProjection) { delete(g.suspended, id) },
+		"another checkpoint": func(g *checkpointProjection) {
+			s := g.suspended[id]
+			s.Manifest.CheckpointID = other
+			g.suspended[id] = s
+		},
 		"another pin": func(g *checkpointProjection) {
 			s := g.suspended[id]
 			s.Manifest.Artifacts.Memory.SHA256 = strings.Repeat("0", 64)

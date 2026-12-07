@@ -385,6 +385,8 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("resume"), Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: authzMachine("checkpoint-delete"), Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: authzMachine("checkpoint-abort"), Class: authzProject, Body: authzKey},
+	// CKP-10 S2: a project writer fences a held damaged resume.
+	{Method: "POST", Path: authzMachine("checkpoint-damage-fence"), Class: authzProject, Body: authzKey},
 	{Method: "GET", Path: authzMachine("checkpoint-cold-recover"), Class: authzProject, ProbeMayRefuse: "an absent cold recovery answers 403 by design"},
 	{Method: "POST", Path: authzMachine("checkpoint-cold-recover"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_process_loss":true}`},
 	{Method: "POST", Path: authzMachine("checkpoint-cold-dispose"), Class: authzProject, Body: authzKey},

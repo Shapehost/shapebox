@@ -1,0 +1,134 @@
+package nodeclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
+)
+
+// CKP-10 slice S2: the node delivers a pending damage fence from its own
+// queue: an exact grant, the helper fence (or one lookup after a lost
+// response), and the CP completion. A control plane without the route is
+// ignored; nothing is journaled on the node.
+func TestCheckpointDamageFenceDelivery(t *testing.T) {
+	for _, scenario := range []string{"fenced", "idle", "cp_unsupported", "no_helper", "wrong_scope", "wrong_operation", "foreign_node", "lost_response", "lost_response_not_found", "invalid_receipt", "changed_ack"} {
+		t.Run(scenario, func(t *testing.T) {
+			_, resume := checkpointLifecycleFixture(t)
+			cmd, result := transitiontest.DamageFence(resume.Command, strings.Repeat("d", 32), strings.Repeat("f4", 16))
+			op := machines.CheckpointDamageFenceOperation{CheckpointID: resume.Command.Manifest.CheckpointID, MachineID: strings.Repeat("1", 32), NodeID: resume.Command.Manifest.Source.NodeID, OperationID: cmd.OperationID, CommandSHA256: cmd.SHA256(), Command: cmd}
+			if scenario == "foreign_node" {
+				op.NodeID = "node-z"
+			}
+			requests := map[string]int{}
+			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests[r.URL.Path]++
+				now := time.Now().UTC()
+				switch r.URL.Path {
+				case "/v1/nodes/checkpoints/damage-fence-next":
+					switch scenario {
+					case "cp_unsupported":
+						http.Error(w, "not found", 404)
+					case "idle":
+						json.NewEncoder(w).Encode(map[string]any{"fence": nil})
+					default:
+						json.NewEncoder(w).Encode(map[string]any{"fence": op})
+					}
+				case "/v1/nodes/checkpoints/damage-fence-authorize":
+					g := executiongrant.Payload{Version: 1, Scope: executiongrant.CheckpointDamageFenceScope, CommandSHA256: cmd.SHA256(), NodeID: op.NodeID, NodeGenerationSHA256: cmd.Resume().Identity.NodeGenerationSHA256, OperationID: cmd.OperationID, IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
+					switch scenario {
+					case "wrong_scope":
+						g.Scope = executiongrant.CheckpointDamageProbeScope
+					case "wrong_operation":
+						g.OperationID = cmd.Resume().Identity.OperationID
+					}
+					json.NewEncoder(w).Encode(map[string]any{"grant": executiongrant.Grant{Payload: g}})
+				case "/v1/nodes/checkpoints/damage-fence-complete":
+					var in hostruntime.CheckpointDamageFenceResult
+					if json.NewDecoder(r.Body).Decode(&in) != nil || !in.ValidFor(cmd) {
+						t.Error("invalid receipt posted")
+					}
+					done := op
+					if scenario == "changed_ack" {
+						in.CompletedAt = in.CompletedAt.Add(time.Nanosecond)
+					}
+					done.Result = &in
+					json.NewEncoder(w).Encode(map[string]any{"fence": done, "replay": false})
+				default:
+					t.Error("unexpected request", r.URL.Path)
+					http.Error(w, "denied", 403)
+				}
+			}))
+			client := open()
+			defer client.Close()
+			client.cfg.HelperSocket = "/fake/helper.sock"
+			fenced, looked := 0, 0
+			if scenario != "no_helper" {
+				client.SetCheckpointRuntime(CheckpointRuntime{
+					DamageFence: func(_ context.Context, socket string, c hostruntime.CheckpointDamageFenceCommand, g executiongrant.Grant) (hostruntime.CheckpointDamageFenceResult, error) {
+						fenced++
+						if socket != "/fake/helper.sock" || g.Payload.Scope != executiongrant.CheckpointDamageFenceScope || c.SHA256() != cmd.SHA256() {
+							t.Error("helper call binding")
+						}
+						switch scenario {
+						case "lost_response", "lost_response_not_found":
+							return hostruntime.CheckpointDamageFenceResult{}, errors.New("lost")
+						case "invalid_receipt":
+							bad := result
+							bad.CommandSHA256 = strings.Repeat("0", 64)
+							return bad, nil
+						}
+						return result, nil
+					},
+					DamageFenceLookup: func(_ context.Context, _ string, c hostruntime.CheckpointDamageFenceCommand) (hostruntime.CheckpointDamageFenceResult, bool, error) {
+						looked++
+						if scenario == "lost_response_not_found" {
+							return hostruntime.CheckpointDamageFenceResult{}, false, nil
+						}
+						return result, true, nil
+					},
+				})
+			}
+			err := client.reconcileCheckpointDamageFence(context.Background())
+			completed := requests["/v1/nodes/checkpoints/damage-fence-complete"]
+			switch scenario {
+			case "fenced":
+				if err != nil || fenced != 1 || looked != 0 || completed != 1 {
+					t.Fatal("fence flow", err, fenced, looked, completed)
+				}
+			case "lost_response":
+				if err != nil || fenced != 1 || looked != 1 || completed != 1 {
+					t.Fatal("one lookup adopts the durable fence", err, fenced, looked, completed)
+				}
+			case "idle", "cp_unsupported":
+				if err != nil || fenced != 0 || requests["/v1/nodes/checkpoints/damage-fence-authorize"] != 0 {
+					t.Fatal("no fence to deliver", err, fenced)
+				}
+			case "no_helper":
+				if err != nil || len(requests) != 0 {
+					t.Fatal("a node without the helper fence asked the CP", err, requests)
+				}
+			case "wrong_scope", "wrong_operation", "foreign_node":
+				if err == nil || fenced != 0 || completed != 0 {
+					t.Fatal("an unbound fence reached the helper", err, fenced, completed)
+				}
+			case "lost_response_not_found", "invalid_receipt":
+				if err == nil || completed != 0 {
+					t.Fatal("an unproven fence was completed", err, completed)
+				}
+			case "changed_ack":
+				if err == nil || completed != 1 {
+					t.Fatal("a changed acknowledgment was accepted", err)
+				}
+			}
+		})
+	}
+}

@@ -59,14 +59,14 @@ type MachineCheckpointDamage struct {
 
 // CheckpointDamageFenceOperation is one fence as the node sees it.
 type CheckpointDamageFenceOperation struct {
-	CheckpointID  string                                    `json:"checkpoint_id"`
-	MachineID     string                                    `json:"machine_id"`
-	NodeID        string                                    `json:"node_id"`
-	OperationID   string                                    `json:"operation_id"`
-	CommandSHA256 string                                    `json:"command_sha256"`
-	Command       hostruntime.CheckpointDamageFenceCommand  `json:"command"`
-	Result        *hostruntime.CheckpointDamageFenceResult  `json:"result,omitempty"`
-	Notice        checkpoint.DamageTenantNotice             `json:"notice"`
+	CheckpointID  string                                   `json:"checkpoint_id"`
+	MachineID     string                                   `json:"machine_id"`
+	NodeID        string                                   `json:"node_id"`
+	OperationID   string                                   `json:"operation_id"`
+	CommandSHA256 string                                   `json:"command_sha256"`
+	Command       hostruntime.CheckpointDamageFenceCommand `json:"command"`
+	Result        *hostruntime.CheckpointDamageFenceResult `json:"result,omitempty"`
+	Notice        checkpoint.DamageTenantNotice            `json:"notice"`
 	// OperatorDisposal: the held bytes wait for a platform operator (S5).
 	OperatorDisposal bool   `json:"operator_disposal"`
 	Deletion         string `json:"deletion_operation_id,omitempty"`
