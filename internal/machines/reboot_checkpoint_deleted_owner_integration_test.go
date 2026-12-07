@@ -320,6 +320,48 @@ func TestRebootRegistrationRefusesStoppedAfterResumeCheckpointDeletedOwner(t *te
 	if !errors.Is(e, ErrConflict) || deletedRefusalReason(e) != RebootRefusalCheckpointDeletedOwnerScope {
 		t.Fatal("stopped-after-resume checkpoint-deleted owner registered or wrong reason", e)
 	}
+	// Each half of the rule alone. Without the resume receipt only the
+	// delete's start (the stopped resume) names an unended runtime; with the
+	// delete restarted, consistently, from the first runtime only the resume
+	// receipt does.
+	anchor := `WHERE id='` + f.anchor + `'`
+	var resumeReceipt, command, receipt, hold string
+	if e = f.db.QueryRowContext(f.ctx, `SELECT resume_receipt::text,cleanup_command::text,cleanup_receipt::text,(SELECT release_receipt::text FROM machine_checkpoint_reservations WHERE checkpoint_id=$1) FROM machine_checkpoints WHERE id=$1`, f.anchor).Scan(&resumeReceipt, &command, &receipt, &hold); e != nil {
+		t.Fatal(e)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'::jsonb" }
+	c := f.command
+	c.StartOperationID, c.StartCommandSHA256 = f.start.OperationID, f.start.SHA256()
+	z := f.result
+	z.Command = c
+	z.Deleted.OriginalOperationID, z.Deleted.CommandSHA256 = c.StartOperationID, c.StartCommandSHA256
+	if !z.ValidFor(c) {
+		t.Fatal("restarted delete invalid")
+	}
+	for _, row := range []struct {
+		name            string
+		tamper, restore []string
+	}{
+		{"resume receipt cleared", []string{`UPDATE machine_checkpoints SET resume_receipt=NULL ` + anchor}, []string{`UPDATE machine_checkpoints SET resume_receipt=` + quote(resumeReceipt) + ` ` + anchor}},
+		{"delete from the first runtime", []string{
+			`UPDATE machine_checkpoints SET cleanup_command=` + sqlJSON(t, c) + `,cleanup_receipt=` + sqlJSON(t, z) + ` ` + anchor,
+			`UPDATE machine_checkpoint_reservations SET release_receipt=` + sqlJSON(t, z) + ` WHERE checkpoint_id='` + f.anchor + `'`,
+			`UPDATE machines SET current_operation_id=operation_id WHERE id='` + f.machine + `'`,
+		}, []string{
+			`UPDATE machine_checkpoints SET cleanup_command=` + quote(command) + `,cleanup_receipt=` + quote(receipt) + ` ` + anchor,
+			`UPDATE machine_checkpoint_reservations SET release_receipt=` + quote(hold) + ` WHERE checkpoint_id='` + f.anchor + `'`,
+			`UPDATE machines SET current_operation_id='` + f.resume.OperationID + `' WHERE id='` + f.machine + `'`,
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f.tamper(t, row.tamper...)
+			e := f.s.RegisterRebootRoot(f.ctx, "admin", f.reg(t, strings.Repeat("2", 32), f.graph))
+			f.tamper(t, row.restore...)
+			if !errors.Is(e, ErrConflict) || deletedRefusalReason(e) != RebootRefusalCheckpointDeletedOwnerScope {
+				t.Fatalf("registered or wrong reason: %v", e)
+			}
+		})
+	}
 }
 
 // deletedGraph registers the owner exactly as the reboot inventory records
@@ -409,6 +451,18 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 				f.tamper(t, `UPDATE machine_checkpoint_reservations SET release_receipt='`+strings.ReplaceAll(held, "'", "''")+`'::jsonb WHERE checkpoint_id='`+target+`'`)
 				if !errors.Is(e, ErrConflict) || deletedRefusalReason(e) != RebootRefusalCheckpointDeletionReceiptMismatch {
 					t.Fatal("pin hold released by the wrong receipt registered", e)
+				}
+				// Migration 0096: the non-anchor pin and its released hold
+				// are retained history too.
+				for statement, constraint := range map[string]string{
+					`UPDATE machine_checkpoints SET state='suspended' WHERE id='` + target + `'`:                        "machine_checkpoint_cleanup_history",
+					`DELETE FROM machine_checkpoints WHERE id='` + target + `'`:                                         "machine_checkpoint_cleanup_history",
+					`UPDATE machine_checkpoint_reservations SET release_receipt='{}' WHERE checkpoint_id='` + target + `'`: "machine_checkpoint_cleanup_release_history",
+				} {
+					var pg *pgconn.PgError
+					if _, e := f.db.ExecContext(f.ctx, statement); e == nil || !errors.As(e, &pg) || pg.ConstraintName != constraint {
+						t.Fatalf("%s: %v (want %s)", statement, e, constraint)
+					}
 				}
 			}
 			// CD2: storage-only collection, nothing released.
