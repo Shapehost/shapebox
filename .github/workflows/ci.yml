@@ -4,7 +4,8 @@
 # Every Go job runs in the same golang:1.27.3 image the lab-host runner uses,
 # as root without --privileged, with a tmpfs /tmp, so a lab-host run of the
 # same commands is a faithful local reproduction. No secrets, no deploy steps,
-# no self-hosted runners. Actions and images are pinned by digest.
+# trusted-owner jobs may use isolated lab/ephemeral VMs (docs/ci-lab-hetzner.md).
+# Actions and images are pinned by digest.
 name: ci
 
 on:
@@ -13,6 +14,17 @@ on:
   push:
     branches: [main, codex/network-retention-integration]
   workflow_dispatch:
+    inputs:
+      pilot_check:
+        description: Infrastructure acceptance only; normal runs all existing checks
+        type: choice
+        default: normal
+        options: [normal, success, failure, cancel]
+      pilot_target:
+        description: Acceptance runner (normal jobs use the repository routing gate)
+        type: choice
+        default: lab
+        options: [lab, cloud]
 
 permissions:
   contents: read
@@ -37,7 +49,8 @@ defaults:
 jobs:
   lint:
     name: gofmt, vet, docscheck
-    runs-on: ubuntu-24.04
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 30
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
@@ -52,6 +65,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Require CPU-only tests
+        run: bash scripts/ci/check-cpu-only.sh
       # The checkout belongs to the runner user, not the container's root, so
       # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
       # hostpath inventory analyzer runs its own `go list` with GOFLAGS
@@ -90,7 +105,8 @@ jobs:
 
   unit:
     name: unit tests
-    runs-on: ubuntu-24.04
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 60
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
@@ -101,6 +117,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Require CPU-only tests
+        run: bash scripts/ci/check-cpu-only.sh
       # The checkout belongs to the runner user, not the container's root, so
       # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
       # hostpath inventory analyzer runs its own `go list` with GOFLAGS
@@ -133,7 +151,8 @@ jobs:
 
   checkpoint:
     name: unit tests (internal/checkpoint)
-    runs-on: ubuntu-24.04
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 60
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
@@ -144,6 +163,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Require CPU-only tests
+        run: bash scripts/ci/check-cpu-only.sh
       # The checkout belongs to the runner user, not the container's root, so
       # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
       # hostpath inventory analyzer runs its own `go list` with GOFLAGS
@@ -167,6 +188,7 @@ jobs:
   # skips: it needs AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1 and a loopback store.
   nodeclient:
     name: unit tests (internal/nodeclient)
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     container:
@@ -178,6 +200,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Require CPU-only tests
+        run: bash scripts/ci/check-cpu-only.sh
       - name: Trust the checkout for git
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -192,7 +216,8 @@ jobs:
 
   postgres:
     name: PostgreSQL 16 integration (${{ matrix.suite }})
-    runs-on: ubuntu-24.04
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -247,6 +272,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Require CPU-only tests
+        run: bash scripts/ci/check-cpu-only.sh
       # The checkout belongs to the runner user, not the container's root, so
       # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
       # hostpath inventory analyzer runs its own `go list` with GOFLAGS
@@ -297,7 +324,8 @@ jobs:
   # without --privileged and with the same tmpfs /tmp. The guard stays as it is.
   postgres-vmctl:
     name: PostgreSQL 16 integration (cmd/vmctl, loopback)
-    runs-on: ubuntu-24.04
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 30
     services:
       postgres:
@@ -337,6 +365,7 @@ jobs:
             -e AGENTS_CLOUD_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/agents_cloud_test?sslmode=disable' \
             golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
             bash -euo pipefail -c '
+              sh scripts/ci/check-cpu-only.sh
               git config --global --add safe.directory /src
               go test -tags integration -count=1 -timeout 20m -v ./cmd/vmctl 2>&1 | tee /tmp/vmctl.log
               # The guard turns a wrong URL into a failure, but make sure the
@@ -345,11 +374,15 @@ jobs:
                 grep -q "^--- PASS: $t " /tmp/vmctl.log || { echo "$t did not pass"; exit 1; }
               done'
           # The container wrote the caches as root; let the runner user save them.
-          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/go-mod" "$RUNNER_TEMP/go-build"
+          docker run --rm --network none \
+            -v "$RUNNER_TEMP/go-mod:/cache/mod" -v "$RUNNER_TEMP/go-build:/cache/build" \
+            golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
+            chown -R "$(id -u):$(id -g)" /cache/mod /cache/build
 
   hostruntime-guards:
     name: hostruntime source guards
-    runs-on: ubuntu-24.04
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 45
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
@@ -364,6 +397,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Require CPU-only tests
+        run: bash scripts/ci/check-cpu-only.sh
       # The checkout belongs to the runner user, not the container's root, so
       # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
       # hostpath inventory analyzer runs its own `go list` with GOFLAGS
@@ -393,7 +428,8 @@ jobs:
 
   promtool:
     name: promtool check/test rules
-    runs-on: ubuntu-24.04
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -409,6 +445,61 @@ jobs:
             echo "== ${image%@*}"
             docker run --rm --network none \
               -v "$PWD/packaging/prometheus:/p:ro" -w /p \
+              -v "$PWD/scripts/ci/check-cpu-only.sh:/check-cpu-only.sh:ro" \
               --entrypoint /bin/sh "$image" \
-              -c 'set -e; promtool --version | head -1; promtool check rules *.yml; promtool test rules tests/*.test.yml'
+              -c 'set -e; sh /check-cpu-only.sh; promtool --version | head -1; promtool check rules *.yml; promtool test rules tests/*.test.yml'
           done
+
+  pilot-acceptance:
+    name: CI infrastructure acceptance
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_check != 'normal' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' }}
+    runs-on: ${{ fromJSON(inputs.pilot_target == 'cloud' && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot","agents-cloud-pilot-cloud"]' || '["self-hosted","Linux","X64","agents-cloud-cpu-pilot","agents-cloud-lab"]') }}
+    timeout-minutes: 30
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    services:
+      postgres:
+        image: postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
+        # A throwaway server that lives only for this job; the password is a
+        # fixed test value, not a secret.
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: agents_cloud_test
+          # Service containers take no command line, so the lab runner's
+          # `-c max_wal_size=96MB -c fsync=off` goes in through initdb -c
+          # (PostgreSQL 16+), which writes it to postgresql.conf. Without it
+          # the default 1 GB of WAL fills the 900m tmpfs and the server
+          # PANICs ("could not write to file pg_wal/...: No space left").
+          POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off
+        options: >-
+          --tmpfs /var/lib/postgresql/data:size=900m
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d agents_cloud_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      HOME: /root
+      AGENTS_CLOUD_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/agents_cloud_test?sslmode=disable
+      PILOT_CHECK: ${{ inputs.pilot_check }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require CPU-only tests
+        run: bash scripts/ci/check-cpu-only.sh
+      - name: Verify container root fixtures and PostgreSQL
+        run: |
+          test "$(id -u)" = 0
+          test "$(stat -c %a /root)" = 700
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          go test -tags integration -count=1 -timeout 15m ./migrations
+          go test -count=1 -timeout 5m ./internal/docscheck
+      - name: Exercise completion and cancellation cleanup
+        run: |
+          case "$PILOT_CHECK" in
+            success) echo "CPU and PostgreSQL acceptance passed" ;;
+            failure) echo "Intentional acceptance failure"; exit 1 ;;
+            cancel) echo "Ready for cancellation"; sleep 1200 ;;
+            *) exit 2 ;;
+          esac
