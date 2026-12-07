@@ -326,7 +326,7 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 // UPDATE, which serializes with grant paths and collection hand-out.
 func rebootRetirementBusy(ctx context.Context, tx *sql.Tx, project, machine string) (bool, error) {
 	var busy bool
-	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired')) OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1)
+	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired','suspend_aborted')) OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1)
  OR EXISTS(SELECT 1 FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL AND x.refusal IS NULL)
  OR EXISTS(SELECT 1 FROM checkpoint_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
  OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_recoveries x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)

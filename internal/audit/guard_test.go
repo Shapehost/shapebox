@@ -40,6 +40,7 @@ var operationSites = map[string]string{
 
 	"internal/machines/checkpoint_cancel.go machine.checkpoint.cancel":                                                   "checkpoint.discovery.cancel",
 	"internal/machines/checkpoint_prelaunch.go machine.checkpoint.abort":                                                 "checkpoint.resume.abort",
+	"internal/machines/checkpoint_suspend_abort.go machine.checkpoint.suspend_abort":                                     "checkpoint.suspend.abort",
 	"internal/machines/checkpoint_cleanup.go machine.checkpoint.delete":                                                  "checkpoint.machine.delete",
 	"internal/machines/publication_restore_abort.go machine.restore.abort":                                               "publication.restore.abort; publication.restore.failed via internal/machines/publication_restore_failure.go requestPublicationRestoreAbort",
 	"internal/machines/publication_restore.go machine.restore.publication":                                               "publication.restore",

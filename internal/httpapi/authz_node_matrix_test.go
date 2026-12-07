@@ -173,6 +173,7 @@ var authzNodeReceipts = map[string]string{
 	"resume-result":                   "the launched receipt of the checkpoint's bound ordinary resume",
 	"recovery-observation":            "a dead-resume observation of that resume",
 	"suspend-recovery-observation":    "an owner-lost suspend recovery observation of the variant's checkpoint",
+	"suspend-abort-result":            "a running-unpublished suspend abort receipt of the variant's checkpoint",
 	"suspend-residue-disposal-result": "the helper receipt of that R4 residue disposal",
 	"cold-result":                     "the cold recovery's fresh-boot receipt",
 	"cold-disposal-result":            "the cold attempt's disposal receipt",
@@ -341,6 +342,14 @@ var authzNodeRoutes = []authzNodeRoute{
 	// recorded on the fixture checkpoint (409).
 	{Path: "/v1/nodes/checkpoints/suspend-recovery-probe", Body: bodyCheckpoint, Resource: "checkpoint"},
 	{Path: "/v1/nodes/checkpoints/suspend-recovery-observed", Body: `{receipt}`, Resource: "checkpoint", Receipt: "suspend-recovery-observation"},
+	// CKP-105 follow-up S4: the suspend abort's grant, receipt and typed
+	// refusal for the victim's checkpoint. The other node is refused at
+	// checkpointNode (403, the unknown answer); the victim's own node
+	// reaches the record and is refused there: the fixture checkpoint has no
+	// suspend abort command (409).
+	{Path: "/v1/nodes/checkpoints/suspend-abort-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/suspend-abort-complete", Body: `{receipt}`, Resource: "checkpoint", Receipt: "suspend-abort-result"},
+	{Path: "/v1/nodes/checkpoints/suspend-abort-refuse", Body: `{"version":1,"checkpoint_id":"{id}","operation_id":"{id}","command_sha256":"{sha}","refusal":"owner_lost"}`, Resource: "checkpoint"},
 	// CKP-105 follow-up S5b: the R4 residue disposal of the transition
 	// fixture's checkpoint. The other node is refused at checkpointNode (403,
 	// the unknown answer); the victim's own node reaches the record and is

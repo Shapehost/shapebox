@@ -162,7 +162,7 @@ func rebootCollectionBusy(ctx context.Context, tx *sql.Tx, project, machine, exc
 // the accepted cleanup, may be ignored.
 func rebootCollectionBusyExcept(ctx context.Context, tx *sql.Tx, project, machine, exclude, terminal string) (bool, error) {
 	var busy bool
-	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired'))
+	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired','suspend_aborted'))
  OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1 AND id<>$3 AND id<>$4)
  OR EXISTS(SELECT 1 FROM machine_reboot_retirements WHERE machine_id=$1 AND superseded_at IS NULL AND result IS NULL)
  OR EXISTS(SELECT 1 FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL AND x.refusal IS NULL)

@@ -129,6 +129,11 @@ func (s *Store) requestTransitionCleanup(ctx context.Context, actor, project, ma
 	var latest int64
 	currentTerminal := false
 	for _, cp := range checkpoints {
+		// CKP-105 S4: a settled suspend abort published nothing and holds
+		// nothing; it pins no checkpoint.
+		if cp.State == "suspend_aborted" {
+			continue
+		}
 		if cp.SuspendReceipt == nil {
 			return empty, false, ErrConflict
 		}

@@ -36,7 +36,7 @@ func TestCheckpointResumeAttemptsUpgrade(t *testing.T) {
 		t.Fatal(e)
 	}
 	var before string
-	if e := db.QueryRowContext(ctx, `SELECT (to_jsonb(c)-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation')::text FROM machine_checkpoints c WHERE id=repeat('f',32)`).Scan(&before); e != nil {
+	if e := db.QueryRowContext(ctx, `SELECT (to_jsonb(c)-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation'-'suspend_abort_operation_id'-'suspend_abort_command'-'suspend_abort_receipt'-'suspend_abort_refusal'-'suspend_abort_refused_at')::text FROM machine_checkpoints c WHERE id=repeat('f',32)`).Scan(&before); e != nil {
 		t.Fatal(e)
 	}
 	var old string
@@ -69,7 +69,7 @@ func TestCheckpointResumeAttemptsUpgrade(t *testing.T) {
 		}
 	}
 	var after string
-	if e := db.QueryRowContext(ctx, `SELECT (to_jsonb(c)-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation')::text FROM machine_checkpoints c WHERE id=repeat('f',32)`).Scan(&after); e != nil || after != before {
+	if e := db.QueryRowContext(ctx, `SELECT (to_jsonb(c)-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation'-'suspend_abort_operation_id'-'suspend_abort_command'-'suspend_abort_receipt'-'suspend_abort_refusal'-'suspend_abort_refused_at')::text FROM machine_checkpoints c WHERE id=repeat('f',32)`).Scan(&after); e != nil || after != before {
 		t.Fatal("checkpoint changed during backfill", e)
 	}
 	var command string

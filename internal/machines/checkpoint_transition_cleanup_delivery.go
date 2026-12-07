@@ -50,8 +50,10 @@ func transitionCleanupLineage(ctx context.Context, tx *sql.Tx, cp CheckpointOper
 			return ErrConflict
 		}
 	}
+	// CKP-105 S4: a settled suspend abort pins nothing; admission
+	// (requestTransitionCleanup) skips it, so the lineage count does too.
 	var count int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM machine_checkpoints WHERE machine_id=$1`, cp.MachineID).Scan(&count); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM machine_checkpoints WHERE machine_id=$1 AND state<>'suspend_aborted'`, cp.MachineID).Scan(&count); err != nil {
 		return err
 	}
 	if count != len(c.Checkpoints) {
