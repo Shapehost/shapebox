@@ -33,7 +33,7 @@ outcomes in the [findings register](findings-register.md), the
      (`docs/design/multi-generation-reboot-contract.md:1112-1130`). Its steps 3
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
-     (`docs/design/checkpoint-damaged-recovery.md:522-602`; brief S5): the
+     (`docs/design/checkpoint-damaged-recovery.md:522-603`; brief S5): the
      owner decided all four (Q6 on 2026-12-05; Q3, Q5 and Q8 on 2026-12-06),
      so the reviewer confirms or reopens each answer. Q3: a second, distinct
      platform administrator confirms the destructive D4 and D7 disposals.
