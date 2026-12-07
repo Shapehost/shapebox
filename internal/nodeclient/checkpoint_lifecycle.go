@@ -53,10 +53,13 @@ func (c *Client) prepareCheckpointResume(ctx context.Context, command machines.C
 	if err != nil {
 		return err
 	}
-	if err = c.ensureCommandInbox(dir); err != nil {
+	// Written by descriptor beneath the pinned state directory (SEC-90).
+	inbox, err := c.ensureCommandJournal("command-inbox")
+	if err != nil {
 		return err
 	}
-	if err = writeCommandImmutable(dir, command.OperationID+".command.json", raw); err != nil {
+	defer inbox.Close()
+	if err = writeImmutableAt(inbox, command.OperationID+".command.json", raw); err != nil {
 		return err
 	}
 	var receipt machines.CommandReceipt
@@ -71,5 +74,5 @@ func (c *Client) prepareCheckpointResume(ctx context.Context, command machines.C
 	if err != nil {
 		return err
 	}
-	return writeCommandImmutable(dir, command.OperationID+".receipt.json", raw)
+	return writeImmutableAt(inbox, command.OperationID+".receipt.json", raw)
 }

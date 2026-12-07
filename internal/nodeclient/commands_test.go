@@ -241,7 +241,12 @@ func TestCommandInboxRejectsCorruptionAndOrphanReceipt(t *testing.T) {
 	}
 }
 func TestCommandImmutableReplayAndCollision(t *testing.T) {
-	dir := t.TempDir()
+	// The inbox is a private journal directory (0700) below its state
+	// directory; the writer checks it on its descriptor (SEC-90).
+	dir := filepath.Join(t.TempDir(), "command-inbox")
+	if e := os.Mkdir(dir, 0o700); e != nil {
+		t.Fatal(e)
+	}
 	command := testAssignedCommand()
 	raw, e := canonicalCommand(command)
 	if e != nil {

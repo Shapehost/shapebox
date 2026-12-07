@@ -9,6 +9,7 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,29 +34,33 @@ func validReportReceipt(r machines.ObservationReceipt, in machines.RuntimeObserv
 	return r.ReportKey == in.ReportKey && r.OperationID == in.OperationID && r.NodeID == command.NodeID && r.CommandSHA == in.CommandSHA256 && r.ReportedState == in.Status.State && ((r.ReservationsHeld && (r.ObservedState == "pending" || r.ObservedState == "running" || r.ObservedState == "stopped")) || (!r.ReservationsHeld && !r.Applied && r.ObservedState == "deleted")) && r.MachineID == command.MachineID && !r.ReceivedAt.IsZero()
 }
 func (c *Client) readRuntimeReports(commands map[string]machines.Command) (map[string]runtimeReportState, error) {
-	dir := c.runtimeReportsDir()
 	records := map[string]runtimeReportState{}
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The outbox is read, repaired and fsynced by descriptor beneath the
+	// pinned state directory (SEC-90).
+	dir, e := openCommandJournal(c.runtimeReportsDir())
+	if os.IsNotExist(e) {
 		return records, nil
 	} else if e != nil {
 		return nil, e
 	}
-	entries, e := os.ReadDir(dir)
-	if e != nil {
+	defer dir.Close()
+	entries, e := dir.ReadDir(2049)
+	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, e
 	}
 	if len(entries) > 2048 {
 		return nil, errors.New("runtime report directory exceeds bound")
 	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasPrefix(name, ".pending-") {
 			// These are unpublished local replacements: no HTTP request is sent until
 			// rename and directory fsync complete. Removing them cannot lose an ACK.
-			if _, e := readCommandFile(filepath.Join(dir, name)); e != nil {
+			if _, e := readCommandFileAt(dir, name); e != nil {
 				return nil, e
 			}
-			if e := os.Remove(filepath.Join(dir, name)); e != nil {
+			if e := unlinkJournalAt(dir, name); e != nil {
 				return nil, e
 			}
 			continue
@@ -67,7 +72,7 @@ func (c *Client) readRuntimeReports(commands map[string]machines.Command) (map[s
 		if !qualificationHex32.MatchString(id) {
 			return nil, errors.New("invalid runtime report name")
 		}
-		raw, e := readCommandFile(filepath.Join(dir, name))
+		raw, e := readCommandFileAt(dir, name)
 		if e != nil {
 			return nil, e
 		}
@@ -87,42 +92,22 @@ func (c *Client) readRuntimeReports(commands map[string]machines.Command) (map[s
 	if len(records) > 1024 {
 		return nil, errors.New("runtime report retention required")
 	}
-	return records, syncQualificationDir(dir)
+	return records, syncJournal(dir)
 }
+
+// saveRuntimeReport publishes the report below the outbox descriptor,
+// created and opened beneath the pinned state directory (SEC-90).
 func (c *Client) saveRuntimeReport(record runtimeReportState) error {
-	dir := c.runtimeReportsDir()
-	if e := c.ensureCommandInbox(dir); e != nil {
+	dir, e := c.ensureCommandJournal("runtime-reports")
+	if e != nil {
 		return e
 	}
+	defer dir.Close()
 	raw, e := json.Marshal(record)
 	if e != nil || len(raw) > 65536 {
 		return errors.New("runtime report exceeds bound")
 	}
-	f, e := os.CreateTemp(dir, ".pending-")
-	if e != nil {
-		return e
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if e = f.Chmod(0600); e != nil {
-		f.Close()
-		return e
-	}
-	if _, e = f.Write(raw); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Sync(); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	if e = os.Rename(name, filepath.Join(dir, record.Report.OperationID+".json")); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, record.Report.OperationID+".json", raw)
 }
 func (c *Client) flushRuntimeReport(ctx context.Context, r runtimeReportState, command machines.Command) (runtimeReportState, error) {
 	if r.Receipt != nil {

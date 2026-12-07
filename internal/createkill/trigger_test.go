@@ -283,7 +283,7 @@ func TestTriggerNodeRowsFreezeTheNodeNotTheHelper(t *testing.T) {
 	}
 }
 
-// An empty inbox file (writeCommandImmutable between create and write) makes
+// An empty inbox file (writeImmutableAt between create and write) makes
 // the restarted agent refuse every command: never kill the node then.
 func TestTriggerNodeNeverKillsWithAnIncompleteInboxFile(t *testing.T) {
 	for _, body := range []string{"", `{"id"`} {
