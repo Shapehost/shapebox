@@ -1147,7 +1147,7 @@ func (f *fixture) replaceWithCopy(logical string, uid int) {
 // than ctime (ns). Without multigrain timestamps an inode's ctime comes from
 // the kernel's coarse clock (one jiffy), so a change in the same tick as the
 // last one keeps the old ctime and a ctime-only change made at once is
-// invisible to any stat (TST-148). The probe is a file of its own, on the
+// invisible to any stat (TST-146). The probe is a file of its own, on the
 // fixture's filesystem (TMPDIR) and outside every anchor, so the test's own
 // change stays the only one the code under test sees.
 func awaitCtimeTick(t *testing.T, ctime int64) {
