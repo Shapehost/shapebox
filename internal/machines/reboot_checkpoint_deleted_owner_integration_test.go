@@ -112,7 +112,10 @@ func (f *rebootCheckpointDeletedCP) closure(t *testing.T, id string) RebootOwner
 }
 
 // newRebootCheckpointDeletedCP drives the machine through the real paths.
-// variant is "suspended", "incompatible" or "integrity". beforeComplete,
+// variant is "suspended", "incompatible", "integrity", "resuspended" (the
+// first checkpoint consumed by a resume whose runtime a second suspend ended)
+// or "collected" (resuspended, then the consumed checkpoint collected by its
+// typed collection before the delete). beforeComplete,
 // when set, runs once the delete is authorized but before the control plane
 // completes it.
 func newRebootCheckpointDeletedCP(t *testing.T, variant string, beforeComplete func(*rebootCheckpointDeletedCP)) *rebootCheckpointDeletedCP {
@@ -134,10 +137,13 @@ func newRebootCheckpointDeletedCP(t *testing.T, variant string, beforeComplete f
 	if _, e := db.ExecContext(ctx, `UPDATE machine_runtime_observations SET report=jsonb_set(report,'{status,profile_sha256}',to_jsonb($2::text)) WHERE operation_id=$1`, start.OperationID, f.owner.ProfileSHA256); e != nil {
 		t.Fatal(e)
 	}
-	var manifest checkpoint.Manifest
+	var manifests []checkpoint.Manifest
 	switch variant {
 	case "suspended":
-		f.anchor, manifest = checkpointDeletedSuspend(t, f)
+		anchor, manifest := checkpointDeletedSuspend(t, f)
+		f.anchor, manifests = anchor, []checkpoint.Manifest{manifest}
+	case "resuspended", "collected":
+		manifests = checkpointDeletedResuspend(t, f, variant == "collected")
 	default:
 		current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "c102-"+variant)
 		f.resume = &current
@@ -149,7 +155,7 @@ func newRebootCheckpointDeletedCP(t *testing.T, variant string, beforeComplete f
 		if e != nil {
 			t.Fatal(e)
 		}
-		f.anchor, manifest = r.ID, r.SuspendReceipt.Manifest
+		f.anchor, manifests = r.ID, []checkpoint.Manifest{r.SuspendReceipt.Manifest}
 		refused := hostruntime.CheckpointResumeRefusalResult{Version: 1, Probe: q, RequestSHA256: q.SHA256(), CurrentCompatibility: q.Resume.CurrentCompatibility, SourceExit: r.SuspendReceipt.SourceExit, OwnershipRevision: 1, ObservedAt: q.IssuedAt, Classification: hostruntime.CheckpointResumeRefusalClassification}
 		if variant == "incompatible" {
 			refused.CurrentCompatibility.CPUFingerprintSHA256 = strings.Repeat("f", 64)
@@ -176,11 +182,12 @@ func newRebootCheckpointDeletedCP(t *testing.T, variant string, beforeComplete f
 		}
 	}
 	r, _, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, f.machine, "c102-delete")
-	if e != nil || r.ID != f.anchor {
+	if e != nil || (f.anchor != "" && r.ID != f.anchor) {
 		t.Fatal("checkpoint delete admission", r.ID, e)
 	}
+	f.anchor = r.ID
 	f.command = *r.CleanupCommand
-	if (f.command.Abort != nil) != (variant != "suspended") || (variant == "integrity") != (f.command.Abort != nil && f.command.Abort.Command.Refusal.Integrity != nil) {
+	if len(f.command.Checkpoints) != len(manifests) || (f.command.Abort != nil) != (variant == "incompatible" || variant == "integrity") || (variant == "integrity") != (f.command.Abort != nil && f.command.Abort.Command.Refusal.Integrity != nil) {
 		t.Fatal("checkpoint delete variant")
 	}
 	if _, e = s.AuthorizeCheckpointCleanup(ctx, cert, r.ID, f.command.SHA256()); e != nil {
@@ -189,7 +196,7 @@ func newRebootCheckpointDeletedCP(t *testing.T, variant string, beforeComplete f
 	now := time.Now().UTC()
 	c := f.command
 	f.result = hostruntime.CheckpointCleanupResult{Version: 1, Command: c, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, DeleteOperationID: c.OperationID, ProfileSHA256: c.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}, CompletedAt: now, ArtifactsRemoved: true}
-	f.graph = f.deletedGraph(t, manifest)
+	f.graph = f.deletedGraph(t, manifests...)
 	if beforeComplete != nil {
 		beforeComplete(f)
 	}
@@ -230,10 +237,53 @@ func checkpointDeletedSuspend(t *testing.T, f *rebootCheckpointDeletedCP) (strin
 	return r.ID, manifest
 }
 
+// checkpointDeletedResuspend suspends the machine, resumes it, and suspends
+// the resumed runtime again, through the real paths (collectionResumeAttempt).
+// With collect set, the consumed first checkpoint is then collected by its
+// typed collection (CollectCheckpoint) before the delete, so its hold carries
+// the collect receipt. It returns both manifests; f.resume is the resume.
+func checkpointDeletedResuspend(t *testing.T, f *rebootCheckpointDeletedCP, collect bool) []checkpoint.Manifest {
+	t.Helper()
+	s, ctx, cert := f.s, f.ctx, f.cert
+	first, receipt := collectionResumeAttempt(t, s, ctx, cert, f.start, "c102-first", nil)
+	if _, _, e := s.CompleteResume(ctx, cert, receipt); e != nil {
+		t.Fatal("resume completion", e)
+	}
+	f.resume = &first
+	collectionResumeAttempt(t, s, ctx, cert, first, "c102-second", &receipt, true)
+	target := receipt.Command.Manifest
+	if collect {
+		collected, _, e := s.CollectCheckpoint(ctx, "operator", execProject, target.CheckpointID, "c102-collect")
+		if e != nil || collected.CollectCommand == nil {
+			t.Fatal("collect admission", e)
+		}
+		if _, e = s.AuthorizeCheckpointCollect(ctx, cert, target.CheckpointID, collected.CollectCommand.SHA256()); e != nil {
+			t.Fatal("collect grant", e)
+		}
+		c := *collected.CollectCommand
+		resumeID := c.Resume.Command.ResumeIdentity()
+		now := time.Now().UTC()
+		ownership := checkpoint.Ownership{Version: 1, CheckpointID: target.CheckpointID, ManifestSHA256: c.Target.Manifest.SHA256(), Revision: 5, Phase: "retired", SourceExit: &c.Target.SourceExit, Resume: &resumeID, Runtime: &c.Resume.Runtime, ResumeExit: &c.Successor.SourceExit}
+		result := hostruntime.CheckpointCollectResult{Version: 1, Command: c, Collection: checkpoint.CollectionReceipt{Version: 1, Manifest: c.Target.Manifest, Ownership: ownership, CollectedAt: now}, CompletedAt: now, ArtifactsRemoved: true, BackingRemoved: true}
+		if _, _, e = s.CompleteCheckpointCollect(ctx, cert, result); e != nil {
+			t.Fatal("collect completion", e)
+		}
+	}
+	var raw []byte
+	if e := f.db.QueryRowContext(ctx, `SELECT suspend_receipt FROM machine_checkpoints WHERE machine_id=$1 AND id<>$2 AND suspend_receipt IS NOT NULL`, f.machine, target.CheckpointID).Scan(&raw); e != nil {
+		t.Fatal("successor checkpoint", e)
+	}
+	var successor hostruntime.SuspendResult
+	if e := json.Unmarshal(raw, &successor); e != nil {
+		t.Fatal(e)
+	}
+	return []checkpoint.Manifest{target, successor.Manifest}
+}
+
 // deletedGraph registers the owner exactly as the reboot inventory records
 // it after the delete: its routes, the pin's store collection receipt with
 // its manifest, and the delete's canonical records.
-func (f *rebootCheckpointDeletedCP) deletedGraph(t *testing.T, m checkpoint.Manifest) hostruntime.RecoveryGraph {
+func (f *rebootCheckpointDeletedCP) deletedGraph(t *testing.T, ms ...checkpoint.Manifest) hostruntime.RecoveryGraph {
 	t.Helper()
 	g := f.input.Graph
 	g.Nodes = append([]hostruntime.RecoveryGraphNode(nil), g.Nodes...)
@@ -250,8 +300,10 @@ func (f *rebootCheckpointDeletedCP) deletedGraph(t *testing.T, m checkpoint.Mani
 		route.CommandSHA256 = f.resume.SHA256()
 		g.Nodes = append(g.Nodes, hostruntime.RecoveryGraphNode{Kind: "fleet", OwnerOperationID: owner, Route: &route, Path: "fleet/" + f.resume.OperationID + ".json", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 120}, Mode: 0600, Links: 1, Size: 300, ContentSHA256: strings.Repeat("7", 64)})
 	}
-	manifest := m
-	g.Nodes = append(g.Nodes, hostruntime.RecoveryGraphNode{Kind: "collection", OwnerOperationID: owner, Path: "fleet/" + owner + "/checkpoint-artifacts/" + m.CheckpointID + ".collected.json", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 121}, Mode: 0600, Links: 1, Size: 900, ContentSHA256: strings.Repeat("8", 64), Manifest: &manifest})
+	for i, m := range ms {
+		manifest := m
+		g.Nodes = append(g.Nodes, hostruntime.RecoveryGraphNode{Kind: "collection", OwnerOperationID: owner, Path: "fleet/" + owner + "/checkpoint-artifacts/" + m.CheckpointID + ".collected.json", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: uint64(121 + 20*i)}, Mode: 0600, Links: 1, Size: 900, ContentSHA256: strings.Repeat("8", 64), Manifest: &manifest})
+	}
 	for i, item := range []struct {
 		name, kind string
 		value      any
@@ -271,7 +323,7 @@ func (f *rebootCheckpointDeletedCP) deletedGraph(t *testing.T, m checkpoint.Mani
 // reservation, never retirable), and its typed collection (CD2) releases
 // nothing and completes once.
 func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
-	for _, variant := range []string{"suspended", "incompatible", "integrity"} {
+	for _, variant := range []string{"suspended", "incompatible", "integrity", "resuspended", "collected"} {
 		t.Run(variant, func(t *testing.T) {
 			f := newRebootCheckpointDeletedCP(t, variant, func(f *rebootCheckpointDeletedCP) {
 				e := f.s.RegisterRebootRoot(f.ctx, "admin", f.reg(t, strings.Repeat("1", 32), f.graph))
@@ -287,6 +339,35 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 			}
 			if _, e := f.s.AdmitRebootRetirement(f.ctx, "operator", execProject, f.machine, baseline, "retire-checkpoint-deleted", true); !errors.Is(e, ErrUnauthorized) {
 				t.Fatal("checkpoint-deleted machine admitted to retirement", e)
+			}
+			if variant == "resuspended" || variant == "collected" {
+				// Each pin's hold is released by exactly the receipt that
+				// released it: the collect receipt of a pin collected
+				// before the delete, the delete's receipt otherwise.
+				target := f.command.Checkpoints[0].CheckpointID
+				if target == f.anchor {
+					target = f.command.Checkpoints[1].CheckpointID
+				}
+				var cleanup, other string
+				if e := f.db.QueryRowContext(f.ctx, `SELECT cleanup_receipt::text,COALESCE(collect_receipt::text,'') FROM machine_checkpoints a, machine_checkpoints o WHERE a.id=$1 AND o.id=$2`, f.anchor, target).Scan(&cleanup, &other); e != nil || (other != "") != (variant == "collected") {
+					t.Fatal("pinned rows", other, e)
+				}
+				var held string
+				if e := f.db.QueryRowContext(f.ctx, `SELECT release_receipt::text FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, target).Scan(&held); e != nil {
+					t.Fatal(e)
+				}
+				swap := cleanup
+				if variant == "resuspended" {
+					// The delete released it: substitute a collect-shaped
+					// receipt of another command.
+					swap = `{"version":1}`
+				}
+				f.tamper(t, `UPDATE machine_checkpoint_reservations SET release_receipt='`+strings.ReplaceAll(swap, "'", "''")+`'::jsonb WHERE checkpoint_id='`+target+`'`)
+				e := f.s.RegisterRebootRoot(f.ctx, "admin", f.reg(t, strings.Repeat("6", 32), f.graph))
+				f.tamper(t, `UPDATE machine_checkpoint_reservations SET release_receipt='`+strings.ReplaceAll(held, "'", "''")+`'::jsonb WHERE checkpoint_id='`+target+`'`)
+				if !errors.Is(e, ErrConflict) || deletedRefusalReason(e) != RebootRefusalCheckpointDeletionReceiptMismatch {
+					t.Fatal("pin hold released by the wrong receipt registered", e)
+				}
 			}
 			// CD2: storage-only collection, nothing released.
 			before := holdState(t, f.rebootCollectionCP)
