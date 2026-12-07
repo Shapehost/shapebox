@@ -1,16 +1,19 @@
 # Rename to Shape Kiln (design, D-03)
 
-Status: **Proposed.** This is a plan only: nothing is renamed by this document. The questions
-that belong to the owner are in §8 and every section that depends on one is marked **HUMAN**.
+Status: **Accepted** for Q1–Q8 (the owner's answers of 7 Dec 2026 are in §8). This is a plan
+only: nothing is renamed by this document. **Q9** (name clearance) is still open: it is an owner
+action and it blocks R2, the module-path PR. Sections marked **HUMAN** name the question that
+decided them.
 
 Base: integration branch `codex/network-retention-integration` at `47b6e082` (7 Dec 2026). All
-counts below are `git grep` counts over tracked files at that commit.
+counts below are `git grep` counts over tracked files at that commit. Since then #1001 (`a6dd094b`)
+has landed; it adds 11 lines to `.github/` (24 in total) and changes nothing else in these counts.
 
 ## Summary
 
 The owner decided on 7 Dec 2026 that the project is rebranded from `agents-cloud` to **Shape
 Kiln**, a Shape.host project: product name "Shape Kiln", command-line tool `kiln`, and the Go
-module and repository under the Shape.host GitHub organisation. The rename must land before the
+module and repository under the Shape.host GitHub organisation (`shapehost`, decided as Q1). The rename must land before the
 repository goes public (Apache-2.0, already licensed). This supersedes the name part of G4
 (`bothy`) in the [decisions brief](../decisions-brief.md#process-and-governance); the licence
 part (Apache-2.0, public GitHub source) stands.
@@ -22,8 +25,8 @@ historical records that stay as they are (§5). The rest falls into five classes
 |---|---|---|
 | 1 | Go module path (`go.mod`, 3,679 import lines in 1,841 Go files) | Rename now, one mechanical PR, first |
 | 2 | Command names | `vmctl` → `kiln`; the daemons keep their names (they are not on `PATH`) |
-| 3 | User-facing strings and formats | Rename now. The 119 internal signed-format domain separators stay frozen as opaque protocol constants (**HUMAN** Q5); the release manifest's product and domain change together in a new manifest format (**HUMAN** Q6) |
-| 4 | On-host install surface (units, paths, users, cgroups, metrics, env vars, DB defaults) | Rename in one "reinstall" release, no compatibility shims, because no install carries over (**HUMAN** Q3, Q4) |
+| 3 | User-facing strings and formats | Rename now. The 119 internal signed-format domain separators (and the other hashed separators of §4.3.3) stay frozen as opaque protocol constants (**HUMAN** Q5, decided); the release manifest's product and domain change together in a new manifest format (**HUMAN** Q6, decided) |
+| 4 | On-host install surface (units, paths, users, cgroups, metrics, env vars, DB defaults) | Rename in one "reinstall" release, no compatibility shims, because no install carries over (**HUMAN** Q3, Q4, decided) |
 | 5 | External (GitHub org and repo, links, images, domains) | Owner actions; transfer the repository, then make it public last |
 
 Total: 12 PRs after this one (§6), of which two are large but mechanical (module path, CLI name)
@@ -47,7 +50,7 @@ split by area, then each distinct token family was traced to the code that owns 
 | `packaging/` | 15 | 721 | Units, sysusers, compose, Dockerfile, alerts, dashboards |
 | Live Markdown (not reports, not M5 runbooks) | 197 | 2,428 | Includes 3,010 PR links repo-wide (`github.com/ccycv/agents-cloud/pull/…`) |
 | `testdata/` and `fixtures/` | 88 | 1,043 | Golden files |
-| `.github/` | 1 | 13 | Test DB name and `AGENTS_CLOUD_TEST_DATABASE_URL`; frozen until #1001 lands |
+| `.github/` | 1 | 13 | Test DB name and `AGENTS_CLOUD_TEST_DATABASE_URL`. 24 lines once #1001 landed (`a6dd094b`) |
 
 Two facts shape the whole plan:
 
@@ -58,16 +61,18 @@ Two facts shape the whole plan:
   asks the owner to confirm that for the control plane as well (Q3). If it holds, no class needs
   a compatibility shim, dual-accept code or a data migration.
 - **The name is part of signed and hashed formats.** 120 distinct `agents-cloud/<name>/vN`
-  domain separators are hashed into signatures, digests and hash chains (§4.3.3). Changing one is
-  a format change, not a string edit.
+  domain separators are hashed into signatures, digests and hash chains (§4.3.3). About 28 more
+  hashed separators are built at run time or have another shape (§4.3.3). Changing one is a
+  format change, not a string edit.
 
 ## 2. Constraints
 
 - The M5 runbooks, pinned lab scripts, the lab teardown and purge packages and dated reports are
   historical records and are not rewritten. They may keep naming `agents-cloud`.
-- `.github/` is not modified until the owner's self-hosted CI PR #1001 lands. The hosted job
-  creates database `agents_cloud_test` and sets `AGENTS_CLOUD_TEST_DATABASE_URL`, so renaming the
-  test variables waits for #1001 (R10).
+- `.github/` was not modified until the owner's self-hosted CI PR #1001 landed (it has, at
+  `a6dd094b`). The hosted job creates database `agents_cloud_test` and sets
+  `AGENTS_CLOUD_TEST_DATABASE_URL`, so renaming the test variables is R10, the last slice, and it
+  changes `.github/` only with the coordinator's agreement.
 - docscheck enforces `file:line` citations in non-dated docs (TestDocCitations). Every slice that
   moves a cited file runs `python3 scripts/ci/doc_citations.py` and docscheck. The hostruntime
   `go/ast` guard tables name functions and files; a slice that renames a guarded file or package
@@ -81,17 +86,17 @@ Two facts shape the whole plan:
 
 ## 3. Proposed names
 
-| Thing | Today | Proposed | Owner question |
+| Thing | Today | New | Owner question |
 |---|---|---|---|
 | Product name (prose, UI) | Agents Cloud | Shape Kiln | decided |
-| Repository and archive slug | `agents-cloud` | `shape-kiln` | Q1 |
-| Go module | `github.com/ccycv/agents-cloud` | `github.com/<shape-host-org>/shape-kiln` | Q1 |
+| Repository and archive slug | `agents-cloud` | `shape-kiln` | Q1, decided |
+| Go module | `github.com/ccycv/agents-cloud` | `github.com/shapehost/shape-kiln` | Q1, decided |
 | User CLI | `vmctl` | `kiln` | decided |
-| Daemons | `control-plane`, `control-plane-recovery`, `node-agent`, `guest-agent` | unchanged | Q7 |
-| On-host prefix (units, paths, users) | `agents-cloud-` | `kiln-` | Q2 |
-| Env var prefix | `AGENTS_CLOUD_`, `AGENTS_` | `KILN_` | Q2 |
-| Metric prefix, alert prefix | `agents_cloud_`, `AgentsCloud` | `kiln_`, `Kiln` | Q2 |
-| New domain separators (formats added after the rename) | `agents-cloud/<name>/vN` | `kiln/<name>/vN` | Q5 |
+| Daemons | `control-plane`, `control-plane-recovery`, `node-agent`, `guest-agent` | unchanged | Q7, decided |
+| On-host prefix (units, paths, users) | `agents-cloud-` | `kiln-` | Q2, decided |
+| Env var prefix | `AGENTS_CLOUD_`, `AGENTS_` | `KILN_` | Q2, decided |
+| Metric prefix, alert prefix | `agents_cloud_`, `AgentsCloud` | `kiln_`, `Kiln` | Q2, decided |
+| New domain separators (formats added after the rename) | `agents-cloud/<name>/vN` | `kiln/<name>/vN` | Q5, decided |
 
 The short prefix `kiln` keeps unit names, paths and metric names short and matches the CLI. The
 cost is a higher chance of colliding with other software called kiln on the same host (§7).
@@ -109,7 +114,8 @@ cost is a higher chance of colliding with other software called kiln on the same
   `cmd/`, and the repository is private, so the Go proxy holds no copy. No vanity redirect,
   `retract` or forwarding module is needed.
 
-**Proposal: rename now, first, as one mechanical PR (R2)** once Q1 fixes the path. Mechanism:
+**Proposal: rename now, first, as one mechanical PR (R2)** to `github.com/shapehost/shape-kiln`
+(Q1), once the Q9 checks are done. Mechanism:
 `go mod edit -module`, a literal rewrite of the import path in `*.go` and the guard strings, gofmt
 in a labci container, then the full unit run and all 18 hostruntime groups (the guard tests live
 there). Historical packages are rewritten too: an import path is not a historical value, and the
@@ -150,7 +156,7 @@ pinned binaries are built from their pinned commits, which this does not change.
 | THIRD_PARTY_NOTICES header | `internal/releasebuild/notices.go:16` | covered by the manifest |
 
 The product check means any renamed release fails every existing verifier, so the verifier
-changes anyway. **Proposal (R5, HUMAN Q6): change the product and the domain together** in a new
+changes anyway. **Decided (R5, HUMAN Q6): change the product and the domain together** in a new
 manifest format (format 4: product `shape-kiln`, domain `kiln/release-manifest/v1`) with a new
 `scripts/release/verify-bootstrap-v4.py`; the old formats stay verifiable by their old verifiers
 at their old commits. One format break instead of two. The alternative is to rename only the
@@ -169,28 +175,55 @@ are in `internal/auth/auth.go:95`, `internal/enrollment`, `internal/executiongra
 
 They are invisible to users and operators: they never appear in a UI, a log or a file name.
 Changing one changes every digest and signature of that format, the golden vectors in at least 8
-test files, and the reproducibility of digests quoted in historical reports.
+test files, and the reproducibility of digests quoted in historical reports. Some are also
+compiled into the guest image (guest-agent verifies execution grants), so renaming them would
+couple the rename to an image rebuild.
 
-**Proposal (HUMAN Q5): keep them frozen** as opaque protocol identifiers. R1 adds a guard that
-lists them, so a later sweep cannot change one by accident, and documents that formats added
-after the rename use `kiln/<name>/vN`. The alternative, one format epoch that renames all 119
-before the first public release, is possible because no deployed data exists, but it is a large
-diff in the most safety-critical code for no user-visible gain.
+The literal count misses hashed separators that are built at run time or have another shape. The
+same reasoning applies to them, and the R1 guard lists them too:
+
+| Separator | Where | Members |
+|---|---|---|
+| `agents-cloud/<kind>/v1` (session and bootstrap token hashes) | `internal/auth/auth.go:95` | `bootstrap`, `session`, `oidc-browser`, `oidc-state` |
+| `agents-cloud/preview-<purpose>/v1` (preview token hashes) | `internal/machines/preview_session.go:69` | `bootstrap`, `session` |
+| `agents-cloud/reboot/<domain>/v1` (reboot contract hashes) | `internal/hostruntime/reboot_retirement.go:37` | 14 domains (`command`, `graph`, `root`, `collection-intent`, …) |
+| `agents-cloud-reboot-fence-v1`, `-v2` | `internal/machines/reboot_v3.go:63` | |
+| `agents-cloud-reboot-root-v1` | `internal/hostruntime/reboot_retirement_authority.go:157` | |
+| `agents-cloud-reboot-collection-result-v1` | `internal/machines/reboot_collection.go:31` | |
+| `agents-cloud-host-stack-v1` | `internal/hoststack/hoststack.go:109` | |
+| `agents-cloud-wrapping-key-id` | `internal/cprecovery/keys.go:96` | |
+| `agents-cloud-preview-origin-v1` (hashed into every preview hostname) | `internal/previeworigin/policy.go:141` | |
+| `agents-cloud-lab-network-*-v1` (lab only) | `internal/labnetwork/protocol.go:65` | payload, request, response, journal |
+
+**Decided (HUMAN Q5): keep them frozen** as opaque protocol identifiers. R1 adds a guard that
+lists them (the 119 literal constants and the table above), so a later sweep cannot change one by
+accident, and documents that formats added after the rename use `kiln/<name>/vN`. The rejected
+alternative was one format epoch that renames all of them before the first public release:
+possible because no deployed data exists, but a large diff in the most safety-critical code for
+no user-visible gain.
 
 #### 4.3.4 Public wire identifiers (not hashed)
 
 | Identifier | Where | Seen by |
 |---|---|---|
 | WebSocket subprotocols `agents-cloud-terminal-v1`, `agents-cloud-desktop-v1`, `agents-cloud-file-stream-v2` | `internal/httpapi/terminal.go:24`, `internal/desktoprelay/protocol.go:22`, `internal/filestreamrelay/protocol.go:20`, the browser JS, `internal/userclient/streams.go:21` | browsers, API clients |
-| `agents-cloud-node-terminal-v1` (node ↔ CP) | `internal/nodeclient/terminal_relay.go:160` | nodes |
+| Response header `X-Agents-Cloud-Request` (request correlation ID, on every CP response) | `internal/telemetry/correlation.go:25`; `docs/operator/diagnostics.md` and `docs/operator/audit.md` tell users to quote it | browsers, API clients, operators |
+| Header `X-Agents-Cloud-Operation` (operation ID, CP → node → helper) | `internal/telemetry/correlation.go:22` | CP ↔ node, node-local |
+| Node relay subprotocols `agents-cloud-node-terminal-v1`, `agents-cloud-node-desktop-v1`, `agents-cloud-node-desktop-data-v1`, `agents-cloud-node-file-stream-v2`, `agents-cloud-node-file-data-v2`, `agents-cloud-node-preview-v1`, `agents-cloud-node-preview-data-v1` | `internal/nodeclient/terminal_relay.go:160`, `internal/desktoprelay/protocol.go:20`, `internal/filestreamrelay/protocol.go:18`, `internal/previewrelay/protocol.go:21` | nodes |
+| Helper upgrade token `agents-cloud-preview-v1` | `internal/localhelper/preview.go:23` | node-local |
 | Session cookie `__Host-agents-cloud` and dev cookie `agents-cloud-dev` | `internal/userclient/client.go:131`, `internal/httpapi/server.go:111` | browsers, API clients |
 | OIDC cookie `__Host-agents-cloud-oidc` | `internal/httpapi/oidc.go:20` | browsers |
+| Preview cookie `__Host-agents-cloud-preview` | `internal/previewgateway/gateway.go:28` | browsers (on preview hosts) |
 | Headers `X-Agents-Cloud-VMM-Exit`, `X-Agents-Cloud-Failure-Cause`, `Agents-Cloud-Relay-Refusals` | `internal/localhelper/vmm_exit.go:17`, `internal/localhelper/checkpoint_resume_diagnostic.go:16`, `internal/noderelay/noderelay.go:141` | node-local and CP ↔ node |
-| Node certificate SAN `spiffe://agents-cloud/nodes/<id>` | `internal/enrollment/store.go:297`, `internal/httpapi/request_limits.go:305`, `internal/nodeclient/client.go:762` | operators inspecting certificates; persisted in every issued node certificate |
+| Node certificate SAN `spiffe://agents-cloud/nodes/<id>` | `internal/enrollment/store.go:297`, `internal/enrollment/rotation.go:110`, `internal/httpapi/request_limits.go:305`, `internal/nodeclient/client.go:762` | operators inspecting certificates; persisted in every issued node certificate |
+| Node CA subject `CN=Agents Cloud node CA` | `internal/nodepki/pki.go:129` | operators inspecting certificates; persisted in the CA |
 | Postgres custom setting `agents_cloud.audit_head` | `internal/audit/record.go:124` | nobody (transaction-local) |
 
+None of the frozen separators of §4.3.3 crosses the network as a string: they are hashed or
+signed on both ends, and only the digest or signature travels.
+
 **Proposal: rename now (R6)**, before any external client exists: `kiln-terminal-v1`,
-`__Host-kiln`, `X-Kiln-…`, `spiffe://kiln/nodes/<id>`. The browser JS, the user client and the
+`__Host-kiln`, `__Host-kiln-preview`, `X-Kiln-…`, `spiffe://kiln/nodes/<id>`, `CN=Shape Kiln node CA`. The browser JS, the user client and the
 control plane ship in one release, and the reinstall (Q3) re-enrolls every node, so no
 dual-accept is needed. The SPIFFE check is a security check: R6 changes it exactly, with no
 "either name" fallback.
@@ -215,6 +248,8 @@ on-host names), all of them change in one release, R8, with no shims.
 | DB defaults | compose `POSTGRES_USER`/`POSTGRES_DB` `agents_cloud` | `kiln` | `packaging/compose.yaml` | The DSN is configuration, so only the defaults change; an existing volume keeps its names |
 | Restore scratch DB prefix | `ac_backup_verify_` | keep | `internal/cprecovery/restorecheck.go:113` | Already neutral |
 | Network namespaces and links | `ac-persistent-<id>`, `ac-qualification-<id>`, `ac-smoke-*`, veth `acpo…` | **keep** | `internal/hostruntime/network_pool.go:41` | `ac` is an opaque abbreviation, short for the 15-byte interface name limit, and the reboot inventory and fences match on it |
+| Host link alias | `agents-cloud:<claim id>` on each pool veth | `kiln:<claim id>` | `internal/hostruntime/network_pool_linux.go:804` | Seen in `ip link`; the claim checks match on it, so it changes with the rest of R8 |
+| CP backup and recovery file formats | `agents-cloud-control-plane-backup-v1`, `-keys-v1`, `-backup-sealed-v1`, `-restore-receipt-v1`/`-v2`, `-custody-identity-v1`, `-backup-verification-v1`, `-backup-status-v1` | **keep** | `internal/cprecovery/backup.go:19`, `internal/cprecovery/keys.go:57` | Version tags inside JSON files, checked on restore; like the §4.3.3 separators they are format identifiers, not names users read. Freeze them with the R1 guard |
 | nft tables | no product table carries the name | — | | Nothing to do |
 
 What a rename release means for an install that does exist (a lab host, or a future operator who
@@ -301,11 +336,12 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
 | R7 | Metrics, alerts, dashboards, alert runbook anchors | Q2 | ~900 (packaging heavy) | promtool tests, unit |
 | R8 | On-host surface: units, paths, accounts, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot) |
 | R9 | Guest-side names and image builders, new image pins | Q8, an image rebuild | ~150 + new pins | guestprotocol suites, image build and boot qualification on the lab host |
-| R10 | Test env vars and `agents_cloud_test` | #1001 landed | ~400 | full CI on the new names; labci runner update |
+| R10 | Test env vars and `agents_cloud_test` | #1001 (landed, `a6dd094b`); the coordinator agrees the `.github/` change | ~400 | full CI on the new names; labci runner update |
 | R11 | Live-doc links and `SECURITY.md` URL to the new repository | transfer done | ~500 | docscheck |
 
-R2 goes first, as asked, but only after Q1 fixes the path: changing the module path twice is the
-one cost this plan can avoid. R1 can land before Q1. R5–R7 are independent of each other. R8 is
+R2 goes first, as asked. Q1 has fixed the path (`github.com/shapehost/shape-kiln`); R2 waits only
+for the owner's Q9 checks, because a clearance problem found after R2 would change the module path
+twice, the one cost this plan can avoid. R1 can land before Q1. R5–R7 are independent of each other. R8 is
 the only slice that needs a lab slot (and the lab host is dual-boot: the owner agrees the window
 first).
 
@@ -334,35 +370,36 @@ secrets scan has been re-run on the final history.
 
 ## 8. Owner questions (HUMAN)
 
-Also listed in the [decisions brief](../decisions-brief.md#shape-kiln-rename-7-dec).
+Also listed in the [decisions brief](../decisions-brief.md#shape-kiln-rename-7-dec). The owner
+answered Q1–Q8 on 7 Dec 2026; each answer is quoted verbatim, with what it decides.
 
-1. **Q1. Organisation, repository and module path.** The GitHub organisation slug for Shape.host,
-   the repository name (`shape-kiln` recommended; `kiln` alone is likely taken or confusing), and
-   whether the module path is the GitHub path (recommended) or a vanity path on a Shape.host
-   domain (needs a hosted `go-import` page forever).
-2. **Q2. On-host prefix.** `kiln` (recommended: `kiln-node.service`, `/opt/kiln-node`, `KILN_*`,
-   `kiln_*` metrics, account `kiln-cp`) or `shape-kiln`.
-3. **Q3. No install carries over.** Confirm that the rename release is a reinstall for nodes and
-   the control plane (INS-01 Q7), with no compatibility shims, no dual names and no migration.
-   Recommended: yes.
-4. **Q4. Rename the on-host names, or keep them as invisible internal names.** Recommended:
-   rename. They are not invisible: operators see them in `systemctl`, paths, `ps`, the journal,
-   metrics and alerts, and now is the cheapest moment.
-5. **Q5. Signed-format domain separators.** Keep the 119 internal `agents-cloud/<name>/vN`
-   constants frozen and use `kiln/<name>/vN` for new formats (recommended), or rename all of them
-   in one format epoch before the first public release.
-6. **Q6. Release manifest.** Change the product and the signature domain together in manifest
-   format 4 with a new bootstrap verifier (recommended), or change only the product.
-7. **Q7. Daemon binary names.** Keep `control-plane`, `control-plane-recovery`, `node-agent` and
-   `guest-agent` (recommended), or prefix them with `kiln-`.
-8. **Q8. Guest-visible names.** Rename them at the next planned image rebuild (recommended), or
-   in the rename release, which needs an image rebuild and a lab boot qualification first.
-9. **Q9. Name clearance before R2.** Confirm the trademark, domain and organisation checks in §9
-   are done before the module path changes.
+1. **Q1. Organisation, repository and module path.** Answer: "github.com/shapehost/shape-kiln".
+   Organisation `shapehost`, repository `shape-kiln`, module path = the GitHub path (no vanity
+   domain).
+2. **Q2. On-host prefix.** Answer (with Q4): "Rename to kiln (Recommended)". `kiln`:
+   `kiln-node.service`, `/opt/kiln-node`, `KILN_*`, `kiln_*` metrics, account `kiln-cp`.
+3. **Q3. No install carries over.** Answer: "Yes, reinstall (Recommended)". The rename release
+   is a fresh reinstall for nodes and the control plane (INS-01 Q7): no compatibility shims, no
+   dual names, no migration.
+4. **Q4. Rename the on-host names, or keep them as invisible internal names.** Answer (with Q2):
+   "Rename to kiln (Recommended)".
+5. **Q5. Signed-format domain separators.** Answer (Q5–Q8 together): "Accept all (Recommended)".
+   Freeze the 119 internal `agents-cloud/<name>/vN` identifiers with a guard; new formats use
+   `kiln/<name>/vN`. The guard also lists the other hashed separators of §4.3.3, which the same
+   reasoning covers.
+6. **Q6. Release manifest.** "Accept all (Recommended)": manifest format 4 changes the product
+   (`shape-kiln`) and the signature domain (`kiln/release-manifest/v1`) together, with a new
+   bootstrap verifier.
+7. **Q7. Daemon binary names.** "Accept all (Recommended)": the daemons keep their names; only
+   `vmctl` becomes `kiln`.
+8. **Q8. Guest-visible names.** "Accept all (Recommended)": rename them at the next planned image
+   rebuild (R9).
+9. **Q9. Name clearance before R2.** **Open: owner action.** The owner completes the trademark,
+   domain and organisation checks in §9 before the module path changes.
 
 ## 9. Owner actions
 
-- Create (or confirm) the Shape.host GitHub organisation; reserve the repository name from Q1.
+- Create (or confirm) the GitHub organisation `shapehost`; reserve the repository name `shape-kiln` (Q1).
 - Trademark search for "Shape Kiln" (and the `kiln` CLI) in the software classes; check existing
   projects and packages called kiln.
 - Domains: decide whether the product gets a Shape.host subdomain (for docs, a vanity module path,
@@ -370,4 +407,4 @@ Also listed in the [decisions brief](../decisions-brief.md#shape-kiln-rename-7-d
 - Transfer `ccycv/agents-cloud` into the organisation after R2 (any time before going public);
   re-enable branch protection and private vulnerability reporting on the new repository (G1, G5),
   and re-point the self-hosted runners from #1001.
-- Answer Q1–Q9. Record the answers in the brief, the tracker row D-03 and the register row D-03.
+- Q1–Q8 are answered (7 Dec 2026) and recorded in the brief (G6). Confirm Q9 before R2.

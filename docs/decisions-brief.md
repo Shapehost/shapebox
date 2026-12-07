@@ -125,6 +125,7 @@ Each row is the user's choice, quoted verbatim, and where it is recorded. Record
 | CKP-10 S5 security questions (Q3, Q5, Q8) | 2026-12-06 | "Accept all three (Recommended)": Q3 a second administrator must confirm the destructive D4/D7 actions; Q5 a damaged checkpoint opens an incident with maintenance mode, but a cold restart from the source pair is still allowed; Q8 a content match is enough for existing checkpoints, a disk-seal digest for new ones in a later slice | [S5](#storage-and-retention); [design §6](design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner); [register](security/findings-register.md#ckp-10) (CKP-10, CKP-101) |
 | CKP-10 D5 persistence (Q4e) | 2026-12-06 | "3 diagnoses, 10 min apart (Recommended)"; also the configuration default | [S4](#storage-and-retention); [design §6](design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner); [checkpoint damage](operator/checkpoint-damage.md#configuration) |
 | G4 name superseded: Shape Kiln | 2026-12-07 | Relayed by the coordinator: the project is rebranded to **Shape Kiln** (a Shape.host project): product name "Shape Kiln", CLI `kiln`, Go module and repository under the Shape.host GitHub organisation, renamed before the repository goes public. Supersedes `bothy`; Apache-2.0 and public GitHub source stand. The M5 runbooks, pinned lab scripts and dated reports stay as historical records | [G6](#shape-kiln-rename-7-dec); [rename design](design/rename-shape-kiln.md) |
+| G6 rename Q1–Q8 | 2026-12-07 | Q1 "github.com/shapehost/shape-kiln" (organisation `shapehost`, repository `shape-kiln`, module path = the GitHub path); Q2+Q4 "Rename to kiln (Recommended)"; Q3 "Yes, reinstall (Recommended)"; Q5–Q8 "Accept all (Recommended)" (freeze the 119 internal `agents-cloud/<name>/vN` identifiers with a guard; manifest format 4 changes the product and the signature domain; daemons keep their names, `vmctl` becomes `kiln`; guest-visible names at the next image rebuild). Q9 (trademark, domain and organisation checks) stays an owner action before the module-path PR | [G6](#shape-kiln-rename-7-dec); [rename design §8](design/rename-shape-kiln.md#8-owner-questions-human) |
 
 Resolved without a decision: **D3, the lab host disk** (M3 below). Space was recovered on the lab host: the
 coordinator's [step 7 gate](reports/m5-lab02-w2ppp-2026-11-30.md#step-7-gate-the-coordinators-record-step7-gate-revs4txt-verbatim)
@@ -453,35 +454,40 @@ All of this can be reversed in minutes.
 
 ### Shape Kiln rename (7 Dec)
 
-**G6. Rename to Shape Kiln: the open questions** (D-03, INS-01 Q7), costly. The name is decided
-(2026-12-07, above); how far the rename reaches is not. The [rename design](design/rename-shape-kiln.md)
-inventories every use of the old name by class and proposes 12 PRs. The module path goes first,
-but only after Q1, because changing it twice is the one avoidable cost. Recommended answers:
+**G6. Rename to Shape Kiln: how far the rename reaches** (D-03, INS-01 Q7), costly. The name is
+decided (2026-12-07, above). The [rename design](design/rename-shape-kiln.md) inventories every use
+of the old name by class and plans 12 PRs. **Decided 2026-12-07: Q1–Q8 as below; Q9 is an owner
+action still open, and it blocks the module-path PR.** Each answer is quoted verbatim.
 
-1. **Q1 organisation, repository and module path.** Repository `shape-kiln` in the Shape.host
-   organisation; module path = the GitHub path (`github.com/<org>/shape-kiln`), not a vanity domain.
-2. **Q2 on-host prefix.** `kiln`: `kiln-node.service`, `/opt/kiln-node`, `KILN_*` variables,
-   `kiln_*` metrics, account `kiln-cp`.
-3. **Q3 no install carries over.** Confirm the rename release is a reinstall for nodes and the
-   control plane: no compatibility shims, dual names or migrations (lab01 is off, lab02 torn down,
-   no production install exists).
-4. **Q4 on-host names: rename or keep as internal names.** Rename. Operators see them in
-   `systemctl`, paths, the journal, metrics and alerts, and now is the cheapest moment.
-5. **Q5 signed-format domain separators.** Keep the 119 internal `agents-cloud/<name>/vN`
-   constants frozen as opaque protocol identifiers (a guard lists them); new formats use
-   `kiln/<name>/vN`. The alternative renames all of them in one format epoch before going public.
-6. **Q6 release manifest.** Change the signed product (`shape-kiln`) and the signature domain
-   together in manifest format 4 with a new bootstrap verifier; the pinned verifiers stay as they are.
-7. **Q7 daemon binary names.** Keep `control-plane`, `control-plane-recovery`, `node-agent` and
-   `guest-agent`; only `vmctl` becomes `kiln`.
+1. **Q1 organisation, repository and module path.** **Decided: "github.com/shapehost/shape-kiln".**
+   Organisation `shapehost`, repository `shape-kiln`, module path = the GitHub path (no vanity
+   domain).
+2. **Q2 on-host prefix.** **Decided (with Q4): "Rename to kiln (Recommended)".** `kiln-node.service`,
+   `/opt/kiln-node`, `KILN_*` variables, `kiln_*` metrics, account `kiln-cp`.
+3. **Q3 no install carries over.** **Decided: "Yes, reinstall (Recommended)".** The rename
+   release is a fresh reinstall for nodes and the control plane: no compatibility shims, dual names
+   or migrations (lab01 is off, lab02 torn down, no production install exists).
+4. **Q4 on-host names: rename or keep as internal names.** **Decided (with Q2): "Rename to kiln
+   (Recommended)".** Operators see them in `systemctl`, paths, the journal, metrics and alerts.
+5. **Q5 signed-format domain separators.** **Decided (Q5–Q8 together): "Accept all
+   (Recommended)".** The 119 internal `agents-cloud/<name>/vN` constants stay frozen as opaque
+   protocol identifiers with a guard that lists them; new formats use `kiln/<name>/vN`. The guard
+   also lists the other hashed separators in [design §4.3.3](design/rename-shape-kiln.md#433-signed-and-hashed-domain-separators-format).
+6. **Q6 release manifest.** **Decided: "Accept all (Recommended)".** Manifest format 4 changes the
+   signed product (`shape-kiln`) and the signature domain together, with a new bootstrap verifier;
+   the pinned verifiers stay as they are.
+7. **Q7 daemon binary names.** **Decided: "Accept all (Recommended)".** `control-plane`,
+   `control-plane-recovery`, `node-agent` and `guest-agent` keep their names; only `vmctl` becomes
+   `kiln`.
 8. **Q8 guest-visible names** (the workspace journal directory, the guest PTY slice, the image
-   banners). Rename at the next planned image rebuild, which needs a lab boot qualification.
-9. **Q9 name clearance.** The owner completes the trademark, domain and organisation checks
-   before the module path changes.
+   banners). **Decided: "Accept all (Recommended)".** Renamed at the next planned image rebuild,
+   which needs a lab boot qualification.
+9. **Q9 name clearance.** **Open: owner action.** The owner completes the trademark, domain and
+   organisation checks before the module path changes.
 
-Owner actions: create the Shape.host GitHub organisation and reserve the repository name; the
-trademark and domain checks; transfer the repository after the module-path PR; make it public
-last, after the rename PRs and a re-run of the G2 secrets scan.
+Owner actions: Q9; create the `shapehost` GitHub organisation and reserve `shape-kiln`; transfer
+the repository after the module-path PR; make it public last, after the rename PRs and a re-run of
+the G2 secrets scan.
 
 ### Accepted-risk proposals awaiting acceptance
 
@@ -517,7 +523,7 @@ is accepted as is (members-visible) and CKP-116 as not reachable. Each can be re
 ## Still open after 5 December
 
 - **A1 IdP name.** The owner's existing IdP is chosen; its name, `acr` and `amr` values are to be asked when it is wired.
-- **G6 rename questions Q1–Q9** ([Shape Kiln rename](#shape-kiln-rename-7-dec)), decided name 2026-12-07; Q1 and Q9 block the module-path PR.
+- **G6 Q9 name clearance** ([Shape Kiln rename](#shape-kiln-rename-7-dec)): the owner's trademark, domain and organisation checks. Q1–Q8 were decided on 2026-12-07; Q9 blocks the module-path PR.
 - **N4 domain name.** The owner picks and registers the preview domain, then starts the PSL entry.
 - **K8 Q3b.** The legal basis for retaining pseudonymous audit events after a deletion: a legal check for the owner.
 - **M6 UPS.** Not decided. The lab host is dual-boot, so every long window (the 72 h soak, the U5 reboot window) needs the owner's agreement first.
