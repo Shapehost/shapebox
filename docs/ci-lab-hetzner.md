@@ -72,6 +72,18 @@ only `agents-cloud-cpu-pilot` and `agents-cloud-lab`. Never copy a long-lived PA
 or the shared SSH private key into the guest. Runner updates are deliberate:
 drain first and install the reviewed version before GitHub's update deadline.
 
+The persistent lab runner uses GitHub's pre/post-job hooks to restore ownership
+of its dedicated `_work` tree to the runner account. Root container jobs otherwise
+leave a root-owned `.git` directory that blocks a later runner-level checkout.
+The hook lives outside the runner application, runs as `runner`, and uses the
+VM's own Docker daemon with a read-only root filesystem, a single work-directory
+mount, no network and a 120-second timeout. It changes ownership without following
+symlinks; it does not delete workspaces or change test-container root fixtures.
+Both hooks are configured so an interrupted job is repaired before the next job.
+For an existing runner, drain it before installing the hook and service environment,
+run the hook once as `runner`, then restart the service. Cloud JIT workers are
+single-job VMs and do not need this persistent-workspace repair.
+
 ## Acceptance and rollback
 
 The existing `ci.yml` manual dispatch accepts `pilot_check=success|failure|cancel`
