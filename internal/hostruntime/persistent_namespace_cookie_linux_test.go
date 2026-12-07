@@ -410,3 +410,81 @@ func TestRecoveryNamespaceRefusesReusedInodeOnKernel(t *testing.T) {
 		t.Fatal("the substitute's own cookie refused", e)
 	}
 }
+
+// The create itself records the cookie: prepareOwnership, run as on a real
+// create against a namespace bound at the create's name, writes the cookie
+// the kernel reports for that namespace (never zero) beside its (dev, inode).
+// Recovery accepts a zero cookie for older records, so only this test sees a
+// create that forgets it.
+func TestPrepareOwnershipRecordsNamespaceCookieOnKernel(t *testing.T) {
+	if os.Getenv("AGENTS_CLOUD_NETNS_KERNEL_TEST") != "1" {
+		t.Skip("explicit network namespace kernel test opt-in required")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("root required")
+	}
+	const uid, gid = 200001, 200001
+	workspace := t.TempDir()
+	work := filepath.Join(workspace, "work")
+	jail := filepath.Join(work, "jail")
+	cgroup := filepath.Join(workspace, "cgroup")
+	for _, dir := range []struct {
+		path string
+		mode os.FileMode
+	}{{workspace, 0700}, {work, 0700}, {jail, 0700}, {cgroup, 0755}} {
+		if e := os.Mkdir(dir.path, dir.mode); e != nil && !os.IsExist(e) {
+			t.Fatal(e)
+		}
+		if e := os.Chmod(dir.path, dir.mode); e != nil {
+			t.Fatal(e)
+		}
+	}
+	p := Profile{UID: uid, GID: gid, Workspace: workspace}
+	for _, disk := range []struct {
+		name string
+		a    *Artifact
+	}{{"root.ext4", &p.RootFS}, {"data.ext4", &p.DataDisk}} {
+		path := filepath.Join(jail, disk.name)
+		if e := os.WriteFile(path, bytes.Repeat([]byte{1}, 4096), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Chown(path, uid, gid); e != nil {
+			t.Fatal(e)
+		}
+		disk.a.Path = path
+	}
+	ns := filepath.Join(workspace, "ac-persistent-"+strings.Repeat("d", 32))
+	t.Cleanup(func() { unix.Unmount(ns, unix.MNT_DETACH) })
+	n, e := newKernelNetns()
+	if e != nil {
+		t.Fatal("create namespace", e)
+	}
+	e = bindKernelNetns(n, ns)
+	unix.Close(n.fd)
+	if e != nil {
+		t.Fatal("bind namespace", e)
+	}
+	threadsLeft(t, n.inode)
+	jailfd, e := unix.Open(jail, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer unix.Close(jailfd)
+	cgFile, e := os.Open(cgroup)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer cgFile.Close()
+	s := &persistentSession{p: p, id: strings.Repeat("d", 32), work: work, jail: jail, jailfd: jailfd, cg: cgroup, ns: ns, pidfd: -1}
+	if e = s.prepareOwnership(context.Background(), strings.Repeat("e", 64), cgFile); e != nil {
+		t.Fatal("prepareOwnership", e)
+	}
+	read, e := readPersistentPrepared(workspace, s.id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if n.cookie == 0 || read.NamespaceCookie != n.cookie || read.Namespace.Inode != n.inode || s.ownership.NamespaceCookie != n.cookie {
+		t.Fatal("prepared record does not pin the namespace cookie", read.Namespace, read.NamespaceCookie, n.inode, n.cookie)
+	}
+	threadsLeft(t, n.inode)
+}
