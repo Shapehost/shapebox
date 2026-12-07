@@ -35,7 +35,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   possibly not durable. This is the same defect shape as
   [LNX-09](security/findings-register.md#lnx-09).
 - `interruptedStartAbsent` validates the operation id before it joins host
-  paths (`persistent_recovery_linux.go:631`, `TestHostPathInventoryGuard`).
+  paths (`persistent_recovery_linux.go:649`, `TestHostPathInventoryGuard`).
 - **Tenant network retention.** The pool prune tombstones the allocations of
   owners with D3 evidence: a valid `persistent/X.stopped.json`. Interrupted-create
   recovery runs its absence proof, validation and drain only while that terminal
@@ -72,8 +72,8 @@ replays the existing route. "Recovery" means explicit operator recovery
 | 6 | Start intent | `persistent.go:195` | `persistent/<id>.intent.json` | Recovery: resource absence proved, nothing removed. **Before this change** no recovery path existed | as 3 | Intent lost → retry; durable → recovery |
 | 7 | Session dirs, pinned binaries, jail, reflinked disks + dir barrier | `persistent_linux.go:158`, `:177`, `:226`, `:232`, `:240` | `persistent-disks/<id>/…` | Recovery; disks retained, then removed by ordinary deletion | as 3 | as 6; disk bytes not used by recovery |
 | 8 | Network namespace; network claim, host veth, nft table, TAP (restricted); cgroup | `persistent_linux.go:272`, `:295` (`network_pool_linux.go:991`, `:1010`, `:1030`), `:302` | pool claim; kernel objects | **Refused** ([LNX-18](security/findings-register.md#lnx-18)): the objects have no pinned identity yet | as 3 | Kernel objects gone at reboot; cross-boot is [LNX-02](security/findings-register.md#lnx-02) |
-| 9 | Prepared ownership | `persistent_linux.go:325` → `persistent_ownership_linux.go:193` | `persistent-ownership/<id>.prepared.json` | Recovery: the pinned cgroup must be empty or gone; drain | as 3 | as 8 |
-| 10 | Spawn the jailer/VMM in the cgroup; launched record | `persistent_linux.go:340`, `:375` → `persistent_ownership_linux.go:288` | `.launched.json` | Recovery refuses while a VMM is alive in the pinned cgroup. The operator stops it (recovery never signals), then recovery drains | as 3 | as 8 |
+| 9 | Prepared ownership | `persistent_linux.go:325` → `persistent_ownership_linux.go:209` | `persistent-ownership/<id>.prepared.json` | Recovery: the pinned cgroup must be empty or gone; drain | as 3 | as 8 |
+| 10 | Spawn the jailer/VMM in the cgroup; launched record | `persistent_linux.go:340`, `:375` → `persistent_ownership_linux.go:304` | `.launched.json` | Recovery refuses while a VMM is alive in the pinned cgroup. The operator stops it (recovery never signals), then recovery drains | as 3 | as 8 |
 | 11 | Configure and boot over the API | `persistent_linux.go:419` | none | as 10 | as 3 | as 8 |
 | 12 | Started record | `persistent.go:225` | `persistent/<id>.started.json` | Existing owner-lost recovery (started path). A running VMM is never adopted | Agent reports the runtime (`nodeclient/runtime.go:112`) | as 8 |
 
