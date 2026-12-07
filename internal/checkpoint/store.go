@@ -140,7 +140,31 @@ func (s *Reader) Close() error {
 // including the orphan-temporary sweep, so a store that outlives its owner
 // lock leaves the directory untouched.
 func (s *Store) withOwned(ctx context.Context, fn func(int) error) error {
+	if readOnly(ctx) {
+		// A diagnosis context (ReadOnlyContext) never reaches a mutation.
+		return ErrRecoveryRequired
+	}
 	return s.Reader.withLockedAfter(ctx, func() error { return s.owner.verify(s.parentDev, s.parentIno) }, fn)
+}
+
+type readOnlyKey struct{}
+
+// ReadOnlyContext marks ctx for a read-only damage admission (CKP-117,
+// docs/design/checkpoint-damaged-recovery.md §2.1): every store read under
+// it leaves orphan temporaries in place, as DiagnoseDamage does, and every
+// store mutation refuses before it takes the store lock. It can only remove
+// a write, never add one; a read that the missing sweep makes fail stays
+// refused.
+func ReadOnlyContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, readOnlyKey{}, true)
+}
+
+func readOnly(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(readOnlyKey{}).(bool)
+	return v
 }
 
 // withLocked runs fn under the exclusive store lock. Readers also sweep orphan
@@ -205,7 +229,7 @@ func (s *Reader) withStoreLock(ctx context.Context, check func() error, sweep bo
 			return e
 		}
 	}
-	if sweep {
+	if sweep && !readOnly(ctx) {
 		if e := sweepOrphanTemps(s.fd); e != nil {
 			return e
 		}
