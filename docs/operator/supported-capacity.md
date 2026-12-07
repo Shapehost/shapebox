@@ -29,8 +29,8 @@ it as G7.3 gap (b) and slice M7-S4.
    Each proposed value names its step and the report file it came from.
 3. **Confirm (D-06).** The owner answers each row `confirm` or with a
    changed value. Decisions brief item 7 sets the method, "You generate, I
-   confirm" (`docs/decisions-brief.md:153`); S3 covers the related recovery
-   objectives (`docs/decisions-brief.md:251-252`).
+   confirm" (`docs/decisions-brief.md:154`); S3 covers the related recovery
+   objectives (`docs/decisions-brief.md:252-253`).
 4. **Publish.** Only confirmed values replace "pending LW7 measurement" below,
    each with a link to the LW7 report (`docs/reports/lw7-load-baselines-<DAY>.md`)
    and the owner's answer. The page then names the release it applies to.
