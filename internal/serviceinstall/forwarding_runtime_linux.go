@@ -746,5 +746,3 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 }
 
 var regexpOperation = regexp.MustCompile(`^[a-f0-9]{32}$`)
-
-var forwardingCgroupRoots = []string{hostruntime.DelegatedCgroupRoot, "/sys/fs/cgroup/agents-cloud-m0", "/sys/fs/cgroup/agents-cloud-helper-smoke", "/sys/fs/cgroup/agents-cloud-helper-persistent"}

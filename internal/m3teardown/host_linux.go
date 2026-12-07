@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/idleexit"
+	"github.com/ccycv/agents-cloud/internal/legacylayout"
 	"github.com/ccycv/agents-cloud/internal/serviceinstall"
 )
 
@@ -29,6 +30,11 @@ type linuxHost struct{}
 func NewHost() (Host, error) {
 	if os.Geteuid() != 0 {
 		return nil, errors.New("root required")
+	}
+	// The product verifiers this adapter calls must still use the frozen
+	// agents-cloud layout this tool was reviewed against.
+	if err := legacylayout.Check(); err != nil {
+		return nil, err
 	}
 	return linuxHost{}, nil
 }
