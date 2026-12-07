@@ -23,10 +23,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// liveChildPidfd starts a sleeping child and returns its pidfd.
+// liveChildPidfd starts a sleeping child that outlives any test run (the
+// cleanup kills it) and returns its pidfd.
 func liveChildPidfd(t *testing.T) (*exec.Cmd, int) {
 	t.Helper()
-	c := exec.Command("sleep", "60")
+	c := exec.Command("sleep", "3600")
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -97,9 +98,28 @@ func TestPidfdExitedRetriesEINTRAndReportsOtherFailures(t *testing.T) {
 	}
 }
 
+// childExitedNoReap is the kernel's own answer, independent of poll: waitid
+// on the pidfd without reaping. A zeroed siginfo means no state change.
+func childExitedNoReap(t *testing.T, fd int) bool {
+	t.Helper()
+	var info unix.Siginfo
+	for {
+		err := unix.Waitid(unix.P_PIDFD, fd, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			t.Fatal("waitid", err)
+		}
+		return info.Signo != 0
+	}
+}
+
 // LNX-23 (real kernel): the flake's mechanism. The polling thread is flooded
 // with SIGURG, Go's preemption signal; a zero-timeout poll then fails with
 // EINTR on a large share of calls. The probe must still say "live" every time.
+// The loop is bounded in wall time so a loaded host cannot stretch it, and the
+// child's liveness is confirmed by waitid afterwards.
 func TestPidfdExitedLiveChildUnderSignalStorm(t *testing.T) {
 	_, fd := liveChildPidfd(t)
 	runtime.LockOSThread()
@@ -114,9 +134,10 @@ func TestPidfdExitedLiveChildUnderSignalStorm(t *testing.T) {
 			unix.Tgkill(pid, tid, unix.SIGURG)
 		}
 	}()
-	interrupted, failures := 0, 0
+	interrupted, failures, probes := 0, 0, 0
 	var first error
-	for i := 0; i < 20000; i++ {
+	deadline := time.Now().Add(5 * time.Second)
+	for ; probes < 20000 && time.Now().Before(deadline); probes++ {
 		if _, e := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0); errors.Is(e, unix.EINTR) {
 			interrupted++
 		}
@@ -135,7 +156,10 @@ func TestPidfdExitedLiveChildUnderSignalStorm(t *testing.T) {
 	}
 	stop.Store(true)
 	wg.Wait()
-	t.Logf("raw zero-timeout polls interrupted by EINTR: %d of 20000", interrupted)
+	t.Logf("raw zero-timeout polls interrupted by EINTR: %d of %d", interrupted, probes)
+	if childExitedNoReap(t, fd) {
+		t.Fatal("the child exited during the storm: the run proves nothing")
+	}
 	if failures != 0 {
 		t.Fatalf("live child reported exited or unknown %d times under SIGURG (first: %v)", failures, first)
 	}
