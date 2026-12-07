@@ -216,7 +216,7 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 (one CP process in beta; revisit with HA), so the register counts 51
 `accepted-risk` rows. The history of the count before that: the register summary
 (`docs/security/findings-register.md:92`), its human-decision table
-(`docs/security/findings-register.md:207`) and the decisions brief
+(`docs/security/findings-register.md:208`) and the decisions brief
 (`docs/decisions-brief.md:455`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
