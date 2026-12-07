@@ -30,6 +30,16 @@ type ProcessIdentity struct {
 
 func (i ProcessIdentity) Valid() bool { return i.PID > 0 && i.StartTicks > 0 }
 
+// PersistentOwnership is the prepared record of a create.
+//
+// NamespaceCookie (LNX-22) is the network namespace cookie (SO_NETNS_COOKIE)
+// of Namespace: a per-boot 64-bit ID the kernel takes from a counter when it
+// creates the namespace and never hands out again, unlike the nsfs inode
+// number, which returns to the pool when the namespace is freed. Helpers
+// since LNX-22 always record it, and recovery then requires it
+// (recoveryNamespaceCookie). Zero is a record from an older helper: the field
+// is omitted from its JSON, so its bytes and SHA-256 are unchanged, and
+// recovery keeps the (dev, inode) check alone.
 type PersistentOwnership struct {
 	Version              int             `json:"version"`
 	Scope                string          `json:"scope"`
@@ -49,14 +59,6 @@ type PersistentOwnership struct {
 	DataDisk             ObjectIdentity  `json:"data_disk"`
 	Cgroup               ObjectIdentity  `json:"cgroup"`
 	Namespace            ObjectIdentity  `json:"namespace"`
-	// NamespaceCookie (LNX-22) is the network namespace cookie
-	// (SO_NETNS_COOKIE) of Namespace: a per-boot 64-bit ID the kernel takes
-	// from a counter when it creates the namespace and never hands out
-	// again, unlike the nsfs inode number, which returns to the pool when
-	// the namespace is freed. Helpers since LNX-22 always record it;
-	// recovery then requires it (recoveryNamespaceCookie). Zero is a record
-	// from an older helper: it is omitted from the JSON, so the record's
-	// SHA-256 is unchanged, and recovery keeps the (dev, inode) check alone.
 	NamespaceCookie      uint64          `json:"namespace_cookie,omitempty"`
 	RootSize             int64           `json:"root_size"`
 	DataSize             int64           `json:"data_size"`

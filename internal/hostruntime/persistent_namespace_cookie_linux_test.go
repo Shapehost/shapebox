@@ -267,6 +267,94 @@ func bindKernelNetns(n kernelNetns, path string) error {
 	return unix.Mount("/proc/self/fd/"+strconv.Itoa(n.fd), path, "", unix.MS_BIND, "")
 }
 
+// threadsLeft waits until no thread of this process is still in the
+// namespace with the given inode: a creating thread exits with its
+// goroutine, but its task can stay listed for a moment.
+func threadsLeft(t *testing.T, inode uint64) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		tasks, e := os.ReadDir("/proc/self/task")
+		if e != nil {
+			t.Fatal(e)
+		}
+		in := false
+		for _, task := range tasks {
+			var st unix.Stat_t
+			if unix.Stat("/proc/self/task/"+task.Name()+"/ns/net", &st) == nil && st.Ino == inode {
+				in = true
+			}
+		}
+		if !in {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a creating thread stays in namespace", inode)
+		}
+	}
+}
+
+// reuseKernelNetns creates and binds a namespace at path, pins it as
+// prepareOwnership does, then deletes it and creates namespaces until one
+// gets the freed inode number, which it binds at the same path. Inode numbers
+// come from the lowest free ID and freeing is asynchronous, so misses are
+// held (filling lower holes) until one reuses it. Other tenants of the host
+// allocate from the same pool and can take the number first; then it reports
+// false.
+func reuseKernelNetns(t *testing.T, path string) (ObjectIdentity, uint64, kernelNetns, bool) {
+	t.Helper()
+	first, e := newKernelNetns()
+	if e != nil {
+		t.Fatal("create namespace", e)
+	}
+	e = bindKernelNetns(first, path)
+	unix.Close(first.fd)
+	if e != nil {
+		t.Fatal("bind namespace", e)
+	}
+	threadsLeft(t, first.inode)
+	// The create's pin (prepareOwnership).
+	identity, cookie, e := ownershipNamespace(path)
+	if e != nil || identity.Inode != first.inode || cookie != first.cookie || cookie == 0 {
+		t.Fatal("prepared pin", identity, cookie, first, e)
+	}
+	r := &recoveryResources{nsPath: path}
+	if e = r.pinNamespace(context.Background(), PersistentOwnership{Namespace: identity, NamespaceCookie: cookie}, false); e != nil || r.namespace == nil {
+		t.Fatal("own namespace refused", e)
+	}
+	r.close()
+	// The drain deletes it; its inode number returns to the pool.
+	if e = unix.Unmount(path, unix.MNT_DETACH); e != nil {
+		t.Fatal(e)
+	}
+	var held []int
+	defer func() {
+		for _, fd := range held {
+			unix.Close(fd)
+		}
+	}()
+	for len(held) < 1500 {
+		n, e := newKernelNetns()
+		if e != nil {
+			t.Fatal("create namespace", e)
+		}
+		if n.inode == first.inode {
+			e = bindKernelNetns(n, path) // root binds it at the create's name
+			unix.Close(n.fd)
+			if e != nil {
+				t.Fatal("bind namespace", e)
+			}
+			threadsLeft(t, n.inode)
+			t.Logf("inode %d reused after %d namespaces; cookie %d then %d", first.inode, len(held), first.cookie, n.cookie)
+			return identity, cookie, n, true
+		}
+		held = append(held, n.fd)
+		if len(held)%16 == 0 {
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	return identity, cookie, kernelNetns{}, false
+}
+
 func TestRecoveryNamespaceRefusesReusedInodeOnKernel(t *testing.T) {
 	if os.Getenv("AGENTS_CLOUD_NETNS_KERNEL_TEST") != "1" {
 		t.Skip("explicit network namespace kernel test opt-in required")
@@ -276,79 +364,39 @@ func TestRecoveryNamespaceRefusesReusedInodeOnKernel(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "ac-persistent-"+strings.Repeat("b", 32))
 	t.Cleanup(func() { unix.Unmount(path, unix.MNT_DETACH) })
-	first, e := newKernelNetns()
-	if e != nil {
-		t.Fatal("create namespace", e)
-	}
-	if e = bindKernelNetns(first, path); e != nil {
-		t.Fatal("bind namespace", e)
-	}
-	unix.Close(first.fd)
-	// The create's pin (prepareOwnership).
-	identity, cookie, e := ownershipNamespace(path)
-	if e != nil || identity.Inode != first.inode || cookie != first.cookie || cookie == 0 {
-		t.Fatal("prepared pin", identity, cookie, first, e)
-	}
-	prepared := PersistentOwnership{Namespace: identity, NamespaceCookie: cookie}
-	ctx := context.Background()
-	r := &recoveryResources{nsPath: path}
-	if e = r.pinNamespace(ctx, prepared, false); e != nil || r.namespace == nil {
-		t.Fatal("own namespace refused", e)
-	}
-	r.close()
-	// The drain deletes it; its inode number returns to the pool.
-	if e = unix.Unmount(path, unix.MNT_DETACH); e != nil {
-		t.Fatal(e)
-	}
-	// Another namespace gets the freed number. Inode numbers come from the
-	// lowest free ID, and freeing is asynchronous, so hold every namespace
-	// that misses until one reuses it.
-	var held []int
-	defer func() {
-		for _, fd := range held {
-			unix.Close(fd)
-		}
-	}()
-	deadline := time.Now().Add(60 * time.Second)
+	var identity ObjectIdentity
+	var cookie uint64
 	var reused kernelNetns
-	for {
-		n, e := newKernelNetns()
-		if e != nil {
-			t.Fatal("create namespace", e)
-		}
-		if n.inode == first.inode {
-			reused = n
-			break
-		}
-		held = append(held, n.fd)
-		if time.Now().After(deadline) || len(held) >= 4000 {
-			t.Fatalf("inode %d not reused after %d namespaces", first.inode, len(held))
-		}
-		if len(held)%64 == 0 {
-			time.Sleep(10 * time.Millisecond)
-		}
+	ok := false
+	for attempt := 0; attempt < 25 && !ok; attempt++ {
+		identity, cookie, reused, ok = reuseKernelNetns(t, path)
 	}
-	e = bindKernelNetns(reused, path) // root binds it at the create's name
-	unix.Close(reused.fd)
-	if e != nil {
-		t.Fatal("bind namespace", e)
+	if !ok {
+		t.Fatal("no namespace reused a freed inode number in 25 attempts")
 	}
-	if reused.cookie == first.cookie {
+	if reused.cookie == cookie {
 		t.Fatal("kernel reused the namespace cookie")
 	}
-	t.Logf("inode %d reused after %d namespaces; cookie %d then %d", first.inode, len(held), first.cookie, reused.cookie)
+	ctx := context.Background()
 	// The (dev, inode) pin alone takes it for the create's own (the LNX-22
 	// finding; still the rule for records without a cookie)...
 	old := &recoveryResources{nsPath: path}
-	if e = old.pinNamespace(ctx, PersistentOwnership{Namespace: identity}, false); e != nil || old.namespace == nil {
+	if e := old.pinNamespace(ctx, PersistentOwnership{Namespace: identity}, false); e != nil || old.namespace == nil {
 		t.Fatal("expected the cookie-less record to accept the reused number", e)
 	}
 	old.close()
 	// ...the cookie refuses it.
-	r = &recoveryResources{nsPath: path}
-	e = r.pinNamespace(ctx, prepared, false)
+	r := &recoveryResources{nsPath: path}
+	e := r.pinNamespace(ctx, PersistentOwnership{Namespace: identity, NamespaceCookie: cookie}, false)
 	r.close()
 	if !errors.Is(e, ErrRecoveryRequired) {
 		t.Fatal("namespace with a reused inode accepted as the create's own", e)
+	}
+	// The record's own cookie names the substitute only if it is the substitute.
+	r = &recoveryResources{nsPath: path}
+	e = r.pinNamespace(ctx, PersistentOwnership{Namespace: identity, NamespaceCookie: reused.cookie}, false)
+	r.close()
+	if e != nil {
+		t.Fatal("the substitute's own cookie refused", e)
 	}
 }

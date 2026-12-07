@@ -289,6 +289,7 @@ func inspectRecoveryResourcesLocation(ctx context.Context, p Profile, prepared P
 	}
 	return r, nil
 }
+
 // recoveryNetnsDir holds the named network namespaces (ip netns).
 const recoveryNetnsDir = "/run/netns"
 
