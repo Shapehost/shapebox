@@ -59,8 +59,8 @@ This design proposes:
 
 The store has two verifiers:
 
-- `verifyLocked` (`internal/checkpoint/store.go:366-456`) is the ordinary, strict one.
-  Its callers are `Verify` (`checkpoint/store.go:478`), `ClaimResume`
+- `verifyLocked` (`internal/checkpoint/store.go:390-480`) is the ordinary, strict one.
+  Its callers are `Verify` (`checkpoint/store.go:502`), `ClaimResume`
   (`internal/checkpoint/ownership.go:276`), `Retire` (`ownership.go:403`) and `Collect`
   without integrity evidence (`internal/checkpoint/collection.go:263-269`). It reports
   every problem as `ErrStore` or an I/O error, without a class. Since
@@ -93,10 +93,10 @@ The class names (D1–D9) are new and used only in this design.
 | Class | Trigger (code evidence) | Recovered today? |
 |---|---|---|
 | **D1** same-inode memory/state digest mismatch | Memory or state digest differs, while the original inode, size, mode, owner, link count and mtime are stable (`integrity.go:159-200`, `ValidFor` `:30-43`) | **Yes**, but only at a pre-claim resume. A delete, historical collection, transition or reboot that finds it is held (D8). |
-| **D2** disk or manifest digest mismatch | Root, data or manifest bytes differ from the manifest (`integrity.go:201-203`; `checkpoint/store.go:448-450`) | No |
-| **D3** missing or extra entry | The directory does not have exactly five entries, or has an unknown name (`integrity.go:145-157`; `checkpoint/store.go:406-415`) | No |
+| **D2** disk or manifest digest mismatch | Root, data or manifest bytes differ from the manifest (`integrity.go:201-203`; `checkpoint/store.go:472-474`) | No |
+| **D3** missing or extra entry | The directory does not have exactly five entries, or has an unknown name (`integrity.go:145-157`; `checkpoint/store.go:430-439`) | No |
 | **D4** substituted inode or directory, or changed metadata | The directory identity differs from provenance (`integrity.go:141-144`: a replaced directory is a substitution signal, not a missing entry). Or a file's stat differs from provenance: device, inode, size, mode, UID/GID or link count (`integrity.go:165-169`). Or mtime/size changed during the read, or the name now points to another inode (`:178-184`) | No |
-| **D5** read failure | `openStoreFile` or `io.CopyBuffer` returns an error such as EIO (`integrity.go:160-163`, `:175-177`; `checkpoint/store.go:434-447`). It cannot be told apart from a transient fault | No |
+| **D5** read failure | `openStoreFile` or `io.CopyBuffer` returns an error such as EIO (`integrity.go:160-163`, `:175-177`; `checkpoint/store.go:458-471`). It cannot be told apart from a transient fault | No |
 | **D6** legacy, no publication provenance | `.provenance.json` is absent (`integrity.go:129-135`). Provenance is published only from store `40888a01` on, and is never backfilled (`integrity.go:260-261`). Since [CKP-110](../security/findings-register.md#ckp-110) (owner decision 2026-12-04) every strict store path refuses it, intact bytes or not: a legacy checkpoint needs recovery | No |
 | **D7** invalid provenance record | `.provenance.json` exists but does not validate or bind the pin (`integrity.go:95-97`) | No |
 | **D8** discovery outside a pre-claim resume | (a) Checkpoint delete: strict `Retire`/`Collect`, because there is no abort (`checkpoint_cleanup_manager.go:365-390`). (b) Historical collection: strict `Collect`. (c) Transition cleanup: strict `RetireTransition`/`CollectTransition` (`internal/checkpoint/ownership_transition_lifecycle.go:135`, `internal/checkpoint/collection_transition.go:153`) or strict `Retire`/`Collect` for an ordinary pin, and the drain post-condition refuses an integrity-marked receipt (`internal/hostruntime/checkpoint_transition_drain.go:157-160`). (d) After a reboot, see D9. In (b) and (c) the checkpoint is **superseded**: a successor already resumed from it, so its ownership is `resume_exited` or `retired`, not `source_exited` (`Retire` accepts `source_exited` or `resume_exited`, `internal/checkpoint/ownership.go:414-423`) | No, for any of D1–D7 |
@@ -177,6 +177,10 @@ Under the helper lifecycle lock, with the same lock order as claim, the helper p
 - **Class.** `Class`, derived deterministically from the observations by one function, in
   this priority order: D7 > D4 > D6 > D3 > D5 > D2 > D1. Tampering signals win.
 
+The probe is admitted like the refusal probe (route binding, busy set, other-alias
+exclusion), except that the probed checkpoint's own publication metadata need not read
+([CKP-117](../security/findings-register.md#ckp-117), §7.3).
+
 The diagnosis can never authorize a claim, a launch, a removal or a release. It may run
 again: it is not single-use, and each run gets a new challenge. **A D5 is diagnosed at
 least twice** (3 diagnoses at least 10 minutes apart, **HUMAN**, decided as Q4e on 2026-12-06,
@@ -209,7 +213,7 @@ From then on, every Resume, cold recovery, transition admission and qualificatio
 names this checkpoint refuses.
 
 The fence is a new file name in `persistent-checkpoints/`. A REV_S3 helper's projection
-reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:413-414`), so
+reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:460-461`), so
 a downgraded helper fails closed instead of ignoring the fence. The CP moves the row to
 state `damage_fenced` and the machine to observed `checkpoint_damaged` (§4.2).
 
@@ -653,8 +657,8 @@ its own.
   (logged `not_recorded` with status 403), and the node drops the report, the CKP-12
   pattern (`internal/nodeclient/checkpoint_resume_failure.go:59-81`). Nothing advances.
 - The new on-disk fence and intent names make a REV_S3 projection refuse
-  (`checkpoint_projection.go:413-414`), which is fail-closed on downgrade. The projection
-  reads every name in `persistent-checkpoints/` (`:135`), and no existing suffix matches
+  (`checkpoint_projection.go:460-461`), which is fail-closed on downgrade. The projection
+  reads every name in `persistent-checkpoints/` (`:195`), and no existing suffix matches
   `.damage-fenced.json`. This holds only for records in that directory, so the operator
   disposal intent, tombstones and receipt must also live there under new suffixes. Any
   record placed elsewhere must show its own REV_S3 refusal in S5's tests. A REV_S3 reboot
@@ -732,6 +736,24 @@ one new helper route:
 - **Decisions as code.** The Q4 periods are configuration (`checkpoint_damage`) with the
   decided defaults; the class-to-reason mapping, the recovery source (with Q5 and Q8) and the
   D5 rule are pure functions in `internal/checkpoint/damage_policy.go` for S2 and S5.
+
+**S1 admission fix ([CKP-117](../security/findings-register.md#ckp-117), 2026-12-07).** On
+the helper's fleet path S1 admitted the damage probe through the refusal probe's
+admission, whose projection reads every capture's ownership metadata strictly. A
+missing or corrupt manifest, an extra entry or a damaged ownership journal of the probed
+checkpoint therefore refused before the diagnosis, and the node logged
+`helper_unavailable` (fail-closed, no diagnosis); S1's tests called the manager directly.
+The damage probe now has its own admission (`checkpointDamageProbeManager`). It keeps
+the route binding, the borrowed manager, the busy set and the other-alias exclusion. Its
+projection (`readCheckpointDamageProjection`) differs in one rule: when exactly the
+probed capture's metadata does not read, at the probe's suspend operation and manifest
+pin, and no resume or transition record names that capture, the projection records it
+as damaged, keeps its full hold and goes on; every other record and capture is read as
+before, and the probe must name a capture the owner published. Store reads run under
+`checkpoint.ReadOnlyContext`: no orphan sweep, and any store mutation refuses. Tests go
+through `PersistentFleet.ProbeCheckpointDamage` for every class, including a flipped and
+a missing manifest, a foreign entry, a missing directory and a damaged ownership journal
+(Q10, `unclassified`). S2 builds its fence on this admission.
 
 Not built in S1: the fence and tenant states (S2), cold restart (S3), typed damaged
 collection (S4), operator disposal with the second administrator, forensic hold and the

@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:540`). The threat model
+  model not done" (`docs/security/findings-register.md:541`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: the owner. On 2026-12-05 the owner answered G3 with "I review it
@@ -33,7 +33,7 @@ outcomes in the [findings register](findings-register.md), the
      (`docs/design/multi-generation-reboot-contract.md:1112-1130`). Its steps 3
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
-     (`docs/design/checkpoint-damaged-recovery.md:518-598`; brief S5);
+     (`docs/design/checkpoint-damaged-recovery.md:522-602`; brief S5);
    - the audit log's security questions (brief K8, `docs/decisions-brief.md:224`;
      [design](../design/audit-log.md)).
 3. A second look at the 49 risks the owner accepted on 2026-12-05 (§6 below),
@@ -85,7 +85,7 @@ which the review gives input but does not decide.
    [multi-generation reboot contract](../design/multi-generation-reboot-contract.md)
    (§4 authority model, §6 threat analysis at `docs/design/multi-generation-reboot-contract.md:874`, §9 questions at `:1112`)
    and [damaged-checkpoint recovery](../design/checkpoint-damaged-recovery.md)
-   (§5 safety rules, §6 questions at `docs/design/checkpoint-damaged-recovery.md:516`).
+   (§5 safety rules, §6 questions at `docs/design/checkpoint-damaged-recovery.md:520`).
 4. Choose the boundaries you want to test yourself first. The authorization
    matrix and its guards are the broadest single check of B1–B3.
 5. Book the lab dependencies in §7 with the coordinator, if you want to watch
