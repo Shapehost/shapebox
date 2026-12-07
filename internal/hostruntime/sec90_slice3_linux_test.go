@@ -177,6 +177,17 @@ func TestSEC90CheckpointJournalActsBelowDescriptor(t *testing.T) {
 				t.Errorf("projection of the empty opened journal: present %v, %v", g.present, err)
 			}
 		}},
+		{name: "projection-recovery-record", opened: map[string]string{strings.Repeat("1", 32) + ".resume-recovery.json": "not a record"}, run: func(t *testing.T, j *checkpointJournal, workspace, moved, _ string) {
+			if err := os.Remove(filepath.Join(moved, "r.json")); err != nil {
+				t.Fatal(err)
+			}
+			// The opened journal's recovery record is read (it is not a
+			// record: a refusal); the directory at the path has none.
+			_, err := readCheckpointAccountingProjectionIn(context.Background(), j, workspace, strings.Repeat("a", 64), runtimeprofile.Shape{}, nil)
+			if !errors.Is(err, ErrRecoveryRequired) {
+				t.Errorf("projection did not read the opened journal's recovery record: %v", err)
+			}
+		}},
 		{name: "resume-fence", opened: map[string]string{strings.Repeat("1", 32) + ".abort-intent.json": "{}"}, run: func(t *testing.T, j *checkpointJournal, _, _, _ string) {
 			if err := checkpointResumeFenceIn(j, strings.Repeat("1", 32)); !errors.Is(err, ErrRecoveryRequired) {
 				t.Errorf("resume fence missed the opened journal's abort intent: %v", err)
