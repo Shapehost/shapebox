@@ -310,6 +310,9 @@ func (m *PersistentManager) disposeSuspendResidueReceipt(ctx context.Context, c 
 		return z, err
 	}
 	defer journal.Close()
+	if err = receiptHook(hook, "journal_opened"); err != nil {
+		return z, err
+	}
 	if !replay {
 		if err = writeExclusiveAt(journal, id+suspendDisposeIntentSuffix, c); err != nil {
 			return z, err

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -477,54 +478,88 @@ func TestSuspendResidueDisposalAfterAbortCrash(t *testing.T) {
 }
 
 // SEC-90: the disposal's intent and receipt are created below the journal
-// descriptor it opened, never by path. After the intent, the opened
-// persistent-checkpoints directory is moved away and a directory holding the
-// same names takes its path ("replaced"), or nothing does ("missing"): the
-// receipt lands in the opened directory only, and the replacement gets no
-// record.
+// descriptor it opened, never by path. Once the journal is open (before the
+// intent) or after the intent, the opened persistent-checkpoints directory is
+// moved away and a directory holding the same names takes its path
+// ("replaced"), or nothing does ("missing"): the records land in the opened
+// directory only, and the path gets none.
 func TestSuspendResidueDisposalWritesBelowOpenedJournal(t *testing.T) {
-	for _, phase := range []string{"replaced", "missing"} {
-		t.Run(phase, func(t *testing.T) {
-			f := newR4Fixture(t)
-			path := filepath.Join(f.x.m.p.Workspace, "persistent-checkpoints")
-			moved := path + ".opened"
-			out, err := f.dispose(func(at string) error {
-				if at != "intent_written" {
-					return nil
-				}
-				if err := os.Rename(path, moved); err != nil {
-					t.Fatal(err)
-				}
-				if phase == "replaced" {
-					if err := os.Mkdir(path, 0o700); err != nil {
+	for _, stage := range []string{"journal_opened", "intent_written"} {
+		for _, phase := range []string{"replaced", "missing"} {
+			t.Run(stage+"/"+phase, func(t *testing.T) {
+				f := newR4Fixture(t)
+				path := filepath.Join(f.x.m.p.Workspace, "persistent-checkpoints")
+				moved := path + ".opened"
+				out, err := f.dispose(func(at string) error {
+					if at != stage {
+						return nil
+					}
+					if err := os.Rename(path, moved); err != nil {
 						t.Fatal(err)
 					}
-					entries, err := os.ReadDir(moved)
-					if err != nil {
-						t.Fatal(err)
-					}
-					for _, e := range entries {
-						raw, err := os.ReadFile(filepath.Join(moved, e.Name()))
+					if phase == "replaced" {
+						if err := os.Mkdir(path, 0o700); err != nil {
+							t.Fatal(err)
+						}
+						entries, err := os.ReadDir(moved)
 						if err != nil {
 							t.Fatal(err)
 						}
-						if err = os.WriteFile(filepath.Join(path, e.Name()), raw, 0o600); err != nil {
-							t.Fatal(err)
+						for _, e := range entries {
+							raw, err := os.ReadFile(filepath.Join(moved, e.Name()))
+							if err != nil {
+								t.Fatal(err)
+							}
+							if err = os.WriteFile(filepath.Join(path, e.Name()), raw, 0o600); err != nil {
+								t.Fatal(err)
+							}
 						}
 					}
+					return nil
+				})
+				if err != nil || !out.Result.ValidFor(f.c) {
+					t.Fatal("disposal", err)
 				}
-				return nil
+				id := f.x.suspend.Source.SuspendOperationID
+				if !exists(t, filepath.Join(moved, id+suspendFailedSuffix)) || !exists(t, filepath.Join(moved, id+suspendDisposeIntentSuffix)) {
+					t.Fatal("the records are not in the opened journal")
+				}
+				if phase == "missing" {
+					if exists(t, path) {
+						t.Fatal("a journal was created at the path")
+					}
+					return
+				}
+				if exists(t, filepath.Join(path, id+suspendFailedSuffix)) {
+					t.Fatal("the receipt was written by path")
+				}
+				if stage == "journal_opened" && exists(t, filepath.Join(path, id+suspendDisposeIntentSuffix)) {
+					t.Fatal("the intent was written by path")
+				}
 			})
-			if err != nil || !out.Result.ValidFor(f.c) {
-				t.Fatal("disposal", err)
-			}
-			id := f.x.suspend.Source.SuspendOperationID
-			if !exists(t, filepath.Join(moved, id+suspendFailedSuffix)) || !exists(t, filepath.Join(moved, id+suspendDisposeIntentSuffix)) {
-				t.Fatal("the records are not in the opened journal")
-			}
-			if exists(t, filepath.Join(path, id+suspendFailedSuffix)) {
-				t.Fatal("the receipt was written by path")
-			}
-		})
+		}
+	}
+}
+
+// SEC-90: the disposal closes the journal descriptor it opens. The garbage
+// collector is off while descriptors are counted, so an *os.File left to its
+// finalizer counts as a leak.
+func TestSuspendResidueDisposalClosesJournal(t *testing.T) {
+	f := newR4Fixture(t)
+	open := func() int {
+		entries, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	gc := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(gc)
+	before := open()
+	if out, err := f.dispose(nil); err != nil || !out.Result.ValidFor(f.c) {
+		t.Fatal("disposal", err)
+	}
+	if after := open(); after > before {
+		t.Fatalf("%d descriptors open before the disposal, %d after", before, after)
 	}
 }

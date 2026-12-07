@@ -284,6 +284,13 @@ func (c *Client) pruneCompletedSuspendDisposals() error {
 		return e
 	}
 	defer dir.Close()
+	return pruneCompletedSuspendDisposalsAt(dir)
+}
+
+// pruneCompletedSuspendDisposalsAt is pruneCompletedSuspendDisposals below
+// the journal descriptor dir: every record is listed, re-read and removed
+// relative to it, and the directory fsynced through it (SEC-90).
+func pruneCompletedSuspendDisposalsAt(dir *os.File) error {
 	entries, e := dir.ReadDir(-1)
 	if e != nil {
 		return e

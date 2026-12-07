@@ -371,8 +371,9 @@ func TestSEC90NodeWritersCloseDescriptors(t *testing.T) {
 	}
 }
 
-// SEC-90: the checkpoint compaction and the exec retirement collection
-// re-read and remove records below the journal descriptor. The opened
+// SEC-90: the checkpoint compaction, the exec retirement collection and the
+// suspend disposal prune re-read and remove records below the journal
+// descriptor. The opened
 // journal is moved away and either a directory holding the same record
 // takes its path ("replaced") or nothing does ("missing"); each must remove
 // the opened directory's record and leave the one at the path (a removal by
@@ -380,6 +381,7 @@ func TestSEC90NodeWritersCloseDescriptors(t *testing.T) {
 func TestSEC90RemovalsActBelowDescriptor(t *testing.T) {
 	cp := sec90CheckpointState()
 	exec, entry := sec90RetiredExec()
+	disposal := sec90SuspendDisposal(t, true)
 	for _, c := range []struct {
 		name, journal, record string
 		save                  func(*Client) error
@@ -390,6 +392,10 @@ func TestSEC90RemovalsActBelowDescriptor(t *testing.T) {
 		}},
 		{"guest-exec-retirement-collect", "guest-execs", exec.ID + ".json", func(c *Client) error { return c.saveExec(exec) }, func(d *os.File) error {
 			return collectRetiredExecsAt(d, []guestexec.RetirementEntry{entry})
+		}},
+		// CKP-105 S5b: the prune of CP-acknowledged disposal records.
+		{"suspend-disposal-prune", suspendDisposalDirectory, disposal.Command.OperationID + ".json", func(c *Client) error { return c.saveSuspendDisposal(disposal) }, func(d *os.File) error {
+			return pruneCompletedSuspendDisposalsAt(d)
 		}},
 	} {
 		for _, phase := range []string{"replaced", "missing"} {
