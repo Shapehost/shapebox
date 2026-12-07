@@ -17,11 +17,14 @@ func openJournalAt(*os.File, string, int) (*os.File, error) { return nil, errJou
 func openJournalBeneath(*os.File, string) (*os.File, error) { return nil, errJournalRequiresLinux }
 func openTrustedJournal(string, string) (*os.File, error)   { return nil, errJournalRequiresLinux }
 func createTrustedJournal(string, string) (string, error)   { return "", errJournalRequiresLinux }
-func openFleetJournal(string) (*os.File, error)             { return nil, errJournalRequiresLinux }
-func readJournalAt(*os.File, string, bool) ([]byte, error)  { return nil, errJournalRequiresLinux }
-func syncJournalDir(*os.File) error                         { return errJournalRequiresLinux }
-func writeExclusiveAt(*os.File, string, any) error          { return errJournalRequiresLinux }
-func unlinkJournalAt(*os.File, string) error                { return errJournalRequiresLinux }
+func createTrustedJournalAt(string, string) (*os.File, error) {
+	return nil, errJournalRequiresLinux
+}
+func openFleetJournal(string) (*os.File, error)            { return nil, errJournalRequiresLinux }
+func readJournalAt(*os.File, string, bool) ([]byte, error) { return nil, errJournalRequiresLinux }
+func syncJournalDir(*os.File) error                        { return errJournalRequiresLinux }
+func writeExclusiveAt(*os.File, string, any) error         { return errJournalRequiresLinux }
+func unlinkJournalAt(*os.File, string) error               { return errJournalRequiresLinux }
 func lstatJournalAt(*os.File, string) (unix.Stat_t, error) {
 	return unix.Stat_t{}, errJournalRequiresLinux
 }

@@ -1088,7 +1088,7 @@ durable disks remains a later extension (§11).
    import intent. The intent binds the command digest, the attempt ID, M′ and T's current
    generation. The import goes into **M′'s** checkpoint store. Stores are per owner
    (`fleet/<owner>/checkpoint-artifacts`, `internal/hostruntime/checkpoint_owner_store.go:23`,
-   `internal/hostruntime/fleet.go:232`), so M′'s store is new and never holds S's copy, even
+   `internal/hostruntime/fleet.go:247`), so M′'s store is new and never holds S's copy, even
    when T = S. If K's ID already exists in M′'s store, `begin` refuses with
    `checkpoint_id_present`, except for a sealed import of K that has a **disposal receipt**
    (§5.4, sealed-import disposal) bound to the same attempt. Then `begin` proceeds under a new
@@ -1336,7 +1336,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
   `/v1/nodes/checkpoints/*` response with unknown fields refused
   (`internal/nodeclient/checkpoint_io.go:138`, `internal/nodeclient/commands.go:113-115`), and
   those responses embed `machines.CheckpointOperation` (for example
-  `internal/nodeclient/checkpoint.go:1028`). `vmctl user checkpoint-command-hash` decodes the same
+  `internal/nodeclient/checkpoint.go:1010`). `vmctl user checkpoint-command-hash` decodes the same
   type strictly too (`internal/userclient/checkpoint_command_hash.go:176-177`). A `durability`
   field on `CheckpointOperation` would make every old node refuse every ordinary checkpoint
   completion during a rolling upgrade, and `omitempty` does not help, because the default

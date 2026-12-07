@@ -66,16 +66,9 @@ func fileDecode(file *os.File, out any) error {
 	return file.Sync()
 }
 
-// fileDirectory creates the guest file journal directory and checks it
-// beneath the pinned workspace (createTrustedJournal). The returned path is
-// for the journal's writers; its readers reopen it by descriptor
-// (openFileJournal).
-func fileDirectory(workspace string) (string, error) {
-	return createTrustedJournal(workspace, "guest-files")
-}
-
-// openFileJournal opens the guest file journal directory that fileDirectory
-// returned beneath its pinned workspace (SEC-86).
+// openFileJournal opens the guest file journal directory dir beneath its
+// pinned workspace (SEC-86). File creates the journal and writes it below
+// the descriptor createTrustedJournalAt returns (SEC-90).
 func openFileJournal(dir string) (*os.File, error) {
 	return openTrustedJournal(filepath.Dir(dir), filepath.Base(dir))
 }
@@ -98,6 +91,14 @@ func fileInventory(ctx context.Context, dir string, now time.Time) (map[string]g
 		return nil, e
 	}
 	defer journal.Close()
+	return fileInventoryAt(ctx, journal, now)
+}
+
+// fileInventoryAt is fileInventory below the journal directory descriptor.
+func fileInventoryAt(ctx context.Context, journal *os.File, now time.Time) (map[string]guestFileIntent, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
 	entries, e := journal.ReadDir(guestFileLimit*3 + 1)
 	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, e
@@ -162,19 +163,9 @@ func fileInventory(ctx context.Context, dir string, now time.Time) (map[string]g
 	}
 	return intents, nil
 }
-func fileExpire(ctx context.Context, dir string, in guestFileIntent, now time.Time) (guestfile.Result, error) {
-	if e := ctx.Err(); e != nil {
-		return guestfile.Result{}, e
-	}
-	journal, e := openFileJournal(dir)
-	if e != nil {
-		return guestfile.Result{}, e
-	}
-	defer journal.Close()
-	return fileExpireAt(ctx, journal, in, now)
-}
 
-// fileExpireAt is fileExpire below the journal directory descriptor.
+// fileExpireAt publishes the expiry tombstone of in and removes its private
+// records, below the journal directory descriptor.
 func fileExpireAt(ctx context.Context, journal *os.File, in guestFileIntent, now time.Time) (guestfile.Result, error) {
 	var r guestfile.Result
 	if e := ctx.Err(); e != nil {
@@ -263,12 +254,16 @@ func (m *PersistentManager) File(ctx context.Context, c guestfile.Command, g exe
 		}
 		defer temporary.Close()
 	}
-	dir, e := fileDirectory(m.p.Workspace)
+	// The journal is created and opened once, beneath the pinned workspace;
+	// its records are read, published and made durable below that
+	// descriptor until the result is written (SEC-90).
+	journal, e := createTrustedJournalAt(m.p.Workspace, "guest-files")
 	if e != nil {
 		m.mu.Unlock()
 		return empty, e
 	}
-	records, e := fileInventory(ctx, dir, time.Now().UTC())
+	defer journal.Close()
+	records, e := fileInventoryAt(ctx, journal, time.Now().UTC())
 	if e != nil {
 		m.mu.Unlock()
 		return empty, e
@@ -279,21 +274,21 @@ func (m *PersistentManager) File(ctx context.Context, c guestfile.Command, g exe
 			return empty, ErrProfileConflict
 		}
 		if !time.Now().Before(in.RetainUntil) {
-			r, e := fileExpire(ctx, dir, in, time.Now().UTC())
+			r, e := fileExpireAt(ctx, journal, in, time.Now().UTC())
 			m.mu.Unlock()
 			return r, e
 		}
 		var r guestfile.Result
-		e = fileRead(filepath.Join(dir, c.FileID+".result.json"), &r)
+		e = fileReadAt(journal, c.FileID+".result.json", &r)
 		if os.IsNotExist(e) {
 			r = guestfile.Result{Version: 1, FileID: c.FileID, CommandSHA256: hash, Status: "unknown", ErrorCode: "intent_without_result", StartedAt: in.StartedAt, CompletedAt: time.Now().UTC()}
-			e = writeExclusive(dir, c.FileID+".result.json", r)
+			e = writeExclusiveAt(journal, c.FileID+".result.json", r)
 		}
 		if e == nil {
 			e = r.ValidateFor(c)
 		}
 		if e == nil {
-			e = syncDir(dir)
+			e = syncJournalDir(journal)
 		}
 		m.mu.Unlock()
 		return r, e
@@ -325,7 +320,7 @@ func (m *PersistentManager) File(ctx context.Context, c guestfile.Command, g exe
 	}
 	started := time.Now().UTC()
 	in := guestFileIntent{1, c.FileID, hash, c.StartOperationID, started, c.ExpiresAt.Add(guestfile.ResultLifetime)}
-	if e = writeExclusive(dir, c.FileID+".intent.json", in); e != nil {
+	if e = writeExclusiveAt(journal, c.FileID+".intent.json", in); e != nil {
 		m.mu.Unlock()
 		return empty, e
 	}
@@ -364,7 +359,7 @@ func (m *PersistentManager) File(ctx context.Context, c guestfile.Command, g exe
 	if r.Status != "completed" {
 		r.CompletedAt = time.Now().UTC()
 	}
-	if e = writeExclusive(dir, c.FileID+".result.json", r); e != nil {
+	if e = writeExclusiveAt(journal, c.FileID+".result.json", r); e != nil {
 		return empty, e
 	}
 	return r, nil

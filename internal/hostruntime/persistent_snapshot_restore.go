@@ -201,7 +201,7 @@ func (f *PersistentFleet) RestoreSnapshot(ctx context.Context, s SnapshotRestore
 			return z, e
 		}
 		v = fleetEntry{Version: 1, Owner: s.OperationID, OperationID: s.OperationID, CommandSHA256: s.CommandSHA256, ProfileSHA256: profileHash(f.p), RuntimeUID: uid, RuntimeGID: f.limits.GIDBase + uid - f.limits.UIDBase, NetworkMode: s.NetworkMode, RuntimeProfile: cloneRuntimeProfile(s.RuntimeProfile), RuntimeProfileSHA256: profileRuntimeHash(s.RuntimeProfile), RestoreManifestSHA256: s.ManifestSHA256}
-		if e = writeExclusive(f.dir, s.OperationID+".json", v); e != nil {
+		if e = f.writeRoute(s.OperationID, v); e != nil {
 			return z, e
 		}
 	}

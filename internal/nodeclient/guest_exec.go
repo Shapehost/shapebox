@@ -121,43 +121,21 @@ func (c *Client) saveExec(s execState) error {
 	if !validExecState(s) {
 		return errors.New("invalid exec inbox state")
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, "guest-execs")
-	if e := c.ensureCommandInbox(dir); e != nil {
+	// The journal is created, checked and written by descriptor beneath the
+	// pinned state directory (SEC-90).
+	dir, e := c.ensureCommandJournal("guest-execs")
+	if e != nil {
 		return e
 	}
-	path := filepath.Join(dir, s.ID+".json")
-	if _, e := readExecFile(path); e != nil && !os.IsNotExist(e) {
+	defer dir.Close()
+	if _, e := readExecFileAt(dir, s.ID+".json"); e != nil && !os.IsNotExist(e) {
 		return e
 	}
 	raw, e := json.Marshal(s)
 	if e != nil || len(raw) > 65536 {
 		return errExecRecordSize
 	}
-	file, e := os.CreateTemp(dir, ".pending-")
-	if e != nil {
-		return e
-	}
-	name := file.Name()
-	defer os.Remove(name)
-	if e = file.Chmod(0600); e != nil {
-		file.Close()
-		return e
-	}
-	if _, e = file.Write(raw); e != nil {
-		file.Close()
-		return e
-	}
-	if e = file.Sync(); e != nil {
-		file.Close()
-		return e
-	}
-	if e = file.Close(); e != nil {
-		return e
-	}
-	if e = os.Rename(name, path); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return publishJournalRecordAt(dir, s.ID+".json", raw)
 }
 func (c *Client) readExecs() (map[string]execState, error) {
 	out := map[string]execState{}
