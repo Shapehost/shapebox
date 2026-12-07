@@ -427,6 +427,9 @@ func TestNodeTrustRebindRefusals(t *testing.T) {
 		{"from not the bound hash", staged, NodeCARebind{Version: 1, Step: "stage", FromSHA256: sha256Hex(append(append([]byte(nil), original...), '\n')), ToSHA256: sha256Hex(staged), FromSet: append(append([]byte(nil), original...), '\n'), Removed: []string{}}},
 		{"wrong to", staged, NodeCARebind{Version: 1, Step: "stage", FromSHA256: bound, ToSHA256: bound, FromSet: original, Removed: []string{}}},
 		{"from set does not hash", staged, NodeCARebind{Version: 1, Step: "stage", FromSHA256: bound, ToSHA256: sha256Hex(staged), FromSet: c2.pem, Removed: []string{}}},
+		// The same CA in other bytes: the step would hold, but from_set is
+		// not the bound file.
+		{"from set is other bytes", staged, NodeCARebind{Version: 1, Step: "stage", FromSHA256: bound, ToSHA256: sha256Hex(staged), FromSet: append(append([]byte(nil), original...), '\n'), Removed: []string{}}},
 		{"step does not hold", staged, NodeCARebind{Version: 1, Step: "demote", FromSHA256: bound, ToSHA256: sha256Hex(staged), FromSet: original, Removed: []string{}}},
 		{"two added", set("active", c1, "active", c2), NodeCARebind{Version: 2, Step: "stage", FromSHA256: bound, ToSHA256: sha256Hex(staged), FromSet: original, Removed: []string{}}},
 	} {
