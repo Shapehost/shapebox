@@ -368,7 +368,7 @@ rows, the B6 console row, §5 item 9, and F1 and F4 in §6. The statuses use the
 | T | A path that mutates a fenced machine during reboot retirement | M (source + local tests) | The reboot fence covers the post-15-Nov owner-lock and grant paths and the tables after migration 0048 ([CKP-45](findings-register.md#ckp-45), [CKP-58](findings-register.md#ckp-58)). A guard proves that `checkpoint.Store` callers hold the owner lock ([CKP-16](findings-register.md#ckp-16)). Re-signing a transition grant for a fenced machine is refused: `LookupCheckpointTransitionAuthorization` goes through `checkpointNode` (`internal/machines/checkpoint_transition_selection.go:59`), which checks the fence (`internal/machines/checkpoint_delivery.go:46`) |
 | T/S | Forged, replayed or partial host records presented to reboot registration | P (source + local tests) | The reboot inventory accepts only each writer's closed form, bound to its control-plane row, and refuses anything else with a typed refusal. Since the 28 Nov sync this covers paired snapshots, export references and import aborts (#806), restore and import records (#813), the `checkpoint-network` journal (#817) and completed deletes (#821, [CKP-99](findings-register.md#ckp-99) fixed) ([CKP-06](findings-register.md#ckp-06), partial). A partial `checkpoint-network` journal of a closed restricted resume is not yet bound to its closing receipt and stays refused ([CKP-106](findings-register.md#ckp-106)). Retirement of roots after a reboot has no installed acceptance ([CKP-07](findings-register.md#ckp-07)). The multi-generation reboot contract lists its own threats (`docs/design/multi-generation-reboot-contract.md:874`). Its steps 3 and later wait for the reviewer's answers to Q1–Q11 (`:1112`) |
 | T/I | Network isolation of a resumed checkpoint | P | Proven only with faked kernel observations ([CKP-34](findings-register.md#ckp-34), needs lab evidence). A failed checkpoint run once left IPv4 forwarding on until maintenance ([CKP-11](findings-register.md#ckp-11), open; the refusal is fail-closed) |
-| T/R | Damaged or substituted checkpoint bytes and who may destroy the evidence | U (decision) | Same-inode damage is held fail-closed. Beyond that there is no recovery path ([CKP-10](findings-register.md#ckp-10)). The design is Proposed. Its security questions Q3 (two-person disposal), Q5 (incident and maintenance mode on a tamper signal), Q6 (old-boot cold recovery) and Q8 (content match as authentication) are open (`docs/design/checkpoint-damaged-recovery.md:522-602`; decisions brief S5) |
+| T/R | Damaged or substituted checkpoint bytes and who may destroy the evidence | U (decided, not built) | Same-inode damage is held fail-closed. Beyond that there is no recovery path yet ([CKP-10](findings-register.md#ckp-10)): the design is accepted and only slices S0 and S1 (the read-only damage diagnosis, #988) are built. The owner decided its security questions (`docs/design/checkpoint-damaged-recovery.md:522-602`; decisions brief S5). Q6 (old-boot cold recovery), 2026-12-05: no old-boot recovery (S6b) until the reboot contract review. Q3, Q5 and Q8, 2026-12-06, "Accept all three (Recommended)": Q3, a second, distinct platform administrator must confirm the destructive D4 and D7 disposals (D6 needs one); Q5, a D4 or D7 tamper signal opens a security incident and puts the node into maintenance mode, but a cold restart from the source owner's pair stays allowed; Q8, a content match against the manifest is enough to authenticate existing checkpoints (the source owner's pair and a D6 checkpoint copy), and a disk-seal digest recorded at source exit is a later slice for new ones. Only Q10 (a damaged `.ownership.json`) is open. The two-person rule, the incident and maintenance steps and the disposal arrive with slices S2 and S5 |
 | E | Recovery and transition routes need platform admin **and** write membership (F4) | P (design) | Accepted-risk proposal [SEC-37](findings-register.md#sec-37). The audit chain records an admission event for every checkpoint operator route family (§5 item 11) |
 | D | RAM checkpoints do not survive a host reboot; no BMC fencing or old-boot recovery | U | [CKP-05](findings-register.md#ckp-05), a conditional beta blocker |
 | D | Unbounded bodies on the new storage-collection and reboot routes | M (source + local tests) | [CKP-80](findings-register.md#ckp-80), [CKP-85](findings-register.md#ckp-85); `TestEveryRequestBodyReadIsBounded` (B1 D row) |
@@ -435,9 +435,10 @@ surfaces. They do not change a threat row.
 The reviewer is also asked to look again at the 51 `accepted-risk` rows (49
 of the former 51 `accepted-risk-proposed` rows plus SEC-87 and SEC-88, which
 the owner accepted on 2026-12-05; §9.6) and at the security-design questions
-that wait on a review: the reboot contract Q1–Q11, CKP-10 Q3, Q5 and Q8 (Q6 is
-decided), and the audit-log questions (decisions brief G3, S5 and K8). The
-[reviewer packet](reviewer-packet.md) lists them.
+that wait on a review: the reboot contract Q1–Q11 and the audit-log questions
+(decisions brief G3 and K8). The owner decided CKP-10 Q3, Q5, Q6 and Q8 (brief
+S5, §9.6); the reviewer is asked to confirm or reopen those answers, as for the
+accepted risks. The [reviewer packet](reviewer-packet.md) lists them.
 
 ### 9.6 Owner decisions of 5 December 2026 (recorded, not a review)
 
@@ -461,6 +462,14 @@ on 2026-12-05. For this document:
   is decided in part (K1, K2, A1 without the IdP name, N4 without the domain
   name). Previews are in beta scope (N4). The §8 confirmations themselves are
   still the reviewer's.
+- **Damaged checkpoints (brief S5, CKP-10; Q6 on 5 December, Q3, Q5 and Q8 on
+  6 December).** Q6: no old-boot cold recovery until the reboot contract
+  review. Q3: a second, distinct platform administrator confirms the
+  destructive D4 and D7 disposals. Q5: a D4 or D7 opens a security incident
+  and puts the node into maintenance mode; a cold restart from the source
+  owner's pair stays allowed. Q8: a content match authenticates existing
+  checkpoints; a disk-seal digest for new ones is a later slice. Only Q10 is
+  open ([design §6](../design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner)).
 - **Published the same day.** The [snapshot storage trust statement](../operator/snapshot-storage-trust-statement.md)
   (S1), the [guest egress abuse procedure](../operator/guest-egress-abuse-procedure.md) (N1),
   the [limitations for tenants](../tenant-limitations.md) page (batch B residuals),

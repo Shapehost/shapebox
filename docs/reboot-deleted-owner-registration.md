@@ -81,9 +81,9 @@ work. None widens what an authority path accepts beyond §2.
 ### 1.1 Writer
 
 The only writer is `PersistentManager.deleteLocked` (`persistent_delete.go:35-179`).
-It is reached through `PersistentFleet.Delete` (`fleet.go:683-703`), and through
+It is reached through `PersistentFleet.Delete` (`fleet.go:698-718`), and through
 `DeleteRetainedStopped` for a typed retained peer (`retained_peer_linux.go:121-138`).
-The workspace is the owner directory `fleet/<O>/` (`fleet.go:220`). The call is keyed by
+The workspace is the owner directory `fleet/<O>/` (`fleet.go:235`). The call is keyed by
 the machine's **current** operation `H` (the *head*). The CP passes
 `machine_deletions.create_operation_id`, which is `machines.current_operation_id` at
 delete time (`internal/machines/deletion.go:153`). `H == O` only when the machine was
@@ -179,7 +179,7 @@ New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
 **CP-pending, host-complete** (the receipt is durable, `CompleteDelete` never
 committed) is accepted by the host but refused by the CP. Its reservation is still
 held and `machine_deletions.completed_at IS NULL`, so the existing busy query refuses
-it (`reboot_ownership.go:178`). §2.3 adds a typed reason. The ordinary delete path finishes it:
+it (`reboot_ownership.go:233`). §2.3 adds a typed reason. The ordinary delete path finishes it:
 `deleteLocked` step 5 replays the saved receipt without touching storage. But this
 works only while the root is not yet fenced (`persistentProfileLock` →
 `recoveryAdmissionFence`, `reboot_retirement_authority.go:136-153`). **Runbook rule:
@@ -231,7 +231,7 @@ The owner is accepted only if every condition holds:
    for `m` with a result.
 7. **v1 scope (decision B):** no `machine_checkpoints` row for `m`, and therefore no
    checkpoint hold, ordinary cleanup, transition lifecycle or resume attempt. Also no
-   `machine_checkpoint_cold_recoveries` row (already refused at `:178`).
+   `machine_checkpoint_cold_recoveries` row (already refused at `:233`).
 8. **Graph binding:**
    - the node at `fleet/<O>/persistent-deletions/<H>.receipt.json` is a `result` node,
      owned by `O`, with `ContentSHA256 = hex(d.receipt_sha256)`;
@@ -687,7 +687,7 @@ What matters is that step 1 leaves the deleted owner in a shape step 3 can colle
 ### 6.3 Fleet route retention
 
 - Route K4 pins the head route, the delete receipt's key (D5, R9 accounting,
-  `fleet.go:371-379`), and K1 pins the owner route. Other terminal restart routes of
+  `fleet.go:386-394`), and K1 pins the owner route. Other terminal restart routes of
   a deleted owner may be retired into `fleet/<O>/retired-routes/`. Both forms are
   collected with the owner (route R16), so retention neither blocks nor helps this
   design.
@@ -696,7 +696,7 @@ What matters is that step 1 leaves the deleted owner in a shape step 3 can colle
 - **Runway.** Fleet-route-retention §7 counts deleted machines as holding a directory,
   an owner route and a delete-key route until reboot collection. This design is what
   makes "until reboot collection" reachable. Collecting a deleted owner also frees its
-  runtime UID (`fleet.go:533`), as cleaned and retired collections already do.
+  runtime UID (`fleet.go:548`), as cleaned and retired collections already do.
 - **Follow-up, not proposed:** a deleted owner is dead in the CP, so the §2 binding
   could later authorize collecting it **without a reboot**. That would move the
   `fleet/` and UID runways in normal operation. It needs a non-reboot executor and its
