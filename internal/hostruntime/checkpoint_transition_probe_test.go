@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -145,6 +146,8 @@ func TestTransitionProbeRechecksOwnerAfterSlowVerification(t *testing.T) {
 	}
 }
 
+var errInspectorReleased = errors.New("inspector released")
+
 // TestTransitionProbeBoundsSlowInspectorByExpiry proves the signed expiry, not
 // the caller context, bounds a slow inspector. It runs in a synctest bubble: the
 // fake clock does not move while the probe reads its journals, so host load can
@@ -177,12 +180,13 @@ func TestTransitionProbeBoundsSlowInspectorByExpiry(t *testing.T) {
 					if !time.Now().Equal(q.ExpiresAt) {
 						t.Fatal("inspector released before expiry", time.Now(), q.ExpiresAt)
 					}
-					return ctx.Err()
+					return fmt.Errorf("%w: %w", errInspectorReleased, ctx.Err())
 				})
 				if !entered || err == nil || result.ValidFor(q) {
 					t.Fatal("unbounded inspector", entered, err)
 				}
-				if mode == "honours-context" && !errors.Is(err, context.DeadlineExceeded) {
+				// The refusal must be the inspector's own, released by the deadline.
+				if mode == "honours-context" && (!errors.Is(err, errInspectorReleased) || !errors.Is(err, context.DeadlineExceeded)) {
 					t.Fatal("inspector not ended by the expiry deadline", err)
 				}
 			})
