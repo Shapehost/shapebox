@@ -222,6 +222,24 @@ func TestPersistentSessionOwnerProbeEINTRIsNotExit(t *testing.T) {
 			t.Fatal("the owner itself is live", err)
 		}
 	})
+	// The re-check after Inspect fails while the first probe and the
+	// identity read succeeded: still Unknown, never an exit.
+	t.Run("failed_recheck_after_inspect_is_unknown", func(t *testing.T) {
+		s, _ := checkpointExitSessionFixture(t, same, "")
+		s.client = fakeFirecrackerAPI(t, "Paused")
+		calls := 0
+		s.pidfdPoll = func(p []unix.PollFd, timeout int) (int, error) {
+			calls++
+			if calls >= 3 {
+				return 0, unix.ENOMEM
+			}
+			return unix.Poll(p, timeout)
+		}
+		owner, identity, _ := s.observeSuspendResidueOwner(context.Background())
+		if calls != 3 || owner != (suspendResidueOwner{Session: true, Unknown: true}) || identity != nil {
+			t.Fatalf("failed re-check observed as %+v identity %+v after %d probes", owner, identity, calls)
+		}
+	})
 }
 
 // LNX-23 guard: pidfdExited is the package's only pidfd liveness probe. A
