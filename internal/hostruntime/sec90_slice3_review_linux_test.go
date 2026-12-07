@@ -20,6 +20,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -252,5 +253,48 @@ func TestSEC90CheckpointCleanupReadRefusesHardLink(t *testing.T) {
 	}
 	if _, err = j.cleanupFile(name); !errors.Is(err, ErrRecoveryRequired) {
 		t.Errorf("a hard-linked cleanup record was read with its barrier: %v", err)
+	}
+}
+
+// SEC-90 slice 3 review (rv998): a write to an absent journal makes the
+// same failing exclusive create, through the durable seam, as the path
+// form did, so the durable-boundary matrices count the same operations.
+// Returning the ENOENT without the seam passed every helper test: the
+// slice's parity test only writes to an existing journal.
+func TestSEC90AbsentJournalWriteMatchesPathForm(t *testing.T) {
+	value := map[string]string{"v": "x"}
+	trace := func(f func() error) ([]string, error) {
+		var out []string
+		durableHook = func(op durableOp) error {
+			out = append(out, fmt.Sprintf("%s %s done=%v", op.Kind, op.Label, op.Done))
+			return nil
+		}
+		defer func() { durableHook = nil }()
+		return out, f()
+	}
+	absent := func() string {
+		workspace, journal := sec90Journal(t)
+		if err := os.RemoveAll(journal); err != nil {
+			t.Fatal(err)
+		}
+		return workspace
+	}
+	w1, w2 := absent(), absent()
+	want, wantErr := trace(func() error {
+		return writeExclusive(filepath.Join(w1, checkpointJournalName), "n.json", value)
+	})
+	got, gotErr := trace(func() error {
+		j, err := openCheckpointJournal(w2)
+		if err != nil {
+			return err
+		}
+		defer j.Close()
+		return j.write("n.json", value)
+	})
+	if !os.IsNotExist(wantErr) || !os.IsNotExist(gotErr) {
+		t.Fatalf("writes to an absent journal: path %v, descriptor %v", wantErr, gotErr)
+	}
+	if len(want) == 0 || !slices.Equal(got, want) {
+		t.Errorf("durable operations\n got %v\nwant %v", got, want)
 	}
 }
