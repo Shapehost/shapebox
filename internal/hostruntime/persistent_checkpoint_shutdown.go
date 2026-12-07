@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -23,19 +22,28 @@ func (m *PersistentManager) stopCheckpointLocked() (handled bool, resultErr erro
 			resultErr = errors.Join(resultErr, stopErr)
 		}
 	}()
-	if checkpointLifecycleFence(m.p.Workspace) == nil {
-		return false, nil
+	// SEC-90 slice 3: the fence, the projection and the records are read,
+	// and the exit written, below one journal descriptor. A journal that
+	// cannot be opened fails the fence, as its path check did.
+	j, journalErr := openCheckpointJournal(m.p.Workspace)
+	if journalErr == nil {
+		defer j.Close()
+		if checkpointFenceIn(j, m.p.Workspace, false) == nil {
+			return false, nil
+		}
 	}
 	if m.session == nil {
+		if journalErr != nil {
+			return true, errors.Join(ErrRecoveryRequired, journalErr)
+		}
 		// A settled transition successor closes as the live helper's suspended
 		// successor does; any other transition record still reports recovery.
-		graph, err := readCheckpointSuccessorProjection(context.Background(), m.p)
+		graph, err := readCheckpointSuccessorProjectionJ(context.Background(), j, m.p)
 		if err != nil || graph.active {
 			return true, errors.Join(ErrRecoveryRequired, err)
 		}
 		return true, nil
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	if m.active.State == "suspended" {
 		// Suspend persisted the verified source exit before this in-memory state.
 		// Keep its durable storage ownership; closing the helper is not retirement.
@@ -45,12 +53,15 @@ func (m *PersistentManager) stopCheckpointLocked() (handled bool, resultErr erro
 		m.session = nil
 		return true, nil
 	}
-	if _, err := os.Lstat(filepath.Join(dir, m.active.OperationID+".transition-resume-intent.json")); err == nil {
-		return m.stopTransitionCheckpointLocked()
+	if journalErr != nil {
+		return true, errors.Join(ErrRecoveryRequired, journalErr)
+	}
+	if err := j.lstat(m.active.OperationID + ".transition-resume-intent.json"); err == nil {
+		return m.stopTransitionCheckpointLocked(j)
 	} else if !os.IsNotExist(err) {
 		return true, err
 	}
-	raw, err := readJournalMode(filepath.Join(dir, m.active.OperationID+".resume-intent.json"), true)
+	raw, err := j.read(m.active.OperationID+".resume-intent.json", true)
 	var c ResumeCommand
 	if err != nil || decode(raw, &c) != nil || !c.Valid() || c.Identity.OperationID != m.active.OperationID || c.SHA256() != m.active.CommandSHA256 {
 		// Uncertain suspend/capture still needs exact process fencing on shutdown.
@@ -100,14 +111,14 @@ func (m *PersistentManager) stopCheckpointLocked() (handled bool, resultErr erro
 		}
 	}
 	name := c.Identity.OperationID + ".resume-exited.json"
-	if raw, readErr := readJournalMode(filepath.Join(dir, name), true); readErr == nil {
+	if raw, readErr := j.read(name, true); readErr == nil {
 		var old checkpoint.ExitProof
 		if decode(raw, &old) != nil || old != proof {
 			return true, ErrRecoveryRequired
 		}
 	} else if !os.IsNotExist(readErr) {
 		return true, readErr
-	} else if err = writeExclusive(dir, name, proof); err != nil {
+	} else if err = j.write(name, proof); err != nil {
 		return true, err
 	}
 	m.session = nil

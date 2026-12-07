@@ -6,8 +6,6 @@ import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
-	"io"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -92,10 +90,23 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 	return readCheckpointProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
 }
 
+// readCheckpointProjectionIn is readCheckpointProjection from the journal j
+// holds: a writer reads the projection through the descriptor it then
+// writes below (SEC-90 slice 3).
+func readCheckpointProjectionIn(ctx context.Context, j *checkpointJournal, p Profile) (checkpointProjection, error) {
+	g, err := readCheckpointAccountingProjectionIn(ctx, j, p.Workspace, profileHash(p), p.RuntimeShape(), nil)
+	return legacyCheckpointProjection(g, err)
+}
+
 // Legacy mutation/recovery consumers remain closed until they explicitly support v3.
 // Ordinary consumers of a settled successor use readCheckpointSuccessorProjection.
 func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
-	g, err := readCheckpointAccountingProjectionBound(ctx, workspace, profile, shape)
+	return legacyCheckpointProjection(readCheckpointAccountingProjectionBound(ctx, workspace, profile, shape))
+}
+
+// legacyCheckpointProjection closes a projection that holds transition
+// records to the legacy consumers.
+func legacyCheckpointProjection(g checkpointProjection, err error) (checkpointProjection, error) {
 	if err == nil && (len(g.transitionOwners) != 0 || len(g.transitionAuthorizations) != 0 || len(g.transitionPredecessorDisposed) != 0) {
 		return g, ErrRecoveryRequired
 	}
@@ -104,6 +115,12 @@ func readCheckpointProjectionBound(ctx context.Context, workspace, profile strin
 
 func readCheckpointAccountingProjection(ctx context.Context, p Profile) (checkpointProjection, error) {
 	return readCheckpointAccountingProjectionBound(ctx, p.Workspace, profileHash(p), p.RuntimeShape())
+}
+
+// readCheckpointAccountingProjectionJ is readCheckpointAccountingProjection
+// from the journal j holds (SEC-90 slice 3).
+func readCheckpointAccountingProjectionJ(ctx context.Context, j *checkpointJournal, p Profile) (checkpointProjection, error) {
+	return readCheckpointAccountingProjectionIn(ctx, j, p.Workspace, profileHash(p), p.RuntimeShape(), nil)
 }
 
 func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
@@ -172,22 +189,28 @@ func (tol *checkpointDamageTolerance) damageTolerated(g checkpointProjection, id
 }
 
 func readCheckpointAccountingProjectionWith(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape, tol *checkpointDamageTolerance) (checkpointProjection, error) {
-	g := checkpointProjection{ordinaryDisposed: map[string]OrdinaryResumeDisposalResult{}, ordinaryExecutions: map[string]OrdinaryResumeRecoveryExecution{}, ordinaryRepairExecutions: map[string]OrdinaryResumeRecoveryRepairExecution{}, ordinaryTerminalIntents: map[string]OrdinaryResumeRecoveryCommand{}, ordinaryTerminals: map[string]OrdinaryResumeRecoveryResult{}, transitionPredecessorDisposed: map[string]TransitionPredecessorDisposalResult{}, transitionAmbiguousDisposed: map[string]TransitionAmbiguousDisposalResult{}, transitionAuthorizations: map[string]TransitionExecutionAuthorization{}, transitionAmbiguousIntents: map[string]TransitionAmbiguousCommand{}, transitionAmbiguousResults: map[string]TransitionAmbiguousResult{}, transitionDisposed: map[string]TransitionDisposalResult{}, transitionResumes: map[string]TransitionResumeCommand{}, transitionResumed: map[string]TransitionResumeResult{}, transitionTerminals: map[string]TransitionTerminalCommand{}, transitionTerminated: map[string]TransitionTerminalResult{}, transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, suspendAborts: map[string]SuspendAbortCommand{}, suspendAborted: map[string]SuspendAbortResult{}, settledSuspends: map[string]SuspendCommand{}, suspendDisposals: map[string]SuspendResidueDisposalCommand{}, suspendFailed: map[string]SuspendResidueDisposalResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
-	dir := filepath.Join(workspace, "persistent-checkpoints")
-	info, e := os.Lstat(dir)
-	if os.IsNotExist(e) {
-		return g, nil
-	}
-	if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 || !ownedByCurrentUser(info) {
+	j, e := openCheckpointJournal(workspace)
+	if e != nil {
+		g, _ := readCheckpointAccountingProjectionIn(ctx, &checkpointJournal{}, workspace, profile, shape, tol)
 		return g, ErrRecoveryRequired
 	}
-	f, e := os.Open(dir)
-	if e != nil {
-		return g, e
+	defer j.Close()
+	return readCheckpointAccountingProjectionIn(ctx, j, workspace, profile, shape, tol)
+}
+
+// readCheckpointAccountingProjectionIn reads the projection from the
+// journal j holds (SEC-90 slice 3); workspace names the owner's other
+// families, which the projection still verifies by path.
+func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJournal, workspace, profile string, shape runtimeprofile.Shape, tol *checkpointDamageTolerance) (checkpointProjection, error) {
+	g := checkpointProjection{ordinaryDisposed: map[string]OrdinaryResumeDisposalResult{}, ordinaryExecutions: map[string]OrdinaryResumeRecoveryExecution{}, ordinaryRepairExecutions: map[string]OrdinaryResumeRecoveryRepairExecution{}, ordinaryTerminalIntents: map[string]OrdinaryResumeRecoveryCommand{}, ordinaryTerminals: map[string]OrdinaryResumeRecoveryResult{}, transitionPredecessorDisposed: map[string]TransitionPredecessorDisposalResult{}, transitionAmbiguousDisposed: map[string]TransitionAmbiguousDisposalResult{}, transitionAuthorizations: map[string]TransitionExecutionAuthorization{}, transitionAmbiguousIntents: map[string]TransitionAmbiguousCommand{}, transitionAmbiguousResults: map[string]TransitionAmbiguousResult{}, transitionDisposed: map[string]TransitionDisposalResult{}, transitionResumes: map[string]TransitionResumeCommand{}, transitionResumed: map[string]TransitionResumeResult{}, transitionTerminals: map[string]TransitionTerminalCommand{}, transitionTerminated: map[string]TransitionTerminalResult{}, transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, suspendAborts: map[string]SuspendAbortCommand{}, suspendAborted: map[string]SuspendAbortResult{}, settledSuspends: map[string]SuspendCommand{}, suspendDisposals: map[string]SuspendResidueDisposalCommand{}, suspendFailed: map[string]SuspendResidueDisposalResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	// SEC-90 slice 3: the journal is listed and every record read below
+	// the descriptor j holds, opened beneath the pinned workspace; a writer
+	// that passes its own journal then writes below the same descriptor.
+	if !j.exists() {
+		return g, nil
 	}
-	names, e := f.Readdirnames(8193)
-	f.Close()
-	if e != nil && e != io.EOF || len(names) > 8192 {
+	names, e := j.names(8192)
+	if e != nil || len(names) > 8192 {
 		return g, ErrRecoveryRequired
 	}
 	g.present = len(names) > 0
@@ -198,7 +221,7 @@ func readCheckpointAccountingProjectionWith(ctx context.Context, workspace, prof
 	// success, or a later launch or deletion. Each file's bytes are fsynced as
 	// it is read; this barrier makes every name read below durable (callers
 	// hold the workspace lock, so the listing cannot grow underneath it).
-	if e = syncDir(dir); e != nil {
+	if e = j.sync(); e != nil {
 		return g, e
 	}
 	for _, name := range names {
@@ -208,9 +231,9 @@ func readCheckpointAccountingProjectionWith(ctx context.Context, workspace, prof
 		var raw []byte
 		var err error
 		if strings.HasSuffix(name, ".resume-recovery.json") {
-			raw, err = readCheckpointCleanupData(filepath.Join(dir, name))
+			raw, err = j.cleanupData(name)
 		} else {
-			raw, err = readJournalFile(filepath.Join(dir, name), true)
+			raw, err = j.readFile(name, true)
 		}
 		if err != nil {
 			return g, err

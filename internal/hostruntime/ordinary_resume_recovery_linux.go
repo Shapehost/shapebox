@@ -23,6 +23,7 @@ type ordinaryRecoveryInventory struct {
 	Objects              []resumeRetirementObject `json:"objects"`
 }
 type ordinaryResumeRecoverySession struct {
+	journal           *checkpointJournal // SEC-90 slice 3: persistent-checkpoints below root
 	repair            *OrdinaryResumeRecoveryRepairCommand
 	repairPreparation *OrdinaryResumeRecoveryRepairPreparation
 
@@ -46,6 +47,7 @@ func (s *ordinaryResumeRecoverySession) closeLocked() {
 		return
 	}
 	s.closed = true
+	s.journal.Close()
 	if s.source != nil {
 		s.source.Close()
 	}
@@ -71,6 +73,15 @@ func ordinaryReadAt(root int, dir, name string, out any) error {
 		return err
 	}
 	defer unix.Close(parent)
+	return ordinaryReadIn(parent, name, out)
+}
+
+// ordinaryReadIn is ordinaryReadAt below the journal directory parent the
+// caller holds (SEC-90 slice 3); an absent journal (parent < 0) is ENOENT.
+func ordinaryReadIn(parent int, name string, out any) error {
+	if parent < 0 {
+		return unix.ENOENT
+	}
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -116,7 +127,7 @@ func (s *ordinaryResumeRecoverySession) metadata(ctx context.Context) error {
 		return ErrRecoveryRequired
 	}
 	var resume ResumeCommand
-	if err := ordinaryReadAt(s.root, "persistent-checkpoints", c.Resume.Identity.OperationID+".resume-intent.json", &resume); err != nil || resume.SHA256() != c.Resume.SHA256() {
+	if err := ordinaryReadIn(s.journal.fd(), c.Resume.Identity.OperationID+".resume-intent.json", &resume); err != nil || resume.SHA256() != c.Resume.SHA256() {
 		return ErrRecoveryRequired
 	}
 	prepared, err := readPersistentPrepared(s.manager.p.Workspace, c.Resume.Identity.OperationID)
@@ -128,7 +139,7 @@ func (s *ordinaryResumeRecoverySession) metadata(ctx context.Context) error {
 		return ErrRecoveryRequired
 	}
 	for _, suffix := range []string{".resumed.json", ".checkpoint-stop-intent.json", ".checkpoint-stopped.json", ".resume-exited.json", ".resume-recovery.json", ".abort-intent.json", ".aborted.json", ".resume-retirement-intent.json", ".resume-retired.json"} {
-		if _, err := os.Lstat(filepath.Join(s.manager.p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+suffix)); !os.IsNotExist(err) {
+		if !os.IsNotExist(s.journal.lstat(c.Resume.Identity.OperationID + suffix)) {
 			return ErrRecoveryRequired
 		}
 	}
@@ -164,7 +175,7 @@ func (s *ordinaryResumeRecoverySession) metadata(ctx context.Context) error {
 		return ErrRecoveryRequired
 	}
 	var suspended SuspendResult
-	if err = ordinaryReadAt(s.root, "persistent-checkpoints", c.Resume.Manifest.Source.SuspendOperationID+".suspended.json", &suspended); err != nil || !suspended.ValidFor(suspended.Command) || suspended.Manifest.SHA256() != manifest.SHA256() || c.ExpectedOwnership.SourceExit == nil || suspended.SourceExit != *c.ExpectedOwnership.SourceExit {
+	if err = ordinaryReadIn(s.journal.fd(), c.Resume.Manifest.Source.SuspendOperationID+".suspended.json", &suspended); err != nil || !suspended.ValidFor(suspended.Command) || suspended.Manifest.SHA256() != manifest.SHA256() || c.ExpectedOwnership.SourceExit == nil || suspended.SourceExit != *c.ExpectedOwnership.SourceExit {
 		return ErrRecoveryRequired
 	}
 	return ctx.Err()
@@ -267,13 +278,20 @@ func (f *PersistentFleet) prepareOrdinaryResumeRecoveryBound(ctx context.Context
 	if err != nil {
 		return out, err
 	}
+	// SEC-90 slice 3: the session's persistent-checkpoints records are read
+	// and written below this journal, opened once below the pinned
+	// workspace.
+	s.journal, err = openCheckpointJournalIn(s.root, m.p.Workspace)
+	if err != nil {
+		return out, err
+	}
 	if err = s.metadata(call); err != nil {
 		return out, err
 	}
-	if _, terminalErr := os.Lstat(filepath.Join(m.p.Workspace, "persistent-checkpoints", q.Command.Resume.Identity.OperationID+".ordinary-terminal.json")); !os.IsNotExist(terminalErr) {
+	if !os.IsNotExist(s.journal.lstat(q.Command.Resume.Identity.OperationID + ".ordinary-terminal.json")) {
 		return out, ErrRecoveryRequired
 	} // committed receipts must use exact lookup
-	if err = ordinaryRecoveryPriorExecution(s.root, q.Command, repair); err != nil {
+	if err = ordinaryRecoveryPriorExecution(s.journal.fd(), q.Command, repair); err != nil {
 		return out, err
 	}
 	s.source, err = f.pinOrdinaryRecoverySource(call, q.Command, *policy, public)
@@ -304,7 +322,7 @@ func (f *PersistentFleet) prepareOrdinaryResumeRecoveryBound(ctx context.Context
 		return out, err
 	}
 	var prior OrdinaryResumeRecoveryCommand
-	readErr := ordinaryReadAt(s.root, "persistent-checkpoints", q.Command.Resume.Identity.OperationID+".ordinary-terminal-intent.json", &prior)
+	readErr := ordinaryReadIn(s.journal.fd(), q.Command.Resume.Identity.OperationID+".ordinary-terminal-intent.json", &prior)
 	if readErr == nil && prior.SHA256() != q.Command.SHA256() {
 		return out, ErrProfileConflict
 	}
@@ -403,7 +421,7 @@ func (f *PersistentFleet) executeOrdinaryResumeRecoveryBound(ctx context.Context
 	}
 	unix.Close(directory)
 	name := e.Command.Resume.Identity.OperationID
-	if err = ordinaryRecoveryPriorExecution(s.root, e.Command, s.repair); err != nil {
+	if err = ordinaryRecoveryPriorExecution(s.journal.fd(), e.Command, s.repair); err != nil {
 		return out, err
 	}
 	executionName := name + ".ordinary-execution-intent.json"
@@ -412,7 +430,7 @@ func (f *PersistentFleet) executeOrdinaryResumeRecoveryBound(ctx context.Context
 		executionName = repair.Repair.RepairID + ".ordinary-repair-intent.json"
 		executionRecord = *repair
 	}
-	if err = retirementWriteExactFrom(s.root, "persistent-checkpoints", executionName, executionRecord, "ordinary-resume-recovery"); err != nil {
+	if err = retirementWriteExactAtFrom(s.root, s.journal.fd(), executionName, executionRecord, "ordinary-resume-recovery"); err != nil {
 		return out, err
 	}
 	if hook != nil {
@@ -420,7 +438,7 @@ func (f *PersistentFleet) executeOrdinaryResumeRecoveryBound(ctx context.Context
 			return out, err
 		}
 	}
-	if err = retirementWriteExactFrom(s.root, "persistent-checkpoints", name+".ordinary-terminal-intent.json", e.Command, "ordinary-resume-recovery"); err != nil {
+	if err = retirementWriteExactAtFrom(s.root, s.journal.fd(), name+".ordinary-terminal-intent.json", e.Command, "ordinary-resume-recovery"); err != nil {
 		return out, err
 	}
 	if hook != nil {
@@ -485,7 +503,7 @@ func (f *PersistentFleet) executeOrdinaryResumeRecoveryBound(ctx context.Context
 			return OrdinaryResumeRecoveryResult{}, err
 		}
 	}
-	if err = retirementWriteExactFrom(s.root, "persistent-checkpoints", name+".ordinary-terminal.json", out, "ordinary-resume-recovery"); err != nil {
+	if err = retirementWriteExactAtFrom(s.root, s.journal.fd(), name+".ordinary-terminal.json", out, "ordinary-resume-recovery"); err != nil {
 		return OrdinaryResumeRecoveryResult{}, err
 	}
 	if hook != nil {
@@ -521,8 +539,15 @@ func (f *PersistentFleet) lookupOrdinaryResumeRecoveryBound(ctx context.Context,
 		return out, false, err
 	}
 	defer unix.Close(root)
+	// SEC-90 slice 3: the journal is opened once below the pinned
+	// workspace; the records and the metadata are read below it.
+	journal, err := openCheckpointJournalIn(root, m.p.Workspace)
+	if err != nil {
+		return OrdinaryResumeRecoveryResult{}, false, err
+	}
+	defer journal.Close()
 	id := c.Resume.Identity.OperationID
-	err = ordinaryReadAt(root, "persistent-checkpoints", id+".ordinary-terminal.json", &out)
+	err = ordinaryReadIn(journal.fd(), id+".ordinary-terminal.json", &out)
 	if os.IsNotExist(err) {
 		return OrdinaryResumeRecoveryResult{}, false, nil
 	}
@@ -530,14 +555,14 @@ func (f *PersistentFleet) lookupOrdinaryResumeRecoveryBound(ctx context.Context,
 		return OrdinaryResumeRecoveryResult{}, false, ErrRecoveryRequired
 	}
 	var intent OrdinaryResumeRecoveryCommand
-	if ordinaryReadAt(root, "persistent-checkpoints", id+".ordinary-terminal-intent.json", &intent) != nil || intent.SHA256() != c.SHA256() {
+	if ordinaryReadIn(journal.fd(), id+".ordinary-terminal-intent.json", &intent) != nil || intent.SHA256() != c.SHA256() {
 		return OrdinaryResumeRecoveryResult{}, false, ErrRecoveryRequired
 	}
 	var inventory ordinaryRecoveryInventory
 	if ordinaryReadAt(root, "ordinary-resume-recovery", id+".inventory.json", &inventory) != nil || snapshotHash(inventory) != out.Preparation.InventorySHA256 || inventory.SourceEvidenceSHA256 != out.Preparation.SourceEvidenceSHA256 {
 		return OrdinaryResumeRecoveryResult{}, false, ErrRecoveryRequired
 	}
-	s := &ordinaryResumeRecoverySession{command: c, manager: m, root: root, source: &ordinaryRecoverySource{sourceEvidenceSHA256: inventory.SourceEvidenceSHA256}}
+	s := &ordinaryResumeRecoverySession{command: c, manager: m, root: root, journal: journal, source: &ordinaryRecoverySource{sourceEvidenceSHA256: inventory.SourceEvidenceSHA256}}
 	if err = s.metadata(call); err != nil {
 		return OrdinaryResumeRecoveryResult{}, false, err
 	}

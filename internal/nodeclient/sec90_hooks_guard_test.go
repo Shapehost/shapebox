@@ -9,12 +9,13 @@ import (
 	"testing"
 )
 
-// SEC-90 slice 2: journalSyncHook and journalOpenedHook are test seams.
-// Each is declared once in a product file without a value, and no product
-// file assigns either one or takes its address, so both stay nil outside
-// the tests. A product file that installs a hook fails here.
+// SEC-90 slices 2 and 3: journalSyncHook, journalOpenedHook and
+// stateRootOpenedHook are test seams. Each is declared once in a product
+// file without a value, and no product file assigns one or takes its
+// address, so each stays nil outside the tests. A product file that
+// installs a hook fails here.
 func TestSEC90JournalHooksSeamIsOnlyInstalledByTests(t *testing.T) {
-	hooks := map[string]bool{"journalSyncHook": true, "journalOpenedHook": true}
+	hooks := map[string]bool{"journalSyncHook": true, "journalOpenedHook": true, "stateRootOpenedHook": true}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

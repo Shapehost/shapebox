@@ -11,7 +11,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/nodepki"
@@ -39,7 +38,7 @@ type certificateRecoveryPending struct {
 // OpenCertificateRecovery never creates a new identity. It uses the ordinary
 // exclusive state lock and trust pins, but performs no network authentication.
 func OpenCertificateRecovery(cfg Config) (*Client, error) {
-	if _, e := readNodeSecret(filepath.Join(cfg.StateDirectory, "identity.json")); e != nil {
+	if _, e := readStateSecret(cfg.StateDirectory, "identity.json"); e != nil {
 		return nil, errors.New("existing protected node identity required")
 	}
 	return Open(cfg)
@@ -90,7 +89,7 @@ func (c *Client) verifyRecoveryPredecessor(raw []byte) error {
 }
 func (c *Client) readCertificateRecovery() (certificateRecoveryPending, error) {
 	var p certificateRecoveryPending
-	raw, e := readNodeSecret(filepath.Join(c.cfg.StateDirectory, certificateRecoveryFile))
+	raw, e := readStateSecret(c.cfg.StateDirectory, certificateRecoveryFile)
 	if e != nil {
 		return p, e
 	}
@@ -149,36 +148,27 @@ func (c *Client) saveCertificateRecovery(p certificateRecoveryPending) error {
 	if e != nil || len(raw) > 32768 {
 		return errors.New("invalid recovery state")
 	}
-	f, e := os.CreateTemp(c.cfg.StateDirectory, ".certificate-recovery-")
+	// Published below the pinned state directory (SEC-90 slice 3).
+	root, e := pinStateRoot(c.cfg.StateDirectory)
 	if e != nil {
 		return e
 	}
-	name := f.Name()
-	defer os.Remove(name)
-	defer f.Close()
-	if e = f.Chmod(0600); e == nil {
-		_, e = f.Write(raw)
-	}
-	if e == nil {
-		e = f.Sync()
-	}
-	if e != nil {
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	if e = os.Rename(name, filepath.Join(c.cfg.StateDirectory, certificateRecoveryFile)); e != nil {
-		return e
-	}
-	return syncQualificationDir(c.cfg.StateDirectory)
+	defer root.Close()
+	return replaceStateRecordAt(root, ".certificate-recovery-", certificateRecoveryFile, raw, nil)
 }
 
 // archiveCompletedRecovery preserves the exact private receipt before a later
 // explicit recovery. A pending response against the still-current predecessor
 // is never eligible, even if a replacement response was durably received.
 func (c *Client) archiveCompletedRecovery() error {
-	raw, err := readNodeSecret(filepath.Join(c.cfg.StateDirectory, certificateRecoveryFile))
+	// The receipt is read, linked to its archive and removed below the
+	// state directory, pinned once (SEC-90 slice 3).
+	root, err := pinStateRoot(c.cfg.StateDirectory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	raw, err := readStateSecretAt(root, certificateRecoveryFile)
 	if err != nil {
 		return err
 	}
@@ -211,21 +201,21 @@ func (c *Client) archiveCompletedRecovery() error {
 	if err = c.verifyRecoveryPredecessor(c.state.CertificatePEM); err != nil {
 		return err
 	}
-	archive := filepath.Join(c.cfg.StateDirectory, "certificate-recovery-"+recoveryDigest(raw)+".json")
+	archive := "certificate-recovery-" + recoveryDigest(raw) + ".json"
 	// Hard-link publication is no-overwrite and preserves the exact receipt inode.
-	if err = os.Link(filepath.Join(c.cfg.StateDirectory, certificateRecoveryFile), archive); err != nil {
-		prior, e := readNodeSecret(archive)
+	if err = linkJournalAt(root, certificateRecoveryFile, archive); err != nil {
+		prior, e := readStateSecretAt(root, archive)
 		if e != nil || !bytes.Equal(prior, raw) {
 			return errors.New("recovery archive conflict")
 		}
 	}
-	if err = syncQualificationDir(c.cfg.StateDirectory); err != nil {
+	if err = syncJournal(root); err != nil {
 		return err
 	}
-	if err = os.Remove(filepath.Join(c.cfg.StateDirectory, certificateRecoveryFile)); err != nil {
+	if err = unlinkJournalAt(root, certificateRecoveryFile); err != nil {
 		return err
 	}
-	return syncQualificationDir(c.cfg.StateDirectory)
+	return syncJournal(root)
 }
 
 // PrepareCertificateRecovery is local only (key generation and durable

@@ -190,7 +190,14 @@ func (m *PersistentManager) abortCheckpointReceipt(ctx context.Context, c Checkp
 	if err := m.checkpointAbortLock(ctx); err != nil {
 		return z, err
 	}
-	g, err := readCheckpointProjection(ctx, m.p)
+	// SEC-90 slice 3: the projection is read below the journal the intent
+	// and the receipt are then written below.
+	j, err := openCheckpointJournal(m.p.Workspace)
+	if err != nil {
+		return z, err
+	}
+	defer j.Close()
+	g, err := readCheckpointProjectionIn(ctx, j, m.p)
 	if err != nil {
 		return z, err
 	}
@@ -226,9 +233,8 @@ func (m *PersistentManager) abortCheckpointReceipt(ctx context.Context, c Checkp
 	if err = ctx.Err(); err != nil {
 		return z, err
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	if _, ok := g.aborts[c.Resume.Identity.OperationID]; !ok {
-		if err = writeExclusive(dir, c.Resume.Identity.OperationID+".abort-intent.json", c); err != nil {
+		if err = j.write(c.Resume.Identity.OperationID+".abort-intent.json", c); err != nil {
 			return z, err
 		}
 	}
@@ -249,7 +255,7 @@ func (m *PersistentManager) abortCheckpointReceipt(ctx context.Context, c Checkp
 	if err = receiptHook(hook, "completion_stamped"); err != nil {
 		return z, err
 	}
-	if err = writeExclusive(dir, c.Resume.Identity.OperationID+".aborted.json", r); err != nil {
+	if err = j.write(c.Resume.Identity.OperationID+".aborted.json", r); err != nil {
 		return z, err
 	}
 	if err = receiptHook(hook, "receipt_published"); err != nil {
@@ -392,24 +398,35 @@ func (m *PersistentManager) releasePrelaunchBorrowedLock(f *PersistentFleet) {
 }
 
 // Called under the workspace lock immediately before the only resume claim.
-func checkpointResumeFence(dir, id string) error {
-	if _, err := os.Lstat(filepath.Join(dir, id+".ordinary-execution-intent.json")); !os.IsNotExist(err) {
+// The journal is checked, listed and read below the descriptor j holds
+// (SEC-90 slice 3); an absent journal fences nothing.
+func checkpointResumeFenceIn(j *checkpointJournal, id string) error {
+	if !j.exists() {
+		return nil
+	}
+	return checkpointResumeFenceAt(j.dir, id)
+}
+
+// checkpointResumeFenceAt is the fence below the journal descriptor dir.
+func checkpointResumeFenceAt(dir *os.File, id string) error {
+	if _, err := lstatJournalAt(dir, id+".ordinary-execution-intent.json"); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil && !os.IsNotExist(err) {
+	entries, err := listJournalAt(dir, 2049)
+	if err != nil {
 		return ErrRecoveryRequired
 	}
 	if len(entries) > 2048 {
 		return ErrRecoveryRequired
 	}
+	sort.Strings(entries)
 	read := false
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".ordinary-repair-intent.json") {
+	for _, name := range entries {
+		if strings.HasSuffix(name, ".ordinary-repair-intent.json") {
 			read = true
-			raw, e := readJournalFile(filepath.Join(dir, entry.Name()), true)
+			raw, e := readJournalAt(dir, name, true)
 			var intent OrdinaryResumeRecoveryRepairExecution
-			if e != nil || decode(raw, &intent) != nil || !intent.Valid() || entry.Name() != intent.Repair.RepairID+".ordinary-repair-intent.json" {
+			if e != nil || decode(raw, &intent) != nil || !intent.Valid() || name != intent.Repair.RepairID+".ordinary-repair-intent.json" {
 				return ErrRecoveryRequired
 			}
 			if intent.Repair.Command.Resume.Identity.OperationID == id {
@@ -419,18 +436,18 @@ func checkpointResumeFence(dir, id string) error {
 	}
 	// One directory barrier for every record read above (see scanJournal).
 	if read {
-		if e := syncDir(dir); e != nil {
+		if e := syncJournalDir(dir); e != nil {
 			return e
 		}
 	}
 
-	if _, err := os.Lstat(filepath.Join(dir, id+".ordinary-terminal-intent.json")); !os.IsNotExist(err) {
+	if _, err := lstatJournalAt(dir, id+".ordinary-terminal-intent.json"); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
-	if _, err := os.Lstat(filepath.Join(dir, id+".resume-retirement-intent.json")); !os.IsNotExist(err) {
+	if _, err := lstatJournalAt(dir, id+".resume-retirement-intent.json"); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
-	if _, err := os.Lstat(filepath.Join(dir, id+".abort-intent.json")); !os.IsNotExist(err) {
+	if _, err := lstatJournalAt(dir, id+".abort-intent.json"); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
 	return nil

@@ -81,3 +81,24 @@ func writeCommandImmutable(dir, name string, data []byte) error {
 	defer f.Close()
 	return writeImmutableAt(f, name, data)
 }
+
+// readExecFile reads the exec record at path (SEC-90 slice 3: the agent
+// reads every exec record below a descriptor, readExecFileAt).
+func readExecFile(path string) ([]byte, error) {
+	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	return readExecRecord(os.NewFile(uintptr(fd), path))
+}
+
+// syncQualificationDir opens path as a directory only: one replaced by a
+// FIFO or another file is refused (ENOTDIR), never opened or waited on.
+func syncQualificationDir(path string) error {
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	return f.Sync()
+}

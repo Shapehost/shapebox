@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
-	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/securityepoch"
 )
 
@@ -98,10 +96,11 @@ func encodeSecurityFloor(epoch int) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-// readSecurityFloor returns the floor, or 0 without error when there is no file. A
-// file that exists but is not the canonical record is an error, never "absent".
-func readSecurityFloor(dir string) (int, error) {
-	data, e := config.ReadSecret(filepath.Join(dir, SecurityFloorFile))
+// readSecurityFloorAt returns the floor, or 0 without error when there is no
+// file. A file that exists but is not the canonical record is an error, never
+// "absent". It is read below the pinned state directory (SEC-90 slice 3).
+func readSecurityFloorAt(root *os.File) (int, error) {
+	data, e := readStateSecretAt(root, SecurityFloorFile)
 	if errors.Is(e, os.ErrNotExist) {
 		return 0, nil
 	}
@@ -121,14 +120,14 @@ func readSecurityFloor(dir string) (int, error) {
 	return r.Epoch, nil
 }
 
-// upgradeWindowOpen reports whether a pending upgrade record defers a raise: it
-// exists in any form and does not carry the outcome "completed".
-func upgradeWindowOpen(dir string) bool {
-	path := filepath.Join(dir, ServiceUpgradePendingFile)
-	if _, e := os.Lstat(path); errors.Is(e, os.ErrNotExist) {
+// upgradeWindowOpenAt reports whether a pending upgrade record defers a raise:
+// it exists in any form and does not carry the outcome "completed". It is
+// checked and read below the pinned state directory.
+func upgradeWindowOpenAt(root *os.File) bool {
+	if _, e := lstatJournalAt(root, ServiceUpgradePendingFile); errors.Is(e, os.ErrNotExist) {
 		return false
 	}
-	data, e := config.ReadSecret(path)
+	data, e := readStateSecretAt(root, ServiceUpgradePendingFile)
 	if e != nil {
 		return true
 	}
@@ -145,47 +144,32 @@ func upgradeWindowOpen(dir string) bool {
 // is written and synced and before the rename; its error stands for a crash there.
 var securityFloorBeforeRename func() error
 
-// writeSecurityFloor installs the record atomically: a crash leaves the old record or
-// the new one, never a partial file.
-func writeSecurityFloor(dir string, epoch int) error {
+// writeSecurityFloorAt installs the record atomically below the pinned state
+// directory: a crash leaves the old record or the new one, never a partial
+// file.
+func writeSecurityFloorAt(root *os.File, epoch int) error {
 	data, e := encodeSecurityFloor(epoch)
 	if e != nil {
 		return e
 	}
-	f, e := os.CreateTemp(dir, ".security-floor-*")
-	if e != nil {
-		return e
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if e = f.Chmod(0600); e == nil {
-		_, e = f.Write(data)
-	}
-	if e == nil {
-		e = f.Sync()
-	}
-	if closeErr := f.Close(); e == nil {
-		e = closeErr
-	}
-	if e == nil && securityFloorBeforeRename != nil {
-		e = securityFloorBeforeRename()
-	}
-	if e != nil {
-		return e
-	}
-	if e = os.Rename(name, filepath.Join(dir, SecurityFloorFile)); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return replaceStateRecordAt(root, ".security-floor-*", SecurityFloorFile, data, securityFloorBeforeRename)
 }
 
 // observeSecurityFloor checks the compiled epoch against the floor and raises the
 // floor when that is due and allowed. It never lowers the floor and never replaces an
 // unreadable file. An error means the raise could not be written; the status still
-// describes the floor before the attempt.
+// describes the floor before the attempt. The floor, the pending upgrade record and
+// the raise are read and written below the state directory, pinned once (SEC-90
+// slice 3); a state directory that cannot be pinned leaves the floor unreadable.
 func observeSecurityFloor(dir string, epoch int) (SecurityFloorStatus, error) {
 	s := SecurityFloorStatus{Epoch: epoch}
-	floor, e := readSecurityFloor(dir)
+	root, e := pinStateRoot(dir)
+	if e != nil {
+		s.Unreadable = true
+		return s, fmt.Errorf("security floor not read: %w", e)
+	}
+	defer root.Close()
+	floor, e := readSecurityFloorAt(root)
 	if e != nil {
 		s.Unreadable = true
 		return s, nil
@@ -194,11 +178,11 @@ func observeSecurityFloor(dir string, epoch int) (SecurityFloorStatus, error) {
 	if epoch <= floor {
 		return s, nil
 	}
-	if upgradeWindowOpen(dir) {
+	if upgradeWindowOpenAt(root) {
 		s.Deferred = true
 		return s, nil
 	}
-	if e = writeSecurityFloor(dir, epoch); e != nil {
+	if e = writeSecurityFloorAt(root, epoch); e != nil {
 		return s, fmt.Errorf("security floor not raised: %w", e)
 	}
 	s.Floor, s.Raised = epoch, true

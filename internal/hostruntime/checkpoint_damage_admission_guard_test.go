@@ -16,7 +16,7 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 		"checkpointDamageProbeManager":   {"ProbeCheckpointDamage", "PersistentFleet"},
 		"readCheckpointDamageProjection": {"checkpointDamageProbeManager", "PersistentFleet"},
 		"checkpointDamageTolerance":      {"readCheckpointDamageProjection", ""},
-		"damageTolerated":                {"readCheckpointAccountingProjectionWith", ""},
+		"damageTolerated":                {"readCheckpointAccountingProjectionIn", ""},
 	}
 	recv := func(fn *ast.FuncDecl) string {
 		if fn.Recv == nil || len(fn.Recv.List) == 0 {

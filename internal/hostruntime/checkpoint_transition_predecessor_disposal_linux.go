@@ -16,6 +16,7 @@ import (
 )
 
 type checkpointTransitionPredecessorDisposalSession struct {
+	journal          *checkpointJournal // SEC-90 slice 3: persistent-checkpoints below root
 	mu               sync.Mutex
 	closed           bool
 	command          TransitionPredecessorDisposalCommand
@@ -35,6 +36,7 @@ func (s *checkpointTransitionPredecessorDisposalSession) closeLocked() {
 		return
 	}
 	s.closed = true
+	s.journal.Close()
 	s.cancel()
 	if s.tree != nil {
 		s.tree.Close()
@@ -88,7 +90,21 @@ func (f *PersistentFleet) PrepareTransitionPredecessorDisposal(ctx context.Conte
 		}
 	}
 	stage = "retirement_history"
-	g, err := readCheckpointAccountingProjection(call, m.p)
+	// SEC-90 slice 3: the workspace is pinned before the projection is read;
+	// the projection, the session's record reads and its later writes all
+	// act below this descriptor.
+	if err = trusted(m.p.Workspace, true); err != nil {
+		return out, err
+	}
+	s.root, err = unix.Open(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return out, err
+	}
+	s.journal, err = openCheckpointJournalIn(s.root, m.p.Workspace)
+	if err != nil {
+		return out, err
+	}
+	g, err := readCheckpointAccountingProjectionJ(call, s.journal, m.p)
 	if err != nil {
 		return out, err
 	}
@@ -103,13 +119,6 @@ func (f *PersistentFleet) PrepareTransitionPredecessorDisposal(ctx context.Conte
 		return out, err
 	}
 	if err = retirementNetworkAbsent(call, m.p, q.Command.Retirement.Command.Resume); err != nil {
-		return out, err
-	}
-	if err = trusted(m.p.Workspace, true); err != nil {
-		return out, err
-	}
-	s.root, err = unix.Open(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
 		return out, err
 	}
 	s.quarantine, err = deleteOpen(s.root, "checkpoint-resume-quarantine")
@@ -163,7 +172,7 @@ func (f *PersistentFleet) PrepareTransitionPredecessorDisposal(ctx context.Conte
 		return out, err
 	}
 	stage = "existing_result"
-	resultRaw, resultErr := readJournalMode(filepath.Join(m.p.Workspace, "persistent-checkpoints", id+".transition-predecessor-disposed.json"), true)
+	resultRaw, resultErr := s.journal.read(id+".transition-predecessor-disposed.json", true)
 	if resultErr == nil {
 		var r TransitionPredecessorDisposalResult
 		if decode(resultRaw, &r) != nil || !r.ValidFor(q.Command) || !replay || len(s.tree.objects) != 0 {
@@ -266,7 +275,9 @@ func (f *PersistentFleet) disposeTransitionPredecessorCopy(ctx context.Context, 
 	if s.closed || s.command.SHA256() != e.Command.SHA256() || s.preparation != e.Preparation || !time.Now().Before(e.Preparation.ExpiresAt) || ctx.Err() != nil {
 		return z, ErrRecoveryRequired
 	}
-	graph, historyErr := readCheckpointAccountingProjection(ctx, s.manager.p)
+	// SEC-90 slice 3: the projection is read below the journal the session
+	// holds, the descriptor the disposal receipt is written below.
+	graph, historyErr := readCheckpointAccountingProjectionJ(ctx, s.journal, s.manager.p)
 	if historyErr != nil || !transitionPredecessorDisposalLocalAuthority(graph, e.Command) {
 		return z, ErrRecoveryRequired
 	}
@@ -396,7 +407,7 @@ func (f *PersistentFleet) disposeTransitionPredecessorCopy(ctx context.Context, 
 			return TransitionPredecessorDisposalResult{}, err
 		}
 	}
-	if err = retirementWriteExact(s.root, "persistent-checkpoints", id+".transition-predecessor-disposed.json", z); err != nil {
+	if err = retirementWriteExactAt(s.root, s.journal.fd(), id+".transition-predecessor-disposed.json", z); err != nil {
 		return TransitionPredecessorDisposalResult{}, err
 	}
 	if hook != nil {

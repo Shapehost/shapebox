@@ -21,11 +21,28 @@ import (
 // the live owner facts. An unreadable or unexpected object becomes Foreign
 // (unclassifiable), never "absent".
 func observeSuspendResidueDurable(ctx context.Context, p Profile, c SuspendCommand, jailfd int) (suspendResidueFacts, error) {
+	j, e := openCheckpointJournal(p.Workspace)
+	if e != nil {
+		// An unreadable journal is an unreadable projection.
+		j = nil
+	} else {
+		defer j.Close()
+	}
+	return observeSuspendResidueDurableIn(ctx, j, p, c, jailfd)
+}
+
+// observeSuspendResidueDurableIn reads the projection from the journal j
+// its caller holds (SEC-90 slice 3); a nil j is a journal that could not be
+// opened.
+func observeSuspendResidueDurableIn(ctx context.Context, j *checkpointJournal, p Profile, c SuspendCommand, jailfd int) (suspendResidueFacts, error) {
 	f := suspendResidueFacts{CheckpointID: c.CheckpointID, RuntimeUID: p.UID, RuntimeGID: p.GID, HelperUID: uint32(os.Geteuid()), MemoryBytes: c.Resources.MemoryMiB << 20, DiskBytes: c.Resources.DiskMiB << 20}
 	if !c.Valid() {
 		return f, ErrInvalid
 	}
-	g, e := readCheckpointAccountingProjection(ctx, p)
+	g, e := checkpointProjection{}, error(ErrRecoveryRequired)
+	if j != nil {
+		g, e = readCheckpointAccountingProjectionJ(ctx, j, p)
+	}
 	if e != nil {
 		if ctx.Err() != nil {
 			return f, ctx.Err()

@@ -10,10 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
-
-	"github.com/ccycv/agents-cloud/internal/config"
 )
 
 // ErrNodeRevoked means the control plane revoked this node. It is returned
@@ -116,43 +113,43 @@ func (c *Client) recordRevocation(node string, certPEM []byte, path string) erro
 
 // writeRevocationMarker installs the marker atomically: a crash leaves either
 // no marker or a complete one. An existing marker for the same node is kept.
+// The marker is read and written below the pinned state directory (SEC-90
+// slice 3).
 func writeRevocationMarker(dir string, marker revocationMarker) error {
-	if existing, e := readRevocationMarker(dir); e == nil && existing != nil && existing.NodeID == marker.NodeID {
+	root, e := pinStateRoot(dir)
+	if e != nil {
+		return e
+	}
+	defer root.Close()
+	if existing, e := readRevocationMarkerAt(root); e == nil && existing != nil && existing.NodeID == marker.NodeID {
 		return nil
 	}
 	data, e := json.Marshal(marker)
 	if e != nil {
 		return e
 	}
-	f, e := os.CreateTemp(dir, ".revoked-*")
-	if e != nil {
-		return e
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if e = f.Chmod(0600); e == nil {
-		_, e = f.Write(data)
-	}
-	if e == nil {
-		e = f.Sync()
-	}
-	if closeErr := f.Close(); e == nil {
-		e = closeErr
-	}
-	if e != nil {
-		return e
-	}
-	if e = os.Rename(name, filepath.Join(dir, revocationFile)); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
+	return replaceStateRecordAt(root, ".revoked-*", revocationFile, data, nil)
 }
 
 // readRevocationMarker returns nil without error when no marker exists. A
 // marker that exists but is unreadable or malformed is an error, never
-// "absent".
+// "absent", and so is a state directory that exists but cannot be pinned.
 func readRevocationMarker(dir string) (*revocationMarker, error) {
-	data, e := config.ReadSecret(filepath.Join(dir, revocationFile))
+	root, e := pinStateRoot(dir)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, fmt.Errorf("unreadable revocation marker: %w", e)
+	}
+	defer root.Close()
+	return readRevocationMarkerAt(root)
+}
+
+// readRevocationMarkerAt is readRevocationMarker below the pinned state
+// directory.
+func readRevocationMarkerAt(root *os.File) (*revocationMarker, error) {
+	data, e := readStateSecretAt(root, revocationFile)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -168,12 +165,13 @@ func readRevocationMarker(dir string) (*revocationMarker, error) {
 	return &m, nil
 }
 
-// checkRevocationMarker refuses to open a client on a revoked host. A marker
-// for another identity (the identity file was removed but the marker kept)
-// refuses too: only a complete teardown of the state directory re-enables
-// enrollment. Called from openClient with the state loaded.
-func (c *Client) checkRevocationMarker() error {
-	m, e := readRevocationMarker(c.cfg.StateDirectory)
+// checkRevocationMarkerAt refuses to open a client on a revoked host. A
+// marker for another identity (the identity file was removed but the marker
+// kept) refuses too: only a complete teardown of the state directory
+// re-enables enrollment. Called from openClient with the state loaded, below
+// the state directory it pinned.
+func (c *Client) checkRevocationMarkerAt(root *os.File) error {
+	m, e := readRevocationMarkerAt(root)
 	if e != nil || m == nil {
 		return e
 	}

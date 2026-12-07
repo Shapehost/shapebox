@@ -7,16 +7,18 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // A missing prior delivery record is not reconstructed. Fresh signed repair
 // authority may name an execution never received by this helper; any record that
 // exists must match. Existing fences are compared exactly and never become
 // fabricated historical execution records.
-func ordinaryRecoveryPriorExecution(root int, c OrdinaryResumeRecoveryCommand, repair *OrdinaryResumeRecoveryRepairCommand) error {
+func ordinaryRecoveryPriorExecution(journal int, c OrdinaryResumeRecoveryCommand, repair *OrdinaryResumeRecoveryRepairCommand) error {
 	id := c.Resume.Identity.OperationID
 	var original OrdinaryResumeRecoveryExecution
-	err := ordinaryReadAt(root, "persistent-checkpoints", id+".ordinary-execution-intent.json", &original)
+	err := ordinaryReadIn(journal, id+".ordinary-execution-intent.json", &original)
 	if err == nil && (!original.Valid() || original.Command.SHA256() != c.SHA256()) {
 		return ErrRecoveryRequired
 	}
@@ -24,7 +26,7 @@ func ordinaryRecoveryPriorExecution(root int, c OrdinaryResumeRecoveryCommand, r
 		return err
 	}
 	var fence OrdinaryResumeRecoveryCommand
-	fenceErr := ordinaryReadAt(root, "persistent-checkpoints", id+".ordinary-terminal-intent.json", &fence)
+	fenceErr := ordinaryReadIn(journal, id+".ordinary-terminal-intent.json", &fence)
 	if fenceErr == nil && fence.SHA256() != c.SHA256() {
 		return ErrRecoveryRequired
 	}
@@ -39,7 +41,12 @@ func ordinaryRecoveryPriorExecution(root int, c OrdinaryResumeRecoveryCommand, r
 	if repair != nil && (!repair.Valid() || repair.Command.SHA256() != c.SHA256() || time.Now().Before(repair.NotBefore)) {
 		return ErrInvalid
 	}
-	directory, openErr := deleteOpen(root, "persistent-checkpoints")
+	// A fresh descriptor of the held journal, so the listing starts at its
+	// beginning (SEC-90 slice 3).
+	if journal < 0 {
+		return unix.ENOENT
+	}
+	directory, openErr := unix.Openat(journal, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if openErr != nil {
 		return openErr
 	}
@@ -52,7 +59,7 @@ func ordinaryRecoveryPriorExecution(root int, c OrdinaryResumeRecoveryCommand, r
 	for _, entry := range entries {
 		if strings.HasSuffix(entry.Name(), ".ordinary-repair-intent.json") {
 			var recorded OrdinaryResumeRecoveryRepairExecution
-			if ordinaryReadAt(root, "persistent-checkpoints", entry.Name(), &recorded) != nil || !recorded.Valid() || entry.Name() != recorded.Repair.RepairID+".ordinary-repair-intent.json" {
+			if ordinaryReadIn(journal, entry.Name(), &recorded) != nil || !recorded.Valid() || entry.Name() != recorded.Repair.RepairID+".ordinary-repair-intent.json" {
 				return ErrRecoveryRequired
 			}
 			if recorded.Repair.Command.SHA256() == c.SHA256() && (repair == nil || recorded.Repair.Sequence >= repair.Sequence || recorded.Repair.IssuedAt.After(repair.IssuedAt)) {
@@ -70,7 +77,7 @@ func ordinaryRecoveryPriorExecution(root int, c OrdinaryResumeRecoveryCommand, r
 		return nil
 	}
 	var prior OrdinaryResumeRecoveryRepairExecution
-	e := ordinaryReadAt(root, "persistent-checkpoints", repair.PriorRepairID+".ordinary-repair-intent.json", &prior)
+	e := ordinaryReadIn(journal, repair.PriorRepairID+".ordinary-repair-intent.json", &prior)
 	if os.IsNotExist(e) {
 		return nil
 	}

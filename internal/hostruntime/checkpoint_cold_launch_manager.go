@@ -54,10 +54,9 @@ func coldLaunchOwnershipBound(workspace, profile string, c CheckpointColdRecover
 	if e = execRead(filepath.Join(workspace, "persistent", c.Identity.OperationID+".intent.json"), &intent); e != nil || intent.State != "starting" || intent.CommandSHA256 != c.SHA256() || intent.ProfileSHA256 != profile || intent.OperationID != c.Identity.OperationID {
 		return empty, launch, ErrRecoveryRequired
 	}
-	for _, family := range []string{"persistent-shutdown", "persistent-restarts", "persistent-deletions", "persistent-checkpoints", "checkpoint-cold-disposal"} {
-		if _, e = os.Lstat(filepath.Join(workspace, family)); !os.IsNotExist(e) {
-			return empty, launch, ErrRecoveryRequired
-		}
+	// Checked below the pinned workspace (SEC-90 slice 3).
+	if !workspaceEntriesAbsent(workspace, "persistent-shutdown", "persistent-restarts", "persistent-deletions", "persistent-checkpoints", "checkpoint-cold-disposal") {
+		return empty, launch, ErrRecoveryRequired
 	}
 	if e = checkpointCleanupInventory(workspace, "checkpoint-cold-recovery", coldAllocationNames()); e != nil {
 		return empty, launch, e
@@ -130,7 +129,14 @@ func (f *PersistentFleet) recoverCheckpointColdLaunchReceipt(ctx context.Context
 	if e = old.checkpointAbortLock(ctx); e != nil {
 		return z, e
 	}
-	g, e := readCheckpointProjection(ctx, old.p)
+	// SEC-90 slice 3: the projection is read below the journal its records
+	// are then written below.
+	oj, e := openCheckpointJournal(old.p.Workspace)
+	if e != nil {
+		return z, e
+	}
+	defer oj.Close()
+	g, e := readCheckpointProjectionIn(ctx, oj, old.p)
 	if e != nil {
 		return z, e
 	}
@@ -173,7 +179,7 @@ func (f *PersistentFleet) recoverCheckpointColdLaunchReceipt(ctx context.Context
 		if e = ctx.Err(); e != nil {
 			return z, e
 		}
-		if e = writeColdRecoveryExact(filepath.Join(old.p.Workspace, "persistent-checkpoints"), c.Cold.Abort.Command.Resume.Identity.OperationID+".cold-completed.json", completed); e != nil {
+		if e = oj.writeColdExact(c.Cold.Abort.Command.Resume.Identity.OperationID+".cold-completed.json", completed); e != nil {
 			return z, e
 		}
 		return z, ErrRecoveryRequired
@@ -228,7 +234,7 @@ func (f *PersistentFleet) recoverCheckpointColdLaunchReceipt(ctx context.Context
 		if e = ctx.Err(); e != nil {
 			return z, e
 		}
-		if e = writeColdRecoveryExact(filepath.Join(old.p.Workspace, "persistent-checkpoints"), id+".cold-launch-recovery-intent.json", c); e != nil {
+		if e = oj.writeColdExact(id+".cold-launch-recovery-intent.json", c); e != nil {
 			return z, e
 		}
 		if e = writeColdRecoveryExact(dir, "intent.json", c); e != nil {
@@ -289,7 +295,7 @@ func (f *PersistentFleet) recoverCheckpointColdLaunchReceipt(ctx context.Context
 	if e = writeColdRecoveryExact(dir, "receipt.json", out.Result); e != nil {
 		return z, e
 	}
-	if e = writeColdRecoveryExact(filepath.Join(old.p.Workspace, "persistent-checkpoints"), id+".cold-launch-recovered.json", out.Result); e != nil {
+	if e = oj.writeColdExact(id+".cold-launch-recovered.json", out.Result); e != nil {
 		return z, e
 	}
 	if e = receiptHook(hook, "receipt_published"); e != nil {

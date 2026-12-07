@@ -59,6 +59,11 @@ func readRetirementRefusal(workspace string, c CheckpointResumeRetirementCommand
 // existing parent must be a trusted directory, so a substituted parent cannot
 // hide a record. Anything other than a clean absence refuses.
 func retirementHistoryAbsent(workspace, attempt string) error {
+	probe, e := openFamilyProbe(workspace)
+	if e != nil {
+		return e
+	}
+	defer probe.Close()
 	for _, v := range []struct{ dir, name string }{
 		{"persistent-checkpoints", attempt + ".resume-retirement-intent.json"},
 		{"persistent-checkpoints", attempt + ".resume-retired.json"},
@@ -67,16 +72,18 @@ func retirementHistoryAbsent(workspace, attempt string) error {
 		{"checkpoint-resume-quarantine", attempt},
 		{"checkpoint-resume-disposals", attempt + ".json"},
 	} {
-		parent := filepath.Join(workspace, v.dir)
-		if _, e := os.Lstat(parent); os.IsNotExist(e) {
+		// SEC-90 slice 3: each parent is opened below the pinned workspace,
+		// checked on its descriptor and probed below it.
+		parent, e := probe.open(v.dir)
+		if e != nil {
+			return e
+		}
+		if parent == nil {
 			continue
-		} else if e != nil {
-			return e
 		}
-		if e := trusted(parent, true); e != nil {
-			return e
-		}
-		if _, e := os.Lstat(filepath.Join(parent, v.name)); !os.IsNotExist(e) {
+		_, e = lstatJournalAt(parent, v.name)
+		parent.Close()
+		if !os.IsNotExist(e) {
 			return ErrRecoveryRequired
 		}
 	}

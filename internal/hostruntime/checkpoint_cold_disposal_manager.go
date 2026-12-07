@@ -10,10 +10,9 @@ import (
 )
 
 func coldTargetNoLaunch(workspace, id string) error {
-	for _, family := range []string{"persistent", "persistent-ownership", "persistent-shutdown", "persistent-restarts", "persistent-deletions", "persistent-checkpoints"} {
-		if _, e := os.Lstat(filepath.Join(workspace, family)); !os.IsNotExist(e) {
-			return ErrRecoveryRequired
-		}
+	// Checked below the pinned workspace (SEC-90 slice 3).
+	if !workspaceEntriesAbsent(workspace, "persistent", "persistent-ownership", "persistent-shutdown", "persistent-restarts", "persistent-deletions", "persistent-checkpoints") {
+		return ErrRecoveryRequired
 	}
 	for _, n := range []string{"launch.json", "completed.json"} {
 		if _, e := os.Lstat(filepath.Join(workspace, "checkpoint-cold-recovery", n)); !os.IsNotExist(e) {
@@ -129,7 +128,14 @@ func (f *PersistentFleet) disposeCheckpointColdReceipt(ctx context.Context, c Ch
 	if e = old.checkpointAbortLock(ctx); e != nil {
 		return z, e
 	}
-	g, e := readCheckpointProjection(ctx, old.p)
+	// SEC-90 slice 3: the projection is read below the journal its records
+	// are then written below.
+	oj, e := openCheckpointJournal(old.p.Workspace)
+	if e != nil {
+		return z, e
+	}
+	defer oj.Close()
+	g, e := readCheckpointProjectionIn(ctx, oj, old.p)
 	if e != nil {
 		return z, e
 	}
@@ -189,7 +195,7 @@ func (f *PersistentFleet) disposeCheckpointColdReceipt(ctx context.Context, c Ch
 			if e = ctx.Err(); e != nil {
 				return z, e
 			}
-			if e = writeExclusive(filepath.Join(old.p.Workspace, "persistent-checkpoints"), c.Cold.Abort.Command.Resume.Identity.OperationID+".cold-completed.json", completed); e != nil {
+			if e = oj.write(c.Cold.Abort.Command.Resume.Identity.OperationID+".cold-completed.json", completed); e != nil {
 				return z, e
 			}
 			return z, ErrRecoveryRequired
@@ -250,9 +256,8 @@ func (f *PersistentFleet) disposeCheckpointColdReceipt(ctx context.Context, c Ch
 	if e = ctx.Err(); e != nil {
 		return z, e
 	}
-	sourceDir := filepath.Join(old.p.Workspace, "persistent-checkpoints")
 	if _, ok := g.coldDisposals[id]; !ok {
-		if e = writeExclusive(sourceDir, id+".cold-disposal-intent.json", c); e != nil {
+		if e = oj.write(id+".cold-disposal-intent.json", c); e != nil {
 			return z, e
 		}
 	}
@@ -311,7 +316,7 @@ func (f *PersistentFleet) disposeCheckpointColdReceipt(ctx context.Context, c Ch
 			return z, e
 		}
 	}
-	if e = writeExclusive(sourceDir, id+".cold-disposed.json", out.Result); e != nil {
+	if e = oj.write(id+".cold-disposed.json", out.Result); e != nil {
 		return z, e
 	}
 	if e = receiptHook(hook, "receipt_published"); e != nil {

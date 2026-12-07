@@ -11,7 +11,14 @@ import (
 )
 
 func ordinaryCleanupAuthority(ctx context.Context, root int, m *PersistentManager, c OrdinaryResumeCleanupCommand) (ordinaryCleanupChain, error) {
-	g, err := readCheckpointProjection(ctx, m.p)
+	// SEC-90 slice 3: the projection is read below the pinned workspace the
+	// cleanup acts below.
+	j, err := openCheckpointJournalIn(root, m.p.Workspace)
+	if err != nil {
+		return ordinaryCleanupChain{}, err
+	}
+	defer j.Close()
+	g, err := readCheckpointProjectionIn(ctx, j, m.p)
 	if err != nil {
 		return ordinaryCleanupChain{}, err
 	}

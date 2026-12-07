@@ -9,7 +9,9 @@ import (
 	"time"
 )
 
-func verifyTransitionRepairAuthority(ctx context.Context, p Profile, c TransitionTerminalCommand, publicKey string) error {
+// verifyTransitionRepairAuthorityIn reads the records, the projection and
+// the source fence below the journal descriptor j holds (SEC-90 slice 3).
+func verifyTransitionRepairAuthorityIn(ctx context.Context, j *checkpointJournal, p Profile, c TransitionTerminalCommand, publicKey string) error {
 	if !c.Valid() || c.RepairAuthorization == nil {
 		return ErrInvalid
 	}
@@ -17,20 +19,20 @@ func verifyTransitionRepairAuthority(ctx context.Context, p Profile, c Transitio
 	if !a.Valid(publicKey) || time.Now().UTC().Before(a.Grant.Payload.ExpiresAt) {
 		return ErrRecoveryRequired
 	}
-	raw, err := readJournalMode(filepath.Join(p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-execution.json"), true)
+	raw, err := j.read(c.Resume.Identity.OperationID+".transition-execution.json", true)
 	var recorded TransitionExecutionAuthorization
 	missing := os.IsNotExist(err)
 	if !(missing && c.NoDelivery) && (err != nil || decode(raw, &recorded) != nil || snapshotHash(recorded) != snapshotHash(a)) {
 		return ErrRecoveryRequired
 	}
 	if c.NoDelivery && !missing {
-		fence, fenceErr := readJournalMode(filepath.Join(p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-terminal-intent.json"), true)
+		fence, fenceErr := j.read(c.Resume.Identity.OperationID+".transition-terminal-intent.json", true)
 		var terminal TransitionTerminalCommand
 		if fenceErr != nil || decode(fence, &terminal) != nil || terminal.SHA256() != c.SHA256() {
 			return ErrRecoveryRequired
 		}
 	}
-	g, err := readCheckpointAccountingProjection(ctx, p)
+	g, err := readCheckpointAccountingProjectionJ(ctx, j, p)
 	if err != nil {
 		return err
 	}
@@ -54,7 +56,7 @@ func verifyTransitionRepairAuthority(ctx context.Context, p Profile, c Transitio
 		if err = transitionSourceResourcesAbsent(ctx, p, c.Resume); err != nil {
 			return err
 		}
-	} else if err = transitionLaunchSourceFence(ctx, p, c.Resume, claimed); err != nil {
+	} else if err = transitionLaunchSourceFenceIn(ctx, j, p, c.Resume, claimed); err != nil {
 		return err
 	}
 	// CKP-108: an unspawned launch's preparation is accepted here; the
@@ -65,10 +67,10 @@ func verifyTransitionRepairAuthority(ctx context.Context, p Profile, c Transitio
 // A fresh terminal grant already verified by the helper is required before this
 // function. The caller has durably written the exact terminal intent first.
 func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s *checkpointTransitionNeverSession, c TransitionTerminalCommand, hook func(string) error) error {
-	if err := verifyTransitionRepairAuthority(ctx, s.manager.p, c, s.publicKey); err != nil {
+	if err := verifyTransitionRepairAuthorityIn(ctx, s.journal, s.manager.p, c, s.publicKey); err != nil {
 		return err
 	}
-	raw, err := readJournalMode(filepath.Join(s.manager.p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-terminal-intent.json"), true)
+	raw, err := s.journal.read(c.Resume.Identity.OperationID+".transition-terminal-intent.json", true)
 	var intent TransitionTerminalCommand
 	if err != nil || decode(raw, &intent) != nil || intent.SHA256() != c.SHA256() {
 		return ErrRecoveryRequired
@@ -76,7 +78,7 @@ func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s 
 	if c.NoDelivery {
 		// Persist only the exact expired control-plane issuance, after the
 		// terminal fence. This never records a launch or an exit proof.
-		if err = retirementWriteExact(s.root, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-execution.json", *c.RepairAuthorization); err != nil {
+		if err = retirementWriteExactAt(s.root, s.journal.fd(), c.Resume.Identity.OperationID+".transition-execution.json", *c.RepairAuthorization); err != nil {
 			return err
 		}
 		if hook != nil {
@@ -116,7 +118,7 @@ func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s 
 			return err
 		}
 	}
-	if err = verifyTransitionRepairAuthority(ctx, s.manager.p, c, s.publicKey); err != nil {
+	if err = verifyTransitionRepairAuthorityIn(ctx, s.journal, s.manager.p, c, s.publicKey); err != nil {
 		return err
 	}
 	owner, found, err := s.store.LookupTransitionOwnership(ctx, c.Resume.Manifest.CheckpointID, c.Resume.ManifestSHA256)
@@ -137,7 +139,7 @@ func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s 
 			return err
 		}
 	}
-	if err = retirementWriteExact(s.root, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-resume-intent.json", c.Resume); err != nil {
+	if err = retirementWriteExactAt(s.root, s.journal.fd(), c.Resume.Identity.OperationID+".transition-resume-intent.json", c.Resume); err != nil {
 		return err
 	}
 	if hook != nil {
@@ -145,5 +147,5 @@ func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s 
 			return err
 		}
 	}
-	return verifyTransitionRepairAuthority(ctx, s.manager.p, c, s.publicKey)
+	return verifyTransitionRepairAuthorityIn(ctx, s.journal, s.manager.p, c, s.publicKey)
 }

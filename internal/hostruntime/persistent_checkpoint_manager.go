@@ -60,12 +60,18 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 			return zero, err
 		}
 	}
-	dir, err := checkpointDirectory(m.p.Workspace, "persistent-checkpoints")
+	// SEC-90 slice 3: the journal is held by descriptor from here on; the
+	// projection is read and every record read and written below it.
+	j, err := openCheckpointJournal(m.p.Workspace)
 	if err != nil {
 		return zero, err
 	}
+	defer j.Close()
+	if err = j.ensure(); err != nil {
+		return zero, err
+	}
 	receiptName := c.Source.SuspendOperationID + ".suspended.json"
-	if raw, err := readJournalMode(filepath.Join(dir, receiptName), true); err == nil {
+	if raw, err := j.read(receiptName, true); err == nil {
 		var old SuspendResult
 		if decode(raw, &old) != nil || old.ValidateFor(c) != nil {
 			return zero, ErrProfileConflict
@@ -89,12 +95,12 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 	}
 	// Any prior intent requires explicit reconciliation; retries never repeat Pause
 	// or snapshot capture after an ambiguous write or lost acknowledgement.
-	entries, err := os.ReadDir(dir)
+	entries, err := j.names(0)
 	if err != nil {
 		return zero, err
 	}
 	if len(entries) != 0 {
-		graph, err := readCheckpointAccountingProjection(ctx, m.p)
+		graph, err := readCheckpointAccountingProjectionJ(ctx, j, m.p)
 		if err != nil {
 			return zero, err
 		}
@@ -162,7 +168,7 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 		}
 		generation, diskOwner = phase.Record.Spec.Generation, phase.Record.Spec.DiskOwnerOperationID
 	}
-	if graph, e := readCheckpointAccountingProjection(ctx, m.p); e != nil {
+	if graph, e := readCheckpointAccountingProjectionJ(ctx, j, m.p); e != nil {
 		return zero, e
 	} else if prior, ok := graph.resumed[s.StartOperationID]; ok {
 		generation = prior.Command.Identity.MachineGeneration
@@ -201,7 +207,7 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 		return zero, err
 	}
 	defer store.Close()
-	if err = writeExclusive(dir, c.Source.SuspendOperationID+".suspend-intent.json", c); err != nil {
+	if err = j.write(c.Source.SuspendOperationID+".suspend-intent.json", c); err != nil {
 		return zero, err
 	}
 	// From here every return leaves the intent retained. Each one names its
@@ -253,7 +259,7 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 	if _, err = store.RecordSourceExit(work, manifest.CheckpointID, manifest.SHA256(), proof); err != nil {
 		return zero, checkpointSuspendFailure("exit", err)
 	}
-	if raw, e := readJournalMode(filepath.Join(dir, c.Source.StartOperationID+".resume-intent.json"), true); e == nil {
+	if raw, e := j.read(c.Source.StartOperationID+".resume-intent.json", true); e == nil {
 		var prior ResumeCommand
 		if decode(raw, &prior) != nil || !prior.Valid() || prior.SHA256() != c.Source.StartCommandSHA256 {
 			return zero, checkpointSuspendFailure("receipt", ErrRecoveryRequired)
@@ -261,13 +267,13 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 		if _, err = store.RecordResumeExit(work, prior.Manifest.CheckpointID, prior.ManifestSHA256, prior.ResumeIdentity(), proof); err != nil {
 			return zero, checkpointSuspendFailure("receipt", err)
 		}
-		if err = writeExclusive(dir, c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
+		if err = j.write(c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
 			return zero, checkpointSuspendFailure("receipt", err)
 		}
 	} else if !os.IsNotExist(e) {
 		return zero, checkpointSuspendFailure("receipt", e)
 	}
-	if raw, e := readJournalMode(filepath.Join(dir, c.Source.StartOperationID+".transition-resume-intent.json"), true); e == nil {
+	if raw, e := j.read(c.Source.StartOperationID+".transition-resume-intent.json", true); e == nil {
 		var prior TransitionResumeCommand
 		if decode(raw, &prior) != nil || !prior.Valid() || prior.SHA256() != c.Source.StartCommandSHA256 || prior.Identity.NodeGenerationSHA256 != c.Source.NodeGenerationSHA256 {
 			return zero, checkpointSuspendFailure("receipt", ErrRecoveryRequired)
@@ -275,7 +281,7 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 		if _, err = store.RecordTransitionExit(work, prior.Manifest.CheckpointID, prior.ManifestSHA256, prior.ResumeIdentity(), proof); err != nil {
 			return zero, checkpointSuspendFailure("receipt", err)
 		}
-		if err = writeExclusive(dir, c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
+		if err = j.write(c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
 			return zero, checkpointSuspendFailure("receipt", err)
 		}
 	} else if !os.IsNotExist(e) {
@@ -285,7 +291,7 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 	if err = result.ValidateFor(c); err != nil {
 		return zero, checkpointSuspendFailure("receipt", errors.Join(ErrRecoveryRequired, err))
 	}
-	if err = writeExclusive(dir, receiptName, result); err != nil {
+	if err = j.write(receiptName, result); err != nil {
 		return zero, checkpointSuspendFailure("receipt", err)
 	}
 	m.active.State = "suspended"
@@ -330,12 +336,17 @@ func (m *PersistentManager) resume(ctx context.Context, c ResumeCommand, observe
 		}
 	}
 	stage = "manager_receipt"
-	dir, err := checkpointDirectory(m.p.Workspace, "persistent-checkpoints")
+	// SEC-90 slice 3: the journal is held by descriptor from here on.
+	j, err := openCheckpointJournal(m.p.Workspace)
 	if err != nil {
 		return zero, err
 	}
+	defer j.Close()
+	if err = j.ensure(); err != nil {
+		return zero, err
+	}
 	name := c.Identity.OperationID + ".resumed.json"
-	if raw, err := readJournalMode(filepath.Join(dir, name), true); err == nil {
+	if raw, err := j.read(name, true); err == nil {
 		var old ResumeResult
 		if decode(raw, &old) != nil || old.ValidateFor(c) != nil {
 			return zero, ErrProfileConflict
@@ -349,14 +360,14 @@ func (m *PersistentManager) resume(ctx context.Context, c ResumeCommand, observe
 		return zero, ErrBusy
 	}
 	var suspended SuspendResult
-	raw, err := readJournalMode(filepath.Join(dir, c.Manifest.Source.SuspendOperationID+".suspended.json"), true)
+	raw, err := j.read(c.Manifest.Source.SuspendOperationID+".suspended.json", true)
 	if err != nil || decode(raw, &suspended) != nil || !suspended.ValidFor(suspended.Command) || suspended.Manifest.SHA256() != c.ManifestSHA256 {
 		return zero, ErrRecoveryRequired
 	}
 	// Canceled attempts retain their generation and checkpoint. This slice
 	// deliberately permits no replacement warm attempt after a durable fence.
 	stage = "manager_projection"
-	graph, err := readCheckpointSuccessorProjection(ctx, m.p)
+	graph, err := readCheckpointSuccessorProjectionJ(ctx, j, m.p)
 	if err != nil {
 		return zero, err
 	}
@@ -400,7 +411,7 @@ func (m *PersistentManager) resume(ctx context.Context, c ResumeCommand, observe
 	// A durable preclaim abort fences this exact operation permanently, even
 	// when an old signed resume grant is replayed after cancellation.
 	stage = "manager_fence"
-	if err = checkpointResumeFence(dir, c.Identity.OperationID); err != nil {
+	if err = checkpointResumeFenceIn(j, c.Identity.OperationID); err != nil {
 		return zero, err
 	}
 	stage = "manager_claim"
@@ -412,7 +423,7 @@ func (m *PersistentManager) resume(ctx context.Context, c ResumeCommand, observe
 		return zero, ErrRecoveryRequired
 	}
 	stage = "manager_intent"
-	if err = writeExclusive(dir, c.Identity.OperationID+".resume-intent.json", c); err != nil {
+	if err = j.write(c.Identity.OperationID+".resume-intent.json", c); err != nil {
 		return zero, err
 	}
 	work, cancel := context.WithCancel(ctx)
@@ -456,7 +467,7 @@ func (m *PersistentManager) resume(ctx context.Context, c ResumeCommand, observe
 		return zero, err
 	}
 	stage = "resume_receipt"
-	if err = writeExclusive(dir, name, result); err != nil {
+	if err = j.write(name, result); err != nil {
 		return zero, err
 	}
 	m.active = status

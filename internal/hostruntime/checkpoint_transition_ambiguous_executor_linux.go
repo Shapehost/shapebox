@@ -17,6 +17,7 @@ import (
 )
 
 type checkpointTransitionAmbiguousSession struct {
+	journal                              *checkpointJournal // SEC-90 slice 3: persistent-checkpoints below root
 	publicKey                            string
 	observe                              func(context.Context, Profile, TransitionAmbiguousCommand, bool) (TransitionAmbiguousAbsence, error)
 	helperPath                           string
@@ -42,6 +43,7 @@ func (s *checkpointTransitionAmbiguousSession) closeLocked() {
 		return
 	}
 	s.closed = true
+	s.journal.Close()
 	s.cancel()
 	if s.store != nil {
 		s.store.Close()
@@ -111,12 +113,26 @@ func (f *PersistentFleet) prepareTransitionAmbiguous(ctx context.Context, q Tran
 	if m.session != nil {
 		return z, ErrRecoveryRequired
 	}
-	graph, err := readCheckpointAccountingProjection(call, m.p)
+	// SEC-90 slice 3: the workspace is pinned before the projection is read;
+	// the projection, the session's record reads and its later writes all
+	// act below this descriptor.
+	if e = trusted(m.p.Workspace, true); e != nil {
+		return z, e
+	}
+	s.root, e = unix.Open(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return z, e
+	}
+	s.journal, e = openCheckpointJournalIn(s.root, m.p.Workspace)
+	if e != nil {
+		return z, e
+	}
+	graph, err := readCheckpointAccountingProjectionJ(call, s.journal, m.p)
 	if err != nil || graph.transitionResumes[q.Command.Execution.Request.Command.Identity.OperationID].SHA256() != q.Command.Execution.Request.Command.SHA256() {
 		return z, ErrRecoveryRequired
 	}
 	stage = "authority"
-	if e = verifyTransitionAmbiguousAuthority(m.p.Workspace, q.Command, publicKey); e != nil {
+	if e = verifyTransitionAmbiguousAuthorityIn(s.journal, m.p.Workspace, q.Command, publicKey); e != nil {
 		return z, e
 	}
 	parent, e := unix.Open(filepath.Dir(helperPath), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -131,14 +147,7 @@ func (f *PersistentFleet) prepareTransitionAmbiguous(ctx context.Context, q Tran
 	if len(s.binary.objects) != 1 || s.binary.objects[0].object.Device != executor.Object.Device || s.binary.objects[0].object.Inode != executor.Object.Inode || s.binary.objects[0].object.Mode&0022 != 0 || s.binary.objects[0].object.SHA256 != q.Command.Execution.Request.Command.Evidence.Target.Root.HelperSHA256 {
 		return z, ErrRecoveryRequired
 	}
-	if e = trusted(m.p.Workspace, true); e != nil {
-		return z, e
-	}
 	stage = "workspace"
-	s.root, e = unix.Open(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if e != nil {
-		return z, e
-	}
 	s.sourceParent, e = deleteOpen(s.root, "persistent-disks")
 	if e != nil && e != unix.ENOENT {
 		return z, e
@@ -200,7 +209,7 @@ func (f *PersistentFleet) prepareTransitionAmbiguous(ctx context.Context, q Tran
 	if _, e = observe(call, m.p, q.Command, s.sourceName == ""); e != nil {
 		return z, e
 	}
-	if e = verifyTransitionAmbiguousAuthority(m.p.Workspace, q.Command, publicKey); e != nil {
+	if e = verifyTransitionAmbiguousAuthorityIn(s.journal, m.p.Workspace, q.Command, publicKey); e != nil {
 		return z, e
 	}
 	objects := s.tree.Inventory()
@@ -215,7 +224,7 @@ func (f *PersistentFleet) prepareTransitionAmbiguous(ctx context.Context, q Tran
 		return z, ErrRecoveryRequired
 	}
 	stage = "prior_receipt"
-	receiptRaw, re := readJournalMode(filepath.Join(m.p.Workspace, "persistent-checkpoints", id+".transition-ambiguous.json"), true)
+	receiptRaw, re := s.journal.read(id+".transition-ambiguous.json", true)
 	if re == nil {
 		var r TransitionAmbiguousResult
 		if decode(receiptRaw, &r) != nil || !r.ValidFor(q.Command) || r.QuarantineSHA256 != snapshotHash(s.plan) || r.RetainedDiskMiB != s.plan.RetainedDiskMiB {
@@ -322,7 +331,7 @@ func (f *PersistentFleet) executeTransitionAmbiguous(ctx context.Context, e Tran
 	if retirementStat(".", st) != binary {
 		return z, ErrRecoveryRequired
 	}
-	if err := verifyTransitionAmbiguousAuthority(s.manager.p.Workspace, e.Command, s.publicKey); err != nil {
+	if err := verifyTransitionAmbiguousAuthorityIn(s.journal, s.manager.p.Workspace, e.Command, s.publicKey); err != nil {
 		return z, err
 	}
 	if _, err := s.observe(ctx, s.manager.p, e.Command, s.sourceName == ""); err != nil {
@@ -332,7 +341,6 @@ func (f *PersistentFleet) executeTransitionAmbiguous(ctx context.Context, e Tran
 		return z, err
 	}
 	id := e.Command.Execution.Request.Command.Identity.OperationID
-	dir := "persistent-checkpoints"
 	for _, name := range []string{"checkpoint-transition-ambiguous-retirements", "checkpoint-transition-ambiguous-quarantine"} {
 		fd, err := transitionEnsureDirectory(s.root, name)
 		if err != nil {
@@ -340,7 +348,7 @@ func (f *PersistentFleet) executeTransitionAmbiguous(ctx context.Context, e Tran
 		}
 		unix.Close(fd)
 	}
-	if err := retirementWriteExact(s.root, dir, id+".transition-ambiguous-intent.json", e.Command); err != nil {
+	if err := retirementWriteExactAt(s.root, s.journal.fd(), id+".transition-ambiguous-intent.json", e.Command); err != nil {
 		return z, err
 	}
 	if hook != nil {
@@ -405,7 +413,7 @@ func (f *PersistentFleet) executeTransitionAmbiguous(ctx context.Context, e Tran
 	if err != nil {
 		return z, err
 	}
-	if err = verifyTransitionAmbiguousAuthority(s.manager.p.Workspace, e.Command, s.publicKey); err != nil {
+	if err = verifyTransitionAmbiguousAuthorityIn(s.journal, s.manager.p.Workspace, e.Command, s.publicKey); err != nil {
 		return z, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -430,7 +438,7 @@ func (f *PersistentFleet) executeTransitionAmbiguous(ctx context.Context, e Tran
 				return TransitionAmbiguousResult{}, err
 			}
 		}
-		if err := retirementWriteExact(s.root, dir, id+".transition-ambiguous.json", z); err != nil {
+		if err := retirementWriteExactAt(s.root, s.journal.fd(), id+".transition-ambiguous.json", z); err != nil {
 			return TransitionAmbiguousResult{}, err
 		}
 	}
@@ -496,12 +504,14 @@ func (s *checkpointTransitionAmbiguousSession) revalidateNames() error {
 	return nil
 }
 
-func verifyTransitionAmbiguousAuthority(workspace string, c TransitionAmbiguousCommand, publicKey string) error {
+// verifyTransitionAmbiguousAuthorityIn reads and checks the journal's
+// records below the descriptor j holds (SEC-90 slice 3).
+func verifyTransitionAmbiguousAuthorityIn(j *checkpointJournal, workspace string, c TransitionAmbiguousCommand, publicKey string) error {
 	if !c.Valid() {
 		return ErrInvalid
 	}
 	id := c.Execution.Request.Command.Identity.OperationID
-	raw, err := readJournalMode(filepath.Join(workspace, "persistent-checkpoints", id+".transition-execution.json"), true)
+	raw, err := j.read(id+".transition-execution.json", true)
 	if err != nil {
 		return err
 	}
@@ -513,8 +523,11 @@ func verifyTransitionAmbiguousAuthority(workspace string, c TransitionAmbiguousC
 	if err != nil || prepared != c.Prepared {
 		return ErrRecoveryRequired
 	}
-	for _, path := range []string{filepath.Join(workspace, "persistent-ownership", id+".launched.json"), filepath.Join(workspace, "persistent-checkpoints", id+".transition-resumed.json"), filepath.Join(workspace, "persistent-checkpoints", id+".resume-exited.json")} {
-		if _, err = os.Lstat(path); !os.IsNotExist(err) {
+	if _, err = os.Lstat(filepath.Join(workspace, "persistent-ownership", id+".launched.json")); !os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
+	for _, name := range []string{id + ".transition-resumed.json", id + ".resume-exited.json"} {
+		if err = j.lstat(name); !os.IsNotExist(err) {
 			return ErrRecoveryRequired
 		}
 	}

@@ -217,7 +217,14 @@ func (m *PersistentManager) disposeSuspendResidueReceipt(ctx context.Context, c 
 	s := c.Suspend()
 	id := s.Source.SuspendOperationID
 	o := c.Observation
-	g, err := readCheckpointAccountingProjection(ctx, m.p)
+	// SEC-90 slice 3 (rv989b): the projection is read below the journal
+	// descriptor the intent and the receipt are then written below.
+	j, err := openCheckpointJournal(m.p.Workspace)
+	if err != nil {
+		return z, err
+	}
+	defer j.Close()
+	g, err := readCheckpointAccountingProjectionJ(ctx, j, m.p)
 	if err != nil {
 		return z, err
 	}
@@ -267,7 +274,7 @@ func (m *PersistentManager) disposeSuspendResidueReceipt(ctx context.Context, c 
 	if err = ctx.Err(); err != nil {
 		return z, err
 	}
-	facts, err := observeSuspendResidueDurable(ctx, m.p, s, jailfd)
+	facts, err := observeSuspendResidueDurableIn(ctx, j, m.p, s, jailfd)
 	if err != nil {
 		return z, err
 	}
@@ -302,14 +309,14 @@ func (m *PersistentManager) disposeSuspendResidueReceipt(ctx context.Context, c 
 		return z, err
 	}
 	// The durable intent before the first unlink.
-	// The journal is opened once beneath the pinned workspace, and the
-	// intent and the receipt are created O_EXCL|O_NOFOLLOW below that
-	// descriptor and made durable through it (SEC-90).
-	journal, err := openTrustedJournal(m.p.Workspace, "persistent-checkpoints")
+	// The journal the projection was read from, opened once beneath the
+	// pinned workspace, is checked as a trusted journal on its descriptors,
+	// and the intent and the receipt are created O_EXCL|O_NOFOLLOW below
+	// it and made durable through it (SEC-90).
+	journal, err := j.trusted()
 	if err != nil {
 		return z, err
 	}
-	defer journal.Close()
 	if err = receiptHook(hook, "journal_opened"); err != nil {
 		return z, err
 	}
