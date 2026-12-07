@@ -7,6 +7,7 @@ name=agents-cloud-lab-1
 base=/var/lib/libvirt/images/agents-cloud-m0-02/noble-server-cloudimg-amd64.img
 dir=/var/lib/libvirt/images/agents-cloud-ci
 test ! -e "$dir"
+test ! -e /etc/systemd/system/machine-agentscloudci.slice
 if virsh dominfo "$name" >/dev/null 2>&1; then
   echo "Existing runner VM must be inspected, never replaced" >&2; exit 1
 fi
@@ -42,7 +43,22 @@ runcmd:
 EOF
 printf 'instance-id: agents-cloud-lab-1\nlocal-hostname: agents-cloud-lab-1\n' > "$dir/meta-data"
 xorriso -as mkisofs -output "$dir/seed.iso" -volid cidata -joliet -rock "$dir/user-data" "$dir/meta-data"
-virt-install --name "$name" --memory 8192 --vcpus 4 \
+# Enforce the aggregate VM limits above libvirt's per-process cgroups. On
+# cgroups v2 swap_hard_limit can map to additional swap, so explicitly forbid it.
+cat > /etc/systemd/system/machine-agentscloudci.slice <<'EOF'
+[Unit]
+Description=Bounded Agents Cloud CI VM
+[Slice]
+CPUQuota=400%
+CPUWeight=25
+IOWeight=25
+MemoryMax=9G
+MemorySwapMax=0
+TasksMax=4096
+EOF
+systemctl daemon-reload
+systemctl start machine-agentscloudci.slice
+virt-install --name "$name" --resource partition=/machine/agentscloudci --memory 8192 --vcpus 4 \
   --cpu host-passthrough,disable=svm,disable=vmx \
   --cputune shares=256,global_period=100000,global_quota=400000 \
   --memtune hard_limit=9437184,swap_hard_limit=9437184 \

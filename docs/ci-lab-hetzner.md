@@ -46,7 +46,10 @@ modifies either existing Agents Cloud development VM. Resource bounds:
 
 - 4 vCPUs, a four-CPU quota and CPU shares 256.
 - 8 GiB guest RAM, no guest swap; 9 GiB parent hard limit including QEMU
-  overhead, with no additional swap allowance.
+  overhead. A dedicated parent systemd slice enforces `MemorySwapMax=0`,
+  a four-CPU aggregate quota, low CPU/I/O weights and a 4096-task ceiling.
+  Audit the effective cgroups, not only libvirt XML: its swap limit can map
+  to additional swap on cgroups v2.
 - Dedicated preallocated 64 GiB OS/Docker/work disk, no host filesystem sharing.
   Disk I/O is capped at 100 MiB/s and 2000 IOPS; discard does not release its reservation.
 - No GPU, host-device passthrough, nested KVM or parent Docker socket.
