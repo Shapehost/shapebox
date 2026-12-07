@@ -384,3 +384,54 @@ func TestSuspendAbortJournalValidity(t *testing.T) {
 		}
 	}
 }
+
+// The heartbeat advertises the S4 capability checkpoint_suspend_abort exactly
+// when the abort runtime and a helper socket are installed, independently of
+// the S5b residue disposal capability (both slices advertise side by side).
+func TestHeartbeatAdvertisesSuspendAbortBesideDisposal(t *testing.T) {
+	cp := newRevocationCP(t)
+	var reports []map[string]json.RawMessage
+	cp.set(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Sequence     int64                      `json:"sequence"`
+			Capabilities map[string]json.RawMessage `json:"capabilities"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		reports = append(reports, in.Capabilities)
+		json.NewEncoder(w).Encode(map[string]any{"id": revokedTestNode, "state": "Validating", "sequence": in.Sequence})
+	})
+	c := cp.enrolled(t)
+	c.cfg.HelperSocket = filepath.Join(t.TempDir(), "absent.sock")
+	if e := c.Heartbeat(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	c.SetCheckpointRuntime(CheckpointRuntime{
+		SuspendAbort: func(context.Context, string, hostruntime.SuspendAbortCommand, executiongrant.Grant) (hostruntime.SuspendAbortResult, error) {
+			return hostruntime.SuspendAbortResult{}, errors.New("unused")
+		},
+		SuspendAbortLookup: func(context.Context, string, hostruntime.SuspendAbortCommand) (hostruntime.SuspendAbortResult, bool, error) {
+			return hostruntime.SuspendAbortResult{}, false, nil
+		},
+	})
+	if e := c.Heartbeat(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	c.SetSuspendResidueDisposer(func(context.Context, string, hostruntime.SuspendResidueDisposalCommand, executiongrant.Grant) (hostruntime.SuspendResidueDisposalResult, error) {
+		return hostruntime.SuspendResidueDisposalResult{}, errors.New("unused")
+	}, func(context.Context, string, hostruntime.SuspendResidueDisposalCommand) (*hostruntime.SuspendResidueDisposalResult, bool, error) {
+		return nil, false, nil
+	})
+	if e := c.Heartbeat(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if len(reports) != 3 {
+		t.Fatal("heartbeats", len(reports))
+	}
+	for i, want := range []struct{ abort, disposal bool }{{false, false}, {true, false}, {true, true}} {
+		_, abort := reports[i][machines.SuspendAbortCapability]
+		_, disposal := reports[i][machines.SuspendResidueDisposalCapability]
+		if abort != want.abort || disposal != want.disposal || (abort && string(reports[i][machines.SuspendAbortCapability]) != "1") {
+			t.Fatalf("heartbeat %d: abort %v disposal %v", i, abort, disposal)
+		}
+	}
+}
