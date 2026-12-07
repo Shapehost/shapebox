@@ -283,6 +283,62 @@ func TestPersistentSessionOwnerProbeEINTRIsNotExit(t *testing.T) {
 	}
 }
 
+// LNX-23 (review): with the pidfd live, an identity read that failed proves
+// nothing about the owner either. A launched record, process stat or cgroup
+// that could not be read, or a cancelled call, is Unknown (undecided); only
+// an identity that was read and differs is a foreign one (owner_lost).
+func TestPersistentSessionOwnerIdentityUnreadIsUnknown(t *testing.T) {
+	same := func(v uint64) uint64 { return v }
+	unknown := suspendResidueOwner{Session: true, Unknown: true}
+	for name, tc := range map[string]struct {
+		ticks   func(uint64) uint64
+		prepare func(*testing.T, *persistentSession) context.Context
+		want    suspendResidueOwner
+	}{
+		"launched_record_unreadable": {same, func(t *testing.T, s *persistentSession) context.Context {
+			if err := os.Remove(filepath.Join(s.p.Workspace, "persistent-ownership", s.id+".launched.json")); err != nil {
+				t.Fatal(err)
+			}
+			return context.Background()
+		}, unknown},
+		"cgroup_unreadable": {same, func(t *testing.T, s *persistentSession) context.Context {
+			s.cg = filepath.Join(t.TempDir(), "missing")
+			return context.Background()
+		}, unknown},
+		"cancelled": {same, func(t *testing.T, s *persistentSession) context.Context {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx
+		}, unknown},
+		// The read succeeded and differs: a foreign identity, as before.
+		"identity_differs": {func(v uint64) uint64 { return v + 1 }, func(*testing.T, *persistentSession) context.Context {
+			return context.Background()
+		}, suspendResidueOwner{Session: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := checkpointExitSessionFixture(t, tc.ticks, "")
+			s.client = fakeFirecrackerAPI(t, "Paused")
+			ctx := tc.prepare(t, s)
+			owner, identity, _ := s.observeSuspendResidueOwner(ctx)
+			if owner != tc.want || identity != nil {
+				t.Fatalf("observed %+v identity %+v, want %+v", owner, identity, tc.want)
+			}
+			f := residueBase()
+			f.Owner = owner
+			c, _, err := classifySuspendResidue(f)
+			if tc.want.Unknown && (!errors.Is(err, errSuspendResidueUndecided) || c != "") {
+				t.Fatalf("unread identity classified %q %v", c, err)
+			}
+			if !tc.want.Unknown && (err != nil || c != SuspendResidueOwnerLost) {
+				t.Fatalf("foreign identity classified %q %v", c, err)
+			}
+			if _, err := s.CheckpointRuntimeIdentity(ctx); err == nil {
+				t.Fatal("identity proved")
+			}
+		})
+	}
+}
+
 // LNX-23 guard: pidfdExited is the package's only pidfd liveness probe. A
 // direct unix.Poll elsewhere would bring back the EINTR-as-exit reading.
 func TestPidfdLivenessProbeIsTheOnlyPollGuard(t *testing.T) {

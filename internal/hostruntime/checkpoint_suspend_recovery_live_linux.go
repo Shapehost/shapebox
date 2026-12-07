@@ -36,8 +36,10 @@ func (s *persistentSession) observeSuspendResidueOwner(ctx context.Context) (sus
 	}
 	identity, e := s.CheckpointRuntimeIdentity(ctx)
 	if e != nil {
-		// A probe failure inside the identity read proves nothing either.
-		o.Unknown = errors.Is(e, errPidfdProbe)
+		// A probe failure inside the identity read, a read that failed, or
+		// a cancelled call proves nothing either: only an identity that was
+		// read and differs is a foreign one.
+		o.Unknown = errors.Is(e, errPidfdProbe) || errors.Is(e, errRuntimeIdentityUnread) || ctx.Err() != nil
 		return o, nil, s.jailfd
 	}
 	o.IdentityEqual = true

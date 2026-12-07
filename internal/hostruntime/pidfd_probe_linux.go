@@ -14,6 +14,12 @@ import (
 // failed" from "the identity is not the launched process".
 var errPidfdProbe = errors.New("pidfd liveness probe failed")
 
+// errRuntimeIdentityUnread marks a CheckpointRuntimeIdentity failure to read
+// the launched record, the process stat or the cgroup object. Like a probe
+// failure it proves nothing about the owner: only a record that was read and
+// differs is a foreign identity (LNX-23).
+var errRuntimeIdentityUnread = errors.New("runtime identity unread")
+
 // pidfdEINTRRetries bounds the EINTR retries. A thread interrupted on every
 // poll gets an error (Unknown to the caller), never an unbounded spin. Each
 // retry needs a new signal; under a tgkill SIGURG flood about half the polls
