@@ -20,6 +20,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
 )
 
 var ErrUnauthorized = errors.New("enrollment unauthorized")
@@ -345,6 +346,16 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	// resume gate and the maintenance plan read only typed states.
 	if raw, ok := object["host_stack"]; ok {
 		if _, e := hoststack.ParseStatus(raw); e != nil {
+			return Node{}, ErrInvalid
+		}
+	}
+	// OPS-05 K3: the optional node trust-set report is read strictly when its
+	// version is one this release knows (a malformed one refuses the
+	// heartbeat). A report of another version is stored and counts as "not
+	// staged" for the node CA cut-over, so a newer agent never loses its
+	// heartbeat on an older control plane (INS-01 §7.5).
+	if raw, ok := object[nodepki.NodeCATrustCapability]; ok {
+		if _, e := nodepki.ParseNodeCATrustReport(raw); e != nil && !errors.Is(e, nodepki.ErrUnknownNodeCATrustReport) {
 			return Node{}, ErrInvalid
 		}
 	}

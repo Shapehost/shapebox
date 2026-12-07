@@ -125,9 +125,13 @@ var Actions = map[string]Spec{
 
 	// Node CA rotation (OPS-05 K2b, docs/design/authority-key-rotation.md
 	// §6.1). Details hold public identities only: SHA-256 of the CA
-	// certificate DER and of its SPKI. ".cutover" comes with K3.
-	"authority.node_ca.stage":  {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "from_ca_sha256": String, "from_spki_sha256": String, "to_ca_sha256": String, "to_spki_sha256": String}},
-	"authority.node_ca.retire": {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "previous_phase": String, "ca_sha256": String, "spki_sha256": String}},
+	// certificate DER and of its SPKI. ".cutover" (K3) also counts the
+	// nodes, and one ".cutover_exclusion" event per excluded node names it
+	// (design §2.6) with its trust report class.
+	"authority.node_ca.stage":             {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "from_ca_sha256": String, "from_spki_sha256": String, "to_ca_sha256": String, "to_spki_sha256": String}},
+	"authority.node_ca.cutover":           {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "from_ca_sha256": String, "from_spki_sha256": String, "to_ca_sha256": String, "to_spki_sha256": String, "nodes": Int, "ready_nodes": Int, "excluded_nodes": Int}},
+	"authority.node_ca.cutover_exclusion": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "to_ca_sha256": String, "report": String}},
+	"authority.node_ca.retire":            {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "previous_phase": String, "ca_sha256": String, "spki_sha256": String}},
 
 	// Publication credential holders (SNP-06/SNP-13 S1,
 	// docs/design/publication-credential-holders.md §3.1). Details hold the

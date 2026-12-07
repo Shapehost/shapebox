@@ -36,6 +36,7 @@ func TestNodeCARotationCommandFlags(t *testing.T) {
 	block, _ := pem.Decode(caPEM)
 	sum := sha256.Sum256(block.Bytes)
 	hash := hex.EncodeToString(sum[:])
+	other, node := strings.Repeat("ab", 32), strings.Repeat("0", 31)+"1"
 	notCA := filepath.Join(dir, "garbage.pem")
 	if err = os.WriteFile(notCA, []byte("not a certificate"), 0o600); err != nil {
 		t.Fatal(err)
@@ -47,7 +48,14 @@ func TestNodeCARotationCommandFlags(t *testing.T) {
 		{[]string{"node-ca-rotation"}, "usage: vmctl user node-ca-rotation"},
 		{[]string{"node-ca-rotation", "plan"}, "unsupported node-ca-rotation command"},
 		{[]string{"node-ca-rotation", "status", "--verify-ca-sha256", hash}, "takes no rotation flags"},
-		{[]string{"node-ca-rotation", "cutover", "--confirm", hash}, "takes no rotation flags"},
+		{[]string{"node-ca-rotation", "cutover", "--confirm", hash}, "takes only --from-ca-sha256"},
+		{[]string{"node-ca-rotation", "cutover"}, "requires --from-ca-sha256 and --to-ca-sha256"},
+		{[]string{"node-ca-rotation", "cutover", "--from-ca-sha256", hash, "--to-ca-sha256", hash}, "two different values"},
+		{[]string{"node-ca-rotation", "cutover", "--from-ca-sha256", hash, "--to-ca-sha256", strings.ToUpper(other)}, "requires --from-ca-sha256"},
+		{[]string{"node-ca-rotation", "cutover", "--from-ca-sha256", hash, "--to-ca-sha256", other, "--exclude", "node-a"}, "--exclude takes distinct node IDs"},
+		{[]string{"node-ca-rotation", "cutover", "--from-ca-sha256", hash, "--to-ca-sha256", other, "--exclude", node, "--exclude", node}, "--exclude takes distinct node IDs"},
+		{[]string{"node-ca-rotation", "status", "--exclude", node}, "takes no rotation flags"},
+		{[]string{"node-ca-rotation", "stage", "--verify-ca-sha256", hash, "--to-ca-sha256", other}, "requires --verify-ca-sha256"},
 		{[]string{"node-ca-rotation", "stage"}, "requires --verify-ca-sha256"},
 		{[]string{"node-ca-rotation", "stage", "--verify-ca-sha256", strings.ToUpper(hash)}, "requires --verify-ca-sha256"},
 		{[]string{"node-ca-rotation", "retire", "--ca-cert", caFile}, "requires --ca-cert FILE and --confirm"},
@@ -69,7 +77,7 @@ func TestNodeCARotationCommandFlags(t *testing.T) {
 }
 
 // The dispatcher reaches each route with the expected body, and the typed
-// cutover refusal becomes the K3 message.
+// nodes_not_ready cut-over refusal becomes the laggard message.
 func TestRunUserNodeCARotationDispatch(t *testing.T) {
 	caPEM, _, err := nodepki.CreateCA(time.Now())
 	if err != nil {
@@ -93,7 +101,7 @@ func TestRunUserNodeCARotationDispatch(t *testing.T) {
 		}
 		if r.URL.Path == "/v1/node-ca-rotation/cutover" {
 			w.WriteHeader(409)
-			w.Write([]byte(`{"error":"cutover_unavailable"}`))
+			w.Write([]byte(`{"error":"nodes_not_ready"}`))
 			return
 		}
 		w.Write([]byte(`{"phase":"steady"}`))
@@ -126,15 +134,17 @@ func TestRunUserNodeCARotationDispatch(t *testing.T) {
 			t.Fatalf("%v: %v %s", a, err, out.String())
 		}
 	}
-	err = run(append([]string{"user", "node-ca-rotation", "cutover"}, common...), io.Discard)
-	if !errors.Is(err, errCutoverUnavailable) || !strings.Contains(err.Error(), "K3") {
+	other, n1, n2 := strings.Repeat("ab", 32), strings.Repeat("0", 31)+"2", strings.Repeat("0", 31)+"1"
+	err = run(append([]string{"user", "node-ca-rotation", "cutover", "--from-ca-sha256", hash, "--to-ca-sha256", other, "--exclude", n1, "--exclude", n2}, common...), io.Discard)
+	if !errors.Is(err, errNodesNotReady) || !strings.Contains(err.Error(), "--exclude") {
 		t.Fatalf("cutover: %v", err)
 	}
 	var retire struct {
 		CAPEM string `json:"ca_pem"`
 	}
 	if seen["GET /v1/node-ca-rotation"] != "" || seen["POST /v1/node-ca-rotation/stage"] != `{"verify_ca_sha256":"`+hash+`"}` ||
-		json.Unmarshal([]byte(seen["POST /v1/node-ca-rotation/retire"]), &retire) != nil || retire.CAPEM != string(caPEM) || seen["POST /v1/node-ca-rotation/cutover"] != `{}` {
+		json.Unmarshal([]byte(seen["POST /v1/node-ca-rotation/retire"]), &retire) != nil || retire.CAPEM != string(caPEM) ||
+		seen["POST /v1/node-ca-rotation/cutover"] != `{"exclude":["`+n1+`","`+n2+`"],"from_ca_sha256":"`+hash+`","to_ca_sha256":"`+other+`"}` {
 		t.Fatalf("requests %v", seen)
 	}
 }

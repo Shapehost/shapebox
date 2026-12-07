@@ -53,10 +53,10 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/vmctl/release.go:80-88`, `docs/design/node-service-upgrade.md:716-717` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:769-775` |
 | F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:109` |
-| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:480-484`, `docs/operator/upgrade.md:214-219` |
+| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:484-488`, `docs/operator/upgrade.md:214-219` |
 | F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:251-256` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:62-72`, `:291` |
-| F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:425`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:387` |
+| F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:425`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:389` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/hostruntime/artifacts.go:8`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:152-158` |
 | F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:663` |
 
@@ -161,7 +161,7 @@ The floor is the highest epoch that has run.
   lowering function (§3.3).
 - In the `migrations.Apply` transaction, after the schema check, the CP refuses to start if
   its compiled epoch is below the row (`below_security_floor`). If its epoch is higher, it
-  raises the row. `vmctl bootstrap` applies migrations too (`cmd/vmctl/main.go:127`), so it
+  raises the row. `vmctl bootstrap` applies migrations too (`cmd/vmctl/main.go:130`), so it
   makes the same check.
 - Every CP binary older than this migration already refuses the database by F11. That covers
   C4 for pre-mechanism releases.

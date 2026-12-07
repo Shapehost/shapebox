@@ -23,7 +23,8 @@ no event.
 | `exec.start` | user | the command's SHA-256 only, never argv, environment or output |
 | `terminal.attach`, `preview.attach` | user | method `ticket`; IDs only, never the ticket |
 | `qualification.accept` | node | the SHA-256 of the node's certificate |
-| `authority.node_ca.stage`, `authority.node_ca.retire` | administrator | the rotation generation and public CA identities only (SHA-256 of the certificate DER and of its key); retire also records the phase it left ([nodes](nodes.md#node-ca-rotation)) |
+| `authority.node_ca.stage`, `authority.node_ca.cutover`, `authority.node_ca.retire` | administrator | the rotation generation and public CA identities only (SHA-256 of the certificate DER and of its key); cutover also counts the non-revoked nodes, the ready nodes and the exclusions; retire also records the phase it left ([nodes](nodes.md#node-ca-rotation)) |
+| `authority.node_ca.cutover_exclusion` | administrator | one per node excluded from a cut-over: the node ID (target), the generation, the successor CA's SHA-256 and the node's report class (`no_report`, `unknown_report`, `not_trusted`, or `ready`) |
 | `publication.holder.grant`, `publication.holder.revoke`, `publication.holder.rotated` | administrator | the holder ID, node, public destination identity (ID, config SHA-256, scope) and role; never a credential, and never the node's reported role ([publications](publications.md#credential-holders)) |
 
 An HTTP event also carries the request's `X-Agents-Cloud-Request` ID and, for the user's own
