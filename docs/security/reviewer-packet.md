@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:542`). The threat model
+  model not done" (`docs/security/findings-register.md:543`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: the owner. On 2026-12-05 the owner answered G3 with "I review it
