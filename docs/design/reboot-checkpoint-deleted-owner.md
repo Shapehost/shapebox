@@ -297,7 +297,7 @@ existing `deleted_owner_collected` and `deleted_owner_generation`.
   that machine. Use 0086's pattern: row triggers with their own function and constraint
   name, and a statement-level TRUNCATE trigger with its own function that raises the
   shared `retained_history_truncate` constraint, so the 0082 guard count is unchanged. No current writer updates a completed
-  anchor (`grep` shows the only `cleanup_receipt=` write at `internal/machines/checkpoint_cleanup.go:346`).
+  anchor (`grep` shows the only `cleanup_receipt=` write at `internal/machines/checkpoint_cleanup.go:352`).
   So no product path changes.
 - **No fence migration.** As in D1, the deleted machine is never reboot-fenced (F3). Its
   rows are protected by the locks, the immutability triggers and the re-check at

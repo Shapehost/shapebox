@@ -184,7 +184,7 @@ The probe (§4.2) and the abort (§4.3) both call it.
 | **R0 `running_unpublished`** | intent; no receipt; no store trace for the checkpoint ID; jail outputs absent; capture directory absent or empty | exact owner alive (pidfd not readable, runtime identity equal to `persistent-ownership` launched record), VM `Running` | a return between `:175` and `Pause`; a `Pause` that never took effect |
 | **R1 `paused_unpublished`** | as R0, except the jail outputs and capture files may exist, each a regular file owned by the runtime uid/gid with `nlink == 1` and within its size limit | exact owner alive, VM `Paused` | `pauseAndSnapshot` failures, the copy loop, the final paused check, the network check at `:191` (W3″ is R1) |
 | **R2 `publication_traced`** | any of: a stage directory, `<id>.provenance.json`, a `<id>/` directory, or `<id>.ownership.json` with no source exit | owner alive or not | `store.Publish` failures (`internal/checkpoint/store.go:533-633`) |
-| **R3 `source_exited`** | a verified manifest, and ownership with `SourceExit` set; no receipt | owner gone by proof | failures from `RecordSourceExit` to the receipt (`persistent_checkpoint_manager.go:210-246`) |
+| **R3 `source_exited`** | a verified manifest, and ownership with `SourceExit` set; no receipt | owner gone by proof | failures from `RecordSourceExit` to the receipt (`persistent_checkpoint_manager.go:253-290`) |
 | **R4 `owner_lost`** | intent; no receipt; no store trace | no session, a readable pidfd, or a changed identity (helper restart, VMM crash, reboot) | any R0/R1 followed by a helper restart (§1.4) |
 | **unclassifiable** | anything else: an unknown name, a foreign object, an abort intent that disagrees, or more than one unsettled suspend | — | refuses, as today |
 

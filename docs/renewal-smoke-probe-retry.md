@@ -705,8 +705,13 @@ the unprivileged runner. Lab acceptance therefore covers only:
 
 **The CP's lifetime challenge cap.**
 - `Challenge` refuses a new key once a node has 1,024 `node_qualifications`
-  rows (`enrollment/qualification.go:91-96`).
-- No code or migration deletes those rows.
+  rows (`QualificationHistoryCap`, `internal/enrollment/qualification.go:117-119`).
+- No code or migration deletes those rows. *Since #632 (A.1 of
+  [CP qualification row retention](cp-qualification-row-retention.md),
+  migration `0069`):* each `Challenge` first moves a bounded batch of old
+  rows into tombstones (`pruneQualifications`,
+  `internal/enrollment/qualification.go:105`), so the cap is a backstop on live
+  rows, and a rolling daily limit of 256 challenges is the abuse bound.
 - At about 99 renewals a day, a node reaches the cap after about 10.3 days and
   can then no longer renew. This is the same horizon the helper-side ceilings
   had before #557 (`docs/qualification-history-retention.md`).

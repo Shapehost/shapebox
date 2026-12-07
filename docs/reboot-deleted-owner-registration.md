@@ -179,7 +179,7 @@ New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
 **CP-pending, host-complete** (the receipt is durable, `CompleteDelete` never
 committed) is accepted by the host but refused by the CP. Its reservation is still
 held and `machine_deletions.completed_at IS NULL`, so the existing busy query refuses
-it (`reboot_ownership.go:178`). §2.3 adds a typed reason. The ordinary delete path finishes it:
+it (`reboot_ownership.go:233`). §2.3 adds a typed reason. The ordinary delete path finishes it:
 `deleteLocked` step 5 replays the saved receipt without touching storage. But this
 works only while the root is not yet fenced (`persistentProfileLock` →
 `recoveryAdmissionFence`, `reboot_retirement_authority.go:136-153`). **Runbook rule:
@@ -231,7 +231,7 @@ The owner is accepted only if every condition holds:
    for `m` with a result.
 7. **v1 scope (decision B):** no `machine_checkpoints` row for `m`, and therefore no
    checkpoint hold, ordinary cleanup, transition lifecycle or resume attempt. Also no
-   `machine_checkpoint_cold_recoveries` row (already refused at `:178`).
+   `machine_checkpoint_cold_recoveries` row (already refused at `:233`).
 8. **Graph binding:**
    - the node at `fleet/<O>/persistent-deletions/<H>.receipt.json` is a `result` node,
      owned by `O`, with `ContentSHA256 = hex(d.receipt_sha256)`;

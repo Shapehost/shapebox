@@ -540,7 +540,7 @@ on the long-run fixture.
 **Found in review: two of these families are not inventoried at all
 today.** `inventorySupportedFamily` (`reboot_inventory_linux.go:497-514`)
 lists neither `persistent-shutdown` nor `persistent-deletions`, so the walk
-refuses any root holding them as `unsupported_family` (`:99-104`). Every
+refuses any root holding them as `unsupported_family` (`:481`). Every
 owner that the CP has stopped while running (`StopAuthorized`) or deleted
 has one of them. Today that refusal, not the entry bound, is what stops
 reboot registration of such a root. It is a separate gap from route
@@ -554,6 +554,11 @@ refused, now with the typed reason `deleted_owner_history`, until the control
 plane has a deleted-owner registration class
 ([reboot-inventory-shutdown-deletions-2026-11-23.md](reports/reboot-inventory-shutdown-deletions-2026-11-23.md);
 [CKP-98](security/findings-register.md#ckp-98), [CKP-99](security/findings-register.md#ckp-99)).
+*Follow-up (2026-11-28):* `persistent-deletions` is inventoried too, as the
+exact closure of one completed delete
+([#821](https://github.com/ccycv/agents-cloud/pull/821),
+[reboot-deleted-owner-registration.md](reboot-deleted-owner-registration.md);
+CKP-99 fixed in source). Both families are now in `inventorySupportedFamily`.
 
 **Consequence, and the reason this is flagged as unsafe (§8 item 4).**
 Today the 2,048-entry cap stops admission close to the inventory bound. If
@@ -573,7 +578,7 @@ graph size feeds the CP registration and collection limits
 | Ceiling | Where | Counts | Runway |
 | --- | --- | --- | --- |
 | Root inventory ≤ 16,384 entries and edges (reboot registration), drain walk ≤ 16,384 | `internal/hostruntime/reboot_retirement.go:23-24`; `internal/serviceinstall/forwarding_runtime_linux.go:385` | Every history file under the base | about 1,200–1,800 lifetime launches; **binds first** for reboot registration (once the families below are inventoried) |
-| Owner history < 1,024 operations | `persistent.go:156`; `persistent/` ≤ 4,096 files (`persistent.go:383`); `persistent-ownership/` write refused at 2,048 entries (`persistent_ownership.go:233`, read ≤ 3,072 at `:156`); lineage ≤ 5,120 files and 1,024 records (`persistent_restart.go:94`, `:131`) | Launches of one machine | about 85 days at 12 launches a day for one machine |
+| Owner history < 1,024 operations | `persistent.go:156`; `persistent/` ≤ 4,096 files (`persistent.go:375-393`); `persistent-ownership/` write refused at 2,048 entries (`persistent_ownership.go:233`, read ≤ 3,072 at `:156`); lineage ≤ 5,120 files and 1,024 records (`persistent_restart.go:94`, `:131`) | Launches of one machine | about 85 days at 12 launches a day for one machine |
 | Owners: runtime UID < base + 1,024 | `fleet.go:533`, `persistent_snapshot_restore.go:193`, `checkpoint_cold_manager.go:281`, `publication_import.go:137` | Machines created on the node. UIDs are never reused while the owner route stays. | about 1,000 machine creations between reboot collections |
 | `fleet/` ≤ 2,048 entries | `fleet.go:167` | After this design: 2 per owner (directory and owner route), plus kept routes | about 900 owners. **Deleted machines keep their directory, owner route and delete-key route until reboot collection**, about 680 deleted machines |
 | Publication import: < 1,024 live routes | `publication_import.go:121` | Every live route, owner or not | Today about 1,000 launches of any kind, before the 2,048 cap. After this design it counts live routes only, so it moves with the `fleet/` row |
