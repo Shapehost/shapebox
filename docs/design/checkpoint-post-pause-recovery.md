@@ -536,7 +536,7 @@ lookup after a lost response.
     it does not count the `2 × (memory + disk + 64)` capture budget
     (`internal/hostruntime/checkpoint_projection.go:555-565`).
   - An abort intent without a receipt sets `active`.
-- `sourceSeen` (`:505-507`) allows any number of settled suspends per source and at most one
+- `sourceSeen` (`:556-558`) allows any number of settled suspends per source and at most one
   unsettled one. `Suspend`'s refusal loop (`persistent_checkpoint_manager.go:108-112`) skips settled
   intents. So **a new suspend of the same running source, with a new checkpoint ID and operation, is
   admitted**.

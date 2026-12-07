@@ -190,7 +190,7 @@ host-only completion path.
 
 ### 2.1 What proves the owner was deleted
 
-The authority is the row `CompleteDelete` writes (`internal/machines/deletion.go:236-365`)
+The authority is the row `CompleteDelete` writes (`internal/machines/deletion.go:250-399`)
 in one transaction:
 
 - `machine_deletions`: `completed_at`, `receipt_sha256` (the raw receipt digest),
