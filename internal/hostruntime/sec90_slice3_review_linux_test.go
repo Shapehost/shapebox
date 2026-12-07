@@ -10,7 +10,9 @@ package hostruntime
 //     directory it listed, so that test cannot tell a by-path listing
 //     apart. Moving the whole workspace keeps the held journal at its name
 //     below the pinned workspace, so the closing check passes and only the
-//     listing decides.
+//     listing decides. Two more cases keep the listing clean and fail only
+//     one closing check each: the held journal moved off its name, and the
+//     held journal made group-readable after it was opened.
 //   - A retirement-family session keeps its pinned workspace and journal
 //     from preparation to execution. A workspace replaced in between must
 //     not receive the session's receipt.
@@ -51,9 +53,18 @@ func TestSEC90LifecycleFenceListsHeldJournalAfterWorkspaceMove(t *testing.T) {
 		name         string
 		opened, path map[string]string
 		refuse       bool
+		// journalOnly moves the journal, not the workspace: the held
+		// journal passes the listing, so only the closing entry check
+		// refuses.
+		journalOnly bool
+		// chmod makes the held journal group-readable after it is opened
+		// and checked: only the closing mode check refuses.
+		chmod bool
 	}{
 		{name: "opened-journal-blocks", opened: blocking, path: nil, refuse: true},
 		{name: "path-journal-blocks", opened: nil, path: blocking, refuse: false},
+		{name: "held-journal-off-its-name", opened: nil, path: nil, refuse: true, journalOnly: true},
+		{name: "held-journal-not-private", opened: nil, path: nil, refuse: true, chmod: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			workspace := filepath.Join(t.TempDir(), "ws")
@@ -65,6 +76,21 @@ func TestSEC90LifecycleFenceListsHeldJournalAfterWorkspaceMove(t *testing.T) {
 					return
 				}
 				once.Do(func() {
+					if c.chmod {
+						if err := dir.Chmod(0o750); err != nil {
+							t.Error(err)
+						}
+						return
+					}
+					if c.journalOnly {
+						if err := os.Rename(journal, journal+".opened"); err != nil {
+							t.Error(err)
+						}
+						if err := os.Mkdir(journal, 0o700); err != nil {
+							t.Error(err)
+						}
+						return
+					}
 					if err := os.Rename(workspace, workspace+".opened"); err != nil {
 						t.Error(err)
 						return
@@ -75,7 +101,7 @@ func TestSEC90LifecycleFenceListsHeldJournalAfterWorkspaceMove(t *testing.T) {
 			defer func() { checkpointJournalOpenedHook = nil }()
 			err := checkpointFence(workspace, false)
 			if c.refuse && !errors.Is(err, ErrRecoveryRequired) {
-				t.Errorf("the fence missed the held journal's unsettled suspend: %v", err)
+				t.Errorf("the fence passed a held journal that is unsettled or no longer at its name: %v", err)
 			}
 			if !c.refuse && err != nil {
 				t.Errorf("the fence judged the journal now at the path, not the held one: %v", err)
@@ -105,4 +131,97 @@ func TestSEC90SessionKeepsPinnedWorkspaceUntilExecution(t *testing.T) {
 		t.Error("the disposal succeeded but its receipt is not in the session's journal")
 	}
 	t.Logf("disposal after the workspace was replaced: %v", err)
+}
+
+// SEC-90 slice 3 review (rv998): the R4 residue disposal checks the pinned
+// workspace and the journal it read its projection from as trusted
+// directories, on their descriptors, before it writes its intent (as
+// #989's openTrustedJournal did by path). Skipping that check passed every
+// helper test: no fixture made the workspace group-writable, or the
+// journal not private, after the projection was read.
+func TestSEC90ResidueDisposalChecksHeldJournalTrusted(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		journal bool
+		mode    os.FileMode
+		want    error
+	}{
+		{name: "workspace-group-writable", mode: 0o770, want: errUntrustedNamespace},
+		{name: "journal-not-private", journal: true, mode: 0o750, want: ErrRecoveryRequired},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newR4Fixture(t)
+			workspace := f.x.m.p.Workspace
+			journal := filepath.Join(workspace, checkpointJournalName)
+			target := workspace
+			if c.journal {
+				target = journal
+			}
+			before, err := os.Stat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.Chmod(target, before.Mode().Perm())
+			_, err = f.dispose(func(at string) error {
+				if at == "classified" {
+					if err := os.Chmod(target, c.mode); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return nil
+			})
+			if !errors.Is(err, c.want) {
+				t.Errorf("disposal with the %s: %v, want %v", c.name, err, c.want)
+			}
+			id := f.x.suspend.Source.SuspendOperationID
+			if sec90Present(t, filepath.Join(journal, id+suspendDisposeIntentSuffix)) {
+				t.Error("the disposal wrote its intent below an untrusted journal")
+			}
+		})
+	}
+}
+
+// SEC-90 slice 3 review (rv998): the family probe's absence check
+// (checkpoint-deletions in the no-launch proofs) looks below the pinned
+// workspace. A by-path check passed every helper test: the slice's probe
+// test only checks an entry absent from both directories.
+func TestSEC90FamilyProbeAbsenceBelowPinnedWorkspace(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		pinned, path bool
+	}{
+		{name: "present-in-pinned-only", pinned: true},
+		{name: "present-at-path-only", path: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			workspace := filepath.Join(t.TempDir(), "ws")
+			if err := os.Mkdir(workspace, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if c.pinned {
+				if err := os.Mkdir(filepath.Join(workspace, "checkpoint-deletions"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, err := openFamilyProbe(workspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			if err = os.Rename(workspace, workspace+".opened"); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Mkdir(workspace, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if c.path {
+				if err = os.Mkdir(filepath.Join(workspace, "checkpoint-deletions"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := p.absent("checkpoint-deletions"); got != !c.pinned {
+				t.Errorf("absent = %v; the pinned workspace has the entry: %v", got, c.pinned)
+			}
+		})
+	}
 }
