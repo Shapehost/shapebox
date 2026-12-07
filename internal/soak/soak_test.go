@@ -457,14 +457,15 @@ func TestCleanRunPassesAndDrains(t *testing.T) {
 	if f.execs.Load() == 0 {
 		t.Fatal("no sessions or storage pressure executed")
 	}
-	seen := map[string]bool{}
-	for _, a := range rep.Actions {
-		seen[a.Action] = true
+	// The mix deletes machines in the steady phase too, so the fleet can be
+	// empty when it ends and the drain then has nothing to delete (TST-144).
+	// Every machine the steady phase left must still be drained, exactly once.
+	created, deleted := cleanCount(t, rep, "create"), cleanCount(t, rep, "delete")
+	if created == 0 {
+		t.Fatalf("action create never ran: %+v", rep.Actions)
 	}
-	for _, want := range []string{"create", "drain_delete"} {
-		if !seen[want] {
-			t.Fatalf("action %s never ran: %+v", want, rep.Actions)
-		}
+	if drained := cleanCount(t, rep, "drain_delete"); drained != created-deleted {
+		t.Fatalf("drain deleted %d machines, the steady phase left %d (created %d, deleted %d): %+v", drained, created-deleted, created, deleted, rep.Actions)
 	}
 	var step *LatencyStats
 	for i := range rep.Latencies {
@@ -479,6 +480,46 @@ func TestCleanRunPassesAndDrains(t *testing.T) {
 	if !strings.Contains(md, "PASS") || strings.Contains(md, "0123456789abcdef0123456789abcdef") {
 		t.Fatalf("markdown must carry verdict and no operation IDs:\n%s", md)
 	}
+}
+
+// TestCleanRunDrainsLeftMachines is the deterministic half of
+// TestCleanRunPassesAndDrains (TST-144): without steady deletes nothing
+// removes a machine before the drain, and each worker's first action creates
+// one (other actions fall back to create on an empty fleet), so the drain
+// must delete every created machine.
+func TestCleanRunDrainsLeftMachines(t *testing.T) {
+	f := newFakeCluster()
+	rep := runFake(t, f, func(c *Config) {
+		c.Mix = Mix{Create: 3, StopStart: 2, Snapshot: 1, CheckpointCycle: 1, StoragePressure: 1}
+	})
+	if !rep.Pass {
+		t.Fatalf("clean run failed:\n%s", Markdown(rep))
+	}
+	if len(f.machines) != 0 {
+		t.Fatalf("drain left %d machines", len(f.machines))
+	}
+	created := cleanCount(t, rep, "create")
+	if created == 0 {
+		t.Fatalf("action create never ran: %+v", rep.Actions)
+	}
+	if drained := cleanCount(t, rep, "drain_delete"); drained != created {
+		t.Fatalf("drain deleted %d of %d created machines: %+v", drained, created, rep.Actions)
+	}
+}
+
+// cleanCount returns how often action ran in rep; it fails the test if any
+// of those runs failed.
+func cleanCount(t *testing.T, rep Report, action string) int {
+	t.Helper()
+	for _, a := range rep.Actions {
+		if a.Action == action {
+			if a.Failures != 0 {
+				t.Fatalf("action %s failed %d times: %+v", action, a.Failures, rep.Actions)
+			}
+			return a.Count
+		}
+	}
+	return 0
 }
 
 func TestLeaksAndFailuresFailTheRun(t *testing.T) {
