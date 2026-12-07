@@ -45,7 +45,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 		if !bytes.Equal(previous, hash[:]) {
 			return empty, false, ErrConflict
 		}
-		r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE cleanup_operation_id=$1`, op))
+		r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE cleanup_operation_id=$1 OR id=(SELECT f.checkpoint_id FROM checkpoint_damage_fences f WHERE f.deletion_operation_id=$1)`, op))
 		if e != nil {
 			return empty, false, e
 		}
@@ -67,6 +67,18 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 FOR UPDATE`, machine))
 	if e != nil {
 		return empty, false, e
+	}
+	// CKP-10 S2: a fenced damaged checkpoint has its own delete
+	// (checkpoint_damage_fence.go); every other path below refuses it.
+	if m.ObservedState == "checkpoint_damaged" || m.ObservedState == "checkpoint_lost" || m.ObservedState == "awaiting_operator_disposal" {
+		if e = rebootUnfenced(ctx, tx, machine); e != nil {
+			return empty, false, e
+		}
+		r, op, e := s.deleteDamagedCheckpointMachine(ctx, tx, project, key, hash[:], raw, m)
+		if e != nil {
+			return empty, false, e
+		}
+		return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.damage.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID))
 	}
 	var cold *CheckpointColdOperation
 	coldRow, coldErr := scanCold(tx.QueryRowContext(ctx, `SELECT `+coldColumns+` FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1 FOR UPDATE`, machine))

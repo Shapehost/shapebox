@@ -20,7 +20,7 @@ func TestCheckpointDamageDiagnosisMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
 	v := checkpointDamageDiagnosisVersion
-	if int64(len(plan)) != Version || Version != int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "checkpoint_damage_diagnosis" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointDamageDiagnosisSQL))) || SHA256 != plan[v-1].checksum {
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "checkpoint_damage_diagnosis" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointDamageDiagnosisSQL))) || Version93SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
 	if plan[v-2].checksum != Version92SHA256 || Version92SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(auditRoleSplitSQL))) {
@@ -37,7 +37,7 @@ func TestCheckpointDamageDiagnosisMigration(t *testing.T) {
 		return out
 	}
 	checkpoints, machines := columns("machine_checkpoints"), columns("machines")
-	if e := apply(ctx, db, plan); e != nil {
+	if e := apply(ctx, db, plan[:v]); e != nil {
 		t.Fatal(e)
 	}
 	if columns("machine_checkpoints") != checkpoints || columns("machines") != machines {

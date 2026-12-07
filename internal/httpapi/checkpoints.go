@@ -39,6 +39,9 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-recover" {
 		return h.checkpointOrdinaryRecoveryRequest(w, r, actor, p[0], p[2])
 	}
+	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-damage-fence" {
+		return h.checkpointDamageFenceRequest(w, r, actor, p[0], p[2])
+	}
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-resume-retire" {
 		return h.checkpointResumeRetirementRequest(w, r, actor, p[0], p[2])
 	}
@@ -145,6 +148,8 @@ func isNodeCheckpointRoute(path string) bool {
 		return true
 	case transitionAcceptPath:
 		return true
+	case "/v1/nodes/checkpoints/damage-fence-next", "/v1/nodes/checkpoints/damage-fence-authorize", "/v1/nodes/checkpoints/damage-fence-complete":
+		return true
 	case "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete":
 		return true
 	case "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-next", "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-next", "/v1/nodes/checkpoints/ordinary-resume-cleanup-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-complete":
@@ -202,6 +207,9 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	}
 	if h.checkpointTransitionAccept(w, r) {
 		return true
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/damage-fence-") {
+		return h.nodeCheckpointDamageFenceRequest(w, r)
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/resume-disposal-") {
 		return h.nodeCheckpointResumeDisposalRequest(w, r)

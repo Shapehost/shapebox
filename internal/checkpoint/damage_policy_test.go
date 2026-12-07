@@ -7,8 +7,8 @@ import (
 )
 
 // The owner's decided periods (§6 Q4, 2026-12-05; Q4e 2026-12-06) are the
-// defaults, a zero field keeps its default, and values outside the bounds
-// are refused.
+// defaults and the floors (S2): a zero field keeps its default, a value that
+// weakens a decided period is refused, and so is one outside the bounds.
 func TestDamagePolicyDefaultsAreTheDecidedPeriods(t *testing.T) {
 	p := DefaultDamagePolicy()
 	want := DamagePolicy{OperatorDisposalMinAgeSeconds: 7 * 86400, ForensicHoldSeconds: 30 * 86400, OperatorPlanExpirySeconds: 15 * 60, RecordRetentionSeconds: 365 * 86400, D5Diagnoses: 3, D5SpacingSeconds: 600}
@@ -19,17 +19,22 @@ func TestDamagePolicyDefaultsAreTheDecidedPeriods(t *testing.T) {
 		t.Fatal("a set field was overwritten")
 	}
 	for name, change := range map[string]func(*DamagePolicy){
-		"disposal under a day":      func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 86399 },
+		"disposal under 7 days":     func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 7*86400 - 1 },
+		"disposal one day":          func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 86400 },
 		"disposal over 90 days":     func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 90*86400 + 1 },
-		"hold under a day":          func(p *DamagePolicy) { p.ForensicHoldSeconds = 86399 },
+		"hold under 30 days":        func(p *DamagePolicy) { p.ForensicHoldSeconds = 30*86400 - 1 },
+		"hold one day":              func(p *DamagePolicy) { p.ForensicHoldSeconds = 86400 },
 		"hold over a year":          func(p *DamagePolicy) { p.ForensicHoldSeconds = 365*86400 + 1 },
 		"plan under a minute":       func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 59 },
-		"plan over an hour":         func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 3601 },
+		"plan over 15 minutes":      func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 15*60 + 1 },
+		"plan one hour":             func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 3600 },
 		"records under a year":      func(p *DamagePolicy) { p.RecordRetentionSeconds = 365*86400 - 1 },
 		"records over ten years":    func(p *DamagePolicy) { p.RecordRetentionSeconds = 3650*86400 + 1 },
 		"one diagnosis":             func(p *DamagePolicy) { p.D5Diagnoses = 1 },
+		"two diagnoses":             func(p *DamagePolicy) { p.D5Diagnoses = 2 },
 		"eleven diagnoses":          func(p *DamagePolicy) { p.D5Diagnoses = 11 },
-		"spacing under a minute":    func(p *DamagePolicy) { p.D5SpacingSeconds = 59 },
+		"spacing under 10 minutes":  func(p *DamagePolicy) { p.D5SpacingSeconds = 10*60 - 1 },
+		"spacing one minute":        func(p *DamagePolicy) { p.D5SpacingSeconds = 60 },
 		"spacing over a day":        func(p *DamagePolicy) { p.D5SpacingSeconds = 86401 },
 		"negative disposal minimum": func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = -1 },
 	} {
@@ -40,17 +45,17 @@ func TestDamagePolicyDefaultsAreTheDecidedPeriods(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*DamagePolicy){
-		"disposal one day":     func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 86400 },
+		"disposal 7 days":      func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 7 * 86400 },
 		"disposal 90 days":     func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 90 * 86400 },
 		"records ten years":    func(p *DamagePolicy) { p.RecordRetentionSeconds = 3650 * 86400 },
-		"two diagnoses":        func(p *DamagePolicy) { p.D5Diagnoses = 2 },
+		"three diagnoses":      func(p *DamagePolicy) { p.D5Diagnoses = 3 },
 		"ten diagnoses":        func(p *DamagePolicy) { p.D5Diagnoses = 10 },
-		"spacing one minute":   func(p *DamagePolicy) { p.D5SpacingSeconds = 60 },
+		"spacing ten minutes":  func(p *DamagePolicy) { p.D5SpacingSeconds = 600 },
 		"spacing one day":      func(p *DamagePolicy) { p.D5SpacingSeconds = 86400 },
 		"plan one minute":      func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 60 },
-		"plan one hour":        func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 3600 },
+		"plan 15 minutes":      func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 15 * 60 },
 		"hold one year":        func(p *DamagePolicy) { p.ForensicHoldSeconds = 365 * 86400 },
-		"hold one day":         func(p *DamagePolicy) { p.ForensicHoldSeconds = 86400 },
+		"hold 30 days":         func(p *DamagePolicy) { p.ForensicHoldSeconds = 30 * 86400 },
 		"records exactly year": func(p *DamagePolicy) { p.RecordRetentionSeconds = 365 * 86400 },
 	} {
 		p := DefaultDamagePolicy()
@@ -230,10 +235,18 @@ func TestDamageD5Persistence(t *testing.T) {
 			}
 		})
 	}
+	four := p
+	four.D5Diagnoses = 4
+	if DamageD5Persistent([]DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}, four) {
+		t.Fatal("configured count ignored")
+	}
+	if !DamageD5Persistent([]DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName), d5(t, 3*ten, 5, DataFileName)}, four) {
+		t.Fatal("configured count not met by four")
+	}
 	two := p
 	two.D5Diagnoses = 2
-	if !DamageD5Persistent([]DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName)}, two) {
-		t.Fatal("configured count ignored")
+	if DamageD5Persistent([]DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName)}, two) {
+		t.Fatal("a count under the decided floor was applied")
 	}
 	if DamageD5Persistent([]DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}, DamagePolicy{}) {
 		t.Fatal("invalid policy accepted")

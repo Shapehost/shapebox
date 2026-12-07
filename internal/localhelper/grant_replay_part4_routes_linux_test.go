@@ -61,7 +61,7 @@ var sec15P4Scopes = []string{
 	executiongrant.CheckpointTransitionOwnershipObservationScope, executiongrant.CheckpointTransitionCleanupScope, executiongrant.CheckpointTransitionCollectScope,
 	executiongrant.CheckpointTransitionTerminalPrepareScope, executiongrant.CheckpointTransitionTerminalScope, executiongrant.CheckpointTransitionResumeScope, executiongrant.CheckpointTransitionPrepareScope,
 	executiongrant.CheckpointDiscoveryScope, executiongrant.CheckpointSuspendScope, executiongrant.CheckpointResumeScope, executiongrant.CheckpointCollectScope, executiongrant.CheckpointCleanupScope,
-	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointDamageProbeScope, executiongrant.CheckpointSuspendAbortScope, executiongrant.CheckpointAbortScope,
+	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointDamageProbeScope, executiongrant.CheckpointDamageFenceScope, executiongrant.CheckpointSuspendAbortScope, executiongrant.CheckpointAbortScope,
 	executiongrant.CheckpointResumeDisposalScope, executiongrant.CheckpointResumeDisposalPrepareScope, executiongrant.CheckpointResumeRetirementScope, executiongrant.CheckpointResumeRetirementPrepareScope,
 	executiongrant.CheckpointColdRecoveryScope, executiongrant.CheckpointColdDisposalScope, executiongrant.CheckpointColdLaunchRecoveryScope, executiongrant.CheckpointColdContainedRecoveryScope,
 }
@@ -172,6 +172,21 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.Manifest.Source.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
 			},
 			post: sec15P4Post(checkpointPrefix + "damage-probe"), calls: func() int { return f.calls }})
+	}
+	{
+		// CKP-10 S2: the damage fence binds the fence operation and its
+		// command digest; a damage-probe, refusal-probe, resume or abort
+		// grant over the same resume is one of the families refused.
+		s := sec15Signer(t)
+		c := helperDamageFenceCommand()
+		r := c.Resume()
+		f := &checkpointDamageFencerFake{}
+		out = append(out, sec15P4Route{name: "checkpoint-damage-fence", scope: executiongrant.CheckpointDamageFenceScope, hash: c.SHA256(), node: r.Manifest.Source.NodeID, generation: r.Identity.NodeGenerationSHA256, operation: c.OperationID, signer: s,
+			body: func(g executiongrant.Grant) any { return RuntimeCheckpointDamageFenceRequest{Command: c, Grant: g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: r.Manifest.Source.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(checkpointPrefix + "damage-fence"), calls: func() int { return f.calls }})
 	}
 	{
 		// CKP-105 follow-up S3: the suspend abort binds the abort operation

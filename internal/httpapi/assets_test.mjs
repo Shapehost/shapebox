@@ -204,6 +204,32 @@ test('prelaunch refusal distinguishes pending cancellation and retained checkpoi
  a.run("machineRequest=null;machines[0].desired_state='suspended';renderMachines()");assert.match(allText(a.get('machine-list')),/loses all saved RAM and running processes/);assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-abort')"),false);assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-delete')"),true);
 });
 
+test('CKP-10 S2 damaged checkpoint: class-level reason, fence, operator-class delete, no reset',async()=>{
+ const diagnosed={state:'diagnosed',reason:'artifact_damaged',disk_data_preserved:true,fence_available:true,operator_disposal:false,quota_attribution:'project'};
+ const a=await machineApp();a.run(`machines=[{id:'m1',desired_state:'running',observed_state:'resuming',checkpoint_damage:${JSON.stringify(diagnosed)}}];renderMachines()`);
+ const text=allText(a.get('machine-list'));assert.match(text,/A saved checkpoint file is damaged/);assert.match(text,/intact copy of the saved disks remains/);assert.doesNotMatch(text,/Waiting for a current running observation/);assert.doesNotMatch(text,/Idle and wake/);assert.doesNotMatch(text,/[Rr]eset/);
+ for(const action of ['start','stop','delete','checkpoint-delete','checkpoint-abort','checkpoint-cold-recover'])assert.equal(a.run(`machineActionAllowed(machines[0],'${action}')`),false);
+ assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-damage-fence')"),true);
+ a.run('window.confirm=()=>false');const before=a.calls.length;await a.run("beginMachine('checkpoint-damage-fence','m1')");assert.equal(a.calls.length,before);
+ a.run('window.confirm=()=>true');a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run("beginMachine('checkpoint-damage-fence','m1')");const first=a.calls.at(-1);assert.equal(first.path,'/v1/projects/p1/machines/m1/checkpoint-damage-fence');
+ a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run('sendMachine()');assert.equal(a.calls.at(-1).options.body,first.options.body);
+ // A D5 that is not yet persistent: held, no fence.
+ a.run(`machineRequest=null;machines=[{id:'m1',desired_state:'running',observed_state:'resuming',checkpoint_damage:${JSON.stringify({...diagnosed,reason:'artifact_unreadable',fence_available:false})}}];renderMachines()`);assert.match(allText(a.get('machine-list')),/checked again/);assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-damage-fence')"),false);assert.doesNotMatch(allText(a.get('machine-list')),/Stop held resume/);
+ // Fenced, typed class: nothing to do yet in S2.
+ a.run(`machines=[{id:'m1',desired_state:'suspended',observed_state:'checkpoint_damaged',checkpoint_damage:${JSON.stringify({...diagnosed,state:'fenced',fence_available:false})}}];renderMachines()`);assert.match(allText(a.get('machine-list')),/not available yet/);for(const action of ['start','stop','delete','checkpoint-delete','checkpoint-damage-fence','checkpoint-cold-recover'])assert.equal(a.run(`machineActionAllowed(machines[0],'${action}')`),false);
+ // Lost, operator class: delete hands the files to an operator.
+ a.run(`machines=[{id:'m1',desired_state:'suspended',observed_state:'checkpoint_lost',checkpoint_damage:${JSON.stringify({state:'fenced',reason:'integrity_suspect',disk_data_preserved:false,operator_disposal:true,delete_available:true,quota_attribution:'project'})}}];renderMachines()`);
+ const lost=allText(a.get('machine-list'));assert.match(lost,/failed an integrity check/);assert.match(lost,/No intact copy/);assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-delete')"),true);assert.equal(a.run("machineActionAllowed(machines[0],'delete')"),false);
+ a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run("beginMachine('checkpoint-delete','m1')");assert.equal(a.calls.at(-1).path,'/v1/projects/p1/machines/m1/checkpoint-delete');
+ // Awaiting the operator: no action, platform-charged.
+ a.run(`machineRequest=null;machines=[{id:'m1',desired_state:'suspended',observed_state:'awaiting_operator_disposal',checkpoint_damage:${JSON.stringify({state:'awaiting_operator_disposal',reason:'legacy_checkpoint',disk_data_preserved:true,operator_disposal:true,quota_attribution:'platform'})}}];renderMachines()`);
+ assert.match(allText(a.get('machine-list')),/no longer charged to this project/);for(const action of ['start','stop','delete','checkpoint-delete','checkpoint-damage-fence'])assert.equal(a.run(`machineActionAllowed(machines[0],'${action}')`),false);
+ // Viewers see the reason, never an action.
+ const viewer=await machineApp(false);viewer.run(`machines=[{id:'m1',desired_state:'running',observed_state:'resuming',checkpoint_damage:${JSON.stringify(diagnosed)}}];renderMachines()`);assert.match(allText(viewer.get('machine-list')),/damaged/);assert.doesNotMatch(allText(viewer.get('machine-list')),/Stop held resume/);const count=viewer.calls.length;await viewer.run("beginMachine('checkpoint-damage-fence','m1')");assert.equal(viewer.calls.length,count);
+ // An unknown future state stays inert (REV_S3 parity, §4.2).
+ a.run("machines=[{id:'m1',desired_state:'suspended',observed_state:'checkpoint_reset_pending'}];renderMachines()");for(const action of ['start','stop','delete','checkpoint-delete','checkpoint-damage-fence'])assert.equal(a.run(`machineActionAllowed(machines[0],'${action}')`),false);
+});
+
 test('cold recovery requires confirmation, preserves exact acknowledgment on retry, and guides two-owner deletion',async()=>{
  const a=await machineApp();a.run("machines=[{id:'m1',desired_state:'suspended',observed_state:'resume_refused'}];renderMachines();window.confirm=()=>false");const before=a.calls.length;await a.run("beginMachine('checkpoint-cold-recover','m1')");assert.equal(a.calls.length,before);
  a.run('window.confirm=()=>true');a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run("beginMachine('checkpoint-cold-recover','m1')");const first=a.calls.at(-1);assert.equal(first.path,'/v1/projects/p1/machines/m1/checkpoint-cold-recover');assert.equal(JSON.parse(first.options.body).acknowledge_process_loss,true);

@@ -47,7 +47,64 @@ func capacityValid(c Capacity) bool {
 	return c.VCPUs > 0 && c.VCPUs <= 1000000 && c.MemoryMiB > 0 && c.MemoryMiB <= 1<<40 && c.DiskMiB > 0 && c.DiskMiB <= 1<<40
 }
 func usage(ctx context.Context, tx *sql.Tx, column, key string) (Quota, error) {
+	if column == "project_id" {
+		return projectUsage(ctx, tx, key)
+	}
 	return usageWhere(ctx, tx, column+`=$1`, key)
+}
+
+// projectUsage is a project's quota charge: its reserved capacity less the
+// holds of machines awaiting an operator's disposal of a damaged checkpoint
+// (CKP-10 S2, owner decision Q7). Those are charged to the platform account:
+// the rows stay unreleased, so node and fleet accounting (usageWhere by
+// node_id or TRUE) keep counting them and no deletion receipt can stand for
+// storage an operator still holds (§4.2).
+func projectUsage(ctx context.Context, tx *sql.Tx, project string) (Quota, error) {
+	q, e := usageWhere(ctx, tx, `project_id=$1`, project)
+	if e != nil {
+		return q, e
+	}
+	platform, e := platformCheckpointDamageUsage(ctx, tx, `f.project_id=$1`, project)
+	if e != nil {
+		return q, e
+	}
+	q.Machines -= platform.Machines
+	q.VCPUs -= platform.VCPUs
+	q.MemoryMiB -= platform.MemoryMiB
+	q.DiskMiB -= platform.DiskMiB
+	if q.Machines < 0 || q.VCPUs < 0 || q.MemoryMiB < 0 || q.DiskMiB < 0 {
+		return q, ErrConflict
+	}
+	return q, nil
+}
+
+// platformCheckpointDamageUsage is the platform account (Q7): the unreleased
+// holds of every machine whose tenant deleted a fenced damaged checkpoint
+// that waits for a platform operator. It counts exactly the machine-bound
+// rows usageWhere counts for those machines: the machine reservation, the
+// checkpoint reservations, cold-recovery source disks and resume copy
+// holds. Snapshots, publication staging and restore references stay the
+// tenant's. where filters checkpoint_damage_fences f.
+func platformCheckpointDamageUsage(ctx context.Context, tx *sql.Tx, where string, args ...any) (Quota, error) {
+	var q Quota
+	machines := `SELECT f.machine_id FROM checkpoint_damage_fences f WHERE f.deletion_operation_id IS NOT NULL AND ` + where
+	e := tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(vcpus) FILTER (WHERE compute_released_at IS NULL),0),COALESCE(sum(memory_mib) FILTER (WHERE compute_released_at IS NULL),0),COALESCE(sum(disk_mib) FILTER (WHERE disk_released_at IS NULL),0) FROM machine_reservations WHERE released_at IS NULL AND machine_id IN (`+machines+`)`, args...).Scan(&q.Machines, &q.VCPUs, &q.MemoryMiB, &q.DiskMiB)
+	if e == nil {
+		var held int64
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(r.disk_mib),0) FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE r.released_at IS NULL AND c.machine_id IN (`+machines+`)`, args...).Scan(&held)
+		q.DiskMiB += held
+	}
+	if e == nil {
+		var held int64
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(source_disk_mib),0) FROM machine_checkpoint_cold_recoveries WHERE source_disk_released_at IS NULL AND machine_id IN (`+machines+`)`, args...).Scan(&held)
+		q.DiskMiB += held
+	}
+	if e == nil {
+		var held int64
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(additional_disk_mib),0) FROM checkpoint_resume_attempts a WHERE a.machine_id IN (`+machines+`) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id) AND NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id)`, args...).Scan(&held)
+		q.DiskMiB += held
+	}
+	return q, e
 }
 
 // usageWhere is the single definition of reserved capacity. where is a

@@ -142,6 +142,9 @@ func helperRouteRequests(tb testing.TB, node string) map[string]any {
 	out[ckp+"refusal-probe"] = checkpointRefusalRequest{Probe: refusal, Grant: ck(executiongrant.CheckpointResumeRefusalProbeScope, refusal.SHA256())}
 	damageQ := hostruntime.CheckpointDamageProbe{Version: 1, ChallengeID: id("6"), Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: refusal.Resume, IssuedAt: now, ExpiresAt: until}
 	out[ckp+"damage-probe"] = RuntimeCheckpointDamageProbeRequest{Probe: damageQ, Grant: ck(executiongrant.CheckpointDamageProbeScope, damageQ.SHA256())}
+	fence := helperDamageFenceCommand()
+	out[ckp+"damage-fence"] = RuntimeCheckpointDamageFenceRequest{Command: fence, Grant: ck(executiongrant.CheckpointDamageFenceScope, fence.SHA256())}
+	out[ckp+"damage-fence-lookup"] = checkpointDamageFenceLookupRequest{Command: fence}
 
 	out[ckp+"resume-disposal-lookup"] = checkpointResumeDisposalLookupRequest{Command: dc}
 	dprep := hostruntime.CheckpointResumeDisposalPreparationRequest{Version: 1, Command: dc, IssuedAt: now, ExpiresAt: until}

@@ -343,5 +343,10 @@ func (s *Store) List(ctx context.Context, actor, project string) ([]Machine, err
 	if len(machines) > 1000 {
 		return nil, ErrInvalid
 	}
+	for i := range machines {
+		if e = s.checkpointDamageView(ctx, tx, &machines[i]); e != nil {
+			return nil, e
+		}
+	}
 	return machines, tx.Commit()
 }
