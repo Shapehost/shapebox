@@ -134,6 +134,78 @@ func TestDamageHashProgressBoundToIdentity(t *testing.T) {
 	}
 }
 
+// rewriteKeepingMtime overwrites the first bytes of name in place and puts
+// its mtime back, as a writer hiding a change would: only the ctime (which
+// user space cannot set) still tells the new bytes apart. It returns the
+// digest of the new contents.
+func rewriteKeepingMtime(t *testing.T, name string) string {
+	t.Helper()
+	var before unix.Stat_t
+	if e := unix.Stat(name, &before); e != nil {
+		t.Fatal(e)
+	}
+	// Past any coarse timestamp granularity, so the rewrite gets a later
+	// ctime than the identity the saved progress is bound to.
+	time.Sleep(50 * time.Millisecond)
+	f, e := os.OpenFile(name, os.O_WRONLY, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.WriteAt([]byte("hidden"), 0); e != nil {
+		t.Fatal(e)
+	}
+	f.Close()
+	mtime := time.Unix(int64(before.Mtim.Sec), int64(before.Mtim.Nsec))
+	if e = os.Chtimes(name, mtime, mtime); e != nil {
+		t.Fatal(e)
+	}
+	var after unix.Stat_t
+	if e = unix.Stat(name, &after); e != nil {
+		t.Fatal(e)
+	}
+	if after.Mtim != before.Mtim || after.Size != before.Size || after.Ino != before.Ino || after.Ctim == before.Ctim {
+		t.Fatal("fixture: only the ctime may differ")
+	}
+	raw, e := os.ReadFile(name)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// rv995: a change that keeps the size and restores the mtime still changes
+// the ctime, so neither saved progress nor a completed digest survives it.
+func TestDamageHashIdentityIncludesCtime(t *testing.T) {
+	t.Run("partial progress", func(t *testing.T) {
+		resetDamageHashes(t)
+		budgetAfter(t, 2)
+		name, _ := damageHashFixture(t, 5)
+		if _, _, e := hashOnce(t, name); !errors.Is(e, ErrDamageHashIncomplete) {
+			t.Fatal("first call", e)
+		}
+		want := rewriteKeepingMtime(t, name)
+		damageHashClock = time.Now
+		if got, _, e := hashOnce(t, name); e != nil || got != want {
+			t.Fatal("resumed progress across a ctime-only identity change", e)
+		}
+	})
+	t.Run("completed digest", func(t *testing.T) {
+		resetDamageHashes(t)
+		old := damageHashMinAge
+		damageHashMinAge = 0
+		t.Cleanup(func() { damageHashMinAge = old })
+		name, first := damageHashFixture(t, 1)
+		if got, _, e := hashOnce(t, name); e != nil || got != first {
+			t.Fatal("first call", e)
+		}
+		want := rewriteKeepingMtime(t, name)
+		if got, _, e := hashOnce(t, name); e != nil || got != want {
+			t.Fatal("reused a completed digest across a ctime-only identity change", e)
+		}
+	})
+}
+
 func TestDamageHashYoungFilesAreNeverSaved(t *testing.T) {
 	resetDamageHashes(t)
 	budgetAfter(t, 1)
