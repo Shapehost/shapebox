@@ -134,7 +134,7 @@ func TestNodeCARotationStageAbandonAndDurability(t *testing.T) {
 	s.OnNodeCARotationPhase(func(p string) { phases = append(phases, p) })
 
 	st, err := s.NodeCARotationStatus(ctx, "admin")
-	if err != nil || st.Phase != NodeCAPhaseSteady || st.Generation != 0 || st.From != nil || st.To != nil || st.CutoverAvailable {
+	if err != nil || st.Phase != NodeCAPhaseSteady || st.Generation != 0 || st.From != nil || st.To != nil || st.Readiness != nil {
 		t.Fatalf("initial status %+v %v", st, err)
 	}
 	if st.Active == nil || st.Active.SPKISHA256 != hexID(c1.id.SPKISHA256) || len(st.VerifyOnly) != 1 || st.VerifyOnly[0].CertSHA256 != hexID(c2.id.CertSHA256) {
@@ -157,10 +157,12 @@ func TestNodeCARotationStageAbandonAndDurability(t *testing.T) {
 	if _, err = s.StageNodeCA(ctx, "admin", "AB"+hexID(c2.id.CertSHA256)[2:]); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("uppercase hash: %v", err)
 	}
-	if err = s.CutOverNodeCA(ctx, "viewer"); !errors.Is(err, ErrUnauthorized) {
+	if _, err = s.CutOverNodeCA(ctx, "viewer", hexID(c1.id.CertSHA256), hexID(c2.id.CertSHA256), nil); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("viewer cutover: %v", err)
 	}
-	wantRefusal(t, s.CutOverNodeCA(ctx, "admin"), ErrNodeCACutoverUnavailable)
+	// Nothing is staged: cut-over has no rotation to finish.
+	_, err = s.CutOverNodeCA(ctx, "admin", hexID(c1.id.CertSHA256), hexID(c2.id.CertSHA256), nil)
+	wantRefusal(t, err, ErrNodeCAPhase)
 
 	st, err = s.StageNodeCA(ctx, "admin", hexID(c2.id.CertSHA256))
 	if err != nil {
@@ -175,7 +177,10 @@ func TestNodeCARotationStageAbandonAndDurability(t *testing.T) {
 	if again, err := s.StageNodeCA(ctx, "admin", hexID(c2.id.CertSHA256)); err != nil || again.Generation != 1 || again.Phase != NodeCAPhaseStaged {
 		t.Fatalf("stage replay %+v %v", again, err)
 	}
-	wantRefusal(t, s.CutOverNodeCA(ctx, "admin"), ErrNodeCACutoverUnavailable)
+	// The enrolled node never reported the successor (K3 report), so the
+	// cut-over is refused (Q7).
+	_, err = s.CutOverNodeCA(ctx, "admin", hexID(c1.id.CertSHA256), hexID(c2.id.CertSHA256), nil)
+	wantRefusal(t, err, ErrNodeCANodesNotReady)
 
 	// REV_S3 nodes see nothing of the rotation: ca_pem stays the one active
 	// CA they pin, and the leaf is under it.
@@ -371,8 +376,8 @@ func TestNodeCARotationNeedsTrust(t *testing.T) {
 }
 
 // SEC-07: stage and retire each append one audit event in their own
-// transaction, with public identities only; replays and refusals append
-// nothing (design §6.1).
+// transaction, with public identities only; replays and refusals (a refused
+// cut-over too) append nothing (design §6.1).
 func TestNodeCARotationAudit(t *testing.T) {
 	_, db, ctx := fixture(t)
 	c1, c2 := newRotationCA(t), newRotationCA(t)
@@ -383,8 +388,9 @@ func TestNodeCARotationAudit(t *testing.T) {
 	if _, err := s.StageNodeCA(ctx, "admin", hexID(c2.id.CertSHA256)); err != nil {
 		t.Fatal(err)
 	}
-	wantRefusal(t, s.CutOverNodeCA(ctx, "admin"), ErrNodeCACutoverUnavailable)
-	_, err := s.RetireNodeCA(ctx, "admin", c2.pem)
+	_, err := s.CutOverNodeCA(ctx, "admin", hexID(c1.id.CertSHA256), hexID(c2.id.CertSHA256), []string{"0123456789abcdef0123456789abcdef"})
+	wantRefusal(t, err, ErrNodeCAExclusionUnknown)
+	_, err = s.RetireNodeCA(ctx, "admin", c2.pem)
 	wantRefusal(t, err, ErrNodeCAStillLoaded)
 	s = restart(t, db, c1)
 	for i := 0; i < 2; i++ {

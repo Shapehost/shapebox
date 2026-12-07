@@ -48,10 +48,11 @@ func TestNodeCARotationMigration(t *testing.T) {
 		`UPDATE node_ca_rotation SET from_ca_sha256=` + a:                                                     "node_ca_rotation_shape",
 		strings.Replace(staged, `to_spki_sha256=`+b, `to_spki_sha256=`+a, 1):                                  "node_ca_rotation_shape",
 		strings.Replace(staged, `to_ca_sha256=`+b, `to_ca_sha256=`+a, 1):                                      "node_ca_rotation_shape",
-		strings.Replace(staged, "phase='staged'", "phase='cut_over'", 1):                                      "node_ca_rotation_shape",
-		`DELETE FROM node_ca_rotation`:                                                                        "node_ca_rotation_append_only",
-		`INSERT INTO node_ca_retired VALUES(decode('aa','hex'),` + a + `,clock_timestamp(),'admin',1)`:        "node_ca_retired_spki_length",
-		`INSERT INTO node_ca_retired VALUES(` + a + `,decode('aa','hex'),clock_timestamp(),'admin',1)`:        "node_ca_retired_ca_length",
+		// cut_over_excluded (0097) is set so that only the 0079 shape fails.
+		strings.Replace(strings.Replace(staged, "phase='staged'", "phase='cut_over'", 1), "WHERE", ",cut_over_excluded='{}' WHERE", 1): "node_ca_rotation_shape",
+		`DELETE FROM node_ca_rotation`: "node_ca_rotation_append_only",
+		`INSERT INTO node_ca_retired VALUES(decode('aa','hex'),` + a + `,clock_timestamp(),'admin',1)`: "node_ca_retired_spki_length",
+		`INSERT INTO node_ca_retired VALUES(` + a + `,decode('aa','hex'),clock_timestamp(),'admin',1)`: "node_ca_retired_ca_length",
 	}
 	for q, constraint := range refused {
 		_, e := db.ExecContext(ctx, q)
