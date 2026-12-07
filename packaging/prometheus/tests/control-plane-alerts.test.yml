@@ -183,6 +183,43 @@ tests:
         alertname: AgentsCloudCheckpointSuspendRecoveryRequired
         exp_alerts: []
 
+  # An admitted suspend abort that does not settle fires after ten minutes
+  # (CKP-105 S4, review of #990); one that settles within them never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspend_aborting"}'
+        values: '0x4 1x40 0x20'
+      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspend_aborted"}'
+        values: '1x64'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentsCloudCheckpointSuspendAbortStuck
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AgentsCloudCheckpointSuspendAbortStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "An admitted checkpoint suspend abort has not settled"
+              description: "1 checkpoint(s) have been suspend_aborting for over ten minutes. The abort moved them out of suspending, so AgentsCloudCheckpointSuspendUnsettled no longer covers them; every hold stays charged until the node reports the helper's receipt or refusal (CKP-105 S4)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointsuspendabortstuck"
+      - eval_time: 31m
+        alertname: AgentsCloudCheckpointSuspendAbortStuck
+        exp_alerts: []
+
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspend_aborting"}'
+        values: '0x4 1x10 0x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentsCloudCheckpointSuspendAbortStuck
+        exp_alerts: []
+
   # A restore turns terminal (SNP-56): the hour-window gauge fires after one
   # minute and resolves once the window passes; zero never fires.
   - interval: 30s

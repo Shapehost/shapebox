@@ -1074,7 +1074,7 @@ durable disks remains a later extension (§11).
 - an old S in C2 is revoked and receives nothing;
 - the new states appear only in `machines` and `machine_checkpoints` rows that the strictly
   decoded node responses never carry for M′ or K. A response for M (on S) that carries a state
-  is a CLI read, where the state field is a plain string (`internal/machines/types.go:102`).
+  is a CLI read, where the state field is a plain string (`internal/machines/types.go:111`).
 
 ### 5.2 Target pull and verification
 
@@ -1216,7 +1216,7 @@ T's inventory binds T's boot only.
 **Teardown.** The CKP-02 plan acts only on journal-attributed objects
 ([failed-installation teardown](failed-installation-teardown.md)). Its frozen shapes fail closed on
 the new families, as #791 notes for its suffixes
-(`docs/design/checkpoint-post-pause-recovery.md:648-654`). The next teardown revision must bind
+(`docs/design/checkpoint-post-pause-recovery.md:650-656`). The next teardown revision must bind
 `relinquished` and import records explicitly.
 
 **Interrupted import.** An import abort (scope `linux_checkpoint_import_abort`) removes an
@@ -1228,7 +1228,7 @@ durable, and a new attempt can be admitted.
 **Sealed-import disposal.** A sealed import that was never claimed is not removed by the import
 abort. This happens, for example, when T reboots after seal and before claim. It is handled by a
 separate typed disposal (scope `linux_checkpoint_import_dispose`) under the same rules as other
-disposals (`docs/design/checkpoint-post-pause-recovery.md:749-754`). The helper, under the
+disposals (`docs/design/checkpoint-post-pause-recovery.md:751-756`). The helper, under the
 checkpoint owner lock:
 - verifies that the record is K's import for this attempt (`import.json` digest);
 - verifies that its ownership is version 3 in phase `imported` with **no** `Resume` claim. A
@@ -1331,12 +1331,12 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 
 - **New routes and DTOs only.** The bytes of `SuspendCommand`, `SuspendResult` and `ResumeCommand`
   do not change. `internal/revs3frozen` tests pin them, as #791 does
-  (`docs/design/checkpoint-post-pause-recovery.md:608-610`).
+  (`docs/design/checkpoint-post-pause-recovery.md:610-612`).
 - **No new field on an existing strictly decoded response.** The node agent decodes every
   `/v1/nodes/checkpoints/*` response with unknown fields refused
-  (`internal/nodeclient/checkpoint_io.go:138`, `internal/nodeclient/commands.go:118-120`), and
+  (`internal/nodeclient/checkpoint_io.go:139`, `internal/nodeclient/commands.go:118-120`), and
   those responses embed `machines.CheckpointOperation` (for example
-  `internal/nodeclient/checkpoint.go:1010`). `vmctl user checkpoint-command-hash` decodes the same
+  `internal/nodeclient/checkpoint.go:1047`). `vmctl user checkpoint-command-hash` decodes the same
   type strictly too (`internal/userclient/checkpoint_command_hash.go:176-177`). A `durability`
   field on `CheckpointOperation` would make every old node refuse every ordinary checkpoint
   completion during a rolling upgrade, and `omitempty` does not help, because the default
@@ -1364,7 +1364,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 | Old S after a C2 fence | revoked; it gets nothing. Its heartbeats are refused and recorded (§4.3) |
 | Old S, any CP state of M | no response that an S node decodes carries M's new states or any transfer field. M's states appear only in user routes, as a plain string (§5.1) |
 | New CP, old target | the target is not eligible (§3.2 rule 6) |
-| Old CP, new node | the new node routes answer 404, and the node logs and drops them (`docs/design/checkpoint-post-pause-recovery.md:617`) |
+| Old CP, new node | the new node routes answer 404, and the node logs and drops them (`docs/design/checkpoint-post-pause-recovery.md:619`) |
 | Old helper on new on-disk records (downgrade) | unknown families and ownership version 3 make the projection and the reboot inventory refuse. This fails closed |
 | Mixed DCM versions | a reader refuses an unknown DCM version or `protection.mode` (§2.5) |
 

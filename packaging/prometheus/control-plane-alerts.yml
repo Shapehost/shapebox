@@ -271,6 +271,17 @@ groups:
           description: "{{ $value }} checkpoint(s) are suspend_recovery_required: the helper's probe found a residue class that cannot be aborted back to running. Every hold stays charged until an operator settles it (CKP-105)."
           runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired
 
+      - alert: AgentsCloudCheckpointSuspendAbortStuck
+        expr: sum by (job, instance) (agents_cloud_checkpoints{state="suspend_aborting"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "An admitted checkpoint suspend abort has not settled"
+          description: "{{ $value }} checkpoint(s) have been suspend_aborting for over ten minutes. The abort moved them out of suspending, so AgentsCloudCheckpointSuspendUnsettled no longer covers them; every hold stays charged until the node reports the helper's receipt or refusal (CKP-105 S4)."
+          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointsuspendabortstuck
+
       - alert: AgentsCloudRevokedNodeHoldsCharged
         expr: sum by (job, instance) (agents_cloud_storage_holds_revoked_node) > 0
         for: 15m

@@ -45,7 +45,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-resume-retire" {
 		return h.checkpointResumeRetirementRequest(w, r, actor, p[0], p[2])
 	}
-	machine := len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && (p[3] == "suspend" || p[3] == "resume" || p[3] == "checkpoint-delete" || p[3] == "checkpoint-abort" || (p[3] == "checkpoint-cold-recover" || (p[3] == "checkpoint-cold-dispose" || (p[3] == "checkpoint-cold-recover-uncertain" || p[3] == "checkpoint-cold-recover-contained"))))
+	machine := len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && (p[3] == "suspend" || p[3] == "resume" || p[3] == "checkpoint-delete" || p[3] == "checkpoint-abort" || p[3] == "checkpoint-suspend-abort" || (p[3] == "checkpoint-cold-recover" || (p[3] == "checkpoint-cold-dispose" || (p[3] == "checkpoint-cold-recover-uncertain" || p[3] == "checkpoint-cold-recover-contained"))))
 	catalog := (len(p) == 3 || len(p) == 4) && p[0] != "" && p[1] == "checkpoints" && p[2] != ""
 	if !machine && !catalog {
 		return false
@@ -85,6 +85,10 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 			v, replay, e = h.machines.Suspend(r.Context(), actor, p[0], p[2], in.Key)
 		} else if p[3] == "checkpoint-abort" {
 			v, replay, e = h.machines.AbortCheckpointResume(r.Context(), actor, p[0], p[2], in.Key)
+		} else if p[3] == "checkpoint-suspend-abort" {
+			// CKP-105 follow-up S4: a project writer aborts a suspend that
+			// failed after its durable intent back to running.
+			v, replay, e = h.machines.AbortCheckpointSuspend(r.Context(), actor, p[0], p[2], in.Key)
 		} else if p[3] == "checkpoint-delete" {
 			v, replay, e = h.machines.DeleteCheckpointMachine(r.Context(), actor, p[0], p[2], in.Key)
 		} else {
@@ -122,7 +126,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 		machineError(w, e)
 	} else {
 		telemetry.Annotate(r.Context(), telemetry.Correlation{Machine: v.MachineID, Node: v.NodeID}, "checkpoint."+checkpointRouteAction(p))
-		writeJSON(w, 202, map[string]any{"checkpoint": v, "replayed": replay})
+		writeJSON(w, 202, map[string]any{"checkpoint": v.TenantView(), "replayed": replay})
 	}
 	return true
 }
@@ -162,7 +166,7 @@ func isNodeCheckpointRoute(path string) bool {
 		return true
 	case "/v1/nodes/checkpoints/suspend-residue-next", "/v1/nodes/checkpoints/suspend-residue-authorize", "/v1/nodes/checkpoints/suspend-residue-complete":
 		return true
-	case "/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/resume-failure", "/v1/nodes/checkpoints/suspend-failure", "/v1/nodes/checkpoints/suspend-recovery-probe", "/v1/nodes/checkpoints/suspend-recovery-observed", "/v1/nodes/checkpoints/damage-probe", "/v1/nodes/checkpoints/damage-observed", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
+	case "/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/resume-failure", "/v1/nodes/checkpoints/suspend-failure", "/v1/nodes/checkpoints/suspend-recovery-probe", "/v1/nodes/checkpoints/suspend-recovery-observed", "/v1/nodes/checkpoints/damage-probe", "/v1/nodes/checkpoints/damage-observed", "/v1/nodes/checkpoints/suspend-abort-authorize", "/v1/nodes/checkpoints/suspend-abort-complete", "/v1/nodes/checkpoints/suspend-abort-refuse", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
 		return true
 	}
 	return false
@@ -379,6 +383,22 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 		}
 		return true
 	}
+	if r.URL.Path == "/v1/nodes/checkpoints/suspend-abort-refuse" {
+		// CKP-105 follow-up S4: the helper's typed, final refusal of the
+		// node's own suspend abort. The checkpoint is held.
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var in machines.SuspendAbortRefusalReport
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.RefuseCheckpointSuspendAbort(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"checkpoint": v, "replayed": replay})
+		}
+		return true
+	}
 	if r.URL.Path == "/v1/nodes/checkpoints/recovery-probe" {
 		var in struct {
 			OperationID   string `json:"operation_id"`
@@ -430,6 +450,13 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 			return true
 		}
 		switch r.URL.Path {
+		case "/v1/nodes/checkpoints/suspend-abort-authorize":
+			g, e := h.machines.AuthorizeCheckpointSuspendAbort(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"grant": g})
+			}
 		case "/v1/nodes/checkpoints/abort-authorize":
 			g, e := h.machines.AuthorizeCheckpointAbort(r.Context(), leaf, in.CheckpointID, in.CommandSHA256)
 			if e != nil {
@@ -479,6 +506,12 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	var replay bool
 	var e error
 	switch r.URL.Path {
+	case "/v1/nodes/checkpoints/suspend-abort-complete":
+		var in hostruntime.SuspendAbortResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e = h.machines.CompleteCheckpointSuspendAbort(r.Context(), leaf, in)
 	case "/v1/nodes/checkpoints/abort-complete":
 		var in hostruntime.CheckpointAbortResult
 		if !decodeCheckpointCleanup(w, r, &in) {
@@ -543,7 +576,7 @@ func decodeCheckpointCleanup(w http.ResponseWriter, r *http.Request, value any) 
 func checkpointRouteAction(p []string) string {
 	if len(p) == 4 {
 		switch p[3] {
-		case "suspend", "resume", "checkpoint-abort", "checkpoint-delete", "collect", "cancel", "discovery-refresh":
+		case "suspend", "resume", "checkpoint-abort", "checkpoint-suspend-abort", "checkpoint-delete", "collect", "cancel", "discovery-refresh":
 			return p[3]
 		}
 	}
