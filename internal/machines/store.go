@@ -48,18 +48,18 @@ func capacityValid(c Capacity) bool {
 }
 func usage(ctx context.Context, tx *sql.Tx, column, key string) (Quota, error) {
 	if column == "project_id" {
-		return projectUsage(ctx, tx, key)
+		return projectQuotaUsage(ctx, tx, key)
 	}
 	return usageWhere(ctx, tx, column+`=$1`, key)
 }
 
-// projectUsage is a project's quota charge: its reserved capacity less the
+// projectQuotaUsage is a project's quota charge: its reserved capacity less the
 // holds of machines awaiting an operator's disposal of a damaged checkpoint
 // (CKP-10 S2, owner decision Q7). Those are charged to the platform account:
 // the rows stay unreleased, so node and fleet accounting (usageWhere by
 // node_id or TRUE) keep counting them and no deletion receipt can stand for
 // storage an operator still holds (§4.2).
-func projectUsage(ctx context.Context, tx *sql.Tx, project string) (Quota, error) {
+func projectQuotaUsage(ctx context.Context, tx *sql.Tx, project string) (Quota, error) {
 	q, e := usageWhere(ctx, tx, `project_id=$1`, project)
 	if e != nil {
 		return q, e

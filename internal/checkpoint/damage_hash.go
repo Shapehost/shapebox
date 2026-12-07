@@ -52,8 +52,12 @@ const (
 	damageHashChunk  = 1 << 20
 )
 
-// damageHashMinAge is a variable only so tests can avoid sleeping.
-var damageHashMinAge = time.Second
+// damageHashMinAge and damageHashClock are variables only so tests can
+// avoid sleeping and place the budget deterministically.
+var (
+	damageHashMinAge = time.Second
+	damageHashClock  = time.Now
+)
 
 type damageHashKey struct {
 	dev, ino, nlink     uint64
@@ -177,7 +181,7 @@ func DamageHashFile(ctx context.Context, f *os.File, st *unix.Stat_t) (string, i
 			save()
 			return "", offset, e
 		}
-		if !stop.IsZero() && !time.Now().Before(stop) {
+		if !stop.IsZero() && !damageHashClock().Before(stop) {
 			save()
 			return "", offset, ErrDamageHashIncomplete
 		}

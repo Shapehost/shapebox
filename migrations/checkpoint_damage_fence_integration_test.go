@@ -58,7 +58,10 @@ func TestCheckpointDamageFenceMigration(t *testing.T) {
 	}
 	// Every value the old constraints admitted is still admitted, and the
 	// new values are added.
-	for _, c := range []struct{ old, now string, added []string }{
+	for _, c := range []struct {
+		old, now string
+		added    []string
+	}{
 		{oldStates, constraint("machine_checkpoints", "machine_checkpoints_state_check"), []string{"'damage_fencing'", "'damage_fenced'"}},
 		{oldObserved, constraint("machines", "machines_observed_state_check"), []string{"'checkpoint_damaged'", "'checkpoint_lost'", "'awaiting_operator_disposal'"}},
 		{oldEvents, constraint("outbox_events", "outbox_events_event_type_check"), []string{"'machine.checkpoint_damaged'"}},
