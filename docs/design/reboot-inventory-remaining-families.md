@@ -67,7 +67,7 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
 | F14 | **#635 prune.** Only D3 form (a), an ordinary stop, is implemented. An owner with any `persistent-checkpoints` record, or a non-empty `persistent-restarts`, is kept `owner_fenced`. A restore's stage-shaped set is kept (`restore`). | `internal/hostruntime/tenant_network_retention.go:25-31`, `:45-48`, `internal/hostruntime/tenant_network_retention_linux.go:556-563`, `docs/tenant-network-pool-retention.md:17-20` |
 | F15 | **`persistent-restarts` has no writer.** It first appeared as a reader in `87db3d46`. The forwarding drain verifier accepts it empty and refuses any entry. The cold launch, cold contained and cold disposal managers refuse it. | `internal/serviceinstall/forwarding_runtime_linux.go:524-529`, `internal/hostruntime/checkpoint_cold_launch_manager.go:57`, `internal/hostruntime/checkpoint_cold_disposal_manager.go:13` |
 | F16 | Deleted owners. Decision B (refuse checkpoint history) belongs to design review. Decision A (CKP-38) is the user's, but the class may be implemented before it: only the register row waits. | `docs/reboot-deleted-owner-registration.md:70-74`, `:522-526` |
-| F17 | Cold recovery from an old-boot checkpoint pair is S6b, gated on Q6, a security decision for the human owner. | `docs/design/checkpoint-damaged-recovery.md:279`, `:339-342`, `:571-573` |
+| F17 | Cold recovery from an old-boot checkpoint pair is S6b, gated on Q6, a security decision for the human owner. | `docs/design/checkpoint-damaged-recovery.md:283`, `:343-346`, `:575-577` |
 
 ## 2. Constraints
 

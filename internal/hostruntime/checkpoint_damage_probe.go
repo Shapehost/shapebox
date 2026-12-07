@@ -78,14 +78,19 @@ func (o CheckpointDamageObservation) SHA256() string {
 }
 
 // ProbeCheckpointDamage answers a damage probe for the owner of q.Resume's
-// source. It borrows the owner's manager exactly as the refusal probe does
-// (the same route binding, busy set and lifecycle lock) and changes nothing.
+// source. It borrows the owner's manager with the refusal probe's route
+// binding, busy set, other-alias exclusion and lifecycle lock, but through
+// the damage admission (CKP-117): the probed capture's own publication
+// metadata need not read, because that is often the damage being diagnosed.
+// It changes nothing: the admission's projection and the manager's
+// diagnosis read the store under checkpoint.ReadOnlyContext, so no orphan
+// sweep and no store mutation.
 func (f *PersistentFleet) ProbeCheckpointDamage(ctx context.Context, q CheckpointDamageProbe) (CheckpointDamageObservation, error) {
 	var z CheckpointDamageObservation
 	if !q.ValidAt(time.Now().UTC()) {
 		return z, ErrInvalid
 	}
-	m, done, call, err := f.checkpointPrelaunchManager(ctx, q.Resume)
+	m, done, call, err := f.checkpointDamageProbeManager(ctx, q.Resume)
 	if err != nil {
 		return z, err
 	}
@@ -97,6 +102,7 @@ func (f *PersistentFleet) ProbeCheckpointDamage(ctx context.Context, q Checkpoin
 // ProbeCheckpointDamage diagnoses q's checkpoint under the lifecycle lock,
 // the lock a Resume claims under, so no claim or retirement runs during it.
 func (m *PersistentManager) ProbeCheckpointDamage(ctx context.Context, q CheckpointDamageProbe) (CheckpointDamageObservation, error) {
+	ctx = checkpoint.ReadOnlyContext(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var z CheckpointDamageObservation
