@@ -22,7 +22,7 @@ proof is the fault matrices with a fake kernel side
 (`internal/hostruntime/persistent_create_interrupt_linux_test.go`). This
 window runs the same kill points against the production proofs that the
 matrices do not reach: `inspectRecoveryResourcesLocation`, `recoveryDead`
-and `recoveryEmptyCgroup` (`docs/lnx-01-interrupted-create.md:264-267`).
+and `recoveryEmptyCgroup` (`docs/lnx-01-interrupted-create.md:291-294`).
 
 Do not edit the frozen `m5-*.md` runbooks. Never reboot lab02 in this window.
 
@@ -55,7 +55,7 @@ A refusal ends install A early and moves LW14 forward:
 The second matters for timing. `writeExclusive` creates the record's final
 name with `O_EXCL` first, then writes, fsyncs and closes it
 (`internal/hostruntime/journal.go:215-250`). Ownership records do the same
-(`internal/hostruntime/persistent_ownership.go:215-239`). So a record exists
+(`internal/hostruntime/persistent_ownership.go:226-250`). So a record exists
 **empty** for a moment. A kill timed to the record's appearance would often
 open W2. The trigger below therefore waits for the record to be closed after
 its write, and checks that it is non-empty, before it kills.
@@ -77,7 +77,7 @@ lists the power-loss kill points for LW13 and runs none of them.
 | P-2 | Only fixture machines exist on lab02 | delegate | a helper kill kills every VMM in the unit (no `KillMode`; [INS-04 map (b) 1](../ins-04-oom-capacity.md#b-the-helper-itself-is-oom-killed)) |
 | P-3 | **Gap G1 closed**: the trigger payload, committed, tested and pinned | delegate drafts, independent review | see [Gaps](#gaps-before-this-window-can-run) |
 | P-4 | **Gap G2 closed**: the absence-observation payload, committed, tested and pinned | delegate drafts, independent review | read-only |
-| P-5 | One fixture project `P` with a template for each network mode: `isolated_no_nic` and `restricted_ipv4_egress` | delegate | the matrices cover `create-isolated` and `create-restricted` (`docs/lnx-01-interrupted-create.md:243-244`) |
+| P-5 | One fixture project `P` with a template for each network mode: `isolated_no_nic` and `restricted_ipv4_egress` | delegate | the matrices cover `create-isolated` and `create-restricted` (`docs/lnx-01-interrupted-create.md:270-271`) |
 | P-6 | §L and §O payloads committed, tested and pinned ([Pins of the LW4 payloads](#pins-of-the-lw4-payloads)) | delegate drafts, independent review | `lw4-mem-balloon.sh` (mutating), `lw4-ops10-observe.sh` (read-only); unit tests on a fake tree only, not run on any host |
 | P-7 | The node's `metrics_listen` is set (for §O) | delegate | if not, §O is "not configured"; §L still runs |
 

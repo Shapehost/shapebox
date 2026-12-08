@@ -35,7 +35,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   possibly not durable. This is the same defect shape as
   [LNX-09](security/findings-register.md#lnx-09).
 - `interruptedStartAbsent` validates the operation id before it joins host
-  paths (`persistent_recovery_linux.go:631`, `TestHostPathInventoryGuard`).
+  paths (`persistent_recovery_linux.go:649`, `TestHostPathInventoryGuard`).
 - **Tenant network retention.** The pool prune tombstones the allocations of
   owners with D3 evidence: a valid `persistent/X.stopped.json`. Interrupted-create
   recovery runs its absence proof, validation and drain only while that terminal
@@ -72,8 +72,8 @@ replays the existing route. "Recovery" means explicit operator recovery
 | 6 | Start intent | `persistent.go:195` | `persistent/<id>.intent.json` | Recovery: resource absence proved, nothing removed. **Before this change** no recovery path existed | as 3 | Intent lost → retry; durable → recovery |
 | 7 | Session dirs, pinned binaries, jail, reflinked disks + dir barrier | `persistent_linux.go:159`, `:178`, `:227`, `:233`, `:241` | `persistent-disks/<id>/…` | Recovery; disks retained, then removed by ordinary deletion | as 3 | as 6; disk bytes not used by recovery |
 | 8 | Network namespace; network claim, host veth, nft table, TAP (restricted); cgroup | `persistent_linux.go:273`, `:296` (`network_pool_linux.go:991`, `:1010`, `:1030`), `:303` | pool claim; kernel objects | **Refused** ([LNX-18](security/findings-register.md#lnx-18)): the objects have no pinned identity yet | as 3 | Kernel objects gone at reboot; cross-boot is [LNX-02](security/findings-register.md#lnx-02) |
-| 9 | Prepared ownership | `persistent_linux.go:326` → `persistent_ownership_linux.go:188` | `persistent-ownership/<id>.prepared.json` | Recovery: the pinned cgroup must be empty or gone; drain | as 3 | as 8 |
-| 10 | Spawn the jailer/VMM in the cgroup; launched record | `persistent_linux.go:341`, `:376` → `persistent_ownership_linux.go:283` | `.launched.json` | Recovery refuses while a VMM is alive in the pinned cgroup. The operator stops it (recovery never signals), then recovery drains | as 3 | as 8 |
+| 9 | Prepared ownership | `persistent_linux.go:326` → `persistent_ownership_linux.go:204` | `persistent-ownership/<id>.prepared.json` | Recovery: the pinned cgroup must be empty or gone; drain | as 3 | as 8 |
+| 10 | Spawn the jailer/VMM in the cgroup; launched record | `persistent_linux.go:341`, `:376` → `persistent_ownership_linux.go:299` | `.launched.json` | Recovery refuses while a VMM is alive in the pinned cgroup. The operator stops it (recovery never signals), then recovery drains | as 3 | as 8 |
 | 11 | Configure and boot over the API | `persistent_linux.go:420` | none | as 10 | as 3 | as 8 |
 | 12 | Started record | `persistent.go:225` | `persistent/<id>.started.json` | Existing owner-lost recovery (started path). A running VMM is never adopted | Agent reports the runtime (`nodeclient/runtime.go:112`) | as 8 |
 
@@ -82,6 +82,33 @@ A zero-length route, intent or started record is the poisoned form that
 ([LNX-19](security/findings-register.md#lnx-19)). A zero-length ownership record
 never committed, so recovery treats it as absent
 (`persistent_recovery_interrupted.go:272`).
+
+### Namespace identity (LNX-22)
+
+The prepared record pins the network namespace by its nsfs `(dev, inode)`
+and, since [LNX-22](security/findings-register.md#lnx-22), by its network
+namespace cookie (`namespace_cookie`). The kernel reuses namespace inode
+numbers once a namespace is freed, so a namespace bound later at the same
+`/run/netns/ac-persistent-<id>` name could carry the pinned pair. The cookie
+is taken from a per-boot 64-bit counter when the namespace is created and is
+never handed out again (kernel 5.14 and later; the nsfs `NS_GET_ID` ioctl is
+not in 6.8). `prepareOwnership` reads it from a socket made inside the
+namespace (`ownershipNamespace`, `netnsCookieFD`), and every recovery that
+finds the name (`recoveryResources.pinNamespace`, which interrupted-create,
+started-owner, ordinary-resume, checkpoint and contained recovery share)
+refuses a namespace whose cookie differs. While recovery holds the
+namespace, its inode number cannot be reused, so the later unused, alias and
+drain checks by `(dev, inode)` name the same namespace.
+
+- Records written by older helpers (REV_S5 and earlier) have no cookie. The
+  field is omitted, so their bytes and SHA-256 are unchanged, and recovery
+  keeps the `(dev, inode)` check alone for them, as before.
+- An older helper cannot read a record with a cookie (unknown field) and
+  fails closed (recovery required).
+- When the name is absent, recovery still refuses while any process or
+  descriptor reaches a namespace with the pinned `(dev, inode)`, even an
+  unrelated one with a reused number. That side fails closed and is a
+  liveness limit only.
 
 ## Windows W1 and W2: owner decision N3
 

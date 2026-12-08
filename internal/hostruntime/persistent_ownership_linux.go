@@ -111,6 +111,29 @@ func ownershipProcObject(path string, flags int) (ObjectIdentity, unix.Stat_t, e
 	return ownershipObjectFD(fd)
 }
 
+// ownershipNamespace pins the root-owned network namespace bound at path:
+// its nsfs (dev, inode) and its never-reused namespace cookie (LNX-22,
+// persistent_namespace_cookie_linux.go), read from the same descriptor.
+func ownershipNamespace(path string) (ObjectIdentity, uint64, error) {
+	fd, e := openOwnershipPath(path, unix.O_RDONLY)
+	if e != nil {
+		return ObjectIdentity{}, 0, e
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	ns, st, e := ownershipObjectFD(fd)
+	var fs unix.Statfs_t
+	fse := unix.Fstatfs(fd, &fs)
+	if e != nil || fse != nil || fs.Type != unix.NSFS_MAGIC || st.Uid != 0 || st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return ObjectIdentity{}, 0, ErrRecoveryRequired
+	}
+	cookie, e := namespaceCookie(f)
+	if e != nil {
+		return ObjectIdentity{}, 0, e
+	}
+	return ns, cookie, nil
+}
+
 func (s *persistentSession) prepareOwnership(ctx context.Context, commandSHA string, cgroupFD *os.File) error {
 	if os.Geteuid() != 0 || s.jailfd < 0 || cgroupFD == nil || !digestPattern.MatchString(commandSHA) {
 		return ErrRecoveryRequired
@@ -161,16 +184,9 @@ func (s *persistentSession) prepareOwnership(ctx context.Context, commandSHA str
 	if e != nil || same != cg {
 		return ErrRecoveryRequired
 	}
-	fd, e = openOwnershipPath(s.ns, unix.O_RDONLY)
+	ns, nsCookie, e := ownershipNamespace(s.ns)
 	if e != nil {
 		return e
-	}
-	ns, nst, e := ownershipObjectFD(fd)
-	var fs unix.Statfs_t
-	fse := unix.Fstatfs(fd, &fs)
-	unix.Close(fd)
-	if e != nil || fse != nil || fs.Type != unix.NSFS_MAGIC || nst.Uid != 0 || nst.Mode&unix.S_IFMT != unix.S_IFREG {
-		return ErrRecoveryRequired
 	}
 	helper, e := ownershipProcess(os.Getpid())
 	if e != nil {
@@ -184,7 +200,7 @@ func (s *persistentSession) prepareOwnership(ctx context.Context, commandSHA str
 	if e != nil {
 		return e
 	}
-	r := PersistentOwnership{NetworkMode: persistentNetworkMode(s.p), NetworkClaimSHA256: networkHash, Version: 1, Scope: "persistent_linux_ownership", OperationID: s.id, CommandSHA256: commandSHA, ProfileSHA256: profileHash(s.p), RuntimeProfileSHA256: s.p.RuntimeShape().SHA256(), RuntimeUID: s.p.UID, RuntimeGID: s.p.GID, BootID: strings.TrimSpace(string(boot)), Helper: helper, Work: work, Jail: jail, RootDisk: root, DataDisk: data, Cgroup: cg, Namespace: ns, RootSize: rootSize, DataSize: dataSize, PreparedAtUTC: time.Now().UTC()}
+	r := PersistentOwnership{NetworkMode: persistentNetworkMode(s.p), NetworkClaimSHA256: networkHash, Version: 1, Scope: "persistent_linux_ownership", OperationID: s.id, CommandSHA256: commandSHA, ProfileSHA256: profileHash(s.p), RuntimeProfileSHA256: s.p.RuntimeShape().SHA256(), RuntimeUID: s.p.UID, RuntimeGID: s.p.GID, BootID: strings.TrimSpace(string(boot)), Helper: helper, Work: work, Jail: jail, RootDisk: root, DataDisk: data, Cgroup: cg, Namespace: ns, NamespaceCookie: nsCookie, RootSize: rootSize, DataSize: dataSize, PreparedAtUTC: time.Now().UTC()}
 	if e = writePersistentPrepared(s.p.Workspace, r); e != nil {
 		return e
 	}
