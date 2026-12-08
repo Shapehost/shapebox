@@ -96,7 +96,7 @@ must ship in the same release (§3).
    challenge refused by control plane (HTTP 409)`.
 3. On every later heartbeat the agent sends the same key, which is refused
    again. No new row and no new archive are written.
-4. `RotationDue`/`Rotate` (`cmd/node-agent/main.go:606`, `nodeclient/rotation.go:270-288`) run before
+4. `RotationDue`/`Rotate` (`cmd/node-agent/main.go:606`, `nodeclient/rotation.go:268-286`) run before
    the heartbeat and never consult qualification. `enrollment/rotation.go`
    has no row cap. **The certificate keeps rotating.**
 5. Within 15 minutes of the last acceptance (`internal/enrollment/qualification.go:190`), the CP
@@ -251,7 +251,7 @@ Three paths reach it:
 | Option | Verdict |
 | --- | --- |
 | **A. CP retention of superseded rows with continuity anchors, plus node-local archive retention** | **Recommended** |
-| B. Per-epoch cap (`count … AND epoch=$current`) | **Rejected.** The CP epoch moves only on a generation change (`internal/enrollment/store.go:372`) or a certificate recovery (`internal/enrollment/certificate_recovery.go:249`). Renewals on one generation share an epoch, so the cap is still reached after 10.3 days |
+| B. Per-epoch cap (`count … AND epoch=$current`) | **Rejected.** The CP epoch moves only on a generation change (`internal/enrollment/store.go:383`) or a certificate recovery (`internal/enrollment/certificate_recovery.go:249`). Renewals on one generation share an epoch, so the cap is still reached after 10.3 days |
 | C. Rolling-rate cap (for example ≤ 256 new challenges per 24 h) instead of a lifetime cap | Useful **with** A, as the abuse bound the lifetime cap was standing in for. On its own the table still grows without bound |
 | D. Longer acceptance validity | Only postpones the cap, and weakens readiness freshness. Rejected |
 

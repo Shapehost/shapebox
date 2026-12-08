@@ -170,7 +170,7 @@ report the transition's target generation:
 - cleanup: `internal/machines/checkpoint_transition_cleanup.go:96`.
 
 A heartbeat that changes the reported generation also clears the qualification
-(`internal/enrollment/store.go:372`), so the node would need a fresh accepted
+(`internal/enrollment/store.go:383`), so the node would need a fresh accepted
 qualification of a generation that carries the old boot ID. A new transition cannot
 target the post-reboot generation from a pre-reboot checkpoint either, because the
 `BootID` difference fails `ValidateCheckpointTransitionDiff` (F1).
@@ -625,7 +625,7 @@ set must keep `FOR UPDATE OF m,r`.
 3. **Independently, delivery would need the old boot's generation to be current again**
    (F4): `n.reported_generation = target` and an accepted qualification of it. This is
    defense in depth. It is not the primary argument, because the reported generation is
-   node-asserted (`internal/enrollment/store.go:368-372`).
+   node-asserted (`internal/enrollment/store.go:379-383`).
 4. **The host holds nothing for the attempt.**
    - The graph is the complete inventory: every regular file is a node, or the inventory
      refuses (`internal/hostruntime/reboot_inventory_linux.go:344-349`).

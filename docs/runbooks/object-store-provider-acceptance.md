@@ -28,7 +28,7 @@ The delegate records each answer verbatim and stops if one is missing.
 
 | ID | Decision | Brief recommendation | Form |
 | --- | --- | --- | --- |
-| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:241`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
+| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:244`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
 | OBJ-2 | TLS: server certificate and CA for the provider endpoint | a lab CA whose certificate the node pins with `ca_file` | the public CA PEM's SHA-256 |
 | OBJ-3 | Versioning required, object lock for the publication bucket, noncurrent-version retention | versioning required; object lock only for the audit-anchor bucket | yes/no for each; retention days |
 | OBJ-4 | Credentials | three roles plus a separate test administrator, never shown in chat or Git | entered through the secret prompt into root-only files |
@@ -111,7 +111,7 @@ the TLS mode (above).
    ([bucket-protection check](../operator/bucket-protection.md#bucket-protection-check)).
 2. In release N's node configuration set `"publication_bucket_check": true`
    (`internal/nodeclient/client.go:63`). Both settings require
-   `publication_reconciliation` (`internal/nodeclient/client.go:277`). This is
+   `publication_reconciliation` (`internal/nodeclient/client.go:279`). This is
    a reviewed config change and node restart, done before the window.
 3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for

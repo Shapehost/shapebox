@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/nodepki"
@@ -18,9 +19,18 @@ import (
 
 var caSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// errCutoverUnavailable is what vmctl prints for the server's typed
-// cutover_unavailable refusal.
-var errCutoverUnavailable = errors.New("node-ca-rotation cutover is not available until OPS-05 K3 (node trust-set report) and the laggard policy (Q7) are built; see docs/operator/nodes.md#node-ca-rotation")
+// errNodesNotReady is what vmctl prints for the server's typed
+// nodes_not_ready refusal.
+var errNodesNotReady = errors.New("node-ca-rotation cutover refused: a non-revoked node does not report the successor CA as trusted; vmctl user node-ca-rotation status lists the laggards; stage the CA on them (vmctl node trust-stage) or name them with --exclude; see docs/operator/nodes.md#node-ca-rotation")
+
+// nodeIDPattern is a node ID: 32 lowercase hex characters.
+var nodeIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// stringList is a repeatable string flag.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 // userNodeCARotationCommand wraps the node CA rotation API (OPS-05 K2b,
 // docs/design/authority-key-rotation.md §2.7). Administrators only.
@@ -28,9 +38,10 @@ var errCutoverUnavailable = errors.New("node-ca-rotation cutover is not availabl
 //	vmctl user node-ca-rotation status
 //	vmctl user node-ca-rotation stage --verify-ca-sha256 H
 //	vmctl user node-ca-rotation retire --ca-cert FILE --confirm H
-//	vmctl user node-ca-rotation cutover     (refused: needs K3)
+//	vmctl user node-ca-rotation cutover --from-ca-sha256 H1 --to-ca-sha256 H2 [--exclude NODE]...
 //
-// stage and retire are compare-and-set on the server and repeat safely.
+// stage, cutover and retire are compare-and-set on the server and repeat
+// safely.
 func userNodeCARotationCommand(args []string, out io.Writer) error {
 	if len(args) < 2 {
 		return errors.New("usage: vmctl user node-ca-rotation status|stage|retire|cutover [flags]")
@@ -46,21 +57,40 @@ func userNodeCARotationCommand(args []string, out io.Writer) error {
 	verify := f.String("verify-ca-sha256", "", "SHA-256 of the DER of the loaded verify-only node CA certificate")
 	retireCert := f.String("ca-cert", "", "public certificate PEM of the node CA to retire")
 	confirm := f.String("confirm", "", "SHA-256 of the DER of the node CA to retire; retirement cannot be undone")
+	fromCA := f.String("from-ca-sha256", "", "SHA-256 of the DER of the rotation's source CA (cutover)")
+	toCA := f.String("to-ca-sha256", "", "SHA-256 of the DER of the rotation's successor CA (cutover)")
+	var exclude stringList
+	f.Var(&exclude, "exclude", "node ID the cut-over excludes as an accepted loss (repeatable)")
 	if f.Parse(args[2:]) != nil || f.NArg() != 0 {
 		return errors.New("invalid node-ca-rotation " + action + " flags")
 	}
 	var caPEM []byte
+	cutoverFlags := *fromCA != "" || *toCA != "" || len(exclude) > 0
 	switch action {
-	case "status", "cutover":
-		if *verify != "" || *retireCert != "" || *confirm != "" {
+	case "status":
+		if *verify != "" || *retireCert != "" || *confirm != "" || cutoverFlags {
 			return errors.New("node-ca-rotation " + action + " takes no rotation flags")
 		}
+	case "cutover":
+		if *verify != "" || *retireCert != "" || *confirm != "" {
+			return errors.New("node-ca-rotation cutover takes only --from-ca-sha256, --to-ca-sha256 and --exclude")
+		}
+		if !caSHA256Pattern.MatchString(*fromCA) || !caSHA256Pattern.MatchString(*toCA) || *fromCA == *toCA {
+			return errors.New("node-ca-rotation cutover requires --from-ca-sha256 and --to-ca-sha256, two different values of 64 lowercase hex characters, as status shows them")
+		}
+		seen := map[string]bool{}
+		for _, n := range exclude {
+			if !nodeIDPattern.MatchString(n) || seen[n] {
+				return errors.New("node-ca-rotation cutover --exclude takes distinct node IDs of 32 lowercase hex characters")
+			}
+			seen[n] = true
+		}
 	case "stage":
-		if !caSHA256Pattern.MatchString(*verify) || *retireCert != "" || *confirm != "" {
+		if !caSHA256Pattern.MatchString(*verify) || *retireCert != "" || *confirm != "" || cutoverFlags {
 			return errors.New("node-ca-rotation stage requires --verify-ca-sha256 with 64 lowercase hex characters")
 		}
 	case "retire":
-		if *retireCert == "" || *verify != "" || !caSHA256Pattern.MatchString(*confirm) {
+		if *retireCert == "" || *verify != "" || !caSHA256Pattern.MatchString(*confirm) || cutoverFlags {
 			return errors.New("node-ca-rotation retire requires --ca-cert FILE and --confirm with the certificate's DER SHA-256; retirement is permanent")
 		}
 		raw, e := readBounded(*retireCert, nodepki.MaxPEMBytes)
@@ -95,11 +125,11 @@ func userNodeCARotationCommand(args []string, out io.Writer) error {
 	case "retire":
 		result, e = c.RetireNodeCA(ctx, caPEM)
 	default:
-		result, e = c.CutOverNodeCA(ctx)
+		result, e = c.CutOverNodeCA(ctx, *fromCA, *toCA, exclude)
 	}
 	var api *userclient.APIError
-	if errors.As(e, &api) && api.Code == "cutover_unavailable" {
-		return errCutoverUnavailable
+	if errors.As(e, &api) && api.Code == "nodes_not_ready" {
+		return errNodesNotReady
 	}
 	if e != nil {
 		return e

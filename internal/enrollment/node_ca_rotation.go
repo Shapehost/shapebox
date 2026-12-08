@@ -5,6 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/audit"
@@ -18,9 +21,12 @@ import (
 // next phase and refuses with a typed error if it is not met.
 //
 // Phases: steady is R0 (and R4 again after retire), staged is R1, cut_over is
-// R2. R3 is not stored: it is the drain predicate read by retire. Cut-over is
-// not available in K2b (ErrNodeCACutoverUnavailable): it needs the node
-// trust-set report of K3 and the laggard policy (Q7).
+// R2. R3 is not stored: it is the drain predicate read by retire. Cut-over
+// (K3, owner decision 2026-12-05 K4 Q7) is refused until every non-revoked
+// node reports the successor CA as an active member of its trust set
+// (nodepki.NodeCATrustReport, heartbeat capability node_ca_trust), except
+// nodes the administrator names as exclusions; the exclusions are recorded
+// with the cut-over (migration 0097) and in its audit events.
 const (
 	NodeCAPhaseSteady  = "steady"
 	NodeCAPhaseStaged  = "staged"
@@ -62,9 +68,16 @@ var (
 	ErrNodeCANotDrained = rotationRefusal("ca_not_drained")
 	// ErrNodeCARetired: the CA's key is already retired.
 	ErrNodeCARetired = rotationRefusal("ca_retired")
-	// ErrNodeCACutoverUnavailable: cut-over is not built (K2b). It needs
-	// K3's node trust-set report and the laggard policy (Q7).
-	ErrNodeCACutoverUnavailable = rotationRefusal("cutover_unavailable")
+	// ErrNodeCANodesNotReady: cut-over found a non-revoked node, not named
+	// as an exclusion, whose latest trust report does not list the
+	// successor CA as active (design §2.6, Q7). status lists them.
+	ErrNodeCANodesNotReady = rotationRefusal("nodes_not_ready")
+	// ErrNodeCAExclusionUnknown: an exclusion names no non-revoked node.
+	ErrNodeCAExclusionUnknown = rotationRefusal("exclusion_unknown_node")
+	// ErrNodeCAActiveNotSource: cut-over runs on a control plane whose
+	// active CA is not the rotation's source, or whose verify-only CAs do
+	// not include the successor (restart with the staged configuration).
+	ErrNodeCAActiveNotSource = rotationRefusal("active_ca_not_source")
 	// ErrNodeCATrustUnknown: the store was built without the loaded trust
 	// set, so it cannot check a rotation precondition.
 	ErrNodeCATrustUnknown = rotationRefusal("trust_set_unknown")
@@ -123,14 +136,96 @@ type NodeCARotationStatus struct {
 	// Retired is the newest maxRetiredRows retired CAs.
 	Retired          []NodeCARetiredView `json:"retired"`
 	RetiredTruncated bool                `json:"retired_truncated"`
-	// CutoverAvailable is false in K2b.
-	CutoverAvailable bool `json:"cutover_available"`
+	// Excluded is the exclusions recorded with the cut-over (cut_over only).
+	Excluded []string `json:"excluded"`
+	// Readiness is the trust-report readiness of the successor CA (staged
+	// and cut_over only).
+	Readiness *NodeCAReadiness `json:"readiness,omitempty"`
+}
+
+// NodeCAReadiness counts the non-revoked nodes by their latest node_ca_trust
+// report of the successor CA (design §2.4 "Reporting", §2.6).
+type NodeCAReadiness struct {
+	Nodes int64 `json:"nodes"`
+	Ready int64 `json:"ready"`
+	// Laggards are the first maxLaggardRows nodes that are not ready, by
+	// node ID, with why.
+	Laggards          []NodeCALaggard `json:"laggards"`
+	LaggardsTruncated bool            `json:"laggards_truncated"`
+}
+
+// NodeCALaggard is a node that does not report the successor CA as active.
+// Reason is "no_report" (no node_ca_trust capability, for example a pre-K3
+// agent), "unknown_report" (a report version this release does not read, or
+// one it cannot parse) or "not_trusted" (a report without the successor CA
+// as an active member).
+type NodeCALaggard struct {
+	NodeID string `json:"node_id"`
+	Reason string `json:"reason"`
 }
 
 const (
 	maxIssuerRows  = 16
 	maxRetiredRows = 32
+	maxLaggardRows = 64
+	// MaxNodeCAExclusions bounds the exclusions of one cut-over (0097).
+	MaxNodeCAExclusions = 256
 )
+
+// laggardReason classifies one node's stored node_ca_trust report against
+// the successor CA. "" means ready.
+func laggardReason(raw []byte, to nodepki.CAIdentity) string {
+	if raw == nil {
+		return "no_report"
+	}
+	r, err := nodepki.ParseNodeCATrustReport(raw)
+	if err != nil {
+		return "unknown_report"
+	}
+	if !r.Trusts(to) {
+		return "not_trusted"
+	}
+	return ""
+}
+
+// readiness reads every non-revoked node's latest trust report. The report
+// is the heartbeat capability the node sent last, so a node that reported
+// the successor and later reported a set without it is not ready.
+func readiness(ctx context.Context, tx *sql.Tx, to nodepki.CAIdentity) (NodeCAReadiness, map[string]string, error) {
+	r := NodeCAReadiness{Laggards: []NodeCALaggard{}}
+	laggards := map[string]string{}
+	rows, err := tx.QueryContext(ctx, `SELECT id,capabilities->'`+nodepki.NodeCATrustCapability+`' FROM nodes WHERE revoked_at IS NULL ORDER BY id`)
+	if err != nil {
+		return r, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err = rows.Scan(&id, &raw); err != nil {
+			return r, nil, err
+		}
+		r.Nodes++
+		if reason := laggardReason(raw, to); reason != "" {
+			laggards[id] = reason
+			if len(r.Laggards) < maxLaggardRows {
+				r.Laggards = append(r.Laggards, NodeCALaggard{NodeID: id, Reason: reason})
+			} else {
+				r.LaggardsTruncated = true
+			}
+			continue
+		}
+		r.Ready++
+	}
+	return r, laggards, rows.Err()
+}
+
+func identityFromRow(ca, spki []byte) nodepki.CAIdentity {
+	var id nodepki.CAIdentity
+	copy(id.CertSHA256[:], ca)
+	copy(id.SPKISHA256[:], spki)
+	return id
+}
 
 // usableCertificate is the R3 predicate (design §2.2): a certificate of a
 // non-revoked node that still authenticates (internal/enrollment/rotation.go).
@@ -193,17 +288,22 @@ type rotationRow struct {
 	stagedAt, cutOverAt sql.NullTime
 	stagedBy, cutOverBy sql.NullString
 	updatedAt           time.Time
+	excluded            []string
 }
 
 func readRotation(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, lock bool) (rotationRow, error) {
 	var r rotationRow
-	query := `SELECT phase,generation,from_ca_sha256,from_spki_sha256,to_ca_sha256,to_spki_sha256,staged_at,staged_by,cut_over_at,cut_over_by,updated_at FROM node_ca_rotation WHERE id=1`
+	query := `SELECT phase,generation,from_ca_sha256,from_spki_sha256,to_ca_sha256,to_spki_sha256,staged_at,staged_by,cut_over_at,cut_over_by,updated_at,to_jsonb(cut_over_excluded) FROM node_ca_rotation WHERE id=1`
 	if lock {
 		query += ` FOR UPDATE`
 	}
-	err := q.QueryRowContext(ctx, query).Scan(&r.phase, &r.generation, &r.fromCA, &r.fromSPKI, &r.toCA, &r.toSPKI, &r.stagedAt, &r.stagedBy, &r.cutOverAt, &r.cutOverBy, &r.updatedAt)
+	var excluded []byte
+	err := q.QueryRowContext(ctx, query).Scan(&r.phase, &r.generation, &r.fromCA, &r.fromSPKI, &r.toCA, &r.toSPKI, &r.stagedAt, &r.stagedBy, &r.cutOverAt, &r.cutOverBy, &r.updatedAt, &excluded)
+	if err == nil && excluded != nil && json.Unmarshal(excluded, &r.excluded) != nil {
+		err = errors.New("invalid node CA cut-over exclusions")
+	}
 	return r, err
 }
 
@@ -246,6 +346,16 @@ func (s *Store) statusIn(ctx context.Context, tx *sql.Tx) (NodeCARotationStatus,
 	}
 	if r.cutOverAt.Valid {
 		st.CutOverAt = &r.cutOverAt.Time
+	}
+	if r.phase == NodeCAPhaseCutOver {
+		st.Excluded = append([]string{}, r.excluded...)
+	}
+	if r.phase == NodeCAPhaseStaged || r.phase == NodeCAPhaseCutOver {
+		ready, _, err := readiness(ctx, tx, identityFromRow(r.toCA, r.toSPKI))
+		if err != nil {
+			return NodeCARotationStatus{}, err
+		}
+		st.Readiness = &ready
 	}
 	if s.trust != nil {
 		a := identityView(s.trust.Active)
@@ -450,22 +560,147 @@ func (s *Store) StageNodeCA(ctx context.Context, actor, verifyCASHA256 string) (
 		"to_ca_sha256", hexID(to.CertSHA256), "to_spki_sha256", hexID(to.SPKISHA256)))
 }
 
-// CutOverNodeCA would move staged (R1) to cut_over (R2). It is not built in
-// K2b and always refuses, after the administrator check, with
-// ErrNodeCACutoverUnavailable.
-func (s *Store) CutOverNodeCA(ctx context.Context, actor string) error {
-	if !text(actor, 128) {
-		return ErrInvalid
+// CutOverNodeCA moves staged (R1) to cut_over (R2), design §2.2, §2.6,
+// §2.7. fromCASHA256 and toCASHA256 must name the rotation's source and
+// successor (SHA-256 of each certificate's DER), as status shows them. The
+// control plane must still run the staged configuration: the source CA
+// active and the successor verify-only. Every non-revoked node must report
+// the successor CA as an active member of its trust set in its latest
+// heartbeat, except the nodes in exclude, which must be non-revoked nodes;
+// they are recorded with the cut-over as accepted losses (owner decision
+// 2026-12-05, K4 Q7). The command only records the cut-over: the operator
+// then restarts the control plane with the successor as the active CA and
+// the source as verify-only, and startup refuses that swapped configuration
+// unless the cut-over is recorded (cmd/control-plane node_ca_rotation.go).
+//
+// Repeating a cut-over that succeeded, with the same CAs and exclusions,
+// returns the current state.
+func (s *Store) CutOverNodeCA(ctx context.Context, actor, fromCASHA256, toCASHA256 string, exclude []string) (NodeCARotationStatus, error) {
+	tx, r, err := s.beginRotation(ctx, actor)
+	if err != nil {
+		return NodeCARotationStatus{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	defer tx.Rollback()
+	from, err1 := hex.DecodeString(fromCASHA256)
+	to, err2 := hex.DecodeString(toCASHA256)
+	if err1 != nil || err2 != nil || len(from) != 32 || len(to) != 32 || hex.EncodeToString(from) != fromCASHA256 || hex.EncodeToString(to) != toCASHA256 || len(exclude) > MaxNodeCAExclusions {
+		return NodeCARotationStatus{}, ErrInvalid
+	}
+	excluded := append([]string{}, exclude...)
+	slices.Sort(excluded)
+	excluded = slices.Compact(excluded)
+	for _, id := range excluded {
+		b, e := hex.DecodeString(id)
+		if e != nil || len(b) != 16 || hex.EncodeToString(b) != id {
+			return NodeCARotationStatus{}, ErrInvalid
+		}
+	}
+	if len(excluded) != len(exclude) {
+		// A repeated exclusion is a typo, not a second loss.
+		return NodeCARotationStatus{}, ErrInvalid
+	}
+	if r.phase == NodeCAPhaseCutOver && bytes.Equal(r.fromCA, from) && bytes.Equal(r.toCA, to) && slices.Equal(r.excluded, excluded) {
+		return s.finishRotation(ctx, tx)
+	}
+	if r.phase != NodeCAPhaseStaged || !bytes.Equal(r.fromCA, from) || !bytes.Equal(r.toCA, to) {
+		return NodeCARotationStatus{}, ErrNodeCAPhase
+	}
+	if s.trust.Active.CertSHA256 != [32]byte(r.fromCA) || !slices.ContainsFunc(s.trust.VerifyOnly, func(v nodepki.CAIdentity) bool { return v.CertSHA256 == [32]byte(r.toCA) }) {
+		return NodeCARotationStatus{}, ErrNodeCAActiveNotSource
+	}
+	toID := identityFromRow(r.toCA, r.toSPKI)
+	if retired, err := retiredKey(ctx, tx, toID.SPKISHA256[:]); err != nil {
+		return NodeCARotationStatus{}, err
+	} else if retired {
+		return NodeCARotationStatus{}, ErrNodeCARetired
+	}
+	ready, laggards, err := readiness(ctx, tx, toID)
+	if err != nil {
+		return NodeCARotationStatus{}, err
+	}
+	for _, id := range excluded {
+		var found bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND revoked_at IS NULL)`, id).Scan(&found); err != nil {
+			return NodeCARotationStatus{}, err
+		}
+		if !found {
+			return NodeCARotationStatus{}, ErrNodeCAExclusionUnknown
+		}
+	}
+	for id := range laggards {
+		if _, ok := slices.BinarySearch(excluded, id); !ok {
+			return NodeCARotationStatus{}, ErrNodeCANodesNotReady
+		}
+	}
+	generation := r.generation + 1
+	if _, err = tx.ExecContext(ctx, `UPDATE node_ca_rotation SET phase='cut_over',generation=$1,cut_over_at=clock_timestamp(),cut_over_by=$2,cut_over_excluded=$3::text[],updated_at=clock_timestamp() WHERE id=1 AND generation=$4`, generation, actor, excluded, r.generation); err != nil {
+		return NodeCARotationStatus{}, err
+	}
+	fromID := identityFromRow(r.fromCA, r.fromSPKI)
+	events := []audit.Event{audit.Admin(actor, "authority.node_ca.cutover", audit.OutcomeSucceeded).Target("", hexID(toID.CertSHA256)).With(
+		"generation", generation,
+		"from_ca_sha256", hexID(fromID.CertSHA256), "from_spki_sha256", hexID(fromID.SPKISHA256),
+		"to_ca_sha256", hexID(toID.CertSHA256), "to_spki_sha256", hexID(toID.SPKISHA256),
+		"nodes", ready.Nodes, "ready_nodes", ready.Ready, "excluded_nodes", len(excluded))}
+	// One event per excluded node names it (design §2.6: excluded nodes are
+	// listed in the audit record), atomic with the cut-over.
+	for _, id := range excluded {
+		reason := laggards[id]
+		if reason == "" {
+			reason = "ready"
+		}
+		events = append(events, audit.Admin(actor, "authority.node_ca.cutover_exclusion", audit.OutcomeSucceeded).Target("", id).With(
+			"generation", generation, "to_ca_sha256", hexID(toID.CertSHA256), "report", reason))
+	}
+	st, err := s.statusIn(ctx, tx)
+	if err != nil {
+		return NodeCARotationStatus{}, err
+	}
+	if err = audit.RecordAndCommit(ctx, tx, events...); err != nil {
+		return NodeCARotationStatus{}, err
+	}
+	s.notePhase(st.Phase)
+	return st, nil
+}
+
+// ErrNodeCACutoverNotRecorded and ErrNodeCASourceNotActive are the startup
+// refusals of CheckNodeCARotationConfiguration.
+var (
+	ErrNodeCACutoverNotRecorded = errors.New("node CA configuration has the staged successor as the active CA, but no cut-over is recorded; run vmctl user node-ca-rotation cutover with the staged configuration first")
+	ErrNodeCANotInRotation      = errors.New("node CA configuration has an active CA that is neither the rotation's source nor, after cut-over, its successor; restart with the rotation's configuration or retire the staged CA to abandon it")
+)
+
+// CheckNodeCARotationConfiguration is the startup rule of the rotation phase
+// for the active CA (design §2.7: the CP refuses to start with a swapped
+// configuration unless the cut-over is recorded):
+//
+//   - steady: any active CA (retired keys are refused separately);
+//   - staged: the active CA must be the rotation's source;
+//   - cut_over: the active CA must be the source (the restart after the
+//     cut-over has not happened yet) or the successor.
+//
+// CAs are compared by key (SPKI), so a re-signed CA is the same CA here.
+func CheckNodeCARotationConfiguration(ctx context.Context, db *sql.DB, active nodepki.CAIdentity) error {
+	r, err := readRotation(ctx, db, false)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if err = admin(ctx, tx, actor); err != nil {
-		return err
+	switch r.phase {
+	case NodeCAPhaseStaged:
+		if bytes.Equal(active.SPKISHA256[:], r.fromSPKI) {
+			return nil
+		}
+		if bytes.Equal(active.SPKISHA256[:], r.toSPKI) {
+			return ErrNodeCACutoverNotRecorded
+		}
+		return ErrNodeCANotInRotation
+	case NodeCAPhaseCutOver:
+		if bytes.Equal(active.SPKISHA256[:], r.fromSPKI) || bytes.Equal(active.SPKISHA256[:], r.toSPKI) {
+			return nil
+		}
+		return ErrNodeCANotInRotation
 	}
-	return ErrNodeCACutoverUnavailable
+	return nil
 }
 
 // RetireNodeCA records a node CA's key as retired, from its certificate
@@ -542,7 +777,7 @@ func (s *Store) RetireNodeCA(ctx context.Context, actor string, caPEM []byte) (N
 	if _, err = tx.ExecContext(ctx, `INSERT INTO node_ca_retired(spki_sha256,ca_sha256,retired_at,retired_by,generation) VALUES($1,$2,clock_timestamp(),$3,$4)`, id.SPKISHA256[:], id.CertSHA256[:], actor, generation); err != nil {
 		return NodeCARotationStatus{}, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE node_ca_rotation SET phase='steady',generation=$1,from_ca_sha256=NULL,from_spki_sha256=NULL,to_ca_sha256=NULL,to_spki_sha256=NULL,staged_at=NULL,staged_by=NULL,cut_over_at=NULL,cut_over_by=NULL,updated_at=clock_timestamp() WHERE id=1 AND generation=$2`, generation, r.generation); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE node_ca_rotation SET phase='steady',generation=$1,from_ca_sha256=NULL,from_spki_sha256=NULL,to_ca_sha256=NULL,to_spki_sha256=NULL,staged_at=NULL,staged_by=NULL,cut_over_at=NULL,cut_over_by=NULL,cut_over_excluded=NULL,updated_at=clock_timestamp() WHERE id=1 AND generation=$2`, generation, r.generation); err != nil {
 		return NodeCARotationStatus{}, err
 	}
 	return s.finishAudited(ctx, tx, audit.Admin(actor, "authority.node_ca.retire", audit.OutcomeSucceeded).Target("", hexID(id.CertSHA256)).With(

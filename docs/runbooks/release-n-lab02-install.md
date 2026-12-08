@@ -87,7 +87,7 @@ means it must be added by a reviewed PR before the step that needs it.
 | S-6 | `control-plane-recovery upgrade-check --config SERVER.json [--timeout 30s]`, read-only, "run from the new release" (#755, `78a9fc05`) | exists: `cmd/control-plane-recovery/main.go:31`, `:144-153`; `internal/cprecovery/upgradecheck.go:12-17` |
 | S-7 | `upgrade-check` reads the database URL file only when it is owned by the effective user, so it must run as the CP account | exists: `internal/config/config.go:247-253` |
 | S-8 | The service-install apply result `SplitServicesRunning` | exists: `internal/serviceinstall/replay.go:219` |
-| S-9 | `vmctl user nodes` prints `certificate_expires_at` per node | exists: `internal/enrollment/store.go:109` |
+| S-9 | `vmctl user nodes` prints `certificate_expires_at` per node | exists: `internal/enrollment/store.go:110` |
 | S-10 | `vmctl user enrollment-ticket --ttl-seconds` (60..3600) and the onboarding commands of [M3 D.5–D.7](m3-lab02-fresh-cycle.md#d5-enrollment-ticket-and-node-inputs-complete-d5d7-within-the-10-minute-ticket-ttl) | exists: `cmd/vmctl/user_onboarding.go:18`, `:37` |
 | S-11 | Read-only node journal payload (`SINCE`/`UNTIL`, ≤ 3600 s) | exists: `scripts/lab/m5_lab02/node-journal.sh:1-8` |
 | **G-N1** | **Release-N install tool**: the G3 tool is pinned to release A2 of `REV_S2` (`scripts/lab/m5_lab02_install.py:154-175`) and refuses anything else, and it does not install `control-plane-recovery` (`scripts/lab/m5_lab02_install.py:781-782`) | **gap**: the [C pin PR](#c2-the-release-n-install-tool-pin-pr) |
@@ -393,7 +393,7 @@ What differs:
 **Upgrade-check before the first start (D.3b).** `cp-prepare` creates an empty
 database (`scripts/lab/m5_lab02_install.py:792-793`). In the G3 tool the first
 apply is `vmctl bootstrap` inside `cp-start` (`scripts/lab/m5_lab02_install.py:848`,
-`cmd/vmctl/main.go:127`), before the unit starts; the control plane also
+`cmd/vmctl/main.go:130`), before the unit starts; the control plane also
 applies at its own start (`cmd/control-plane/main.go:102`). So D.3b must run
 after `cp-prepare` and before `cp-start`. Expected JSON on a fresh database:
 
