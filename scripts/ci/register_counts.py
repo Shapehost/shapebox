@@ -19,10 +19,13 @@ shifts a `findings-register.md:N` citation.
     python3 scripts/ci/register_counts.py --check    # exit 1 if a counter differs from the rows
     python3 scripts/ci/register_counts.py --fix      # rewrite the counters (and the stamp) in place
 
-Both modes exit 1 on a malformed finding row (wrong cell count, unknown
-severity or status, a row under another group's section, a duplicate ID or an
-anchor that is not the lower-case ID) and on a missing counter, without
-writing anything. go test ./internal/docscheck runs the same per-row checks;
+Both modes exit 1, without writing anything, on a malformed row and on a
+missing counter. Under "## Register" every table row other than a table's
+header and separator must be a finding row, so a row that lost its anchor or
+has a malformed ID fails instead of dropping out of the counts. A finding row
+needs seven cells, a known severity, status and category, an anchor equal to
+the lower-case ID, an ID zero-padded to its group's usual width, a unique ID
+and its own group's section. go test ./internal/docscheck runs the same per-row checks;
 with AGENTS_CLOUD_REGISTER_COUNTS_STRICT=1 it also compares every counter, and
 TestRegisterCountsScriptAgrees checks that this script and the Go test produce
 the same counters. Standard library only; Python 3.9+.
@@ -48,6 +51,7 @@ GROUP_HEADER_RE = re.compile(r"^### ([A-Z]+) — .*?(?:\((\d+) findings?\))?$")
 GROUP_COUNT_RE = re.compile(r"^(\d+) findings?\.$")
 LABELLED_COUNT_RE = re.compile(r"([a-z-]+): \*\*(\d+)\*\*")
 LEADING_WORD_RE = re.compile(r"^[a-z-]+")
+SEPARATOR_RE = re.compile(r"^\|(?: *:?-+:? *\|)+ *$")
 GROUP_LINK_RE = re.compile(r"^\[([A-Z]+)\]\(")
 REVIEW_SUMMARY_RE = re.compile(
     r"^- Found by review and fixed: \*\*(\d+)\*\*\. Found by review and not yet fixed: \*\*(\d+)\*\*\.$"
@@ -104,9 +108,11 @@ def parse_rows(lines):
     """Count the finding rows under "## Register". Returns (total, groups, problems)."""
     total, groups, problems = Tally(), {}, []
     seen_ids = {}
-    in_register, group = False, ""
+    ids = []  # (line, group, digits) of every finding row, for the width check
+    in_register, group, table_row = False, "", 0
     for i, line in enumerate(lines):
         at = i + 1
+        table_row = table_row + 1 if line.startswith("|") else 0
         if line.startswith("## "):
             in_register = line == "## Register"
             group = ""
@@ -117,11 +123,20 @@ def parse_rows(lines):
         if m:
             group = m.group(1)
             continue
-        m = FINDING_ROW_RE.match(line)
-        if not m:
+        if not line.startswith("|") or table_row == 1 or (table_row == 2 and SEPARATOR_RE.match(line)):
             continue
         where = "findings-register.md:%d" % at
+        m = FINDING_ROW_RE.match(line)
+        if not m:
+            # A row that lost its anchor or has a malformed ID would otherwise
+            # drop out of every count without a word.
+            problems.append(
+                '%s: table row is not a finding row: want `| <a name="sec-01"></a>**SEC-01** | ...` (anchor lost or ID malformed?)'
+                % where
+            )
+            continue
         anchor, row_id, row_group = m.group(1), m.group(2), m.group(3)
+        ids.append((at, row_group, row_id[len(row_group) + 1:]))
         if row_id in seen_ids:
             problems.append("%s: %s is also defined at line %d" % (where, row_id, seen_ids[row_id]))
         else:
@@ -138,12 +153,12 @@ def parse_rows(lines):
         if group and row_group != group:
             problems.append("%s: %s row sits under the %s section" % (where, row_group, group))
         if cells[2] not in CATEGORIES:
-            problems.append("%s: category %r is not one of %s" % (where, cells[2], CATEGORIES))
+            problems.append('%s: category "%s" is not one of %s' % (where, cells[2], CATEGORIES))
             continue
         sm = LEADING_WORD_RE.match(cells[3])
         severity = sm.group(0) if sm else ""
         if severity not in SEVERITIES:
-            problems.append("%s: severity %r is not one of %s" % (where, severity, SEVERITIES))
+            problems.append('%s: severity "%s" is not one of %s' % (where, severity, SEVERITIES))
             continue
         status, review = cells[4], False
         if status.endswith("· review"):
@@ -152,11 +167,32 @@ def parse_rows(lines):
         sm = LEADING_WORD_RE.match(status)
         word = sm.group(0) if sm else ""
         if word not in STATUSES or (len(status) > len(word) and status[len(word)] != " "):
-            problems.append("%s: status %r does not start with one of %s" % (where, cells[4], STATUSES))
+            problems.append('%s: status "%s" does not start with one of %s' % (where, cells[4], STATUSES))
             continue
         total.add(severity, word, cells[2], review)
         groups.setdefault(row_group, Tally()).add(severity, word, cells[2], review)
+    problems += id_width_problems(ids)
+    problems.sort(key=lambda p: int(p.split(":")[1]) if p.split(":")[1].isdigit() else 0)
     return total, groups, problems
+
+
+def id_width_problems(ids):
+    """Each ID's number must be zero-padded to its group's usual width (the most
+    common digit count in the group, 2 or 3 today): SEC-01, TST-003, CKP-114."""
+    widths = {}
+    for _, g, digits in ids:
+        widths.setdefault(g, {}).setdefault(len(digits), 0)
+        widths[g][len(digits)] += 1
+    usual = {g: max(sorted(c), key=lambda w: c[w]) for g, c in widths.items()}
+    problems = []
+    for at, g, digits in ids:
+        want = "%0*d" % (usual[g], int(digits))
+        if digits != want:
+            problems.append(
+                "findings-register.md:%d: ID %s-%s is malformed: want %s-%s (%d-digit IDs, as the other %s rows)"
+                % (at, g, digits, g, want, usual[g], g)
+            )
+    return problems
 
 
 def plural(n):

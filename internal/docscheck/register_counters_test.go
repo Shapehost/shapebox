@@ -37,6 +37,7 @@ var (
 	groupCountRE    = regexp.MustCompile(`^(\d+) findings?\.$`)
 	labelledCountRE = regexp.MustCompile(`([a-z-]+): \*\*(\d+)\*\*`)
 	leadingWordRE   = regexp.MustCompile(`^[a-z-]+`)
+	separatorRE     = regexp.MustCompile(`^\|(?: *:?-+:? *\|)+ *$`)
 	groupLinkRE     = regexp.MustCompile(`^\[([A-Z]+)\]\(`)
 	reviewSummaryRE = regexp.MustCompile(`^- Found by review and fixed: \*\*(\d+)\*\*\. Found by review and not yet fixed: \*\*(\d+)\*\*\.$`)
 	reviewFixedRE   = regexp.MustCompile(`^\*\*(\d+)\*\* register entries were found by a review pass and fixed`)
@@ -114,8 +115,15 @@ func parseFindings(lines []string) (findings []finding, stated map[string][2]int
 	inRegister := false
 	group := ""
 	defined := map[string]int{}
+	var ids []rowID
+	tableRow := 0
 	for i, l := range lines {
 		at := i + 1
+		if strings.HasPrefix(l, "|") {
+			tableRow++
+		} else {
+			tableRow = 0
+		}
 		if strings.HasPrefix(l, "## ") {
 			inRegister = l == "## Register"
 			group = ""
@@ -139,12 +147,19 @@ func parseFindings(lines []string) (findings []finding, stated map[string][2]int
 			}
 			continue
 		}
-		m := findingRowRE.FindStringSubmatch(l)
-		if m == nil {
+		if !strings.HasPrefix(l, "|") || tableRow == 1 || (tableRow == 2 && separatorRE.MatchString(l)) {
 			continue
 		}
 		where := fmt.Sprintf("findings-register.md:%d", at)
+		m := findingRowRE.FindStringSubmatch(l)
+		if m == nil {
+			// A row that lost its anchor or has a malformed ID would
+			// otherwise drop out of every count without a word.
+			problems = append(problems, fmt.Sprintf("%s: table row is not a finding row: want `| <a name=\"sec-01\"></a>**SEC-01** | ...` (anchor lost or ID malformed?)", where))
+			continue
+		}
 		anchor, id := m[1], m[2]
+		ids = append(ids, rowID{at, m[3], strings.TrimPrefix(id, m[3]+"-")})
 		if first, dup := defined[id]; dup {
 			problems = append(problems, fmt.Sprintf("%s: %s is also defined at line %d", where, id, first))
 		} else {
@@ -183,7 +198,47 @@ func parseFindings(lines []string) (findings []finding, stated map[string][2]int
 		}
 		findings = append(findings, f)
 	}
+	problems = append(problems, idWidthProblems(ids)...)
+	sortProblems(problems)
 	return findings, stated, problems
+}
+
+// rowID is one finding row's ID: its line, group and number as written.
+type rowID struct {
+	line          int
+	group, digits string
+}
+
+// idWidthProblems checks that each ID's number is zero-padded to its group's
+// usual width, the most common digit count in the group (2, or 3 for TST
+// today; the smaller on a tie): SEC-01, TST-003, CKP-114. Taking the most
+// common width means one typo (SEC-1) cannot redefine it.
+func idWidthProblems(ids []rowID) []string {
+	counts := map[string]map[int]int{}
+	for _, r := range ids {
+		if counts[r.group] == nil {
+			counts[r.group] = map[int]int{}
+		}
+		counts[r.group][len(r.digits)]++
+	}
+	usual := map[string]int{}
+	for g, c := range counts {
+		best := 0
+		for w, n := range c {
+			if best == 0 || n > c[best] || (n == c[best] && w < best) {
+				best = w
+			}
+		}
+		usual[g] = best
+	}
+	var problems []string
+	for _, r := range ids {
+		n, _ := strconv.Atoi(r.digits)
+		if want := fmt.Sprintf("%0*d", usual[r.group], n); r.digits != want {
+			problems = append(problems, fmt.Sprintf("findings-register.md:%d: ID %s-%s is malformed: want %s-%s (%d-digit IDs, as the other %s rows)", r.line, r.group, r.digits, r.group, want, usual[r.group], r.group))
+		}
+	}
+	return problems
 }
 
 // checkCounters recounts the finding rows of register. problems lists
@@ -578,7 +633,7 @@ func withRowsAdded(lines []string, find func(func(string) bool) int, after map[s
 	var all []ins
 	for prev, group := range after {
 		i := find(rowOf(prev))
-		id := fmt.Sprintf("%s-%d", group, next[group])
+		id := fmt.Sprintf("%s-%0*d", group, len(prev)-len(group)-1, next[group])
 		next[group]++
 		row := strings.Replace(lines[i], `<a name="`+strings.ToLower(prev)+`"></a>**`+prev+`**`, `<a name="`+strings.ToLower(id)+`"></a>**`+id+`**`, 1)
 		all = append(all, ins{i + 1, row})
@@ -607,11 +662,20 @@ func TestRegisterCountersAddedRowsPassUnlessStrict(t *testing.T) {
 	}
 }
 
-// TestRegisterRowErrorsFailWithoutStrict checks that every per-row error
-// still fails docscheck when counter drift does not.
-func TestRegisterRowErrorsFailWithoutStrict(t *testing.T) {
+// badRow is a register with one row error and the message prefix both
+// TestRegisterCounters and register_counts.py must report for it.
+type badRow struct {
+	name, register, want string
+}
+
+// badRows edits one row of the real register per case. Each error must fail
+// without strict mode: a row that stops parsing as a finding would otherwise
+// drop out of every count, and --fix would write the smaller counts.
+func badRows(t *testing.T) []badRow {
 	lines, find := registerLines(t)
 	sec01 := find(rowOf("SEC-01"))
+	sec03 := find(rowOf("SEC-03"))
+	tst003 := find(rowOf("TST-003"))
 	tst001 := find(rowOf("TST-001"))
 	edit := func(i int, from, to string) string {
 		e := append([]string(nil), lines...)
@@ -621,26 +685,72 @@ func TestRegisterRowErrorsFailWithoutStrict(t *testing.T) {
 		e[i] = strings.Replace(e[i], from, to, 1)
 		return strings.Join(e, "\n")
 	}
-	cases := []struct {
-		name, register, want string
-	}{
+	notRow := func(i int) string {
+		return fmt.Sprintf("findings-register.md:%d: table row is not a finding row", i+1)
+	}
+	return []badRow{
 		{"unknown category", edit(sec01, " | security | ", " | secruity | "), fmt.Sprintf("findings-register.md:%d: category \"secruity\" is not one of", sec01+1)},
 		{"unknown severity", edit(sec01, " | blocker — ", " | critical — "), fmt.Sprintf("findings-register.md:%d: severity \"critical\" is not one of", sec01+1)},
 		{"unknown status", edit(sec01, " | open | ", " | closed | "), fmt.Sprintf("findings-register.md:%d: status \"closed\" does not start with one of", sec01+1)},
 		{"anchor", edit(sec01, `<a name="sec-01">`, `<a name="sec-1">`), fmt.Sprintf("findings-register.md:%d: anchor \"sec-1\" is not \"sec-01\"", sec01+1)},
+		{"anchor dropped", edit(sec01, `<a name="sec-01"></a>**SEC-01**`, `**SEC-01**`), notRow(sec01)},
+		{"anchor and bold dropped", edit(sec01, `<a name="sec-01"></a>**SEC-01**`, `SEC-01`), notRow(sec01)},
+		{"ID with a space", edit(sec01, `**SEC-01**`, `**SEC 01**`), notRow(sec01)},
+		{"ID lower case", edit(sec01, `**SEC-01**`, `**sec-01**`), notRow(sec01)},
+		{"ID short", edit(sec03, `<a name="sec-03"></a>**SEC-03**`, `<a name="sec-3"></a>**SEC-3**`), fmt.Sprintf("findings-register.md:%d: ID SEC-3 is malformed: want SEC-03", sec03+1)},
+		{"ID long", edit(sec03, `<a name="sec-03"></a>**SEC-03**`, `<a name="sec-003"></a>**SEC-003**`), fmt.Sprintf("findings-register.md:%d: ID SEC-003 is malformed: want SEC-03", sec03+1)},
+		{"ID short in a 3-digit group", edit(tst003, `<a name="tst-003"></a>**TST-003**`, `<a name="tst-03"></a>**TST-03**`), fmt.Sprintf("findings-register.md:%d: ID TST-03 is malformed: want TST-003", tst003+1)},
+		{"extra cell", edit(sec01, `**SEC-01** | `, `**SEC-01** | x | `), fmt.Sprintf("findings-register.md:%d: finding row has 8 cells, want 7", sec01+1)},
+		{"missing cell", edit(sec01, " | security | ", " | "), fmt.Sprintf("findings-register.md:%d: finding row has 6 cells, want 7", sec01+1)},
 		{"duplicate id", edit(tst001, `<a name="tst-001"></a>**TST-001**`, `<a name="sec-01"></a>**SEC-01**`), fmt.Sprintf("findings-register.md:%d: SEC-01 is also defined at line %d", tst001+1, sec01+1)},
 		{"wrong section", withRowsAdded(lines, find, map[string]string{"TST-001": "SEC"}), fmt.Sprintf("findings-register.md:%d: SEC row sits under the TST section", tst001+2)},
 	}
-	for _, c := range cases {
+}
+
+func hasPrefixed(problems []string, prefix string) bool {
+	for _, p := range problems {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestRegisterRowErrorsFailWithoutStrict checks that every per-row error
+// still fails docscheck when counter drift does not.
+func TestRegisterRowErrorsFailWithoutStrict(t *testing.T) {
+	for _, c := range badRows(t) {
 		t.Run(c.name, func(t *testing.T) {
-			got := counterFailures(c.register, false)
-			for _, p := range got {
-				if strings.HasPrefix(p, c.want) {
-					return
-				}
+			if got := counterFailures(c.register, false); !hasPrefixed(got, c.want) {
+				t.Fatalf("non-strict problems %q, want one with prefix %q", got, c.want)
 			}
-			t.Fatalf("non-strict problems %q, want one with prefix %q", got, c.want)
 		})
+	}
+}
+
+// TestRealRegisterHasOnlyFindingRows: under "## Register", every table row
+// other than a table's header and separator is a finding row.
+func TestRealRegisterHasOnlyFindingRows(t *testing.T) {
+	register, ok := readRepoFile(registerPath)
+	if !ok {
+		t.Fatalf("cannot read %s", registerPath)
+	}
+	lines := strings.Split(register, "\n")
+	_, _, problems := parseFindings(lines)
+	for _, p := range problems {
+		t.Error(p)
+	}
+	in, rows := false, 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, "## ") {
+			in = l == "## Register"
+		}
+		if in && strings.HasPrefix(l, "|") && !findingRowRE.MatchString(l) && !separatorRE.MatchString(l) && !strings.HasPrefix(l, "| ID | Finding |") {
+			rows++
+		}
+	}
+	if rows != 0 {
+		t.Errorf("%d table rows under ## Register are neither findings nor table headers", rows)
 	}
 }
 
@@ -718,20 +828,21 @@ func TestRegisterCountsScriptAgrees(t *testing.T) {
 		})
 	}
 
-	t.Run("bad row refused", func(t *testing.T) {
-		bad := append([]string(nil), lines...)
-		bad[sec01] = strings.Replace(lines[sec01], " | security | ", " | secruity | ", 1)
-		f := filepath.Join(dir, "bad.md")
-		in := strings.Join(bad, "\n")
-		if err := os.WriteFile(f, []byte(in), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		code, out := run("--fix", "--file", f, "--stamp", "0123abcd")
-		if code != 1 || !strings.Contains(out, "category 'secruity' is not one of") {
-			t.Fatalf("--fix on a bad row: exit %d, output:\n%s", code, out)
-		}
-		if got, _ := os.ReadFile(f); string(got) != in {
-			t.Fatal("--fix wrote a register with a bad row")
-		}
-	})
+	for i, c := range badRows(t) {
+		t.Run("bad row refused/"+c.name, func(t *testing.T) {
+			f := filepath.Join(dir, fmt.Sprintf("bad-%d.md", i))
+			if err := os.WriteFile(f, []byte(c.register), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range []string{"--check", "--fix"} {
+				code, out := run(mode, "--file", f, "--stamp", "0123abcd")
+				if code != 1 || !strings.Contains(out, c.want) || !strings.Contains(out, "nothing written") {
+					t.Fatalf("%s: exit %d, want 1 with %q; output:\n%s", mode, code, c.want, out)
+				}
+			}
+			if got, _ := os.ReadFile(f); string(got) != c.register {
+				t.Fatal("--fix wrote a register with a bad row")
+			}
+		})
+	}
 }

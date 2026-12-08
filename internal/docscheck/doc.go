@@ -35,9 +35,11 @@
 // not checked here. scripts/ci/doc_citations.py checks what the cited lines
 // say and re-maps moved citations through git history (--fix).
 //
-// TestRegisterCounters checks every finding row of the register (seven cells,
-// a known severity, status and category, an anchor equal to the lower-case
-// ID, a unique ID, the row under its own group's section) and recounts the
+// TestRegisterCounters checks every finding row of the register (every table
+// row under "## Register" other than a header or separator must be one; seven
+// cells, a known severity, status and category, an anchor equal to the
+// lower-case ID, an ID zero-padded to its group's usual width, a unique ID,
+// the row under its own group's section) and recounts the
 // rows (status, group from the ID prefix, severity, category and the
 // "· review" marker) against each counter: the Summary Severity, Status and
 // Category lines, every group row and the Total row, each section's
