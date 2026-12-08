@@ -4,10 +4,10 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"golang.org/x/sys/unix"
 )
 
 // suspendRecoveryInspectBound bounds the probe's one Firecracker Inspect. An
@@ -25,16 +25,21 @@ func (s *persistentSession) observeSuspendResidueOwner(ctx context.Context) (sus
 		return o, nil, -1
 	}
 	o.Session = true
-	exited := func() bool {
-		n, e := unix.Poll([]unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}, 0)
-		return e != nil || n != 0
-	}
-	if exited() {
+	// A failed probe is Unknown, never an exit (LNX-23): a live owner read
+	// as gone would let the disposal remove its residue.
+	if exited, e := s.pidfdExited(); e != nil {
+		o.Unknown = true
+		return o, nil, s.jailfd
+	} else if exited {
 		o.PIDFDReadable = true
 		return o, nil, s.jailfd
 	}
 	identity, e := s.CheckpointRuntimeIdentity(ctx)
 	if e != nil {
+		// A probe failure inside the identity read, a read that failed, or
+		// a cancelled call proves nothing either: only an identity that was
+		// read and differs is a foreign one.
+		o.Unknown = errors.Is(e, errPidfdProbe) || errors.Is(e, errRuntimeIdentityUnread) || ctx.Err() != nil
 		return o, nil, s.jailfd
 	}
 	o.IdentityEqual = true
@@ -49,7 +54,10 @@ func (s *persistentSession) observeSuspendResidueOwner(ctx context.Context) (sus
 	default:
 		o.VMState = v.State
 	}
-	if exited() {
+	if exited, e := s.pidfdExited(); e != nil {
+		o.Unknown, o.IdentityEqual, o.VMState = true, false, ""
+		return o, nil, s.jailfd
+	} else if exited {
 		o.PIDFDReadable, o.IdentityEqual, o.VMState = true, false, ""
 		return o, nil, s.jailfd
 	}

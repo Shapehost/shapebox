@@ -133,8 +133,10 @@ func TestPersistentSessionCheckpointExitRecordsOnlyProvenExit(t *testing.T) {
 		if _, ok := s.checkpointSourceExit(); ok || s.checkpointExit != nil || s.stopped || s.processExited {
 			t.Fatal("refused identity recorded or stopped", s.stopped, s.processExited)
 		}
-		if err := ownershipPIDAlive(s.pidfd); err != nil {
-			t.Fatal("refused identity signalled the process", err)
+		// pidfdExited retries EINTR: before LNX-23 a signal pending on this
+		// thread made the live child look signalled.
+		if exited, err := pidfdExited(s.pidfd, nil); err != nil || exited {
+			t.Fatal("refused identity signalled the process", exited, err)
 		}
 	})
 	t.Run("cleanup_incomplete", func(t *testing.T) {

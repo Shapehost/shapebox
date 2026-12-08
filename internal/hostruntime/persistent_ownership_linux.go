@@ -95,12 +95,7 @@ func ownershipProcess(pid int) (ProcessIdentity, error) {
 	return parseOwnershipProcessStat(raw, pid)
 }
 func ownershipPIDAlive(fd int) error {
-	if fd < 0 {
-		return ErrRecoveryRequired
-	}
-	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-	n, e := unix.Poll(poll, 0)
-	if e != nil || n != 0 {
+	if exited, e := pidfdExited(fd, nil); e != nil || exited {
 		return ErrRecoveryRequired
 	}
 	return nil
