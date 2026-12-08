@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/filestreamrelay"
 	"github.com/shapehost/shapebox/internal/guestfile"
@@ -25,7 +26,6 @@ import (
 	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/shapehost/shapebox/internal/streamlimit"
 	"github.com/shapehost/shapebox/internal/terminalrelay"
-	"github.com/coder/websocket"
 )
 
 // relayActiveCert returns the node's active certificate.

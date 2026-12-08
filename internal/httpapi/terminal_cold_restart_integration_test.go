@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/guestpty"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/streamlimit"
 	"github.com/shapehost/shapebox/internal/terminalrelay"
-	"github.com/coder/websocket"
 )
 
 // coldRestartGuest is a fake guest PTY agent with the real agent's ordering

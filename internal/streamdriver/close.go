@@ -8,8 +8,8 @@ import (
 	"net"
 	"strconv"
 
-	"github.com/shapehost/shapebox/internal/userclient"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // documented is the gateway's typed close contract

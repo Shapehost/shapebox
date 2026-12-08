@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/noderelay"
-	"github.com/coder/websocket"
 )
 
 // A node may type only a refused open, and only as project capacity: Call

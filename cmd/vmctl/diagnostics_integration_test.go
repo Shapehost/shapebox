@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/shapehost/shapebox/internal/securityepoch"
 	"github.com/shapehost/shapebox/migrations"
-	"github.com/jackc/pgx/v5"
 )
 
 func TestDiagnosticsPostgreSQLExcludesTenantData(t *testing.T) {

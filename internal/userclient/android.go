@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/androidops"
 	"github.com/shapehost/shapebox/internal/desktoprelay"
-	"github.com/coder/websocket"
 )
 
 // AndroidActionInput is the bounded typed Android action body. It carries no

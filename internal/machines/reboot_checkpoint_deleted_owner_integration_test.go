@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // rebootCheckpointDeletedCP is a reboot registration fixture whose root holds

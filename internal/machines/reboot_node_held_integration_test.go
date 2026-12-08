@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // rebootNodeHeldCP is a registered-root fixture whose node holds, beside its

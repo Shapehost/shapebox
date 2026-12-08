@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shapehost/shapebox/internal/rolesplittest"
 	"github.com/shapehost/shapebox/migrations"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // TestRecordAndCommitAsRuntimeRole runs the write path of every producer

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/guestpty"
 	"github.com/shapehost/shapebox/internal/streamdriver"
 	"github.com/shapehost/shapebox/internal/userclient"
-	"github.com/coder/websocket"
 )
 
 // StreamConfig configures the optional "stream" action (BRW-24): a browser

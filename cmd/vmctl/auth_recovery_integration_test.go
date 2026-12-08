@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/migrations"
-	"github.com/jackc/pgx/v5"
 )
 
 func guardedRecoveryTestDSN(raw string) bool {

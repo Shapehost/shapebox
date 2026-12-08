@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/faultnet"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // M7-02 database outage drill: /readyz tracks the real database through an

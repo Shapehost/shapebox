@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/guestdesktop"
 	"github.com/shapehost/shapebox/internal/noderelay"
-	"github.com/coder/websocket"
 )
 
 type handoffNode struct {

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/noderelaytest"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/noderelaytest"
 )
 
 // A caller that gives up only abandons its own call. Its request frame is

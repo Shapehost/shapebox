@@ -8,12 +8,12 @@ import (
 	"crypto/x509"
 	"github.com/shapehost/shapebox/internal/streamlimit"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/guestpreview"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 	"github.com/shapehost/shapebox/internal/previewrelay"
-	"github.com/coder/websocket"
 	"io"
 	"net/http"
 	"net/http/httptest"

@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/filestreamrelay"
 	"github.com/shapehost/shapebox/internal/userclient"
-	"github.com/coder/websocket"
 )
 
 func TestPartialFrameHasNoTerminal(t *testing.T) {

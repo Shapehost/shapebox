@@ -7,9 +7,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/guestpty"
 	"github.com/shapehost/shapebox/internal/userclient"
-	"github.com/coder/websocket"
 )
 
 // terminalFrame is the browser frame grammar (internal/httpapi/terminal.go).

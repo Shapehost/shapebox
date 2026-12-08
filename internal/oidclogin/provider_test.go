@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	jose "github.com/go-jose/go-jose/v4"
 	"github.com/shapehost/shapebox/internal/authpolicy"
 	"github.com/shapehost/shapebox/internal/config"
-	jose "github.com/go-jose/go-jose/v4"
 )
 
 func TestProviderTLSCodeAndClaims(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/enrollment"
@@ -18,7 +19,6 @@ import (
 	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/shapehost/shapebox/internal/streamlimit"
 	"github.com/shapehost/shapebox/internal/terminalrelay"
-	"github.com/coder/websocket"
 )
 
 const terminalProtocol = "agents-cloud-terminal-v1"

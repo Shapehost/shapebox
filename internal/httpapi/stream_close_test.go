@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/desktoprelay"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/noderelay"
-	"github.com/coder/websocket"
 )
 
 func TestStreamRefusalMapsEveryStoreRefusal(t *testing.T) {

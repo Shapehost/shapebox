@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/guestpreview"
@@ -22,7 +23,6 @@ import (
 	"github.com/shapehost/shapebox/internal/previeworigin"
 	"github.com/shapehost/shapebox/internal/previewrelay"
 	"github.com/shapehost/shapebox/internal/streamlimit"
-	"github.com/coder/websocket"
 )
 
 // sec60Route makes a ready preview route on machine and returns its browser

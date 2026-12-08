@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/desktoprelay"
 	"github.com/shapehost/shapebox/internal/filestreamrelay"
 	"github.com/shapehost/shapebox/internal/noderelay"
-	"github.com/coder/websocket"
 )
 
 // A node's project-share refusal of a desktop or file-stream open reaches the

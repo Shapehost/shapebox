@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/noderelay"
-	"github.com/coder/websocket"
 )
 
 // streamClose is the typed close frame that ends an upgraded browser stream

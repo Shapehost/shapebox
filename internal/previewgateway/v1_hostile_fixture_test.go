@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/guestpreview"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/previewrelay"
 	"github.com/shapehost/shapebox/scripts/lab/previewhostile"
-	"github.com/coder/websocket"
 )
 
 // TestV1HostileFixtureAnswersMatchTheGateway runs fault matrix V1's cases

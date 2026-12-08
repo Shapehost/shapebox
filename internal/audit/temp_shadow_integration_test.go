@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shapehost/shapebox/internal/rolesplittest"
 	"github.com/shapehost/shapebox/migrations"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // shadow creates, in the only session of db, temporary tables audit_events

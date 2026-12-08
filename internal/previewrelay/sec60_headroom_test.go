@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/noderelay"
 )
 
 // headroomNode connects a fake node named name to b. Calls whose Close id

@@ -33,6 +33,8 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/cprecovery"
 	"github.com/shapehost/shapebox/internal/executiongrant"
@@ -41,8 +43,6 @@ import (
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 	"github.com/shapehost/shapebox/internal/snapshotstore"
 	"github.com/shapehost/shapebox/migrations"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // recoveryMemoryBackend is used when no local S3 fixture is configured and to

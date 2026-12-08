@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/checkpoint"
@@ -39,7 +40,6 @@ import (
 	"github.com/shapehost/shapebox/internal/securityepoch"
 	"github.com/shapehost/shapebox/internal/telemetry"
 	"github.com/shapehost/shapebox/internal/terminalrelay"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func main() {

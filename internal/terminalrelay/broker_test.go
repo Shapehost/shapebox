@@ -3,11 +3,11 @@ package terminalrelay
 import (
 	"context"
 	"errors"
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/guestpty"
 	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/shapehost/shapebox/internal/noderelaytest"
-	"github.com/coder/websocket"
 	"net/http"
 	"net/http/httptest"
 	"strings"

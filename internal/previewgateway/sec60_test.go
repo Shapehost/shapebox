@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/guestpreview"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/previewrelay"
 	"github.com/shapehost/shapebox/internal/streamlimit"
-	"github.com/coder/websocket"
 )
 
 // Tenant project identifiers (the open binding requires hex identifiers).

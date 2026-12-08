@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/guestpty"
 	"github.com/shapehost/shapebox/internal/terminalrelay"
-	"github.com/coder/websocket"
 )
 
 // BRW-81 end to end: the control plane's terminal relay broker, with its

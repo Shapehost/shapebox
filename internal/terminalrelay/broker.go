@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/noderelay"
 	"sync"
 	"time"
 )

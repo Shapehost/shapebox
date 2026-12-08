@@ -2,8 +2,8 @@ package httpapi
 
 import (
 	"errors"
-	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shapehost/shapebox/internal/machines"
 	"net/http/httptest"
 	"testing"
 )

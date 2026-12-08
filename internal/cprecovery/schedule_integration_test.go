@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/config"
-	"github.com/shapehost/shapebox/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // scheduleSource migrates a fresh schema on the test server, seeds a few

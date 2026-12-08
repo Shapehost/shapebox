@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
-	"github.com/jackc/pgx/v5"
 )
 
 // ArtifactReference is one remotely durable publication that the restored

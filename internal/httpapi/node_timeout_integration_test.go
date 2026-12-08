@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/desktoprelay"
 	"github.com/shapehost/shapebox/internal/guestdesktop"
 	"github.com/shapehost/shapebox/internal/noderelay"
-	"github.com/coder/websocket"
 )
 
 // A desktop request the node's live relay does not answer within the broker's

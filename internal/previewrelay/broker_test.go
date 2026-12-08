@@ -3,8 +3,8 @@ package previewrelay
 import (
 	"context"
 	"crypto/x509"
-	"github.com/shapehost/shapebox/internal/guestpreview"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestpreview"
 	"io"
 	"net"
 	"net/http"

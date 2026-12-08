@@ -3,8 +3,8 @@ package desktoprelay
 import (
 	"context"
 	"crypto/x509"
-	"github.com/shapehost/shapebox/internal/guestdesktop"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
 	"io"
 	"net"
 	"net/http"

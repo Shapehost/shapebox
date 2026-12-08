@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/ratelimit"
-	"github.com/shapehost/shapebox/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/ratelimit"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // sharedDatabase migrates a fresh schema and returns a function that opens an

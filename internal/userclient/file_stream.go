@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/guestfile"
 	"github.com/shapehost/shapebox/internal/guestfilestream"
-	"github.com/coder/websocket"
 )
 
 type FileTransferInput struct {

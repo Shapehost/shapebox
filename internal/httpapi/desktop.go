@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/desktoprelay"
 	"github.com/shapehost/shapebox/internal/desktoprfb"
@@ -10,7 +11,6 @@ import (
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/shapehost/shapebox/internal/streamlimit"
-	"github.com/coder/websocket"
 	"log/slog"
 	"net/http"
 	"strings"

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/config"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func closedPort(t *testing.T) string {

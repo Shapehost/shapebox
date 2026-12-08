@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/noderelay"
 )
 
 func TestPreviewRelayReplacementDrainsAndDropFailsFast(t *testing.T) {

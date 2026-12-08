@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/desktoprelay"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	fs "github.com/shapehost/shapebox/internal/guestfilestream"
-	"github.com/coder/websocket"
 	"io"
 	"net"
 )

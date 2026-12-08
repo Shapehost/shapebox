@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shapehost/shapebox/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // TestRealPostgresAdapter drives the real psql, pg_dump, pg_restore and drop

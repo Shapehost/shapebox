@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/bootstrapfile"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/securityepoch"
 	"github.com/shapehost/shapebox/migrations"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func run(args []string, out io.Writer) error {

@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shapehost/shapebox/scripts/lab/faultclient"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/scripts/lab/faultclient"
 )
 
 const protocol = "agents-cloud-terminal-v1"

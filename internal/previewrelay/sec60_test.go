@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/shapehost/shapebox/internal/streamlimit"
-	"github.com/coder/websocket"
 	"net/http"
 	"net/http/httptest"
 )

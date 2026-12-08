@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shapehost/shapebox/internal/desktoprelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/desktoprelay"
 )
 
 func TestAndroidActionAndDesktopRoutesCarrySessionAndTypedBody(t *testing.T) {

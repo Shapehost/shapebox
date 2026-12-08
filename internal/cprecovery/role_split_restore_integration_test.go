@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/migrations"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // splitRoles creates an owner (migration) role and a runtime role with the

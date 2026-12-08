@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/noderelay"
 )
 
 // reviewNode starts a broker with one node connection and returns the node's

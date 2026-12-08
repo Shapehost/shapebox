@@ -23,9 +23,9 @@ import (
 	"math"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/guestpty"
 	"github.com/shapehost/shapebox/internal/userclient"
-	"github.com/coder/websocket"
 )
 
 // Kind is a browser stream type.

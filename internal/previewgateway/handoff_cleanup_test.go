@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/guestpreview"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/previewrelay"
-	"github.com/coder/websocket"
 )
 
 // BRW-10: once the gateway receives a data connection from Data.Ready it owns

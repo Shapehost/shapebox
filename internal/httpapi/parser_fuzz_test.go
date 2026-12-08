@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/guestpty"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
-	"github.com/coder/websocket"
 )
 
 func fuzzTerminalSession() machines.TerminalSession {

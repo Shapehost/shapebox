@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
-	"github.com/jackc/pgx/v5"
 )
 
 // Attestation is the operator's protected statement, required for takeover,

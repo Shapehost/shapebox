@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/guestpty"
-	"github.com/coder/websocket"
 )
 
 // fuzzRequests mirrors fixtureRequest (broker_test.go) for *testing.F: one

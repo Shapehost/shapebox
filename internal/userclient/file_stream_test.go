@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/guestfile"
 	fs "github.com/shapehost/shapebox/internal/guestfilestream"
-	"github.com/coder/websocket"
 )
 
 func TestFileTransferLostReplyMetadataOnlyIdentity(t *testing.T) {

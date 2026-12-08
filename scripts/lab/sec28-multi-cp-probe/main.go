@@ -55,10 +55,10 @@ import (
 	"syscall"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/bootstrapfile"
 	"github.com/shapehost/shapebox/internal/nodepki"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 const (
