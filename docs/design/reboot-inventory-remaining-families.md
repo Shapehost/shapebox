@@ -51,8 +51,8 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
 
 | # | Fact | Where |
 | --- | --- | --- |
-| F1 | The typed reasons and their tables. Owner families: `checkpoint-network`, `persistent-restarts`, `publication-import-allocation`. Root children: `paired-snapshots`, `snapshot-exports`, `snapshot-restores`, `publication-import-aborts`, `publication-import-allocation`, `qualification-provenance`. | `internal/hostruntime/reboot_inventory.go:168-190`, `:205-213`, `:217-224` |
-| F2 | The walk refuses by name. Transition, `persistent-deletions`, `checkpoint-deletions` and the cold families come first, then the typed tables. Anything else is generic: `unsupported_family` for an owner family, `unsupported_root_context` for a root child. | `internal/hostruntime/reboot_inventory_linux.go:91-95`, `:468-481` |
+| F1 | The typed reasons and their tables. Owner families: `checkpoint-network`, `persistent-restarts`, `publication-import-allocation`. Root children: `paired-snapshots`, `snapshot-exports`, `snapshot-restores`, `publication-import-aborts`, `publication-import-allocation`, `qualification-provenance`. | `internal/hostruntime/reboot_inventory.go:161-183`, `:198-206`, `:210-217` |
+| F2 | The walk refuses by name. Transition, `persistent-deletions`, `checkpoint-deletions` and the cold families come first, then the typed tables. Anything else is generic: `unsupported_family` for an owner family, `unsupported_root_context` for a root child. | `internal/hostruntime/reboot_inventory_linux.go:91-95`, `:468-478` |
 | F3 | **Provenance is written in the registered root.** Every successful renewal writes `<challenge>.capture.json`, and after CP acceptance `<challenge>.accepted.json`. The prune removes the capture before the acceptance, so an orphan acceptance is a legal state until the next prune. The capture is skipped only for a legacy profile (no resource envelope or runtime profile) or an incomplete transition generation. | `docs/qualification-provenance-retention.md:9-15`, `internal/hostruntime/qualification_lane.go:172-176`, `internal/hostruntime/qualification_provenance.go:100-102`, `internal/hostruntime/qualification_provenance_files.go:113`, `internal/hostruntime/qualification_provenance_binding.go:62`, `internal/hostruntime/qualification_provenance_retention.go:287-296` |
 | F4 | **A capture holds no process identity.** It holds root and lane `HostGeneration` (boot ID, `HelperSHA256`, profile, workspace inode and so on), compatibility values, the smoke receipt and its hash. The PID linkage the reader refuses to assert comes from the pool owner hash `SHA256(boot:helper-PID:start-ticks)`, not from the capture. | `internal/hostruntime/qualification_provenance.go:13-23`, `internal/hostruntime/generation.go:23-33`, `docs/reboot-inventory-reader.md:333-335` |
 | F5 | Graph kind `qualification` is valid only for paths under `qualification/operations`. A REV_S3 CP therefore refuses a graph with a provenance node of that kind. That fails closed. | `internal/hostruntime/reboot_retirement.go:124`, `:128`, `:686-696` |
@@ -78,7 +78,7 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
    restore, collection or release. Accepting a record must never let a consumer infer a
    binding the records do not carry (F4).
 3. **No silent omission.** On the CP side every held CP row on the node must match the
-   graph, and every graph record must match a CP row, as `internal/machines/reboot_ownership.go:100` does
+   graph, and every graph record must match a CP row, as `internal/machines/reboot_ownership.go:105` does
    for machines.
 4. **Fail closed across versions.** A REV_S3 CP must refuse a graph it cannot fully
    validate (F5). No existing node kind changes meaning.
@@ -97,7 +97,7 @@ The records split into two groups by what they outlive.
 `publication-import-allocation` journal, and each `snapshot-restores/<op>.json` whose
 operation is a route of a graph owner. A restored or imported machine is an ordinary
 owner with a reservation row. Its command is checked like any other
-(`internal/machines/reboot_ownership.go:207`). The adapter accepts the following:
+(`internal/machines/reboot_ownership.go:229`). The adapter accepts the following:
 
 - the markers, equal to the record the writer derives from the restore spec and manifest,
   bound to the owner's start route and prepared runtime. `restore.json` must equal
@@ -136,7 +136,7 @@ manifest hash, state, reservation disk MiB). The CP rule:
   A publication still dispatching refuses `unfinished_publication`;
 - **concurrent change.** The registration transaction reads the scoped `disk_snapshots`
   and `snapshot_reservations` rows `FOR SHARE`, as the machine scope locks its rows
-  (`internal/machines/reboot_ownership.go:102`). A state change between the host capture and
+  (`internal/machines/reboot_ownership.go:107`). A state change between the host capture and
   that transaction makes the one-to-one match fail and refuse. It never binds a stale
   state. A host set without a CP row in scope refuses, so a host record cannot resurrect a
   `deleted` row, and a CP row without its host set refuses, so nothing is silently dropped.
@@ -185,7 +185,7 @@ is answered, the class only preserves.
   that prune leaves. This is the same rule as fleet route retention K8.
 
 No CP change. Checkpoints register by suspend receipt and manifest
-(`internal/machines/reboot_ownership.go:243`), and the CP reads no pool record.
+(`internal/machines/reboot_ownership.go:268`), and the CP reads no pool record.
 
 ### 3.3 `qualification-provenance` without asserting PID binaries
 

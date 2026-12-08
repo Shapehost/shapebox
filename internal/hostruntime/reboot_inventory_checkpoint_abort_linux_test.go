@@ -497,9 +497,10 @@ func TestRebootInventoryRefusesTamperedCheckpointAbort(t *testing.T) {
 
 // TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6 pins that every cold
 // recovery record and the reserved damage fence stay refused with a typed
-// reason naming CKP-10 Q6, and that checkpoint-deletions (the only writer of
-// an integrity-marked collection receipt) stays refused as a deleted owner
-// with checkpoint history.
+// reason naming CKP-10 Q6, and that a checkpoint-deletions record the delete
+// writer cannot have left (here the abort receipt in place of the command)
+// is an unfinished checkpoint delete (CKP-102 CD1: the family itself is
+// accepted only as a completed delete).
 func TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6(t *testing.T) {
 	type write func(t *testing.T, f abortedCheckpointInventory)
 	record := func(leaf string) write {
@@ -517,7 +518,7 @@ func TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6(t *testing.T) {
 		reason string
 	}{
 		"damage-fence": {record(strings.Repeat("f", 32) + ".damage-fenced.json"), RecoveryRefusalDamageFence},
-		"cleanup":      {family("checkpoint-deletions", "intent.json"), RecoveryRefusalCheckpointCleanupHistory},
+		"cleanup":      {family("checkpoint-deletions", "intent.json"), RecoveryRefusalUnfinishedCheckpointDeletion},
 	}
 	for _, suffix := range inventoryColdRecoveryPhases {
 		cases["source"+suffix] = struct {

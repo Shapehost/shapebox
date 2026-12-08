@@ -76,6 +76,7 @@ var operationSites = map[string]string{
 	"internal/machines/reboot_collection.go machine.reboot.collect":                                                      "reboot.collect",
 	"internal/machines/reboot_cleaned_owner.go machine.reboot.collect":                                                   "reboot.collect",
 	"internal/machines/reboot_deleted_owner.go machine.reboot.collect":                                                   "reboot.collect",
+	"internal/machines/reboot_checkpoint_deleted_owner.go machine.reboot.collect":                                        "reboot.collect",
 }
 
 // operationInsert matches an operations insert in any letter case and
