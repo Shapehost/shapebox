@@ -90,8 +90,8 @@ tenant record, found by grepping `readPool(`, `readPoolRecords(`,
 | R3 | `preflightInventory` (`network_pool_linux.go:703`) | Skips released entries. | Yes. |
 | R4 | `Close` (`network_pool_linux.go:1372-1382`) | Its own unreleased entry. | Yes: never a victim. |
 | R5 | Checkpoint network, `stagedOwnershipNetworkClaim` (`checkpoint_network_linux.go:125-141`, pool lock taken) | Its own live staged entry. | Yes: unreleased. |
-| R6 | Ownership, `ownershipNetworkClaim` (`persistent_ownership_linux.go:310-325`) | Its own live `.active.json` by name. | Yes: unreleased. |
-| R7 | Restore: `verifyRestoreKernel`, `verifyStageLocked`, `ActivateForRestore` (`network_pool_restore_linux.go:100`, `:177`, `:208`), under the pool lock | The live restore's own staged entry, plus the whole pool for foreign-resource rejection. The source slot comes from the manifest (`persistent_linux.go:287`), not the pool. | Yes, given R1's midpoint rule. |
+| R6 | Ownership, `ownershipNetworkClaim` (`persistent_ownership_linux.go:289-304`) | Its own live `.active.json` by name. | Yes: unreleased. |
+| R7 | Restore: `verifyRestoreKernel`, `verifyStageLocked`, `ActivateForRestore` (`network_pool_restore_linux.go:100`, `:177`, `:208`), under the pool lock | The live restore's own staged entry, plus the whole pool for foreign-resource rejection. The source slot comes from the manifest (`persistent_linux.go:288`), not the pool. | Yes, given R1's midpoint rule. |
 | R8 | Never-launched transitions, `transitionNeverNetworkAbsent` (`checkpoint_transition_never_linux.go:634-655`, pool lock) | `X` absent **or** released, then a kernel `VerifyGone`. | Yes: absent is accepted. |
 | R9 | Resume retirement, `retirementNetworkAbsent` (`checkpoint_resume_retirement_linux.go:772-793`, pool lock) | Same rule as R8. | Yes. |
 | R10 | Transition source absence, `transitionSourceResourcesAbsent` (`checkpoint_transition_launch_fence_linux.go:65-92`) | Kernel only (`VerifyGone`, `network_pool_linux.go:1182`). | Yes. |
@@ -208,7 +208,7 @@ The bytes are identical by construction. `writePool` marshals the claim
 (`:417`). The inventory requires canonical bytes (`reboot_inventory_network_linux.go:36-38`).
 So `sha256(tombstone) == sha256(X.active.json)`, or `sha256(X.staged.json)`
 for a restore. That is the `NetworkClaimSHA256` the prepared ownership
-binds (`persistent_ownership_linux.go:208`). This holds only when the same
+binds (`persistent_ownership_linux.go:187`). This holds only when the same
 encoder wrote every record: `readPoolRecords` compares decoded claims, not
 bytes, and recovery (R11) hashes the raw active or staged file. A record
 written by an older release with a different field encoding would decode

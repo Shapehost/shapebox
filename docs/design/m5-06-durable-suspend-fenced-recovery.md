@@ -27,7 +27,7 @@ Today a RAM checkpoint is a node-local object, by construction:
   the package says it makes "no cross-host or universal CPU compatibility claim"
   (`internal/checkpoint/manifest.go:1-2`);
 - the helper restores only when the observed compatibility equals the manifest's **exactly**,
-  host ID and host boot ID included (`internal/hostruntime/checkpoint_backend_linux.go:396-399`;
+  host ID and host boot ID included (`internal/hostruntime/checkpoint_backend_linux.go:416-419`;
   the claim repeats it at `internal/checkpoint/ownership.go:280`);
 - the CP resumes only on the machine's current node (`internal/machines/checkpoint_resume.go:146`);
 - publications carry disks only, and "neither label establishes remote durability"
@@ -400,7 +400,7 @@ The load request carries only:
 - the vsock and network overrides.
 
 (`internal/vmm/firecracker/client.go:257-282`, called at
-`internal/hostruntime/checkpoint_backend_linux.go:624`.) The machine configuration has only the
+`internal/hostruntime/checkpoint_backend_linux.go:644`.) The machine configuration has only the
 vCPU count, the memory size and SMT (`internal/vmm/firecracker/client.go:140-144`). So the
 saved state carries the CPUID leaves, MSR values and TSC frequency that KVM exposed on S, and
 KVM on T must accept them as they are.
@@ -468,7 +468,7 @@ admission transaction **and again by T's helper** against its own observation:
    (`internal/hostruntime/checkpoint_backend_linux.go:27`) and its class digest equals K's. The
    CP compares the digest from T's current qualification receipt. The helper compares its fresh
    observation at import seal and again at claim. The CP's word is never enough, as today
-   (`internal/hostruntime/checkpoint_backend_linux.go:396-399`).
+   (`internal/hostruntime/checkpoint_backend_linux.go:416-419`).
 2. **Class qualified for cross-host.** An administrator has recorded a **class qualification** for
    the class digest: a passing canary cross-host restore between two named nodes of the pool, with
    its receipts (§8 S7b). The command is `vmctl node checkpoint-class qualify --class … --evidence
@@ -747,7 +747,7 @@ the CP records them.
 | Marker written, node crashes before the claim | the retry finds its own marker and claims. Until then K is consumed for every other consumer. A crash here can strand K (§7.1) but never run it twice |
 | Versioning or object lock turned off later | the SEC-04 metrics report it. The CP refuses new durable admissions and every consumption of a durable K (`durable_bucket_unprotected`) until it is back |
 | Marker retention shorter than the CP backup retention plus the grace | refused at durable admission (`durable_bucket_unprotected`). The CP compares the marker retention it will request with the configured D-06 retention |
-| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:543`) |
+| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:545`) |
 | A node too old to write markers | a K whose durability left `local_only` is never resumed or claimed on a node without the capability `checkpoint_consumption_marker: 1` (§7.2). Upload admission already requires that capability on the source |
 | A root-compromised consumer node skips the marker | out of scope, like every host-root threat (§6.1) |
 
@@ -1400,7 +1400,7 @@ earn no credit. Container runs are source evidence only and close no row
 
 | Slice | Content | Tests | Lab evidence | Hosts |
 | --- | --- | --- | --- | --- |
-| **S0** facts, test only | Golden tests that pin today's refusals, which the later slices must keep: exact-compatibility refusal of a foreign host ID or boot ID (`internal/hostruntime/checkpoint_backend_linux.go:396-399`, `internal/checkpoint/ownership.go:280`), `durability != local-only` refused by `DecodeManifest`, resume admission bound to `machines.node_id`, revocation leaving the bucket credential (documented) | Each pinned refusal has a named test. Mutants: drop `HostBootID` from the comparison; accept `durable` in the local manifest; select the node from the request. Each is killed | none | none |
+| **S0** facts, test only | Golden tests that pin today's refusals, which the later slices must keep: exact-compatibility refusal of a foreign host ID or boot ID (`internal/hostruntime/checkpoint_backend_linux.go:416-419`, `internal/checkpoint/ownership.go:280`), `durability != local-only` refused by `DecodeManifest`, resume admission bound to `machines.node_id`, revocation leaving the bucket credential (documented) | Each pinned refusal has a named test. Mutants: drop `HostBootID` from the comparison; accept `durable` in the local manifest; select the node from the request. Each is killed | none | none |
 | **S1** DCM format and engine | `internal/checkpointpublication`: DCM type, strict decoder, key patterns, `PublishCheckpoint` (manifest last) and `RestoreCheckpointPinned` over the `Backend` interface; `protection: none` only | Fuzz the decoder; refuse unknown fields, duplicates and versions; manifest-last ordering under an injected backend; ambiguous PUT resolution; chunk position swap refused; DCM pin mismatch refused before any write; S3 contract suite on MinIO in the lab-host container (`snapshotstore` integration) | none (container MinIO) | none |
 | **S2** source export, upload and consumption marker | helper export scopes and reference; the `checkpoint_export` hold (collection, integrity recovery and disposal refuse while it exists); the node upload worker; CP `durability` column, admission (`--durable`, `make-durable`), completion, `upload_failed`, cancel on local resume; trust-statement acknowledgement gate with the §2.5 text; the KVM platform observation and `kvm_platform_sha256` (§3.1); the mandatory consumption marker for a **local** resume of a durable checkpoint, and the bucket preconditions (§4.6) | The §2.6 crash matrix at each boundary; a collection race with an export reference; a local resume during upload writes the marker first; marker refusal on another consumer, on an unreadable version list and on an unprotected bucket; the oldest-version rule against a delete marker plus a second PUT (versioned fake, as `TestBucketWriterRollbackRetainsCollection`); KVM platform mutants (drop a module parameter; drop `tsc_khz`); quota and staging accounting exactly once; authorization matrix (node B cannot export node A's checkpoint) | **one host**: a lab02 window with H-OBJ (MinIO VM, versioning and object lock on): suspend, then `make-durable`; DCM present; every object verified by an independent `verify`; the local resume writes the marker and still works, and tombstones the remote copy | 1 |
 | **S3** class and qualification records | class digest (§3.1), KVM platform included, in the helper and the CP; `checkpoint_class_qualifications`; eligibility (§3.2) shown in `vmctl` and the maintenance plan; the `requalify` command for a return | One test per tuple field: changing it changes the digest, and changing `HostID`/`HostBootID` does not; an excluded halt-polling parameter does not; CKP-22 `changed` refuses; a revoked qualification refuses | none | none |
