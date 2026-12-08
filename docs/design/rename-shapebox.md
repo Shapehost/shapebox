@@ -30,7 +30,7 @@ historical records that stay as they are (§5). The rest falls into five classes
 |---|---|---|
 | 1 | Go module path (`go.mod`, 3,679 import lines in 1,841 Go files) | Rename now, one mechanical PR, first |
 | 2 | Command names | `vmctl` → `shapebox`; the daemons keep their names (they are not on `PATH`) |
-| 3 | User-facing strings and formats | Rename now. The 119 internal signed-format domain separators (and the other hashed separators of §4.3.3) stay frozen as opaque protocol constants (**HUMAN** Q5, decided); the release manifest's product and domain change together in a new manifest format (**HUMAN** Q6, decided) |
+| 3 | User-facing strings and formats | Rename now. The 121 internal `agents-cloud/<name>/vN` signed-format domain separators and the 31 other hashed separators of §4.3.3 (152 in all) stay frozen as opaque protocol constants (**HUMAN** Q5, decided); the release manifest's product and domain change together in a new manifest format (**HUMAN** Q6, decided) |
 | 4 | On-host install surface (units, paths, users, cgroups, metrics, env vars, DB defaults) | Rename in one "reinstall" release, no compatibility shims, because no install carries over (**HUMAN** Q3, Q4, decided) |
 | 5 | External (GitHub org and repo, links, images, domains) | Owner actions; transfer the repository, then make it public last |
 
@@ -65,8 +65,8 @@ Two facts shape the whole plan:
   reinstall, not an upgrade (`docs/design/node-service-upgrade.md:1154`, INS-01 Q7). This plan
   asks the owner to confirm that for the control plane as well (Q3). If it holds, no class needs
   a compatibility shim, dual-accept code or a data migration.
-- **The name is part of signed and hashed formats.** 120 distinct `agents-cloud/<name>/vN`
-  domain separators are hashed into signatures, digests and hash chains (§4.3.3). 31 more
+- **The name is part of signed and hashed formats.** 122 distinct `agents-cloud/<name>/vN`
+  domain separators (121 frozen, plus the release manifest) are hashed into signatures, digests and hash chains (§4.3.3). 31 more
   hashed separators are built at run time or have another shape (§4.3.3). Changing one is a
   format change, not a string edit.
 
@@ -170,7 +170,7 @@ product and keep the old domain string forever in the public verifier.
 
 #### 4.3.3 Signed and hashed domain separators (FORMAT)
 
-119 more `agents-cloud/<name>/vN` constants (120 with the release manifest). They prefix the
+121 more `agents-cloud/<name>/vN` constants (122 with the release manifest): the 119 counted at `47b6e082` and the two checkpoint damage fence separators #995 added. They prefix the
 bytes that are hashed or signed for execution grants, terminal, desktop and file-stream tickets,
 CSRF tokens, enrollment, node certificate recovery, node teardown plans and receipts, the audit
 hash chain (`internal/audit/audit.go:30`; the chain is described in `migrations/0078_audit_events.sql:5`),
@@ -202,7 +202,7 @@ same reasoning applies to them, and the R1 guard lists them too:
 | `agents-cloud-lab-network-*-v1` (lab only) | `internal/labnetwork/protocol.go:65` | payload, request, response, journal |
 
 **Decided (HUMAN Q5): keep them frozen** as opaque protocol identifiers. R1 adds a guard that
-lists them (the 119 literal constants and the table above), so a later sweep cannot change one by
+lists them (the 121 literal constants and the table above: 121 + 31 = 152 frozen separators, plus the 8 backup format tags of §4.4; `internal/docscheck/frozen_format_ids_test.go`), so a later sweep cannot change one by
 accident, and documents that formats added after the rename use `shapebox/<name>/vN`. The rejected
 alternative was one format epoch that renames all of them before the first public release:
 possible because no deployed data exists, but a large diff in the most safety-critical code for
@@ -362,7 +362,7 @@ secrets scan has been re-run on the final history.
   fresh install and teardown on a lab host.
 - **Historical tools change meaning.** Without R1's legacy layout, R8 would silently retarget the
   historical teardown tools to `shapebox-*` names.
-- **Signed format drift.** A blind `sed` over the tree would change the 119 frozen domain
+- **Signed format drift.** A blind `sed` over the tree would change the 152 frozen domain
   separators and break every golden digest. R1's guard stops that; sweeps must use the allowlist,
   not a global replace.
 - **Citation and guard drift.** Large moves (R2, R3) shift cited lines and guarded file names.
@@ -393,7 +393,7 @@ Summary) replaced them, and the answers below are the current ones.
 4. **Q4. Rename the on-host names, or keep them as invisible internal names.** Answer (with Q2):
    rename, first as "Rename to kiln (Recommended)", now with the `shapebox` prefix.
 5. **Q5. Signed-format domain separators.** Answer (Q5–Q8 together): "Accept all (Recommended)".
-   Freeze the 119 internal `agents-cloud/<name>/vN` identifiers with a guard; new formats use
+   Freeze the 119 internal `agents-cloud/<name>/vN` identifiers (121 once #995's two landed) with a guard; new formats use
    `shapebox/<name>/vN`. The guard also lists the other hashed separators of §4.3.3, which the same
    reasoning covers.
 6. **Q6. Release manifest.** "Accept all (Recommended)": manifest format 4 changes the product

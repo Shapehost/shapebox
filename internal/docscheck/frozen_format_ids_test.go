@@ -16,8 +16,8 @@ import (
 	"testing"
 )
 
-// Frozen signed-format identifiers (the Shapebox rename plan, PR #1002,
-// §4.3.3 and §4.4; owner decision Q5 of 7 Dec 2026). These domain separators
+// Frozen signed-format identifiers (docs/design/rename-shapebox.md §4.3.3
+// and §4.4; owner decision Q5 of 7 Dec 2026). These domain separators
 // prefix bytes that are hashed or signed: changing one changes every digest
 // and signature of its format. The Shapebox rename keeps them as opaque
 // protocol constants; formats added after it use shapebox/<name>/vN.

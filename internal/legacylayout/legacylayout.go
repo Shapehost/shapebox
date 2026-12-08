@@ -3,7 +3,7 @@
 // against: internal/m3teardown, internal/d03teardown, internal/m3purge,
 // internal/m5purge and their cmd/lab-* commands.
 //
-// The product is being renamed to Shapebox (the rename plan, PR #1002).
+// The product is being renamed to Shapebox (docs/design/rename-shapebox.md).
 // Its rename release changes the live on-host names: units, paths, accounts
 // and cgroups. The historical tools must keep meaning what they meant when
 // they were reviewed, so they never take a name from a live product package:
