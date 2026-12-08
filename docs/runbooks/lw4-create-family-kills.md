@@ -350,7 +350,7 @@ ops10() { compose "$E/ops10-$1.sh" "$X/lw4-ops10-observe.sh" METRICS=<metrics_li
 ```
 
 `metrics_listen` and `metrics_filesystems` come from the node configuration
-(`internal/nodeclient/client.go:71`). If release N's node has no
+(`internal/nodeclient/client.go:70`). If release N's node has no
 `metrics_listen`, §O cannot run. Record "not configured": enabling it is a
 reviewed node configuration change before the window.
 

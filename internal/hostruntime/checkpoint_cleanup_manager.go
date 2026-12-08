@@ -238,7 +238,14 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 			return z, err
 		}
 	}
-	g, e := readCheckpointProjection(ctx, m.p)
+	// SEC-90 slice 3: the projection is read below the journal the exit
+	// recovery then writes below.
+	j, e := openCheckpointJournal(m.p.Workspace)
+	if e != nil {
+		return z, e
+	}
+	defer j.Close()
+	g, e := readCheckpointProjectionIn(ctx, j, m.p)
 	if e != nil {
 		return z, e
 	}
@@ -266,10 +273,10 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 		}
 	}
 	if g.active {
-		if e = m.recoverCheckpointExit(ctx, c, g, checkpointRecoveryResources(false, g.resumed[c.StartOperationID].Command.Manifest), checkpointRecoveryResources(true, g.resumed[c.StartOperationID].Command.Manifest)); e != nil {
+		if e = m.recoverCheckpointExitIn(ctx, j, c, g, checkpointRecoveryResources(false, g.resumed[c.StartOperationID].Command.Manifest), checkpointRecoveryResources(true, g.resumed[c.StartOperationID].Command.Manifest)); e != nil {
 			return z, e
 		}
-		g, e = readCheckpointProjection(ctx, m.p)
+		g, e = readCheckpointProjectionIn(ctx, j, m.p)
 		if e != nil {
 			return z, e
 		}

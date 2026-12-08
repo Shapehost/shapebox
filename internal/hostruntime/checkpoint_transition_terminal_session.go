@@ -266,7 +266,7 @@ func verifyTransitionUnacknowledgedAuthority(workspace string, c TransitionTermi
 	if !c.Valid() || c.Unacknowledged == nil {
 		return ErrInvalid
 	}
-	raw, err := readJournalMode(filepath.Join(workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-execution.json"), true)
+	raw, err := readCheckpointRecord(workspace, c.Resume.Identity.OperationID+".transition-execution.json", true)
 	if err != nil {
 		return err
 	}

@@ -22,7 +22,14 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 	if ctx.Err() != nil || time.Now().UTC().Before(e.Preparation.PreparedAt) {
 		return zero, ErrRecoveryRequired
 	}
-	g, err := readCheckpointAccountingProjection(ctx, m.p)
+	// SEC-90 slice 3: the projection is read below the journal the terminal
+	// intent, result and exit are then written below.
+	j, err := openCheckpointJournal(m.p.Workspace)
+	if err != nil {
+		return zero, err
+	}
+	defer j.Close()
+	g, err := readCheckpointAccountingProjectionJ(ctx, j, m.p)
 	if err != nil {
 		return zero, err
 	}
@@ -66,9 +73,8 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 	if err = ctx.Err(); err != nil {
 		return zero, err
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	intent := id + ".transition-terminal-intent.json"
-	if raw, readErr := readJournalMode(filepath.Join(dir, intent), true); readErr == nil {
+	if raw, readErr := j.read(intent, true); readErr == nil {
 		var old TransitionTerminalCommand
 		if decode(raw, &old) != nil || old.SHA256() != c.SHA256() {
 			return zero, ErrProfileConflict
@@ -77,7 +83,7 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 		return zero, readErr
 	} else if owner.SHA256() != c.ExpectedOwnership.SHA256() {
 		return zero, ErrRecoveryRequired
-	} else if err = writeExclusive(dir, intent, c); err != nil {
+	} else if err = j.write(intent, c); err != nil {
 		return zero, err
 	}
 	result, hasResult := g.transitionTerminated[id]
@@ -104,7 +110,7 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 		if !result.ValidFor(c) {
 			return zero, ErrRecoveryRequired
 		}
-		if err = writeExclusive(dir, id+".transition-terminal.json", result); err != nil {
+		if err = j.write(id+".transition-terminal.json", result); err != nil {
 			return zero, err
 		}
 	}
@@ -122,14 +128,14 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 		return zero, err
 	}
 	name := id + ".resume-exited.json"
-	if raw, readErr := readJournalMode(filepath.Join(dir, name), true); readErr == nil {
+	if raw, readErr := j.read(name, true); readErr == nil {
 		var old checkpoint.ExitProof
 		if decode(raw, &old) != nil || old != *result.Exit {
 			return zero, ErrRecoveryRequired
 		}
 	} else if !os.IsNotExist(readErr) {
 		return zero, readErr
-	} else if err = writeExclusive(dir, name, *result.Exit); err != nil {
+	} else if err = j.write(name, *result.Exit); err != nil {
 		return zero, err
 	}
 	return result, nil

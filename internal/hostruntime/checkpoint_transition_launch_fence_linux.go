@@ -5,7 +5,6 @@ package hostruntime
 import (
 	"context"
 	"os"
-	"path/filepath"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 )
@@ -17,7 +16,22 @@ func transitionLaunchSourceFence(ctx context.Context, p Profile, c TransitionRes
 	if !c.Valid() || p.UID == 0 || c.ProfileSHA256 != profileHash(p) {
 		return ErrInvalid
 	}
-	g, err := readCheckpointAccountingProjection(ctx, p)
+	j, err := openCheckpointJournal(p.Workspace)
+	if err != nil {
+		return err
+	}
+	defer j.Close()
+	return transitionLaunchSourceFenceIn(ctx, j, p, c, claimed)
+}
+
+// transitionLaunchSourceFenceIn is transitionLaunchSourceFence below the
+// journal j its caller holds (SEC-90 slice 3): both projections and the
+// resume fence are read below the descriptor the launch then writes below.
+func transitionLaunchSourceFenceIn(ctx context.Context, j *checkpointJournal, p Profile, c TransitionResumeCommand, claimed bool) error {
+	if !c.Valid() || p.UID == 0 || c.ProfileSHA256 != profileHash(p) {
+		return ErrInvalid
+	}
+	g, err := readCheckpointAccountingProjectionJ(ctx, j, p)
 	if err != nil {
 		return err
 	}
@@ -42,10 +56,10 @@ func transitionLaunchSourceFence(ctx context.Context, p Profile, c TransitionRes
 	if err = transitionSourceResourcesAbsent(ctx, p, c); err != nil {
 		return err
 	}
-	if err = checkpointResumeFence(filepath.Join(p.Workspace, "persistent-checkpoints"), c.Identity.OperationID); err != nil {
+	if err = checkpointResumeFenceIn(j, c.Identity.OperationID); err != nil {
 		return err
 	}
-	again, err := readCheckpointAccountingProjection(ctx, p)
+	again, err := readCheckpointAccountingProjectionJ(ctx, j, p)
 	if err != nil {
 		return err
 	}

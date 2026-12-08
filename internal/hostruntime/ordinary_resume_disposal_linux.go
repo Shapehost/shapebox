@@ -14,6 +14,7 @@ import (
 )
 
 type ordinaryResumeDisposalSession struct {
+	journal                  *checkpointJournal // SEC-90 slice 3: persistent-checkpoints below root
 	priorProgress            OrdinaryResumeDisposalProgress
 	mu                       sync.Mutex
 	closed                   bool
@@ -35,6 +36,7 @@ func (s *ordinaryResumeDisposalSession) closeLocked() {
 		return
 	}
 	s.closed = true
+	s.journal.Close()
 	s.cancel()
 	if s.tree != nil {
 		s.tree.Close()
@@ -92,6 +94,13 @@ func (f *PersistentFleet) PrepareOrdinaryResumeDisposal(ctx context.Context, q O
 	if err != nil {
 		return out, err
 	}
+	// SEC-90 slice 3: the session's persistent-checkpoints records are read
+	// and written below this journal, opened once below the pinned
+	// workspace.
+	s.journal, err = openCheckpointJournalIn(s.root, m.p.Workspace)
+	if err != nil {
+		return out, err
+	}
 	terminal, err := ordinaryDisposalTerminal(call, s.root, m, q.Command)
 	if err != nil {
 		return out, err
@@ -101,7 +110,7 @@ func (f *PersistentFleet) PrepareOrdinaryResumeDisposal(ctx context.Context, q O
 	if err != nil || !ordinaryDisposalRepairMatches(s.priorProgress, q) {
 		return out, ErrRecoveryRequired
 	}
-	if _, err = os.Lstat(filepath.Join(m.p.Workspace, "persistent-checkpoints", id+".ordinary-disposed.json")); !os.IsNotExist(err) {
+	if !os.IsNotExist(s.journal.lstat(id + ".ordinary-disposed.json")) {
 		return out, ErrRecoveryRequired
 	} // committed results use lookup
 	s.executor, err = pinOrdinaryDisposalExecutor(call, q.Command)
@@ -442,7 +451,7 @@ func (f *PersistentFleet) executeOrdinaryResumeDisposal(ctx context.Context, e O
 			return OrdinaryResumeDisposalResult{}, err
 		}
 	}
-	if err = retirementWriteExactFrom(s.root, "persistent-checkpoints", id+".ordinary-disposed.json", out, "ordinary-resume-disposals"); err != nil {
+	if err = retirementWriteExactAtFrom(s.root, s.journal.fd(), id+".ordinary-disposed.json", out, "ordinary-resume-disposals"); err != nil {
 		return OrdinaryResumeDisposalResult{}, err
 	}
 	if hook != nil {

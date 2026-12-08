@@ -5,14 +5,13 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"os"
-	"path/filepath"
 	"time"
 )
 
 // Called under the original shutdown fencing defer; failures still kill the owned child.
-func (m *PersistentManager) stopTransitionCheckpointLocked() (bool, error) {
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
-	raw, err := readJournalMode(filepath.Join(dir, m.active.OperationID+".transition-resume-intent.json"), true)
+// It reads and writes below the journal j its caller holds (SEC-90 slice 3).
+func (m *PersistentManager) stopTransitionCheckpointLocked(j *checkpointJournal) (bool, error) {
+	raw, err := j.read(m.active.OperationID+".transition-resume-intent.json", true)
 	var c TransitionResumeCommand
 	if err != nil || decode(raw, &c) != nil || !c.Valid() || c.Identity.OperationID != m.active.OperationID || c.SHA256() != m.active.CommandSHA256 {
 		// Uncertain suspend/capture still needs exact process fencing on shutdown.
@@ -62,14 +61,14 @@ func (m *PersistentManager) stopTransitionCheckpointLocked() (bool, error) {
 		}
 	}
 	name := c.Identity.OperationID + ".resume-exited.json"
-	if raw, readErr := readJournalMode(filepath.Join(dir, name), true); readErr == nil {
+	if raw, readErr := j.read(name, true); readErr == nil {
 		var old checkpoint.ExitProof
 		if decode(raw, &old) != nil || old != proof {
 			return true, ErrRecoveryRequired
 		}
 	} else if !os.IsNotExist(readErr) {
 		return true, readErr
-	} else if err = writeExclusive(dir, name, proof); err != nil {
+	} else if err = j.write(name, proof); err != nil {
 		return true, err
 	}
 	m.session = nil

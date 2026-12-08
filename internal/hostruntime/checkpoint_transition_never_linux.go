@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +18,7 @@ import (
 )
 
 type checkpointTransitionNeverSession struct {
+	journal                              *checkpointJournal // SEC-90 slice 3: persistent-checkpoints below root
 	publicKey                            string
 	helperPath                           string
 	mu                                   sync.Mutex
@@ -46,6 +46,7 @@ func (s *checkpointTransitionNeverSession) closeLocked() {
 		return
 	}
 	s.closed = true
+	s.journal.Close()
 	s.cancel()
 	if s.store != nil {
 		s.store.Close()
@@ -77,6 +78,11 @@ func transitionNeverAbsent(workspace, id string) error {
 // prepared records, whose remaining runtime resources the caller inspected
 // instead of requiring them absent.
 func transitionNeverAbsentAllowing(workspace, id string, unspawned bool) error {
+	probe, e := openFamilyProbe(workspace)
+	if e != nil {
+		return e
+	}
+	defer probe.Close()
 	for _, family := range []struct {
 		dir    string
 		suffix []string
@@ -86,28 +92,25 @@ func transitionNeverAbsentAllowing(workspace, id string, unspawned bool) error {
 		{"persistent-shutdown", []string{".intent.json", ".request.json", ".complete.json", ".fallback.json"}},
 		{"persistent-checkpoints", []string{".resumed.json", ".transition-resumed.json", ".resume-exited.json", ".resume-recovery.json", ".abort-intent.json"}},
 	} {
-		parent := filepath.Join(workspace, family.dir)
-		if _, e := os.Lstat(parent); os.IsNotExist(e) {
-			continue
-		} else if e != nil {
-			return e
-		}
-		if e := trusted(parent, true); e != nil {
-			return e
-		}
-		f, e := os.Open(parent)
+		// SEC-90 slice 3: each family is opened below the pinned workspace,
+		// checked on its descriptor, and listed and probed below it.
+		parent, e := probe.open(family.dir)
 		if e != nil {
 			return e
 		}
-		names, e := f.Readdirnames(8193)
-		f.Close()
-		if e != nil && e != io.EOF || len(names) > 8192 {
+		if parent == nil {
+			continue
+		}
+		names, e := listJournalAt(parent, 8193)
+		if e != nil || len(names) > 8192 {
+			parent.Close()
 			return ErrRecoveryRequired
 		}
 		for _, name := range names {
 			if strings.HasPrefix(name, id+".") {
 				allowed := family.dir == "persistent-checkpoints" && (name == id+".transition-resume-intent.json" || name == id+".transition-execution.json" || name == id+".transition-terminal-intent.json" || name == id+".transition-terminal.json") || unspawned && family.dir == "persistent-ownership" && (name == id+unspawnedSuffix || name == id+".prepared.json")
 				if !allowed {
+					parent.Close()
 					return ErrRecoveryRequired
 				}
 			}
@@ -116,12 +119,14 @@ func transitionNeverAbsentAllowing(workspace, id string, unspawned bool) error {
 			if unspawned && family.dir == "persistent-ownership" && suffix == ".prepared.json" {
 				continue
 			}
-			if _, e := os.Lstat(filepath.Join(parent, id+suffix)); !os.IsNotExist(e) {
+			if _, e := lstatJournalAt(parent, id+suffix); !os.IsNotExist(e) {
+				parent.Close()
 				return ErrRecoveryRequired
 			}
 		}
+		parent.Close()
 	}
-	if _, e := os.Lstat(filepath.Join(workspace, "checkpoint-deletions")); !os.IsNotExist(e) {
+	if !probe.absent("checkpoint-deletions") {
 		return ErrRecoveryRequired
 	}
 	if unspawned {
@@ -171,16 +176,30 @@ func (f *PersistentFleet) prepareTransitionNeverTerminalAuthority(ctx context.Co
 	if m.session != nil && !m.retainedExitedSourceLocked(q.Command.Resume.Manifest, q.Command.Resume.ManifestSHA256) {
 		return z, ErrRecoveryRequired
 	}
-	graph, err := readCheckpointAccountingProjection(call, m.p)
+	// SEC-90 slice 3: the workspace is pinned before the projection is read;
+	// the projection, the session's record reads and its later writes all
+	// act below this descriptor.
+	if e = trusted(m.p.Workspace, true); e != nil {
+		return z, e
+	}
+	s.root, e = unix.Open(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return z, e
+	}
+	s.journal, e = openCheckpointJournalIn(s.root, m.p.Workspace)
+	if e != nil {
+		return z, e
+	}
+	graph, err := readCheckpointAccountingProjectionJ(call, s.journal, m.p)
 	if err != nil {
 		return z, err
 	}
 	if q.Command.RepairAuthorization != nil {
-		if err = verifyTransitionRepairAuthority(call, m.p, q.Command, publicKey); err != nil {
+		if err = verifyTransitionRepairAuthorityIn(call, s.journal, m.p, q.Command, publicKey); err != nil {
 			return z, err
 		}
 		if q.Command.NoDelivery {
-			_, authErr := os.Lstat(filepath.Join(m.p.Workspace, "persistent-checkpoints", q.Command.Resume.Identity.OperationID+".transition-execution.json"))
+			authErr := s.journal.lstat(q.Command.Resume.Identity.OperationID + ".transition-execution.json")
 			if os.IsNotExist(authErr) {
 				f.mu.Lock()
 				entries, entryErr := f.entries()
@@ -219,14 +238,7 @@ func (f *PersistentFleet) prepareTransitionNeverTerminalAuthority(ctx context.Co
 	if len(s.binary.objects) != 1 || s.binary.objects[0].object.Device != executor.Object.Device || s.binary.objects[0].object.Inode != executor.Object.Inode || s.binary.objects[0].object.Mode&0022 != 0 || s.binary.objects[0].object.SHA256 != q.Command.Resume.Evidence.Target.Root.HelperSHA256 {
 		return z, ErrRecoveryRequired
 	}
-	if e = trusted(m.p.Workspace, true); e != nil {
-		return z, e
-	}
 	stage = "workspace"
-	s.root, e = unix.Open(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if e != nil {
-		return z, e
-	}
 	s.sourceParent, e = deleteOpen(s.root, "persistent-disks")
 	if e != nil && e != unix.ENOENT {
 		return z, e
@@ -298,7 +310,7 @@ func (f *PersistentFleet) prepareTransitionNeverTerminalAuthority(ctx context.Co
 		return z, ErrRecoveryRequired
 	}
 	stage = "prior_receipt"
-	receiptRaw, re := readJournalMode(filepath.Join(m.p.Workspace, "persistent-checkpoints", id+".transition-terminal.json"), true)
+	receiptRaw, re := s.journal.read(id+".transition-terminal.json", true)
 	if re == nil {
 		var r TransitionTerminalResult
 		if decode(receiptRaw, &r) != nil || !r.ValidFor(q.Command) || r.QuarantineSHA256 != snapshotHash(s.plan) || r.RetainedDiskMiB != s.plan.RetainedDiskMiB {
@@ -390,7 +402,7 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 		return z, ErrRecoveryRequired
 	}
 	if e.Command.RepairAuthorization != nil {
-		if err := verifyTransitionRepairAuthority(ctx, s.manager.p, e.Command, s.publicKey); err != nil {
+		if err := verifyTransitionRepairAuthorityIn(ctx, s.journal, s.manager.p, e.Command, s.publicKey); err != nil {
 			return z, err
 		}
 	}
@@ -442,7 +454,6 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 		return z, err
 	}
 	id := e.Command.Resume.Identity.OperationID
-	dir := "persistent-checkpoints"
 	for _, name := range []string{"checkpoint-transition-retirements", "checkpoint-transition-quarantine"} {
 		fd, err := transitionEnsureDirectory(s.root, name)
 		if err != nil {
@@ -450,7 +461,7 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 		}
 		unix.Close(fd)
 	}
-	if err := retirementWriteExact(s.root, dir, id+".transition-terminal-intent.json", e.Command); err != nil {
+	if err := retirementWriteExactAt(s.root, s.journal.fd(), id+".transition-terminal-intent.json", e.Command); err != nil {
 		return z, err
 	}
 	if hook != nil {
@@ -541,7 +552,7 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 				return TransitionTerminalResult{}, err
 			}
 		}
-		if err := retirementWriteExact(s.root, dir, id+".transition-terminal.json", z); err != nil {
+		if err := retirementWriteExactAt(s.root, s.journal.fd(), id+".transition-terminal.json", z); err != nil {
 			return TransitionTerminalResult{}, err
 		}
 	}

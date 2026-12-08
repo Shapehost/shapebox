@@ -20,42 +20,25 @@ func (c *Client) SetRuntimeExecRetirement(f RuntimeExecRetirement) {
 	defer c.mu.Unlock()
 	c.runtimeExecRetirement = f
 }
+
+const execRetirementFile = "exec-retirement.json"
+
+// saveExecRetirement publishes the retirement journal below the state
+// directory, pinned once (SEC-90 slice 3).
 func (c *Client) saveExecRetirement(r machines.ExecRetirement) error {
 	if r.Validate() != nil {
 		return errors.New("invalid exec retirement journal")
 	}
-	path := filepath.Join(c.cfg.StateDirectory, "exec-retirement.json")
 	raw, e := json.Marshal(r)
 	if e != nil {
 		return e
 	}
-	temporary := path + ".pending"
-	if _, e = readExecFile(temporary); e == nil {
-		if e = os.Remove(temporary); e != nil {
-			return e
-		}
-	} else if !os.IsNotExist(e) {
-		return e
-	}
-	f, e := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	root, e := pinStateRoot(c.cfg.StateDirectory)
 	if e != nil {
 		return e
 	}
-	defer os.Remove(temporary)
-	if _, e = f.Write(raw); e == nil {
-		e = f.Sync()
-	}
-	closeErr := f.Close()
-	if e != nil {
-		return e
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if e = os.Rename(temporary, path); e != nil {
-		return e
-	}
-	return syncQualificationDir(c.cfg.StateDirectory)
+	defer root.Close()
+	return replaceStatePendingAt(root, execRetirementFile, raw, false)
 }
 func (c *Client) flushExecRetirement(ctx context.Context) error {
 	c.mu.Lock()
@@ -64,9 +47,8 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 	if helper == nil {
 		return nil
 	} // Legacy injected runtimes do not advertise maintenance.
-	path := filepath.Join(c.cfg.StateDirectory, "exec-retirement.json")
 	var state machines.ExecRetirement
-	raw, e := readExecFile(path)
+	raw, e := readStateExecRecord(c.cfg.StateDirectory, execRetirementFile)
 	hadJournal := e == nil
 	if os.IsNotExist(e) {
 		var next struct {
@@ -178,10 +160,32 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 	if !sameRetirementCompletions(ack.Completions, state.Completions) || ack.Validate() != nil || other != h || !ack.Acknowledged || ack.Receipt == nil || *ack.Receipt != *state.Receipt {
 		return errors.New("invalid exec retirement ACK")
 	}
-	if e = os.Remove(path); e != nil {
+	return removeStateRecord(c.cfg.StateDirectory, execRetirementFile)
+}
+
+// readStateExecRecord reads the exec record name below the pinned state
+// directory (SEC-90 slice 3).
+func readStateExecRecord(state, name string) ([]byte, error) {
+	root, e := pinStateRoot(state)
+	if e != nil {
+		return nil, e
+	}
+	defer root.Close()
+	return readExecFileAt(root, name)
+}
+
+// removeStateRecord removes the record name below the pinned state
+// directory and fsyncs the directory through it (SEC-90 slice 3).
+func removeStateRecord(state, name string) error {
+	root, e := pinStateRoot(state)
+	if e != nil {
 		return e
 	}
-	return syncQualificationDir(c.cfg.StateDirectory)
+	defer root.Close()
+	if e = unlinkJournalAt(root, name); e != nil {
+		return e
+	}
+	return syncJournal(root)
 }
 
 func sameRetirementCompletions(a, b []machines.ExecCompletion) bool {

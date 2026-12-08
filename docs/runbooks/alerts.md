@@ -441,9 +441,9 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:405-406`). A node that keeps the old file
+   (`internal/nodeclient/client.go:409-410`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:752-755`) and
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:741-744`) and
    at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:110-113`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).

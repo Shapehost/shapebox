@@ -402,14 +402,3 @@ func pruneQualificationHistoryAt(dir *os.File, now time.Time, archiving, current
 	}
 	return count, nil
 }
-
-// syncQualificationDir opens path as a directory only: one replaced by a
-// FIFO or another file is refused (ENOTDIR), never opened or waited on.
-func syncQualificationDir(path string) error {
-	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
-	if e != nil {
-		return e
-	}
-	defer f.Close()
-	return f.Sync()
-}

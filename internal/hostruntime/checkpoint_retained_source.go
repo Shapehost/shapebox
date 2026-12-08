@@ -1,8 +1,6 @@
 package hostruntime
 
 import (
-	"path/filepath"
-
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 )
 
@@ -38,7 +36,7 @@ func (m *PersistentManager) retainedExitedSourceLocked(manifest checkpoint.Manif
 		return false
 	}
 	// The suspend receipt binds the proven exit to this source start.
-	raw, err := readJournalMode(filepath.Join(m.p.Workspace, "persistent-checkpoints", s.SuspendOperationID+".suspended.json"), true)
+	raw, err := readCheckpointRecord(m.p.Workspace, s.SuspendOperationID+".suspended.json", true)
 	var r SuspendResult
 	if err != nil || decode(raw, &r) != nil || !r.ValidFor(r.Command) || r.Manifest.SHA256() != manifestSHA256 || r.SourceExit.Runtime != exit {
 		return false

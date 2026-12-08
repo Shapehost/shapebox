@@ -22,6 +22,7 @@ import (
 )
 
 type checkpointResumeRetirementSession struct {
+	journal                              *checkpointJournal // SEC-90 slice 3: persistent-checkpoints below root
 	helperPath                           string
 	current                              *currentRetirementProof
 	mu                                   sync.Mutex
@@ -46,6 +47,7 @@ func (s *checkpointResumeRetirementSession) closeLocked() {
 		return
 	}
 	s.closed = true
+	s.journal.Close()
 	if s.current != nil {
 		s.current.Close()
 	}
@@ -75,6 +77,11 @@ func (s *checkpointResumeRetirementSession) closeLocked() {
 	}
 }
 func retirementAbsent(workspace, id string) error {
+	probe, e := openFamilyProbe(workspace)
+	if e != nil {
+		return e
+	}
+	defer probe.Close()
 	for _, family := range []struct {
 		dir    string
 		suffix []string
@@ -84,39 +91,38 @@ func retirementAbsent(workspace, id string) error {
 		{"persistent-shutdown", []string{".intent.json", ".request.json", ".complete.json", ".fallback.json"}},
 		{"persistent-checkpoints", []string{".resumed.json", ".resume-exited.json", ".resume-recovery.json", ".abort-intent.json"}},
 	} {
-		parent := filepath.Join(workspace, family.dir)
-		if _, e := os.Lstat(parent); os.IsNotExist(e) {
-			continue
-		} else if e != nil {
-			return e
-		}
-		if e := trusted(parent, true); e != nil {
-			return e
-		}
-		f, e := os.Open(parent)
+		// SEC-90 slice 3: each family is opened below the pinned workspace,
+		// checked on its descriptor, and listed and probed below it.
+		parent, e := probe.open(family.dir)
 		if e != nil {
 			return e
 		}
-		names, e := f.Readdirnames(8193)
-		f.Close()
-		if e != nil && e != io.EOF || len(names) > 8192 {
+		if parent == nil {
+			continue
+		}
+		names, e := listJournalAt(parent, 8193)
+		if e != nil || len(names) > 8192 {
+			parent.Close()
 			return ErrRecoveryRequired
 		}
 		for _, name := range names {
 			if strings.HasPrefix(name, id+".") {
 				allowed := family.dir == "persistent-checkpoints" && (name == id+".resume-intent.json" || name == id+".resume-retirement-intent.json" || name == id+".resume-retired.json")
 				if !allowed {
+					parent.Close()
 					return ErrRecoveryRequired
 				}
 			}
 		}
 		for _, suffix := range family.suffix {
-			if _, e := os.Lstat(filepath.Join(parent, id+suffix)); !os.IsNotExist(e) {
+			if _, e := lstatJournalAt(parent, id+suffix); !os.IsNotExist(e) {
+				parent.Close()
 				return ErrRecoveryRequired
 			}
 		}
+		parent.Close()
 	}
-	if _, e := os.Lstat(filepath.Join(workspace, "checkpoint-deletions")); !os.IsNotExist(e) {
+	if !probe.absent("checkpoint-deletions") {
 		return ErrRecoveryRequired
 	}
 	return persistentDeleteResourcesAbsent(id)
@@ -236,6 +242,13 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirementHooked(ctx context.Co
 	if e != nil {
 		return z, e
 	}
+	// SEC-90 slice 3: the session's persistent-checkpoints records are read
+	// and written below this journal, opened once below the pinned
+	// workspace.
+	s.journal, e = openCheckpointJournalIn(s.root, m.p.Workspace)
+	if e != nil {
+		return z, e
+	}
 	if policy.Version == 2 {
 		if len(currentAuthorities) != 1 || currentAuthorities[0] == nil {
 			return z, ErrRecoveryRequired
@@ -307,7 +320,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirementHooked(ctx context.Co
 		return z, ErrRecoveryRequired
 	}
 	stage = "prior_receipt"
-	receiptRaw, re := readJournalMode(filepath.Join(m.p.Workspace, "persistent-checkpoints", id+".resume-retired.json"), true)
+	receiptRaw, re := s.journal.read(id+".resume-retired.json", true)
 	if re == nil {
 		var r CheckpointResumeRetirementResult
 		if decode(receiptRaw, &r) != nil || !r.ValidFor(q.Command) || r.QuarantineSHA256 != snapshotHash(s.plan) || r.RetainedDiskMiB != s.plan.RetainedDiskMiB {
@@ -448,7 +461,6 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 		return z, err
 	}
 	id := e.Command.Resume.Identity.OperationID
-	dir := "persistent-checkpoints"
 	for _, name := range []string{"checkpoint-resume-retirements", "checkpoint-resume-quarantine"} {
 		fd, err := retirementEnsureDirectory(s.root, name)
 		if err != nil {
@@ -456,7 +468,7 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 		}
 		unix.Close(fd)
 	}
-	if err := retirementWriteExact(s.root, dir, id+".resume-retirement-intent.json", e.Command); err != nil {
+	if err := retirementWriteExactAt(s.root, s.journal.fd(), id+".resume-retirement-intent.json", e.Command); err != nil {
 		return z, err
 	}
 	if hook != nil {
@@ -539,7 +551,7 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 				return CheckpointResumeRetirementResult{}, err
 			}
 		}
-		if err := retirementWriteExact(s.root, dir, id+".resume-retired.json", z); err != nil {
+		if err := retirementWriteExactAt(s.root, s.journal.fd(), id+".resume-retired.json", z); err != nil {
 			return CheckpointResumeRetirementResult{}, err
 		}
 	}
@@ -569,6 +581,23 @@ func retirementWriteExactFrom(root int, dir, name string, v any, staging string)
 		return e
 	}
 	defer unix.Close(dst)
+	return retirementWriteExactAtFrom(root, dst, name, v, staging)
+}
+
+// retirementWriteExactAt is retirementWriteExact into the journal directory
+// dst the caller holds (SEC-90 slice 3: a session writes its
+// persistent-checkpoints records below the journal descriptor it read its
+// projection from, not below a journal re-opened by name).
+func retirementWriteExactAt(root, dst int, name string, v any) error {
+	return retirementWriteExactAtFrom(root, dst, name, v, "checkpoint-resume-retirements")
+}
+
+// retirementWriteExactAtFrom is retirementWriteExactFrom into the held
+// directory dst; an absent journal (dst < 0) is ENOENT, as its open was.
+func retirementWriteExactAtFrom(root, dst int, name string, v any, staging string) error {
+	if dst < 0 {
+		return unix.ENOENT
+	}
 	fd, e := unix.Openat(dst, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e == nil {
 		f := os.NewFile(uintptr(fd), name)

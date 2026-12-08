@@ -206,13 +206,10 @@ func (f *PersistentFleet) coldRecoverCheckpointReceipt(ctx context.Context, c Ch
 	}
 	id := c.Identity.OperationID
 	// The source fence wins even if this attempt never allocated a target alias.
-	sourceFence := filepath.Join(f.dir, c.Abort.Command.Resume.Manifest.Source.DiskOwnerOperationID, "persistent-checkpoints", id+".cold-disposal-intent.json")
-	if _, err := os.Lstat(sourceFence); !os.IsNotExist(err) {
-		return z, ErrRecoveryRequired
-	}
-	recoveryFence := filepath.Join(f.dir, c.Abort.Command.Resume.Manifest.Source.DiskOwnerOperationID, "persistent-checkpoints", id+".cold-launch-recovery-intent.json")
-	if _, err := os.Lstat(recoveryFence); !os.IsNotExist(err) {
-		return z, ErrRecoveryRequired
+	// Both fences are checked below the source journal's descriptor (SEC-90
+	// slice 3).
+	if e = checkpointJournalAbsent(filepath.Join(f.dir, c.Abort.Command.Resume.Manifest.Source.DiskOwnerOperationID), id+".cold-disposal-intent.json", id+".cold-launch-recovery-intent.json"); e != nil {
+		return z, e
 	}
 	if entry, exists := entries[id]; exists {
 		if entry.Owner != id || entry.CommandSHA256 != c.SHA256() {
@@ -255,7 +252,14 @@ func (f *PersistentFleet) coldRecoverCheckpointReceipt(ctx context.Context, c Ch
 			return z, e
 		}
 	}
-	graph, e := readCheckpointProjection(ctx, old.p)
+	// SEC-90 slice 3: the projection is read below the journal the claim
+	// and the completion are then written below.
+	oj, e := openCheckpointJournal(old.p.Workspace)
+	if e != nil {
+		return z, e
+	}
+	defer oj.Close()
+	graph, e := readCheckpointProjectionIn(ctx, oj, old.p)
 	if e != nil {
 		return z, e
 	}
@@ -303,7 +307,7 @@ func (f *PersistentFleet) coldRecoverCheckpointReceipt(ctx context.Context, c Ch
 	}
 	// Both owners remain charged. The source claim permanently prevents a
 	// second cold successor, including after an interrupted target allocation.
-	if e = writeExclusive(filepath.Join(old.p.Workspace, "persistent-checkpoints"), c.Abort.Command.Resume.Identity.OperationID+".cold-claim.json", c); e != nil {
+	if e = oj.write(c.Abort.Command.Resume.Identity.OperationID+".cold-claim.json", c); e != nil {
 		return z, e
 	}
 	if e = f.writeRoute(id, v); e != nil {
@@ -317,7 +321,7 @@ func (f *PersistentFleet) coldRecoverCheckpointReceipt(ctx context.Context, c Ch
 	if e != nil {
 		return z, e
 	}
-	if e = writeExclusive(filepath.Join(old.p.Workspace, "persistent-checkpoints"), c.Abort.Command.Resume.Identity.OperationID+".cold-completed.json", result.Result); e != nil {
+	if e = oj.write(c.Abort.Command.Resume.Identity.OperationID+".cold-completed.json", result.Result); e != nil {
 		return z, e
 	}
 	if e = receiptHook(hook, "receipt_published"); e != nil {
@@ -379,7 +383,12 @@ func (f *PersistentFleet) ensureColdSourceReceipt(ctx context.Context, c Checkpo
 			return e
 		}
 	}
-	g, e := readCheckpointProjection(ctx, m.p)
+	j, e := openCheckpointJournal(m.p.Workspace)
+	if e != nil {
+		return e
+	}
+	defer j.Close()
+	g, e := readCheckpointProjectionIn(ctx, j, m.p)
 	if e != nil {
 		return e
 	}
@@ -399,5 +408,5 @@ func (f *PersistentFleet) ensureColdSourceReceipt(ctx context.Context, c Checkpo
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	return writeExclusive(filepath.Join(m.p.Workspace, "persistent-checkpoints"), id+".cold-completed.json", r)
+	return j.write(id+".cold-completed.json", r)
 }

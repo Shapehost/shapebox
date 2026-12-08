@@ -333,3 +333,75 @@ func lstatJournalAt(dir *os.File, name string) (unix.Stat_t, error) {
 	}
 	return st, nil
 }
+
+// openCheckpointJournalBeneath opens the persistent-checkpoints journal
+// below the pinned workspace and checks it on its descriptor as the
+// projection checked it by path: a directory of the current user, mode
+// 0700 (SEC-90 slice 3). A missing journal is returned as is
+// (os.IsNotExist); a symlink, another object or a failing directory is
+// ErrRecoveryRequired.
+func openCheckpointJournalBeneath(root *os.File) (*os.File, error) {
+	d, e := openJournalBeneath(root, checkpointJournalName)
+	if journalLinkRefused(e) {
+		return nil, ErrRecoveryRequired
+	}
+	if e != nil {
+		return nil, e
+	}
+	st, e := journalStat(d)
+	if e == nil && !journalPrivateDirectory(st) {
+		e = ErrRecoveryRequired
+	}
+	if e != nil {
+		d.Close()
+		return nil, e
+	}
+	return d, nil
+}
+
+// dupJournalRoot duplicates a pinned root descriptor (close-on-exec).
+func dupJournalRoot(fd int) (int, error) {
+	return unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+}
+
+// mkdirJournalAt creates the directory name (mode 0700) below the
+// directory descriptor.
+func mkdirJournalAt(dir *os.File, name string) error {
+	e := unix.Mkdirat(int(dir.Fd()), name, 0o700)
+	runtime.KeepAlive(dir)
+	if e != nil {
+		return &os.PathError{Op: "mkdirat", Path: filepath.Join(dir.Name(), name), Err: e}
+	}
+	return nil
+}
+
+// sameJournalEntry refuses unless the entry name below dir is the open
+// directory held (ErrRecoveryRequired otherwise).
+func sameJournalEntry(dir *os.File, name string, held *os.File) error {
+	named, e := lstatJournalAt(dir, name)
+	if e != nil {
+		return ErrRecoveryRequired
+	}
+	st, e := journalStat(held)
+	if e != nil || st.Dev != named.Dev || st.Ino != named.Ino {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+// listJournalAt lists at most n names of the directory descriptor dir,
+// from its start, through a fresh descriptor of the same directory, so the
+// held descriptor's offset is never moved. An empty directory lists
+// nothing.
+func listJournalAt(dir *os.File, n int) ([]string, error) {
+	d, e := openJournalAt(dir, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK)
+	if e != nil {
+		return nil, e
+	}
+	defer d.Close()
+	names, e := d.Readdirnames(n)
+	if e == io.EOF {
+		e = nil
+	}
+	return names, e
+}

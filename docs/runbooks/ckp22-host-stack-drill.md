@@ -257,7 +257,7 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    deliberate: the helper's refusal probe and abort prove the source exit
    only on the checkpoint's boot
    (`internal/hostruntime/checkpoint_prelaunch.go:103`,
-   `internal/hostruntime/checkpoint_abort_manager.go:223`), so an admitted
+   `internal/hostruntime/checkpoint_abort_manager.go:230`), so an admitted
    attempt could never reach `resume_refused` and would stay `resuming`.
    Cold recovery starts only from `resume_refused`
    (`internal/machines/checkpoint_cold.go:160`), so `checkpoint-abort` and

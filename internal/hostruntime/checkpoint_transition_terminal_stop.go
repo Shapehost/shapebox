@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"os"
-	"path/filepath"
 	"reflect"
 	"time"
 )
@@ -21,12 +20,14 @@ func transitionStoppedMatches(stopped PersistentStatus, r TransitionResumeResult
 	return reflect.DeepEqual(candidate, r.Status)
 }
 
-func (m *PersistentManager) stopTransitionAuthorizedLocked(ctx context.Context, id, hash, stopID string) (PersistentStatus, error) {
+// stopTransitionAuthorizedLocked reads and writes below the journal j its
+// caller holds (SEC-90 slice 3).
+func (m *PersistentManager) stopTransitionAuthorizedLocked(ctx context.Context, j *checkpointJournal, id, hash, stopID string) (PersistentStatus, error) {
 	var zero PersistentStatus
 	if e := ctx.Err(); e != nil {
 		return zero, e
 	}
-	g, e := readCheckpointAccountingProjection(ctx, m.p)
+	g, e := readCheckpointAccountingProjectionJ(ctx, j, m.p)
 	if e != nil {
 		return zero, e
 	}
@@ -58,17 +59,15 @@ func (m *PersistentManager) stopTransitionAuthorizedLocked(ctx context.Context, 
 	if e != nil || identity != r.Runtime {
 		return zero, ErrRecoveryRequired
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	intent := checkpointStopIntent{Version: 1, StopOperationID: stopID, Runtime: identity}
-	path := filepath.Join(dir, id+".checkpoint-stop-intent.json")
-	if raw, err := readJournalMode(path, true); err == nil {
+	if raw, err := j.read(id+".checkpoint-stop-intent.json", true); err == nil {
 		var old checkpointStopIntent
 		if decode(raw, &old) != nil || old != intent {
 			return zero, ErrProfileConflict
 		}
 	} else if !os.IsNotExist(err) {
 		return zero, err
-	} else if err = writeExclusive(dir, id+".checkpoint-stop-intent.json", intent); err != nil {
+	} else if err = j.write(id+".checkpoint-stop-intent.json", intent); err != nil {
 		return zero, err
 	}
 	if e = m.cancelGuestExec(); e != nil {
@@ -103,7 +102,7 @@ func (m *PersistentManager) stopTransitionAuthorizedLocked(ctx context.Context, 
 	if _, e = store.RecordTransitionExit(ctx, r.Command.Manifest.CheckpointID, r.Command.ManifestSHA256, r.Command.ResumeIdentity(), proof); e != nil {
 		return zero, e
 	}
-	if e = writeExclusive(dir, id+".resume-exited.json", proof); e != nil {
+	if e = j.write(id+".resume-exited.json", proof); e != nil {
 		return zero, e
 	}
 	status := r.Status
@@ -114,7 +113,7 @@ func (m *PersistentManager) stopTransitionAuthorizedLocked(ctx context.Context, 
 	if !transitionStoppedMatches(status, r) {
 		return zero, ErrRecoveryRequired
 	}
-	if e = writeExclusive(dir, id+".checkpoint-stopped.json", status); e != nil {
+	if e = j.write(id+".checkpoint-stopped.json", status); e != nil {
 		return zero, e
 	}
 	m.session = nil

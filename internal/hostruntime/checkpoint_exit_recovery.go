@@ -27,6 +27,18 @@ func (r checkpointRecoveredExit) validFor(result ResumeResult) bool {
 // Only signed cleanup calls this under manager/workspace locks. It never signals,
 // adopts, restarts, or removes retained checkpoint backing.
 func (m *PersistentManager) recoverCheckpointExit(ctx context.Context, c CheckpointCleanupCommand, g checkpointProjection, validate, drain persistentRecoveryProof) error {
+	j, err := openCheckpointJournal(m.p.Workspace)
+	if err != nil {
+		return err
+	}
+	defer j.Close()
+	return m.recoverCheckpointExitIn(ctx, j, c, g, validate, drain)
+}
+
+// recoverCheckpointExitIn is recoverCheckpointExit with the journal held by
+// descriptor (SEC-90 slice 3): its recovery and exit receipts are read and
+// written below j, the journal the caller read g from.
+func (m *PersistentManager) recoverCheckpointExitIn(ctx context.Context, j *checkpointJournal, c CheckpointCleanupCommand, g checkpointProjection, validate, drain persistentRecoveryProof) error {
 	if m.session != nil || m.lock == nil || !checkpointCleanupAuthorityMatches(c, profileHash(m.p), g) {
 		return ErrRecoveryRequired
 	}
@@ -95,9 +107,9 @@ func (m *PersistentManager) recoverCheckpointExit(ctx context.Context, c Checkpo
 	} else {
 		return err
 	}
-	name := filepath.Join(m.p.Workspace, "persistent-checkpoints", c.StartOperationID+".resume-recovery.json")
+	name := c.StartOperationID + ".resume-recovery.json"
 	var receipt checkpointRecoveredExit
-	raw, err = readCheckpointCleanupFile(name)
+	raw, err = j.cleanupFile(name)
 	if err == nil {
 		if decode(raw, &receipt) != nil || !receipt.validFor(result) || receipt.Cleanup.SHA256() != c.SHA256() || receipt.PreparedSHA256 != hash {
 			return ErrRecoveryRequired
@@ -126,7 +138,7 @@ func (m *PersistentManager) recoverCheckpointExit(ctx context.Context, c Checkpo
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if err = writeExclusive(filepath.Dir(name), filepath.Base(name), receipt); err != nil {
+		if err = j.write(name, receipt); err != nil {
 			return err
 		}
 	} else {
@@ -150,7 +162,7 @@ func (m *PersistentManager) recoverCheckpointExit(ctx context.Context, c Checkpo
 		return err
 	}
 	exitName := c.StartOperationID + ".resume-exited.json"
-	raw, err = readJournalMode(filepath.Join(filepath.Dir(name), exitName), true)
+	raw, err = j.read(exitName, true)
 	if err == nil {
 		var old checkpoint.ExitProof
 		if decode(raw, &old) != nil || old != receipt.Exit {
@@ -164,7 +176,7 @@ func (m *PersistentManager) recoverCheckpointExit(ctx context.Context, c Checkpo
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	return writeExclusive(filepath.Dir(name), exitName, receipt.Exit)
+	return j.write(exitName, receipt.Exit)
 }
 
 func checkpointRecoveryResources(drain bool, manifest checkpoint.Manifest) persistentRecoveryProof {

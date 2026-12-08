@@ -217,7 +217,8 @@ func (p *currentRetirementProof) Revalidate(ctx context.Context, s *checkpointRe
 	}
 	// The exact protected writer intent is mandatory. Do not create it as repair
 	// and do not treat an administrator's requested self-hash as writer evidence.
-	directory, err := deleteOpen(s.root, "persistent-checkpoints")
+	// SEC-90 slice 3: the journal the session holds.
+	directory, err := dupJournalRoot(s.journal.fd())
 	if err != nil {
 		return err
 	}
