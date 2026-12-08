@@ -472,6 +472,9 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 			if e != nil || command.CheckpointDeletedOwner == nil || *command.CheckpointDeletedOwner != f.binding() || command.Version != 2 || command.DeletedOwner != nil || command.CleanedOwner != nil {
 				t.Fatal("checkpoint-deleted collection admission", e)
 			}
+			// The admission's operations row carries exactly one
+			// reboot.collect event, written in its transaction.
+			wantOperatorAdmissions(t, f.ctx, f.db, "machine.reboot.collect", "operator", false)
 			if variant == "suspended" {
 				// The grant re-derives the binding: a delete receipt
 				// rewritten past the 0098 guard, consistently with its
