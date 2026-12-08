@@ -37,9 +37,10 @@ import (
 )
 
 // stateRootOpenedHook is test-only: when set, pinStateRoot calls it with
-// every state directory descriptor it returns, so a test can move the
-// pinned state directory away inside a product call (SEC-90 slice 3). It is
-// nil in production and never configured from the environment.
+// every state directory descriptor it returns, and the trust-stage tool
+// (pinTrustStageDir) with each directory it pins, so a test can move the
+// pinned directory away inside a product call (SEC-90 slices 3 and 4). It
+// is nil in production and never configured from the environment.
 var stateRootOpenedHook func(*os.File)
 
 // pinStateRoot is openStateRoot for the state-root records. The caller

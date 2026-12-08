@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 )
 
@@ -100,29 +102,96 @@ type TrustStagePlan struct {
 	history  []string
 }
 
-// readOwnedPrivate reads a private regular file (no symlink, no group or
-// other bits) that may belong to another user, bounded.
-func readOwnedPrivate(path string, limit int) ([]byte, os.FileInfo, error) {
-	before, err := os.Lstat(path)
+// trustStageDirs are the two directories the tool reads and writes, each
+// pinned once per run without following a final symlink (SEC-90 slice 4):
+// the agent's state directory (identity.json, the rebind record) and the
+// directory of node-ca.pem. Every read, the temporary file, its rename and
+// the directory barrier act below these descriptors, so an exchange of
+// either directory after the pin cannot redirect the tool. There is no
+// fallback to a path: without openat2 the tool refuses.
+type trustStageDirs struct {
+	state, ca *os.File
+	// stateStat is the pinned state directory's fstat: its owner is the
+	// rebind record's.
+	stateStat unix.Stat_t
+}
+
+func (d *trustStageDirs) Close() {
+	if d.state != nil {
+		d.state.Close()
+	}
+	if d.ca != nil {
+		d.ca.Close()
+	}
+}
+
+// pinTrustStageDir opens path as a directory without following a final
+// symlink and without blocking. The path above it resolves as before.
+func pinTrustStageDir(path string) (*os.File, error) {
+	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: e}
+	}
+	dir := os.NewFile(uintptr(fd), path)
+	if stateRootOpenedHook != nil {
+		stateRootOpenedHook(dir)
+	}
+	return dir, nil
+}
+
+// errTrustStageStateDirectory refuses a state directory that is not a
+// private directory (or a symlink in its place).
+var errTrustStageStateDirectory = errors.New("agent state directory must be a private directory")
+
+// pinTrustStage pins the state directory, checked on its descriptor as the
+// tool checked it by path (a directory closed to group and other, of any
+// owner), and the directory of node-ca.pem.
+func pinTrustStage(req TrustStageRequest) (*trustStageDirs, error) {
+	if !filepath.IsAbs(req.NodeCAFile) || !filepath.IsAbs(req.StateDirectory) {
+		return nil, ErrTrustStageInput
+	}
+	state, err := pinTrustStageDir(req.StateDirectory)
 	if err != nil {
-		return nil, nil, err
+		return nil, errTrustStageStateDirectory
 	}
-	if !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0 {
-		return nil, nil, errors.New("must be a private regular file: " + path)
+	d := &trustStageDirs{state: state}
+	if d.stateStat, err = journalStat(state); err != nil || d.stateStat.Mode&syscall.S_IFMT != syscall.S_IFDIR || d.stateStat.Mode&0o077 != 0 {
+		d.Close()
+		return nil, errTrustStageStateDirectory
 	}
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if d.ca, err = pinTrustStageDir(filepath.Dir(req.NodeCAFile)); err != nil {
+		d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+// readOwnedPrivateAt reads the private regular file name (no symlink, no
+// group or other bits) below the pinned directory dir, which may belong to
+// another user, bounded: checked without following, opened once with
+// openat2 below dir, and refused unless the descriptor is the inode the
+// check saw.
+func readOwnedPrivateAt(dir *os.File, name string, limit int) ([]byte, unix.Stat_t, error) {
+	path := filepath.Join(dir.Name(), name)
+	before, err := lstatJournalAt(dir, name)
 	if err != nil {
-		return nil, nil, err
+		return nil, before, err
 	}
-	f := os.NewFile(uintptr(fd), path)
+	if before.Mode&syscall.S_IFMT != syscall.S_IFREG || before.Mode&0o077 != 0 {
+		return nil, before, errors.New("must be a private regular file: " + path)
+	}
+	f, err := openJournalAt(dir, name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, before, err
+	}
 	defer f.Close()
-	after, err := f.Stat()
-	if err != nil || !os.SameFile(before, after) {
-		return nil, nil, errors.New("file changed while opening: " + path)
+	after, err := journalStat(f)
+	if err != nil || after.Dev != before.Dev || after.Ino != before.Ino {
+		return nil, before, errors.New("file changed while opening: " + path)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil || len(b) > limit {
-		return nil, nil, errors.New("file exceeds bound: " + path)
+		return nil, before, errors.New("file exceeds bound: " + path)
 	}
 	return b, after, nil
 }
@@ -133,34 +202,28 @@ func sha256Hex(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToStri
 // rebind record.
 type trustStageInputs struct {
 	file     []byte
-	fileInfo os.FileInfo
+	fileStat unix.Stat_t
 	state    state
 	record   *NodeCARebind
-	dirInfo  os.FileInfo
 }
 
-func readTrustStageInputs(req TrustStageRequest) (trustStageInputs, error) {
+// readTrustStageInputs reads the inputs below the pinned directories.
+func readTrustStageInputs(req TrustStageRequest, d *trustStageDirs) (trustStageInputs, error) {
 	var in trustStageInputs
-	if !filepath.IsAbs(req.NodeCAFile) || !filepath.IsAbs(req.StateDirectory) {
-		return in, ErrTrustStageInput
-	}
 	var err error
-	if in.dirInfo, err = os.Lstat(req.StateDirectory); err != nil || !in.dirInfo.IsDir() || in.dirInfo.Mode().Perm()&0077 != 0 {
-		return in, errors.New("agent state directory must be a private directory")
-	}
-	if in.file, in.fileInfo, err = readOwnedPrivate(req.NodeCAFile, nodepki.MaxPEMBytes); err != nil {
+	if in.file, in.fileStat, err = readOwnedPrivateAt(d.ca, filepath.Base(req.NodeCAFile), nodepki.MaxPEMBytes); err != nil {
 		return in, err
 	}
-	raw, _, err := readOwnedPrivate(filepath.Join(req.StateDirectory, "identity.json"), 1<<20)
+	raw, _, err := readOwnedPrivateAt(d.state, "identity.json", 1<<20)
 	if err != nil {
 		return in, errors.New("installed node identity required")
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&in.state) != nil || d.Decode(&struct{}{}) != io.EOF {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&in.state) != nil || dec.Decode(&struct{}{}) != io.EOF {
 		return in, errors.New("invalid node state")
 	}
-	recordRaw, _, err := readOwnedPrivate(filepath.Join(req.StateDirectory, NodeCARebindFile), 4*nodepki.MaxPEMBytes)
+	recordRaw, _, err := readOwnedPrivateAt(d.state, NodeCARebindFile, 4*nodepki.MaxPEMBytes)
 	if err == nil {
 		r, e := DecodeNodeCARebind(recordRaw)
 		if e != nil {
@@ -214,7 +277,17 @@ func identities(h []string) [][32]byte {
 
 // TrustStagePlanFor computes the step without writing anything.
 func TrustStagePlanFor(req TrustStageRequest) (TrustStagePlan, error) {
-	in, err := readTrustStageInputs(req)
+	d, err := pinTrustStage(req)
+	if err != nil {
+		return TrustStagePlan{}, err
+	}
+	defer d.Close()
+	return trustStagePlanAt(req, d)
+}
+
+// trustStagePlanAt is TrustStagePlanFor below the pinned directories.
+func trustStagePlanAt(req TrustStageRequest, d *trustStageDirs) (TrustStagePlan, error) {
+	in, err := readTrustStageInputs(req, d)
 	if err != nil {
 		return TrustStagePlan{}, err
 	}
@@ -343,9 +416,15 @@ func TrustStagePlanFor(req TrustStageRequest) (TrustStagePlan, error) {
 // TrustStageApply re-plans and, when the plan's to_sha256 equals toSHA256,
 // writes the rebind record and then node-ca.pem, each atomically. A crash
 // between the two leaves the old file, which the agent keeps using, and a
-// record the next run replaces.
+// record the next run replaces. Both directories are pinned once, and the
+// plan, its inputs and both writes act below the same descriptors.
 func TrustStageApply(req TrustStageRequest, toSHA256 string) (TrustStagePlan, error) {
-	p, err := TrustStagePlanFor(req)
+	d, err := pinTrustStage(req)
+	if err != nil {
+		return TrustStagePlan{}, err
+	}
+	defer d.Close()
+	p, err := trustStagePlanAt(req, d)
 	if err != nil {
 		return TrustStagePlan{}, err
 	}
@@ -355,7 +434,7 @@ func TrustStageApply(req TrustStageRequest, toSHA256 string) (TrustStagePlan, er
 	if p.AlreadyApplied {
 		return p, nil
 	}
-	in, err := readTrustStageInputs(req)
+	in, err := readTrustStageInputs(req, d)
 	if err != nil {
 		return TrustStagePlan{}, err
 	}
@@ -364,27 +443,27 @@ func TrustStageApply(req TrustStageRequest, toSHA256 string) (TrustStagePlan, er
 	if err != nil {
 		return TrustStagePlan{}, err
 	}
-	dirOwner := in.dirInfo.Sys().(*syscall.Stat_t)
-	if err = writeReplace(filepath.Join(req.StateDirectory, NodeCARebindFile), raw, 0600, int(dirOwner.Uid), int(dirOwner.Gid)); err != nil {
+	if err = writeReplaceAt(d.state, NodeCARebindFile, raw, 0600, int(d.stateStat.Uid), int(d.stateStat.Gid)); err != nil {
 		return TrustStagePlan{}, err
 	}
-	fileOwner := in.fileInfo.Sys().(*syscall.Stat_t)
-	if err = writeReplace(req.NodeCAFile, p.to, in.fileInfo.Mode().Perm(), int(fileOwner.Uid), int(fileOwner.Gid)); err != nil {
+	if err = writeReplaceAt(d.ca, filepath.Base(req.NodeCAFile), p.to, os.FileMode(in.fileStat.Mode&0o777), int(in.fileStat.Uid), int(in.fileStat.Gid)); err != nil {
 		return TrustStagePlan{}, err
 	}
 	return p, nil
 }
 
-// writeReplace writes data to a new file beside path with the given mode and
-// owner, syncs it, renames it over path and syncs the directory.
-func writeReplace(path string, data []byte, mode os.FileMode, uid, gid int) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".trust-stage-*")
+// writeReplaceAt writes data to a new file beside name, below the pinned
+// directory dir, with the given mode and owner, syncs it, renames it over
+// name and syncs the directory: the steps and order of the path writer it
+// replaces (os.CreateTemp's pattern and mode 0600, chmod, chown, write,
+// fsync, close, rename, directory fsync), each relative to dir. The
+// temporary name is removed on every return.
+func writeReplaceAt(dir *os.File, name string, data []byte, mode os.FileMode, uid, gid int) error {
+	temporary, f, err := createStateTempAt(dir, ".trust-stage-*")
 	if err != nil {
 		return err
 	}
-	name := f.Name()
-	defer os.Remove(name)
+	defer unlinkJournalAt(dir, temporary)
 	if err = f.Chmod(mode); err == nil {
 		switch {
 		case os.Geteuid() == 0:
@@ -400,7 +479,7 @@ func writeReplace(path string, data []byte, mode os.FileMode, uid, gid int) erro
 		_, err = f.Write(data)
 	}
 	if err == nil {
-		err = f.Sync()
+		err = syncJournal(f)
 	}
 	if e := f.Close(); err == nil {
 		err = e
@@ -408,13 +487,8 @@ func writeReplace(path string, data []byte, mode os.FileMode, uid, gid int) erro
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(name, path); err != nil {
+	if err = renameJournalAt(dir, temporary, name); err != nil {
 		return err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
+	return syncJournal(dir)
 }
