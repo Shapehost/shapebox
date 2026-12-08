@@ -3,11 +3,14 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -143,20 +146,50 @@ func TestTransitionProbeRechecksOwnerAfterSlowVerification(t *testing.T) {
 	}
 }
 
+var errInspectorReleased = errors.New("inspector released")
+
+// TestTransitionProbeBoundsSlowInspectorByExpiry proves the signed expiry, not
+// the caller context, bounds a slow inspector. It runs in a synctest bubble: the
+// fake clock does not move while the probe reads its journals, so host load can
+// no longer spend the window before the inspector is reached (a 150 ms wall-clock
+// window did under load, TST-148), and it reaches ExpiresAt exactly once the
+// inspector blocks.
 func TestTransitionProbeBoundsSlowInspectorByExpiry(t *testing.T) {
-	m, q := transitionProbeFixture(t)
-	q.IssuedAt = time.Now().UTC()
-	q.ExpiresAt = q.IssuedAt.Add(150 * time.Millisecond)
-	entered := false
-	_, err := m.probeCheckpointTransitionRecovery(context.Background(), q, func(ctx context.Context, _ Profile, _ PersistentOwnership, _ LaunchedOwnership) error {
-		entered = true
-		if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(q.ExpiresAt) {
-			t.Fatal("missing request deadline")
-		}
-		<-ctx.Done()
-		return ctx.Err()
-	})
-	if !entered || err == nil {
-		t.Fatal("unbounded inspector", entered, err)
+	for _, mode := range []string{"honours-context", "ignores-context"} {
+		t.Run(mode, func(t *testing.T) {
+			m, q := transitionProbeFixture(t)
+			synctest.Test(t, func(t *testing.T) {
+				// Bubble time starts at 2000-01-01; move it to the fixture's issue time.
+				time.Sleep(q.IssuedAt.Sub(time.Now()))
+				if !time.Now().Equal(q.IssuedAt) || !q.ValidAt(time.Now()) {
+					t.Fatal("bubble clock not at probe issue time", time.Now(), q.IssuedAt)
+				}
+				entered := false
+				result, err := m.probeCheckpointTransitionRecovery(context.Background(), q, func(ctx context.Context, _ Profile, _ PersistentOwnership, _ LaunchedOwnership) error {
+					entered = true
+					if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(q.ExpiresAt) {
+						t.Fatal("missing request deadline", deadline, ok)
+					}
+					if mode == "ignores-context" {
+						// An inspector stuck in an uninterruptible call returns
+						// success only after the window closed.
+						time.Sleep(time.Until(q.ExpiresAt) + time.Second)
+						return nil
+					}
+					<-ctx.Done()
+					if !time.Now().Equal(q.ExpiresAt) {
+						t.Fatal("inspector released before expiry", time.Now(), q.ExpiresAt)
+					}
+					return fmt.Errorf("%w: %w", errInspectorReleased, ctx.Err())
+				})
+				if !entered || err == nil || result.ValidFor(q) {
+					t.Fatal("unbounded inspector", entered, err)
+				}
+				// The refusal must be the inspector's own, released by the deadline.
+				if mode == "honours-context" && (!errors.Is(err, errInspectorReleased) || !errors.Is(err, context.DeadlineExceeded)) {
+					t.Fatal("inspector not ended by the expiry deadline", err)
+				}
+			})
+		})
 	}
 }

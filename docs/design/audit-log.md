@@ -72,7 +72,7 @@ stop application bugs, not the role that owns the table.
 | Password change (self-service) | `internal/httpapi/server.go:377`, `internal/auth/password.go:23` | `auth_password_changes` (`password.go:151`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
 | Local administrator recovery | `cmd/vmctl/auth_recovery.go:112`, `password.go:92` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
 | OIDC bind and unbind | `cmd/vmctl/auth_oidc.go:84`, `:87`; `internal/auth/oidc.go:40`, `:80` | `auth_oidc_changes` (`internal/auth/oidc.go:206`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
-| Bootstrap token issue and renew | `cmd/vmctl/main.go:152`, `:150`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
+| Bootstrap token issue and renew | `cmd/vmctl/main.go:155`, `:153`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
 | Bootstrap redeem (first admin) | `internal/httpapi/server.go:296`, `auth.go:252` | `auth_bootstrap.consumed_at` (`auth.go:288`), plus a new user, project and membership | new user | state; no separate event |
 | Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:121`, `desktop_ticket.go:83`, `preview_session.go:124` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:54`, `desktop_ticket.go:63`, `preview_session.go:106`) |
 | API keys | plan §5 lists `api_keys` (`firecracker-orchestrator-implementation-plan.md:140`) | not implemented: no `api_keys` table exists | — | n/a until API keys ship; the event model reserves `authn_method=api_key` |
@@ -141,10 +141,10 @@ stop application bugs, not the role that owns the table.
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| Enrollment ticket issue | `internal/enrollment/store.go:134` | `enrollment_tickets.issuer_user_id` (`migrations/0004_node_enrollment.sql:16`, `:19`) | admin | state (consumed in place) |
+| Enrollment ticket issue | `internal/enrollment/store.go:135` | `enrollment_tickets.issuer_user_id` (`migrations/0004_node_enrollment.sql:16`, `:19`) | admin | state (consumed in place) |
 | Enrollment ticket cancel | `internal/enrollment/ticket_cancellation.go:52` | `enrollment_ticket_cancellations` (`migrations/0060_enrollment_ticket_cancellation.sql:9`) | admin and reason | durable |
-| Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:206` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
-| Node revoke | `internal/enrollment/store.go:406`, `:485` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
+| Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:207` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
+| Node revoke | `internal/enrollment/store.go:417`, `:496` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
 | Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:249-261` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
 | Certificate rotation | `internal/enrollment/rotation.go:119`, `:227` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
 | Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:67`, `:141`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |

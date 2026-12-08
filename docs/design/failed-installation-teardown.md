@@ -110,9 +110,9 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:96`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:279`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
 | Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:235`) | Range in the fleet limits | archived with the workspace |
 | Delegated cgroups `…/agents-cloud-helper.service/{smoke,persistent}/<id>` | Helper (`internal/hostruntime/cgroup.go:3-8`) | Inode pinned in the prepared ownership record | systemd stop kills the unit's processes; typed deletion removes the directory (`internal/hostruntime/persistent_delete_linux.go:15`) |
-| netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:141`, `:233`; `internal/hostruntime/network_linux.go:34`; `internal/hostruntime/network_pool_linux.go:83`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:325`) | typed deletion and recovery; **nothing** in the LNX-18 window |
+| netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:142`, `:234`; `internal/hostruntime/network_linux.go:34`; `internal/hostruntime/network_pool_linux.go:83`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:326`) | typed deletion and recovery; **nothing** in the LNX-18 window |
 | Lab only: loop-mounted XFS data filesystem, sshd fragment, extra service accounts, CP database and role | Lab installers | Lab install journal | m3, r4 (`internal/m3teardown/spec.go:1-16`, `internal/m3teardown/m5.go:3-20`, `internal/m3teardown/sql.go:1-20`) |
-| CP: `nodes` row, node certificates, enrollment ticket, capacities, machines, reservations, checkpoint holds, artifact policies | CP | CP rows | **none on the CP**: revoke sets state only (`internal/enrollment/store.go:406-434`); d03 never issues SQL (`internal/d03teardown/spec.go:1-6`); m3/r4 dump and may drop a lab database |
+| CP: `nodes` row, node certificates, enrollment ticket, capacities, machines, reservations, checkpoint holds, artifact policies | CP | CP rows | **none on the CP**: revoke sets state only (`internal/enrollment/store.go:417-445`); d03 never issues SQL (`internal/d03teardown/spec.go:1-6`); m3/r4 dump and may drop a lab database |
 | Certificates: node leaf (one hour), server and node CA pins in the config root | CP issues the leaf; installer pins the CAs | Leaf in `service-agent`; pins in the plan | archived with their directories; purge removes the private key |
 
 Two gaps follow from this table. The product removes none of it, and the docs say so
@@ -176,7 +176,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
   complete. It is read-only. It was built for reboot retirement and authorizes nothing.
 - The fleet directory is bounded at 2,048 entries (`internal/hostruntime/fleet.go:167`).
   Terminal records of an old identity are never selected by the new one
-  (`docs/runbooks/node-ca-replacement.md:558-574`).
+  (`docs/runbooks/node-ca-replacement.md:557-573`).
 - Interrupted-create recovery refuses the LNX-18 window
   (`internal/hostruntime/persistent_recovery_interrupted.go:25-35`), and no operator action
   clears it (`docs/lnx-01-interrupted-create.md:86-97`).
@@ -186,7 +186,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 - `node-revoke` requires `--confirm` with the same node ID and takes an optional reason
   (`cmd/vmctl/user_node_admin.go:48-49`). `RevokeWithReason` sets `Revoked` and records
   `node.revoke` with the reason in the same transaction
-  (`internal/enrollment/store.go:406-434`, `internal/audit/actions.go:56`, `:241-242`).
+  (`internal/enrollment/store.go:417-445`, `internal/audit/actions.go:56`, `:245-246`).
 - Revocation does not stop runtimes and does not release reservations
   (`docs/operator/nodes.md:127-128`). Checkpoint holds on a revoked node are counted
   separately, and "no receipt can release them" (`internal/machines/observability.go:228-230`,
@@ -211,7 +211,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 | `renameat2(RENAME_NOREPLACE)`, never unlink | `internal/d03teardown/rename_linux.go:13` |
 | Refuse every symlink except a reviewed fixture list; the first d03 run refused a busybox link before writing anything | `internal/d03teardown/spec.go:157-164`; `docs/reports/retained-d03-installation-teardown-2026-11-17.md:9-12` |
 | A secret input with no recorded hash (the ticket) shows up as drift; drift outside the runbook stops the operator | `docs/reports/retained-d03-installation-teardown-2026-11-17.md:22-25`, `:274-293` |
-| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:491-504` |
+| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:490-503` |
 | A revocation that cannot be reached needs a reviewed decision record | `internal/m3teardown/teardown.go:180-197` |
 | Secret purge is a later, separate step, derived from the teardown's own records | `internal/m5purge/spec.go:1-20`, `internal/m3purge/spec.go:1-10` |
 | String-replacing a one-run tool for another run is unsafe | `docs/reports/network-741-terminal-failure-2026-11-16.md:23` |
@@ -325,7 +325,7 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
    `populated 0` on `DelegatedCgroupRoot`, which covers the delegated children,
    `internal/hostruntime/cgroup.go:3`) and `/run/agents-cloud-helper` is absent. Then roll back
    forwarding through `RecoverIPv4Forwarding` and stop the network oneshot
-   (`docs/runbooks/node-ca-replacement.md:491-504`).
+   (`docs/runbooks/node-ca-replacement.md:490-503`).
 5. Kernel actions (K, and E under §5) go through the existing typed removers. Apply has no
    new removal code for kernel objects.
 6. Archive with `renameat2(RENAME_NOREPLACE)` into one anchor per filesystem that holds a
@@ -368,7 +368,7 @@ step 2.
 Proposed order. Q4 decides whether step b may be replaced.
 
 **A failed install may never have enrolled.** The CP creates the `nodes` row only when the
-agent redeems its ticket (`internal/enrollment/store.go:305`). If the install failed before
+agent redeems its ticket (`internal/enrollment/store.go:306`). If the install failed before
 the node agent redeemed (for example before `start`, `internal/serviceinstall/apply.go:269-274`),
 there is no node to drain, cordon or revoke, but the ticket on disk is still a live,
 single-use secret. The planner tells the two shapes apart by the node identity in
@@ -438,10 +438,10 @@ e. **Report** (T5). The CP records the receipt digest against the node row in a 
 
 ## 5. LNX-18 orphan network objects
 
-LNX-18: a create killed between `netns add` (`internal/hostruntime/persistent_linux.go:272`)
-and its prepared ownership record (`internal/hostruntime/persistent_linux.go:325`) leaves a
+LNX-18: a create killed between `netns add` (`internal/hostruntime/persistent_linux.go:273`)
+and its prepared ownership record (`internal/hostruntime/persistent_linux.go:326`) leaves a
 netns, a claim, a veth, an nft table, a TAP or a cgroup, and none of them has a pinned
-identity. Names come from the operation ID (`internal/hostruntime/persistent_linux.go:141`,
+identity. Names come from the operation ID (`internal/hostruntime/persistent_linux.go:142`,
 `internal/hostruntime/network_linux.go:34`, `internal/hostruntime/network_pool_linux.go:83`).
 The race: the `ip` child (`internal/hostruntime/runner_support_linux.go:54`) outlives the
 helper.
@@ -514,7 +514,7 @@ Items marked **[security design]** decide security properties. The others are op
    bytes in the workspace archived (proposed: yes, always, in T3) and purged only by T6
    under an explicit retention period? Or may an "accept the loss" machine's disks be
    removed in apply? Who holds the archived private key and the ticket until purge, and for
-   how long (the OPS-36 runbook says custody rules, `docs/runbooks/node-ca-replacement.md:537-539`)?
+   how long (the OPS-36 runbook says custody rules, `docs/runbooks/node-ca-replacement.md:536-538`)?
 2. **[security design] LNX-18 by-name rule.** Accept the §5 conditions with an operator
    evidence record for hosts that already have the window? Or require LNX-18 option (a)
    first and leave such hosts fenced? Is condition 5 acceptable as an attestation?

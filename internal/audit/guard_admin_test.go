@@ -93,9 +93,8 @@ var adminSites = map[string]string{
 	"internal/enrollment/artifact_policy.go ListArtifactPolicies":                        "read: the policy list",
 	"internal/enrollment/certificate_recovery.go IssueCertificateRecovery":               "certificate.recovery.issue",
 	"internal/enrollment/certificate_recovery_cancellation.go CancelCertificateRecovery": "certificate.recovery.cancel",
-	"internal/enrollment/node_ca_rotation.go beginRotation":                              "authority.node_ca.stage|authority.node_ca.retire",
+	"internal/enrollment/node_ca_rotation.go beginRotation":                              "authority.node_ca.stage|authority.node_ca.cutover|authority.node_ca.cutover_exclusion|authority.node_ca.retire",
 	"internal/enrollment/node_ca_rotation.go NodeCARotationStatus":                       "read: the rotation status",
-	"internal/enrollment/node_ca_rotation.go CutOverNodeCA":                              "read: refused until K3 builds the cut-over (cutover_unavailable)",
 	"internal/enrollment/node_pages.go listNodes":                                        "read: the node pages",
 }
 

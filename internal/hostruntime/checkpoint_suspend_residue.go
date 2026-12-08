@@ -37,7 +37,8 @@ type SuspendResidueObject struct {
 
 // errSuspendResidueUndecided is the answer while the owner's Inspect gets no
 // answer (a snapshot create may still run: Firecracker serves one API request
-// at a time). It is not a class: the caller changes nothing and asks again.
+// at a time), or while its pidfd probe fails (LNX-23). It is not a class: the
+// caller changes nothing and asks again.
 var errSuspendResidueUndecided = errors.New("suspend residue undecided: owner inspect unanswered")
 
 // suspendResidueFile is one observed directory entry.
@@ -56,6 +57,9 @@ type suspendResidueOwner struct {
 	Session bool
 	// PIDFDReadable: the VMM's pidfd polled readable, so the VMM exited.
 	PIDFDReadable bool
+	// Unknown: the pidfd probe failed, so whether the VMM exited is not
+	// known. The classification is undecided (LNX-23).
+	Unknown bool
 	// IdentityEqual: CheckpointRuntimeIdentity equals the launched record.
 	IdentityEqual bool
 	// VMState is Firecracker's answered state ("Running", "Paused"), or ""
@@ -141,6 +145,10 @@ func classifySuspendResidue(f suspendResidueFacts) (SuspendResidueClass, []Suspe
 		if residue[i].Name == residue[i-1].Name {
 			return SuspendResidueUnclassifiable, nil, nil
 		}
+	}
+	if f.Owner.Session && f.Owner.Unknown {
+		// Neither live nor gone is proved: nothing is classified (LNX-23).
+		return "", nil, errSuspendResidueUndecided
 	}
 	gone := !f.Owner.Session || f.Owner.PIDFDReadable || !f.Owner.IdentityEqual
 	if f.Store.Verified && f.Store.SourceExit && !f.Store.Stage {

@@ -34,7 +34,7 @@ func (c *Client) deliverOrdinaryResumeDisposal(ctx context.Context, operation, h
 	}
 	c.mu.Lock()
 	open, node := c.lock != nil, c.state.NodeID
-	identityErr := c.validateIssued(issuedIdentity{NodeID: node, CertificatePEM: string(c.state.CertificatePEM), CAPEM: string(c.nodeCA)}, c.state.KeyPEM)
+	identityErr := c.validateIssued(c.installedIdentity(node), c.state.KeyPEM)
 	c.mu.Unlock()
 	if !open || len(node) != 32 || identityErr != nil {
 		return errors.New("installed node identity required")

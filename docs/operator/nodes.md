@@ -1088,17 +1088,23 @@ and `spki_sha256`, of its public key (the `node_ca_spki_sha256` of
 [disaster recovery](../runbooks/disaster-recovery.md)). No key bytes are
 stored or returned.
 
-**This is the control-plane half only. Rotation is not rolling yet.** Nodes
-still pin one CA, and `cutover` is refused until K3 (the node trust set and
-its `node_ca_trust` report) and the laggard policy (Q7) are built. Until then,
-moving to a new CA is still the [node CA replacement](../runbooks/node-ca-replacement.md),
-and capacity reaches zero at its switch.
+**Rolling rotation (K3, owner decisions of 2026-12-05, K4).** Nodes hold a
+*trust set* of one or two node CAs, delivered only by the node-local
+[`vmctl node trust-stage`](#node-trust-set) (Q4: never fetched from the
+control plane). `cutover` is refused until every non-revoked node reports the
+successor CA as trusted, except nodes the administrator names as exclusions
+(Q7); the exclusions are recorded with the cut-over. Nodes on a `REV_S3` or
+other pre-K3 agent cannot join: they report nothing, so they block the
+cut-over until they are upgraded, excluded or revoked. The
+[node CA replacement](../runbooks/node-ca-replacement.md) remains the path
+for those, and for an installation whose CA expires before its nodes run a
+K3 agent.
 
 | Phase | Meaning | Entered by |
 |---|---|---|
 | `steady` | No rotation in progress (design R0, and R4 after retire) | the migration; `retire` |
 | `staged` | The loaded verify-only CA is recorded as the active CA's successor (R1) | `stage` |
-| `cut_over` | The successor issues (R2). Not reachable in K2b | `cutover` (K3) |
+| `cut_over` | The successor issues, once the control plane is restarted with it as active (R2) | `cutover` |
 
 All four commands are administrator-only and step-up sensitive
 (`/v1/node-ca-rotation…`). Each mutation is a compare-and-set on the rotation
@@ -1108,9 +1114,10 @@ row. Repeating one that succeeded returns the current state.
 vmctl user node-ca-rotation status  --origin ORIGIN --ca-file CA --state-dir PROFILE
 vmctl user node-ca-rotation stage   --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --verify-ca-sha256 C2_DER_SHA256
+vmctl user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --from-ca-sha256 C1_DER_SHA256 --to-ca-sha256 C2_DER_SHA256 [--exclude NODE_ID]...
 vmctl user node-ca-rotation retire  --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --ca-cert OLD_CA.pem --confirm OLD_CA_DER_SHA256
-vmctl user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PROFILE   # refused (K3)
 ```
 
 `C2_DER_SHA256` is `openssl x509 -in ca.pem -outform DER | sha256sum`.
@@ -1121,7 +1128,13 @@ vmctl user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PRO
   `none`, or `unknown` for a certificate with no issuer). A certificate is
   usable while it authenticates: `active`, or `overlap` before its
   `overlap_until`, and not expired. It also lists the newest 32 retired CAs.
-  `cutover_available` is `false`.
+  In `staged` and `cut_over`, `readiness` counts the non-revoked nodes and
+  those whose latest heartbeat reports the successor as an `active` member of
+  their trust set, and lists up to 64 `laggards` with a reason: `no_report`
+  (no `node_ca_trust` capability, for example a pre-K3 agent),
+  `unknown_report` (a report version this release does not read) or
+  `not_trusted`. In `cut_over`, `excluded` lists the exclusions recorded with
+  the cut-over.
 - **`stage`** (`steady` → `staged`) names the CA loaded in
   `node_ca_verify_cert_files`. Restart the control plane with it first. It
   refuses with:
@@ -1132,21 +1145,43 @@ vmctl user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PRO
   `unattributed_certificates` (a usable certificate predates migration 0076;
   this clears within an hour as nodes rotate);
   `ca_retired`; `rotation_phase_conflict`.
+- **`cutover`** (`staged` → `cut_over`, design §2.6, §2.7) repeats both CA
+  hashes as `status` shows them. Run it on the control plane that still has
+  the staged configuration (the source CA active, the successor verify-only).
+  Every non-revoked node must report the successor, or be named with
+  `--exclude` (distinct node IDs, at most 256). An excluded node is an
+  accepted loss: it refuses the successor's certificates and drops off within
+  the hour, and comes back by `trust-stage` and
+  [expired-certificate recovery](#expired-certificate-recovery), or by
+  re-enrollment. It refuses with:
+  `nodes_not_ready` (vmctl names `status`; stage the CA on the laggards or
+  exclude them); `exclusion_unknown_node` (an exclusion is not a non-revoked
+  node); `active_ca_not_source` (this control plane does not run the staged
+  configuration); `ca_retired`; `rotation_phase_conflict` (another phase,
+  other CA hashes, or a repeat with other exclusions).
+  `cutover` only records the decision. Then restart the control plane with the
+  successor as `node_ca_cert_file`/`node_ca_key_file` and the source in
+  `node_ca_verify_cert_files`. Each node moves to the successor at its next
+  rotation, within about an hour; offline nodes recover under it.
 - **`retire`** records a CA's key as retired. Startup then refuses any
   configuration that loads a CA with that key, active or verify-only, even
   under a re-signed certificate. It takes the CA's public certificate, and
   `--confirm` must repeat its DER SHA-256. In `steady` it retires any CA that
   is not loaded, for example the old CA after the [node CA replacement](../runbooks/node-ca-replacement.md#6-after-the-last-host).
   In `staged` it retires only the staged successor, which abandons the
-  rotation. (In `cut_over` it would retire the old CA, which finishes the
-  rotation.) It refuses with:
+  rotation. In `cut_over` it retires only the source CA, which finishes the
+  rotation (R3 to R4): restart the control plane without the source first, and
+  wait until no non-revoked node holds a usable certificate under it. A node's
+  old certificate stops counting when its rotation under the successor is
+  acknowledged (in the container drill, at once), so this is at most about an
+  hour after the restart; excluded nodes' certificates count until they expire
+  or the node is revoked. It refuses with:
   `ca_still_loaded` (restart without it first; this includes a CA that has
   the key of a loaded one);
   `ca_not_drained` (a non-revoked node still has a usable certificate under it);
   `unattributed_certificates`; `ca_retired`; `rotation_phase_conflict`.
-  **There is no un-retire.**
-- **`cutover`** always answers `cutover_unavailable` (vmctl: "not available
-  until OPS-05 K3 …").
+  **There is no un-retire.** After it, demote the old CA on each node
+  (`trust-stage --step demote`), and drop it later.
 
 A fenced restore copies the rotation row. If the source was `staged`, the
 target shows the source's identities: `retire --ca-cert` the staged CA to
@@ -1154,17 +1189,107 @@ return to `steady`.
 
 Startup refusals: `node CA configuration names a retired node CA as the
 active CA (node_ca_cert_file)` or `… as verify-only (node_ca_verify_cert_files)`.
-Restore the previous configuration and restart.
+While `staged`, the control plane starts only with the rotation's source CA as
+active: the swapped configuration answers `node CA configuration has the
+staged successor as the active CA, but no cut-over is recorded …`, and any
+other active CA `… neither the rotation's source nor, after cut-over, its
+successor …`. In `cut_over` the source or the successor may be active (the
+source until the restart). CAs are compared by key. Restore the previous
+configuration and restart.
 
 The gauge `agents_cloud_node_ca_rotation_phase{phase}` is 1 for the current
 phase ([observability](../observability.md)). No alert uses it yet: the
-stall threshold is an open question (Q3).
+stall threshold is an open question (Q3), and no laggard gauge exists
+(`status` lists them).
 
-Audit: a successful `stage` records `authority.node_ca.stage`, and a
-successful `retire` records `authority.node_ca.retire`. Each event is written
-in the command's transaction, with the generation and public CA identities
-only ([audit](audit.md)). A replay or a refusal records nothing. `cutover`
-records nothing because it is not built.
+Audit: a successful `stage` records `authority.node_ca.stage`, a successful
+`cutover` records `authority.node_ca.cutover` (with the counts of nodes,
+ready nodes and exclusions) and one `authority.node_ca.cutover_exclusion` per
+excluded node (its node ID and its report class), and a successful `retire`
+records `authority.node_ca.retire`. Each event is written in the command's
+transaction, with the generation, public CA identities and node IDs only
+([audit](audit.md)). A replay or a refusal records nothing.
+
+### Node trust set
+
+A node's `node-ca.pem` (OPS-05 K3, [design](../design/authority-key-rotation.md)
+§2.4, §2.5) is one of:
+
+- format 1, one `CERTIFICATE` block: the CA every node has had so far, read
+  as one `active` member;
+- format 2, a compact JSON document `{"version":2,"members":[{"role":…,"certificate_pem":…}]}`
+  with one or two CAs of distinct keys, at least one `active`. A
+  `recovery_only` member verifies only the node's own expired certificate in
+  [expired-certificate recovery](#expired-certificate-recovery), never a new
+  one. A pre-K3 agent refuses a format 2 file at start (it finds no PEM
+  block), so it fails closed instead of trusting a `recovery_only` CA.
+
+The agent accepts a new certificate only when the control plane names an
+`active` member as its `ca_pem`, and verifies it under that member alone. It
+reports the set it loaded at start in each heartbeat as the `node_ca_trust`
+capability (set SHA-256, members with their certificate and key SHA-256 and
+role, and the key of the CA that issued its installed certificate). The
+report is what the agent says: a false report makes only its own node fail
+closed at cut-over.
+
+Change the set only with the node-local command, as root on the node:
+
+```sh
+vmctl node trust-stage --node-ca-file /etc/agents-cloud-services/node-ca.pem \
+  --state-dir DATA_DIR/service-agent --step stage --ca-cert C2.pem      # prints the plan
+vmctl node trust-stage … --step stage --ca-cert C2.pem --apply --to-sha256 TO_SHA256
+systemctl restart agents-cloud-node.service
+```
+
+| Step | Change | When |
+|---|---|---|
+| `stage` | add one new `active` CA (and drop a `recovery_only` one) | after the control plane's `stage`, before `cutover` |
+| `demote` | an `active` CA becomes `recovery_only` (`--spki-sha256`) | after `retire` of the old CA |
+| `drop` | remove a member (`--spki-sha256`) | later, or at once after a CA compromise |
+| `unstage` | restore the exact bytes before the latest `stage` | to abandon a rotation |
+
+The tool refuses a step that removes or demotes the CA of the node's
+installed certificate (`installed_issuer_required`), a third CA
+(`trust_set_full`), a CA that left the `active` role by `demote` or `drop`
+(`trust_member_reused`: it comes back only by re-enrollment), a CA that is not
+valid now or cannot cover a one-hour certificate (`trust_added_not_valid`), a
+file changed outside the tool (`node_ca_file_drift`), and a second step before
+the agent bound the previous one (`rebind_pending`: restart the agent first).
+Without `--apply` it writes nothing. With `--apply --to-sha256` it writes
+only that plan: first the record `node-ca-rebind.json` in the agent state
+(owned by the agent's user, public certificates only), then `node-ca.pem`,
+each atomically, keeping the file's owner and mode. It never writes
+`identity.json` and never reads the node's key.
+
+At start the agent accepts a `node-ca.pem` whose hash differs from the one
+bound in `identity.json` only when that record names exactly the bound hash
+and the file's hash, carries the old set, and the new set is the record's
+step applied to the old one with the installed certificate's issuer still
+`active`. It then binds the new hash. Any other change still stops it with
+`node state trust mismatch`.
+
+The tool does not yet check that the node runs a K3 agent (INS-01's
+`trust_format_unsupported` preflight is not built). A pre-K3 agent refuses a
+format 2 file and does not start, and the tool then refuses every other step
+with `rebind_pending`. To go back, restore the old file byte for byte from the
+record, keeping its owner and mode, and start the agent again:
+`jq -r .from_set STATE_DIR/node-ca-rebind.json | base64 -d` gives the old
+bytes, whose SHA-256 is the record's `from_sha256`. The agent and the tool
+then see the bound set again.
+
+A node offline across the cut-over (its
+certificate expired under the old CA): stop the node unit, `stage` the new CA,
+then run expired-certificate recovery; `certificate-recovery-prepare` binds
+the set.
+
+**Installed nodes, not built yet (INS-01 U3a):** the installer's plan pins
+the original `node-ca.pem` bytes, and the tool does not record its change in
+the installer's chain. `teardown-plan` therefore refuses a node whose set was
+changed (the file no longer matches the plan) until the original bytes are
+back: `unstage`, or `demote`/`drop` back to the original single CA, or copy
+the original file back while the node is revoked. The same holds for a
+`service-apply` replay. The INS-01 class (i-T) journal
+([node service upgrade](../design/node-service-upgrade.md) §7.3) removes this.
 
 ## Control-plane trust inputs
 
@@ -1182,9 +1307,12 @@ records nothing because it is not built.
   verify-only CA equal to the active CA or sharing its key, one with the
   execution signing key, and a non-CA certificate. An empty list (the
   default) keeps one trusted CA. This is only the control-plane half of a
-  rotation. Nodes still pin one CA ([REV_S3 nodes cannot rotate](../design/authority-key-rotation.md#73-compatibility-with-rev_s3-nodes)).
-  The [rotation commands](#node-ca-rotation) record the rotation state but
-  cannot cut over. On a restored installation, the
+  rotation. A node trusts the successor through its
+  [node trust set](#node-trust-set), and the
+  [rotation commands](#node-ca-rotation) cut over once every node reports it;
+  `REV_S3` and other pre-K3 nodes pin one CA
+  ([they cannot rotate](../design/authority-key-rotation.md#73-compatibility-with-rev_s3-nodes)).
+  On a restored installation, the
   recovery receipt's CA must be either the active CA or the verify-only CA
   (`cprecovery.Receipt.CheckKeySet`).
 - Execution signing key: the control plane signs runtime grants with

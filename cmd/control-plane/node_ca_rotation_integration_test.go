@@ -114,3 +114,59 @@ func TestStartupRefusesRetiredNodeCAInEitherSlot(t *testing.T) {
 		t.Fatalf("unreadable state: %v", err)
 	}
 }
+
+// OPS-05 K3 (design §2.7): while staged the control plane starts only with
+// the rotation's source CA active; the swapped configuration (successor
+// active) needs the recorded cut-over, after which either may be active.
+func TestStartupFollowsNodeCARotationPhase(t *testing.T) {
+	db, ctx := metricsDatabase(t)
+	c1, c2, c3 := newStartupCA(t), newStartupCA(t), newStartupCA(t)
+	trust := func(active startupCA, verify ...startupCA) *nodepki.TrustSet {
+		var pems [][]byte
+		for _, v := range verify {
+			pems = append(pems, v.pem)
+		}
+		s, err := nodepki.NewTrustSet(active.issuer, pems)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	ids := func(c startupCA) nodepki.CAIdentity {
+		a, _, err := trust(c).Identities()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	from, to := ids(c1), ids(c2)
+	if _, err := db.ExecContext(ctx, `UPDATE node_ca_rotation SET phase='staged',generation=1,from_ca_sha256=$1,from_spki_sha256=$2,to_ca_sha256=$3,to_spki_sha256=$4,staged_at=clock_timestamp(),staged_by='admin' WHERE id=1`, from.CertSHA256[:], from.SPKISHA256[:], to.CertSHA256[:], to.SPKISHA256[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, phase, err := nodeCARotationStartup(ctx, db, trust(c1, c2)); err != nil || phase != enrollment.NodeCAPhaseStaged {
+		t.Fatalf("staged source refused %q %v", phase, err)
+	}
+	for name, c := range map[string]struct {
+		trust *nodepki.TrustSet
+		want  error
+	}{
+		"swapped":           {trust(c2, c1), enrollment.ErrNodeCACutoverNotRecorded},
+		"swapped re-signed": {trust(c2.resigned(t), c1), enrollment.ErrNodeCACutoverNotRecorded},
+		"third CA":          {trust(c3, c1), enrollment.ErrNodeCANotInRotation},
+	} {
+		if _, _, err := nodeCARotationStartup(ctx, db, c.trust); !errors.Is(err, c.want) {
+			t.Errorf("staged %s: %v, want %v", name, err, c.want)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE node_ca_rotation SET phase='cut_over',generation=2,cut_over_at=clock_timestamp(),cut_over_by='admin',cut_over_excluded='{}' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	for _, ok := range []*nodepki.TrustSet{trust(c2, c1), trust(c2), trust(c1, c2)} {
+		if _, phase, err := nodeCARotationStartup(ctx, db, ok); err != nil || phase != enrollment.NodeCAPhaseCutOver {
+			t.Fatalf("cut_over refused %q %v", phase, err)
+		}
+	}
+	if _, _, err := nodeCARotationStartup(ctx, db, trust(c3, c2)); !errors.Is(err, enrollment.ErrNodeCANotInRotation) {
+		t.Fatalf("cut_over third CA: %v", err)
+	}
+}
