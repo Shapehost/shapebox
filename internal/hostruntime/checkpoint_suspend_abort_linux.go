@@ -146,7 +146,7 @@ func (s *persistentSession) suspendAbortVMState(ctx context.Context) (string, er
 	if s.stopped || s.pidfd < 0 {
 		return "", ErrSuspendAbortOwnerLost
 	}
-	if n, e := unix.Poll([]unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}, 0); e != nil || n != 0 {
+	if exited, e := s.pidfdExited(); e != nil || exited {
 		return "", ErrSuspendAbortOwnerLost
 	}
 	call, cancel := context.WithTimeout(ctx, suspendRecoveryInspectBound)
