@@ -400,16 +400,48 @@ func TestSplitRowEscapedPipes(t *testing.T) {
 	}
 }
 
-// TestRegisterCountersFailOnInjectedStaleCounter edits one counter of each
-// kind in a copy of the real register and expects exactly one precise message.
-func TestRegisterCountersFailOnInjectedStaleCounter(t *testing.T) {
+// currentRegister returns the real register with current counters. Between
+// coordinator refreshes the committed counters lag the rows, so it then
+// refreshes a copy with register_counts.py --fix; it skips only when the
+// counters lag and python3 is missing.
+func currentRegister(t *testing.T) string {
+	t.Helper()
 	register, ok := readRepoFile(registerPath)
 	if !ok {
 		t.Fatalf("cannot read %s", registerPath)
 	}
-	if p := counterFailures(register, true); len(p) != 0 {
-		t.Skipf("real register's counters are not current (run register_counts.py --fix): %v", p)
+	if p := counterFailures(register, false); len(p) != 0 {
+		t.Fatalf("real register has row errors: %q", p)
 	}
+	if len(counterFailures(register, true)) == 0 {
+		return register
+	}
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("register counters lag the rows and python3 is not on PATH to refresh a copy")
+	}
+	f := filepath.Join(t.TempDir(), "register.md")
+	if err := os.WriteFile(f, []byte(register), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(py, "-I", "-B", filepath.Join(repoRoot, "scripts", "ci", "register_counts.py"), "--fix", "--file", f, "--stamp", "0000000")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("register_counts.py --fix: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := counterFailures(string(b), true); len(p) != 0 {
+		t.Fatalf("refreshed copy still fails the strict check: %q", p)
+	}
+	return string(b)
+}
+
+// TestRegisterCountersFailOnInjectedStaleCounter edits one counter of each
+// kind in a copy of the real register and expects exactly one precise message.
+func TestRegisterCountersFailOnInjectedStaleCounter(t *testing.T) {
+	register := currentRegister(t)
 	lines := strings.Split(register, "\n")
 	lineOf := func(pred func(string) bool) int {
 		for i, l := range lines {
