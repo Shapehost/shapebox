@@ -391,7 +391,7 @@ question:
   `exec_helper_retirements` row `FOR SHARE` after the machine lock, requires it
   acknowledged, of this owner and node, and requires the graph's
   `state.json` node to carry the digest of `json.Marshal` of its command and
-  receipt, which is what `writeExecRetirement` publishes. A machine without a row
+  receipt, which is what `execRetirementJournal.write` publishes. A machine without a row
   must have no such record. Refusal: `deleted_owner_exec_retirement_binding`.
 - **Guest files are not bound row by row.** The control plane row is the
   outcome authority, so registration refuses a `pending` or `unknown`

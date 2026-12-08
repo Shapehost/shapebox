@@ -113,7 +113,7 @@ It prints the guard's inputs and two decisions:
   unverified;
 - `baseline`: `host-stack-baseline.json`'s identity and fields;
 - `decision.observer`: the state the inputs give under `Evaluate`
-  (`internal/hoststack/hoststack.go:309`);
+  (`internal/hoststack/hoststack.go:317`);
 - `decision.cp`: the node's last reported `host_stack` capability from the
   CP; `decision.agree` compares the two;
 - `machines`: every machine on `NODE` with its newest live checkpoint.
