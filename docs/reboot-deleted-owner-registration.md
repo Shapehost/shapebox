@@ -33,10 +33,10 @@ precedent), #413/#424/#445 (inventory families),
 - **Problem.** A completed machine delete leaves the owner directory
   `fleet/<owner>/` on the host, with `persistent-deletions/<head>.{intent,receipt}.json`.
   The CP has released the reservation. Since #598 the reboot inventory refuses the
-  family by name (`deleted_owner_history`, **#598** `reboot_inventory_linux.go:481`).
+  family by name (`deleted_owner_history`, **#598** `reboot_inventory_linux.go:478`).
   Before #598 it refused it as `unsupported_family`. Even if the host accepted it, the CP
   would refuse: `validateRebootOwnership` sends every unreserved owner to
-  `rebootCleanedOwner` (`internal/machines/reboot_ownership.go:132-161`), and that requires
+  `rebootCleanedOwner` (`internal/machines/reboot_ownership.go:137-183`), and that requires
   an accepted ordinary cleanup. So **any root with a deleted machine cannot be
   registered**. Its deleted owners hold UIDs, `fleet/` entries and inventory budget until
   collected (fleet-route-retention §7: about 680 deleted machines).
@@ -147,19 +147,19 @@ the intent. Both kinds already exist (`internal/hostruntime/reboot_retirement.go
 new node or edge kind is needed.
 
 **Prepared-runtime rule.** The existing prepared loop
-(`reboot_inventory_linux.go:788-818` at **#598**, the `retired` line is `:804`) adds `deleted.removed(id)` to the
+(`reboot_inventory_linux.go:801-831` at **#598**, the `retired` line is `:817`) adds `deleted.removed(id)` to the
 `retired` disjunction. That makes the existing absence checks for files and
 directories apply. This is the same hook #437 added for `cleaned.removed(id)`.
 A deleted owner's retained jailer PID file is inside the removed tree, so it is absent too.
 
 The adapter adds no claim beyond the writer's. It does not infer that cgroups or netns
 are absent: they died with the old boot, and the collection result already asserts
-`RuntimeAbsent` for the new boot (`internal/hostruntime/reboot_collection.go:689`).
+`RuntimeAbsent` for the new boot (`internal/hostruntime/reboot_collection.go:704`).
 
 ### 1.3 Interrupted and substituted states (all refuse)
 
 New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
-(**#598** `reboot_inventory.go:254-262`):
+(**#598** `reboot_inventory.go:247-255`):
 
 | State | How it arises | Reason |
 |---|---|---|
@@ -179,7 +179,7 @@ New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
 **CP-pending, host-complete** (the receipt is durable, `CompleteDelete` never
 committed) is accepted by the host but refused by the CP. Its reservation is still
 held and `machine_deletions.completed_at IS NULL`, so the existing busy query refuses
-it (`reboot_ownership.go:233`). §2.3 adds a typed reason. The ordinary delete path finishes it:
+it (`reboot_ownership.go:255`). §2.3 adds a typed reason. The ordinary delete path finishes it:
 `deleteLocked` step 5 replays the saved receipt without touching storage. But this
 works only while the root is not yet fenced (`persistentProfileLock` →
 `recoveryAdmissionFence`, `reboot_retirement_authority.go:136-153`). **Runbook rule:
@@ -226,12 +226,12 @@ The owner is accepted only if every condition holds:
    `DiskOwnerOperationID = O`.
 5. The incarnation loop in `validateRebootOwnership` already requires every
    incarnation of `m` on the node to be on the old generation and routed to `O`
-   (`reboot_ownership.go:165-227`). That covers every member of the chain.
+   (`reboot_ownership.go:187-249`). That covers every member of the chain.
 6. No `machine_reboot_retirements` row for `m`. No `machine_reboot_collections` row
    for `m` with a result.
 7. **v1 scope (decision B):** no `machine_checkpoints` row for `m`, and therefore no
    checkpoint hold, ordinary cleanup, transition lifecycle or resume attempt. Also no
-   `machine_checkpoint_cold_recoveries` row (already refused at `:233`).
+   `machine_checkpoint_cold_recoveries` row (already refused at `:255`).
 8. **Graph binding:**
    - the node at `fleet/<O>/persistent-deletions/<H>.receipt.json` is a `result` node,
      owned by `O`, with `ContentSHA256 = hex(d.receipt_sha256)`;
@@ -329,7 +329,7 @@ so its deleted owner registers only when that generation is the registration's
 ### 3.1 Command
 
 The design extends **version 2** with a second variant, mirroring
-`version3VariantValid`'s exactly-one rule (`internal/hostruntime/reboot_collection.go:354-374`):
+`version3VariantValid`'s exactly-one rule (`internal/hostruntime/reboot_collection.go:369-389`):
 
 ```go
 DeletedOwner *RebootDeletedOwnerBinding `json:"deleted_owner,omitempty"`
@@ -370,17 +370,17 @@ Version 3 commands never carry `DeletedOwner` (§8).
 
 ### 3.3 Receipts
 
-- **Host:** the existing `RebootCollectionResult` (`internal/hostruntime/reboot_collection.go:659-692`).
+- **Host:** the existing `RebootCollectionResult` (`internal/hostruntime/reboot_collection.go:674-707`).
   No new field is added, because the variant is bound through `CommandSHA256`.
 - **CP:** `CompleteRebootCollection` gains a variant branch beside the cleaned branch
-  (`internal/machines/reboot_collection.go:614-646`). It sets the collection result
+  (`internal/machines/reboot_collection.go:626-660`). It sets the collection result
   and marks the operation succeeded with `RebootStorageReleaseReceipt{Kind:
   "reboot_deleted_owner_collection", …}`. **No `machine_reservations` update**: under
   0063, `reboot_storage_release_receipt` requires `disk_released_at`
   (`migrations/0063_reboot_storage_collection.sql:78`), and there is nothing left to
   release.
 - **Preconditions** at admission, before each grant and at completion
-  (`rebootDeletedCollectionPreconditions`, modelled on `:129-174`) re-run §2.2
+  (`rebootDeletedCollectionPreconditions`, modelled on `:130-177`) re-run §2.2
   items 1–7 under `FOR UPDATE OF m`. They also require:
   - binding equality;
   - idle: `rebootCollectionBusy` with no exception. A delete leaves no pending
@@ -432,19 +432,19 @@ keys several decisions on `c.Version == 2`, meaning "cleaned":
 
 `rebootCollectionCleanedProof` (`:380`) returns `ErrRecoveryRequired` unless
 `CleanedOwner != nil`. The CP has the same pattern at
-`internal/machines/reboot_collection.go:520-529` and `:614-634`.
+`internal/machines/reboot_collection.go:529-541` and `:626-648`.
 
 The complete list of sites that read "version 2" as "cleaned owner", at this base:
 
 | Site | Today, for a v2 command without `CleanedOwner` |
 |---|---|
-| host `internal/hostruntime/reboot_collection.go:303-306` (`ValidFor` case 2) | refuses (`b == nil`) |
-| host `internal/hostruntime/reboot_collection.go:300` (`ValidFor` case 1) and `:354-374` (`version3VariantValid`) | do not look at `DeletedOwner` at all, so each must refuse it explicitly |
+| host `internal/hostruntime/reboot_collection.go:309-312` (`ValidFor` case 2) | refuses (`b == nil`) |
+| host `internal/hostruntime/reboot_collection.go:306` (`ValidFor` case 1) and `:369-389` (`version3VariantValid`) | do not look at `DeletedOwner` at all, so each must refuse it explicitly |
 | host `reboot_collection_linux.go:109`, `:152` | registry and root-fence creation allowed (wanted for `DeletedOwner` too) |
-| host `reboot_collection_linux.go:175-184` | calls the cleaned proof, which refuses (`:394-395`) |
+| host `reboot_collection_linux.go:175-184` | calls the cleaned proof, which refuses (`:401-402`) |
 | host `reboot_collection_linux.go:350` | nil-guarded on both sides, so the owner/cleanup comparison is skipped; the same-machine check at `:347` still refuses a second collection of the machine |
-| CP `internal/machines/reboot_collection.go:520-529` | refuses (`:520-529` nil check) |
-| CP `internal/machines/reboot_collection.go:615-634` | **dereferences `c.CleanedOwner.CleanupOperationID` at `:634` with no nil check** |
+| CP `internal/machines/reboot_collection.go:529-541` | refuses (`:529-541` nil check) |
+| CP `internal/machines/reboot_collection.go:627-648` | **dereferences `c.CleanedOwner.CleanupOperationID` at `:648` with no nil check** |
 | CP `reboot_cleaned_owner.go:227` | admission builds every v2 command as a cleaned owner |
 
 Today `:608` is unreachable for such a command: `CompleteRebootCollection` runs the
@@ -660,7 +660,7 @@ What matters is that step 1 leaves the deleted owner in a shape step 3 can colle
 - The deleted owner's prepared ownerships stay, and they bind pool records
   (#592 R13). Registration therefore needs the pool records **or** their tombstones.
   That works today: the network adapter is unchanged.
-- **Collection refuses any owner with a root-level pool node** (`internal/hostruntime/reboot_collection.go:251-260`).
+- **Collection refuses any owner with a root-level pool node** (`internal/hostruntime/reboot_collection.go:257-266`).
   A restricted deleted owner is collectable only after #592 has tombstoned every
   allocation (T4). Tombstones live under `fleet/<O>/persistent-network-released/`, so
   they are collected with the owner.
@@ -701,7 +701,7 @@ What matters is that step 1 leaves the deleted owner in a shape step 3 can colle
   could later authorize collecting it **without a reboot**. That would move the
   `fleet/` and UID runways in normal operation. It needs a non-reboot executor and its
   own live-runtime absence proof, because `RebootCollectionResult` requires a boot
-  change (`internal/hostruntime/reboot_collection.go:689`).
+  change (`internal/hostruntime/reboot_collection.go:704`).
 
 ## 7. Upgrade and downgrade
 
@@ -714,7 +714,7 @@ in either order.
 | old CP, new helper | `validateRebootOwnership` sends the unheld owner to `rebootCleanedOwner`, which refuses (`ErrConflict`, no accepted cleanup). Still refused, but the operator loses the host's typed reason. This is why the CP goes first. |
 | new both | Registration and collection as designed. |
 | CP downgrade after the migration | The old CP never inserts deletion authority, and the widened CHECK accepts its rows. A stored `DeletedOwner` command decodes without the field, so `SHA256For` mismatches and authorize/complete refuse. In-flight deleted-owner collections stall closed until re-upgrade. Old registrations with a `deleted` closure fail `validateRebootClosureProgress`. |
-| helper downgrade | Registration is refused again. An old executor refuses a version 2 command without `CleanedOwner` (`ValidFor`, `internal/hostruntime/reboot_collection.go:303-306`), whether its decoder rejects or drops the unknown field. **A collection midpoint left by the new helper (intent or quarantine published) cannot be resumed by the old one, and the root stays fenced until re-upgrade.** This goes in `docs/operator/upgrade.md` under "Rollback limits". |
+| helper downgrade | Registration is refused again. An old executor refuses a version 2 command without `CleanedOwner` (`ValidFor`, `internal/hostruntime/reboot_collection.go:309-312`), whether its decoder rejects or drops the unknown field. **A collection midpoint left by the new helper (intent or quarantine published) cannot be resumed by the old one, and the root stays fenced until re-upgrade.** This goes in `docs/operator/upgrade.md` under "Rollback limits". |
 
 - The migration is forward-only.
 - The immutability trigger and the widened CHECK accept every existing row. No row is

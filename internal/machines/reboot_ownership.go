@@ -41,6 +41,11 @@ type RebootOwnershipClosure struct {
 	// reboot_deleted_owner.go). Like Cleaned it is omitempty and keeps the
 	// closure version: an older control plane never registers such an owner.
 	Deleted []RebootDeletedOwnerClosure `json:"deleted,omitempty"`
+	// CheckpointDeleted lists owners whose machine a completed checkpoint
+	// delete removed and released (CKP-102, design CD1,
+	// reboot_checkpoint_deleted_owner.go). Like Deleted it is omitempty and
+	// keeps the closure version.
+	CheckpointDeleted []RebootCheckpointDeletedOwnerClosure `json:"checkpoint_deleted,omitempty"`
 }
 
 // validateRebootOwnership derives authority exclusively from the original CP
@@ -131,6 +136,7 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	// nor a deletion record. The graph's records choose the one class.
 	for _, o := range g.Owners {
 		deletion := hostruntime.RebootDeletedOwnerHasRecords(o.OwnerOperationID, paths)
+		checkpointDeletion := hostruntime.RebootCheckpointDeletedOwnerHasRecords(o.OwnerOperationID, paths)
 		if found[o.OwnerOperationID] {
 			if rebootCleanupNodes(o.OwnerOperationID, paths) {
 				return empty, ErrConflict
@@ -140,6 +146,22 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 				// committed: complete the delete before registering.
 				return empty, deletedOwnerRefusal(RebootRefusalDeletionPending)
 			}
+			if checkpointDeletion {
+				// Likewise for a checkpoint delete the control plane has
+				// not completed (CKP-102 design §4.2).
+				return empty, deletedOwnerRefusal(RebootRefusalCheckpointDeletionPending)
+			}
+			continue
+		}
+		if checkpointDeletion {
+			if deletion || rebootCleanupNodes(o.OwnerOperationID, paths) {
+				return empty, deletedOwnerRefusal(RebootRefusalCheckpointDeletedOwnerScope)
+			}
+			deleted, e := rebootCheckpointDeletedOwner(ctx, tx, registration, o, g)
+			if e != nil {
+				return empty, e
+			}
+			closure.CheckpointDeleted = append(closure.CheckpointDeleted, deleted)
 			continue
 		}
 		if deletion {
@@ -240,7 +262,10 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 			return empty, e
 		}
 
-		rows, e = tx.QueryContext(ctx, `SELECT id,suspend_receipt FROM machine_checkpoints WHERE machine_id=$1 AND state<>'suspend_aborted' ORDER BY id`, machine)
+		// A settled suspend abort or a disposed R4 suspend (CKP-105 S4,
+		// S5b; CKP-118) published nothing: it has no suspend receipt and no
+		// manifest in the graph.
+		rows, e = tx.QueryContext(ctx, `SELECT id,suspend_receipt FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN ('suspend_aborted','suspend_disposed') ORDER BY id`, machine)
 		if e != nil {
 			return empty, e
 		}
@@ -270,6 +295,9 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	sort.Slice(closure.Reservations, func(i, j int) bool { return closure.Reservations[i].MachineID < closure.Reservations[j].MachineID })
 	sort.Slice(closure.Cleaned, func(i, j int) bool { return closure.Cleaned[i].MachineID < closure.Cleaned[j].MachineID })
 	sort.Slice(closure.Deleted, func(i, j int) bool { return closure.Deleted[i].MachineID < closure.Deleted[j].MachineID })
+	sort.Slice(closure.CheckpointDeleted, func(i, j int) bool {
+		return closure.CheckpointDeleted[i].MachineID < closure.CheckpointDeleted[j].MachineID
+	})
 	return closure, nil
 }
 
@@ -291,6 +319,13 @@ func validateRebootClosureProgress(ctx context.Context, tx *sql.Tx, in RebootReg
 	// binding must be exactly the registered one (CKP-06 D1).
 	before, _ = json.Marshal(original.Deleted)
 	after, _ = json.Marshal(current.Deleted)
+	if string(before) != string(after) {
+		return ErrConflict
+	}
+	// Nor does a checkpoint-deleted owner: its completed checkpoint delete
+	// binding must be exactly the registered one (CKP-102 CD1).
+	before, _ = json.Marshal(original.CheckpointDeleted)
+	after, _ = json.Marshal(current.CheckpointDeleted)
 	if string(before) != string(after) {
 		return ErrConflict
 	}

@@ -278,17 +278,35 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
 	if e != nil || desired.DesiredState != "superseded" || desired.DeleteOperationID != "" {
 		t.Fatal("completed checkpoint cleanup still requests ordinary delete", desired, e)
 	}
-	// An inconsistent retained typed result cannot supply terminal authority.
-	if _, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET cleanup_receipt=jsonb_set(cleanup_receipt,'{artifacts_removed}','false'::jsonb) WHERE id=$1`, r.ID); e != nil {
-		t.Fatal(e)
+	// A completed delete's receipt is immutable (migration 0098, CKP-102).
+	if _, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET cleanup_receipt=jsonb_set(cleanup_receipt,'{artifacts_removed}','false'::jsonb) WHERE id=$1`, r.ID); e == nil || !strings.Contains(e.Error(), "completed checkpoint delete is immutable") {
+		t.Fatal("completed cleanup receipt rewritten", e)
 	}
+	// An inconsistent retained typed result, written past the guard,
+	// cannot supply terminal authority.
+	replica := func(query string, args ...any) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err = tx.ExecContext(ctx, `SET LOCAL session_replication_role=replica`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replica(`UPDATE machine_checkpoints SET cleanup_receipt=jsonb_set(cleanup_receipt,'{artifacts_removed}','false'::jsonb) WHERE id=$1`, r.ID)
 	if _, e = s.Desired(ctx, cert, c.OperationID, c.SHA256()); !errors.Is(e, ErrConflict) {
 		t.Fatal("corrupt cleanup accepted", e)
 	}
 	rawReceipt, _ := json.Marshal(receipt)
-	if _, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET cleanup_receipt=$2 WHERE id=$1`, r.ID, string(rawReceipt)); e != nil {
-		t.Fatal(e)
-	}
+	replica(`UPDATE machine_checkpoints SET cleanup_receipt=$2 WHERE id=$1`, r.ID, string(rawReceipt))
 	if _, replay, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil || !replay {
 		t.Fatal("lost cleanup reply replay", e)
 	}

@@ -159,7 +159,7 @@ disk, and it is already treated as a fence.
 | Lifecycle lookup | `persistentSession.Inspect` requires `State == "Running"`. `LookupSuspended` requires a retained session to be `suspended` | `internal/hostruntime/persistent_linux.go:474-477`; `internal/hostruntime/persistent_suspended_lookup.go:55-57` |
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:15-30`; `internal/hostruntime/persistent.go:99`, `:273` |
 | Helper shutdown | an uncertain suspend reports `ErrRecoveryRequired`. The deferred fence kills the live child and keeps the intent | `internal/hostruntime/persistent_checkpoint_shutdown.go:53-58`, `:17-25` |
-| Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:971-973` (the suspend records are read at `:653-668`; the neighbouring `:907-911` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:907` |
+| Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:984-986` (the suspend records are read at `:658-673`; the neighbouring `:920-924` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:920` |
 | Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:733-735`, `:950`; `internal/machines/checkpoint_delivery.go:410` |
 
 ### 1.4 Facts the design relies on
@@ -625,14 +625,14 @@ header.
 
 **Reboot inventory.** S5 makes these changes:
 
-- It reads the three new suffixes beside the suspend records (`reboot_inventory_linux.go:653-668`).
-- `len(suspends) != len(suspended)` (`:1001`) counts only **unsettled** suspends.
+- It reads the three new suffixes beside the suspend records (`reboot_inventory_linux.go:658-673`).
+- `len(suspends) != len(suspended)` (`:1014`) counts only **unsettled** suspends.
 - It accepts a **settled abort**: intent, abort intent, aborted receipt.
-  - The receipt's runtime identity must match `prepared` and `launched`, as `:1013-1016` does for a
+  - The receipt's runtime identity must match `prepared` and `launched`, as `:1032-1035` does for a
     source exit.
   - The store must have no entry for the checkpoint ID.
   - Edges: abort intent → suspend intent → source route, and aborted → abort intent (the edge style
-    of `:1018-1019`).
+    of `:1037-1038`).
   - The owner is then the ordinary owner that was running at the reboot. Existing reboot retirement
     applies.
 - It accepts a **settled failure**: intent and `.suspend-failed.json`, with the removed residue

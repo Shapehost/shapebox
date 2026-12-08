@@ -60,7 +60,10 @@ func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInven
 	if len(out) != len(commands) {
 		return nil, inventoryFailure("incomplete collection")
 	}
-	if _, exists := s.dirs[base+"checkpoint-cleanup-files"]; exists && len(out) == 0 {
+	// A completed checkpoint delete (CKP-102 CD1) publishes plans of its own;
+	// bindCheckpointDeletionPlans binds them.
+	_, deleting := s.dirs[base+checkpointCleanupFamily]
+	if _, exists := s.dirs[base+"checkpoint-cleanup-files"]; exists && len(out) == 0 && !deleting {
 		return nil, inventoryFailure("unbound cleanup plan directory")
 	}
 	consumed := map[string]bool{}
