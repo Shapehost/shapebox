@@ -2,6 +2,9 @@ package docscheck
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -9,15 +12,27 @@ import (
 	"testing"
 )
 
-// The register's summary counters are hand-maintained. Two parallel PRs that
-// make the same counter edit merge cleanly and undercount, so checkCounters
-// recounts every finding row and compares each counter with the rows.
+// The register's counters (Summary, each section's "N findings." line and the
+// "Findings fixed during review" counts) are generated from the finding rows
+// by scripts/ci/register_counts.py --fix, which the coordinator runs in its
+// own PRs. PRs that add or change rows leave every counter alone, so the
+// counters may lag the rows between refreshes. checkCounters recounts every
+// row and returns two lists: row problems, which always fail docscheck, and
+// counter drift, which fails only in strict mode (strictCountsEnv=1, as in
+// register_counts.py --check). Parallel PRs that each edited the same counter
+// lines conflicted on every merge; generated counters remove those edits.
+
+// strictCountsEnv makes TestRegisterCounters fail on counter drift too.
+const strictCountsEnv = "AGENTS_CLOUD_REGISTER_COUNTS_STRICT"
 
 var (
 	severities = []string{"blocker", "high", "medium", "low"}
 	statuses   = []string{"open", "needs-lab-evidence", "accepted-risk-proposed", "accepted-risk", "fixed"}
+	// categories is the closed set of Category cells. A new category needs
+	// an entry here and in scripts/ci/register_counts.py.
+	categories = []string{"security", "reliability", "operability", "test-infra"}
 
-	findingRowRE    = regexp.MustCompile(`^\| *<a name="[^"]*"></a>\*\*([A-Z]+)-\d+\*\*`)
+	findingRowRE    = regexp.MustCompile(`^\| *<a name="([^"]*)"></a>\*\*(([A-Z]+)-\d+)\*\*`)
 	groupHeaderRE   = regexp.MustCompile(`^### ([A-Z]+) — .*?(?:\((\d+) findings?\))?$`)
 	groupCountRE    = regexp.MustCompile(`^(\d+) findings?\.$`)
 	labelledCountRE = regexp.MustCompile(`([a-z-]+): \*\*(\d+)\*\*`)
@@ -98,6 +113,7 @@ func parseFindings(lines []string) (findings []finding, stated map[string][2]int
 	stated = map[string][2]int{}
 	inRegister := false
 	group := ""
+	defined := map[string]int{}
 	for i, l := range lines {
 		at := i + 1
 		if strings.HasPrefix(l, "## ") {
@@ -128,14 +144,27 @@ func parseFindings(lines []string) (findings []finding, stated map[string][2]int
 			continue
 		}
 		where := fmt.Sprintf("findings-register.md:%d", at)
+		anchor, id := m[1], m[2]
+		if first, dup := defined[id]; dup {
+			problems = append(problems, fmt.Sprintf("%s: %s is also defined at line %d", where, id, first))
+		} else {
+			defined[id] = at
+		}
+		if anchor != strings.ToLower(id) {
+			problems = append(problems, fmt.Sprintf("%s: anchor %q is not %q", where, anchor, strings.ToLower(id)))
+		}
 		cells := splitRow(l)
 		if len(cells) != 7 {
 			problems = append(problems, fmt.Sprintf("%s: finding row has %d cells, want 7 (escape a literal | as \\| even inside a code span)", where, len(cells)))
 			continue
 		}
-		f := finding{line: at, group: m[1], category: cells[2]}
+		f := finding{line: at, group: m[3], category: cells[2]}
 		if group != "" && f.group != group {
 			problems = append(problems, fmt.Sprintf("%s: %s row sits under the %s section", where, f.group, group))
+		}
+		if !contains(categories, f.category) {
+			problems = append(problems, fmt.Sprintf("%s: category %q is not one of %v", where, f.category, categories))
+			continue
 		}
 		f.severity = leadingWordRE.FindString(cells[3])
 		if !contains(severities, f.severity) {
@@ -157,9 +186,12 @@ func parseFindings(lines []string) (findings []finding, stated map[string][2]int
 	return findings, stated, problems
 }
 
-// checkCounters recounts the finding rows of register and returns one message
-// per summary counter that disagrees with them.
-func checkCounters(register string) []string {
+// checkCounters recounts the finding rows of register. problems lists
+// malformed rows and missing counters (a group with no section count or
+// Summary row, a counter whose wording changed): these always fail. drift
+// lists one message per counter that disagrees with the rows: it fails only
+// in strict mode.
+func checkCounters(register string) (problems, drift []string) {
 	lines := strings.Split(register, "\n")
 	findings, stated, problems := parseFindings(lines)
 	total := tally{}
@@ -173,7 +205,7 @@ func checkCounters(register string) []string {
 	}
 	compare := func(at int, what string, says, rows int) {
 		if says != rows {
-			problems = append(problems, fmt.Sprintf("findings-register.md:%d: %s says %d, rows give %d", at, what, says, rows))
+			drift = append(drift, fmt.Sprintf("findings-register.md:%d: %s says %d, rows give %d", at, what, says, rows))
 		}
 	}
 
@@ -247,7 +279,7 @@ func checkCounters(register string) []string {
 			}
 			for _, k := range want {
 				if !got[k] {
-					problems = append(problems, fmt.Sprintf("findings-register.md:%d: %s line has no %s count (rows give %d)", at, name, strings.TrimPrefix(k, "category:"), total[k]))
+					drift = append(drift, fmt.Sprintf("findings-register.md:%d: %s line has no %s count (rows give %d)", at, name, strings.TrimPrefix(k, "category:"), total[k]))
 				}
 			}
 		}
@@ -309,6 +341,18 @@ func checkCounters(register string) []string {
 		problems = append(problems, "findings-register.md: Summary table has no **Total** row")
 	}
 	sortProblems(problems)
+	sortProblems(drift)
+	return problems, drift
+}
+
+// counterFailures returns what fails docscheck: the row problems, plus the
+// counter drift when strict.
+func counterFailures(register string, strict bool) []string {
+	problems, drift := checkCounters(register)
+	if strict {
+		problems = append(problems, drift...)
+		sortProblems(problems)
+	}
 	return problems
 }
 
@@ -331,8 +375,17 @@ func TestRegisterCounters(t *testing.T) {
 	if len(findings) < 600 {
 		t.Fatalf("parsed only %d finding rows; has the row format changed?", len(findings))
 	}
-	for _, p := range checkCounters(register) {
-		t.Error(p + " — recount from the finding rows")
+	strict := os.Getenv(strictCountsEnv) == "1"
+	problems, drift := checkCounters(register)
+	for _, p := range problems {
+		t.Error(p)
+	}
+	for _, d := range drift {
+		if strict {
+			t.Error(d + " — run python3 scripts/ci/register_counts.py --fix")
+		} else {
+			t.Log(d + " (generated counter not yet refreshed; fails only with " + strictCountsEnv + "=1)")
+		}
 	}
 }
 
@@ -354,8 +407,8 @@ func TestRegisterCountersFailOnInjectedStaleCounter(t *testing.T) {
 	if !ok {
 		t.Fatalf("cannot read %s", registerPath)
 	}
-	if p := checkCounters(register); len(p) != 0 {
-		t.Skipf("real register already fails: %v", p)
+	if p := counterFailures(register, true); len(p) != 0 {
+		t.Skipf("real register's counters are not current (run register_counts.py --fix): %v", p)
 	}
 	lines := strings.Split(register, "\n")
 	lineOf := func(pred func(string) bool) int {
@@ -402,9 +455,12 @@ func TestRegisterCountersFailOnInjectedStaleCounter(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			edited, n := bump(c.line, c.re)
 			want := fmt.Sprintf("findings-register.md:%d: %s says %d, rows give %d", c.line+1, c.what, n+1, n)
-			got := checkCounters(edited)
+			if got := counterFailures(edited, false); len(got) != 0 {
+				t.Fatalf("non-strict: problems %q, want none (counter drift must not fail a PR)", got)
+			}
+			got := counterFailures(edited, true)
 			if len(got) != 1 || got[0] != want {
-				t.Fatalf("problems %q, want [%q]", got, want)
+				t.Fatalf("strict: problems %q, want [%q]", got, want)
 			}
 		})
 	}
@@ -415,7 +471,10 @@ func TestRegisterCountersFailOnInjectedStaleCounter(t *testing.T) {
 		i := lineOf(func(l string) bool { return strings.HasPrefix(l, `| <a name="sec-01">`) })
 		edited := append([]string(nil), lines...)
 		edited[i] = strings.Replace(lines[i], " | open | ", " | fixed | ", 1)
-		got := strings.Join(checkCounters(strings.Join(edited, "\n")), "\n")
+		if p := counterFailures(strings.Join(edited, "\n"), false); len(p) != 0 {
+			t.Fatalf("non-strict: problems %q, want none", p)
+		}
+		got := strings.Join(counterFailures(strings.Join(edited, "\n"), true), "\n")
 		for _, w := range []string{"Status line open says", "Status line fixed says", "group SEC row open column", "group SEC row fixed column", "Total row open column", "Total row fixed column"} {
 			if !strings.Contains(got, w) {
 				t.Errorf("missing %q in:\n%s", w, got)
@@ -427,7 +486,7 @@ func TestRegisterCountersFailOnInjectedStaleCounter(t *testing.T) {
 		i := lineOf(func(l string) bool { return strings.HasPrefix(l, `| <a name="sec-01">`) })
 		edited := append([]string(nil), lines...)
 		edited[i] = strings.Replace(lines[i], " | open | ", " | open | `a|b` ", 1)
-		got := checkCounters(strings.Join(edited, "\n"))
+		got := counterFailures(strings.Join(edited, "\n"), false)
 		want := fmt.Sprintf("findings-register.md:%d: finding row has 8 cells, want 7", i+1)
 		for _, p := range got {
 			if strings.HasPrefix(p, want) {
@@ -435,5 +494,200 @@ func TestRegisterCountersFailOnInjectedStaleCounter(t *testing.T) {
 			}
 		}
 		t.Fatalf("problems %q, want one with prefix %q", got, want)
+	})
+}
+
+// registerLines reads the real register and returns its lines and a finder
+// for the first line matching pred.
+func registerLines(t *testing.T) ([]string, func(func(string) bool) int) {
+	t.Helper()
+	register, ok := readRepoFile(registerPath)
+	if !ok {
+		t.Fatalf("cannot read %s", registerPath)
+	}
+	lines := strings.Split(register, "\n")
+	return lines, func(pred func(string) bool) int {
+		for i, l := range lines {
+			if pred(l) {
+				return i
+			}
+		}
+		t.Fatal("no matching line")
+		return 0
+	}
+}
+
+func rowOf(id string) func(string) bool {
+	return func(l string) bool {
+		return strings.HasPrefix(l, `| <a name="`+strings.ToLower(id)+`"></a>**`+id+`**`)
+	}
+}
+
+// withRowsAdded returns the register with one new open row inserted after
+// each named row. Each new row copies its neighbour with a fresh ID, as a PR
+// that adds a finding does, and touches no counter.
+func withRowsAdded(lines []string, find func(func(string) bool) int, after map[string]string) string {
+	edited := append([]string(nil), lines...)
+	// Insert from the bottom up so earlier indexes stay valid.
+	type ins struct {
+		at  int
+		row string
+	}
+	var all []ins
+	for prev, id := range after {
+		i := find(rowOf(prev))
+		row := strings.Replace(lines[i], `<a name="`+strings.ToLower(prev)+`"></a>**`+prev+`**`, `<a name="`+strings.ToLower(id)+`"></a>**`+id+`**`, 1)
+		all = append(all, ins{i + 1, row})
+	}
+	sort.Slice(all, func(a, b int) bool { return all[a].at > all[b].at })
+	for _, x := range all {
+		edited = append(edited[:x.at], append([]string{x.row}, edited[x.at:]...)...)
+	}
+	return strings.Join(edited, "\n")
+}
+
+// TestRegisterCountersAddedRowsPassUnlessStrict is the PR case: rows are
+// added to two groups without touching any counter. docscheck passes; the
+// strict check (register_counts.py --check) reports each stale counter.
+func TestRegisterCountersAddedRowsPassUnlessStrict(t *testing.T) {
+	lines, find := registerLines(t)
+	edited := withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC-998", "TST-001": "TST-998"})
+	if p := counterFailures(edited, false); len(p) != 0 {
+		t.Fatalf("non-strict: problems %q, want none", p)
+	}
+	got := strings.Join(counterFailures(edited, true), "\n")
+	for _, w := range []string{"section SEC findings count", "section TST findings count", "group SEC row findings column", "group TST row findings column", "Total row findings column"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("strict: missing %q in:\n%s", w, got)
+		}
+	}
+}
+
+// TestRegisterRowErrorsFailWithoutStrict checks that every per-row error
+// still fails docscheck when counter drift does not.
+func TestRegisterRowErrorsFailWithoutStrict(t *testing.T) {
+	lines, find := registerLines(t)
+	sec01 := find(rowOf("SEC-01"))
+	tst001 := find(rowOf("TST-001"))
+	edit := func(i int, from, to string) string {
+		e := append([]string(nil), lines...)
+		if !strings.Contains(e[i], from) {
+			t.Fatalf("line %d has no %q", i+1, from)
+		}
+		e[i] = strings.Replace(e[i], from, to, 1)
+		return strings.Join(e, "\n")
+	}
+	cases := []struct {
+		name, register, want string
+	}{
+		{"unknown category", edit(sec01, " | security | ", " | secruity | "), fmt.Sprintf("findings-register.md:%d: category \"secruity\" is not one of", sec01+1)},
+		{"unknown severity", edit(sec01, " | blocker — ", " | critical — "), fmt.Sprintf("findings-register.md:%d: severity \"critical\" is not one of", sec01+1)},
+		{"unknown status", edit(sec01, " | open | ", " | closed | "), fmt.Sprintf("findings-register.md:%d: status \"closed\" does not start with one of", sec01+1)},
+		{"anchor", edit(sec01, `<a name="sec-01">`, `<a name="sec-1">`), fmt.Sprintf("findings-register.md:%d: anchor \"sec-1\" is not \"sec-01\"", sec01+1)},
+		{"duplicate id", edit(tst001, `<a name="tst-001"></a>**TST-001**`, `<a name="sec-01"></a>**SEC-01**`), fmt.Sprintf("findings-register.md:%d: SEC-01 is also defined at line %d", tst001+1, sec01+1)},
+		{"wrong section", withRowsAdded(lines, find, map[string]string{"TST-001": "SEC-998"}), fmt.Sprintf("findings-register.md:%d: SEC row sits under the TST section", tst001+2)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := counterFailures(c.register, false)
+			for _, p := range got {
+				if strings.HasPrefix(p, c.want) {
+					return
+				}
+			}
+			t.Fatalf("non-strict problems %q, want one with prefix %q", got, c.want)
+		})
+	}
+}
+
+// TestRegisterCountsScriptAgrees runs scripts/ci/register_counts.py on the
+// real register and on edited copies, and checks that the counters it writes
+// are exactly the ones this package computes (strict check passes), that
+// --check agrees with the strict check, and that --fix is idempotent.
+func TestRegisterCountsScriptAgrees(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found; the Go and Python counters are compared where it is installed")
+	}
+	script := filepath.Join(repoRoot, "scripts", "ci", "register_counts.py")
+	run := func(args ...string) (int, string) {
+		cmd := exec.Command(py, append([]string{"-I", "-B", script}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode(), string(out)
+		} else if err != nil {
+			t.Fatalf("run %v: %v", args, err)
+		}
+		return 0, string(out)
+	}
+	lines, find := registerLines(t)
+	real := strings.Join(lines, "\n")
+	sec01 := find(rowOf("SEC-01"))
+	changed := append([]string(nil), lines...)
+	changed[sec01] = strings.Replace(lines[sec01], " | open | ", " | fixed · review | ", 1)
+	inputs := map[string]string{
+		"real":       real,
+		"added rows": withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC-998", "GOV-01": "GOV-998", "TST-001": "TST-998"}),
+		"status":     strings.Join(changed, "\n"),
+	}
+	dir := t.TempDir()
+	for name, in := range inputs {
+		t.Run(name, func(t *testing.T) {
+			f := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".md")
+			if err := os.WriteFile(f, []byte(in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, out := run("--check", "--file", f)
+			if wantCode := map[bool]int{true: 0, false: 1}[len(counterFailures(in, true)) == 0]; code != wantCode {
+				t.Fatalf("--check exit %d, want %d (Go strict failures: %q); output:\n%s", code, wantCode, counterFailures(in, true), out)
+			}
+			if code, out := run("--fix", "--file", f, "--stamp", "0123abcd"); code != 0 {
+				t.Fatalf("--fix exit %d:\n%s", code, out)
+			}
+			fixed, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := counterFailures(string(fixed), true); len(p) != 0 {
+				t.Fatalf("after --fix the Go strict check fails: %q", p)
+			}
+			if n := strings.Count(string(fixed), "\n"); n != strings.Count(in, "\n") {
+				t.Fatalf("--fix changed the line count from %d to %d", strings.Count(in, "\n"), n)
+			}
+			stale := len(counterFailures(in, true)) != 0
+			if changed := string(fixed) != in; changed != stale {
+				t.Fatalf("--fix changed the file = %v, want %v (counters stale)", changed, stale)
+			}
+			if stamped := strings.Contains(string(fixed), "rows at `0123abcd`"); stamped != stale {
+				t.Fatalf("stamp rewritten = %v, want %v (only when a count changes)", stamped, stale)
+			}
+			if code, out := run("--check", "--file", f); code != 0 {
+				t.Fatalf("--check after --fix exit %d:\n%s", code, out)
+			}
+			if code, out := run("--fix", "--file", f, "--stamp", "4567cdef"); code != 0 {
+				t.Fatalf("second --fix exit %d:\n%s", code, out)
+			}
+			again, _ := os.ReadFile(f)
+			if string(again) != string(fixed) {
+				t.Fatal("second --fix changed the file; --fix is not idempotent")
+			}
+		})
+	}
+
+	t.Run("bad row refused", func(t *testing.T) {
+		bad := append([]string(nil), lines...)
+		bad[sec01] = strings.Replace(lines[sec01], " | security | ", " | secruity | ", 1)
+		f := filepath.Join(dir, "bad.md")
+		in := strings.Join(bad, "\n")
+		if err := os.WriteFile(f, []byte(in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out := run("--fix", "--file", f, "--stamp", "0123abcd")
+		if code != 1 || !strings.Contains(out, "category 'secruity' is not one of") {
+			t.Fatalf("--fix on a bad row: exit %d, output:\n%s", code, out)
+		}
+		if got, _ := os.ReadFile(f); string(got) != in {
+			t.Fatal("--fix wrote a register with a bad row")
+		}
 	})
 }

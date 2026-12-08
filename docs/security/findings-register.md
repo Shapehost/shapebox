@@ -84,7 +84,7 @@ Status values:
   installed, lab or host evidence is missing.
 
 A row marked `· review` was found by a review pass (code review, independent
-review, adversarial review or audit) rather than by the original author's tests.
+review, adversarial review or audit) rather than by the original author's tests. Every count in [Summary](#summary), in the "N findings." line under each group heading and at the top of [Findings fixed during review](#findings-fixed-during-review) is generated from the rows: when you add or change a row, edit only the row (and the review-found lists it belongs to), never a count.
 
 ## Summary
 
@@ -109,9 +109,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 1 | 0 | 0 | 0 | 2 |
 | **Total** | **684** | **11** | **72** | **276** | **325** | **139** | **50** | **1** | **54** | **440** |
 
-Most `fixed` rows are fixed in source with local tests only. The open security
-and reliability work is concentrated in installed-host evidence, durability and
-the human decisions below.
+The counts above are generated from the rows at `f96902f4` by `python3 scripts/ci/register_counts.py --fix`; rows added or changed since then are not counted yet. So are each section's "N findings." line and the two counts under [Findings fixed during review](#findings-fixed-during-review). A PR that adds or changes rows never edits a generated count: the coordinator refreshes them in its own PRs ([scripts/ci/README.md](../../scripts/ci/README.md#register_countspy)).
+
+Most `fixed` rows are fixed in source with local tests only. The open security and reliability work is concentrated in installed-host evidence, durability and the human decisions below.
 
 ## Beta blockers (proposed)
 
