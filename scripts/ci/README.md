@@ -53,3 +53,20 @@ python3 -I -B scripts/ci/test_doc_citations.py       # its tests (Python 3.9+)
 ```
 
 Run it on a committed tree (uncommitted citing lines have no history), and review `--fix` like any other change. Everything it does not fix is listed for a manual check: re-point those by content. `go test ./internal/docscheck` (`TestDocCitations`, in CI's `lint` job) is the cheap guard: every unpinned citation must name exactly one existing file and a non-blank line range inside it.
+
+## register_counts.py
+
+The counters of [docs/security/findings-register.md](../../docs/security/findings-register.md) are generated from its finding rows: the Severity, Status, Category and found-by-review lines and the group table (with its **Total** row) under "## Summary", each group's "N findings." line under "## Register", and the two counts at the top of "## Findings fixed during review". The line under the Summary table names the revision they were generated at.
+
+**Rule for PR authors:** add or change rows only; never edit a generated count, even if yours is the only open PR. Every PR that edited these shared lines conflicted with every other open register PR on each merge. Between refreshes the counts lag the rows; the stamp says so.
+
+**Coordinator:** refresh the counts in a small PR of its own, from a clean checkout of the base:
+
+```sh
+python3 scripts/ci/register_counts.py --check   # exit 1 and a diff if a counter differs from the rows
+python3 scripts/ci/register_counts.py --fix     # rewrite the counters in place; stamp = HEAD (8 hex digits)
+```
+
+`--fix` rewrites counter lines in place and never adds or removes a line, so no `findings-register.md:N` citation moves. It rewrites the stamp only when a count changes, so a second `--fix` changes nothing. `--file PATH` and `--stamp REV` run it on a copy. Both modes refuse, without writing, a malformed row: under "## Register" every table row other than a table's header and separator must be a finding row (`| <a name="sec-01"></a>**SEC-01** |` and seven cells), so a row that lost its anchor or has a malformed ID is an error, not a row that silently drops out of the counts. They also refuse an unknown severity, status or category, an anchor that is not the lower-case ID, an ID not zero-padded to the width of its group's lowest-numbered ID (`CKP-01` sets 2 digits, `TST-001` sets 3; so `SEC-01`, `TST-003` and `CKP-114` pass, and `SEC-1`, `CKP-003` and `TST-03` fail; the width never changes as a group grows), a duplicate ID, a row under another group's section and a counter whose wording no longer parses. A new category needs an entry in `CATEGORIES` here and in `categories` in `internal/docscheck/register_counters_test.go`. A new group needs its `### XYZ — ...` heading, a `0 findings.` line under it and a Summary table row linking to it (zeros are fine): `--fix` fills in counts but never adds a line.
+
+`go test ./internal/docscheck` (`TestRegisterCounters`) runs the same row checks on every PR, and only logs stale counters. With `AGENTS_CLOUD_REGISTER_COUNTS_STRICT=1` it fails on them too. `TestRegisterCountsScriptAgrees` runs this script on the register and on edited copies and checks that the counters it writes pass the Go strict check, that `--fix` is idempotent and that it refuses each malformed copy without writing. `TestRegisterCountersHandCountedFixture` checks both the Go counter and `--fix` against a small register counted by hand. Without `python3` on `PATH` the script tests skip locally but fail in CI (`GITHUB_ACTIONS` or `CI` set to `true`).

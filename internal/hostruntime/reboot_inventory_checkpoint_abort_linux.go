@@ -52,11 +52,13 @@ import (
 // kind exists: the records are intent and result nodes, the payloads
 // artifact nodes, as for every other retained checkpoint.
 //
-// Anything partial or foreign refuses with a typed reason. A cleanup after
-// the abort (checkpoint-deletions, the only writer of an integrity-marked
-// collection receipt) and every cold recovery record stay refused: the first
-// is a deleted owner with checkpoint history, which has no control-plane
-// registration class, the second waits for CKP-10 Q6.
+// Anything partial or foreign refuses with a typed reason. A completed
+// checkpoint delete after the abort (checkpoint-deletions, the only writer of
+// an integrity-marked collection receipt) is the checkpoint-deleted owner
+// class (reboot_inventory_checkpoint_deletions_linux.go): it reads the
+// integrity-marked receipt of exactly the pin its own abort names, with the
+// evidence bound here. Every cold recovery record stays refused until CKP-10
+// Q6.
 type inventoryCheckpointAborts struct {
 	intents map[string]CheckpointAbortCommand
 	aborted map[string]CheckpointAbortResult
@@ -242,10 +244,6 @@ func (s *recoveryInventorySnapshot) requireNeverLaunched(base, id string, suffix
 	}
 	return nil
 }
-
-// checkpointCleanupFamily is the owner journal of a completed checkpoint
-// delete (CheckpointCleanupCommand): intent.json and completed.json.
-const checkpointCleanupFamily = "checkpoint-deletions"
 
 // Cold recovery and damage fence records in persistent-checkpoints. They are
 // refused by name before any owner record is bound, so the typed reason does

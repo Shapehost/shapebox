@@ -1,0 +1,426 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
+)
+
+// CKP-10 slice S2 on PostgreSQL: the fence admission, delivery and
+// completion, the tenant states, the class-level event, the operator-class
+// delete and the Q7 platform attribution.
+
+// damageDiagnosisKind is a valid diagnosis of m of one shape:
+//   - d1: memory digest mismatch, authentic source pair (preserved, typed);
+//   - d2-lost: root digest mismatch, source pair differs (lost, typed);
+//   - d4: substituted root inode, authentic source pair (preserved, operator);
+//   - d5: unreadable data disk (typed, needs persistence).
+func damageDiagnosisKind(t *testing.T, m checkpoint.Manifest, trigger string, at time.Time, kind string) checkpoint.DamageDiagnosis {
+	t.Helper()
+	d := transitiontest.DamageDiagnosis(m, trigger, at)
+	d.Objects[2].State = checkpoint.ObjectIntact
+	switch kind {
+	case "d1":
+		d.Objects[2].State = checkpoint.ObjectDigestMismatch
+	case "d2-lost":
+		d.Objects[0].State = checkpoint.ObjectDigestMismatch
+		d.SourceRoot = checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskDiffers}
+	case "d4":
+		d.Objects[0].State = checkpoint.ObjectSubstituted
+	case "d5":
+		d.Objects[1].State, d.Objects[1].Errno, d.Objects[1].Observed = checkpoint.ObjectUnreadable, 5, nil
+	default:
+		t.Fatal("kind", kind)
+	}
+	d.Class = checkpoint.DeriveDamageClass(d.Objects, d.Directory)
+	if !d.Valid() {
+		t.Fatalf("invalid %s diagnosis", kind)
+	}
+	return d
+}
+
+// recordDamage records one diagnosis of the given kind through the S1
+// routes, aging the earlier ones past the CP's pacing first.
+func recordDamage(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, current Command, kind string) hostruntime.CheckpointDamageObservation {
+	t.Helper()
+	ageDamageDiagnoses(t, ctx, db, current.CheckpointResume.Manifest.CheckpointID, 11*time.Minute)
+	q, _, e := s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256())
+	if e != nil {
+		t.Fatal("damage probe", e)
+	}
+	o := hostruntime.CheckpointDamageObservation{Version: 1, Probe: q, RequestSHA256: q.SHA256(), Diagnosis: damageDiagnosisKind(t, q.Resume.Manifest, q.Trigger, q.IssuedAt, kind)}
+	if _, _, e = s.ObserveCheckpointDamage(ctx, cert, o); e != nil {
+		t.Fatal("diagnosis", e)
+	}
+	return o
+}
+
+// completeDamageFence runs the node side against the CP: next, authorize,
+// and the helper's receipt (the same diagnosis re-run).
+func completeDamageFence(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate) (CheckpointDamageFenceOperation, hostruntime.CheckpointDamageFenceResult) {
+	t.Helper()
+	next, e := s.NextCheckpointDamageFence(ctx, cert)
+	if e != nil || next == nil || next.Result != nil {
+		t.Fatal("next fence", e, next)
+	}
+	g, e := s.AuthorizeCheckpointDamageFence(ctx, cert, next.CheckpointID, next.CommandSHA256)
+	resume := next.Command.Resume()
+	if e != nil || executiongrant.VerifyCheckpointFor(s.signer.PublicKey(), g, executiongrant.CheckpointDamageFenceScope, next.CommandSHA256, resume.Manifest.Source.NodeID, resume.Identity.NodeGenerationSHA256, next.OperationID, time.Now().UTC()) != nil {
+		t.Fatal("fence grant", e)
+	}
+	d := next.Command.Observation.Diagnosis
+	d.ObservedAt = time.Now().UTC()
+	r := hostruntime.CheckpointDamageFenceResult{Version: 1, Command: next.Command, CommandSHA256: next.CommandSHA256, Diagnosis: d, CompletedAt: d.ObservedAt}
+	if !r.ValidFor(next.Command) {
+		t.Fatal("receipt fixture")
+	}
+	done, replay, e := s.CompleteCheckpointDamageFence(ctx, cert, r)
+	if e != nil || replay || done.Result == nil {
+		t.Fatal("complete fence", e)
+	}
+	return *next, r
+}
+
+func damageMachineState(t *testing.T, ctx context.Context, db *sql.DB, machine string) string {
+	t.Helper()
+	var out string
+	if e := db.QueryRowContext(ctx, `SELECT m.desired_state||'/'||m.observed_state||'/'||c.state||'/'||(r.compute_released_at IS NOT NULL)::text||'/'||(r.disk_released_at IS NULL AND r.released_at IS NULL)::text||'/'||(SELECT count(*) FROM machine_checkpoint_reservations v JOIN machine_checkpoints x ON x.id=v.checkpoint_id WHERE x.machine_id=m.id AND v.released_at IS NULL)::text FROM machines m JOIN machine_checkpoints c ON c.machine_id=m.id AND c.resume_operation_id=m.current_operation_id JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1`, machine).Scan(&out); e != nil {
+		t.Fatal(e)
+	}
+	return out
+}
+
+func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	other := damageOtherNode(t, ctx, db)
+	// No diagnosis yet: nothing to fence, and the tenant sees nothing.
+	if _, _, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); !errors.Is(e, ErrConflict) {
+		t.Fatal("fence without a diagnosis", e)
+	}
+	list, e := s.List(ctx, "operator", execProject)
+	if e != nil || len(list) != 1 || list[0].CheckpointDamage != nil {
+		t.Fatal("view before a diagnosis", e)
+	}
+	o := recordDamage(t, s, db, ctx, cert, current, "d4")
+	// A node that does not advertise the fence is offered none.
+	damageFenceCapable(t, ctx, db, current.NodeID, false)
+	if list, e = s.List(ctx, "viewer", execProject); e != nil || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.FenceAvailable {
+		t.Fatalf("fence offered on an incapable node %+v %v", list[0].CheckpointDamage, e)
+	}
+	if _, _, e = s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); !errors.Is(e, ErrConflict) {
+		t.Fatal("fence admitted for an incapable node", e)
+	}
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	list, e = s.List(ctx, "viewer", execProject)
+	if e != nil || list[0].CheckpointDamage == nil || *list[0].CheckpointDamage != (MachineCheckpointDamage{State: "diagnosed", Reason: checkpoint.DamageReasonIntegritySuspect, DiskDataPreserved: true, FenceAvailable: true, OperatorDisposal: true, QuotaAttribution: "project"}) {
+		t.Fatalf("diagnosed view %+v %v", list[0].CheckpointDamage, e)
+	}
+	raw, _ := json.Marshal(list[0])
+	if strings.Contains(string(raw), "inode") || strings.Contains(string(raw), checkpoint.DamageD4) || strings.Contains(string(raw), o.Diagnosis.Objects[0].Observed.SHA256) {
+		t.Fatal("the tenant view carries host evidence", string(raw))
+	}
+	for _, actor := range []string{"viewer", "foreign", "admin"} {
+		if _, _, e = s.FenceCheckpointDamage(ctx, actor, execProject, current.MachineID, "f1"); !errors.Is(e, ErrUnauthorized) {
+			t.Fatal(actor, "fenced", e)
+		}
+	}
+	before := damageMachineState(t, ctx, db, current.MachineID)
+	f, replay, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1")
+	if e != nil || replay || f.Notice.Reason != checkpoint.DamageReasonIntegritySuspect || !f.OperatorDisposal || f.Command.Observation.Probe.ChallengeID != o.Probe.ChallengeID {
+		t.Fatal("fence admission", e)
+	}
+	again, replay, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1")
+	if e != nil || !replay || again.OperationID != f.OperationID {
+		t.Fatal("fence replay", e)
+	}
+	if _, _, e = s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f2"); !errors.Is(e, ErrConflict) {
+		t.Fatal("a second fence", e)
+	}
+	// Admission changes only the checkpoint row: holds and machine stay.
+	if got := damageMachineState(t, ctx, db, current.MachineID); before != "running/resuming/resuming/false/true/1" || got != "running/resuming/damage_fencing/false/true/1" {
+		t.Fatal("admission changed holds or the machine", before, got)
+	}
+	// Another node sees nothing and cannot authorize or complete.
+	if next, e := s.NextCheckpointDamageFence(ctx, other); e != nil || next != nil {
+		t.Fatal("another node's next", next, e)
+	}
+	if _, e = s.AuthorizeCheckpointDamageFence(ctx, other, f.CheckpointID, f.CommandSHA256); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("another node authorized", e)
+	}
+	if _, e = s.AuthorizeCheckpointDamageFence(ctx, cert, f.CheckpointID, strings.Repeat("0", 64)); !errors.Is(e, ErrConflict) {
+		t.Fatal("another command authorized", e)
+	}
+	list, _ = s.List(ctx, "operator", execProject)
+	if v := list[0].CheckpointDamage; v == nil || v.State != "fencing" || v.FenceAvailable || list[0].LifecycleOperationID != f.OperationID {
+		t.Fatalf("fencing view %+v", v)
+	}
+	fence, result := completeDamageFence(t, s, ctx, cert)
+	if fence.OperationID != f.OperationID {
+		t.Fatal("delivered another fence")
+	}
+	if _, replay, e = s.CompleteCheckpointDamageFence(ctx, cert, result); e != nil || !replay {
+		t.Fatal("completion replay", e)
+	}
+	changed := result
+	changed.CompletedAt = changed.CompletedAt.Add(time.Nanosecond)
+	if _, _, e = s.CompleteCheckpointDamageFence(ctx, cert, changed); !errors.Is(e, ErrConflict) {
+		t.Fatal("another receipt", e)
+	}
+	if _, _, e = s.CompleteCheckpointDamageFence(ctx, other, result); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("another node completed", e)
+	}
+	// Compute released, every disk and checkpoint hold kept.
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_damaged/damage_fenced/true/true/1" {
+		t.Fatal("fenced state", got)
+	}
+	// Q5: a D4 fence is a security incident: the node is cordoned by a
+	// checkpoint_damage transition of the requester, and audited once.
+	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "true/false/checkpoint_damage/operator/active>cordoned/1" {
+		t.Fatal("incident", got)
+	}
+	var resumeStatus, fenceStatus, event string
+	if e = db.QueryRowContext(ctx, `SELECT (SELECT status FROM operations WHERE id=$1),(SELECT status FROM operations WHERE id=$2),(SELECT payload::text FROM outbox_events WHERE operation_id=$2 AND event_type='machine.checkpoint_damaged')`, current.OperationID, f.OperationID).Scan(&resumeStatus, &fenceStatus, &event); e != nil || resumeStatus != "canceled" || fenceStatus != "succeeded" {
+		t.Fatal("operations", resumeStatus, fenceStatus, e)
+	}
+	var payload map[string]any
+	if json.Unmarshal([]byte(event), &payload) != nil || payload["reason"] != checkpoint.DamageReasonIntegritySuspect || payload["disk_data_preserved"] != true || len(payload) != 5 || strings.Contains(event, "inode") {
+		t.Fatal("tenant event", event)
+	}
+	// The strict resume paths no longer see a resuming row.
+	if _, _, e = s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256()); e == nil {
+		t.Fatal("probe after the fence")
+	}
+	if _, _, e = s.AbortCheckpointResume(ctx, "operator", execProject, current.MachineID, "a1"); !errors.Is(e, ErrConflict) {
+		t.Fatal("abort after the fence", e)
+	}
+	list, _ = s.List(ctx, "operator", execProject)
+	if v := list[0].CheckpointDamage; v == nil || v.State != "fenced" || !v.DeleteAvailable || v.QuotaAttribution != "project" {
+		t.Fatalf("fenced view %+v", v)
+	}
+	projectBefore, e := usageFor(ctx, db, "project_id", execProject)
+	if e != nil {
+		t.Fatal(e)
+	}
+	nodeBefore, e := usageFor(ctx, db, "node_id", current.NodeID)
+	if e != nil || projectBefore.DiskMiB == 0 {
+		t.Fatal(e, projectBefore)
+	}
+	// Q7: the tenant's delete hands the bytes to an operator.
+	if _, _, e = s.DeleteCheckpointMachine(ctx, "viewer", execProject, current.MachineID, "d1"); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("viewer deleted", e)
+	}
+	if _, _, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1"); e != nil {
+		t.Fatal("delete", e)
+	}
+	if _, replay, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1"); e != nil || !replay {
+		t.Fatal("delete replay", e)
+	}
+	if _, _, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d2"); !errors.Is(e, ErrConflict) {
+		t.Fatal("a second delete", e)
+	}
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/awaiting_operator_disposal/damage_fenced/true/true/1" {
+		t.Fatal("awaiting state: holds must stay unreleased", got)
+	}
+	projectAfter, e := usageFor(ctx, db, "project_id", execProject)
+	if e != nil {
+		t.Fatal(e)
+	}
+	nodeAfter, e := usageFor(ctx, db, "node_id", current.NodeID)
+	if e != nil || nodeAfter != nodeBefore {
+		t.Fatal("node accounting changed", nodeBefore, nodeAfter, e)
+	}
+	if projectAfter.DiskMiB != 0 || projectAfter.Machines != projectBefore.Machines-1 || projectAfter.VCPUs != 0 {
+		t.Fatal("the project still pays for the operator's hold", projectBefore, projectAfter)
+	}
+	list, _ = s.List(ctx, "operator", execProject)
+	if v := list[0].CheckpointDamage; v == nil || v.State != "awaiting_operator_disposal" || v.QuotaAttribution != "platform" || v.DeleteAvailable {
+		t.Fatalf("awaiting view %+v", v)
+	}
+	// The ordinary machine delete still refuses while a hold remains (§4.2).
+	if _, _, e = s.Delete(ctx, "operator", execProject, current.MachineID, "plain"); e == nil {
+		t.Fatal("machine delete with a held checkpoint")
+	}
+	report, e := s.CheckpointDamageDiagnoses(ctx, "admin", current.MachineID)
+	if e != nil || len(report.Fences) != 1 || report.Fences[0].State != "awaiting_operator_disposal" || report.Fences[0].QuotaAttribution != "platform" || report.Fences[0].Class != checkpoint.DamageD4 {
+		t.Fatalf("operator report %+v %v", report.Fences, e)
+	}
+	// Retained: no DELETE or TRUNCATE; the command, receipt and delete
+	// are written once.
+	for _, stmt := range []string{`DELETE FROM checkpoint_damage_fences`, `TRUNCATE checkpoint_damage_fences`, `UPDATE checkpoint_damage_fences SET reason='artifact_damaged'`, `UPDATE checkpoint_damage_fences SET receipt=NULL,completed_at=NULL`, `UPDATE checkpoint_damage_fences SET deletion_requested_at=clock_timestamp()`} {
+		if _, e = db.ExecContext(ctx, stmt); e == nil {
+			t.Fatal(stmt, "accepted")
+		}
+	}
+}
+
+func TestCheckpointDamageFenceTypedClassesAndD5Persistence(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	// Two D5 diagnoses taken minutes apart in real time are not persistent
+	// (Q4e: 3 diagnoses at least 10 minutes apart by their own clock): the
+	// machine stays held, with the reason shown and no fence.
+	recordDamage(t, s, db, ctx, cert, current, "d5")
+	recordDamage(t, s, db, ctx, cert, current, "d5")
+	list, e := s.List(ctx, "operator", execProject)
+	if e != nil || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.State != "diagnosed" || list[0].CheckpointDamage.FenceAvailable || list[0].CheckpointDamage.Reason != checkpoint.DamageReasonArtifactUnreadable {
+		t.Fatalf("held D5 view %+v %v", list[0].CheckpointDamage, e)
+	}
+	if _, _, e = s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); !errors.Is(e, ErrConflict) {
+		t.Fatal("a transient read failure fenced", e)
+	}
+	// A later D2 with no authentic pair: fenced as lost, typed class.
+	recordDamage(t, s, db, ctx, cert, current, "d2-lost")
+	f, _, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1")
+	if e != nil || f.OperatorDisposal || f.Notice != (checkpoint.DamageTenantNotice{Reason: checkpoint.DamageReasonArtifactDamaged, DiskDataPreserved: false}) {
+		t.Fatal("lost fence", e, f.Notice)
+	}
+	completeDamageFence(t, s, ctx, cert)
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_lost/damage_fenced/true/true/1" {
+		t.Fatal("lost state", got)
+	}
+	// A typed class is no security incident.
+	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "false/false/capacity/admin/unconfigured>active/0" {
+		t.Fatal("a typed class opened an incident", got)
+	}
+	list, _ = s.List(ctx, "operator", execProject)
+	if v := list[0].CheckpointDamage; v == nil || v.State != "fenced" || v.DeleteAvailable || v.DiskDataPreserved {
+		t.Fatalf("lost view %+v", v)
+	}
+	// The typed damaged collection is slice S4: delete refuses, nothing
+	// changes, and the project keeps paying for its own typed hold.
+	projectBefore, _ := usageFor(ctx, db, "project_id", execProject)
+	if _, _, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1"); !errors.Is(e, ErrConflict) {
+		t.Fatal("typed-class delete before S4", e)
+	}
+	if projectAfter, _ := usageFor(ctx, db, "project_id", execProject); projectAfter != projectBefore {
+		t.Fatal("a refused delete changed the quota")
+	}
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_lost/damage_fenced/true/true/1" {
+		t.Fatal("refused delete changed state", got)
+	}
+}
+
+// A fence delivered to a helper whose receipt re-ran another diagnosis is
+// refused: the receipt must observe exactly the accepted diagnosis.
+func TestCheckpointDamageFenceRefusesChangedDamage(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	recordDamage(t, s, db, ctx, cert, current, "d1")
+	if _, _, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); e != nil {
+		t.Fatal(e)
+	}
+	next, e := s.NextCheckpointDamageFence(ctx, cert)
+	if e != nil || next == nil {
+		t.Fatal(e)
+	}
+	d := damageDiagnosisKind(t, next.Command.Resume().Manifest, checkpoint.DamageTriggerResumePreclaim, time.Now().UTC(), "d2-lost")
+	r := hostruntime.CheckpointDamageFenceResult{Version: 1, Command: next.Command, CommandSHA256: next.CommandSHA256, Diagnosis: d, CompletedAt: d.ObservedAt}
+	if r.ValidFor(next.Command) {
+		t.Fatal("a changed diagnosis is a valid receipt")
+	}
+	if _, _, e = s.CompleteCheckpointDamageFence(ctx, cert, r); !errors.Is(e, ErrInvalid) {
+		t.Fatal("changed damage completed", e)
+	}
+	if got := damageMachineState(t, ctx, db, current.MachineID); !strings.HasPrefix(got, "running/resuming/damage_fencing/false/") {
+		t.Fatal("refused completion changed state", got)
+	}
+}
+
+// rv995: the completion binds the receipt to the admitted command, and the
+// Q5 incident cordons only an active node: a node already draining keeps its
+// mode and gets no maintenance transition, while the incident is still
+// audited with the mode it found.
+func TestCheckpointDamageFenceReceiptBindingAndDrainingNode(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	recordDamage(t, s, db, ctx, cert, current, "d4")
+	if _, _, e := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1"); e != nil {
+		t.Fatal(e)
+	}
+	next, e := s.NextCheckpointDamageFence(ctx, cert)
+	if e != nil || next == nil {
+		t.Fatal(e)
+	}
+	// A self-consistent receipt of another fence command for the same
+	// checkpoint is refused and changes nothing.
+	otherCmd := next.Command
+	otherCmd.OperationID = strings.Repeat("e7", 16)
+	d := otherCmd.Observation.Diagnosis
+	d.ObservedAt = time.Now().UTC()
+	foreign := hostruntime.CheckpointDamageFenceResult{Version: 1, Command: otherCmd, CommandSHA256: otherCmd.SHA256(), Diagnosis: d, CompletedAt: d.ObservedAt}
+	if !foreign.ValidFor(otherCmd) {
+		t.Fatal("receipt fixture")
+	}
+	if _, _, e = s.CompleteCheckpointDamageFence(ctx, cert, foreign); !errors.Is(e, ErrConflict) {
+		t.Fatal("a receipt of another command completed the fence", e)
+	}
+	if got := damageMachineState(t, ctx, db, current.MachineID); !strings.HasPrefix(got, "running/resuming/damage_fencing/false/") {
+		t.Fatal("refused completion changed state", got)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true,drain_only=true WHERE node_id=$1`, current.NodeID); e != nil {
+		t.Fatal(e)
+	}
+	completeDamageFence(t, s, ctx, cert)
+	// A completed fence leaves the node's queue.
+	if again, e := s.NextCheckpointDamageFence(ctx, cert); e != nil || again != nil {
+		t.Fatal("a completed fence is delivered again", again, e)
+	}
+	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "true/true/capacity/admin/unconfigured>active/1" {
+		t.Fatal("a draining node was re-moded or its incident lost", got)
+	}
+	var mode string
+	if e = db.QueryRowContext(ctx, `SELECT details->>'node_mode' FROM audit_events WHERE action='checkpoint.damage.incident' AND target_id=$1`, current.MachineID).Scan(&mode); e != nil || mode != NodeModeDraining {
+		t.Fatal("incident node_mode", mode, e)
+	}
+}
+
+// damageNodeIncident reads the node's maintenance flags, its latest
+// transition and the machine's incident audit events.
+func damageNodeIncident(t *testing.T, ctx context.Context, db *sql.DB, node, machine string) string {
+	t.Helper()
+	var out string
+	if e := db.QueryRowContext(ctx, `SELECT c.maintenance::text||'/'||c.drain_only::text||'/'||COALESCE((SELECT source||'/'||actor_id||'/'||from_mode||'>'||to_mode FROM node_maintenance_transitions WHERE node_id=$1 ORDER BY sequence DESC LIMIT 1),'none/none/none')||'/'||(SELECT count(*) FROM audit_events WHERE action='checkpoint.damage.incident' AND target_id=$2)::text FROM node_capacities c WHERE c.node_id=$1`, node, machine).Scan(&out); e != nil {
+		t.Fatal(e)
+	}
+	return out
+}
+
+// damageFenceCapable sets or clears the node's damage fence capability, as
+// its heartbeat would.
+func damageFenceCapable(t *testing.T, ctx context.Context, db *sql.DB, node string, on bool) {
+	t.Helper()
+	q := `UPDATE nodes SET capabilities=COALESCE(capabilities,'{}'::jsonb)-$2::text WHERE id=$1`
+	if on {
+		q = `UPDATE nodes SET capabilities=COALESCE(capabilities,'{}'::jsonb)||jsonb_build_object($2::text,1) WHERE id=$1`
+	}
+	if _, e := db.ExecContext(ctx, q, node, CheckpointDamageFenceCapability); e != nil {
+		t.Fatal(e)
+	}
+}
+
+// usageFor is the quota a project or node is charged.
+func usageFor(ctx context.Context, db *sql.DB, column, key string) (Quota, error) {
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		return Quota{}, e
+	}
+	defer tx.Rollback()
+	return usage(ctx, tx, column, key)
+}

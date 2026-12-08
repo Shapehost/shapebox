@@ -1,6 +1,9 @@
 # Reboot registration of a checkpoint-deleted owner (design, CKP-102)
 
-Status: **Proposed.** Design only. No code, migration, wire or on-disk change here.
+Status: **Accepted; CD0, CD1 and CD2 implemented** (version 1 scope, §10). Q1 (§9) was
+decided by the owner on 2026-12-05: option (a). CD0 is [#918](https://github.com/ccycv/agents-cloud/pull/918);
+CD1 and CD2 are [#999](https://github.com/ccycv/agents-cloud/pull/999) (migration 0098). The rest of this note is the design as
+reviewed; §10 records what the implementation narrowed.
 This is the decision B extension that the
 [remaining-families design](reboot-inventory-remaining-families.md) §3.5 asks for
 (its slice "D2, `checkpoint-deletions`"). PR #874 already uses the name "D2" for the
@@ -46,24 +49,24 @@ Findings: [CKP-102](../security/findings-register.md#ckp-102) remainder (2) and
 
 | # | Fact | Where |
 |---|---|---|
-| F1 | **Variants.** `DeleteCheckpointMachine` admits five variants. The plain variant needs the machine `stopped` or `suspended`. The recovery variant needs `recovery_required`, with the recovery anchor bound to its probe. The aborted variant needs `resume_refused`, with the anchor `aborted` and its receipt valid for its command. The retryable variant is a `resume_retryable` anchor, which forces a version 2 command with resume disposals. The cold variant has a `machine_checkpoint_cold_recoveries` row. | `internal/machines/checkpoint_cleanup.go:71-95`, `:155-185`, `:207-236` |
-| F2 | **What the command pins.** It pins every checkpoint row with a suspend receipt, ordered by ID. That includes a `retired` row that a typed collect already collected. It names the anchor's disk owner and profile. It takes the start operation from the machine's current command, the anchor's source (aborted, cold) or the failed attempt's source (retryable). Admission sets the anchor to `cleaning` and stores `cleanup_operation_id` and `cleanup_command`. Except for a cold variant that has only `Cold`, it also sets `desired_state='deleted'`. | `internal/machines/checkpoint_cleanup.go:96-133`, `:206`, `:244-251` |
+| F1 | **Variants.** `DeleteCheckpointMachine` admits five variants. The plain variant needs the machine `stopped` or `suspended`. The recovery variant needs `recovery_required`, with the recovery anchor bound to its probe. The aborted variant needs `resume_refused`, with the anchor `aborted` and its receipt valid for its command. The retryable variant is a `resume_retryable` anchor, which forces a version 2 command with resume disposals. The cold variant has a `machine_checkpoint_cold_recoveries` row. | `internal/machines/checkpoint_cleanup.go:83-107`, `:167-197`, `:219-248` |
+| F2 | **What the command pins.** It pins every checkpoint row with a suspend receipt, ordered by ID. That includes a `retired` row that a typed collect already collected. It names the anchor's disk owner and profile. It takes the start operation from the machine's current command, the anchor's source (aborted, cold) or the failed attempt's source (retryable). Admission sets the anchor to `cleaning` and stores `cleanup_operation_id` and `cleanup_command`. Except for a cold variant that has only `Cold`, it also sets `desired_state='deleted'`. | `internal/machines/checkpoint_cleanup.go:96-133`, `:218`, `:256-263` |
 | F3 | **Schema.** `cleanup_operation_id` is `UNIQUE REFERENCES operations(id)`, null exactly when `cleanup_command` is null. `cleanup_receipt` needs a command. No trigger stops a later UPDATE of these columns or a DELETE or TRUNCATE of the row. 0047 fences `machine_checkpoints` only through the machine's `machine_reboot_retirements` row, and a deleted machine never has one. | `migrations/0034_managed_checkpoints.sql:24-29`, `migrations/0047_reboot_retirement.sql:71` |
 | F4 | **Completion.** `CompleteCheckpointCleanup` locks each pin `FOR UPDATE`. A pin with an earlier collect must already be released by that collect. Every other pin's `machine_checkpoint_reservations` row is released with the raw cleanup receipt, and the pin becomes `retired`. Then the anchor's `cleanup_receipt` is set. A replay must be byte-equal. | `internal/machines/checkpoint_cleanup.go:297-346` |
-| F5 | **Machine end state of the non-cold variants.** Completion sets `compute_released_at` (if NULL) and `released_at`. It does not set `disk_released_at` (the same CKP-38 situation as D1). It sets `observed_state='deleted'` only `WHERE current_operation_id = checkpointCleanupCurrentOperation(command)`, and it does not check the row count. The `operations` row becomes `succeeded`, with the raw receipt as `observed_state`. | `internal/machines/checkpoint_cleanup.go:467-483`, `:531-548` |
-| F6 | **Retryable variant: observed state.** The command's start operation is the source's, not the failed attempt's (`:211-213`). The machine's current operation is the failed attempt (`internal/machines/checkpoint_resume.go:178`). So `checkpointCleanupCurrentOperation` returns an operation that is not current, and the `observed_state` UPDATE matches no row. The test of this path asserts storage but not the machine state (`internal/machines/checkpoint_resume_disposal_integration_test.go:242-257`). Confirmed on the lab (§7.1): the machine stays `observed_state='suspended'`. The fix is CD0 (§8), done as separate work. | `internal/machines/checkpoint_cleanup.go:211-225`, `:475` |
-| F7 | **Cold variants.** `Cold` leaves the machine `stopped` and alive under its cold target. Disposal, launch recovery and contained recovery delete it, but only with `disk_released_at` already set and a cold row present. The CP refuses every machine with a cold row (`reboot_ownership.go:233`) and every command with `ColdOrigin` (`:207`). A cold target reads its source's `checkpoint-deletions/completed.json`. | `internal/machines/checkpoint_cleanup.go:360-466`, `internal/hostruntime/checkpoint_cold_origin_manager.go:31` |
+| F5 | **Machine end state of the non-cold variants.** Completion sets `compute_released_at` (if NULL) and `released_at`. It does not set `disk_released_at` (the same CKP-38 situation as D1). It sets `observed_state='deleted'` only `WHERE current_operation_id = checkpointCleanupCurrentOperation(command)`, and it does not check the row count. The `operations` row becomes `succeeded`, with the raw receipt as `observed_state`. | `internal/machines/checkpoint_cleanup.go:479-495`, `:543-560` |
+| F6 | **Retryable variant: observed state.** The command's start operation is the source's, not the failed attempt's (`:211-213`). The machine's current operation is the failed attempt (`internal/machines/checkpoint_resume.go:178`). So `checkpointCleanupCurrentOperation` returns an operation that is not current, and the `observed_state` UPDATE matches no row. The test of this path asserts storage but not the machine state (`internal/machines/checkpoint_resume_disposal_integration_test.go:242-257`). Confirmed on the lab (§7.1): the machine stays `observed_state='suspended'`. The fix is CD0 (§8), done as separate work. | `internal/machines/checkpoint_cleanup.go:223-237`, `:487` |
+| F7 | **Cold variants.** `Cold` leaves the machine `stopped` and alive under its cold target. Disposal, launch recovery and contained recovery delete it, but only with `disk_released_at` already set and a cold row present. The CP refuses every machine with a cold row (`reboot_ownership.go:255`) and every command with `ColdOrigin` (`:229`). A cold target reads its source's `checkpoint-deletions/completed.json`. | `internal/machines/checkpoint_cleanup.go:372-478`, `internal/hostruntime/checkpoint_cold_origin_manager.go:31` |
 | F8 | **No path into a machine deletion.** `Delete` admits only a machine whose desired and observed states are `running` or `stopped`, with no unreleased checkpoint hold. So a checkpoint-deleted machine can never also get a `machine_deletions` row. A D1-deleted machine is `deleted`, which `DeleteCheckpointMachine` refuses (F1). | `internal/machines/deletion.go:102-115` |
 | F9 | **Helper writer.** `CleanupCheckpoint` runs under the profile lock and the exec retirement fence. It checks the command against the owner's projection (`checkpointCleanupAuthorityMatches`). If the projection is active, it recovers the exit. It then makes `checkpoint-deletions` (0700) and writes `intent.json` with `writeExclusive`. For each pin, it retires and collects in the owner store `checkpoint-artifacts` (`RetireDamaged`/`CollectDamaged` for the abort's integrity pin), then removes the capture. It removes each unretired resume's backing, then every runtime's `persistent-disks/<id>`. It requires every pin's collection receipt to match its integrity. Last, it writes `completed.json`. Its `Deleted` receipt names the start operation and the delete operation. | `internal/hostruntime/checkpoint_cleanup_manager.go:218-430`, `internal/hostruntime/checkpoint_integrity.go:7-16`, `internal/hostruntime/checkpoint_owner_store.go:23` |
 | F10 | **Bytes.** `writeExclusive` writes `json.Marshal(value)`. A failed write or data fsync empties or unlinks the file. `CheckpointCleanupCommand.SHA256()` and `snapshotHash` are SHA-256 of `json.Marshal`. So `intent.json` hashes to `command.SHA256()` and `completed.json` to `snapshotHash(result)`. | `internal/hostruntime/journal.go:215`, `internal/hostruntime/persistent_snapshot.go:67-71`, `internal/hostruntime/checkpoint_cleanup.go:107-112` |
 | F11 | **Completed shape, by the writer's own reader.** The directory is 0700 and owned by the caller. It holds at most `intent.json` and `completed.json`. `completed.json` is `ValidFor` its own command and matches the projection. `intent.json` hashes to the same command. | `internal/hostruntime/checkpoint_cleanup_manager.go:157-197` |
-| F12 | **Today's refusals.** The walk refuses the family by name. #675 left the abort adapter refusing collection or cleanup after an abort. The other collection readers refuse an integrity-marked receipt. | `internal/hostruntime/reboot_inventory_linux.go:472-473`, `:1022-1027`, `internal/hostruntime/reboot_inventory.go:61-71`, `internal/checkpoint/collection_snapshot.go:14`, `:31` |
+| F12 | **Today's refusals.** The walk refuses the family by name. #675 left the abort adapter refusing collection or cleanup after an abort. The other collection readers refuse an integrity-marked receipt. | `internal/hostruntime/reboot_inventory_linux.go:472-473` at `47b6e082`, `internal/hostruntime/reboot_inventory_linux.go:1022-1027` at `47b6e082`, `internal/hostruntime/reboot_inventory.go:61-71` at `47b6e082`, `internal/checkpoint/collection_snapshot.go:14`, `:31` |
 | F13 | **Drafted reader.** `ValidateDamagedCollectionSnapshot` accepts an integrity-marked receipt only with: the exact evidence, ownership at `RetireDamaged`'s revision 2 with a source exit and no consumer, no disposal chain, and an intent naming exactly the provenance objects. It was removed in `412dbceb` because nothing called it. | `internal/checkpoint/damaged_snapshot.go:87-115` at `01f6f17d` |
-| F14 | **The D1 class.** Registration reads the machine and its reservation `FOR SHARE`, then the deletion row and its operation. It binds the canonical re-encoding of the jsonb receipt to the stored raw digest. It refuses a deleted machine with any checkpoint row (decision B). | `internal/machines/reboot_deleted_owner.go:97-123`, `:146-148`, `:157-165` |
-| F15 | **Dispatch.** Owners are dispatched as held, deleted (`persistent-deletions` nodes) or else cleaned. A held owner with deletion records refuses `deletion_pending`. | `internal/machines/reboot_ownership.go:102`, `:132-161` |
-| F16 | **D2 (#874).** `guest-files` and `exec-retirement` join the deleted-owner allowlist. The exec-retirement fence must be the committed canonical state with its receipt. Every guest file intent must name a start that has a **stop record**. The CP checks `machine_files`, `file_transfers` and the `exec_helper_retirements` binding. | **#874** `internal/hostruntime/reboot_inventory_deletions_linux.go:276-324`, **#874** `internal/machines/reboot_deleted_owner.go:310` |
-| F17 | **Lock order.** `checkpointNode` locks the machine `FOR UPDATE`, then the checkpoint row. `DeleteCheckpointMachine` locks the machine, then the checkpoint rows. | `internal/machines/checkpoint_delivery.go:19-51`, `internal/machines/checkpoint_cleanup.go:67`, `:96` |
-| F18 | **Old-generation grant.** The cleanup grant is signed for the command's own node generation, and the helper verifies it against that generation. The profile lock still passes `recoveryAdmissionFence`. | `internal/machines/checkpoint_cleanup.go:282`, `internal/localhelper/runtime_checkpoint_cleanup.go:68`, `internal/hostruntime/reboot_retirement_authority.go:136`, `:161` |
+| F14 | **The D1 class.** Registration reads the machine and its reservation `FOR SHARE`, then the deletion row and its operation. It binds the canonical re-encoding of the jsonb receipt to the stored raw digest. It refuses a deleted machine with any checkpoint row (decision B). | `internal/machines/reboot_deleted_owner.go:97-123`, `:147-149`, `:158-166` |
+| F15 | **Dispatch.** Owners are dispatched as held, deleted (`persistent-deletions` nodes) or else cleaned. A held owner with deletion records refuses `deletion_pending`. | `internal/machines/reboot_ownership.go:107`, `:132-161` |
+| F16 | **D2 (#874).** `guest-files` and `exec-retirement` join the deleted-owner allowlist. The exec-retirement fence must be the committed canonical state with its receipt. Every guest file intent must name a start that has a **stop record**. The CP checks `machine_files`, `file_transfers` and the `exec_helper_retirements` binding. | **#874** `internal/hostruntime/reboot_inventory_deletions_linux.go:276-324`, **#874** `internal/machines/reboot_deleted_owner.go:311` |
+| F17 | **Lock order.** `checkpointNode` locks the machine `FOR UPDATE`, then the checkpoint row. `DeleteCheckpointMachine` locks the machine, then the checkpoint rows. | `internal/machines/checkpoint_delivery.go:19-51`, `internal/machines/checkpoint_cleanup.go:67`, `:108` |
+| F18 | **Old-generation grant.** The cleanup grant is signed for the command's own node generation, and the helper verifies it against that generation. The profile lock still passes `recoveryAdmissionFence`. | `internal/machines/checkpoint_cleanup.go:294`, `internal/localhelper/runtime_checkpoint_cleanup.go:68`, `internal/hostruntime/reboot_retirement_authority.go:136`, `:161` |
 
 ## 2. Scope (v1)
 
@@ -112,7 +115,7 @@ The writer removed these, so each must be absent:
   source start, each unretired resume, `c.DiskOwnerOperationID`, and every restart
   lineage member and predecessor (`checkpoint_cleanup_manager.go:323-342`). The
   prepared-runtime loop gets a `checkpointDeleted.removed(id)` term in the `retired`
-  disjunction (`reboot_inventory_linux.go:801`), the same hook D1 and #437 use.
+  disjunction (`reboot_inventory_linux.go:801` at `47b6e082`), the same hook D1 and #437 use.
 
 Anything left refuses `checkpoint_deleted_owner_storage_remains`.
 
@@ -128,12 +131,12 @@ pin is read with exactly one reader, chosen by the command, never by the record:
 |---|---|---|
 | `checkpointCleanupIntegrity(c, pin) != nil` (the abort's checkpoint with D1 evidence) | `ValidateDamagedCollectionSnapshot` (F13), restored | integrity equal to `c.Abort.Command.Refusal.Integrity`. That is also the evidence the #675 abort adapter bound for this owner, so both must be the same bytes |
 | the pin has resume retirements and `c.ResumeDisposals` names them | `ValidateCollectionSnapshot`, disposal-chain form | `ResumeDisposals` equal to the subset of `c.ResumeDisposals` that its retired attempts name (`checkpointCollectionIntegrityMatches`) |
-| a pin a typed collect already collected (F2) | the existing `checkpoint-collections` adapter (`inspectCheckpointCollections`, `reboot_inventory_linux.go:728`) | unchanged; the cleanup's own `Collect` is a replay that rewrites nothing |
+| a pin a typed collect already collected (F2) | the existing `checkpoint-collections` adapter (`inspectCheckpointCollections`, `reboot_inventory_linux.go:741`) | unchanged; the cleanup's own `Collect` is a replay that rewrites nothing |
 | any other pin | `ValidateCollectionSnapshot` | a version 1 receipt with no integrity |
 
 So an integrity-marked receipt is accepted only for the one pin the command's own abort
 names, and only together with the #675 abort closure of that same abort. The rule at
-`reboot_inventory_linux.go:1022-1027` changes from "abort plus collection refuses" to
+`reboot_inventory_linux.go:1022-1027` at `47b6e082` changes from "abort plus collection refuses" to
 "abort plus collection is accepted only beside this owner's completed checkpoint
 delete". Without one, it still refuses.
 
@@ -153,7 +156,7 @@ delete". Without one, it still refuses.
   name a start that has a stop record **or** a `.suspended.json` source exit, and it
   must not start after that end. Like D2, the CP's `machine_files` and `file_transfers`
   rule decides outcomes (`DeleteCheckpointMachine` already refuses open transfers for
-  the recovery, aborted and cold variants, `internal/machines/checkpoint_cleanup.go:162-196`).
+  the recovery, aborted and cold variants, `internal/machines/checkpoint_cleanup.go:174-208`).
   The widening applies only beside a completed checkpoint delete. The D1/D2 deleted-owner
   class keeps #874's stop-record rule unchanged. A start whose runtime ended any other
   way (for example a resumed runtime ended only by a `.resume-exited.json` record, as in
@@ -230,20 +233,20 @@ order (§4.3). The owner is accepted only if every rule holds:
 8. **Start command.** `loadCommand(node, c.StartOperationID)` names `m`, hashes to
    `c.StartCommandSHA256`, is on the old generation and has no `ColdOrigin`.
    `c.StartOperationID` is `O` or has `DiskOwnerOperationID = O`. The existing
-   incarnation loop (`reboot_ownership.go:166-195`) still covers every route.
+   incarnation loop (`reboot_ownership.go:188-217`) still covers every route.
 9. **Graph binding.** `fleet/<O>/checkpoint-deletions/completed.json` is a `result`
    node owned by `O` with `ContentSHA256 = sha256(json.Marshal(z))`. `intent.json` is an
    `intent` node with `ContentSHA256 = c.SHA256()`. No `persistent-deletions` or
    `ordinary-resume-cleanups` node exists for `O`.
 10. **D2 composition.** `rebootDeletedOwnerFamilies` (F16) runs unchanged for `m`.
 
-The existing per-machine rule (`reboot_ownership.go:233`) and the manifest loop
-(`:243-266`) still apply. The manifest loop is what makes every checkpoint row's
+The existing per-machine rule (`reboot_ownership.go:255`) and the manifest loop
+(`:268-291`) still apply. The manifest loop is what makes every checkpoint row's
 manifest appear in the graph, and every graph manifest appear in a row.
 
 **Digest choice (recommended).** Compare the canonical re-encoding of the jsonb receipt,
 exactly as D1 does (F14). No new column is needed, because the CP stored
-`json.Marshal(input)` (`internal/machines/checkpoint_cleanup.go:311`, `:351`). The CD1 cross-package test
+`json.Marshal(input)` (`internal/machines/checkpoint_cleanup.go:323`, `:363`). The CD1 cross-package test
 (§7) must prove that `json.Marshal(decode(jsonb))` is byte-equal to the helper file for
 every variant, including the abort with integrity evidence and the version 2 disposals.
 If any variant does not round-trip, add a `cleanup_receipt_sha256 bytea` column in the
@@ -297,7 +300,7 @@ existing `deleted_owner_collected` and `deleted_owner_generation`.
   that machine. Use 0086's pattern: row triggers with their own function and constraint
   name, and a statement-level TRUNCATE trigger with its own function that raises the
   shared `retained_history_truncate` constraint, so the 0082 guard count is unchanged. No current writer updates a completed
-  anchor (`grep` shows the only `cleanup_receipt=` write at `internal/machines/checkpoint_cleanup.go:357`).
+  anchor (`grep` shows the only `cleanup_receipt=` write at `internal/machines/checkpoint_cleanup.go:369`).
   So no product path changes.
 - **No fence migration.** As in D1, the deleted machine is never reboot-fenced (F3). Its
   rows are protected by the locks, the immutability triggers and the re-check at
@@ -453,6 +456,11 @@ owner reaches `rebootCleanedOwner` and is refused.
    **Recommendation (this note): (a).** The CP copy is immutable, and a forensic export is
    a separate feature. This gates only CD2 for that kind of owner. The registration (CD1)
    needs no answer.
+
+   **Decided 2026-12-05 (owner, decisions-brief batch C and its follow-up): (a).** A
+   D1-integrity-abort owner is collected like any checkpoint-deleted owner; the CP's
+   immutable abort and cleanup receipts (migration 0098) are the retained evidence. CD2
+   is not gated on Q1.
 2. **CKP-38 decision A (existing).** It applies here unchanged. The class never reads
    `disk_released_at`, which stays NULL for these variants (F5), so the class holds under
    either answer.
@@ -467,3 +475,62 @@ owner reaches `rebootCleanedOwner` and is refused.
 - one reader per pin, chosen by the command (§3.3);
 - relying on CD0 (separate work) for the retryable variant, with rule 6 failing closed until it lands;
 - the slice split CD1 / CD2.
+
+## 10. Implementation (CD1 and CD2, version 1)
+
+Implemented in [#999](https://github.com/ccycv/agents-cloud/pull/999) with migration `0098_reboot_checkpoint_deleted_owner.sql`. Where it
+differs from §2–§5 it is narrower, and every excluded shape fails closed with a typed
+reason:
+
+- **Host adapter** (`internal/hostruntime/reboot_inventory_checkpoint_deletions_linux.go`).
+  §3.1 as written, with the writer's own `checkpointCleanupAuthorityMatches` applied to a
+  projection of the inventoried suspends, resumes and abort. §3.2 is stricter: the
+  owner's `persistent-disks`, `checkpoint-captures` and every payload directory under
+  `checkpoint-artifacts` must be empty. §3.3 reads each pin with the reader its command
+  assigns: `checkpoint.ValidateDamagedCollectionSnapshot` (restored from `01f6f17d`) for
+  the pin the command's own abort names with D1 evidence, which must equal the evidence
+  the #675 abort closure bound; `ValidateCollectionSnapshot` with a version 1, unmarked
+  receipt for every other pin; a pin a typed collect collected stays that adapter's. The
+  capture plan of every pin and the backing plan of every resumed runtime in
+  `checkpoint-cleanup-files` are required and bound. Typed reasons:
+  `unfinished_checkpoint_deletion`, `checkpoint_deletion_record`,
+  `checkpoint_deleted_owner_storage_remains`, `checkpoint_deleted_owner_history`.
+  `checkpoint_cleanup_history` is retired.
+- **Version 1 family scope (narrower than §3.4).** Allowed beside the delete: D1's list
+  with `guest-files` and `exec-retirement` (#874's composition unchanged, so a guest file
+  intent must still name a start with a **stop record**; the widening to a suspend source
+  exit of §3.4 is not implemented), and `persistent-checkpoints` (only suspend, resume,
+  resume-exit and abort phases), `checkpoint-artifacts`, `checkpoint-captures` (empty),
+  `checkpoint-cleanup-files`, `checkpoint-collections`. Refused as
+  `checkpoint_deleted_owner_history`: the resume retirement group (so the retryable
+  variant with version 2 resume disposals), the ordinary resume families,
+  `checkpoint-network`, settled suspend records and the owner-root restore and import
+  markers. A resumed runtime whose exit no later suspend ended (the recovery variant, and
+  a machine stopped after a resume) has no exact successor and still refuses (the
+  existing resume-exit rule). These are follow-ups.
+- **CP class** (`internal/machines/reboot_checkpoint_deleted_owner.go`): §4.1 rules 1–10
+  and §4.2 dispatch as written, with the canonical re-encoding of the strictly decoded
+  jsonb command and receipt (no digest column). Rule 7 requires every checkpoint row
+  `retired`, so a settled suspend row beside a checkpoint delete refuses
+  `checkpoint_deleted_owner_scope`. The class refuses the shapes the host adapter
+  leaves out of version 1 with the same reason: a version 2 command (resume disposals,
+  the retryable variant), and a delete start or completed resume whose runtime no
+  pinned suspend ended (a machine stopped after a resume, the recovery variant), so
+  the CP accepts exactly the host's shapes (review of #999). Refusals: `checkpoint_deletion_pending`,
+  `checkpoint_deletion_receipt_mismatch`, `checkpoint_deleted_owner_scope`, plus the D1
+  reasons it shares.
+- **Immutability (§4.3)**: once the anchor's `cleanup_receipt` is set, the anchor's
+  bound columns, every pinned row's `state`, `suspend_receipt` and machine, the rows
+  themselves and their released holds refuse UPDATE and DELETE
+  (`machine_checkpoint_cleanup_history`, `machine_checkpoint_cleanup_release_history`);
+  both tables refuse TRUNCATE (`retained_history_truncate`, own function).
+- **CD2 (§5)**: the version 2 `CheckpointDeletedOwner` collection variant, the
+  `checkpoint_cleanup_operation_id` authority column with the four-column one-authority
+  CHECK and the `reboot_checkpoint_deleted_collection_authority` trigger, and admission,
+  grant and completion re-running the class `FOR UPDATE`. It releases nothing. The I/O
+  fault-matrix sequence of §7.3 is not added.
+- **Not done**: seam-driven crash rows of §7.2 (the unfinished shapes are covered by
+  removing or tearing the records), the lock-order test of §7.3, and docs for
+  `docs/operator/upgrade.md` (CP first, as for D1 and D2: an older CP refuses the unheld
+  owner through `rebootCleanedOwner`).
+

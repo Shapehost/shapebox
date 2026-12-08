@@ -14,13 +14,13 @@ Base: `codex/network-retention-integration` at `65500b6f`. Sources:
 
 - **The grant.** The CP signs the suspend grant for 30 s from its own clock when the node asks for
   it (`internal/machines/checkpoint_delivery.go:182`). That is also the most any checkpoint grant may
-  last (`executiongrant.CheckpointMaxLifetime`, `internal/executiongrant/checkpoint.go:98`). The node
-  refuses a longer grant (`internal/nodeclient/checkpoint.go:953`), and so does the signer
+  last (`executiongrant.CheckpointMaxLifetime`, `internal/executiongrant/checkpoint.go:106`). The node
+  refuses a longer grant (`internal/nodeclient/checkpoint.go:957`), and so does the signer
   (`SignCheckpoint`). The helper runs the whole suspend under a context whose deadline is the grant
   expiry (`internal/localhelper/runtime_checkpoint.go`, case `"suspend"`).
 - **The snapshot create.** Since #784, `PUT /snapshot/create` has its own bound,
   `SnapshotCreateTimeout` (60 s, `internal/vmm/firecracker/client.go:55`). Before #784 it shared the
-  2 s per-call bound of every persistent session (`internal/hostruntime/persistent_linux.go:323`,
+  2 s per-call bound of every persistent session (`internal/hostruntime/persistent_linux.go:324`,
   in place since `44513466`, 7 November). The caller's context still applies, so the 30 s grant is
   the bound that binds.
 - **Everything else in the grant.** The same 30 s also covers:
@@ -93,7 +93,7 @@ N (C9), and otherwise the next release.
 1. Add a separate maximum for `linux_checkpoint_suspend` in `executiongrant` (for example 60 s, to
    match `SnapshotCreateTimeout`). Do not raise `CheckpointMaxLifetime`, which every other
    checkpoint scope shares.
-2. Make the node's binding check (`internal/nodeclient/checkpoint.go:953`) use the per-scope maximum.
+2. Make the node's binding check (`internal/nodeclient/checkpoint.go:957`) use the per-scope maximum.
 3. Then change the CP's signing call (`checkpoint_delivery.go:182`).
 
 Under version skew this fails closed. A raised CP with an older node has its grant refused before

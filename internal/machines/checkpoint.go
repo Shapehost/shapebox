@@ -204,7 +204,7 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 		return empty, false, e
 	}
 	var active bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspend_recovery_required','suspend_disposed','suspend_aborting','suspended','resuming','collecting'))`, machine).Scan(&active); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspend_recovery_required','suspend_disposed','suspend_aborting','damage_fencing','damage_fenced','suspended','resuming','collecting'))`, machine).Scan(&active); e != nil {
 		return empty, false, e
 	}
 	if active {

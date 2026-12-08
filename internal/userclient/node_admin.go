@@ -216,10 +216,18 @@ func (c *Client) RetireNodeCA(ctx context.Context, caPEM []byte) (json.RawMessag
 	return data, e
 }
 
-// CutOverNodeCA asks for a cut-over. K2b refuses it with
-// cutover_not_available_until_k3.
-func (c *Client) CutOverNodeCA(ctx context.Context) (json.RawMessage, error) {
-	data, _, e := c.request(ctx, "/v1/node-ca-rotation/cutover", "POST", []byte(`{}`), true)
+// CutOverNodeCA records the cut-over from the staged rotation's source CA to
+// its successor, each named by the SHA-256 of its certificate DER, with the
+// node IDs the administrator accepts losing (OPS-05 K3, Q7).
+func (c *Client) CutOverNodeCA(ctx context.Context, fromCASHA256, toCASHA256 string, exclude []string) (json.RawMessage, error) {
+	if exclude == nil {
+		exclude = []string{}
+	}
+	body, e := json.Marshal(map[string]any{"from_ca_sha256": fromCASHA256, "to_ca_sha256": toCASHA256, "exclude": exclude})
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/node-ca-rotation/cutover", "POST", body, true)
 	return data, e
 }
 

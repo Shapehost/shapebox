@@ -16,28 +16,29 @@ import (
 	"testing"
 )
 
-// Frozen signed-format identifiers (docs/design/rename-shape-kiln.md §4.3.3
-// and §4.4, owner decision Q5 of 7 Dec 2026). These domain separators
+// Frozen signed-format identifiers (docs/design/rename-shapebox.md §4.3.3
+// and §4.4; owner decision Q5 of 7 Dec 2026). These domain separators
 // prefix bytes that are hashed or signed: changing one changes every digest
-// and signature of its format. The Shape Kiln rename keeps them as opaque
-// protocol constants; formats added after it use kiln/<name>/vN.
+// and signature of its format. The Shapebox rename keeps them as opaque
+// protocol constants; formats added after it use shapebox/<name>/vN.
 //
 // TestFrozenFormatIdentifiers parses every non-test Go file. It fails when
-//   - one of the 119 literal agents-cloud/<name>/vN identifiers is missing
+//   - one of the 121 literal agents-cloud/<name>/vN identifiers is missing
 //     (renamed or removed), or a new agents-cloud/... identifier appears;
-//   - a new identifier of that shape uses any prefix but kiln/;
+//   - a new identifier of that shape uses any prefix but shapebox/;
 //   - a run-time family (frozenFormatFamilies) loses its fragment, moves it
 //     to another file, builds it with another suffix, or its builders are
 //     called with another member set or with a member that is not a literal;
 //   - one of the 11 other-shape separators or the 8 backup format tags is
 //     no longer in its file.
 //
-// 119 literals + 20 family members + 11 other separators = 150 frozen
+// 121 literals + 20 family members + 11 other separators = 152 frozen
 // separators, plus the 8 backup format tags. All of it is pinned by digest,
 // so a sweep that rewrites the lists together with the source still fails.
 
-// frozenFormatIDs are the 119 literal agents-cloud/<name>/vN identifiers as
-// Go literals. They never change.
+// frozenFormatIDs are the 121 literal agents-cloud/<name>/vN identifiers as
+// Go literals: the plan's 119 (§4.3.3) and the two checkpoint damage fence
+// identifiers #995 added before this guard landed. They never change.
 var frozenFormatIDs = []string{
 	"agents-cloud/audit/v1\x00",
 	"agents-cloud/checkpoint-abort-command/v1",
@@ -51,6 +52,8 @@ var frozenFormatIDs = []string{
 	"agents-cloud/checkpoint-cold-origin/v1",
 	"agents-cloud/checkpoint-cold-recovery-command/v1",
 	"agents-cloud/checkpoint-damage-diagnosis/v1\x00",
+	"agents-cloud/checkpoint-damage-fence-command/v1",
+	"agents-cloud/checkpoint-damage-fence-result/v1",
 	"agents-cloud/checkpoint-damage-foreign-name/v1\x00",
 	"agents-cloud/checkpoint-damage-observation/v1",
 	"agents-cloud/checkpoint-damage-probe/v1",
@@ -225,13 +228,13 @@ var renamedFormatIDs = map[string]bool{
 }
 
 // frozenFormatSHA256 is the SHA-256 of frozenFormatLines. It never changes.
-const frozenFormatSHA256 = "ecec537da4645faa56e1e52c6d907f48e67a51b5223e18115b80d6b826df7743"
+const frozenFormatSHA256 = "2831a9ae4dd4aa921cc11f49ee347be3a99848035edf8cd0917c66b3e276dc0f"
 
 var (
 	// formatIDRE is the shape of a domain separator: prefix/name[/name]/vN,
 	// optionally NUL-terminated.
 	formatIDRE = regexp.MustCompile(`^[a-z][a-z0-9.-]*(/[a-z0-9][a-z0-9.-]*)+/v[0-9]+\x00?$`)
-	kilnIDRE   = regexp.MustCompile(`^kiln(/[a-z0-9][a-z0-9-]*)+/v[0-9]+\x00?$`)
+	newIDRE    = regexp.MustCompile(`^shapebox(/[a-z0-9][a-z0-9-]*)+/v[0-9]+\x00?$`)
 )
 
 const frozenPrefix = "agents-cloud/"
@@ -424,14 +427,14 @@ func scanGoSource(t *testing.T, root string) ([]formatLiteral, []formatConcat, [
 
 func TestFrozenFormatIdentifiers(t *testing.T) {
 	if got := frozenFormatDigest(); got != frozenFormatSHA256 {
-		t.Fatalf("the frozen signed-format identifier lists changed (sha256 %s, pinned %s): the agents-cloud separators are hashed or signed and never change; new formats use kiln/<name>/vN", got, frozenFormatSHA256)
+		t.Fatalf("the frozen signed-format identifier lists changed (sha256 %s, pinned %s): the agents-cloud separators are hashed or signed and never change; new formats use shapebox/<name>/vN", got, frozenFormatSHA256)
 	}
 	members := 0
 	for _, f := range frozenFormatFamilies {
 		members += len(f.Members)
 	}
-	if n := len(frozenFormatIDs) + members + len(frozenOtherSeparators); len(frozenFormatIDs) != 119 || n != 150 || len(frozenBackupFormats) != 8 {
-		t.Fatalf("%d literal identifiers, %d frozen separators, %d backup formats; want 119, 150, 8", len(frozenFormatIDs), n, len(frozenBackupFormats))
+	if n := len(frozenFormatIDs) + members + len(frozenOtherSeparators); len(frozenFormatIDs) != 121 || n != 152 || len(frozenBackupFormats) != 8 {
+		t.Fatalf("%d literal identifiers, %d frozen separators, %d backup formats; want 121, 152, 8", len(frozenFormatIDs), n, len(frozenBackupFormats))
 	}
 	frozen := map[string]bool{}
 	for _, id := range frozenFormatIDs {
@@ -481,11 +484,11 @@ func checkFormatLiterals(lits []formatLiteral, frozen map[string]bool) []string 
 				seen["fragment\x1f"+l.value] = true
 				continue
 			}
-			out = append(out, at+": "+strconv.Quote(l.value)+" builds a new agents-cloud/... identifier; new formats use kiln/<name>/vN")
+			out = append(out, at+": "+strconv.Quote(l.value)+" builds a new agents-cloud/... identifier; new formats use shapebox/<name>/vN")
 		case strings.HasPrefix(l.value, frozenPrefix):
-			out = append(out, at+": new or changed identifier "+strconv.Quote(l.value)+": the agents-cloud/<name>/vN identifiers are frozen; new formats use kiln/<name>/vN")
-		case formatIDRE.MatchString(l.value) && !kilnIDRE.MatchString(l.value):
-			out = append(out, at+": identifier "+strconv.Quote(l.value)+" uses neither a frozen agents-cloud/ identifier nor kiln/<name>/vN")
+			out = append(out, at+": new or changed identifier "+strconv.Quote(l.value)+": the agents-cloud/<name>/vN identifiers are frozen; new formats use shapebox/<name>/vN")
+		case formatIDRE.MatchString(l.value) && !newIDRE.MatchString(l.value):
+			out = append(out, at+": identifier "+strconv.Quote(l.value)+" uses neither a frozen agents-cloud/ identifier nor shapebox/<name>/vN")
 		}
 	}
 	var missing []string
@@ -526,7 +529,7 @@ func checkFamilySuffixes(concats []formatConcat) []string {
 				built = true
 				continue
 			}
-			out = append(out, c.file+":"+strconv.Itoa(c.line)+": "+strconv.Quote(f.Fragment)+" + member + "+strconv.Quote(c.suffix)+" is not the frozen family "+strconv.Quote(f.Fragment+"<member>"+f.Suffix)+" of "+f.File+"; new formats use kiln/<name>/vN")
+			out = append(out, c.file+":"+strconv.Itoa(c.line)+": "+strconv.Quote(f.Fragment)+" + member + "+strconv.Quote(c.suffix)+" is not the frozen family "+strconv.Quote(f.Fragment+"<member>"+f.Suffix)+" of "+f.File+"; new formats use shapebox/<name>/vN")
 		}
 		if !built {
 			out = append(out, "frozen family "+strconv.Quote(f.Fragment+"<member>"+f.Suffix)+" is no longer built in "+f.File+": frozen identifiers never change")
@@ -579,7 +582,7 @@ func checkFamilyMembers(calls []builderCall) []string {
 		}
 		sort.Strings(extra)
 		for _, m := range extra {
-			out = append(out, "new member "+strconv.Quote(m)+" of the frozen family "+strconv.Quote(f.Fragment)+": new formats use kiln/<name>/vN")
+			out = append(out, "new member "+strconv.Quote(m)+" of the frozen family "+strconv.Quote(f.Fragment)+": new formats use shapebox/<name>/vN")
 		}
 	}
 	return out
@@ -608,18 +611,18 @@ func TestFrozenFormatGuardRefuses(t *testing.T) {
 		}
 		return append(lits, extra...)
 	}
-	if p := checkFormatLiterals(all(formatLiteral{"kiln/new-format/v1\x00", "x.go", 2}, formatLiteral{"math/rand/v2x", "x.go", 3}, formatLiteral{"agents-cloud/release-manifest/v1\x00", "x.go", 4}), frozen); len(p) != 0 {
-		t.Fatalf("a kiln/ identifier was refused: %v", p)
+	if p := checkFormatLiterals(all(formatLiteral{"shapebox/new-format/v1\x00", "x.go", 2}, formatLiteral{"math/rand/v2x", "x.go", 3}, formatLiteral{"agents-cloud/release-manifest/v1\x00", "x.go", 4}), frozen); len(p) != 0 {
+		t.Fatalf("a shapebox/ identifier was refused: %v", p)
 	}
 	renamed := all()
 	for i := range renamed {
 		switch renamed[i].value {
 		case "agents-cloud/csrf/v1":
-			renamed[i].value = "kiln/csrf/v1"
+			renamed[i].value = "shapebox/csrf/v1"
 		case "agents-cloud-host-stack-v1\n":
-			renamed[i].value = "kiln-host-stack-v1\n"
+			renamed[i].value = "shapebox-host-stack-v1\n"
 		case "agents-cloud-control-plane-keys-v1":
-			renamed[i].value = "kiln-control-plane-keys-v1"
+			renamed[i].value = "shapebox-control-plane-keys-v1"
 		}
 	}
 	for name, c := range map[string]struct {
@@ -629,11 +632,12 @@ func TestFrozenFormatGuardRefuses(t *testing.T) {
 		"renamed":           {renamed, `"agents-cloud/csrf/v1" is no longer in the Go source`},
 		"renamed separator": {renamed, `"agents-cloud-host-stack-v1\n" in internal/hoststack/hoststack.go is no longer`},
 		"renamed backup":    {renamed, `"agents-cloud-control-plane-keys-v1" in internal/cprecovery/keys.go is no longer`},
-		"new agents-cloud":  {all(formatLiteral{"agents-cloud/new-format/v1", "x.go", 2}), "new formats use kiln/<name>/vN"},
-		"other prefix":      {all(formatLiteral{"shape-kiln/new-format/v1\x00", "x.go", 2}), "neither a frozen"},
+		"new agents-cloud":  {all(formatLiteral{"agents-cloud/new-format/v1", "x.go", 2}), "new formats use shapebox/<name>/vN"},
+		"other prefix":      {all(formatLiteral{"shape-box/new-format/v1\x00", "x.go", 2}), "neither a frozen"},
+		"superseded name":   {all(formatLiteral{"kiln/new-format/v1\x00", "x.go", 2}), "neither a frozen"},
 		"new fragment":      {all(formatLiteral{"agents-cloud/new-", "x.go", 2}), "builds a new agents-cloud"},
 		"moved fragment":    {all(formatLiteral{"agents-cloud/reboot/", "x.go", 2}), "builds a new agents-cloud"},
-		"changed version":   {all(formatLiteral{"agents-cloud/csrf/v2", "x.go", 2}), "frozen; new formats use kiln"},
+		"changed version":   {all(formatLiteral{"agents-cloud/csrf/v2", "x.go", 2}), "frozen; new formats use shapebox"},
 	} {
 		p := checkFormatLiterals(c.lits, frozen)
 		if len(p) == 0 || !strings.Contains(strings.Join(p, "\n"), c.want) {
@@ -648,7 +652,7 @@ func TestFrozenFormatGuardRefuses(t *testing.T) {
 		}
 		return append(out, extra...)
 	}
-	if p := checkFamilySuffixes(builtAll(formatConcat{"kiln/", "/v1\x00", "x.go", 2})); len(p) != 0 {
+	if p := checkFamilySuffixes(builtAll(formatConcat{"shapebox/", "/v1\x00", "x.go", 2})); len(p) != 0 {
 		t.Fatalf("frozen family builds refused: %v", p)
 	}
 	var unbuilt []formatConcat

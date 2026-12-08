@@ -17,6 +17,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"github.com/ccycv/agents-cloud/internal/publicationconfig"
 	"github.com/ccycv/agents-cloud/internal/snapshotstore"
 )
@@ -229,8 +230,15 @@ func TestRunRefusesStartWhenBucketVersioningRequiredAndUnmet(t *testing.T) {
 			destination := map[string]any{"version": 1, "id": "sec04-test", "scope": "local", "endpoint": b.server.URL, "bucket": "snapshot-test", "prefix": "lab/snapshots", "region": "us-east-1", "allow_loopback_http": true, "contract": "s3-conditional-sha256-v1"}
 			backend, _ := json.Marshal(map[string]any{"destination": destination, "credentials_file": filepath.Join(dir, "s3-credentials.json")})
 			secret, _ := json.Marshal(map[string]string{"access_key_id": "test-access", "secret_access_key": "test-secret"})
+			// The agent parses node-ca.pem as its node trust set when the
+			// client opens (OPS-05 K3), before the bucket check, so it must
+			// be a real CA certificate.
+			nodeCA, _, caErr := nodepki.CreateCA(time.Now())
+			if caErr != nil {
+				t.Fatal(caErr)
+			}
 			cfg, _ := json.Marshal(map[string]any{"server_url": cp.URL, "server_ca_file": filepath.Join(dir, "server.pem"), "node_ca_file": filepath.Join(dir, "node.pem"), "ticket_file": filepath.Join(dir, "ticket"), "state_directory": filepath.Join(dir, "state"), "helper_socket": "/run/agents-cloud-test/helper.sock", "lifecycle_reconciliation": true, "publication_reconciliation": true, "publication_backend_file": filepath.Join(dir, "backend.json"), "require_bucket_versioning": true})
-			for name, raw := range map[string][]byte{"backend.json": backend, "s3-credentials.json": secret, "node.json": cfg, "server.pem": []byte("unused"), "node.pem": []byte("unused"), "ticket": []byte("unused")} {
+			for name, raw := range map[string][]byte{"backend.json": backend, "s3-credentials.json": secret, "node.json": cfg, "server.pem": []byte("unused"), "node.pem": nodeCA, "ticket": []byte("unused")} {
 				if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
 					t.Fatal(err)
 				}

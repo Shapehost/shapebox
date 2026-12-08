@@ -76,8 +76,8 @@ func TestCheckRefusesADifferingName(t *testing.T) {
 			t.Errorf("%s: empty value", n.What)
 		}
 	}
-	err := legacylayout.CheckNames([]legacylayout.Name{{What: "node unit", Frozen: legacylayout.NodeUnit, Product: "kiln-node.service"}})
-	if !errors.Is(err, legacylayout.ErrProductLayoutChanged) || !strings.Contains(err.Error(), `node unit is "kiln-node.service"`) {
+	err := legacylayout.CheckNames([]legacylayout.Name{{What: "node unit", Frozen: legacylayout.NodeUnit, Product: "shapebox-node.service"}})
+	if !errors.Is(err, legacylayout.ErrProductLayoutChanged) || !strings.Contains(err.Error(), `node unit is "shapebox-node.service"`) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -137,7 +137,7 @@ func TestHistoricalConstantsMatchFrozen(t *testing.T) {
 }
 
 // historicalDirs are the historical lab teardown and purge packages and
-// their commands (docs/design/rename-shape-kiln.md §5).
+// their commands (docs/design/rename-shapebox.md §5).
 var historicalDirs = []string{
 	"internal/m3teardown", "internal/d03teardown", "internal/m3purge", "internal/m5purge",
 	"cmd/lab-m5-teardown", "cmd/lab-m5-purge", "cmd/lab-m3-teardown", "cmd/lab-m3-purge", "cmd/lab-d03-teardown",

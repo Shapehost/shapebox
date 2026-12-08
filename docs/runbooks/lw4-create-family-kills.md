@@ -156,12 +156,12 @@ the same ID:
 | fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:235`, `internal/hostruntime/fleet.go:601` |
 | owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:247` |
 | lifecycle records | `$WS/fleet/<OWN>/persistent/<OP>.{intent,started,stopped}.json` | step map rows 5, 6, 12 |
-| disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:143`, `internal/hostruntime/persistent_linux.go:230-231` |
-| ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{prepared,launched,receipt}.json` | `internal/hostruntime/persistent_linux.go:190` |
-| network namespace | `ac-persistent-<OP>` (`/run/netns/…`) | `internal/hostruntime/persistent_linux.go:141-142` |
+| disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:144`, `internal/hostruntime/persistent_linux.go:231-232` |
+| ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{prepared,launched,receipt}.json` | `internal/hostruntime/persistent_linux.go:191` |
+| network namespace | `ac-persistent-<OP>` (`/run/netns/…`) | `internal/hostruntime/persistent_linux.go:142-143` |
 | network claim | `$WS/persistent-network/<OP>.{intent,staged,activation-intent,active,released}.json` | `internal/hostruntime/network_pool_linux.go:354` |
 | host veth and nft tables | `acpo<OP[:10]>` (host), `acpi<OP[:10]>` (namespace); `inet acpn_<OP[:12]>` in the host, and `inet` + `arp` `acpn_<OP[:12]>` in the namespace; `tap0` in the namespace | `internal/hostruntime/network_pool_linux.go:83` |
-| cgroup leaf | `$H/persistent/<OP>` | `internal/hostruntime/persistent_linux.go:141` |
+| cgroup leaf | `$H/persistent/<OP>` | `internal/hostruntime/persistent_linux.go:142` |
 | node inbox | `<state>/command-inbox/<id>.command.json`, `.receipt.json` | `internal/nodeclient/commands.go:29` |
 | CP | machine row and `observed_state`; the reservation's `compute_released_at` | `internal/machines/stop.go:286` |
 
@@ -335,7 +335,7 @@ pair within a fixed tolerance. The node caches these values. The helper
 values are polled on their own 30 s ticker
 (`cmd/node-agent/helper_metrics.go:24`). The cgroup, OOM and filesystem
 values are refreshed once per run-loop iteration, after the heartbeat and the
-reconcile, followed by a 30 s sleep (`cmd/node-agent/main.go:687-717`). Their
+reconcile, followed by a 30 s sleep (`cmd/node-agent/main.go:688-718`). Their
 interval is therefore 30 s plus that iteration's work, not at most 30 s as
 [observability, node agent](../observability.md#node-agent) puts it.
 So the payload reads the host, waits 35 s, scrapes, and reads the host again.

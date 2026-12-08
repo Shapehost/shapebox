@@ -244,6 +244,7 @@ func run(args []string) error {
 		Cold: localhelper.ColdRecoverCheckpoint, ColdLookup: localhelper.LookupCheckpointColdRecovery,
 		Abort: localhelper.RuntimeCheckpointAbort, AbortLookup: localhelper.RuntimeCheckpointAbortLookup,
 		SuspendAbort: nodeSuspendAbort, SuspendAbortLookup: nodeSuspendAbortLookup,
+		DamageFence: localhelper.RuntimeCheckpointDamageFence, DamageFenceLookup: localhelper.RuntimeCheckpointDamageFenceLookup,
 		Cleanup: func(ctx context.Context, path string, c hostruntime.CheckpointCleanupCommand, g executiongrant.Grant) (hostruntime.CheckpointCleanupResult, error) {
 			r, _, _, e := helperCall(observability, ctx, "checkpoint_cleanup", telemetry.Correlation{Operation: c.OperationID, Machine: c.MachineID}, func(ctx context.Context) (hostruntime.CheckpointCleanupResult, error) {
 				return localhelper.RuntimeCheckpointCleanup(ctx, path, localhelper.RuntimeCheckpointCleanupRequest{Command: c, Grant: g})

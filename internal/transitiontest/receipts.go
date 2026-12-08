@@ -235,3 +235,16 @@ func DamageObservation(r hostruntime.ResumeCommand, challenge string) hostruntim
 	}
 	return o
 }
+
+// DamageFence is a CKP-10 S2 damage fence of r built on DamageObservation,
+// with the helper's receipt (the same diagnosis, re-run at issue time).
+func DamageFence(r hostruntime.ResumeCommand, challenge, operation string) (hostruntime.CheckpointDamageFenceCommand, hostruntime.CheckpointDamageFenceResult) {
+	o := DamageObservation(r, challenge)
+	c := hostruntime.CheckpointDamageFenceCommand{Version: 1, OperationID: operation, Observation: o, IssuedAt: o.Diagnosis.ObservedAt}
+	d := o.Diagnosis
+	result := hostruntime.CheckpointDamageFenceResult{Version: 1, Command: c, CommandSHA256: c.SHA256(), Diagnosis: d, CompletedAt: c.IssuedAt}
+	if !c.Valid() || !result.ValidFor(c) {
+		panic("invalid damage fence fixture")
+	}
+	return c, result
+}

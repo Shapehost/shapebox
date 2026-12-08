@@ -105,25 +105,25 @@ bare line spans without a file name.
 **Every return after step 4 leaves `m.active.State == "suspending"` and the intent on disk.** Every
 later `Suspend` for that source refuses at `persistent_checkpoint_manager.go:108-112`. That includes returns before `Pause`, such as
 a failed compatibility re-check, space check, clock capability or network observation
-(`internal/hostruntime/checkpoint_backend_linux.go:135-170`). So the stuck class is wider than
+(`internal/hostruntime/checkpoint_backend_linux.go:134-169`). So the stuck class is wider than
 "after Pause". It is **every failure after the intent**. In some of these cases the guest is
 running, not paused.
 
-`CaptureCheckpoint` (`internal/hostruntime/checkpoint_backend_linux.go:122-282`) does these steps
+`CaptureCheckpoint` (`internal/hostruntime/checkpoint_backend_linux.go:121-281`) does these steps
 after its pre-checks:
 
-- `checkpoint_backend_linux.go:171`: "From this point every failure retains the intent/capture
+- `checkpoint_backend_linux.go:170`: "From this point every failure retains the intent/capture
   and never resumes."
-- `checkpoint_backend_linux.go:173-181`: `outputsAbsent` requires both jail output names to be
+- `checkpoint_backend_linux.go:172-180`: `outputsAbsent` requires both jail output names to be
   absent. They are `checkpoint-<id>-memory.bin` and `checkpoint-<id>-state.bin`.
-- `checkpoint_backend_linux.go:182`: `pauseAndSnapshot` (`checkpoint_backend_linux.go:592-610`)
-  sends `Pause`, checks `Paused` (`checkpointPaused`, `checkpoint_backend_linux.go:87-106`),
+- `checkpoint_backend_linux.go:181`: `pauseAndSnapshot` (`checkpoint_backend_linux.go:612-630`)
+  sends `Pause`, checks `Paused` (`checkpointPaused`, `checkpoint_backend_linux.go:87-105`),
   checks the outputs are absent, then sends `CreateFullSnapshot`.
-- `checkpoint_backend_linux.go:185-272`: the four artifacts are copied into
+- `checkpoint_backend_linux.go:184-271`: the four artifacts are copied into
   `checkpoint-captures/<id>/`. The disks are reflinked, and the memory and state files are copied
   and hashed. Each jail output is unlinked once its copy is synced
-  (`checkpoint_backend_linux.go:260-270`).
-- `checkpoint_backend_linux.go:274`: a final `checkpointPaused` check.
+  (`checkpoint_backend_linux.go:259-269`).
+- `checkpoint_backend_linux.go:273`: a final `checkpointPaused` check.
 
 `store.Publish` (`internal/checkpoint/store.go:506-662`) leaves a trace before it commits:
 
@@ -156,11 +156,11 @@ disk, and it is already treated as a fence.
 | Retry `Suspend` | the prior intent for the same source | `internal/hostruntime/persistent_checkpoint_manager.go:108-112` |
 | CP suspend authority | `AuthorizeSuspend` needs state `suspending` and `checkpointFreshSuspend`. That calls `execRuntimeDesired`, which needs `observed_state='running'` and `runtime_current` | `internal/machines/checkpoint_delivery.go:157-187`, `:51-63`; `internal/machines/guest_exec.go:119`, `:138` |
 | CP abort or cancel | `AbortCheckpointResume` admits only `resuming` with a refusal observation, and `CancelCheckpointDiscovery` only `discovering` with no suspend command. Nothing admits `suspending` | `internal/machines/checkpoint_prelaunch.go:199-211`; `internal/machines/checkpoint_cancel.go:69-71` |
-| Lifecycle lookup | `persistentSession.Inspect` requires `State == "Running"`. `LookupSuspended` requires a retained session to be `suspended` | `internal/hostruntime/persistent_linux.go:473-476`; `internal/hostruntime/persistent_suspended_lookup.go:55-57` |
+| Lifecycle lookup | `persistentSession.Inspect` requires `State == "Running"`. `LookupSuspended` requires a retained session to be `suspended` | `internal/hostruntime/persistent_linux.go:474-477`; `internal/hostruntime/persistent_suspended_lookup.go:55-57` |
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:15-30`; `internal/hostruntime/persistent.go:99`, `:273` |
 | Helper shutdown | an uncertain suspend reports `ErrRecoveryRequired`. The deferred fence kills the live child and keeps the intent | `internal/hostruntime/persistent_checkpoint_shutdown.go:53-58`, `:17-25` |
-| Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:971-973` (the suspend records are read at `:653-668`; the neighbouring `:907-911` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:907` |
-| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:729-731`, `:946`; `internal/machines/checkpoint_delivery.go:410` |
+| Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:984-986` (the suspend records are read at `:658-673`; the neighbouring `:920-924` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:920` |
+| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:733-735`, `:950`; `internal/machines/checkpoint_delivery.go:410` |
 
 ### 1.4 Facts the design relies on
 
@@ -179,10 +179,10 @@ disk, and it is already treated as a fence.
   Up to `CheckpointExit` the source VMM is the one live execution.
 - **The capture is never adopted silently** (`internal/hostruntime/checkpoint_backend.go:16-18`).
 - **Suspend failures are already logged**, as one bounded `checkpoint_suspend_failure` event
-  (`internal/localhelper/runtime_checkpoint.go:237-249`). The class comes from the resume
+  (`internal/localhelper/runtime_checkpoint.go:241-253`). The class comes from the resume
   diagnostic, and the stage is always `unknown` (`internal/hostruntime/failure_cause.go:114-128`).
   The 409 response carries no cause header. Resume does carry one
-  (`internal/localhelper/runtime_checkpoint.go:267-270`).
+  (`internal/localhelper/runtime_checkpoint.go:271-274`).
 - **Grants** bind scope, command digest, node, node generation and operation
   (`internal/machines/checkpoint_delivery.go:182`; SEC-15). The suspend grant lasts at most 30 s.
 - **Historical authority already exists.** `checkpointRecoveryCurrent` reports a loss without
@@ -262,7 +262,7 @@ Two variants:
   safely.
 - *Authority.* **A-inline has none.** The suspend grant lasts at most 30 s, and the failing call's
   context is already canceled when the snapshot timed out
-  (`internal/localhelper/runtime_checkpoint.go:233`). Rolling back after that would be a helper
+  (`internal/localhelper/runtime_checkpoint.go:237`). Rolling back after that would be a helper
   acting on a guest without a valid grant. A-inline would also change the outcome of an operation
   the CP still believes is in progress. Rejected. **A-commanded** gets fresh authority from B.
 
@@ -336,7 +336,7 @@ admission, authorize, helper action, complete.
 
 **Crash consistency.** The CP rows commit in single transactions. The node keeps `Intent=true`
 before the helper call, then uses one lookup after a lost response. This is the CKP-18/CKP-100
-pattern (`internal/nodeclient/checkpoint.go:972-980`). See §4.5.
+pattern (`internal/nodeclient/checkpoint.go:976-984`). See §4.5.
 
 **Wire and migration.** These are listed in §4.6. Every addition is optional. Old peers either never
 see it (gated by a capability) or refuse it, which fails closed.
@@ -364,7 +364,7 @@ snapshot. The helper would copy, hash and publish them, stop the VMM and write t
   response, and that is what was lost. A full file size does not prove the contents were written.
   A file can be sized before its contents are written, and a partly written sparse file has full
   length. A plausible state file size proves nothing either. Firecracker does not checksum the
-  files it writes. The helper hashes only its own copy (`checkpoint_backend_linux.go:245`).
+  files it writes. The helper hashes only its own copy (`checkpoint_backend_linux.go:244`).
   Accepting the files would build a manifest whose digests cover whatever the files happen to hold.
   A later resume from them could run a guest with torn memory. That is silent state corruption,
   which the exit gate forbids.
@@ -507,7 +507,7 @@ It writes:
 5. Remove the residue by identity:
    - Open each jail output with the existing checks (`openCheckpointOutput`: regular file, owner,
      size limit), and require the observed device and inode with `nlink == 1`. Unlink it, then
-     fsync the jail directory. This is the same identity check the copy loop uses at `checkpoint_backend_linux.go:260-270`.
+     fsync the jail directory. This is the same identity check the copy loop uses at `checkpoint_backend_linux.go:259-269`.
    - In `checkpoint-captures/<id>/`, unlink only the four fixed artifact names, each by identity.
      Then `rmdir` the directory and fsync the parent.
    - An object that is already missing is accepted **only** under this abort intent (the rule in
@@ -536,15 +536,15 @@ lookup after a lost response.
   `.suspend-failed.json`.
   - A suspend intent with an aborted or failed receipt is **settled**. It does not set `active`, and
     it does not count the `2 × (memory + disk + 64)` capture budget
-    (`internal/hostruntime/checkpoint_projection.go:555-565`).
+    (`internal/hostruntime/checkpoint_projection.go:602-612`).
   - An abort intent without a receipt sets `active`.
-- `sourceSeen` (`:556-558`) allows any number of settled suspends per source and at most one
+- `sourceSeen` (`:603-605`) allows any number of settled suspends per source and at most one
   unsettled one. `Suspend`'s refusal loop (`persistent_checkpoint_manager.go:108-112`) skips settled
   intents. So **a new suspend of the same running source, with a new checkpoint ID and operation, is
   admitted**.
 - `Suspend` and `Publish` refuse any command whose `SuspendOperationID` or `CheckpointID` matches a
   settled one. The aborted ID never publishes.
-- `checkpointOpenLocked` and `currentSuspendedCapture` (`checkpoint_projection.go:1032-1086`) ignore
+- `checkpointOpenLocked` and `currentSuspendedCapture` (`checkpoint_projection.go:1079-1133`) ignore
   settled intents.
 - **The lifecycle fence cannot stay as it is.** `checkpointLifecycleFence`
   (`checkpoint_lifecycle_fence.go:12-41`) refuses whenever `persistent-checkpoints/` holds any
@@ -615,24 +615,24 @@ header.
 
 | Combination | Behaviour |
 | --- | --- |
-| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:813-826`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:735-736`) |
+| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:822-835`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:739-740`) |
 | Old CP, new node | `suspend-failure` and the probe answer 404. The node logs `unsupported` and drops them, as the CKP-12 report does (`internal/nodeclient/checkpoint_resume_failure.go:76-90`). Suspend retries stop on `intent_retained` either way, because they cannot succeed |
 | New node, old helper | the helper routes answer 404. The node logs it, and the checkpoint stays held |
-| Old helper on new on-disk records (downgrade) | unknown suffixes make the projection refuse (`internal/hostruntime/checkpoint_projection.go:482-483`), and REV_S3's reboot inventory refuses too. Fail closed |
+| Old helper on new on-disk records (downgrade) | unknown suffixes make the projection refuse (`internal/hostruntime/checkpoint_projection.go:508-509`), and REV_S3's reboot inventory refuses too. Fail closed |
 | Old CLI or UI | the new states are unknown strings, and no action is offered |
 
 ## 5. Reboot inventory and teardown (CKP-06, CKP-02)
 
 **Reboot inventory.** S5 makes these changes:
 
-- It reads the three new suffixes beside the suspend records (`reboot_inventory_linux.go:653-668`).
-- `len(suspends) != len(suspended)` (`:1001`) counts only **unsettled** suspends.
+- It reads the three new suffixes beside the suspend records (`reboot_inventory_linux.go:658-673`).
+- `len(suspends) != len(suspended)` (`:1014`) counts only **unsettled** suspends.
 - It accepts a **settled abort**: intent, abort intent, aborted receipt.
-  - The receipt's runtime identity must match `prepared` and `launched`, as `:1013-1016` does for a
+  - The receipt's runtime identity must match `prepared` and `launched`, as `:1032-1035` does for a
     source exit.
   - The store must have no entry for the checkpoint ID.
   - Edges: abort intent → suspend intent → source route, and aborted → abort intent (the edge style
-    of `:1018-1019`).
+    of `:1037-1038`).
   - The owner is then the ordinary owner that was running at the reboot. Existing reboot retirement
     applies.
 - It accepts a **settled failure**: intent and `.suspend-failed.json`, with the removed residue
@@ -698,7 +698,7 @@ exists, and their slices record that gap instead of using the fault build.
 
 | Slice | Content | Tests | Lab evidence |
 | --- | --- | --- | --- |
-| **S0** facts, test only | `classifySuspendResidue` and its DTOs, unused. A table of **every** return after `persistent_checkpoint_manager.go:204` and `checkpoint_backend_linux.go:171`, each mapped to its expected class. Fake backends extend `TestCheckpointPauseAndSnapshotFailureIsFinalAndNamed` (`internal/hostruntime/checkpoint_backend_linux_test.go:274`). The publication boundaries come from the store's `boundaryFault` points (`internal/checkpoint/store.go:609`, `:633`, `:637`, `:649`, `:654`) → R2 | Each return point gets its class. Mutants: drop the stage check, drop the provenance check, accept `nlink > 1`, treat a readable pidfd as alive, accept a residue name outside the fixed set; each is killed by a named test | Real-Firecracker v1.16.0 pins (lab window, Q3): (a) `Inspect` after a cut `CreateFullSnapshot` answers only after the snapshot finishes; (b) `Paused` → `Resumed` after a completed and after a cut snapshot leaves the same PID and start ticks with the guest `Running`; (c) the `io.max` limit (lab-only `io` delegation override) makes the snapshot outlast the 30 s grant. Only if it cannot, the `-tags ckp105fault` build cuts the create after `Pause`; that evidence counts for S0 alone |
+| **S0** facts, test only | `classifySuspendResidue` and its DTOs, unused. A table of **every** return after `persistent_checkpoint_manager.go:204` and `checkpoint_backend_linux.go:170`, each mapped to its expected class. Fake backends extend `TestCheckpointPauseAndSnapshotFailureIsFinalAndNamed` (`internal/hostruntime/checkpoint_backend_linux_test.go:274`). The publication boundaries come from the store's `boundaryFault` points (`internal/checkpoint/store.go:609`, `:633`, `:637`, `:649`, `:654`) → R2 | Each return point gets its class. Mutants: drop the stage check, drop the provenance check, accept `nlink > 1`, treat a readable pidfd as alive, accept a residue name outside the fixed set; each is killed by a named test | Real-Firecracker v1.16.0 pins (lab window, Q3): (a) `Inspect` after a cut `CreateFullSnapshot` answers only after the snapshot finishes; (b) `Paused` → `Resumed` after a completed and after a cut snapshot leaves the same PID and start ticks with the guest `Running`; (c) the `io.max` limit (lab-only `io` delegation override) makes the snapshot outlast the 30 s grant. Only if it cannot, the `-tags ckp105fault` build cuts the create after `Pause`; that evidence counts for S0 alone |
 | **S1** typed failure, no state change | helper stages and `intent_retained`; the cause header on suspend 409; the node stops retrying and reports `suspend-failure`; CP column `suspend_failure` (migration part 1), `vmctl` field, alert; typed lifecycle-lookup answer | Unit tests: stage mapping and the header bound. Node tests: no `suspend` call after `intent_retained`; a 404 is dropped. PG tests: the report is recorded once, a second differing one is refused, a different node or project is refused. Skew: old CP, old node | A fault window on lab02 with the `io.max` method on a frozen release (not the fault build): the typed stage `snapshot_create`, one report, no 2 s loop, the alert fires, `helper probe rejected` is replaced by the typed answer |
 | **S2** read-only probe (built, §10.2) | helper probe route; node delivery behind the capability; CP probe and observed, the `suspend_recovery_required` transition for R2–R4 and unclassifiable (migration part 2) | Every class from S0 driven through real root records. Stale-challenge, wrong-scope and wrong-node grants refused. Authorization matrix: node B cannot probe node A's checkpoint, and project Y cannot read project X (`internal/httpapi/authz_node_matrix_integration_test.go`). An old helper's 404 is logged and changes nothing | The window from S1 (same `io.max` method), continued: the observation is R1 and its residue lists the two jail outputs. Nothing changes |
 | **S3** host abort (built, §10.3) | helper `suspend-abort` and lookup; projection, `Suspend` and `Publish` rules (§4.4); clock sync; the receipt | The crash matrix of §4.5 at every step, with a fake Firecracker for the API and a real root store and journal. Replay returns the receipt. An expired grant is refused before the journal. A stale observation is refused. Residue identity substituted (inode swap, a hard link, a symlink) is refused. A publication trace that appears between probe and abort is refused. A second suspend of the same source is admitted only after the receipt. Stop, delete, restart and helper shutdown of a settled-abort owner, both a create-operation owner and a resumed one, through the settled predicate (§4.4). An old projection refuses the new suffixes. Mutants: resume before removal; removal before the store-trace check; the replay exception applied without an abort intent; removal outside the fixed set; a missing object accepted without the intent; settled intent still counted in `sourceSeen` | — (a host-only slice; its lab evidence comes with S4) |
@@ -834,7 +834,9 @@ owner decisions of §8. It changes no guest and releases nothing.
   bounded `Inspect`, `checkpoint_suspend_recovery_live_linux.go`), then the durable half (S0), and
   classifies with `classifySuspendResidue`. The route `checkpoints/suspend-recovery-probe` answers
   `SuspendRecoveryObservation`, or 409 `suspend recovery probe undecided` while `Inspect` is
-  unanswered.
+  unanswered. A failed pidfd poll is also undecided, never an exit: the poll retries `EINTR`
+  (`pidfdExited`, `internal/hostruntime/pidfd_probe_linux.go`), because reading a pending signal as
+  an exit made a live owner look lost ([LNX-23](../security/findings-register.md#lnx-23)).
 - **Grant scope** `linux_checkpoint_suspend_recovery_probe`: the probe digest, the node, the
   suspend's node generation and the **suspend** operation. Added to the SEC-15 matrices: the
   executiongrant family matrix, the part 4 helper route matrix (a ninth route), and a part 5 test

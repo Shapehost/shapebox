@@ -24,7 +24,8 @@ var (
 // rotation state records as retired. Retirement compares the SPKI identity,
 // so a retired CA re-signed with the same key is refused as well. It returns
 // the trust set for the rotation commands and the current phase for the
-// rotation-stage metric.
+// rotation-stage metric. In staged and cut_over it also refuses an active CA
+// the phase does not allow (enrollment.CheckNodeCARotationConfiguration).
 func nodeCARotationStartup(ctx context.Context, db *sql.DB, trust *nodepki.TrustSet) (enrollment.NodeCATrust, string, error) {
 	active, verify, err := trust.Identities()
 	if err != nil {
@@ -44,6 +45,15 @@ func nodeCARotationStartup(ctx context.Context, db *sql.DB, trust *nodepki.Trust
 	}
 	phase, err := enrollment.NodeCARotationPhase(ctx, db)
 	if err != nil {
+		return enrollment.NodeCATrust{}, "", errNodeCARotationState
+	}
+	// OPS-05 K3: a staged rotation keeps its source CA active until the
+	// cut-over is recorded; after it the active CA is the source or the
+	// successor (design §2.7).
+	if err = enrollment.CheckNodeCARotationConfiguration(ctx, db, active); err != nil {
+		if errors.Is(err, enrollment.ErrNodeCACutoverNotRecorded) || errors.Is(err, enrollment.ErrNodeCANotInRotation) {
+			return enrollment.NodeCATrust{}, "", err
+		}
 		return enrollment.NodeCATrust{}, "", errNodeCARotationState
 	}
 	return enrollment.NodeCATrust{Active: active, VerifyOnly: verify}, phase, nil

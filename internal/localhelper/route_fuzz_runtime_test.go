@@ -34,6 +34,7 @@ var _ persistentRuntime = (*fuzzRuntime)(nil)
 var _ checkpointColdContainedRecoverer = (*fuzzRuntime)(nil)
 var _ runtimeSuspendRecoveryObserver = (*fuzzRuntime)(nil)
 var _ runtimeCheckpointDamageObserver = (*fuzzRuntime)(nil)
+var _ runtimeCheckpointDamageFencer = (*fuzzRuntime)(nil)
 var _ runtimeSuspendAborter = (*fuzzRuntime)(nil)
 var _ runtimeSuspendResidueDisposer = (*fuzzRuntime)(nil)
 var _ checkpointColdDisposer = (*fuzzRuntime)(nil)
@@ -518,6 +519,16 @@ func (f *fuzzRuntime) ProbeCheckpointRecovery(context.Context, hostruntime.Check
 func (f *fuzzRuntime) ProbeCheckpointDamage(context.Context, hostruntime.CheckpointDamageProbe) (r0 hostruntime.CheckpointDamageObservation, r1 error) {
 	f.reached("ProbeCheckpointDamage")
 	r1 = errFuzzRuntime
+	return
+}
+func (f *fuzzRuntime) FenceCheckpointDamageReceipt(context.Context, hostruntime.CheckpointDamageFenceCommand) (r0 hostruntime.ExecutedReceipt[hostruntime.CheckpointDamageFenceResult], r1 error) {
+	f.reached("FenceCheckpointDamageReceipt")
+	r1 = errFuzzRuntime
+	return
+}
+func (f *fuzzRuntime) LookupCheckpointDamageFence(context.Context, hostruntime.CheckpointDamageFenceCommand) (r0 hostruntime.CheckpointDamageFenceResult, r1 bool, r2 error) {
+	f.reached("LookupCheckpointDamageFence")
+	r2 = errFuzzRuntime
 	return
 }
 func (f *fuzzRuntime) AbortSuspendReceipt(context.Context, hostruntime.SuspendAbortCommand) (r0 hostruntime.ExecutedReceipt[hostruntime.SuspendAbortResult], r1 error) {

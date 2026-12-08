@@ -26,7 +26,7 @@ var rebootCollectionVersion2Sites = map[string]string{
 func TestRebootCollectionVersion2SitesNameAVariant(t *testing.T) {
 	version2 := regexp.MustCompile(`\.Version\s*[!=]=\s*2\b`)
 	seen := map[string]bool{}
-	for _, name := range []string{"reboot_collection.go", "reboot_collection_linux.go", "../machines/reboot_collection.go", "../machines/reboot_cleaned_owner.go", "../machines/reboot_deleted_owner.go"} {
+	for _, name := range []string{"reboot_collection.go", "reboot_collection_linux.go", "../machines/reboot_collection.go", "../machines/reboot_cleaned_owner.go", "../machines/reboot_deleted_owner.go", "../machines/reboot_checkpoint_deleted_owner.go"} {
 		raw, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

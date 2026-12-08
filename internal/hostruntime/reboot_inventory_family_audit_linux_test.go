@@ -51,10 +51,10 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
 	// The per-owner import allocation journal (CKP-06 R1).
 	importAllocationFamily: "",
+	// A completed checkpoint delete (CKP-102, design CD1).
+	checkpointCleanupFamily: "",
 	// Typed by the CKP-102 abort-closure adapter (#675): the cold recovery
-	// families wait for CKP-10 Q6, checkpoint-deletions for a
-	// checkpoint-deleted owner class.
-	checkpointCleanupFamily:              RecoveryRefusalCheckpointCleanupHistory,
+	// families wait for CKP-10 Q6.
 	"checkpoint-cold-recovery":           RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-disposal":           RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-launch-recovery":    RecoveryRefusalColdRecoveryHistory,
@@ -74,8 +74,6 @@ func rebootInventoryOwnerFamilyRefusal(family string) string {
 	switch {
 	case inventoryTransitionFamily(family):
 		return RecoveryRefusalTransitionHistory
-	case family == checkpointCleanupFamily:
-		return RecoveryRefusalCheckpointCleanupHistory
 	case inventoryColdRecoveryFamily(family):
 		return RecoveryRefusalColdRecoveryHistory
 	case inventoryRefusedOwnerFamilies[family] != "":

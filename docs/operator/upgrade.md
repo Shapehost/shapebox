@@ -717,6 +717,53 @@ plane admits and hands out an abort only for such a node; an older node agent
 never sees one. An older release refuses the `checkpoint_suspend_abort` key as
 an unknown field; remove it before a rollback.
 
+Migration `0096` (checkpoint damage fence, register
+[CKP-10](../security/findings-register.md#ckp-10) slice S2,
+[design §2.2](../design/checkpoint-damaged-recovery.md#22-damage-fence-the-abort-equivalent))
+adds the checkpoint states `damage_fencing` and `damage_fenced` to the
+`machine_checkpoints` state CHECK and to the unique `machine_checkpoint_active` index
+(rebuilt; every state of `0094` and `0095` is kept), the machine observed states `checkpoint_damaged`, `checkpoint_lost` and
+`awaiting_operator_disposal`, the outbox event type `machine.checkpoint_damaged`, the
+maintenance transition source `checkpoint_damage`, and the table
+`checkpoint_damage_fences`: one fence per checkpoint, its command immutable, its
+receipt and its tenant delete each written once, no DELETE or TRUNCATE (SQLSTATE
+`23514`), with the machine reboot fence trigger. It rewrites no row. An older control
+plane cannot start against the upgraded database. The decided `checkpoint_damage`
+periods are now floors: a configuration that shortened one of them (other than the plan
+expiry) is refused at start; remove or raise it before upgrading. Upgrade the control
+plane before the node agents: an older control plane answers the new node routes
+`/v1/nodes/checkpoints/damage-fence-next`, `-authorize` and `-complete` with 404 and the
+node does nothing. The helper routes `checkpoints/damage-fence` and
+`damage-fence-lookup` are new; an older helper answers 404, the fence stays pending and
+nothing changes. A helper of an older release refuses an owner whose
+`persistent-checkpoints/` holds a `.damage-fenced.json` record (fail closed), so do not
+roll a helper back past S2 while a fence exists ([checkpoint damage](checkpoint-damage.md)).
+
+Migration `0098` (reboot registration and collection of a checkpoint-deleted
+owner, register CKP-102 and CKP-118,
+[design](../design/reboot-checkpoint-deleted-owner.md) §10) adds the nullable
+column `machine_reboot_collections.checkpoint_cleanup_operation_id`
+(unique, referencing `machine_checkpoints(cleanup_operation_id)`), widens the
+one-authority check to four columns and adds the insert trigger
+`reboot_checkpoint_deleted_collection_authority`: such a row is admitted only
+for the completed checkpoint delete of a deleted, released, never fenced
+machine with no machine delete, ordinary cleanup, cold recovery or unreleased
+checkpoint hold. Once a checkpoint delete completed, its anchor row, every
+checkpoint row it pinned and their released holds are retained history: an
+`UPDATE` of the bound columns or a `DELETE` fails with SQLSTATE `23514` and
+constraint `machine_checkpoint_cleanup_history` (rows) or
+`machine_checkpoint_cleanup_release_history` (holds), and a `TRUNCATE` of
+`machine_checkpoints` or `machine_checkpoint_reservations` with
+`retained_history_truncate`. No product path writes those rows after the
+completion. The deleted-owner collection trigger of 0086 is replaced to also
+admit a released `suspend_disposed` checkpoint (CKP-118). It rewrites no row.
+An older control plane cannot start against the upgraded database. Upgrade the
+control plane before the helper: an older control plane refuses the
+checkpoint-deleted owner through the cleaned-owner rule, and an older helper
+refuses `checkpoint-deletions` by name (`checkpoint_cleanup_history`). As for a
+machine delete, complete every pending checkpoint delete before registering a
+root (`checkpoint_deletion_pending` otherwise).
+
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
 control plane first: a D1 control plane accepts such an owner without binding
@@ -815,6 +862,9 @@ commands changed. No migration and no wire change.
   without `deleted_owner`, so the command hash no longer matches and its
   grants and completion are refused. Such a collection stalls, closed, until
   the control plane is upgraded again.
+- **Checkpoint-deleted-owner collection (CKP-102 CD2).** The same holds for
+  the `checkpoint_deleted_owner` variant: an older helper refuses it, and an
+  older control plane cannot hash a stored command that carries it.
 - **Preflight digest version 2 (one-time break for helper transitions).** A
   helper with the self-relative preflight digest
   ([design](../m5-transition-preflight-digest.md#6-the-implemented-contract-b))

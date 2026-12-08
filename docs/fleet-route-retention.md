@@ -27,7 +27,7 @@ Paths without a directory are in `internal/hostruntime/`.
   2. the **anchor of the reboot inventory**: every owner-private record of
      operation `X` binds `routes[X]`;
   3. a **control-plane obligation**: CP reboot ownership needs a graph
-     route for every incarnation the CP knows (`internal/machines/reboot_ownership.go:166-193`).
+     route for every incarnation the CP knows (`internal/machines/reboot_ownership.go:188-215`).
   Deleting `fleet/X.json` would let a replayed command re-admit `X`, and
   would make every reboot registration of that root refuse.
 - **Proposal: retire, then unlink.** Copy a dead non-owner route, byte for
@@ -46,7 +46,7 @@ Paths without a directory are in `internal/hostruntime/`.
     its delete receipt (`fleet.go:386-394`);
   - graph validation and collection assume every route node sits at
     `fleet/<op>.json` (`internal/hostruntime/reboot_retirement.go:319`,
-    `internal/hostruntime/reboot_collection.go:256`, `reboot_collection_linux.go:577-581`);
+    `internal/hostruntime/reboot_collection.go:262`, `reboot_collection_linux.go:584-588`);
   - **the 2,048-entry cap is today the only backstop for the reboot
     inventory's 16,384-entry bound.** Route retention relocates files and
     removes none. Without a new backstop, a node would keep admitting
@@ -108,12 +108,12 @@ and W6 create non-owner routes, the only possible victims.
 
 | # | Reader | What it needs | Safe if retired? |
 | --- | --- | --- | --- |
-| R11 | Inventory walk (`reboot_inventory_linux.go:87-103`) | `fleet/<id>` or `fleet/<id>.json` at depth 1. Under `fleet/O/`, only supported families (`:468`, `:497-514`). | **No.** `retired-routes` is an unsupported family, so the walk refuses. It must be added. |
+| R11 | Inventory walk (`reboot_inventory_linux.go:87-103`) | `fleet/<id>` or `fleet/<id>.json` at depth 1. Under `fleet/O/`, only supported families (`:468`, `:494-514`). | **No.** `retired-routes` is an unsupported family, so the walk refuses. It must be added. |
 | R12 | Route consumption (`reboot_inventory_linux.go:290-317`) | Each `fleet/<id>.json` decoded as `RecoveryFleetRoute`, with owner claimed (`:302`) and owner route present (`:314-317`). | The owner route is never retired. Non-owner routes must be read from the union of live and retired forms. |
-| R13 | Owner records bound to `routes[X]`: persistent journal (`reboot_inventory_linux.go:557`), prepared ownership (`:591`), route closure loop (`:885-931`), restart lineage (`:986-990`), suspend source (`:1011-1014`), guest exec (`reboot_inventory_exec_linux.go:40`, `:161`), ordinary resume (`reboot_inventory_ordinary_resume_linux.go:243-244`, alias checks `:274`, `:328`, `:476`, `:527`), resume retirement (`reboot_inventory_resume_retirement_linux.go:157-158`, `:192`), ordinary cleanup (`reboot_inventory_ordinary_cleanup_linux.go:134`, `:173`), tenant network (`reboot_inventory_network_linux.go:99`), qualification pool (`reboot_inventory_qualification_pool_linux.go:54`) | `routes[X]` for every operation an owner record names. Edges point to `fleet/X.json` (`internal/hostruntime/reboot_inventory_linux.go:892`, `:898`, `:924`, `:926`, `:982`, `:1018`; exec `internal/hostruntime/reboot_inventory_exec_linux.go:48`, `:166`). | **No**, unless `routes` is the union and every edge targets the route node's real path. Some `alias` checks test for *presence* (for example `reboot_inventory_ordinary_resume_linux.go:274`), so they must use the union too. Otherwise a retired alias reads as "never routed". |
+| R13 | Owner records bound to `routes[X]`: persistent journal (`reboot_inventory_linux.go:562`), prepared ownership (`:596`), route closure loop (`:898-944`), restart lineage (`:999-1003`), suspend source (`:1030-1033`), guest exec (`reboot_inventory_exec_linux.go:40`, `:161`), ordinary resume (`reboot_inventory_ordinary_resume_linux.go:243-244`, alias checks `:274`, `:328`, `:476`, `:527`), resume retirement (`reboot_inventory_resume_retirement_linux.go:157-158`, `:192`), ordinary cleanup (`reboot_inventory_ordinary_cleanup_linux.go:134`, `:173`), tenant network (`reboot_inventory_network_linux.go:99`), qualification pool (`reboot_inventory_qualification_pool_linux.go:54`) | `routes[X]` for every operation an owner record names. Edges point to `fleet/X.json` (`internal/hostruntime/reboot_inventory_linux.go:905`, `:911`, `:937`, `:939`, `:995`, `:1037`; exec `internal/hostruntime/reboot_inventory_exec_linux.go:48`, `:166`). | **No**, unless `routes` is the union and every edge targets the route node's real path. Some `alias` checks test for *presence* (for example `reboot_inventory_ordinary_resume_linux.go:274`), so they must use the union too. Otherwise a retired alias reads as "never routed". |
 | R14 | Graph validation, `RecoveryGraph.wellFormed` (`internal/hostruntime/reboot_retirement.go:127`, `:131`, `:316-335`) | A `fleet` node has a `Route` **and** the path `fleet/<op>.json` (`:319`). The owner route's hash must equal `owner.RouteSHA256` (`:329-333`). Any other node must sit under `fleet/<owner>/` (`:335`). | **No.** It must accept a route node at `fleet/<owner>/retired-routes/<op>.json` with `op != owner`. The CP runs the same code (`internal/machines/reboot_retirement.go:74`, `ValidFor`), so **the CP must be upgraded first** (§6). |
-| R15 | **CP reboot ownership** (`internal/machines/reboot_ownership.go:72-82`, `:166-193`, `:195-211`) | Every node with a `Route` counts, keyed by `OperationID`, and a duplicate refuses (`:78-80`). Every `machine_incarnations` row on the node needs a route of the right owner (`:180-184`). The counts must match (`:193`). Each command digest must equal the route's, and a non-owner command must name the route's owner as its disk owner (`:205-212`). | **Only with relocation.** Plain deletion fails `:180`, because the incarnation stays in the CP forever. With relocation the retired copy is the `Route` node. **Exactly one `Route` node per operation**, or `:78` refuses (§3.3). No CP code change, only the shared validator (R14). |
-| R16 | Reboot collection: subgraph (`internal/hostruntime/reboot_collection.go:254-259`), resources (`reboot_collection_linux.go:585-594`), tops (`internal/hostruntime/reboot_collection_linux.go:700-711`) | Route nodes must sit at `fleet/<op>.json`. Each selected operation is walked and renamed as `fleet/<id>.json`. | **No.** A retired route node must be accepted under `fleet/<owner>/` and moved with the owner directory. Tops and resource walks must list only live routes. `SelectedOperationIDs` keeps its meaning (all graph routes, B14), so the node derives the path from the graph node, not from the ID. |
+| R15 | **CP reboot ownership** (`internal/machines/reboot_ownership.go:77-87`, `:188-215`, `:217-233`) | Every node with a `Route` counts, keyed by `OperationID`, and a duplicate refuses (`:83-85`). Every `machine_incarnations` row on the node needs a route of the right owner (`:202-206`). The counts must match (`:215`). Each command digest must equal the route's, and a non-owner command must name the route's owner as its disk owner (`:227-234`). | **Only with relocation.** Plain deletion fails `:202`, because the incarnation stays in the CP forever. With relocation the retired copy is the `Route` node. **Exactly one `Route` node per operation**, or `:83` refuses (§3.3). No CP code change, only the shared validator (R14). |
+| R16 | Reboot collection: subgraph (`internal/hostruntime/reboot_collection.go:260-265`), resources (`reboot_collection_linux.go:592-601`), tops (`internal/hostruntime/reboot_collection_linux.go:707-718`) | Route nodes must sit at `fleet/<op>.json`. Each selected operation is walked and renamed as `fleet/<id>.json`. | **No.** A retired route node must be accepted under `fleet/<owner>/` and moved with the owner directory. Tops and resource walks must list only live routes. `SelectedOperationIDs` keeps its meaning (all graph routes, B14), so the node derives the path from the graph node, not from the ID. |
 | R17 | Multi-generation v3 (proposed; gated off at `internal/hostruntime/reboot_retirement.go:240`, `:421`; [design](design/multi-generation-reboot-contract.md) §4.5, §4.6) | `collected` lists "the route `fleet/<op>.json`" (`docs/design/multi-generation-reboot-contract.md:697`). `undelivered` requires that no node path names the op (`docs/design/multi-generation-reboot-contract.md:632-634`). | Transition operations are kept (K5), so nothing changes now. This is **an obligation on the v3 step-6 PR**: accept either route path, once transition routes become victims. |
 
 ### 1.4 Verifiers, tools and observers
@@ -135,7 +135,7 @@ hold. Each is checked under the locks in §2.1.
 | --- | --- | --- | --- |
 | D1 | **Live, non-owner route.** `fleet/X.json` is valid in `f.entries()`, and `X != O`. Either no `fleet/O/retired-routes/X.json` exists, or it exists with bytes equal to the live file. In the second case this is a T1 midpoint, which the prune resumes at step 2, and the keep rules do not apply. | Owner routes carry the UID high-water mark (R8) and the inventory's `owner.RouteSHA256` (R14). | R1, R8, R12, R14 |
 | D2 | **Terminal record in `fleet/O`**, the same set as #592's D3: (a) `persistent/X.stopped.json` with `State == stopped`, `ValidObservation`, `Evidence.CleanupVerified` and the route's `CommandSHA256` (the drain verifier's own test, R18); (b) `persistent-checkpoints/X.checkpoint-stopped.json` plus `X.resume-exited.json` (`checkpoint_stop.go:122-133`); (c) a suspend receipt `S` that passes `SuspendResult.ValidateFor`, with `Command.Source.StartOperationID == X` and a recorded `SourceExit`. | The runtime exited and its cleanup was verified. No command reserves capacity for it (R7, R9). | R4, R7, R9, R18 |
-| D3 | **Superseded.** A later operation of `O` has a launch record: a restart successor `persistent-lineage/X.successor.json` with all five phases (`reboot_inventory_linux.go:863-901`), or a resume or transition resume of `S`'s checkpoint with a resumed receipt. | The CP's `current_operation_id` has moved past `X`. CP commands name the current operation, or (for a resume) its suspended source, which K3 and K4 keep. | R4 |
+| D3 | **Superseded.** A later operation of `O` has a launch record: a restart successor `persistent-lineage/X.successor.json` with all five phases (`reboot_inventory_linux.go:876-914`), or a resume or transition resume of `S`'s checkpoint with a resumed receipt. | The CP's `current_operation_id` has moved past `X`. CP commands name the current operation, or (for a resume) its suspended source, which K3 and K4 keep. | R4 |
 | D4 | **No in-flight authority.** This is #592's D4 unchanged: every session map in `PersistentFleet` is empty (`fleet.go:43-59`). `f.checkpointActivities[O] == nil`, `snapshotOwnerPending(O)` is false (`persistent_snapshot_store.go:340`), `guestExecPending()` is false (`internal/hostruntime/guest_exec.go:439`), `checkpointLifecycleFence(fleet/O)` passes (`checkpoint_lifecycle_fence.go:15`), and `persistent-restarts/` is empty. | No command is preparing anything for `O` while the prune runs. | R3, R4, R5 |
 | D5 | **No receipt keyed by `X`.** No `persistent-deletions/X.receipt.json` exists (R9). No snapshot record names `X` as its source (`persistent_snapshot_store.go:258`; a pending one is also excluded by D4's `snapshotOwnerPending`). | Accounting and snapshot lookups go through the route by ID. | R4, R9 |
 | D6 | **Pool clear (restricted only).** If the route's mode is `restricted_ipv4_egress`, the pool holds no record of `X`: it was never allocated, or #592 brought it to T4. The pool read happens under the pool lock. | #592's D2, its R2 guard and the inventory's tenant check need a route for every tenant pool ID (R22). | R13, R22 |
@@ -516,7 +516,7 @@ A restricted ordinary launch that the CP later stops leaves at least:
 - 4 `persistent/` records (`.intent`, `.started`, `.stop-intent`,
   `.stopped`; `persistent.go:195`, `:225`, `:341`, `:357`);
 - 2–3 `persistent-ownership/` records (`.prepared`, `.launched`, and
-  `.containment` for contained starts only, `persistent_linux.go:329`);
+  `.containment` for contained starts only, `persistent_linux.go:330`);
 - 2–3 `persistent-shutdown/` records (`<op>.intent`, then `<op>.request`
   and/or `<op>.fallback`; `persistent_shutdown.go:108`, `:164`,
   `persistent_shutdown_linux.go:90`, `:183`). The helper's stop handler
@@ -538,9 +538,9 @@ These are estimates. The implementation PR must measure files per launch
 on the long-run fixture.
 
 **Found in review: two of these families are not inventoried at all
-today.** `inventorySupportedFamily` (`reboot_inventory_linux.go:497-514`)
+today.** `inventorySupportedFamily` (`reboot_inventory_linux.go:494-514`)
 lists neither `persistent-shutdown` nor `persistent-deletions`, so the walk
-refuses any root holding them as `unsupported_family` (`:481`). Every
+refuses any root holding them as `unsupported_family` (`:478`). Every
 owner that the CP has stopped while running (`StopAuthorized`) or deleted
 has one of them. Today that refusal, not the entry bound, is what stops
 reboot registration of such a root. It is a separate gap from route
@@ -589,7 +589,7 @@ from them, and each has only a read cap):
 - `persistent-ownership/` (`.prepared` is never removed, see #592 R13);
 - `persistent/`;
 - `persistent-lineage/`;
-- `persistent-checkpoints/` (≤ 8,192 names, `checkpoint_projection.go:190`);
+- `persistent-checkpoints/` (≤ 8,192 names, `checkpoint_projection.go:208`);
 - `persistent-deletions/`;
 - `guest-exec/` and `guest-exec-jobs/`, unless exec retention
   ([exec-request-retention.md](exec-request-retention.md)) covers them;
@@ -615,11 +615,11 @@ design). Root-level directories outside `fleet/` are already covered:
    owner's disk count as retained again, so admission refuses with
    `ErrBusy`. Fix: D5 and K4.
 3. **Path-shaped route assumptions.** Graph validation
-   (`internal/hostruntime/reboot_retirement.go:319`), collection (`internal/hostruntime/reboot_collection.go:256`,
+   (`internal/hostruntime/reboot_retirement.go:319`), collection (`internal/hostruntime/reboot_collection.go:262`,
    `reboot_collection_linux.go:577-581`, `:687-689`) and every inventory
    edge literal assume a route sits at `fleet/<op>.json`. The CP refuses
-   both a missing route (`internal/machines/reboot_ownership.go:180`) and a
-   duplicated route node (`:78`). Fix: R11–R16, the single-route-node
+   both a missing route (`internal/machines/reboot_ownership.go:202`) and a
+   duplicated route node (`:83`). Fix: R11–R16, the single-route-node
    rule, and the CP-first rollout.
 4. **The 2,048 cap is the inventory's only backstop** (§7). Fix: a root
    history budget at admission, in the same PR.

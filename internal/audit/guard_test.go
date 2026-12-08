@@ -42,6 +42,8 @@ var operationSites = map[string]string{
 	"internal/machines/checkpoint_prelaunch.go machine.checkpoint.abort":                                                 "checkpoint.resume.abort",
 	"internal/machines/checkpoint_suspend_abort.go machine.checkpoint.suspend_abort":                                     "checkpoint.suspend.abort",
 	"internal/machines/checkpoint_cleanup.go machine.checkpoint.delete":                                                  "checkpoint.machine.delete",
+	"internal/machines/checkpoint_damage_fence.go machine.checkpoint.damage-fence":                                       "checkpoint.damage.fence",
+	"internal/machines/checkpoint_damage_fence.go machine.checkpoint.delete":                                             "checkpoint.machine.delete via internal/machines/checkpoint_cleanup.go deleteDamagedCheckpointMachine",
 	"internal/machines/publication_restore_abort.go machine.restore.abort":                                               "publication.restore.abort; publication.restore.failed via internal/machines/publication_restore_failure.go requestPublicationRestoreAbort",
 	"internal/machines/publication_restore.go machine.restore.publication":                                               "publication.restore",
 	"internal/machines/publication_cancel.go snapshot.publish.cancel":                                                    "publication.cancel",
@@ -74,6 +76,7 @@ var operationSites = map[string]string{
 	"internal/machines/reboot_collection.go machine.reboot.collect":                                                      "reboot.collect",
 	"internal/machines/reboot_cleaned_owner.go machine.reboot.collect":                                                   "reboot.collect",
 	"internal/machines/reboot_deleted_owner.go machine.reboot.collect":                                                   "reboot.collect",
+	"internal/machines/reboot_checkpoint_deleted_owner.go machine.reboot.collect":                                        "reboot.collect",
 }
 
 // operationInsert matches an operations insert in any letter case and

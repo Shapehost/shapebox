@@ -118,7 +118,7 @@ func (d *Driver) wait(ctx context.Context, timeout time.Duration, probe func() (
 	}
 }
 
-var terminalMachine = []string{"deleted", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered"}
+var terminalMachine = []string{"deleted", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered", "checkpoint_damaged", "checkpoint_lost", "awaiting_operator_disposal"}
 
 func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time.Duration) (machines.Machine, error) {
 	var m machines.Machine
@@ -137,7 +137,7 @@ func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time
 	return m, e
 }
 
-var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_retryable", "resume_recovering", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "cleaning", "suspend_recovery_required", "suspend_disposed", "suspend_aborting", "suspend_aborted"}
+var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_retryable", "resume_recovering", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "cleaning", "suspend_recovery_required", "suspend_disposed", "suspend_aborting", "suspend_aborted", "damage_fencing", "damage_fenced"}
 
 func (d *Driver) waitCheckpoint(ctx context.Context, id, state string) (machines.CheckpointOperation, error) {
 	var c machines.CheckpointOperation
