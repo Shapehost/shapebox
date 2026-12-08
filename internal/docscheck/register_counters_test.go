@@ -556,18 +556,30 @@ func rowOf(id string) func(string) bool {
 }
 
 // withRowsAdded returns the register with one new open row inserted after
-// each named row. Each new row copies its neighbour with a fresh ID, as a PR
-// that adds a finding does, and touches no counter.
+// each key row, in the group named by its value. Each new row copies its
+// neighbour with a fresh ID (one above the group's highest), as a PR that
+// adds a finding does, and touches no counter.
 func withRowsAdded(lines []string, find func(func(string) bool) int, after map[string]string) string {
 	edited := append([]string(nil), lines...)
+	next := map[string]int{}
+	for _, l := range lines {
+		if m := findingRowRE.FindStringSubmatch(l); m != nil {
+			n, _ := strconv.Atoi(strings.TrimPrefix(m[2], m[3]+"-"))
+			if n >= next[m[3]] {
+				next[m[3]] = n + 1
+			}
+		}
+	}
 	// Insert from the bottom up so earlier indexes stay valid.
 	type ins struct {
 		at  int
 		row string
 	}
 	var all []ins
-	for prev, id := range after {
+	for prev, group := range after {
 		i := find(rowOf(prev))
+		id := fmt.Sprintf("%s-%d", group, next[group])
+		next[group]++
 		row := strings.Replace(lines[i], `<a name="`+strings.ToLower(prev)+`"></a>**`+prev+`**`, `<a name="`+strings.ToLower(id)+`"></a>**`+id+`**`, 1)
 		all = append(all, ins{i + 1, row})
 	}
@@ -583,7 +595,7 @@ func withRowsAdded(lines []string, find func(func(string) bool) int, after map[s
 // strict check (register_counts.py --check) reports each stale counter.
 func TestRegisterCountersAddedRowsPassUnlessStrict(t *testing.T) {
 	lines, find := registerLines(t)
-	edited := withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC-998", "TST-001": "TST-998"})
+	edited := withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC", "TST-001": "TST"})
 	if p := counterFailures(edited, false); len(p) != 0 {
 		t.Fatalf("non-strict: problems %q, want none", p)
 	}
@@ -617,7 +629,7 @@ func TestRegisterRowErrorsFailWithoutStrict(t *testing.T) {
 		{"unknown status", edit(sec01, " | open | ", " | closed | "), fmt.Sprintf("findings-register.md:%d: status \"closed\" does not start with one of", sec01+1)},
 		{"anchor", edit(sec01, `<a name="sec-01">`, `<a name="sec-1">`), fmt.Sprintf("findings-register.md:%d: anchor \"sec-1\" is not \"sec-01\"", sec01+1)},
 		{"duplicate id", edit(tst001, `<a name="tst-001"></a>**TST-001**`, `<a name="sec-01"></a>**SEC-01**`), fmt.Sprintf("findings-register.md:%d: SEC-01 is also defined at line %d", tst001+1, sec01+1)},
-		{"wrong section", withRowsAdded(lines, find, map[string]string{"TST-001": "SEC-998"}), fmt.Sprintf("findings-register.md:%d: SEC row sits under the TST section", tst001+2)},
+		{"wrong section", withRowsAdded(lines, find, map[string]string{"TST-001": "SEC"}), fmt.Sprintf("findings-register.md:%d: SEC row sits under the TST section", tst001+2)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -659,7 +671,7 @@ func TestRegisterCountsScriptAgrees(t *testing.T) {
 	changed[sec01] = strings.Replace(lines[sec01], " | open | ", " | fixed · review | ", 1)
 	inputs := map[string]string{
 		"real":       real,
-		"added rows": withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC-998", "GOV-01": "GOV-998", "TST-001": "TST-998"}),
+		"added rows": withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC", "GOV-01": "GOV", "TST-001": "TST"}),
 		"status":     strings.Join(changed, "\n"),
 	}
 	dir := t.TempDir()
