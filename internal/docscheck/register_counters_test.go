@@ -737,9 +737,9 @@ func TestRegisterCountsScriptAgrees(t *testing.T) {
 	changed := append([]string(nil), lines...)
 	changed[sec01] = strings.Replace(lines[sec01], " | open | ", " | fixed · review | ", 1)
 	inputs := map[string]string{
-		"real":       real,
-		"added rows": withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC", "GOV-01": "GOV", "TST-001": "TST"}),
-		"status":     strings.Join(changed, "\n"),
+		"real":        real,
+		"added rows":  withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC", "GOV-01": "GOV", "TST-001": "TST"}),
+		"status":      strings.Join(changed, "\n"),
 		"missing key": regexp.MustCompile(`(?m)^(- Status:.*?) · accepted-risk-proposed: \*\*\d+\*\*`).ReplaceAllString(real, "$1"),
 	}
 	if inputs["missing key"] == real {
@@ -925,9 +925,9 @@ func TestRegisterCountersHandCountedFixture(t *testing.T) {
 		t.Fatalf("stale fixture: non-strict problems %q, want none", p)
 	}
 	// Every counter on the stale fixture is wrong: 4 severity + 5 status +
-	// 4 category (test-infra missing) + 2 + 4 group rows x 11 + Total 11 +
-	// 3 sections + 2 review-section counts.
-	if got, n := counterFailures(stale, true), 4+5+4+2+4*11+11+3+2; len(got) != n {
+	// 4 category (test-infra missing) + 2 found-by-review + 4 group rows x 10
+	// columns + 10 Total columns + 3 sections + 2 review-section counts.
+	if got, n := counterFailures(stale, true), 4+5+4+2+4*10+10+3+2; len(got) != n {
 		t.Errorf("stale fixture: %d strict failures, want %d:\n%s", len(got), n, strings.Join(got, "\n"))
 	}
 
