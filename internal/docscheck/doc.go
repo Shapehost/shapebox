@@ -38,9 +38,10 @@
 // TestRegisterCounters checks every finding row of the register (every table
 // row under "## Register" other than a header or separator must be one; seven
 // cells, a known severity, status and category, an anchor equal to the
-// lower-case ID, an ID zero-padded to its group's usual width, a unique ID,
-// the row under its own group's section) and recounts the
-// rows (status, group from the ID prefix, severity, category and the
+// lower-case ID, an ID zero-padded to the width of its group's
+// lowest-numbered ID (SEC-01, TST-003, CKP-114), a unique ID, the row under
+// its own group's section) and recounts the rows (status, group from the ID
+// prefix, severity, category and the
 // "· review" marker) against each counter: the Summary Severity, Status and
 // Category lines, every group row and the Total row, each section's
 // "N findings." line and the found-by-review fixed and open counts in Summary

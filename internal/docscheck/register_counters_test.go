@@ -210,32 +210,27 @@ type rowID struct {
 }
 
 // idWidthProblems checks that each ID's number is zero-padded to its group's
-// usual width, the most common digit count in the group (2, or 3 for TST
-// today; the smaller on a tie): SEC-01, TST-003, CKP-114. Taking the most
-// common width means one typo (SEC-1) cannot redefine it.
+// width: the digit count of the group's lowest-numbered ID (CKP-01 gives 2,
+// TST-001 gives 3; of two rows with the lowest number, the longer). IDs
+// above the padding keep all their digits, so CKP-114 passes while CKP-003
+// and TST-03 fail. The lowest ID does not change as a group grows, so the
+// width never flips (a most-common-width rule would flip CKP at CKP-200).
 func idWidthProblems(ids []rowID) []string {
-	counts := map[string]map[int]int{}
+	type low struct{ n, width int }
+	lowest := map[string]low{}
 	for _, r := range ids {
-		if counts[r.group] == nil {
-			counts[r.group] = map[int]int{}
+		n, _ := strconv.Atoi(r.digits)
+		l, ok := lowest[r.group]
+		if !ok || n < l.n || (n == l.n && len(r.digits) > l.width) {
+			lowest[r.group] = low{n, len(r.digits)}
 		}
-		counts[r.group][len(r.digits)]++
-	}
-	usual := map[string]int{}
-	for g, c := range counts {
-		best := 0
-		for w, n := range c {
-			if best == 0 || n > c[best] || (n == c[best] && w < best) {
-				best = w
-			}
-		}
-		usual[g] = best
 	}
 	var problems []string
 	for _, r := range ids {
 		n, _ := strconv.Atoi(r.digits)
-		if want := fmt.Sprintf("%0*d", usual[r.group], n); r.digits != want {
-			problems = append(problems, fmt.Sprintf("findings-register.md:%d: ID %s-%s is malformed: want %s-%s (%d-digit IDs, as the other %s rows)", r.line, r.group, r.digits, r.group, want, usual[r.group], r.group))
+		l := lowest[r.group]
+		if want := fmt.Sprintf("%0*d", l.width, n); r.digits != want {
+			problems = append(problems, fmt.Sprintf("findings-register.md:%d: ID %s-%s is malformed: want %s-%s (%d-digit padding, as the lowest %s ID %s-%0*d)", r.line, r.group, r.digits, r.group, want, l.width, r.group, r.group, l.width, l.n))
 		}
 	}
 	return problems
@@ -808,6 +803,69 @@ func TestRealRegisterHasOnlyFindingRows(t *testing.T) {
 	}
 }
 
+// withManyRows returns the register with n new rows after prev, copies of
+// it with fresh IDs above its group's highest, as n PRs adding findings do.
+func withManyRows(lines []string, find func(func(string) bool) int, prev string, n int) string {
+	m := findingRowRE.FindStringSubmatch(lines[find(rowOf(prev))])
+	group, width := m[3], len(prev)-len(m[3])-1
+	next := 0
+	for _, l := range lines {
+		if r := findingRowRE.FindStringSubmatch(l); r != nil && r[3] == group {
+			if k, _ := strconv.Atoi(strings.TrimPrefix(r[2], group+"-")); k >= next {
+				next = k + 1
+			}
+		}
+	}
+	i := find(rowOf(prev))
+	old := `<a name="` + strings.ToLower(prev) + `"></a>**` + prev + `**`
+	rows := make([]string, n)
+	for j := range rows {
+		id := fmt.Sprintf("%s-%0*d", group, width, next+j)
+		rows[j] = strings.Replace(lines[i], old, `<a name="`+strings.ToLower(id)+`"></a>**`+id+`**`, 1)
+	}
+	edited := append(append(append([]string(nil), lines[:i+1]...), rows...), lines[i+1:]...)
+	return strings.Join(edited, "\n")
+}
+
+// TestIDWidthDoesNotFlipAsAGroupGrows: the width comes from the group's
+// lowest-numbered ID, so a group with more three-digit IDs (100..249) than
+// two-digit ones (01..99) keeps its two-digit width, and malformed IDs still
+// fail.
+func TestIDWidthDoesNotFlipAsAGroupGrows(t *testing.T) {
+	var ids []rowID
+	add := func(group, digits string) { ids = append(ids, rowID{len(ids) + 1, group, digits}) }
+	for n := 1; n <= 249; n++ {
+		add("CKP", fmt.Sprintf("%02d", n))
+	}
+	for n := 1; n <= 150; n++ {
+		add("TST", fmt.Sprintf("%03d", n))
+	}
+	if p := idWidthProblems(ids); len(p) != 0 {
+		t.Fatalf("CKP-01..CKP-249 and TST-001..TST-150: problems %q, want none", p)
+	}
+	add("CKP", "003")
+	add("CKP", "7")
+	add("TST", "03")
+	add("TST", "0151")
+	got := strings.Join(idWidthProblems(ids), "\n")
+	for _, w := range []string{"ID CKP-003 is malformed: want CKP-03", "ID CKP-7 is malformed: want CKP-07", "ID TST-03 is malformed: want TST-003", "ID TST-0151 is malformed: want TST-151"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("missing %q in:\n%s", w, got)
+		}
+	}
+	if n := strings.Count(got, "\n") + 1; n != 4 {
+		t.Errorf("%d problems, want 4:\n%s", n, got)
+	}
+
+	// The same on the real register: 150 more three-digit CKP rows outnumber
+	// CKP-01..CKP-99 and must not make them malformed.
+	lines, find := registerLines(t)
+	grown := withManyRows(lines, find, "CKP-01", 150)
+	if p := counterFailures(grown, false); len(p) != 0 {
+		t.Fatalf("register with 150 more CKP rows: non-strict problems %q, want none", p)
+	}
+}
+
 // TestRegisterCountsScriptAgrees runs scripts/ci/register_counts.py on the
 // real register and on edited copies, and checks that the counters it writes
 // are exactly the ones this package computes (strict check passes), that
@@ -834,6 +892,7 @@ func TestRegisterCountsScriptAgrees(t *testing.T) {
 		"real":        real,
 		"added rows":  withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC", "GOV-01": "GOV", "TST-001": "TST"}),
 		"status":      strings.Join(changed, "\n"),
+		"grown group": withManyRows(lines, find, "CKP-01", 150),
 		"missing key": regexp.MustCompile(`(?m)^(- Status:.*?) · accepted-risk-proposed: \*\*\d+\*\*`).ReplaceAllString(real, "$1"),
 	}
 	if inputs["missing key"] == real {

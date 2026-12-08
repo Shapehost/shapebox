@@ -24,8 +24,9 @@ missing counter. Under "## Register" every table row other than a table's
 header and separator must be a finding row, so a row that lost its anchor or
 has a malformed ID fails instead of dropping out of the counts. A finding row
 needs seven cells, a known severity, status and category, an anchor equal to
-the lower-case ID, an ID zero-padded to its group's usual width, a unique ID
-and its own group's section. go test ./internal/docscheck runs the same per-row checks;
+the lower-case ID, an ID zero-padded to the width of its group's
+lowest-numbered ID, a unique ID and its own group's section.
+go test ./internal/docscheck runs the same per-row checks;
 with AGENTS_CLOUD_REGISTER_COUNTS_STRICT=1 it also compares every counter, and
 TestRegisterCountsScriptAgrees checks that this script and the Go test produce
 the same counters. Standard library only; Python 3.9+.
@@ -177,20 +178,24 @@ def parse_rows(lines):
 
 
 def id_width_problems(ids):
-    """Each ID's number must be zero-padded to its group's usual width (the most
-    common digit count in the group, 2 or 3 today): SEC-01, TST-003, CKP-114."""
-    widths = {}
+    """Each ID's number must be zero-padded to its group's width: the digit
+    count of the group's lowest-numbered ID (CKP-01 gives 2, TST-001 gives 3; of
+    two rows with the lowest number, the longer). IDs above the padding keep all
+    their digits, so CKP-114 passes while CKP-003 and TST-03 fail. The lowest ID
+    does not change as a group grows, so the width never flips."""
+    lowest = {}
     for _, g, digits in ids:
-        widths.setdefault(g, {}).setdefault(len(digits), 0)
-        widths[g][len(digits)] += 1
-    usual = {g: max(sorted(c), key=lambda w: c[w]) for g, c in widths.items()}
+        key = (int(digits), -len(digits))
+        if g not in lowest or key < lowest[g]:
+            lowest[g] = key
     problems = []
     for at, g, digits in ids:
-        want = "%0*d" % (usual[g], int(digits))
+        n, width = lowest[g][0], -lowest[g][1]
+        want = "%0*d" % (width, int(digits))
         if digits != want:
             problems.append(
-                "findings-register.md:%d: ID %s-%s is malformed: want %s-%s (%d-digit IDs, as the other %s rows)"
-                % (at, g, digits, g, want, usual[g], g)
+                "findings-register.md:%d: ID %s-%s is malformed: want %s-%s (%d-digit padding, as the lowest %s ID %s-%0*d)"
+                % (at, g, digits, g, want, width, g, g, width, n)
             )
     return problems
 
