@@ -222,23 +222,23 @@ func TestGuestExecRetirementReplayCompletesRenameDurability(t *testing.T) {
 	done.Receipt = &guestexec.RetirementReceipt{RetiredCount: 1, Version: 1, RetirementID: pending.Command.RetirementID, CommandSHA256: hash, OwnerOperationID: pending.Command.OwnerOperationID, Sequence: pending.Command.Sequence, RejectThroughUnix: pending.Command.RejectThroughUnix, CompletedAt: time.Now().UTC()}
 	dir := filepath.Join(m.p.Workspace, "exec-retirement")
 	injected := errors.New("injected directory fsync failure")
-	if e := writeExecRetirementWithSync(m.p.Workspace, pending, &done, func(path string) error {
-		if path == dir {
+	if e := writeExecRetirementWithSync(m.p.Workspace, pending, &done, func(f *os.File) error {
+		if f.Name() == dir {
 			return injected
 		}
-		return syncDir(path)
+		return syncJournalDir(f)
 	}); !errors.Is(e, injected) {
 		t.Fatal("missing injected failure", e)
 	}
-	if _, e := readExecRetirementWithSync(m.p.Workspace, func(string) error { return injected }); !errors.Is(e, injected) {
+	if _, e := readExecRetirementWithSync(m.p.Workspace, func(*os.File) error { return injected }); !errors.Is(e, injected) {
 		t.Fatal("replay success before durability", e)
 	}
 	calls := 0
-	state, e := readExecRetirementWithSync(m.p.Workspace, func(path string) error {
-		if path == dir {
+	state, e := readExecRetirementWithSync(m.p.Workspace, func(f *os.File) error {
+		if f.Name() == dir {
 			calls++
 		}
-		return syncDir(path)
+		return syncJournalDir(f)
 	})
 	if e != nil || state.Receipt == nil || calls != 1 {
 		t.Fatal("replay did not finish durability", calls, e)

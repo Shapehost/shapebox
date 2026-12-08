@@ -74,16 +74,8 @@ func execDecode(file *os.File, out any) error {
 	return file.Sync()
 }
 
-// execDirectory creates the guest exec journal directory and checks it
-// beneath the pinned workspace (createTrustedJournal). The returned path is
-// for the journal's writers; its readers reopen it by descriptor
-// (openExecJournal).
-func execDirectory(workspace string) (string, error) {
-	return createTrustedJournal(workspace, "guest-exec")
-}
-
-// openExecJournal opens the guest exec journal directory that execDirectory
-// returned beneath its pinned workspace (SEC-86).
+// openExecJournal opens the guest exec journal directory dir beneath its
+// pinned workspace (SEC-86).
 func openExecJournal(dir string) (*os.File, error) {
 	return openTrustedJournal(filepath.Dir(dir), filepath.Base(dir))
 }
