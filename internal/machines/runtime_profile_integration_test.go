@@ -5,8 +5,8 @@ package machines
 import (
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/qualificationtest"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/qualificationtest"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 	"strings"
 	"testing"
 )

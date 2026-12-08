@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/metrics/rulecheck"
-	"github.com/ccycv/agents-cloud/internal/snapshotstore"
+	"github.com/shapehost/shapebox/internal/metrics/rulecheck"
+	"github.com/shapehost/shapebox/internal/snapshotstore"
 )
 
 // The checked-in alert rules may reference only metrics and labels the node

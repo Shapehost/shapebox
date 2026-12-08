@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // SNP-33 crash matrices for node publication journal retention, following

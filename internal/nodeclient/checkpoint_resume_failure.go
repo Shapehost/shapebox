@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // resumeFailureReportTimeout bounds the best-effort CP report of a failed

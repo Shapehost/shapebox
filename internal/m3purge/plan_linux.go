@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/ccycv/agents-cloud/internal/m3teardown"
+	"github.com/shapehost/shapebox/internal/m3teardown"
 )
 
 // checkHost binds the host and refuses a teardown still running.

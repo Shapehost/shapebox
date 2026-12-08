@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
 	"reflect"
 	"strconv"
 	"strings"

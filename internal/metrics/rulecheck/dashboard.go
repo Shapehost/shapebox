@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/shapehost/shapebox/internal/metrics"
 )
 
 // DashboardOptions configures CheckDashboard.

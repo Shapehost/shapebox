@@ -13,7 +13,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/ccycv/agents-cloud/internal/labnetwork"
+	"github.com/shapehost/shapebox/internal/labnetwork"
 )
 
 func run() error {

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 func transitionObservationDiskFixture(t *testing.T, kind string) (*PersistentFleet, TransitionOwnershipObservationRequest, string) {

@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/scripts/lab/previewhostile"
+	"github.com/shapehost/shapebox/scripts/lab/previewhostile"
 )
 
 const (

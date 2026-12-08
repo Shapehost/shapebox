@@ -23,8 +23,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/userclient"
 	"github.com/coder/websocket"
 )
 

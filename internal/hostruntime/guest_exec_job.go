@@ -10,10 +10,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 // guestJobLimit bounds the helper's per-machine job start journal.

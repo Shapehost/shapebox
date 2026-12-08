@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestfile"
 )
 
 // guestFileInventoryFixture builds an inventory root whose owner holds the

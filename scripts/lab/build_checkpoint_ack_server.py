@@ -3,7 +3,7 @@
 import argparse, hashlib, json, os, pathlib, subprocess, tempfile, re
 def overlay(source):
     replacements = [
-        ('"github.com/ccycv/agents-cloud/internal/auth"', '"github.com/ccycv/agents-cloud/internal/auth"\n "github.com/ccycv/agents-cloud/scripts/lab/checkpointackbarrier"\n "github.com/ccycv/agents-cloud/scripts/lab/labidentity"'),
+        ('"github.com/shapehost/shapebox/internal/auth"', '"github.com/shapehost/shapebox/internal/auth"\n "github.com/shapehost/shapebox/scripts/lab/checkpointackbarrier"\n "github.com/shapehost/shapebox/scripts/lab/labidentity"'),
         ('flag.Parse()', 'ackDirectory := flag.String("checkpoint-ack-directory", "", "private lab ACK barrier directory")\n flag.Parse()'),
         ('\tserver := &http.Server{Addr: cfg.Listen, Handler: handler,',
          '\tif *ackDirectory == "" || cfg.DevLoopback || nodeStore == nil || executionSigner == nil || *previewEnabled || *desktopEnabled || *terminalEnabled || *fileStreamEnabled { return errors.New("lab ACK server requires isolated node TLS authority") }\n'

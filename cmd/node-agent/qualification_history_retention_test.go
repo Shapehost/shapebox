@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // The fatal path of docs/cp-qualification-row-retention.md §3 through whole

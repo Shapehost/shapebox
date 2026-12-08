@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/telemetry"
+	"github.com/shapehost/shapebox/internal/telemetry"
 )
 
 func TestHelperRequestContextContinuesOnlyValidTraceparent(t *testing.T) {

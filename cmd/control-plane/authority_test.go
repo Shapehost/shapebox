@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/metrics"
-	"github.com/ccycv/agents-cloud/internal/metrics/rulecheck"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/metrics"
+	"github.com/shapehost/shapebox/internal/metrics/rulecheck"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 const day = 24 * time.Hour

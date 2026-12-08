@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
 )
 
 // m5DeliveryUnitsDir holds the exact units this installer emits for an M5-shaped

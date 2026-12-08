@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // N3 (owner decision 2026-12-05; hostruntime interrupted_create_n3.go)

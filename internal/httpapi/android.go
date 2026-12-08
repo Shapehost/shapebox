@@ -1,8 +1,8 @@
 package httpapi
 
 import (
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/machines"
 	"net/http"
 	"strings"
 )

@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/enrollment"
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/noderelay"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
-	"github.com/ccycv/agents-cloud/internal/terminalrelay"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/noderelay"
+	"github.com/shapehost/shapebox/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/terminalrelay"
 	"github.com/coder/websocket"
 )
 

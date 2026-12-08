@@ -3,7 +3,7 @@
 package machines
 
 import (
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"strings"
 	"testing"
 	"time"

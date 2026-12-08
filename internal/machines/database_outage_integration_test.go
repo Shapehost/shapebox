@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
-	"github.com/ccycv/agents-cloud/internal/faultnet"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/faultnet"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )

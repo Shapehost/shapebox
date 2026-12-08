@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 )
 
 // sec15ReplayUnchanged runs replay twice and requires the recorded result

@@ -2,11 +2,11 @@ package httpapi
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/noderelay"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
-	"github.com/ccycv/agents-cloud/internal/terminalrelay"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/noderelay"
+	"github.com/shapehost/shapebox/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/terminalrelay"
 	"net/http"
 	"net/http/httptest"
 	"strings"

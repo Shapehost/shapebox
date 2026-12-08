@@ -6,12 +6,12 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
-	"github.com/ccycv/agents-cloud/internal/qualificationtest"
+	"github.com/shapehost/shapebox/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // otherProjectPublication drives one snapshot of a new machine in project

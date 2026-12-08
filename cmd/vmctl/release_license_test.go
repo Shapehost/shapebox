@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/release"
+	"github.com/shapehost/shapebox/internal/release"
 )
 
 // REL-04, the release-build default since 2026-12-06: `vmctl release verify` accepts a

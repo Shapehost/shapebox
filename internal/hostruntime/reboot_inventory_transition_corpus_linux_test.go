@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // transitionCorpusFixtures are accepted retained roots of every supported

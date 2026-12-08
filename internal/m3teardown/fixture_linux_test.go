@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/ccycv/agents-cloud/internal/idleexit"
+	"github.com/shapehost/shapebox/internal/idleexit"
 )
 
 // ---------- fake host ----------

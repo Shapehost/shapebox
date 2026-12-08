@@ -24,11 +24,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/enrollment"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )

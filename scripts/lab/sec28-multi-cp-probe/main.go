@@ -55,9 +55,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/bootstrapfile"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/bootstrapfile"
+	"github.com/shapehost/shapebox/internal/nodepki"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 

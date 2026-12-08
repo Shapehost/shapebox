@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
+	"github.com/shapehost/shapebox/internal/vmm/firecracker"
 )
 
 type options struct {

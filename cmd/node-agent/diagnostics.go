@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/diagnostics"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/diagnostics"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // nodeBundle is read-only: it does not open the node identity, take the node

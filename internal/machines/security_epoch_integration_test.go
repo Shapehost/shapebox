@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/enrollment"
 )
 
 // REL-05 A2/A3, CP side: the node's optional security_epoch report is stored by the

@@ -3,7 +3,7 @@ package previewrelay
 import (
 	"context"
 	"crypto/x509"
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/guestpreview"
 	"github.com/coder/websocket"
 	"io"
 	"net"

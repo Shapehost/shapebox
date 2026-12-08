@@ -1,6 +1,6 @@
 package m3purge
 
-import "github.com/ccycv/agents-cloud/internal/m3teardown"
+import "github.com/shapehost/shapebox/internal/m3teardown"
 
 type (
 	Record    = m3teardown.Record

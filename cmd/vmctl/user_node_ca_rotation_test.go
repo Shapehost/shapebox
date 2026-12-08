@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // OPS-05 K2b: vmctl user node-ca-rotation validates its flags before any

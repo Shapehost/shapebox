@@ -10,7 +10,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/ccycv/agents-cloud/internal/resiliencedrill"
+	"github.com/shapehost/shapebox/internal/resiliencedrill"
 )
 
 const usage = "usage: lab-resilience-drill catalog | template DRILL_ID | validate RECORD_FILE|-"

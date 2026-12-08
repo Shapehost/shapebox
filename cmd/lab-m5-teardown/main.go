@@ -15,7 +15,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/m3teardown"
+	"github.com/shapehost/shapebox/internal/m3teardown"
 )
 
 func main() {

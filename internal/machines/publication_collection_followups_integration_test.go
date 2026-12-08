@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 // expireLease is fixture-only time travel past the collection lease.

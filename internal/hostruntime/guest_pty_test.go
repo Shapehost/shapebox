@@ -5,9 +5,9 @@ package hostruntime
 import (
 	"context"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
-	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestpty"
 	"strings"
 	"testing"
 	"time"

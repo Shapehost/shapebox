@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 )
 
 // SEC-11: project B must never read, reference, learn about or remove a

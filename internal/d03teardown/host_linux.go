@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/idleexit"
-	"github.com/ccycv/agents-cloud/internal/legacylayout"
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/idleexit"
+	"github.com/shapehost/shapebox/internal/legacylayout"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
 type linuxHost struct{}

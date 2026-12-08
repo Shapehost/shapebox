@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 // checkpointNetworkCase is one owner's captured checkpoint-network journal

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/cprecovery"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/cprecovery"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 // expireGrace is fixture-only time travel: production grace is bounded to at

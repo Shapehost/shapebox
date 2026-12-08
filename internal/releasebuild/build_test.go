@@ -10,7 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
-	"github.com/ccycv/agents-cloud/internal/release"
+	"github.com/shapehost/shapebox/internal/release"
 	"io"
 	"os"
 	"path/filepath"

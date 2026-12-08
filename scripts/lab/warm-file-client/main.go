@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/userclient"
 	"github.com/coder/websocket"
 	"golang.org/x/sys/unix"
 )

@@ -4,7 +4,7 @@ package machines
 
 import (
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"reflect"
 	"strings"
 	"sync"

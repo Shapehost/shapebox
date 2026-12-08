@@ -1,7 +1,7 @@
 package guestpreviewbridge
 
 import (
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/guestpreview"
 	"strconv"
 	"strings"
 )

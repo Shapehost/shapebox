@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/idleexit"
+	"github.com/shapehost/shapebox/internal/idleexit"
 )
 
 const idleInvocation = "e85b5c2f29a54e8695d09a6502a75d00"

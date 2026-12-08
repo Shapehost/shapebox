@@ -55,7 +55,7 @@ import (
 	"path/filepath"
 	"reflect"
 
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
 // lossDecisionSHA256 is the SHA-256 of the coordinator's record of the user's

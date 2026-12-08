@@ -3,7 +3,7 @@ package checkpoint
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/networkprofile"
+	"github.com/shapehost/shapebox/internal/networkprofile"
 	"strings"
 	"testing"
 )

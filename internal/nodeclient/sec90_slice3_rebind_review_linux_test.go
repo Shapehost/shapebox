@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 )
 
 // sec90BoundHashAt is the node CA hash bound in dir's identity.json.

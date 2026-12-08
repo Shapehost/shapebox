@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/androidops"
-	"github.com/ccycv/agents-cloud/internal/desktoprelay"
+	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/desktoprelay"
 	"github.com/coder/websocket"
 )
 

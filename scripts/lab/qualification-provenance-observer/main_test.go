@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"os"
 	"path/filepath"
 	"strings"

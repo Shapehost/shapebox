@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // accountEvent is every stored column of one SEC-07 event except the chain

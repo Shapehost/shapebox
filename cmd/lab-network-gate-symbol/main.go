@@ -15,7 +15,7 @@ import (
 	"regexp"
 )
 
-const boundary = "github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork"
+const boundary = "github.com/shapehost/shapebox/internal/hostruntime.(*persistentSession).activateCheckpointNetwork"
 
 func run() error {
 	path := flag.String("binary", "", "pinned helper ELF")

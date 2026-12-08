@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 // exitedSourceBackend is the source backend of a running persistent machine as

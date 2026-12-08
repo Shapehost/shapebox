@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/desktoprelay"
-	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
-	"github.com/ccycv/agents-cloud/internal/noderelay"
+	"github.com/shapehost/shapebox/internal/desktoprelay"
+	"github.com/shapehost/shapebox/internal/filestreamrelay"
+	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/coder/websocket"
 )
 

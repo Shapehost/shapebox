@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
 // nodeHostStackSanction records the installed node's current host stack as

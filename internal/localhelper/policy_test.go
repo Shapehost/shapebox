@@ -1,7 +1,7 @@
 package localhelper
 
 import (
-	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/shapehost/shapebox/internal/installer"
 	"testing"
 	"time"
 )

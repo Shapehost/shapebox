@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
 )
 
 type blockingFileAndExec struct{ blockingGuestExecutor }

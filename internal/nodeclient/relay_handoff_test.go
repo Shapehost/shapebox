@@ -22,10 +22,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
-	"github.com/ccycv/agents-cloud/internal/terminalrelay"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/terminalrelay"
 	"github.com/coder/websocket"
 )
 

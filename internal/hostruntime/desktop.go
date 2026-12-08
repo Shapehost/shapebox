@@ -2,9 +2,9 @@ package hostruntime
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
-	"github.com/ccycv/agents-cloud/internal/guestdesktopbridge"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/guestdesktopbridge"
 	"net"
 	"sync"
 	"time"

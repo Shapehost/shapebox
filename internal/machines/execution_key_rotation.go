@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"sort"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 // MaxRetiredExecutionKeys bounds verification-only predecessors so a rotation

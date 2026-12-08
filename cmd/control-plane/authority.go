@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
-	"github.com/ccycv/agents-cloud/internal/metrics"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/metrics"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // Authority expiry (OPS-05 K0, docs/design/authority-key-rotation.md §1.1).

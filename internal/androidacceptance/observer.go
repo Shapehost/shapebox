@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/androidruntime"
 )
 
 // Readiness stages in order. "agent" means the guest agent or the Android

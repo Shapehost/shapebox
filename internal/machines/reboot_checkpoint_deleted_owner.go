@@ -27,8 +27,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Typed control-plane refusals of the checkpoint-deleted owner class (design

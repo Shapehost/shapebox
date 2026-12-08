@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // TestLifecycleBuildersValid runs every lifecycle, export and restore-abort

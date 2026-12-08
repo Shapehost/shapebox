@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/guestfile"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 func TestFileCancelAlreadyCommittedPrintsOriginalTerminalReceipt(t *testing.T) {

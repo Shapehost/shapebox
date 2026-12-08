@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
+	"github.com/shapehost/shapebox/internal/vmm/firecracker"
 )
 
 const failureSecret = "GUEST_SECRET \x1b[31m /private/path token=abc"

@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/previewrelay"
 	"github.com/coder/websocket"
 )
 

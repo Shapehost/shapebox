@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func TestStopCompletionBindsEmbeddedShutdownToRequestedStop(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // TestUpgradeFactHelperRestartEndsMicroVMs pins §1.4.1 and §1.4.2 of

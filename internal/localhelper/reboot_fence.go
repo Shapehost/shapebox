@@ -1,6 +1,6 @@
 package localhelper
 
-import "github.com/ccycv/agents-cloud/internal/hostruntime"
+import "github.com/shapehost/shapebox/internal/hostruntime"
 
 // withRebootRecoveryFence binds the protected reboot recovery registry to a
 // runtime profile. Every owner-workspace lock and fleet open derived from the

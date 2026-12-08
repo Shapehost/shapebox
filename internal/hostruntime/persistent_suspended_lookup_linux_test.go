@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // A suspended source has no live runtime and no stopped receipt. Inspect keeps

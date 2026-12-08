@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/rolesplittest"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/internal/rolesplittest"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // runtimeMachinesDatabase is the fixture database under the SEC-07 role

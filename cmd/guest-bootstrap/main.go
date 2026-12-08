@@ -7,7 +7,7 @@ package main
 import (
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
+	"github.com/shapehost/shapebox/internal/guestbootstrap"
 	"golang.org/x/sys/unix"
 	"os"
 	"time"

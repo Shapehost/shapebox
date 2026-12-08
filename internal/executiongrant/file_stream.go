@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 )
 
 const (

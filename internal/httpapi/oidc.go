@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/oidclogin"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/oidclogin"
 )
 
 const oidcBrowserCookie = "__Host-agents-cloud-oidc"

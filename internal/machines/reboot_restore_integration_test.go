@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/guestbootstrap"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // rebootRestoreCP is the reboot fixture with its one graph owner turned into

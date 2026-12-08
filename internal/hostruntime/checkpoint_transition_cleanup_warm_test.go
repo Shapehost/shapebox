@@ -1,8 +1,8 @@
 package hostruntime
 
 import (
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 	"strings"
 	"testing"
 	"time"

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/publicationconfig"
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/publicationconfig"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 func digest(raw []byte) string { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }

@@ -15,7 +15,7 @@ import (
 // a test's own temporary layout and is classified category (a) on that
 // basis, which holds only while no product (non-_test.go) file imports it.
 func TestHostPathTestHarnessImportedOnlyByTests(t *testing.T) {
-	const harness = "github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	const harness = "github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 	root := filepath.Join("..", "..")
 	harnessDir := filepath.Join(root, "internal", "hostpath", "hostpathtest")
 	fset := token.NewFileSet()

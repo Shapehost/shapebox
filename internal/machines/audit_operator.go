@@ -5,7 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // operatorEvent is the admission event of a checkpoint operator route (audit

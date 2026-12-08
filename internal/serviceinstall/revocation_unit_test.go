@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // A revoked node agent exits with nodeclient.RevokedExitStatus. The node unit

@@ -17,10 +17,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 func sec65Refused(err error) bool {

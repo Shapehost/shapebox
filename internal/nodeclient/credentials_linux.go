@@ -4,7 +4,7 @@ package nodeclient
 
 import (
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/servicecredentials"
+	"github.com/shapehost/shapebox/internal/servicecredentials"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"

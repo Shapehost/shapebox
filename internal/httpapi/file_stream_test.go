@@ -3,9 +3,9 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/machines"
 	"net"
 	"net/http/httptest"
 	"strings"

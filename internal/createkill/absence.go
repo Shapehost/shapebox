@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath"
+	"github.com/shapehost/shapebox/internal/hostpath"
 )
 
 // Fixed binaries of the read set. Their arguments are all read-only listings.

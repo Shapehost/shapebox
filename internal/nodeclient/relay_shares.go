@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/noderelay"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/noderelay"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 // DefaultRelayProjectPercent lets one project hold half of a relay

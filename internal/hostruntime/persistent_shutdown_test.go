@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 func shutdownTestEvidence(s PersistentStatus) ShutdownEvidence {

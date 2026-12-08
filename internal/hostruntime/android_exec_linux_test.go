@@ -4,10 +4,10 @@ package hostruntime
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/androidops"
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 	"strings"
 	"testing"
 	"time"

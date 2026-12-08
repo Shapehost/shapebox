@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 type multipartUpload struct {

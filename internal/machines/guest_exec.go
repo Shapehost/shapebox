@@ -9,14 +9,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/androidops"
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/execidentity"
+	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/execidentity"
 	"sort"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestexec"
 )
 
 type ExecInput struct {

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // Completed ordinary-resume abort closure (CKP-102). A warm resume refused

@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/metrics"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/metrics"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // Worker kinds are a closed enumeration; no machine, operation or node

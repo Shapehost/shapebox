@@ -14,7 +14,7 @@ import (
 	"encoding/json"
 	"sort"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // rebootClosureVersionNodeHeld is the ownership closure version that carries

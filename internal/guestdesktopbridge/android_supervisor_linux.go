@@ -4,9 +4,9 @@ package guestdesktopbridge
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/androiddisplay"
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/androiddisplay"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 	"net"
 	"sync"
 	"time"

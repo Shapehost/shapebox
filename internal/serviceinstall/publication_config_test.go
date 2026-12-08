@@ -2,10 +2,10 @@ package serviceinstall
 
 import (
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
-	"github.com/ccycv/agents-cloud/internal/publicationconfig"
-	"github.com/ccycv/agents-cloud/internal/servicecredentials"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/publicationconfig"
+	"github.com/shapehost/shapebox/internal/servicecredentials"
 	"strings"
 	"testing"
 )

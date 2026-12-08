@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/shapehost/shapebox/internal/auth"
 )
 
 // Provision accepts a typed bounded JSON object. Only non-secret metadata enters

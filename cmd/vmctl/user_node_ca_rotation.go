@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 var caSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)

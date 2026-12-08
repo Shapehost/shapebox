@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // UpgradeCheck is the read-only pre-upgrade preflight (OPS-14/OPS-17). Run it

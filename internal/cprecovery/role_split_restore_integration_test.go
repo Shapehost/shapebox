@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/migrations"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 

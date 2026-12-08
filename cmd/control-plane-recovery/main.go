@@ -15,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/cprecovery"
-	"github.com/ccycv/agents-cloud/internal/publicationconfig"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/cprecovery"
+	"github.com/shapehost/shapebox/internal/publicationconfig"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 const usage = `usage: control-plane-recovery <command> [flags]

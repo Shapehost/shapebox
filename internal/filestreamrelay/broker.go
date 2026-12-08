@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
-	"github.com/ccycv/agents-cloud/internal/noderelay"
+	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/coder/websocket"
 	"net"
 	"sync"

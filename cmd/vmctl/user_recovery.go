@@ -6,7 +6,7 @@ import (
 	"io"
 	"sort"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {

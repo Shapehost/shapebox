@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 // versionedFixture is a versioned S3 bucket fake (SEC-04). The client under

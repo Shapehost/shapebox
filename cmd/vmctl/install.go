@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/shapehost/shapebox/internal/installer"
 )
 
 func nodeInstall(args []string, out io.Writer) error {

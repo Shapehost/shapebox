@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func TestSnapshotRecoveryProjectAuthorizationAndCurrentCharges(t *testing.T) {

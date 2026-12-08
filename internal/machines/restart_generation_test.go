@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 func sealRestartReceipt(t *testing.T, r *hostruntime.Receipt) ([]byte, string) {

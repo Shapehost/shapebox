@@ -25,8 +25,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/androidacceptance"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/androidacceptance"
+	"github.com/shapehost/shapebox/internal/userclient"
 	"golang.org/x/sys/unix"
 )
 

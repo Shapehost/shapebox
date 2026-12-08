@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/noderelay"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/coder/websocket"
 )
 

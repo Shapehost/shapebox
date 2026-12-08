@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath"
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/hostpath"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 )
 
 // TestSEC16HostileEntryPathsRefusedByExtract signs (with the trusted key) a

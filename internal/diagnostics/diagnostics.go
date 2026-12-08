@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/shapehost/shapebox/internal/metrics"
 )
 
 // Format identifies the bundle schema.

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/noderelay"
+	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/coder/websocket"
 	"sync"
 	"time"

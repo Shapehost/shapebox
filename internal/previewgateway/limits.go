@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/ratelimit"
 )
 
 // Request-rate limits (M7-03).

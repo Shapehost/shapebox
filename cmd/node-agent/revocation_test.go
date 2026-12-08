@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 const agentTestNode = "fb235e48527d8c1a2f7c2796216921b7"

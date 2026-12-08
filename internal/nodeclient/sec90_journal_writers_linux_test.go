@@ -21,10 +21,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // sec90Record publishes the fixture's record once with write and returns

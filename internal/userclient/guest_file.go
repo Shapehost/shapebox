@@ -10,8 +10,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 type FileInput = machines.FileInput

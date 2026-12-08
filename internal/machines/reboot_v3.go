@@ -12,7 +12,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // RebootVersionRefusal is the typed control-plane refusal of a version 3

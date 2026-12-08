@@ -1,4 +1,4 @@
-module github.com/ccycv/agents-cloud
+module github.com/shapehost/shapebox
 
 go 1.27.3
 

@@ -20,7 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 )
 
 func sec16InspectionLayout(t *testing.T) (*hostpathtest.Layout, Profile) {

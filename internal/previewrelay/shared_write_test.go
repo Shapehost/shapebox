@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/noderelaytest"
+	"github.com/shapehost/shapebox/internal/noderelaytest"
 	"github.com/coder/websocket"
 )
 

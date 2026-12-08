@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/localhelper"
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/localhelper"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
 )
 
 // Digests of the deterministic fixtures below, computed on c4215550 before

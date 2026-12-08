@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 const rebootRetirementPath = "/v1/linux-runtime/reboot-retirement"

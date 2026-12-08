@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
 // T3 apply/verify tests. They run as root in a disposable container on a

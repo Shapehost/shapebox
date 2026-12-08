@@ -1,7 +1,7 @@
 package machines
 
 import (
-	"github.com/ccycv/agents-cloud/internal/transitiontest"
+	"github.com/shapehost/shapebox/internal/transitiontest"
 	"testing"
 )
 

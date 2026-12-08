@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 func transitionProjectionFixture(t *testing.T, requested ...string) (Profile, SuspendResult, checkpoint.TransitionOwnership, func(checkpoint.TransitionOwnership)) {

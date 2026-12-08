@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // Node trust set (OPS-05 K3, docs/design/authority-key-rotation.md §2.4;

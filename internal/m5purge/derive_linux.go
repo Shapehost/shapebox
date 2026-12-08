@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/m3teardown"
+	"github.com/shapehost/shapebox/internal/m3teardown"
 )
 
 // teardownStep is the teardown's step journal record (internal/m3teardown

@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/guestfile"
 	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"

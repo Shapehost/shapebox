@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 	"net/http"
 	"net/http/httptest"
 	"os"

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/telemetry"
+	"github.com/shapehost/shapebox/internal/telemetry"
 )
 
 // correlate installs per-request log correlation. It logs one structured

@@ -5,7 +5,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
+	"github.com/shapehost/shapebox/internal/filestreamrelay"
 	"net/http"
 	"strings"
 	"testing"

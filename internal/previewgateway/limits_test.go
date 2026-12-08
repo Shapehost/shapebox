@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/previeworigin"
-	"github.com/ccycv/agents-cloud/internal/previewrelay"
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/previeworigin"
+	"github.com/shapehost/shapebox/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 type testClock struct {

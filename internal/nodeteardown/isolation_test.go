@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/ccycv/agents-cloud/"
+const module = "github.com/shapehost/shapebox/"
 
 var frozenTools = []string{"internal/d03teardown", "internal/m3teardown", "internal/m3purge", "internal/m5purge"}
 

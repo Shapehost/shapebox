@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ccycv/agents-cloud/scripts/lab/faultclient"
+	"github.com/shapehost/shapebox/scripts/lab/faultclient"
 	"github.com/coder/websocket"
 )
 

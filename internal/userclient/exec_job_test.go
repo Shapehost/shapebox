@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 func TestExecJobStableIdentityWaitAndCancelWithoutPrivatePersistence(t *testing.T) {

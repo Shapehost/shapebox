@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/revs3frozen"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/revs3frozen"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 // allowGuest fakes the guest exec, both claim tables, the clock and the

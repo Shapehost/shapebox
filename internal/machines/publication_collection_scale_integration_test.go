@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 // manyProtectors releases n more publications in the project, enough for the

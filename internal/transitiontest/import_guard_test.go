@@ -16,7 +16,7 @@ import (
 // so only _test.go files and these packages themselves may import them
 // (#661 review).
 func TestOnlyTestsImportTransitionFixtures(t *testing.T) {
-	const fixtures = "github.com/ccycv/agents-cloud/internal/transitiontest"
+	const fixtures = "github.com/shapehost/shapebox/internal/transitiontest"
 	root, e := filepath.Abs(filepath.Join("..", ".."))
 	if e != nil {
 		t.Fatal(e)

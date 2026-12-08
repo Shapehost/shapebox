@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // Node CA rotation state (OPS-05 K2b, docs/design/authority-key-rotation.md

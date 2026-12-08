@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ccycv/agents-cloud/internal/release"
-	"github.com/ccycv/agents-cloud/internal/securityepoch"
+	"github.com/shapehost/shapebox/internal/release"
+	"github.com/shapehost/shapebox/internal/securityepoch"
 )
 
 // compatDeclaration is the tracked, release-author input for the signed compatibility

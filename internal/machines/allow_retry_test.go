@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/allowretryfixture"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/allowretryfixture"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // jsonbForm re-encodes raw as PostgreSQL's jsonb returns it: keys reordered

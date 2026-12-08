@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // restoreFailureAttempt returns a distinct 32-hex attempt ID for n.

@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/m3teardown"
+	"github.com/shapehost/shapebox/internal/m3teardown"
 )
 
 var hexPin = regexp.MustCompile(`^[0-9a-f]{64}$`)

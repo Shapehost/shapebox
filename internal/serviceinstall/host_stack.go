@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hoststack"
 )
 
 // CKP-22 host-stack sanction (vmctl node host-stack-sanction). It records the

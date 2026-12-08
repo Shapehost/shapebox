@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostpath"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Identity is the install identity the payload binds to. BootID binds the

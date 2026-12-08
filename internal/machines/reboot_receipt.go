@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // RebootRetirementReceipt reads already committed evidence. It never signs a

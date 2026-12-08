@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
 // The accept-loss route of w3pp-e4-cold (m5_cold_loss.go): the W3″ fixture

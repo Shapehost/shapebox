@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/m3purge"
+	"github.com/shapehost/shapebox/internal/m3purge"
 )
 
 func TestArguments(t *testing.T) {

@@ -8,7 +8,7 @@ package serviceinstall
 import (
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 )
 
 // No drain reader is a known loser (SEC-86): the drain walks the workspace by

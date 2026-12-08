@@ -5,8 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hoststack"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // TestHostStackRefusalReasonInBody (CKP-22): a RAM-checkpoint resume refused

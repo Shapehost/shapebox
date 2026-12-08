@@ -7,9 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/guestbootstrap"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // RestoreSnapshot admits a new writable machine on the snapshot's node. It

@@ -4,9 +4,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/guestbootstrap"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 )
 
 // Publication export and restore-abort values for transport tests. Each is

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/qualificationtest"
+	"github.com/shapehost/shapebox/internal/qualificationtest"
 )
 
 // Migration 0072 refuses an UPDATE of a node_qualifications row other than

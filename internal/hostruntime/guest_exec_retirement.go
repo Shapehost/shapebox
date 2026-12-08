@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestexec"
 )
 
 func execTerminalMatches(in guestExecIntent, e guestexec.RetirementEntry) bool {

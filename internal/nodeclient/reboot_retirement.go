@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // rebootBounds are this client's request and reply byte bounds for each node

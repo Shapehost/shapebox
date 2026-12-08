@@ -11,7 +11,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // lockIdentity resolves the immutable fingerprint then locks its node before any

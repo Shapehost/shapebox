@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // TestRebootV3AuthorityRefusedBeforeHelper: version 3 retirement,

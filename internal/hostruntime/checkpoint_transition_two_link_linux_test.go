@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 const twoLinkDiskMiB = 2 * m5G3ChainDiskMiB

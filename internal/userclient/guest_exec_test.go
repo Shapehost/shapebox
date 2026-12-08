@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 func TestExecLostReplyStableIdentityWithoutPrivateLocalPersistence(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"sort"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // Residue classes of a suspend that failed after its durable intent

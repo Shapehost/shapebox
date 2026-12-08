@@ -3,7 +3,7 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"

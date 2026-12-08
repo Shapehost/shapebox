@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/release"
-	"github.com/ccycv/agents-cloud/internal/securityepoch"
+	"github.com/shapehost/shapebox/internal/release"
+	"github.com/shapehost/shapebox/internal/securityepoch"
 )
 
 // Slice A1 of docs/design/release-anti-rollback.md, build half: a version 2

@@ -4,7 +4,7 @@ package hostruntime
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 func pinCheckpointRecoveryBacking(context.Context, Profile, PersistentOwnership, checkpoint.Manifest) (func(), error) {

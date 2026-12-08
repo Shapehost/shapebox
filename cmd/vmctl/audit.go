@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 const auditVerifyUsage = "usage: vmctl audit verify (--config FILE | --database-url-file FILE) [--from-seq N] [--allow-writer] [--timeout D]"

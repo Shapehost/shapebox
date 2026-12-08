@@ -15,7 +15,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {

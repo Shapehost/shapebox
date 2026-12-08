@@ -8,7 +8,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // Journal retention (SNP-33 progress). A terminal record (the control plane

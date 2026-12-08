@@ -45,7 +45,7 @@ import (
 	"sync"
 )
 
-const modulePath = "github.com/ccycv/agents-cloud"
+const modulePath = "github.com/shapehost/shapebox"
 
 type category string
 

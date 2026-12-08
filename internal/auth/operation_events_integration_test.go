@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/operations"
+	"github.com/shapehost/shapebox/internal/operations"
 )
 
 func TestOperationEventsDurableRevisionDomainAndCommitOrder(t *testing.T) {

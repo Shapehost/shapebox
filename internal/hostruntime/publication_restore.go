@@ -1,6 +1,6 @@
 package hostruntime
 
-import "github.com/ccycv/agents-cloud/internal/snapshotexport"
+import "github.com/shapehost/shapebox/internal/snapshotexport"
 
 // PublicationRestoreSource retains the exact captured snapshot and publication
 // identity. Local snapshot presence is neither required nor inferred.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // SNP-56 (b): the journal names the typed cause once per operation and class,

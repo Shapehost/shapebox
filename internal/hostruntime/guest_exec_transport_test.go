@@ -5,7 +5,7 @@ package hostruntime
 import (
 	"bufio"
 	"context"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 	"net"
 	"path/filepath"
 	"testing"

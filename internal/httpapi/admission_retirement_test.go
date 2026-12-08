@@ -2,7 +2,7 @@ package httpapi
 
 import (
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/jackc/pgx/v5/pgconn"
 	"net/http/httptest"
 	"testing"

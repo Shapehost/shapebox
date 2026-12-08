@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/authpolicy"
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/authpolicy"
+	"github.com/shapehost/shapebox/internal/config"
 	jose "github.com/go-jose/go-jose/v4"
 )
 

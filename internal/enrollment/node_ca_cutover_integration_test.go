@@ -12,8 +12,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // OPS-05 K2b cut-over with K3 (docs/design/authority-key-rotation.md §2.2,

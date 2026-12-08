@@ -5,7 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 	"io"
 	"os"
 	"os/exec"

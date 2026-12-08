@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/streamdriver"
+	"github.com/shapehost/shapebox/internal/streamdriver"
 	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"

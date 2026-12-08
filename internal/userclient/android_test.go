@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/desktoprelay"
+	"github.com/shapehost/shapebox/internal/desktoprelay"
 	"github.com/coder/websocket"
 )
 

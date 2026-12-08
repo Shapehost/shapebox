@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/noderelay"
+	"github.com/shapehost/shapebox/internal/noderelay"
 )
 
 func setBounds(t *testing.T, call, answer time.Duration) {

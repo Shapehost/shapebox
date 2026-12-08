@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestpreview"
 )
 
 func sec60Session(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, start Command, p auth.Principal, key, host string) PreviewSession {

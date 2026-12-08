@@ -12,7 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/userclient"
 	"github.com/coder/websocket"
 	"io"
 	"net"

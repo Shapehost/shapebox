@@ -10,8 +10,8 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/cprecovery"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/cprecovery"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // OPS-05 (the #700 follow-up, K6 identity part): the startup gate refuses a

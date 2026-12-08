@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/guestfile"
 )
 
 // guestFileFamily is the owner's guest file journal (guest_file.go). Its

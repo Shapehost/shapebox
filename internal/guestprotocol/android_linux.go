@@ -9,7 +9,7 @@ import (
 	"errors"
 	"image/png"
 
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/androidruntime"
 	"io"
 	"net"
 	"os"

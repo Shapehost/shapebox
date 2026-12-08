@@ -3,7 +3,7 @@ package desktoprelay
 import (
 	"context"
 	"crypto/x509"
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
 	"github.com/coder/websocket"
 	"io"
 	"net"

@@ -3,8 +3,8 @@ package httpapi
 import (
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // CKP-13: the node posts the collection receipt to

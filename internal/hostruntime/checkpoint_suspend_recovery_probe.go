@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // SuspendRecoveryProbeWindow bounds a suspend recovery probe challenge and

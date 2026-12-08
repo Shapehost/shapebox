@@ -1,6 +1,6 @@
 package hostruntime
 
-import "github.com/ccycv/agents-cloud/internal/checkpoint"
+import "github.com/shapehost/shapebox/internal/checkpoint"
 
 // Integrity authority is limited to the one checkpoint named by the exact
 // abort. Other members of the cleanup graph retain ordinary verification.

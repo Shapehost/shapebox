@@ -1,6 +1,6 @@
 package hostruntime
 
-import "github.com/ccycv/agents-cloud/internal/vmm/firecracker"
+import "github.com/shapehost/shapebox/internal/vmm/firecracker"
 
 func profileArtifacts(p Profile) []Artifact {
 	out := []Artifact{p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk}

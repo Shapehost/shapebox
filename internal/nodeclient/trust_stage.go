@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // Node-local trust staging (OPS-05 K3; owner decision 2026-12-05, K4 Q4: a
