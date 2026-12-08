@@ -294,6 +294,23 @@ func TestSuspendResidueDisposalRefusesWhatItCannotProve(t *testing.T) {
 			f.x.m.lock = lock
 			f.x.f.managers = map[string]*PersistentManager{f.x.suspend.Source.DiskOwnerOperationID: f.x.m}
 		}, want: ErrSuspendDisposalOwnerLive, intact: true},
+		// LNX-23: the owner's pidfd probe failed, so it may be alive. The
+		// disposal removes nothing and writes no intent.
+		{name: "owner liveness unknown", prepare: func(t *testing.T, f *r4Fixture) {
+			fd, err := unix.Open(f.jail, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { unix.Close(fd) })
+			f.x.m.session = &probeLiveBackend{suspendFaultBackend: &suspendFaultBackend{exitedSourceBackend: f.x.b}, owner: suspendResidueOwner{Session: true, Unknown: true}, jailfd: fd}
+			lock, err := persistentProfileLock(f.x.m.p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { lock.Close() })
+			f.x.m.lock = lock
+			f.x.f.managers = map[string]*PersistentManager{f.x.suspend.Source.DiskOwnerOperationID: f.x.m}
+		}, want: ErrSuspendDisposalStale, intact: true},
 		{name: "publication traced before the disposal", prepare: func(t *testing.T, f *r4Fixture) {
 			writeOwned(t, filepath.Join(f.x.m.p.Workspace, "checkpoint-artifacts", f.x.suspend.CheckpointID+".provenance.json"), 1, os.Geteuid(), os.Getegid())
 		}, want: ErrSuspendDisposalPublicationTraced, intact: true},

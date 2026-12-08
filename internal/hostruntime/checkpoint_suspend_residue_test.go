@@ -183,6 +183,23 @@ func TestSuspendResidueUnansweredInspectIsNoClass(t *testing.T) {
 	}
 }
 
+// LNX-23: a failed pidfd probe is neither alive nor exited. Whatever else the
+// owner facts say, and whatever the store recorded, nothing is classified, so
+// no owner_lost or source_exited answer can license a removal.
+func TestSuspendResidueUnknownOwnerLivenessIsNoClass(t *testing.T) {
+	for _, store := range []checkpoint.PublicationTrace{{}, {Verified: true, SourceExit: true}} {
+		for _, owner := range []suspendResidueOwner{{Session: true, Unknown: true}, {Session: true, Unknown: true, IdentityEqual: true, VMState: "Paused"}} {
+			f := residueBase()
+			f.Store = store
+			f.Owner = owner
+			f.Jail = []suspendResidueFile{jailFile("memory", 512<<20), jailFile("state", 14749)}
+			if c, r, err := classifySuspendResidue(f); !errors.Is(err, errSuspendResidueUndecided) || c != "" || r != nil {
+				t.Fatalf("store %+v owner %+v: %q %v %v", store, owner, c, r, err)
+			}
+		}
+	}
+}
+
 // Mutant "treat a readable pidfd as alive": a session whose pidfd polled
 // readable is an exited VMM, even if Inspect still had an answer cached or
 // the identity record matched.
