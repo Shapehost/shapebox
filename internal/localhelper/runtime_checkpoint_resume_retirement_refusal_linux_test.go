@@ -50,7 +50,7 @@ func TestResumeRetirementRefusalClientBindsCommand(t *testing.T) {
 				// Read the request first, as the helper's decoder does. A
 				// server that answers and closes with the request unread
 				// resets the Unix socket (ECONNRESET at the client), which
-				// can lose the 409 body or the whole response (TST-148).
+				// can lose the 409 body or the whole response (TST-149).
 				if _, err := io.Copy(io.Discard, r.Body); err != nil {
 					http.Error(w, "request", 400)
 					return
