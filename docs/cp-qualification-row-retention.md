@@ -196,7 +196,7 @@ Three paths reach it:
 | `nodes.qualification_id` FK (`0006:23`) and every `JOIN … q.id=n.qualification_id` | The current row |
 | `Challenge` idempotence (`:76`), `QualificationStatus`/`RetireQualification` (`qualification_recovery.go:35`) | The row of the key the node holds. The node holds one key, always its newest. With no row, recovery ends typed as `qualificationRecordMissing` / `errQualificationKeyUnknown` (`internal/nodeclient/recovery.go:487-506`). That is safe, but it needs inspection, so the newest rows must never be removed |
 | `restart_generation.go:28` | The newest accepted row per `(node, generation_sha256)` |
-| `reboot_ownership.go:56`, `machines/checkpoint_transition_preparation.go:156` | At least one accepted row per `(node, generation_sha256, receipt->'host_generation')`, **retired rows included** |
+| `reboot_ownership.go:61`, `machines/checkpoint_transition_preparation.go:156` | At least one accepted row per `(node, generation_sha256, receipt->'host_generation')`, **retired rows included** |
 | Multi-generation v3 completeness (`design/multi-generation-reboot-contract.md` §4, Proposed) | `DISTINCT generation_sha256` of accepted rows per old boot, retired and expired rows included. One anchor per generation keeps that set unchanged |
 | `observe-qualification.sh:591-593`, `observe-terminal.sh:81` | The newest **40** rows (`ORDER BY issued_at DESC LIMIT 40`) and the pending ones (`LIMIT 8`). A keep window smaller than 40 only shortens their output, but the runbook compares these rows across windows, so keep at least 40 |
 | Node-local `qualification-history` | No product reader: only `archiveQualification` itself (replay check) and the lab `service_split_smoke.py` read it |
@@ -461,7 +461,7 @@ Branch `codex/cp-qualification-row-retention`, for the release after `REV_S3`
   Order: pending (`unavailable`), cap, rate. A replay of an issued key is
   answered before all three.
 - **Readers.** Restart (`restart_generation.go:28`), reboot ownership
-  (`reboot_ownership.go:56`), transition preparation
+  (`reboot_ownership.go:61`), transition preparation
   (`machines/checkpoint_transition_preparation.go:156`), the multi-generation
   `DISTINCT` set, recovery status, `observe-qualification.sh:591` (40 newest)
   and `:593` (pending) are checked in PG against a ledger of every issued

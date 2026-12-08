@@ -30,6 +30,26 @@ func inventoryCollectConsumed(t *testing.T, q RecoveryInventoryRequest, target S
 	t.Helper()
 	ctx := context.Background()
 	root := q.FleetProfile.Workspace
+	owner := q.Owners[0].OwnerOperationID
+	base := "fleet/" + owner + "/"
+	successor := inventoryResuspendConsumed(t, q, target, resumed)
+	store, e := openTestOwnedCheckpointStore(filepath.Join(root, base, "checkpoint-artifacts"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer store.Close()
+	return inventoryCollectConsumedSuccessor(t, ctx, store, q, target, resumed, successor, payload, operation, refs)
+}
+
+// inventoryResuspendConsumed suspends target's consumer again: resumed's
+// runtime is published, through the real checkpoint store, as a successor
+// checkpoint whose source exit is also the consumed resume's exit. It writes
+// the successor's suspend records and the resume-exited proof and returns the
+// successor's suspended receipt.
+func inventoryResuspendConsumed(t *testing.T, q RecoveryInventoryRequest, target SuspendResult, resumed ResumeResult) SuspendResult {
+	t.Helper()
+	ctx := context.Background()
+	root := q.FleetProfile.Workspace
 	if e := os.RemoveAll(filepath.Join(filepath.Dir(root), "publication-inputs")); e != nil {
 		t.Fatal(e)
 	}
@@ -90,6 +110,17 @@ func inventoryCollectConsumed(t *testing.T, q RecoveryInventoryRequest, target S
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+next.Source.SuspendOperationID+".suspend-intent.json", next)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+next.Source.SuspendOperationID+".suspended.json", successor)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+resumed.Command.Identity.OperationID+".resume-exited.json", exit)
+	return successor
+}
+
+// inventoryCollectConsumedSuccessor is the collection half of
+// inventoryCollectConsumed, after inventoryResuspendConsumed.
+func inventoryCollectConsumedSuccessor(t *testing.T, ctx context.Context, store *testOwnedStore, q RecoveryInventoryRequest, target SuspendResult, resumed ResumeResult, successor SuspendResult, payload func(string, int64, os.FileMode) checkpoint.Artifact, operation string, refs []checkpoint.ResumeRetirementDisposalReference) CheckpointCollectResult {
+	t.Helper()
+	root := q.FleetProfile.Workspace
+	owner := q.Owners[0].OwnerOperationID
+	base := "fleet/" + owner + "/"
+	var e error
 	command := CheckpointCollectCommand{Version: 1, OperationID: operation, NodeGenerationSHA256: q.OldGeneration.hash(), MachineID: q.Owners[0].MachineID, NodeID: q.NodeID, DiskOwnerOperationID: owner, ProfileSHA256: target.Command.Source.ProfileSHA256, Target: target, Resume: resumed, Successor: successor}
 	if len(refs) > 0 {
 		command.Version = 2

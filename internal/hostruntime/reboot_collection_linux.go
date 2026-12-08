@@ -355,6 +355,11 @@ func rebootCollectionJournalInventory(dirfd int, c RebootCollectionCommand) erro
 				if other.Command.DeletedOwner != nil && c.DeletedOwner != nil && (other.Command.DeletedOwner.OwnerOperationID == c.DeletedOwner.OwnerOperationID || other.Command.DeletedOwner.DeleteOperationID == c.DeletedOwner.DeleteOperationID) {
 					return ErrRecoveryRequired
 				}
+				// A second checkpoint-deleted collection of the same owner
+				// or the same completed checkpoint delete (CKP-102 CD2).
+				if other.Command.CheckpointDeletedOwner != nil && c.CheckpointDeletedOwner != nil && (other.Command.CheckpointDeletedOwner.OwnerOperationID == c.CheckpointDeletedOwner.OwnerOperationID || other.Command.CheckpointDeletedOwner.CleanupOperationID == c.CheckpointDeletedOwner.CleanupOperationID) {
+					return ErrRecoveryRequired
+				}
 			}
 			continue
 		}
@@ -387,10 +392,12 @@ func rebootCollectionRetirementProof(dirfd int, p RebootRecoveryPolicy, c Reboot
 func rebootCollectionCleanedProof(dirfd int, c RebootCollectionCommand) error {
 	var owner string
 	switch {
-	case c.Version == 2 && c.CleanedOwner != nil && c.DeletedOwner == nil:
+	case c.Version == 2 && c.CleanedOwner != nil && c.DeletedOwner == nil && c.CheckpointDeletedOwner == nil:
 		owner = c.CleanedOwner.OwnerOperationID
-	case c.Version == 2 && c.DeletedOwner != nil && c.CleanedOwner == nil:
+	case c.Version == 2 && c.DeletedOwner != nil && c.CleanedOwner == nil && c.CheckpointDeletedOwner == nil:
 		owner = c.DeletedOwner.OwnerOperationID
+	case c.Version == 2 && c.CheckpointDeletedOwner != nil && c.CleanedOwner == nil && c.DeletedOwner == nil:
+		owner = c.CheckpointDeletedOwner.OwnerOperationID
 	default:
 		return ErrRecoveryRequired
 	}

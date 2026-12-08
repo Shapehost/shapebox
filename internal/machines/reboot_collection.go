@@ -162,7 +162,9 @@ func rebootCollectionBusy(ctx context.Context, tx *sql.Tx, project, machine, exc
 // the accepted cleanup, may be ignored.
 func rebootCollectionBusyExcept(ctx context.Context, tx *sql.Tx, project, machine, exclude, terminal string) (bool, error) {
 	var busy bool
-	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired','suspend_aborted'))
+	// A disposed R4 suspend whose hold the machine's delete released is
+	// terminal and holds nothing (CKP-118); while held it stays busy.
+	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints c WHERE c.machine_id=$1 AND c.state NOT IN('running','suspended','retired','suspend_aborted') AND NOT (c.state='suspend_disposed' AND EXISTS(SELECT 1 FROM machine_checkpoint_reservations h WHERE h.checkpoint_id=c.id AND h.released_at IS NOT NULL)))
  OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1 AND id<>$3 AND id<>$4)
  OR EXISTS(SELECT 1 FROM machine_reboot_retirements WHERE machine_id=$1 AND superseded_at IS NULL AND result IS NULL)
  OR EXISTS(SELECT 1 FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL AND x.refusal IS NULL)
@@ -268,6 +270,13 @@ func (s *Store) AdmitRebootCollection(ctx context.Context, actor, project, machi
 			// A deleted owner was never retired: its authority is the
 			// completed deletion, rechecked from the control plane.
 			return s.admitRebootDeletedCollection(ctx, tx, actor, project, machine, registrationID, key, in, original)
+		}
+	}
+	for _, deleted := range original.CheckpointDeleted {
+		if deleted.MachineID == machine && deleted.ProjectID == project {
+			// Nor was a checkpoint-deleted owner: its authority is the
+			// completed checkpoint delete (CKP-102 CD2).
+			return s.admitRebootCheckpointDeletedCollection(ctx, tx, actor, project, machine, registrationID, key, in, original)
 		}
 	}
 	retired, e := loadCompletedRebootRetirement(ctx, tx, machine, project)
@@ -451,7 +460,7 @@ func (s *Store) AuthorizeRebootCollection(ctx context.Context, leaf *x509.Certif
 	if !c.CurrentGenerationAllowed(current) {
 		return out, ErrConflict
 	}
-	if e = rebootCollectionPreconditionsForGrant(ctx, tx, operation, c); e != nil {
+	if e = rebootCollectionPreconditionsForGrant(ctx, tx, operation, c, g); e != nil {
 		return out, e
 	}
 	now := time.Now().UTC()
@@ -512,7 +521,7 @@ func (s *Store) AuthorizeRebootCollection(ctx context.Context, leaf *x509.Certif
 // completion, that the machine is still fenced, retired, idle and unreferenced
 // (apart from this collection's own running operation) and that its holds are
 // exactly those bound at admission.
-func rebootCollectionPreconditionsForGrant(ctx context.Context, tx *sql.Tx, operation string, c hostruntime.RebootCollectionCommand) error {
+func rebootCollectionPreconditionsForGrant(ctx context.Context, tx *sql.Tx, operation string, c hostruntime.RebootCollectionCommand, g hostruntime.RecoveryGraph) error {
 	var status string
 	if e := tx.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1 AND project_id=$2 FOR UPDATE`, operation, c.ProjectID).Scan(&status); e != nil || status != "running" {
 		return ErrConflict
@@ -520,10 +529,13 @@ func rebootCollectionPreconditionsForGrant(ctx context.Context, tx *sql.Tx, oper
 	if c.Version == 2 {
 		// Branch on the variant, never on the version alone (CKP-06 D1).
 		switch {
-		case c.CleanedOwner != nil && c.DeletedOwner == nil:
+		case c.CleanedOwner != nil && c.DeletedOwner == nil && c.CheckpointDeletedOwner == nil:
 			return rebootCleanedCollectionPreconditions(ctx, tx, c.MachineID, c.ProjectID, c.Registration.NodeID, *c.CleanedOwner, operation)
-		case c.DeletedOwner != nil && c.CleanedOwner == nil:
+		case c.DeletedOwner != nil && c.CleanedOwner == nil && c.CheckpointDeletedOwner == nil:
 			return rebootDeletedCollectionPreconditions(ctx, tx, c.MachineID, c.ProjectID, c.Registration.NodeID, c.Registration.OldGenerationSHA256, *c.DeletedOwner, operation)
+		case c.CheckpointDeletedOwner != nil && c.CleanedOwner == nil && c.DeletedOwner == nil:
+			b := *c.CheckpointDeletedOwner
+			return rebootCheckpointDeletedCollectionPreconditions(ctx, tx, c.MachineID, c.ProjectID, c.Registration.NodeID, c.Registration.OldGenerationSHA256, b, rebootCheckpointDeletedProfile(g, b.OwnerOperationID), operation)
 		}
 		return ErrConflict
 	}
@@ -599,7 +611,7 @@ func (s *Store) CompleteRebootCollection(ctx context.Context, leaf *x509.Certifi
 		}
 		return tx.Commit()
 	}
-	if e = rebootCollectionPreconditionsForGrant(ctx, tx, operation, c); e != nil {
+	if e = rebootCollectionPreconditionsForGrant(ctx, tx, operation, c, g); e != nil {
 		return e
 	}
 	// The helper signs nothing; its receipt names the generation it ran on.
@@ -619,10 +631,12 @@ func (s *Store) CompleteRebootCollection(ctx context.Context, leaf *x509.Certifi
 		// preconditions above refused any other version 2 command.
 		kind, authority, guard := "reboot_cleaned_owner_collection", "", "cleanup_operation_id"
 		switch {
-		case c.CleanedOwner != nil && c.DeletedOwner == nil:
+		case c.CleanedOwner != nil && c.DeletedOwner == nil && c.CheckpointDeletedOwner == nil:
 			authority = c.CleanedOwner.CleanupOperationID
-		case c.DeletedOwner != nil && c.CleanedOwner == nil:
+		case c.DeletedOwner != nil && c.CleanedOwner == nil && c.CheckpointDeletedOwner == nil:
 			kind, authority, guard = "reboot_deleted_owner_collection", c.DeletedOwner.DeleteOperationID, "deletion_operation_id"
+		case c.CheckpointDeletedOwner != nil && c.CleanedOwner == nil && c.DeletedOwner == nil:
+			kind, authority, guard = "reboot_checkpoint_deleted_owner_collection", c.CheckpointDeletedOwner.CleanupOperationID, "checkpoint_cleanup_operation_id"
 		default:
 			return ErrConflict
 		}
