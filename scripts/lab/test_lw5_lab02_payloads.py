@@ -414,7 +414,7 @@ while True:
 ''')
 
 HELPER_EXE = b'\x7fELF fake helper binary\n'
-SYMBOL_PREFIX = 'github.com/ccycv/agents-cloud/internal/'
+SYMBOL_PREFIX = 'github.com/shapehost/shapebox/internal/'
 
 
 def proc_stat(pid, state, ticks):
