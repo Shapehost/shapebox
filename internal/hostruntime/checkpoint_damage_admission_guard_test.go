@@ -23,10 +23,11 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	type site struct{ fn, recv string }
 	steps := map[string][]site{
 		"checkpointDamageProbeManager":     {{"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}},
-		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentManager"}, {"lookupCheckpointDamageFence", "PersistentManager"}},
-		"checkpointDamageTolerance":        {{"readCheckpointDamageProjection", ""}},
-		"damageTolerated":                  {{"readCheckpointAccountingProjectionWith", ""}},
-		"checkpointDamageProjectionAdmits": {{"readCheckpointDamageProjection", ""}},
+		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}},
+		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
+		"checkpointDamageTolerance":        {{"readCheckpointDamageProjectionIn", ""}},
+		"damageTolerated":                  {{"readCheckpointAccountingProjectionIn", ""}},
+		"checkpointDamageProjectionAdmits": {{"readCheckpointDamageProjectionIn", ""}},
 	}
 	recv := func(fn *ast.FuncDecl) string {
 		if fn.Recv == nil || len(fn.Recv.List) == 0 {

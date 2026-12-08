@@ -102,7 +102,16 @@ func transitionHistorySettled(g checkpointProjection) bool {
 // readCheckpointProjection unless every transition record is a settled
 // successor edge. Every other legacy consumer keeps readCheckpointProjection.
 func readCheckpointSuccessorProjection(ctx context.Context, p Profile) (checkpointProjection, error) {
-	g, err := readCheckpointAccountingProjection(ctx, p)
+	return successorCheckpointProjection(readCheckpointAccountingProjection(ctx, p))
+}
+
+// readCheckpointSuccessorProjectionJ is readCheckpointSuccessorProjection
+// from the journal j holds (SEC-90 slice 3).
+func readCheckpointSuccessorProjectionJ(ctx context.Context, j *checkpointJournal, p Profile) (checkpointProjection, error) {
+	return successorCheckpointProjection(readCheckpointAccountingProjectionJ(ctx, j, p))
+}
+
+func successorCheckpointProjection(g checkpointProjection, err error) (checkpointProjection, error) {
 	if err == nil && !transitionHistorySettled(g) {
 		return g, ErrRecoveryRequired
 	}

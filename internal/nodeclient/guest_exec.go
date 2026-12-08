@@ -82,13 +82,6 @@ func validExecState(s execState) bool {
 	}
 	return s.Completion == nil || s.Result != nil
 }
-func readExecFile(path string) ([]byte, error) {
-	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if e != nil {
-		return nil, e
-	}
-	return readExecRecord(os.NewFile(uintptr(fd), path))
-}
 
 // readExecFileAt is readExecFile for the record name below the journal
 // directory descriptor (SEC-86).

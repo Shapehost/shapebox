@@ -1,11 +1,5 @@
 package hostruntime
 
-import (
-	"io"
-	"os"
-	"path/filepath"
-)
-
 // checkpointLifecycleFenceNames bounds the journal listing the fence reads.
 const checkpointLifecycleFenceNames = 8192
 
@@ -28,28 +22,29 @@ func checkpointRetirementFence(workspace string) error {
 }
 
 func checkpointFence(workspace string, retirement bool) error {
+	j, err := openCheckpointJournal(workspace)
+	if err != nil {
+		if e := execRetirementLifecycleFence(workspace); e != nil {
+			return e
+		}
+		return err
+	}
+	defer j.Close()
+	return checkpointFenceIn(j, workspace, retirement)
+}
+
+// checkpointFenceIn is checkpointFence on the journal j holds (SEC-90 slice
+// 3): checked, listed and read below its descriptor, and still the
+// directory at its name and private when the fence returns.
+func checkpointFenceIn(j *checkpointJournal, workspace string, retirement bool) error {
 	if err := execRetirementLifecycleFence(workspace); err != nil {
 		return err
 	}
-	path := filepath.Join(workspace, "persistent-checkpoints")
-	st, err := os.Lstat(path)
-	if os.IsNotExist(err) {
+	if !j.exists() {
 		return nil
 	}
-	if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return ErrRecoveryRequired
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return ErrRecoveryRequired
-	}
-	defer f.Close()
-	actual, err := f.Stat()
-	if err != nil || !os.SameFile(st, actual) {
-		return ErrRecoveryRequired
-	}
-	names, err := f.Readdirnames(checkpointLifecycleFenceNames + 1)
-	if err != nil && err != io.EOF || len(names) > checkpointLifecycleFenceNames {
+	names, err := j.names(checkpointLifecycleFenceNames)
+	if err != nil || len(names) > checkpointLifecycleFenceNames {
 		return ErrRecoveryRequired
 	}
 	// An owner whose only records are settled suspend aborts is an ordinary
@@ -57,13 +52,15 @@ func checkpointFence(workspace string, retirement bool) error {
 	// §4.4). Suspends settled as failed (S5b) pass the retirement fence only;
 	// anything else keeps the fence.
 	if len(names) != 0 {
-		_, failed, ok := settledSuspendJournalKinds(f, names)
+		_, failed, ok := settledSuspendJournalKinds(j.dir, names)
 		if !ok || (failed != 0 && !retirement) {
 			return ErrRecoveryRequired
 		}
 	}
-	after, err := os.Lstat(path)
-	if err != nil || !os.SameFile(actual, after) || !after.IsDir() || after.Mode().Perm() != 0700 || !ownedByCurrentUser(after) {
+	if sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {
+		return ErrRecoveryRequired
+	}
+	if st, err := journalStat(j.dir); err != nil || !journalPrivateDirectory(st) {
 		return ErrRecoveryRequired
 	}
 	return nil

@@ -242,13 +242,23 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	m := s.manager
+	// SEC-90 slice 3: the source fence's projections, the execution record
+	// and the launch's intent and receipt all act below one journal
+	// descriptor.
+	stage = "transition_journal"
+	j, err := openCheckpointJournal(m.p.Workspace)
+	if err != nil {
+		return out, err
+	}
+	defer j.Close()
+	stage = "transition_session"
 	verify := func(claimed bool) error {
 		return transitionLaunchVerify(call, func() bool { return a.ValidAt(s.publicKey, time.Now().UTC()) },
 			func() error { return s.provenance.revalidate(call, s.rootProfile, s.laneProfile, c, s.observe) },
 			func() error { return s.payload.Revalidate(call) },
-			func() error { return transitionLaunchSourceFence(call, m.p, c, claimed) })
+			func() error { return transitionLaunchSourceFenceIn(call, j, m.p, c, claimed) })
 	}
-	if err := verify(false); err != nil {
+	if err = verify(false); err != nil {
 		return out, err
 	}
 	// Reserve the complete target budget before any durable checkpoint claim.
@@ -290,10 +300,9 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 		stage = "fleet_capacity"
 		err = f.rootHistoryAdmission()
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	if err == nil {
 		stage = "transition_journal"
-		err = writeExclusive(dir, c.Identity.OperationID+".transition-execution.json", a)
+		err = j.write(c.Identity.OperationID+".transition-execution.json", a)
 	}
 	if err == nil {
 		err = f.writeRoute(want.OperationID, want)
@@ -306,7 +315,7 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 		return out, err
 	}
 
-	return m.executeTransitionResumeLocked(call, a, s.payload, verify, func(ctx context.Context, p Profile, c TransitionResumeCommand, pins *transitionPayloadPins, guard func(context.Context) error) (persistentBackend, error) {
+	return m.executeTransitionResumeLockedIn(call, j, a, s.payload, verify, func(ctx context.Context, p Profile, c TransitionResumeCommand, pins *transitionPayloadPins, guard func(context.Context) error) (persistentBackend, error) {
 		backend, err := startTransitionCheckpointPinned(ctx, p, c, pins, guard)
 		if backend != nil {
 			s.borrowedLock = false
@@ -345,12 +354,23 @@ func transitionLaunchVerify(call context.Context, authorized func() bool, proven
 }
 
 func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, a TransitionExecutionAuthorization, payload *transitionPayloadPins, verify func(bool) error, start func(context.Context, Profile, TransitionResumeCommand, *transitionPayloadPins, func(context.Context) error) (persistentBackend, error)) (out TransitionResumeResult, failure error) {
+	j, err := openCheckpointJournal(m.p.Workspace)
+	if err != nil {
+		return out, checkpointResumeFailure("manager_receipt", err)
+	}
+	defer j.Close()
+	return m.executeTransitionResumeLockedIn(call, j, a, payload, verify, start)
+}
+
+// executeTransitionResumeLockedIn reads the execution record and writes the
+// resume intent and receipt below the journal j its caller holds (SEC-90
+// slice 3).
+func (m *PersistentManager) executeTransitionResumeLockedIn(call context.Context, j *checkpointJournal, a TransitionExecutionAuthorization, payload *transitionPayloadPins, verify func(bool) error, start func(context.Context, Profile, TransitionResumeCommand, *transitionPayloadPins, func(context.Context) error) (persistentBackend, error)) (out TransitionResumeResult, failure error) {
 	stage := "manager_receipt"
 	defer func() { failure = checkpointResumeFailure(stage, failure) }()
 	e := a.Execution
 	c := e.Request.Command
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
-	raw, readErr := readJournalMode(filepath.Join(dir, c.Identity.OperationID+".transition-execution.json"), true)
+	raw, readErr := j.read(c.Identity.OperationID+".transition-execution.json", true)
 	var recorded TransitionExecutionAuthorization
 	if readErr != nil || decode(raw, &recorded) != nil || snapshotHash(recorded) != snapshotHash(a) {
 		return out, ErrRecoveryRequired
@@ -380,7 +400,7 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 		return out, ErrRecoveryRequired
 	}
 	stage = "manager_intent"
-	if err = writeExclusive(dir, c.Identity.OperationID+".transition-resume-intent.json", c); err != nil {
+	if err = j.write(c.Identity.OperationID+".transition-resume-intent.json", c); err != nil {
 		return out, err
 	}
 	if err = verify(true); err != nil {
@@ -445,7 +465,7 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 	if _, err = store.RecordTransitionRunning(call, c.Manifest.CheckpointID, c.ManifestSHA256, c.ResumeIdentity(), identity); err != nil {
 		return TransitionResumeResult{}, err
 	}
-	if err = writeExclusive(dir, c.Identity.OperationID+".transition-resumed.json", out); err != nil {
+	if err = j.write(c.Identity.OperationID+".transition-resumed.json", out); err != nil {
 		return TransitionResumeResult{}, err
 	}
 	m.active = status

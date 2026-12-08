@@ -255,7 +255,14 @@ func (m *PersistentManager) fenceCheckpointDamageReceipt(ctx context.Context, c 
 	if err := m.checkpointAbortLock(ctx); err != nil {
 		return z, err
 	}
-	g, err := readCheckpointDamageProjection(ctx, m.p, resume)
+	// SEC-90 slice 3: the projection is read below the journal the fence
+	// receipt is then written below.
+	j, err := openCheckpointJournal(m.p.Workspace)
+	if err != nil {
+		return z, err
+	}
+	defer j.Close()
+	g, err := readCheckpointDamageProjectionIn(ctx, j, m.p, resume)
 	if err != nil {
 		return z, err
 	}
@@ -321,7 +328,7 @@ func (m *PersistentManager) fenceCheckpointDamageReceipt(ctx context.Context, c 
 	if err = receiptHook(hook, "completion_stamped"); err != nil {
 		return z, err
 	}
-	if err = writeExclusive(filepath.Join(m.p.Workspace, "persistent-checkpoints"), id+checkpointDamageFenceSuffix, r); err != nil {
+	if err = j.write(id+checkpointDamageFenceSuffix, r); err != nil {
 		return z, err
 	}
 	if err = receiptHook(hook, "receipt_published"); err != nil {

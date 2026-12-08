@@ -56,7 +56,7 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:488-492`, `docs/operator/upgrade.md:214-219` |
 | F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:251-256` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:62-72`, `:291` |
-| F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:425`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:389` |
+| F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:425`, `internal/nodeclient/revocation.go:34-38`, `internal/nodeclient/client.go:393` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/hostruntime/artifacts.go:8`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:152-158` |
 | F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:665` |
 

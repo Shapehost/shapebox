@@ -32,7 +32,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/metrics"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 )
@@ -346,19 +345,24 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	if err := os.MkdirAll(c.StateDirectory, 0700); err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(c.StateDirectory)
+	// SEC-90 slice 3: the state directory is pinned once and checked on
+	// its descriptor; the lock, the identity and the revocation marker are
+	// opened, read and written below it.
+	root, err := pinStateRoot(c.StateDirectory)
 	if err != nil {
 		return nil, err
 	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 || !ok || owner.Uid != uint32(os.Geteuid()) {
+	defer root.Close()
+	if st, err := journalStat(root); err != nil {
+		return nil, err
+	} else if st.Mode&0o077 != 0 {
 		return nil, errUnsafeStateDirectory
 	}
-	fd, err := syscall.Open(filepath.Join(c.StateDirectory, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	lock, err := openJournalAt(root, "lock", syscall.O_CREAT|syscall.O_RDWR|syscall.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, err
 	}
-	lock := os.NewFile(uintptr(fd), "node lock")
+	fd := int(lock.Fd())
 	lockInfo, err := lock.Stat()
 	if err != nil {
 		lock.Close()
@@ -392,14 +396,14 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	}
 	serverHash := sha256.Sum256(client.rootPEM)
 	nodeHash := sha256.Sum256(client.nodeCA)
-	data, err := config.ReadSecret(filepath.Join(c.StateDirectory, "identity.json"))
+	data, err := readStateSecretAt(root, "identity.json")
 	if errors.Is(err, os.ErrNotExist) {
 		if existingOnly {
 			return nil, errors.New("installed identity required for historical recovery")
 		}
 		// A marker without an identity (identity.json removed but the state
 		// directory kept) refuses before a new key is generated or saved.
-		if err = client.checkRevocationMarker(); err != nil {
+		if err = client.checkRevocationMarkerAt(root); err != nil {
 			return nil, err
 		}
 		key, csr, e := nodepki.GenerateKeyCSR()
@@ -407,7 +411,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 			return nil, e
 		}
 		client.state = state{KeyPEM: key, CSRPEM: csr, ServerURL: c.ServerURL, ServerCAHash: hex.EncodeToString(serverHash[:]), NodeCAHash: hex.EncodeToString(nodeHash[:])}
-		if err = client.save(); err != nil {
+		if err = client.saveAt(root); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
@@ -426,7 +430,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 		}
 		// OPS-05 K3: a changed node CA file is accepted only through the
 		// rebind record of vmctl node trust-stage (node_trust.go).
-		if client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) && client.rebindNodeTrust(nodeHash) != nil {
+		if client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) && client.rebindNodeTrust(root, nodeHash) != nil {
 			return nil, errors.New("node state trust mismatch")
 		}
 	}
@@ -437,7 +441,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	// recovery commands are explicit operator tools and are not gated; the
 	// control plane refuses a revoked node's credentials for them anyway.
 	if !existingOnly {
-		if err = client.checkRevocationMarker(); err != nil {
+		if err = client.checkRevocationMarkerAt(root); err != nil {
 			return nil, err
 		}
 	}
@@ -523,38 +527,23 @@ func readPublic(path string) ([]byte, error) {
 	return b, nil
 }
 func (c *Client) save() error {
+	root, err := pinStateRoot(c.cfg.StateDirectory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return c.saveAt(root)
+}
+
+// saveAt replaces identity.json below the pinned state directory (SEC-90
+// slice 3): the same temporary file, fsync, rename and directory fsync as
+// before, each relative to the descriptor.
+func (c *Client) saveAt(root *os.File) error {
 	data, err := json.Marshal(c.state)
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(c.cfg.StateDirectory, ".identity-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(data)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(name, filepath.Join(c.cfg.StateDirectory, "identity.json")); err != nil {
-		return err
-	}
-	dir, err := os.Open(c.cfg.StateDirectory)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return replaceStateRecordAt(root, ".identity-*", "identity.json", data, nil)
 }
 
 // errStateChanged means work done without mu found the state it started from

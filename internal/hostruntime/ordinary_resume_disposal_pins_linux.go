@@ -151,14 +151,21 @@ func (p *ordinaryPreservedPins) revalidate(root int) error {
 }
 func ordinaryDisposalTerminal(ctx context.Context, root int, m *PersistentManager, c OrdinaryResumeDisposalCommand) (ordinaryRecoveryInventory, error) {
 	var inventory ordinaryRecoveryInventory
-	s := ordinaryResumeRecoverySession{root: root, manager: m, command: c.Recovery.Command}
+	// SEC-90 slice 3: the journal is opened once below the pinned
+	// workspace; the metadata and both records are read below it.
+	journal, err := openCheckpointJournalIn(root, m.p.Workspace)
+	if err != nil {
+		return inventory, err
+	}
+	defer journal.Close()
+	s := ordinaryResumeRecoverySession{root: root, manager: m, command: c.Recovery.Command, journal: journal}
 	if err := s.metadata(ctx); err != nil {
 		return inventory, err
 	}
 	id := c.Recovery.Command.Resume.Identity.OperationID
 	var receipt OrdinaryResumeRecoveryResult
 	var fence OrdinaryResumeRecoveryCommand
-	if ordinaryReadAt(root, "persistent-checkpoints", id+".ordinary-terminal.json", &receipt) != nil || receipt.SHA256() != c.Recovery.SHA256() || ordinaryReadAt(root, "persistent-checkpoints", id+".ordinary-terminal-intent.json", &fence) != nil || fence.SHA256() != c.Recovery.Command.SHA256() {
+	if ordinaryReadIn(journal.fd(), id+".ordinary-terminal.json", &receipt) != nil || receipt.SHA256() != c.Recovery.SHA256() || ordinaryReadIn(journal.fd(), id+".ordinary-terminal-intent.json", &fence) != nil || fence.SHA256() != c.Recovery.Command.SHA256() {
 		return inventory, ErrRecoveryRequired
 	}
 	if ordinaryReadAt(root, "ordinary-resume-recovery", id+".inventory.json", &inventory) != nil || snapshotHash(inventory) != c.Recovery.Preparation.InventorySHA256 || inventory.CommandSHA256 != c.Recovery.Command.SHA256() || inventory.SourceEvidenceSHA256 != c.Recovery.Preparation.SourceEvidenceSHA256 || len(inventory.Objects) != 6 {

@@ -28,3 +28,4 @@ func unlinkJournalAt(*os.File, string) error         { return errJournalRequires
 func mkdirJournalAt(*os.File, string, uint32) error  { return errJournalRequiresLinux }
 func linkJournalAt(*os.File, string, string) error   { return errJournalRequiresLinux }
 func renameJournalAt(*os.File, string, string) error { return errJournalRequiresLinux }
+func journalStat(*os.File) (unix.Stat_t, error)      { return unix.Stat_t{}, errJournalRequiresLinux }

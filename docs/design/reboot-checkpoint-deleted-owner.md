@@ -113,7 +113,7 @@ The writer removed these, so each must be absent:
   absent or empty;
 - `persistent-disks/<r>` for every runtime in the writer's runtime set: each pin's
   source start, each unretired resume, `c.DiskOwnerOperationID`, and every restart
-  lineage member and predecessor (`checkpoint_cleanup_manager.go:323-342`). The
+  lineage member and predecessor (`checkpoint_cleanup_manager.go:330-349`). The
   prepared-runtime loop gets a `checkpointDeleted.removed(id)` term in the `retired`
   disjunction (`reboot_inventory_linux.go:801` at `47b6e082`), the same hook D1 and #437 use.
 

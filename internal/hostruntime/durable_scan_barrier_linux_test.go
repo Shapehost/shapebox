@@ -125,7 +125,13 @@ func TestJournalScanReadersBarrierTheirDirectory(t *testing.T) {
 	}
 	helpers := map[string]bool{"readJournalMode": true, "readJournalFile": true, "readCheckpointCleanupFile": true, "readCheckpointCleanupData": true, "readQualificationProvenance": true, "readQualificationProvenanceData": true, "readQualificationProvenanceMode": true, "readQualificationAcceptanceData": true, "readQualificationAcceptanceMode": true}
 	readers := map[string]string{"readJournalFile": "syncDir", "readCheckpointCleanupData": "syncDir", "readQualificationProvenanceData": "qualificationCaptureBarrier", "readQualificationAcceptanceData": "qualificationCaptureBarrier"}
-	before := map[string]bool{"readCheckpointAccountingProjectionWith": true}
+	before := map[string]bool{"readCheckpointAccountingProjectionIn": true}
+	// SEC-90 slice 3: the persistent-checkpoints journal's barrier-less reads
+	// are methods of the journal it holds (j.readFile, j.cleanupData, and
+	// readJournalAt below a descriptor); their barrier is j.sync() or
+	// syncJournalDir on the same descriptor.
+	methods := map[string]string{"readFile": "sync", "cleanupData": "sync"}
+	readers["readJournalAt"] = "syncJournalDir"
 	fset := token.NewFileSet()
 	checked := 0
 	declared := map[string]bool{}
@@ -145,6 +151,11 @@ func TestJournalScanReadersBarrierTheirDirectory(t *testing.T) {
 			if !ok || fn.Body == nil || helpers[fn.Name.Name] {
 				continue
 			}
+			// The journal's own barrier-less reads are the primitives the
+			// rule is about, as readJournalFile is.
+			if fn.Recv != nil && methods[fn.Name.Name] != "" {
+				continue
+			}
 			// A read is keyed by its barrier and the directory it reads from
 			// (the first argument of its filepath.Join, or the capture pin);
 			// a barrier counts only for that same directory expression.
@@ -152,11 +163,19 @@ func TestJournalScanReadersBarrierTheirDirectory(t *testing.T) {
 			reads, barriers := map[key][]token.Pos{}, map[key][]token.Pos{}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) == 0 {
+				if !ok {
+					return true
+				}
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+					recv := types.ExprString(sel.X)
+					if b, ok := methods[sel.Sel.Name]; ok {
+						reads[key{b, recv}] = append(reads[key{b, recv}], call.Pos())
+					}
+					barriers[key{sel.Sel.Name, recv}] = append(barriers[key{sel.Sel.Name, recv}], call.Pos())
 					return true
 				}
 				id, ok := call.Fun.(*ast.Ident)
-				if !ok {
+				if !ok || len(call.Args) == 0 {
 					return true
 				}
 				if b, ok := readers[id.Name]; ok {

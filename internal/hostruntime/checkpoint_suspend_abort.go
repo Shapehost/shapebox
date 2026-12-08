@@ -367,7 +367,14 @@ func (m *PersistentManager) abortSuspendReceipt(ctx context.Context, c SuspendAb
 	s := c.Suspend()
 	id := s.Source.SuspendOperationID
 	o := c.Observation
-	g, err := readCheckpointAccountingProjection(ctx, m.p)
+	// SEC-90 slice 3: the projection is read below the journal the abort
+	// intent and receipt are then written below.
+	j, err := openCheckpointJournal(m.p.Workspace)
+	if err != nil {
+		return z, err
+	}
+	defer j.Close()
+	g, err := readCheckpointAccountingProjectionJ(ctx, j, m.p)
 	if err != nil {
 		return z, err
 	}
@@ -394,7 +401,7 @@ func (m *PersistentManager) abortSuspendReceipt(ctx context.Context, c SuspendAb
 	if err = ctx.Err(); err != nil {
 		return z, err
 	}
-	facts, err := observeSuspendResidueDurable(ctx, m.p, s, jailfd)
+	facts, err := observeSuspendResidueDurableIn(ctx, j, m.p, s, jailfd)
 	if err != nil {
 		return z, err
 	}
@@ -436,9 +443,8 @@ func (m *PersistentManager) abortSuspendReceipt(ctx context.Context, c SuspendAb
 		return z, err
 	}
 	// Step 4: the durable intent before the first unlink.
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	if !replay {
-		if err = writeExclusive(dir, id+suspendAbortIntentSuffix, c); err != nil {
+		if err = j.write(id+suspendAbortIntentSuffix, c); err != nil {
 			return z, err
 		}
 	}
@@ -527,7 +533,7 @@ func (m *PersistentManager) abortSuspendReceipt(ctx context.Context, c SuspendAb
 	if err = receiptHook(hook, "before_receipt"); err != nil {
 		return z, err
 	}
-	if err = writeExclusive(dir, id+suspendAbortReceiptSuffix, r); err != nil {
+	if err = j.write(id+suspendAbortReceiptSuffix, r); err != nil {
 		return z, err
 	}
 	// Step 10: guest requests are admitted again.

@@ -223,7 +223,7 @@ shape.
 - **I.4/I.5.**
   - `TransitionResumeCommand` validity repeats the diff (`hostruntime/checkpoint_transition_execution.go:31` at `b9b748aa`),
     and the proof binds the evidence hash (`:42` at `b9b748aa`).
-  - The launch revalidates against the target (`checkpoint_transition_launch_linux.go:188,247`).
+  - The launch revalidates against the target (`checkpoint_transition_launch_linux.go:188,257`).
   - None of these compares any other field across the pair.
 - **Not on M5's path but the same rule.** `rebootGenerationComparable`
   (`internal/hostruntime/reboot_v3.go:124-140`) "clears exactly the fields that

@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"os"
-	"path/filepath"
 	"reflect"
 	"time"
 )
@@ -30,19 +29,26 @@ func checkpointStoppedMatches(stopped PersistentStatus, r ResumeResult) bool {
 // The caller holds m.mu and has verified ordinary stop authority. This path
 // records a checkpoint exit and terminal status without a cold-start journal.
 func (m *PersistentManager) stopCheckpointAuthorizedLocked(ctx context.Context, id, hash, stopID string) (PersistentStatus, error) {
-	graph, graphErr := readCheckpointAccountingProjection(ctx, m.p)
+	// SEC-90 slice 3: both projections are read below the journal the stop
+	// intent, the exit and the stopped status are then written below.
+	j, graphErr := openCheckpointJournal(m.p.Workspace)
+	if graphErr != nil {
+		return PersistentStatus{}, graphErr
+	}
+	defer j.Close()
+	graph, graphErr := readCheckpointAccountingProjectionJ(ctx, j, m.p)
 	if graphErr != nil {
 		return PersistentStatus{}, graphErr
 	}
 	if _, transition := graph.transitionResumes[id]; transition {
-		return m.stopTransitionAuthorizedLocked(ctx, id, hash, stopID)
+		return m.stopTransitionAuthorizedLocked(ctx, j, id, hash, stopID)
 	}
 
 	var zero PersistentStatus
 	if e := ctx.Err(); e != nil {
 		return zero, e
 	}
-	g, e := readCheckpointSuccessorProjection(ctx, m.p)
+	g, e := readCheckpointSuccessorProjectionJ(ctx, j, m.p)
 	if e != nil {
 		return zero, e
 	}
@@ -74,17 +80,15 @@ func (m *PersistentManager) stopCheckpointAuthorizedLocked(ctx context.Context, 
 	if e != nil || identity != r.Runtime {
 		return zero, ErrRecoveryRequired
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	intent := checkpointStopIntent{Version: 1, StopOperationID: stopID, Runtime: identity}
-	path := filepath.Join(dir, id+".checkpoint-stop-intent.json")
-	if raw, err := readJournalMode(path, true); err == nil {
+	if raw, err := j.read(id+".checkpoint-stop-intent.json", true); err == nil {
 		var old checkpointStopIntent
 		if decode(raw, &old) != nil || old != intent {
 			return zero, ErrProfileConflict
 		}
 	} else if !os.IsNotExist(err) {
 		return zero, err
-	} else if err = writeExclusive(dir, id+".checkpoint-stop-intent.json", intent); err != nil {
+	} else if err = j.write(id+".checkpoint-stop-intent.json", intent); err != nil {
 		return zero, err
 	}
 	if e = m.cancelGuestExec(); e != nil {
@@ -119,7 +123,7 @@ func (m *PersistentManager) stopCheckpointAuthorizedLocked(ctx context.Context, 
 	if _, e = store.RecordResumeExit(ctx, r.Command.Manifest.CheckpointID, r.Command.ManifestSHA256, r.Command.ResumeIdentity(), proof); e != nil {
 		return zero, e
 	}
-	if e = writeExclusive(dir, id+".resume-exited.json", proof); e != nil {
+	if e = j.write(id+".resume-exited.json", proof); e != nil {
 		return zero, e
 	}
 	status := r.Status
@@ -130,7 +134,7 @@ func (m *PersistentManager) stopCheckpointAuthorizedLocked(ctx context.Context, 
 	if !checkpointStoppedMatches(status, r) {
 		return zero, ErrRecoveryRequired
 	}
-	if e = writeExclusive(dir, id+".checkpoint-stopped.json", status); e != nil {
+	if e = j.write(id+".checkpoint-stopped.json", status); e != nil {
 		return zero, e
 	}
 	m.session = nil

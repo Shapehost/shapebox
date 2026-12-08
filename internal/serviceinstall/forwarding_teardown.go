@@ -471,3 +471,17 @@ func readTeardownPlan(path string) (Plan, error) {
 	}
 	return ParsePlan(b)
 }
+
+// forwardingCgroupRoots are the runtime cgroup roots the drain verifier walks
+// (forwardingRuntimeResidue).
+var forwardingCgroupRoots = []string{hostruntime.DelegatedCgroupRoot, "/sys/fs/cgroup/agents-cloud-m0", "/sys/fs/cgroup/agents-cloud-helper-smoke", "/sys/fs/cgroup/agents-cloud-helper-persistent"}
+
+// TeardownCgroupRoots returns a copy of the runtime cgroup roots the drain
+// verifier walks, for the frozen-layout check of the historical lab teardown
+// tools (internal/legacylayout).
+func TeardownCgroupRoots() []string { return append([]string(nil), forwardingCgroupRoots...) }
+
+// TeardownAccountName returns the runtime account name ParsePlan requires,
+// for the frozen-layout check of the historical lab teardown tools
+// (internal/legacylayout).
+func TeardownAccountName() string { return requiredAccount.Name }

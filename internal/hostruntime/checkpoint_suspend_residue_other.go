@@ -8,3 +8,7 @@ import "context"
 func observeSuspendResidueDurable(context.Context, Profile, SuspendCommand, int) (suspendResidueFacts, error) {
 	return suspendResidueFacts{}, ErrRecoveryRequired
 }
+
+func observeSuspendResidueDurableIn(context.Context, *checkpointJournal, Profile, SuspendCommand, int) (suspendResidueFacts, error) {
+	return suspendResidueFacts{}, ErrRecoveryRequired
+}

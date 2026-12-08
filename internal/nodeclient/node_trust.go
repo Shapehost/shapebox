@@ -9,7 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
-	"path/filepath"
+	"os"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/nodepki"
@@ -116,9 +116,10 @@ func InstalledIssuer(t *nodepki.NodeTrust, certPEM []byte) (*[32]byte, error) {
 
 // rebindNodeTrust accepts a node-ca.pem whose hash differs from the bound
 // one, only through a matching rebind record, and binds the new hash. Call it
-// during open, before the client is shared.
-func (c *Client) rebindNodeTrust(fileHash [32]byte) error {
-	raw, err := readNodeSecret(filepath.Join(c.cfg.StateDirectory, NodeCARebindFile))
+// during open, before the client is shared. The record is read, and the
+// identity saved, below the state directory open pinned (SEC-90 slice 3).
+func (c *Client) rebindNodeTrust(root *os.File, fileHash [32]byte) error {
+	raw, err := readStateSecretAt(root, NodeCARebindFile)
 	if err != nil {
 		return err
 	}
@@ -142,7 +143,7 @@ func (c *Client) rebindNodeTrust(fileHash [32]byte) error {
 		return err
 	}
 	c.state.NodeCAHash = r.ToSHA256
-	return c.save()
+	return c.saveAt(root)
 }
 
 // installedIdentity is the installed certificate with the active member that
