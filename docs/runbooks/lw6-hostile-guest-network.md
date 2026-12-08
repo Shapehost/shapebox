@@ -537,7 +537,7 @@ because it depends on the toolchain.
 
 | File | SHA-256 |
 | --- | --- |
-| `cmd/lab-guest-probe/main.go` (the probe) | `a7688b133150d544f6b5cd3b4c164d7ee735b0180ef868860b5c32f69c25d28f` |
+| `cmd/lab-guest-probe/main.go` (the probe) | `7ecb54bc84ae8c8a9792f04b5451daac9a7a311d01b615069037f209253d3748` |
 | `internal/guestprobe/frames.go` (frame builders) | `017304e94b69bbf58d177d6f250aeeb7ee49a6fa9cbceb94ebfcf8f595c3db42` |
 | `internal/guestprobe/frames_test.go` (tests) | `1a116980a9f4879a1b15a44925a86a7b95f8640d950f92717fceeacbade5afd9` |
 | `internal/guestprobe/plan.go` (argument bounds and case shapes) | `2bdc5bf9d7c785bd83c6c698ef172cf8dee375141927ddfed336499a2b8fa2d9` |
