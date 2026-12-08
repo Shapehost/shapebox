@@ -455,6 +455,23 @@ func TestSplitRowEscapedPipes(t *testing.T) {
 	}
 }
 
+// python3 returns the python3 on PATH. Without one the caller is skipped
+// locally, but fails in CI (GITHUB_ACTIONS or CI set to true): the lint job's
+// golang image ships python3, and a missing one there must not silently turn
+// the Python/Go comparison off.
+func python3(t *testing.T, why string) string {
+	t.Helper()
+	py, err := exec.LookPath("python3")
+	if err == nil {
+		return py
+	}
+	if os.Getenv("GITHUB_ACTIONS") == "true" || os.Getenv("CI") == "true" {
+		t.Fatalf("%s (CI must run this test: install python3 in the job image)", why)
+	}
+	t.Skip(why)
+	return ""
+}
+
 // currentRegister returns the real register with current counters. Between
 // coordinator refreshes the committed counters lag the rows, so it then
 // refreshes a copy with register_counts.py --fix; it skips only when the
@@ -471,10 +488,7 @@ func currentRegister(t *testing.T) string {
 	if len(counterFailures(register, true)) == 0 {
 		return register
 	}
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("register counters lag the rows and python3 is not on PATH to refresh a copy")
-	}
+	py := python3(t, "register counters lag the rows and python3 is not on PATH to refresh a copy")
 	f := filepath.Join(t.TempDir(), "register.md")
 	if err := os.WriteFile(f, []byte(register), 0o600); err != nil {
 		t.Fatal(err)
@@ -582,6 +596,24 @@ func TestRegisterCountersFailOnInjectedStaleCounter(t *testing.T) {
 		}
 		t.Fatalf("problems %q, want one with prefix %q", got, want)
 	})
+
+	t.Run("missing status key", func(t *testing.T) {
+		// A labelled line that drops a status is drift: strict only.
+		i := lineOf(hasPrefix("- Status:"))
+		edited := append([]string(nil), lines...)
+		edited[i] = regexp.MustCompile(` · accepted-risk-proposed: \*\*\d+\*\*`).ReplaceAllString(lines[i], "")
+		if edited[i] == lines[i] {
+			t.Fatalf("line %d %q has no accepted-risk-proposed count", i+1, lines[i])
+		}
+		if p := counterFailures(strings.Join(edited, "\n"), false); len(p) != 0 {
+			t.Fatalf("non-strict: problems %q, want none", p)
+		}
+		got := counterFailures(strings.Join(edited, "\n"), true)
+		want := fmt.Sprintf("findings-register.md:%d: Status line has no accepted-risk-proposed count", i+1)
+		if len(got) != 1 || !strings.HasPrefix(got[0], want) {
+			t.Fatalf("strict: problems %q, want one with prefix %q", got, want)
+		}
+	})
 }
 
 // registerLines reads the real register and returns its lines and a finder
@@ -662,21 +694,31 @@ func TestRegisterCountersAddedRowsPassUnlessStrict(t *testing.T) {
 	}
 }
 
-// badRow is a register with one row error and the message prefix both
-// TestRegisterCounters and register_counts.py must report for it.
-type badRow struct {
-	name, register, want string
+// registerErrorCase is a malformed copy of the real register. goWant is a
+// prefix of a message docscheck must fail with even when not strict; pyWant,
+// when set, is text register_counts.py must refuse it with (both modes,
+// nothing written).
+type registerErrorCase struct {
+	name, register, goWant, pyWant string
 }
 
-// badRows edits one row of the real register per case. Each error must fail
-// without strict mode: a row that stops parsing as a finding would otherwise
-// drop out of every count, and --fix would write the smaller counts.
-func badRows(t *testing.T) []badRow {
+// registerErrorCases edits one row or one counter line of the real register
+// in each way that must fail without strict: the per-row checks, plus a
+// counter line that is missing or unparsable.
+func registerErrorCases(t *testing.T) []registerErrorCase {
+	t.Helper()
 	lines, find := registerLines(t)
 	sec01 := find(rowOf("SEC-01"))
 	sec03 := find(rowOf("SEC-03"))
 	tst003 := find(rowOf("TST-003"))
 	tst001 := find(rowOf("TST-001"))
+	gov := find(func(l string) bool { return strings.HasPrefix(l, "| [GOV](") })
+	total := find(func(l string) bool { return strings.HasPrefix(l, "| **Total** |") })
+	status := find(func(l string) bool { return strings.HasPrefix(l, "- Status:") })
+	secCount := find(func(l string) bool { return strings.HasPrefix(l, "### SEC — ") })
+	for !groupCountRE.MatchString(strings.TrimSpace(lines[secCount])) {
+		secCount++
+	}
 	edit := func(i int, from, to string) string {
 		e := append([]string(nil), lines...)
 		if !strings.Contains(e[i], from) {
@@ -685,45 +727,57 @@ func badRows(t *testing.T) []badRow {
 		e[i] = strings.Replace(e[i], from, to, 1)
 		return strings.Join(e, "\n")
 	}
-	notRow := func(i int) string {
-		return fmt.Sprintf("findings-register.md:%d: table row is not a finding row", i+1)
+	drop := func(i int) string {
+		e := append([]string(nil), lines[:i]...)
+		return strings.Join(append(e, lines[i+1:]...), "\n")
 	}
-	return []badRow{
-		{"unknown category", edit(sec01, " | security | ", " | secruity | "), fmt.Sprintf("findings-register.md:%d: category \"secruity\" is not one of", sec01+1)},
-		{"unknown severity", edit(sec01, " | blocker — ", " | critical — "), fmt.Sprintf("findings-register.md:%d: severity \"critical\" is not one of", sec01+1)},
-		{"unknown status", edit(sec01, " | open | ", " | closed | "), fmt.Sprintf("findings-register.md:%d: status \"closed\" does not start with one of", sec01+1)},
-		{"anchor", edit(sec01, `<a name="sec-01">`, `<a name="sec-1">`), fmt.Sprintf("findings-register.md:%d: anchor \"sec-1\" is not \"sec-01\"", sec01+1)},
-		{"anchor dropped", edit(sec01, `<a name="sec-01"></a>**SEC-01**`, `**SEC-01**`), notRow(sec01)},
-		{"anchor and bold dropped", edit(sec01, `<a name="sec-01"></a>**SEC-01**`, `SEC-01`), notRow(sec01)},
-		{"ID with a space", edit(sec01, `**SEC-01**`, `**SEC 01**`), notRow(sec01)},
-		{"ID lower case", edit(sec01, `**SEC-01**`, `**sec-01**`), notRow(sec01)},
-		{"ID short", edit(sec03, `<a name="sec-03"></a>**SEC-03**`, `<a name="sec-3"></a>**SEC-3**`), fmt.Sprintf("findings-register.md:%d: ID SEC-3 is malformed: want SEC-03", sec03+1)},
-		{"ID long", edit(sec03, `<a name="sec-03"></a>**SEC-03**`, `<a name="sec-003"></a>**SEC-003**`), fmt.Sprintf("findings-register.md:%d: ID SEC-003 is malformed: want SEC-03", sec03+1)},
-		{"ID short in a 3-digit group", edit(tst003, `<a name="tst-003"></a>**TST-003**`, `<a name="tst-03"></a>**TST-03**`), fmt.Sprintf("findings-register.md:%d: ID TST-03 is malformed: want TST-003", tst003+1)},
-		{"extra cell", edit(sec01, `**SEC-01** | `, `**SEC-01** | x | `), fmt.Sprintf("findings-register.md:%d: finding row has 8 cells, want 7", sec01+1)},
-		{"missing cell", edit(sec01, " | security | ", " | "), fmt.Sprintf("findings-register.md:%d: finding row has 6 cells, want 7", sec01+1)},
-		{"duplicate id", edit(tst001, `<a name="tst-001"></a>**TST-001**`, `<a name="sec-01"></a>**SEC-01**`), fmt.Sprintf("findings-register.md:%d: SEC-01 is also defined at line %d", tst001+1, sec01+1)},
-		{"wrong section", withRowsAdded(lines, find, map[string]string{"TST-001": "SEC"}), fmt.Sprintf("findings-register.md:%d: SEC row sits under the TST section", tst001+2)},
+	at := func(i int) string { return fmt.Sprintf("findings-register.md:%d: ", i+1) }
+	const notRow = "table row is not a finding row"
+	lastCell := regexp.MustCompile(`\| \d+ \|$`)
+	govShort := append([]string(nil), lines...)
+	govShort[gov] = lastCell.ReplaceAllString(lines[gov], "|")
+	return []registerErrorCase{
+		{"unknown category", edit(sec01, " | security | ", " | secruity | "), at(sec01) + `category "secruity" is not one of`, at(sec01) + `category "secruity" is not one of`},
+		{"unknown severity", edit(sec01, " | blocker — ", " | critical — "), at(sec01) + `severity "critical" is not one of`, at(sec01) + `severity "critical" is not one of`},
+		{"unknown status", edit(sec01, " | open | ", " | closed | "), at(sec01) + `status "closed" does not start with one of`, at(sec01) + `status "closed" does not start with one of`},
+		{"status glued to text", edit(sec01, " | open | ", " | open(#1) | "), at(sec01) + `status "open(#1)" does not start with one of`, at(sec01) + `status "open(#1)" does not start with one of`},
+		{"anchor", edit(sec01, `<a name="sec-01">`, `<a name="sec-1">`), at(sec01) + `anchor "sec-1" is not "sec-01"`, at(sec01) + `anchor "sec-1" is not "sec-01"`},
+		// A row that no longer parses as a finding must fail, not drop out of
+		// every count (--fix would otherwise write the smaller totals).
+		{"anchor dropped", edit(sec01, `<a name="sec-01"></a>**SEC-01**`, `**SEC-01**`), at(sec01) + notRow, at(sec01) + notRow},
+		{"anchor and bold dropped", edit(sec01, `<a name="sec-01"></a>**SEC-01**`, `SEC-01`), at(sec01) + notRow, at(sec01) + notRow},
+		{"ID with a space", edit(sec01, `**SEC-01**`, `**SEC 01**`), at(sec01) + notRow, at(sec01) + notRow},
+		{"ID lower case", edit(sec01, `**SEC-01**`, `**sec-01**`), at(sec01) + notRow, at(sec01) + notRow},
+		{"ID short", edit(sec03, `<a name="sec-03"></a>**SEC-03**`, `<a name="sec-3"></a>**SEC-3**`), at(sec03) + "ID SEC-3 is malformed: want SEC-03", at(sec03) + "ID SEC-3 is malformed: want SEC-03"},
+		{"ID long", edit(sec03, `<a name="sec-03"></a>**SEC-03**`, `<a name="sec-003"></a>**SEC-003**`), at(sec03) + "ID SEC-003 is malformed: want SEC-03", at(sec03) + "ID SEC-003 is malformed: want SEC-03"},
+		{"ID short in a 3-digit group", edit(tst003, `<a name="tst-003"></a>**TST-003**`, `<a name="tst-03"></a>**TST-03**`), at(tst003) + "ID TST-03 is malformed: want TST-003", at(tst003) + "ID TST-03 is malformed: want TST-003"},
+		{"extra cell", edit(sec01, `**SEC-01** | `, `**SEC-01** | x | `), at(sec01) + "finding row has 8 cells, want 7", at(sec01) + "finding row has 8 cells, want 7"},
+		{"duplicate id", edit(tst001, `<a name="tst-001"></a>**TST-001**`, `<a name="sec-01"></a>**SEC-01**`), at(tst001) + fmt.Sprintf("SEC-01 is also defined at line %d", sec01+1), at(tst001) + fmt.Sprintf("SEC-01 is also defined at line %d", sec01+1)},
+		{"wrong section", withRowsAdded(lines, find, map[string]string{"TST-001": "SEC"}), at(tst001+1) + "SEC row sits under the TST section", at(tst001+1) + "SEC row sits under the TST section"},
+		{"unescaped pipe", edit(sec01, " | open | ", " | open | `a|b` "), at(sec01) + "finding row has 8 cells, want 7", at(sec01) + "finding row has 8 cells, want 7"},
+		{"missing cell", edit(sec01, " | open | ", " | "), at(sec01) + "finding row has 6 cells, want 7", at(sec01) + "finding row has 6 cells, want 7"},
+		{"no section count", drop(secCount), `findings-register.md: group SEC has rows but no "N findings." section count`, `group SEC has rows but no "N findings." section count`},
+		{"no summary row", drop(gov), "findings-register.md: group GOV has rows but no Summary table row", "group GOV has rows but no Summary table row"},
+		{"summary row cells", strings.Join(govShort, "\n"), at(gov) + "group GOV row has 10 cells, header has 11", at(gov) + "table row has 10 cells, header has 11"},
+		{"no total row", drop(total), "findings-register.md: Summary table has no **Total** row", "counter 'total' not found"},
+		{"counter wording", edit(status, "- Status:", "- States:"), `findings-register.md: counter "- Status:" not found`, `counter '- Status:' not found`},
+		// register_counts.py rewrites a non-number cell; docscheck reports it.
+		{"summary cell not a number", edit(gov, " | 3 | ", " | three | "), at(gov) + `group GOV row findings column "three" is not a number`, ""},
 	}
 }
 
-func hasPrefixed(problems []string, prefix string) bool {
-	for _, p := range problems {
-		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// TestRegisterRowErrorsFailWithoutStrict checks that every per-row error
-// still fails docscheck when counter drift does not.
+// TestRegisterRowErrorsFailWithoutStrict checks that every per-row error and
+// every missing counter still fails docscheck when counter drift does not.
 func TestRegisterRowErrorsFailWithoutStrict(t *testing.T) {
-	for _, c := range badRows(t) {
+	for _, c := range registerErrorCases(t) {
 		t.Run(c.name, func(t *testing.T) {
-			if got := counterFailures(c.register, false); !hasPrefixed(got, c.want) {
-				t.Fatalf("non-strict problems %q, want one with prefix %q", got, c.want)
+			got := counterFailures(c.register, false)
+			for _, p := range got {
+				if strings.HasPrefix(p, c.goWant) {
+					return
+				}
 			}
+			t.Fatalf("non-strict problems %q, want one with prefix %q", got, c.goWant)
 		})
 	}
 }
@@ -759,10 +813,7 @@ func TestRealRegisterHasOnlyFindingRows(t *testing.T) {
 // are exactly the ones this package computes (strict check passes), that
 // --check agrees with the strict check, and that --fix is idempotent.
 func TestRegisterCountsScriptAgrees(t *testing.T) {
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not found; the Go and Python counters are compared where it is installed")
-	}
+	py := python3(t, "python3 not found; the Go and Python counters are compared where it is installed")
 	script := filepath.Join(repoRoot, "scripts", "ci", "register_counts.py")
 	run := func(args ...string) (int, string) {
 		cmd := exec.Command(py, append([]string{"-I", "-B", script}, args...)...)
@@ -780,9 +831,13 @@ func TestRegisterCountsScriptAgrees(t *testing.T) {
 	changed := append([]string(nil), lines...)
 	changed[sec01] = strings.Replace(lines[sec01], " | open | ", " | fixed · review | ", 1)
 	inputs := map[string]string{
-		"real":       real,
-		"added rows": withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC", "GOV-01": "GOV", "TST-001": "TST"}),
-		"status":     strings.Join(changed, "\n"),
+		"real":        real,
+		"added rows":  withRowsAdded(lines, find, map[string]string{"SEC-01": "SEC", "GOV-01": "GOV", "TST-001": "TST"}),
+		"status":      strings.Join(changed, "\n"),
+		"missing key": regexp.MustCompile(`(?m)^(- Status:.*?) · accepted-risk-proposed: \*\*\d+\*\*`).ReplaceAllString(real, "$1"),
+	}
+	if inputs["missing key"] == real {
+		t.Fatal("the Status line has no accepted-risk-proposed count to drop")
 	}
 	dir := t.TempDir()
 	for name, in := range inputs {
@@ -828,21 +883,168 @@ func TestRegisterCountsScriptAgrees(t *testing.T) {
 		})
 	}
 
-	for i, c := range badRows(t) {
-		t.Run("bad row refused/"+c.name, func(t *testing.T) {
-			f := filepath.Join(dir, fmt.Sprintf("bad-%d.md", i))
+	for _, c := range registerErrorCases(t) {
+		if c.pyWant == "" {
+			continue
+		}
+		t.Run("refuses "+c.name, func(t *testing.T) {
+			f := filepath.Join(dir, "bad-"+strings.ReplaceAll(c.name, " ", "-")+".md")
 			if err := os.WriteFile(f, []byte(c.register), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			for _, mode := range []string{"--check", "--fix"} {
-				code, out := run(mode, "--file", f, "--stamp", "0123abcd")
-				if code != 1 || !strings.Contains(out, c.want) || !strings.Contains(out, "nothing written") {
-					t.Fatalf("%s: exit %d, want 1 with %q; output:\n%s", mode, code, c.want, out)
+			for _, args := range [][]string{{"--check", "--file", f}, {"--fix", "--file", f, "--stamp", "0123abcd"}} {
+				code, out := run(args...)
+				if code != 1 || !strings.Contains(out, c.pyWant) || !strings.Contains(out, "nothing written") {
+					t.Fatalf("%v: exit %d, want 1 with %q and \"nothing written\"; output:\n%s", args[0], code, c.pyWant, out)
+				}
+				if got, _ := os.ReadFile(f); string(got) != c.register {
+					t.Fatalf("%v wrote a register it refused", args[0])
 				}
 			}
-			if got, _ := os.ReadFile(f); string(got) != c.register {
-				t.Fatal("--fix wrote a register with a bad row")
-			}
 		})
+	}
+}
+
+// counterFixture is a small register whose counters were counted by hand, an
+// oracle independent of both checkCounters and register_counts.py (which
+// mirror each other, so a shared miscount would pass every comparison).
+// "~" stands for a backquote. Rows: AAA-1 security high open·review, AAA-2
+// reliability low accepted-risk·review, BBB-1 security blocker fixed·review,
+// BBB-2 test-infra medium fixed (with a reference), BBB-3 security low
+// needs-lab-evidence, CCC-1 reliability medium accepted-risk-proposed; DDD has
+// a Summary row and no rows. AAA states its count in the heading.
+const counterFixture = `# Register fixture
+
+## Summary
+
+- Severity (proposed): blocker: **%s** · high: **%s** · medium: **%s** · low: **%s**
+- Status: open: **%s** · needs-lab-evidence: **%s** · accepted-risk: **%s** · fixed: **%s**%s
+- Category: security: **%s** · reliability: **%s** · operability: **%s**%s
+- Found by review and fixed: **%s**. Found by review and not yet fixed: **%s**.
+
+| Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | accepted-risk | fixed |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+%s
+%s
+%s
+%s
+%s
+
+The counts above are generated from the rows at ~%s~ by ~python3 scripts/ci/register_counts.py --fix~; rows added since then are not counted yet.
+
+## Findings fixed during review
+
+**%s** register entries were found by a review pass and fixed before or at
+merge. Another %s review-found entries are still open.
+
+## Register
+
+| ID | Finding | Category | Severity — rationale | Status | Evidence | Owner |
+|---|---|---|---|---|---|---|
+
+### AAA — Alpha (%s)
+
+| ID | Finding | Category | Severity — rationale | Status | Evidence | Owner |
+|---|---|---|---|---|---|---|
+| <a name="aaa-1"></a>**AAA-1** | a | security | high — r | open · review | e | o |
+| <a name="aaa-2"></a>**AAA-2** | a, with ~x \| y~ | reliability | low — r | accepted-risk · review | e | o |
+
+### BBB — Beta
+
+%s.
+
+| ID | Finding | Category | Severity — rationale | Status | Evidence | Owner |
+|---|---|---|---|---|---|---|
+| <a name="bbb-1"></a>**BBB-1** | b | security | blocker — r | fixed · review | e | o |
+| <a name="bbb-2"></a>**BBB-2** | b | test-infra | medium: r | fixed (#12, reviewed) | e | o |
+| <a name="bbb-3"></a>**BBB-3** | b | security | low — r | needs-lab-evidence | e | o |
+
+### CCC — Gamma
+
+%s.
+
+| ID | Finding | Category | Severity — rationale | Status | Evidence | Owner |
+|---|---|---|---|---|---|---|
+| <a name="ccc-1"></a>**CCC-1** | c | reliability | medium — r | accepted-risk-proposed | e | o |
+`
+
+func fixtureRegister(args ...string) string {
+	a := make([]any, len(args))
+	for i, s := range args {
+		a[i] = s
+	}
+	return strings.ReplaceAll(fmt.Sprintf(counterFixture, a...), "~", "`")
+}
+
+// TestRegisterCountersHandCountedFixture checks both counters against the
+// hand count: the Go strict check passes on the hand-counted fixture and
+// fails on a stale one, and register_counts.py --fix turns the stale one into
+// the hand-counted one byte for byte. It covers a status with no count on the
+// Status line, a category missing from the Category line, a group with no
+// rows, a heading count, a singular "1 finding." and accepted-risk review rows
+// counting as not yet fixed.
+func TestRegisterCountersHandCountedFixture(t *testing.T) {
+	want := fixtureRegister(
+		"1", "1", "2", "2",
+		"1", "1", "1", "2", " · accepted-risk-proposed: **1**",
+		"3", "2", "0", " · test-infra: **1**",
+		"1", "2",
+		"| [AAA](#aaa--alpha) Alpha | 2 | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 1 | 0 |",
+		"| [BBB](#bbb--beta) Beta | 3 | 1 | 0 | 1 | 1 | 0 | 1 | 0 | 0 | 2 |",
+		"| [CCC](#ccc--gamma) Gamma | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |",
+		"| [DDD](#ddd--delta) Delta | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |",
+		"| **Total** | **6** | **1** | **1** | **2** | **2** | **1** | **1** | **1** | **1** | **2** |",
+		"0123abcd",
+		"1", "2",
+		"2 findings", "3 findings", "1 finding",
+	)
+	stale := fixtureRegister(
+		"9", "9", "9", "9",
+		"9", "9", "9", "9", "",
+		"9", "9", "9", "",
+		"9", "9",
+		"| [AAA](#aaa--alpha) Alpha | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |",
+		"| [BBB](#bbb--beta) Beta | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |",
+		"| [CCC](#ccc--gamma) Gamma | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |",
+		"| [DDD](#ddd--delta) Delta | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |",
+		"| **Total** | **9** | **9** | **9** | **9** | **9** | **9** | **9** | **9** | **9** | **9** |",
+		"0000000",
+		"9", "9",
+		"9 findings", "9 findings", "9 findings",
+	)
+	if p := counterFailures(want, true); len(p) != 0 {
+		t.Fatalf("Go strict check disagrees with the hand count: %q", p)
+	}
+	if p := counterFailures(stale, false); len(p) != 0 {
+		t.Fatalf("stale fixture: non-strict problems %q, want none", p)
+	}
+	// Every counter on the stale fixture is wrong: 4 severity + 5 status +
+	// 4 category (test-infra missing) + 2 found-by-review + 4 group rows x 10
+	// columns + 10 Total columns + 3 sections + 2 review-section counts.
+	if got, n := counterFailures(stale, true), 4+5+4+2+4*10+10+3+2; len(got) != n {
+		t.Errorf("stale fixture: %d strict failures, want %d:\n%s", len(got), n, strings.Join(got, "\n"))
+	}
+
+	py := python3(t, "python3 not found; register_counts.py is checked against the hand count where it is installed")
+	f := filepath.Join(t.TempDir(), "fixture.md")
+	if err := os.WriteFile(f, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(py, "-I", "-B", filepath.Join(repoRoot, "scripts", "ci", "register_counts.py"), "--fix", "--file", f, "--stamp", "0123abcd")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("register_counts.py --fix: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		gl, wl := strings.Split(string(got), "\n"), strings.Split(want, "\n")
+		for i := 0; i < len(gl) && i < len(wl); i++ {
+			if gl[i] != wl[i] {
+				t.Errorf("line %d:\n got %q\nwant %q", i+1, gl[i], wl[i])
+			}
+		}
+		t.Fatalf("register_counts.py --fix differs from the hand count (%d lines, want %d)", len(gl), len(wl))
 	}
 }
