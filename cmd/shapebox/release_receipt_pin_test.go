@@ -21,8 +21,8 @@ import (
 // at share/shapebox/compat.json): a release without compat.json and one with a
 // version-1 record must keep producing exactly these receipt bytes.
 const (
-	pinnedReceiptNoCompatSHA256 = "PIN_NOCOMPAT"
-	pinnedReceiptCompatV1SHA256 = "PIN_COMPATV1"
+	pinnedReceiptNoCompatSHA256 = "a6e5cf3b93f44c370998acae6793b7f0f630bad94c1edafbc10ab6e3c47ff9cd"
+	pinnedReceiptCompatV1SHA256 = "affca3ea1db76b56de35367fcfa64699db5c3c7832b7f9cfe1e68c8ac4e5e535"
 )
 
 func pinnedReceipt(t *testing.T, files []receiptFile, extra ...string) []byte {

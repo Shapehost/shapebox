@@ -27,9 +27,8 @@ import (
 
 const GoVersion = "go1.27.3"
 
-// names lists every shipped binary, in archive order; each is built from cmd/<name>.
-// control-plane-recovery is the operator backup/restore tool for a whole
-// control-plane installation; shapebox is the user and operator CLI.
+// names lists every shipped binary, in archive order, each built from cmd/<name>.
+// control-plane-recovery is the operator backup/restore tool for a whole control plane.
 var names = []string{"control-plane", "control-plane-recovery", "guest-agent", "node-agent", "shapebox"}
 
 // packagedFile is a reviewed, tracked non-executable file shipped verbatim in the
@@ -157,7 +156,12 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if len(o.Version) > 128 || !regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`).MatchString(o.Version) {
 		return fail("invalid release version")
 	}
-	if o.ManifestFormat != 0 && o.ManifestFormat != release.Format {
+	// 0 is the default. Formats 1-3 are pre-rename releases: build one with
+	// release-build at a pre-rename commit. Every manifest is signed as
+	// release.Format.
+	switch o.ManifestFormat {
+	case 0, release.Format:
+	default:
 		return fail("unsupported manifest format")
 	}
 	repo, e := filepath.Abs(o.Repository)
@@ -553,6 +557,9 @@ func readPackaged(repo, source string) ([]byte, error) {
 // authenticates (bin/shapebox in the signed manifest) without executing it.
 const companion = "shapebox"
 
+// product is the signed product name, also used in the SBOMs and notices.
+const product = release.Product
+
 // archiveBase is the name of a release's archive, manifest, signature and companion
 // without their suffixes.
-func archiveBase(version string) string { return release.Product + "-" + version + "-linux-amd64" }
+func archiveBase(version string) string { return product + "-" + version + "-linux-amd64" }
