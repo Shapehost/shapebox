@@ -82,8 +82,11 @@ var wireIdentifierSkipped = []string{
 	"scripts/lab/teardown-", "scripts/lab/purge-", "scripts/lab/test_m5_", "scripts/release/verify-bootstrap.py",
 	"internal/m5purge/", "internal/m3purge/", "internal/m3teardown/", "internal/d03teardown/",
 	"cmd/lab-m5-", "cmd/lab-m3-", "cmd/lab-d03-teardown/",
-	// This guard names the old identifiers in its patterns and planted cases.
-	"internal/docscheck/wire_identifiers_test.go",
+	// This guard and the other rename guards name the old identifiers in their
+	// patterns and planted cases.
+	"internal/docscheck/wire_identifiers_test.go", "internal/docscheck/product_name_test.go",
+	"internal/docscheck/metric_names_test.go", "internal/docscheck/release_name_test.go",
+	"internal/docscheck/cli_name_test.go",
 }
 
 type wireFile struct {

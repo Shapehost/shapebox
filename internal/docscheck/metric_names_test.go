@@ -64,7 +64,7 @@ var metricPrefixLiteralFiles = map[string]bool{
 }
 
 // metricResidueSkipped are the files that keep the old names on purpose.
-var metricResidueSkipped = regexp.MustCompile(`^(docs/reports/|docs/runbooks/m5-[^/]*\.md$|docs/design/rename-shapebox\.md$|internal/docscheck/metric_names_test\.go$)`)
+var metricResidueSkipped = regexp.MustCompile(`^(docs/reports/|docs/runbooks/m5-[^/]*\.md$|docs/design/rename-shapebox\.md$|internal/docscheck/(metric_names|product_name|wire_identifiers|release_name|cli_name)_test\.go$)`)
 
 var (
 	// The token (group 1) runs to the end of the name; ".prom" is kept so
@@ -227,7 +227,8 @@ func TestMetricNamesSkipOnlyHistoricalRecords(t *testing.T) {
 		"docs/runbooks/sub/m5-x.md":                                            false,
 		"packaging/prometheus/control-plane-alerts.yml":                        false,
 		"scripts/lab/lw_lab02/lw4-ops10-observe.sh":                            false,
-		"internal/docscheck/cli_name_test.go":                                  false,
+		"internal/docscheck/cli_name_test.go":                                  true,
+		"internal/docscheck/docscheck_test.go":                                 false,
 	} {
 		if got := metricResidueSkipped.MatchString(p); got != want {
 			t.Errorf("metricResidueSkipped.MatchString(%q) = %v, want %v", p, got, want)

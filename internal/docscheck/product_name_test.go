@@ -41,9 +41,6 @@ var productNameAllowed = map[string]map[string]bool{
 	"internal/serviceinstall/units.go":      {"unprivileged inventory agent": true, "privileged local helper": true},
 	"internal/serviceinstall/forwarding.go": {"owned IPv4 forwarding preparation": true},
 	"internal/installer/service.go":         {"inventory node agent": true},
-	// The node CA subject is persisted in the CA certificate: a wire
-	// identifier renamed by R6 (§4.3.4).
-	"internal/nodepki/pki.go": {"node CA": true},
 	// The CI runner hosts and their units are lab infrastructure named for
 	// the lab (§4.6).
 	"deploy/ci-runner/install-guest.sh": {"isolated CPU runner": true},
@@ -61,6 +58,10 @@ var productNameSkipped = []string{
 	"scripts/lab/", "fixtures/",
 	"internal/m5purge/", "internal/m3purge/", "internal/m3teardown/", "internal/d03teardown/",
 	"cmd/lab-m5-", "cmd/lab-m3-", "cmd/lab-d03-teardown/",
+	// The other rename guards name the old forms in their patterns and
+	// planted cases.
+	"internal/docscheck/cli_name_test.go", "internal/docscheck/metric_names_test.go",
+	"internal/docscheck/release_name_test.go", "internal/docscheck/wire_identifiers_test.go",
 }
 
 var (
@@ -199,14 +200,14 @@ func TestProductNameGuardRefuses(t *testing.T) {
 		"wrapped prose":   {base(map[string]string{"docs/operator/x.md": "intro\nrun the Agents\nCloud control plane\n"}), "docs/operator/x.md:2: " + old + " control plane: the product"},
 		"wrapped comment": {base(map[string]string{"internal/x/x.go": "// the Agents\n// Cloud node\n"}), "the product name is Shapebox"},
 		"wrapped quote":   {base(map[string]string{"docs/operator/x.md": "> the agents\r\n> cloud node\r\n"}), "the product name is Shapebox"},
-		"allowed twice":   {base(map[string]string{"internal/nodepki/pki.go": `CommonName: "` + old + ` node CA"` + "\n"}), "internal/nodepki/pki.go:2: " + old + " node CA: the product"},
+		"allowed twice":   {base(map[string]string{"internal/installer/service.go": "Description=" + old + " inventory node agent\n"}), "internal/installer/service.go:2: " + old + " inventory node agent: the product"},
 		"exception gone": {func() map[string]string {
 			f := base(nil)
-			delete(f, "internal/nodepki/pki.go")
+			delete(f, "internal/installer/service.go")
 			return f
-		}(), `internal/nodepki/pki.go: allowed phrase "node CA" is gone`},
+		}(), `internal/installer/service.go: allowed phrase "inventory node agent" is gone`},
 		"allowed elsewhere": {base(map[string]string{"packaging/systemd/x.service": "Description=" + old + " control plane\n"}), "the product name is Shapebox"},
-		"new phrase":        {base(map[string]string{"internal/nodepki/pki.go": `CommonName: "` + old + ` root CA"` + "\n"}), "the product name is Shapebox"},
+		"new phrase":        {base(map[string]string{"internal/installer/service.go": "Description=" + old + " root CA\n"}), "the product name is Shapebox"},
 		"readme title":      {base(map[string]string{"README.md": "# " + old + "\n"}), "the product name is Shapebox"},
 		"readme slug":       {base(map[string]string{"README.md": "The agents-cloud project.\n"}), "README.md: names the old product"},
 		"security slug":     {base(map[string]string{"SECURITY.md": "Report agents_cloud bugs.\n"}), "SECURITY.md: names the old product"},
