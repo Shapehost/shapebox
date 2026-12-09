@@ -14,8 +14,10 @@ Set `AGENTS_CLOUD_CI_PILOT_ENABLED=true` only after acceptance. Jobs authored an
 triggered by `ccycv`, with same-repository code, use `agents-cloud-cpu-pilot`.
 Other actors and fork PRs retain GitHub-hosted execution. Removing the variable
 returns new jobs to `ubuntu-24.04`; already queued jobs need cancellation and a
-fresh run. Keep `nodeclient` hosted: its 120-minute timeout exceeds the cloud
-worker's 85-minute shutdown and 90-minute deletion deadlines.
+fresh run. `nodeclient` also requires the `agents-cloud-lab` label, so it runs
+only on the lab runner and never on a cloud worker: its 120-minute timeout
+exceeds the cloud worker's 85-minute shutdown and 90-minute deletion deadlines.
+Other actors and fork PRs still run it GitHub-hosted.
 
 The existing controller on the CrowdArc host checks this repository with a
 separate scoped credential. No new controller VM is needed. It gives the lab

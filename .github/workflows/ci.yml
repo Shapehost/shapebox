@@ -189,7 +189,11 @@ jobs:
   nodeclient:
     name: unit tests (internal/nodeclient)
     if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
-    runs-on: ubuntu-24.04
+    # Same routing gate as the other jobs, but pinned to the lab host
+    # (`agents-cloud-lab`): a cloud overflow worker shuts down at 85 minutes,
+    # below this job's 120-minute timeout. Other actors and fork PRs keep
+    # GitHub-hosted execution.
+    runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot","agents-cloud-lab"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 120
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
