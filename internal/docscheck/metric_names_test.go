@@ -64,11 +64,15 @@ var metricPrefixLiteralFiles = map[string]bool{
 var metricResidueSkipped = regexp.MustCompile(`^(docs/reports/|docs/runbooks/m5-[^/]*\.md$|docs/design/rename-shapebox\.md$|internal/docscheck/metric_names_test\.go$)`)
 
 var (
-	// The token runs to the end of the name; ".prom" is kept so the
-	// backup textfile name can be told from the backup metric families.
-	oldMetricRE        = regexp.MustCompile(`\bagents_cloud_[A-Za-z0-9_]*(?:\.prom)?`)
+	// The token (group 1) runs to the end of the name; ".prom" is kept so
+	// the backup textfile name can be told from the backup metric families.
+	// It must start a name: at the line start, after a character that is not
+	// part of a name, or after a backslash escape (`\n` in an exposition
+	// literal). After a letter, digit or underscore it is part of another
+	// identifier, such as the witness driver's stop_unit_agents_cloud_node.
+	oldMetricRE        = regexp.MustCompile(`(?:^|[^A-Za-z0-9_\\]|\\[A-Za-z]?)(agents_cloud_[A-Za-z0-9_]*(?:\.prom)?)`)
 	oldMetricPrefixRE  = regexp.MustCompile(`"agents_cloud"`)
-	oldAlertRE         = regexp.MustCompile(`\bAgentsCloud`)
+	oldAlertRE         = regexp.MustCompile(`AgentsCloud`)
 	oldAnchorRE        = regexp.MustCompile(`(?i)#agentscloud[a-z]`)
 	oldJobRE           = regexp.MustCompile(`(?:\bjob\s*(?:=~|!=|!~|=)\s*\\?"|\bjob_name:\s*|\bJob:\s*"|(?:scrape )?job ` + "`" + `)agents-cloud-(?:control-plane|node-agent)\b`)
 	oldDashboardUIDRE  = regexp.MustCompile(`"uid":\s*"agents-cloud-`)
@@ -130,7 +134,8 @@ func checkMetricNames(files []repoText) []string {
 	for _, f := range files {
 		for i, line := range strings.Split(f.text, "\n") {
 			at := f.path + ":" + strconv.Itoa(i+1) + ": "
-			for _, tok := range oldMetricRE.FindAllString(line, -1) {
+			for _, m := range oldMetricRE.FindAllStringSubmatch(line, -1) {
+				tok := m[1]
 				if metricResidueTokens[tok] {
 					seen[tok] = true
 					continue
@@ -247,6 +252,8 @@ func TestMetricNameGuardRefuses(t *testing.T) {
 		"dashboard expr":    {only(repoText{"packaging/grafana/x.json", `"expr": "sum(rate(agents_cloud_http_requests_total{job=\"shapebox-control-plane\"}[5m]))"`}), "old metric name"},
 		"lab script":        {only(repoText{"scripts/lab/x.py", `RSS = "agents_cloud_process_resident_memory_bytes"`}), "old metric name"},
 		"doc":               {only(repoText{"docs/observability.md", "| `agents_cloud_nodes` | gauge |"}), "old metric name"},
+		"escaped newline":   {only(repoText{"internal/createkill/absence_test.go", `c0Text = "shapebox_capacity_reserved{resource=\"vcpu\"} 0\nagents_cloud_capacity_reserved{resource=\"memory_mib\"} 0\n"`}), "agents_cloud_capacity_reserved is an old metric name"},
+		"escaped alert":     {only(repoText{"cmd/x_test.go", `"a\nAgentsCloudNodeCA"`}), "old alert name"},
 		"allowed lookalike": {only(repoText{"docs/x.md", "agents_cloud_test_metric_total agents_cloud_backup_stored_bytes"}), "old metric name"},
 		"prefix literal":    {only(repoText{"cmd/node-agent/metrics.go", `metrics.RegisterProcessMetrics(r, "agents_cloud")`}), "old metric prefix"},
 		"alert":             {only(repoText{"packaging/prometheus/x.yml", `- alert: AgentsCloudBackupFailed`}), "old alert name"},
