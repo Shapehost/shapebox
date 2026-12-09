@@ -270,7 +270,7 @@ func (s *recoveryInventorySnapshot) inspectDeletion(owner RecoveryOwnerProfile, 
 // refuses to change a machine's desired state while its batch is
 // unacknowledged (migration 0046) and issues a batch only for a running
 // machine. So beside a completed delete the family holds exactly that state,
-// in the canonical encoding writeExecRetirement publishes, because the control
+// in the canonical encoding execRetirementJournal.write publishes, because the control
 // plane binds its raw digest. An empty directory, a pending successor, a state
 // without its receipt, a torn, empty or substituted state, or any other entry
 // refuses RecoveryRefusalDeletedOwnerExecRetirement.

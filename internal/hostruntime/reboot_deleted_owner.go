@@ -138,7 +138,7 @@ func RebootDeletedExecRetirementPath(owner string) string {
 
 // RebootDeletedExecRetirementSHA256 is the raw digest of the committed
 // exec-retirement state that RetireExec leaves after the completed batch c
-// with receipt r: the bytes writeExecRetirement publishes, json.Marshal of
+// with receipt r: the bytes execRetirementJournal.write publishes, json.Marshal of
 // the state. It is "" when the state cannot be encoded.
 func RebootDeletedExecRetirementSHA256(c guestexec.RetirementCommand, r guestexec.RetirementReceipt) string {
 	raw, e := json.Marshal(execRetirementState{Version: 1, Command: c, Receipt: &r})

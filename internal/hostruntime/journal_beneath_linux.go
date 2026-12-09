@@ -149,17 +149,6 @@ func openTrustedJournal(root, name string) (*os.File, error) {
 	return openTrustedBeneath(r, name)
 }
 
-// createTrustedJournal is the directory step of execDirectory (and the test
-// fixtures' fileDirectory): createTrustedJournalAt, returning the path.
-func createTrustedJournal(workspace, name string) (string, error) {
-	dir, e := createTrustedJournalAt(workspace, name)
-	if e != nil {
-		return "", e
-	}
-	dir.Close()
-	return filepath.Join(workspace, name), nil
-}
-
 // createTrustedJournalAt creates the journal directory name and returns its
 // descriptor, for the journal's writers (SEC-90). The workspace must be
 // trusted (every component, by path); it is then pinned, the journal
@@ -177,10 +166,26 @@ func createTrustedJournalAt(workspace, name string) (*os.File, error) {
 		return nil, e
 	}
 	defer root.Close()
+	return createTrustedBeneath(root, name)
+}
+
+// createTrustedBeneath is createTrustedJournalAt below a workspace already
+// pinned (SEC-90 slice 4: the guest exec retirement creates the guest exec
+// journal below the workspace it pinned for its state). The pinned
+// workspace is checked on its descriptor, the journal directory is created
+// and checked below it, and the workspace entry is made durable through it.
+func createTrustedBeneath(root *os.File, name string) (*os.File, error) {
+	st, e := journalStat(root)
+	if e != nil {
+		return nil, e
+	}
+	if !journalTrustedDirectory(st) {
+		return nil, errUntrustedNamespace
+	}
 	e = unix.Mkdirat(int(root.Fd()), name, 0o700)
 	runtime.KeepAlive(root)
 	if e != nil && !errors.Is(e, unix.EEXIST) {
-		return nil, &os.PathError{Op: "mkdirat", Path: filepath.Join(workspace, name), Err: e}
+		return nil, &os.PathError{Op: "mkdirat", Path: filepath.Join(root.Name(), name), Err: e}
 	}
 	dir, e := openTrustedBeneath(root, name)
 	if e != nil {
@@ -404,4 +409,15 @@ func listJournalAt(dir *os.File, n int) ([]string, error) {
 		e = nil
 	}
 	return names, e
+}
+
+// renameJournalAt is os.Rename of from over to, both below the directory
+// descriptor (renameat: an existing to is replaced, as rename(2) does).
+func renameJournalAt(dir *os.File, from, to string) error {
+	e := unix.Renameat(int(dir.Fd()), from, int(dir.Fd()), to)
+	runtime.KeepAlive(dir)
+	if e != nil {
+		return &os.LinkError{Op: "renameat", Old: filepath.Join(dir.Name(), from), New: filepath.Join(dir.Name(), to), Err: e}
+	}
+	return nil
 }

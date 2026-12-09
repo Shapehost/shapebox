@@ -135,7 +135,7 @@ func (s *recoveryInventorySnapshot) inspectGuestExecTerminal(owner RecoveryOwner
 
 // inspectGuestExecJobs consumes the held snapshot of the long-running job
 // start journal. Like inspectGuestExec it never calls the live reader
-// (guestJobInventory removes expired intents). An intent proves only that a
+// (guestJobInventoryAt removes expired intents). An intent proves only that a
 // start may have been sent; it carries no output or outcome.
 func (s *recoveryInventorySnapshot) inspectGuestExecJobs(owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute) error {
 	base := "fleet/" + owner.OwnerOperationID + "/guest-exec-jobs"

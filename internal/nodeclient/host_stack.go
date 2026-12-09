@@ -1,8 +1,9 @@
 package nodeclient
 
 import (
+	"errors"
 	"os"
-	"path/filepath"
+	"syscall"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/hoststack"
@@ -15,8 +16,46 @@ import (
 // automatic qualification, whose helper generation observation is the
 // verified source of the current stack.
 
-func (c *Client) hostStackBaselinePath() string {
-	return filepath.Join(c.cfg.StateDirectory, hoststack.BaselineFileName)
+// readHostStackBaseline is hoststack.ReadBaseline for the baseline in the
+// state directory, read below the state directory pinned once (SEC-90 slice
+// 4): checked without following, opened once with openat2 below that
+// descriptor, and refused unless the descriptor is the inode the check saw.
+// The checks are ReadBaseline's: a regular file, closed to group and other,
+// owned by owner. A missing state directory or baseline is no baseline.
+func readHostStackBaseline(state string, owner int) (*hoststack.Baseline, error) {
+	root, e := pinStateRoot(state)
+	if os.IsNotExist(e) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	defer root.Close()
+	return readHostStackBaselineAt(root, owner)
+}
+
+// readHostStackBaselineAt is readHostStackBaseline below the pinned state
+// directory.
+func readHostStackBaselineAt(root *os.File, owner int) (*hoststack.Baseline, error) {
+	before, e := lstatJournalAt(root, hoststack.BaselineFileName)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	} else if e != nil {
+		return nil, e
+	}
+	if before.Mode&syscall.S_IFMT != syscall.S_IFREG || before.Mode&0o077 != 0 || int64(before.Uid) != int64(owner) {
+		return nil, hoststack.ErrUnsafeBaseline
+	}
+	f, e := openJournalAt(root, hoststack.BaselineFileName, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	// The opened file must be the inspected one.
+	if opened, e := journalStat(f); e != nil || opened.Dev != before.Dev || opened.Ino != before.Ino {
+		return nil, hoststack.ErrUnsafeBaseline
+	}
+	return hoststack.DecodeBaseline(f)
 }
 
 // evaluateHostStack compares the stack in a validated generation observation
@@ -29,7 +68,7 @@ func (c *Client) evaluateHostStack(observed *hostruntime.GenerationObservation) 
 			current = &s
 		}
 	}
-	baseline, err := hoststack.ReadBaseline(c.hostStackBaselinePath(), os.Getuid())
+	baseline, err := readHostStackBaseline(c.cfg.StateDirectory, os.Getuid())
 	status := hoststack.Evaluate(baseline, err, current)
 	c.hostStack.Store(&status)
 	return status
@@ -51,7 +90,7 @@ func (c *Client) hostStackResumeGate() error {
 		}
 		return nil
 	}
-	if b, err := hoststack.ReadBaseline(c.hostStackBaselinePath(), os.Getuid()); err != nil || b != nil {
+	if b, err := readHostStackBaseline(c.cfg.StateDirectory, os.Getuid()); err != nil || b != nil {
 		return &hoststack.Refusal{Reason: hoststack.ReasonUnverified}
 	}
 	return nil
