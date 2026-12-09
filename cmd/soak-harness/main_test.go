@@ -36,7 +36,7 @@ func TestReportRegeneratesFromRecordedRun(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	for i, phase := range []string{soak.PhaseBaseline, soak.PhaseSteady, soak.PhaseFinal} {
-		rec.Sample(soak.Sample{Time: now.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"agents_cloud_capacity_reserved_machines": float64(i % 2), "agents_cloud_process_open_fds": 10}})
+		rec.Sample(soak.Sample{Time: now.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": float64(i % 2), "shapebox_process_open_fds": 10}})
 	}
 	rec.Event(soak.Event{Time: now, Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
 	rec.Close()
@@ -62,7 +62,7 @@ func recordRun(t *testing.T, dir, id string, base time.Time, reserved float64) {
 		t.Fatal(err)
 	}
 	for i, phase := range []string{soak.PhaseBaseline, soak.PhaseSteady, soak.PhaseFinal} {
-		rec.Sample(soak.Sample{Time: base.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"agents_cloud_capacity_reserved_machines": reserved * float64(i%2)}})
+		rec.Sample(soak.Sample{Time: base.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": reserved * float64(i%2)}})
 	}
 	rec.Event(soak.Event{Time: base, Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
 	rec.Close()
@@ -113,7 +113,7 @@ func TestCombineCommand(t *testing.T) {
 	samples, _ := soak.ReadSamples(d)
 	for i := range samples {
 		if samples[i].Phase == soak.PhaseFinal {
-			samples[i].Values["agents_cloud_capacity_reserved_machines"] = 4
+			samples[i].Values["shapebox_capacity_reserved_machines"] = 4
 		}
 	}
 	f, _ := os.Create(filepath.Join(d, soak.SamplesFile))

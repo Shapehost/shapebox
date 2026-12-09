@@ -13,12 +13,16 @@ import (
 // without -compat must keep producing exactly those archive bytes and that signed file
 // list. REL-04 (owner decision G4, 2026-12-05) deliberately changed both: every archive
 // now ships LICENSE and NOTICE, and the SBOMs and notices name the project licence. The
-// values below were re-measured with that change; nothing else in the archive moved.
-// Releases already built keep verifying: the verifier does not compare archives with
-// this fixture.
+// values were re-measured with that change (archive 5eafd1ed..., files 73ee9791...);
+// nothing else in the archive moved. Release format 4 (rename slice R5) deliberately
+// changed both again: bin/vmctl and sbom/vmctl.spdx.json became bin/shapebox and
+// sbom/shapebox.spdx.json, and the SBOM document names and creator and the
+// THIRD_PARTY_NOTICES header name shapebox. The values below were re-measured with
+// that change. Releases already built keep verifying with their own tools: the
+// verifier does not compare archives with this fixture.
 const (
-	preU1FixtureArchiveSHA256 = "5eafd1edb2f1ab6d2f426db726785e41c0c282b9571605db0e55bb67eca79ba8"
-	preU1FixtureFilesSHA256   = "73ee9791c35fae1b920945b8913cfb20378be4dc441a5c1fbaf071926fcfe1ee"
+	preU1FixtureArchiveSHA256 = "03dbbd530dce4f0386e213ab2fbe7d30a8020b87425e2d58333abbe912cf0b53"
+	preU1FixtureFilesSHA256   = "6d3c56ee9180be3c9e4a8742cdadd94875f4a872b1b52ab49bba10e14e434fc3"
 )
 
 func TestBuildWithoutCompatIsByteIdenticalToPreU1(t *testing.T) {

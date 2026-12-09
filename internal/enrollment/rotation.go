@@ -107,7 +107,7 @@ func validateIssued(csr *x509.CertificateRequest, nodeID string, certPEM, caPEM 
 	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return nil, ErrInvalid
 	}
-	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+nodeID {
+	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+nodeID {
 		return nil, ErrInvalid
 	}
 	return leaf, nil

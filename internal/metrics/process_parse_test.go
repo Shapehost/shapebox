@@ -11,7 +11,7 @@ import (
 
 func TestProcessMetricsRegisterAndRender(t *testing.T) {
 	r := NewRegistry(64)
-	if err := RegisterProcessMetrics(r, "agents_cloud"); err != nil {
+	if err := RegisterProcessMetrics(r, "shapebox"); err != nil {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
@@ -24,10 +24,10 @@ func TestProcessMetricsRegisterAndRender(t *testing.T) {
 	for _, s := range exp.Samples {
 		values[s.Key()] = s.Value
 	}
-	if values["agents_cloud_go_goroutines"] < 1 || values["agents_cloud_go_memory_total_bytes"] <= 0 || exp.Types["agents_cloud_go_gc_cycles_total"] != "counter" {
+	if values["shapebox_go_goroutines"] < 1 || values["shapebox_go_memory_total_bytes"] <= 0 || exp.Types["shapebox_go_gc_cycles_total"] != "counter" {
 		t.Fatalf("unexpected process values %v", values)
 	}
-	if fds := values["agents_cloud_process_open_fds"]; !math.IsNaN(fds) && fds < 1 {
+	if fds := values["shapebox_process_open_fds"]; !math.IsNaN(fds) && fds < 1 {
 		t.Fatalf("open fds %v", fds)
 	}
 }

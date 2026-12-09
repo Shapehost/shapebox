@@ -75,15 +75,16 @@ func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicK
 // Verify authenticates compressed bytes before decompressing and validates every
 // regular file against the signed list. No files are written. A release that carries
 // a compatibility record (CompatPath) verifies only if the record passes the strict
-// reader; VerifyWithCompat also returns it. A FormatSBOM manifest verifies only if
-// every binary's SBOM is present and describes that binary (see FormatSBOM).
+// reader; VerifyWithCompat also returns it. A release verifies only if every
+// binary's SBOM is present and describes that binary (sbom.go). A manifest of a
+// format other than Format is refused with a *FormatError.
 func Verify(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, error) {
 	m, _, e := VerifyWithCompat(ctx, mp, sp, ap, pub, want)
 	return m, e
 }
 
 // VerifyWithCompat is Verify that also returns the verified compatibility record, or
-// nil for a release without one (every release built before slice U1).
+// nil for a release without one.
 func VerifyWithCompat(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *CompatRecord, error) {
 	m, f, e := verifiedArchive(ctx, mp, sp, ap, pub, want)
 	if e != nil {

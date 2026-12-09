@@ -96,12 +96,12 @@ email, project and the shared template, and both targets on loopback:
   {"name": "node-1", "url": "http://127.0.0.1:9465/metrics"}
 ],
 "keep_buckets_for": [
-  "agents_cloud_operation_step_duration_seconds",
-  "agents_cloud_http_request_duration_seconds",
-  "agents_cloud_node_helper_call_duration_seconds",
-  "agents_cloud_node_vm_readiness_seconds",
-  "agents_cloud_node_heartbeat_duration_seconds",
-  "agents_cloud_node_helper_launch_stage_seconds"
+  "shapebox_operation_step_duration_seconds",
+  "shapebox_http_request_duration_seconds",
+  "shapebox_node_helper_call_duration_seconds",
+  "shapebox_node_vm_readiness_seconds",
+  "shapebox_node_heartbeat_duration_seconds",
+  "shapebox_node_helper_launch_stage_seconds"
 ]
 ```
 
@@ -112,7 +112,7 @@ so the report gets per-stage quantiles. Validate each config with
 ## Load ladder
 
 Read the node's allocatable capacity first (`shapebox user nodes` as admin, and
-`agents_cloud_capacity_allocatable` in one baseline scrape). Let `M` be the
+`shapebox_capacity_allocatable` in one baseline scrape). Let `M` be the
 largest machine count of the fixture shape that fits. Steps, each a separate
 run with new output directories:
 
@@ -148,14 +148,14 @@ From each `report.json`. The families are the CP and node exports listed in
 | Measurement | Source |
 | --- | --- |
 | Client latency p50/p90/p99/max per action | report "client-observed action latency" |
-| CP route-class latency | `agents_cloud_http_request_duration_seconds` by `route_class` (`docs/observability.md:76`) |
-| Operation step latency (`queue`, `execute`, `total`) per `op_class` | `agents_cloud_operation_step_duration_seconds` (`docs/observability.md:94`) |
-| Helper call latency per call | `agents_cloud_node_helper_call_duration_seconds` (`docs/observability.md:247`) |
-| Launch stages (start, resume) | `agents_cloud_node_helper_launch_stage_seconds` and `…_failures_total` (`docs/observability.md:259-260`) |
-| VM readiness | `agents_cloud_node_vm_readiness_seconds` |
+| CP route-class latency | `shapebox_http_request_duration_seconds` by `route_class` (`docs/observability.md:76`) |
+| Operation step latency (`queue`, `execute`, `total`) per `op_class` | `shapebox_operation_step_duration_seconds` (`docs/observability.md:94`) |
+| Helper call latency per call | `shapebox_node_helper_call_duration_seconds` (`docs/observability.md:247`) |
+| Launch stages (start, resume) | `shapebox_node_helper_launch_stage_seconds` and `…_failures_total` (`docs/observability.md:259-260`) |
+| VM readiness | `shapebox_node_vm_readiness_seconds` |
 | Capacity peaks | reserved machines, vCPU, memory and disk against allocatable; peak running machines, holds and sessions; minimum free bytes per node volume |
-| Process cost | RSS, heap, goroutines, open fds, `agents_cloud_go_gc_pause_p99_seconds` for CP and node; helper cgroup pids and memory; `agents_cloud_node_helper_open_fds` |
-| Relay traffic | `agents_cloud_node_relay_bytes_total`, `agents_cloud_node_relay_connections` (zero unless real streams ran) |
+| Process cost | RSS, heap, goroutines, open fds, `shapebox_go_gc_pause_p99_seconds` for CP and node; helper cgroup pids and memory; `shapebox_node_helper_open_fds` |
+| Relay traffic | `shapebox_node_relay_bytes_total`, `shapebox_node_relay_connections` (zero unless real streams ran) |
 | Refusals | failure categories per action; `429` and `no_capacity` answers |
 | Alerts | evaluate the rule files against the samples offline is **MISSING**; record instead every sample where an alert expression's input crossed its threshold, by reading the rule file |
 

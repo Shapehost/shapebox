@@ -140,7 +140,7 @@ A new action, `machine.checkpoint.resume-abandon`:
 - **State.** The checkpoint is `resume_retiring` and its current retirement has no
   result and no refusal. Or the checkpoint is `resuming` and its claimed attempt has at
   least one refused retirement. A minimum unsettled age applies (**HUMAN**, Q5; proposed:
-  1 hour, the `AgentsCloudCheckpointRetirementStuck` threshold).
+  1 hour, the `ShapeboxCheckpointRetirementStuck` threshold).
 - **No live execution authority.** Every execution grant of the current retirement has
   expired. Grants last at most 30 seconds
   (`internal/machines/checkpoint_resume_retirement_delivery.go:135`), so admission refuses

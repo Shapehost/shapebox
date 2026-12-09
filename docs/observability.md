@@ -34,7 +34,7 @@ Prometheus text exposition format 0.0.4. It adds no third-party dependency.
   If a new label combination would exceed a cap, or a label value is invalid
   (over 128 bytes, not UTF-8, or contains a control character), it is refused.
   The caller gets a nil handle whose methods do nothing, and
-  `agents_cloud_metrics_series_refused_total` is incremented. A non-zero
+  `shapebox_metrics_series_refused_total` is incremented. A non-zero
   refusal count is a bug to investigate.
 - Gauge families built from database snapshots are replaced as a whole in one
   operation, so a scrape never sees half of one snapshot and half of another,
@@ -72,63 +72,63 @@ read-only.
 
 | Metric | Type | Labels |
 | --- | --- | --- |
-| `agents_cloud_http_requests_total` | counter | `route_class` (health, static, auth, node, admin, project, events, websocket, other), `status_class` (1xx–5xx, other) |
-| `agents_cloud_http_request_duration_seconds` | histogram | `route_class`; the streaming classes `events` and `websocket` are counted but excluded, because their duration is a session lifetime |
-| `agents_cloud_operations` | gauge | `type` (closed list `machines.OperationTypes`; `admin.*` → `admin`, unknown → `other`), `status` (pending, running, succeeded, failed, canceled, other) |
-| `agents_cloud_nodes` | gauge | `state` from `node_inventory` (Ready, Validating, Revoked, other) |
-| `agents_cloud_nodes_maintenance` | gauge | — |
-| `agents_cloud_capacity_allocatable` | gauge | `resource` (vcpu, memory_mib, disk_mib); summed over non-revoked nodes that are not in maintenance |
-| `agents_cloud_capacity_reserved` | gauge | `resource`; uses the same accounting as admission (`usageWhere`), summed over all nodes |
-| `agents_cloud_capacity_reserved_machines` | gauge | — |
-| `agents_cloud_outbox_pending_events` | gauge | —: rows with `delivered_at` unset, which is almost every row ever written (see below) |
-| `agents_cloud_outbox_oldest_pending_age_seconds` | gauge | —: age of the oldest such row, about the age of the installation |
-| `agents_cloud_database_table_bytes` | gauge | `table` (outbox_events, machine_runtime_observations, other): `pg_total_relation_size` of the table, with its indexes and TOAST (OPS-12) |
-| `agents_cloud_database_table_rows_estimated` | gauge | `table`: planner row estimate `pg_class.reltuples`; absent before the table's first `ANALYZE` |
-| `agents_cloud_database_table_stats_age_seconds` | gauge | `table`: seconds since the last `ANALYZE` or autoanalyze, so the age of the estimate; absent when never analyzed |
-| `agents_cloud_outbox_alert_table_bytes` | gauge | —: the configured `outbox_alert_table_bytes`; NaN while unset, so `AgentsCloudOutboxTableLarge` is off |
-| `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, session_record_retention, metrics_snapshot) |
-| `agents_cloud_background_loop_failures_total` | counter | `loop`; shutdown cancellation is not counted |
-| `agents_cloud_observability_snapshot_timestamp_seconds` | gauge | Unix time of the last successful snapshot (0 until the first one) |
-| `agents_cloud_build_info` | gauge | `component`, `version`, `revision`, `go_version` |
-| `agents_cloud_http_streams_active` | gauge | `route_class` (events, websocket): open SSE/WebSocket sessions |
-| `agents_cloud_operation_step_duration_seconds` | histogram | `op_class` (create, start, stop, delete, suspend, resume, restore, checkpoint_transition, checkpoint_maintenance, snapshot_create, snapshot_delete, publication, admin, other), `step` (queue, progress, execute, direct, total), `outcome` (running, succeeded, failed, canceled) |
-| `agents_cloud_machines` | gauge | `state`: closed list of observed states (`machines.MachineStates`) plus `other` |
-| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states. `suspend_recovery_required` (migration 0091) is a failed suspend the probe found cannot be aborted; it is held (CKP-105, alert `AgentsCloudCheckpointSuspendRecoveryRequired`). `suspend_aborting` and `suspend_aborted` (migration 0094) are a project writer's abort of such a suspend in flight and settled (CKP-105 S4, off by default). `damage_fencing` and `damage_fenced` (migration 0096) are a damaged checkpoint's fence in flight and done (CKP-10 S2, [checkpoint damage](operator/checkpoint-damage.md)) |
-| `agents_cloud_snapshots` | gauge | `state`: capturing, ready, deleting, deleted |
-| `agents_cloud_storage_holds` | gauge | `kind` (machine, snapshot, publication_staging, restore_staging, checkpoint, cold_source, resume_copy): unreleased holds |
-| `agents_cloud_storage_holds_disk_mib` | gauge | `kind`: disk MiB held by those holds |
-| `agents_cloud_sessions_active` | gauge | `kind` (desktop, preview, file_transfer): unexpired, unrevoked sessions |
-| `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch; with `publication_collector_holders` "enforce" also no_collector_holder, collector_not_holder, collector_role_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
-| `agents_cloud_publication_credential_rotation_due` | gauge | —: publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated ([rotation report](operator/publications.md#credential-rotation-report)); report only, no alert |
-| `agents_cloud_publication_cancellations_refused` | gauge | `reason` (node_journal_full): canceling publications whose node refused to journal the cancellation |
-| `agents_cloud_publication_restore_failures_terminal_recent` | gauge | `class` (integrity_mismatch, store_missing, other): publication restores that turned terminal in the last hour, at the fifth counted import failure ([SNP-56](security/findings-register.md#snp-56), migration 0089) |
-| `agents_cloud_publication_restore_terminal_unreleased` | gauge | —: terminal publication restores whose automatic abort is neither released nor superseded |
-| `agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds` | gauge | —: age of the oldest of those, from its terminal report; 0 when none |
-| `agents_cloud_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing or older than 2 minutes (the `node_inventory` bound) |
-| `agents_cloud_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
-| `agents_cloud_node_ca_not_after_timestamp_seconds` | gauge | —: Unix time at which the loaded node CA expires; NaN when no node CA is configured (OPS-05 K0) |
-| `agents_cloud_node_ca_remaining_seconds` | gauge | —: seconds until the loaded node CA expires, computed at scrape time, negative once expired; NaN without a node CA. Node certificate issuance stops one hour (one node-certificate lifetime) before 0 |
-| `agents_cloud_node_ca_can_issue_node_certificate` | gauge | —: 1 when the loaded node CA can cover a full one-hour node certificate issued now (the issuer's own rule, `nodepki.Issuer.CanCover`), else 0; NaN without a node CA. At 0 enrollment, certificate rotation and expired-certificate recovery all fail |
-| `agents_cloud_node_ca_rotation_phase` | gauge | `phase` (`steady`, `staged`, `cut_over`): 1 for the control plane's current node CA rotation phase, 0 for the others; no series without a node CA. Read at startup and after every `shapebox user node-ca-rotation` command or status read (OPS-05 K2b, [nodes](operator/nodes.md#node-ca-rotation)). No alert yet: the stall threshold is open (Q3) |
-| `agents_cloud_authority_key_info` | gauge | `authority` (node_ca, execution_signing), `sha256_prefix` (first 12 hex characters of a public SHA-256: the node CA PEM file hash nodes pin as `node_ca_sha256` in `identity.json`, and the execution `key_id`): 1 per loaded authority. The execution signing key is a bare Ed25519 key with no validity period, so it has no expiry gauge. Read once at startup: authority material has no in-process reload (only the preview certificate reloads, SEC-74) |
-| `agents_cloud_preview_certificate_not_after_timestamp_seconds` | gauge | —: Unix time at which the preview gateway's served TLS certificate expires; NaN when the preview gateway is disabled (SEC-74) |
-| `agents_cloud_preview_certificate_remaining_seconds` | gauge | —: seconds until the served preview certificate expires, computed at scrape time, negative once expired; NaN without the preview gateway |
-| `agents_cloud_preview_certificate_last_reload_success_timestamp_seconds` | gauge | —: Unix time the served preview certificate and key were loaded, at startup or by the one-minute reload; NaN without the preview gateway |
-| `agents_cloud_preview_certificate_last_reload_failure_timestamp_seconds` | gauge | —: Unix time changed preview TLS files were last refused (the previous pair stays served); 0 when none since startup, NaN without the preview gateway |
-| `agents_cloud_preview_certificate_reload_failing` | gauge | —: 1 while the preview TLS files on disk differ from the served pair and fail a startup check, else 0; NaN without the preview gateway |
-| `agents_cloud_nodes_host_stack` | gauge | `state` (unbaselined, sanctioned, changed, unverified, other): non-revoked nodes by reported CKP-22 guard state; a stored value that no longer parses counts as `unverified`, as the resume guard treats it; nodes that report none are not counted |
-| `agents_cloud_release_security_epoch` | gauge | —: the release security epoch compiled into this control plane (REL-05, `internal/securityepoch`) |
-| `agents_cloud_release_security_floor` | gauge | —: the control plane's release security floor (migration 0083) as of the last snapshot; it rises at start to the compiled epoch and never falls (REL-05 A3, report only) |
-| `agents_cloud_nodes_security_epoch` | gauge | `state` (at_or_above_floor, below_floor, unknown): non-revoked nodes by the epoch in their optional `security_epoch` heartbeat report against the control-plane floor; no report (a REV_S3-era agent) or one that does not parse is `unknown` |
-| `agents_cloud_nodes_below_security_floor` | gauge | —: non-revoked nodes below the control-plane floor, counting `unknown` as epoch 0 (so below any floor of 1 or more). Report only: nothing refuses such a node (REL-05 design §6 Q3) |
-| `agents_cloud_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
-| `agents_cloud_database_read_only` | gauge | —: 1 when the snapshot session found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails; the `/readyz` condition), else 0; 0 before the first snapshot. The snapshot itself is read-only and keeps succeeding then |
-| `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements not yet settled: neither completed (`result`) nor refused (`refusal`, CKP-103 since migration 0075) |
-| `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
-| `agents_cloud_checkpoint_suspending_oldest_age_seconds` | gauge | —: age of the oldest checkpoint still `suspending`, from its admission; 0 when none. A suspend grant lasts at most 30 s (CKP-105) |
-| `agents_cloud_checkpoint_suspend_failures_recorded` | gauge | —: `suspending` checkpoints with a recorded typed suspend failure (`suspend-failure`, migration 0087): the suspend can no longer succeed and stays held (CKP-105) |
-| `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and retry resume copies on revoked nodes, and their disk MiB (CKP-104) |
-| `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
+| `shapebox_http_requests_total` | counter | `route_class` (health, static, auth, node, admin, project, events, websocket, other), `status_class` (1xx–5xx, other) |
+| `shapebox_http_request_duration_seconds` | histogram | `route_class`; the streaming classes `events` and `websocket` are counted but excluded, because their duration is a session lifetime |
+| `shapebox_operations` | gauge | `type` (closed list `machines.OperationTypes`; `admin.*` → `admin`, unknown → `other`), `status` (pending, running, succeeded, failed, canceled, other) |
+| `shapebox_nodes` | gauge | `state` from `node_inventory` (Ready, Validating, Revoked, other) |
+| `shapebox_nodes_maintenance` | gauge | — |
+| `shapebox_capacity_allocatable` | gauge | `resource` (vcpu, memory_mib, disk_mib); summed over non-revoked nodes that are not in maintenance |
+| `shapebox_capacity_reserved` | gauge | `resource`; uses the same accounting as admission (`usageWhere`), summed over all nodes |
+| `shapebox_capacity_reserved_machines` | gauge | — |
+| `shapebox_outbox_pending_events` | gauge | —: rows with `delivered_at` unset, which is almost every row ever written (see below) |
+| `shapebox_outbox_oldest_pending_age_seconds` | gauge | —: age of the oldest such row, about the age of the installation |
+| `shapebox_database_table_bytes` | gauge | `table` (outbox_events, machine_runtime_observations, other): `pg_total_relation_size` of the table, with its indexes and TOAST (OPS-12) |
+| `shapebox_database_table_rows_estimated` | gauge | `table`: planner row estimate `pg_class.reltuples`; absent before the table's first `ANALYZE` |
+| `shapebox_database_table_stats_age_seconds` | gauge | `table`: seconds since the last `ANALYZE` or autoanalyze, so the age of the estimate; absent when never analyzed |
+| `shapebox_outbox_alert_table_bytes` | gauge | —: the configured `outbox_alert_table_bytes`; NaN while unset, so `ShapeboxOutboxTableLarge` is off |
+| `shapebox_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, session_record_retention, metrics_snapshot) |
+| `shapebox_background_loop_failures_total` | counter | `loop`; shutdown cancellation is not counted |
+| `shapebox_observability_snapshot_timestamp_seconds` | gauge | Unix time of the last successful snapshot (0 until the first one) |
+| `shapebox_build_info` | gauge | `component`, `version`, `revision`, `go_version` |
+| `shapebox_http_streams_active` | gauge | `route_class` (events, websocket): open SSE/WebSocket sessions |
+| `shapebox_operation_step_duration_seconds` | histogram | `op_class` (create, start, stop, delete, suspend, resume, restore, checkpoint_transition, checkpoint_maintenance, snapshot_create, snapshot_delete, publication, admin, other), `step` (queue, progress, execute, direct, total), `outcome` (running, succeeded, failed, canceled) |
+| `shapebox_machines` | gauge | `state`: closed list of observed states (`machines.MachineStates`) plus `other` |
+| `shapebox_checkpoints` | gauge | `state`: managed checkpoint states. `suspend_recovery_required` (migration 0091) is a failed suspend the probe found cannot be aborted; it is held (CKP-105, alert `ShapeboxCheckpointSuspendRecoveryRequired`). `suspend_aborting` and `suspend_aborted` (migration 0094) are a project writer's abort of such a suspend in flight and settled (CKP-105 S4, off by default). `damage_fencing` and `damage_fenced` (migration 0096) are a damaged checkpoint's fence in flight and done (CKP-10 S2, [checkpoint damage](operator/checkpoint-damage.md)) |
+| `shapebox_snapshots` | gauge | `state`: capturing, ready, deleting, deleted |
+| `shapebox_storage_holds` | gauge | `kind` (machine, snapshot, publication_staging, restore_staging, checkpoint, cold_source, resume_copy): unreleased holds |
+| `shapebox_storage_holds_disk_mib` | gauge | `kind`: disk MiB held by those holds |
+| `shapebox_sessions_active` | gauge | `kind` (desktop, preview, file_transfer): unexpired, unrevoked sessions |
+| `shapebox_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch; with `publication_collector_holders` "enforce" also no_collector_holder, collector_not_holder, collector_role_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
+| `shapebox_publication_credential_rotation_due` | gauge | —: publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated ([rotation report](operator/publications.md#credential-rotation-report)); report only, no alert |
+| `shapebox_publication_cancellations_refused` | gauge | `reason` (node_journal_full): canceling publications whose node refused to journal the cancellation |
+| `shapebox_publication_restore_failures_terminal_recent` | gauge | `class` (integrity_mismatch, store_missing, other): publication restores that turned terminal in the last hour, at the fifth counted import failure ([SNP-56](security/findings-register.md#snp-56), migration 0089) |
+| `shapebox_publication_restore_terminal_unreleased` | gauge | —: terminal publication restores whose automatic abort is neither released nor superseded |
+| `shapebox_publication_restore_terminal_unreleased_oldest_age_seconds` | gauge | —: age of the oldest of those, from its terminal report; 0 when none |
+| `shapebox_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing or older than 2 minutes (the `node_inventory` bound) |
+| `shapebox_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
+| `shapebox_node_ca_not_after_timestamp_seconds` | gauge | —: Unix time at which the loaded node CA expires; NaN when no node CA is configured (OPS-05 K0) |
+| `shapebox_node_ca_remaining_seconds` | gauge | —: seconds until the loaded node CA expires, computed at scrape time, negative once expired; NaN without a node CA. Node certificate issuance stops one hour (one node-certificate lifetime) before 0 |
+| `shapebox_node_ca_can_issue_node_certificate` | gauge | —: 1 when the loaded node CA can cover a full one-hour node certificate issued now (the issuer's own rule, `nodepki.Issuer.CanCover`), else 0; NaN without a node CA. At 0 enrollment, certificate rotation and expired-certificate recovery all fail |
+| `shapebox_node_ca_rotation_phase` | gauge | `phase` (`steady`, `staged`, `cut_over`): 1 for the control plane's current node CA rotation phase, 0 for the others; no series without a node CA. Read at startup and after every `shapebox user node-ca-rotation` command or status read (OPS-05 K2b, [nodes](operator/nodes.md#node-ca-rotation)). No alert yet: the stall threshold is open (Q3) |
+| `shapebox_authority_key_info` | gauge | `authority` (node_ca, execution_signing), `sha256_prefix` (first 12 hex characters of a public SHA-256: the node CA PEM file hash nodes pin as `node_ca_sha256` in `identity.json`, and the execution `key_id`): 1 per loaded authority. The execution signing key is a bare Ed25519 key with no validity period, so it has no expiry gauge. Read once at startup: authority material has no in-process reload (only the preview certificate reloads, SEC-74) |
+| `shapebox_preview_certificate_not_after_timestamp_seconds` | gauge | —: Unix time at which the preview gateway's served TLS certificate expires; NaN when the preview gateway is disabled (SEC-74) |
+| `shapebox_preview_certificate_remaining_seconds` | gauge | —: seconds until the served preview certificate expires, computed at scrape time, negative once expired; NaN without the preview gateway |
+| `shapebox_preview_certificate_last_reload_success_timestamp_seconds` | gauge | —: Unix time the served preview certificate and key were loaded, at startup or by the one-minute reload; NaN without the preview gateway |
+| `shapebox_preview_certificate_last_reload_failure_timestamp_seconds` | gauge | —: Unix time changed preview TLS files were last refused (the previous pair stays served); 0 when none since startup, NaN without the preview gateway |
+| `shapebox_preview_certificate_reload_failing` | gauge | —: 1 while the preview TLS files on disk differ from the served pair and fail a startup check, else 0; NaN without the preview gateway |
+| `shapebox_nodes_host_stack` | gauge | `state` (unbaselined, sanctioned, changed, unverified, other): non-revoked nodes by reported CKP-22 guard state; a stored value that no longer parses counts as `unverified`, as the resume guard treats it; nodes that report none are not counted |
+| `shapebox_release_security_epoch` | gauge | —: the release security epoch compiled into this control plane (REL-05, `internal/securityepoch`) |
+| `shapebox_release_security_floor` | gauge | —: the control plane's release security floor (migration 0083) as of the last snapshot; it rises at start to the compiled epoch and never falls (REL-05 A3, report only) |
+| `shapebox_nodes_security_epoch` | gauge | `state` (at_or_above_floor, below_floor, unknown): non-revoked nodes by the epoch in their optional `security_epoch` heartbeat report against the control-plane floor; no report (a REV_S3-era agent) or one that does not parse is `unknown` |
+| `shapebox_nodes_below_security_floor` | gauge | —: non-revoked nodes below the control-plane floor, counting `unknown` as epoch 0 (so below any floor of 1 or more). Report only: nothing refuses such a node (REL-05 design §6 Q3) |
+| `shapebox_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
+| `shapebox_database_read_only` | gauge | —: 1 when the snapshot session found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails; the `/readyz` condition), else 0; 0 before the first snapshot. The snapshot itself is read-only and keeps succeeding then |
+| `shapebox_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements not yet settled: neither completed (`result`) nor refused (`refusal`, CKP-103 since migration 0075) |
+| `shapebox_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
+| `shapebox_checkpoint_suspending_oldest_age_seconds` | gauge | —: age of the oldest checkpoint still `suspending`, from its admission; 0 when none. A suspend grant lasts at most 30 s (CKP-105) |
+| `shapebox_checkpoint_suspend_failures_recorded` | gauge | —: `suspending` checkpoints with a recorded typed suspend failure (`suspend-failure`, migration 0087): the suspend can no longer succeed and stays held (CKP-105) |
+| `shapebox_storage_holds_revoked_node`, `shapebox_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and retry resume copies on revoked nodes, and their disk MiB (CKP-104) |
+| `shapebox_go_*`, `shapebox_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
 How to read some of these:
 
@@ -147,8 +147,8 @@ How to read some of these:
   the installation. Rising values are expected and are not a fault. A row's
   `delivered_at` does not mean it can be pruned. The count visits every
   pending row, so its cost grows with the table. For size, use
-  `agents_cloud_database_table_bytes` (below).
-- **Table size** (`agents_cloud_database_table_*`) is read from the
+  `shapebox_database_table_bytes` (below).
+- **Table size** (`shapebox_database_table_*`) is read from the
   PostgreSQL catalog at constant cost for the two tables that grow without
   bound: `outbox_events` and `machine_runtime_observations` (one row per
   runtime report, at most about 2,880 rows a day per running machine). The
@@ -159,7 +159,7 @@ How to read some of these:
   nodes still counts as reserved, so reserved can exceed allocatable.
 - **Holds** follow admission accounting (`usageWhere`) table by table. The
   `disk_mib` values summed over all kinds equal
-  `agents_cloud_capacity_reserved{resource="disk_mib"}`; this is covered by an
+  `shapebox_capacity_reserved{resource="disk_mib"}`; this is covered by an
   integration test. After a drain, a hold kind that stays above its pre-load
   value is a leak.
 - **Stranded tombstones** are derived when the snapshot is taken from each
@@ -181,14 +181,14 @@ How to read some of these:
 - **`resume_copy` holds** count only resume attempts that charged an
   additional copy (retries, `additional_disk_mib > 0`). A first attempt's
   target copy is part of the checkpoint reservation and never gets a release
-  row. Before OPS-04 the `agents_cloud_storage_holds{kind="resume_copy"}`
+  row. Before OPS-04 the `shapebox_storage_holds{kind="resume_copy"}`
   count also included every first attempt ever made (its disk MiB was
   already right), so that count drops after the upgrade.
 - **Checkpoint states** list every state of the `machine_checkpoints` CHECK
   constraint (17 since migration 0052). Before OPS-04 only the first seven
   had their own series and the rest, including `resume_retiring` and the
   transition states, were exported as `other`.
-- **Alerting gauges** (`agents_cloud_nodes_heartbeat_stale` and the rows
+- **Alerting gauges** (`shapebox_nodes_heartbeat_stale` and the rows
   after it in the table) are read in the same snapshot transaction. They are
   aggregates over all nodes and never carry a node, machine or project
   identifier. A stopped node agent cannot report its own state, so the
@@ -241,34 +241,34 @@ override. If the listener stops later, node work continues.
 
 | Metric | Type | Labels |
 | --- | --- | --- |
-| `agents_cloud_node_heartbeats_total` | counter | `result` (success, degraded = accepted while qualification is unavailable, failure) |
-| `agents_cloud_node_heartbeat_duration_seconds` | histogram | — |
-| `agents_cloud_node_worker_errors_total` | counter | `worker` (publication, publication_restore, snapshot, checkpoint, resume_disposal, exec, exec_job, file, file_stream_relay, preview_relay, desktop_relay, terminal_relay, lifecycle_reconcile, runtime_reconcile) |
-| `agents_cloud_node_command_inbox_records` | gauge | `record` (command, receipt); counted from file names only, never opened |
-| `agents_cloud_node_publication_journal_records` | gauge | `record` (journal: publication journal records; retire_refused: records whose retirement the control plane refused within the last hour), as of the last publication poll; absent before it. A `retire_refused` above 0 for more than an hour, or `journal` near 1,024, needs an operator ([journal retention](operator/publications.md#node-publication-journal-retention)) |
-| `agents_cloud_node_publication_bucket_protection` | gauge | `control` (versioning; object_lock = object lock with a default retention rule): 1 enabled, 0 not enabled, -1 unknown (not readable). Exported only with `publication_bucket_check` or `require_bucket_versioning`, after the first check at start; refreshed hourly ([bucket protection](operator/bucket-protection.md), SEC-04) |
-| `agents_cloud_node_certificate_expiry_seconds` | gauge | seconds until the node certificate expires (NaN until first read) |
-| `agents_cloud_node_certificate_not_after_timestamp_seconds` | gauge | — |
-| `agents_cloud_build_info` | gauge | `component="node-agent"`, … |
+| `shapebox_node_heartbeats_total` | counter | `result` (success, degraded = accepted while qualification is unavailable, failure) |
+| `shapebox_node_heartbeat_duration_seconds` | histogram | — |
+| `shapebox_node_worker_errors_total` | counter | `worker` (publication, publication_restore, snapshot, checkpoint, resume_disposal, exec, exec_job, file, file_stream_relay, preview_relay, desktop_relay, terminal_relay, lifecycle_reconcile, runtime_reconcile) |
+| `shapebox_node_command_inbox_records` | gauge | `record` (command, receipt); counted from file names only, never opened |
+| `shapebox_node_publication_journal_records` | gauge | `record` (journal: publication journal records; retire_refused: records whose retirement the control plane refused within the last hour), as of the last publication poll; absent before it. A `retire_refused` above 0 for more than an hour, or `journal` near 1,024, needs an operator ([journal retention](operator/publications.md#node-publication-journal-retention)) |
+| `shapebox_node_publication_bucket_protection` | gauge | `control` (versioning; object_lock = object lock with a default retention rule): 1 enabled, 0 not enabled, -1 unknown (not readable). Exported only with `publication_bucket_check` or `require_bucket_versioning`, after the first check at start; refreshed hourly ([bucket protection](operator/bucket-protection.md), SEC-04) |
+| `shapebox_node_certificate_expiry_seconds` | gauge | seconds until the node certificate expires (NaN until first read) |
+| `shapebox_node_certificate_not_after_timestamp_seconds` | gauge | — |
+| `shapebox_build_info` | gauge | `component="node-agent"`, … |
 
-| `agents_cloud_node_helper_call_duration_seconds` | histogram | `call` (runtime_start, runtime_stop, runtime_delete, snapshot, checkpoint_suspend, checkpoint_resume, checkpoint_collect, checkpoint_cleanup, publication_export_begin, publication_export_release, publication_restore_begin, publication_restore_seal, exec, file), `outcome` (success, failure, canceled) |
-| `agents_cloud_node_vm_readiness_seconds` | histogram | `path` (start, resume), `stage` (helper_admission, boot_to_ready, restore_to_running, total) |
-| `agents_cloud_node_vmm_exits_total` | counter | `outcome` (guest_shutdown_observed, forced_termination, unconfirmed_exit, canceled, verified, other), one per distinct stop receipt |
-| `agents_cloud_node_artifact_bytes_total`, `agents_cloud_node_artifacts_total` | counter | `kind` (snapshot, checkpoint): logical bytes and count produced |
-| `agents_cloud_node_relay_tunnels` | gauge | `relay` (terminal, desktop, preview, file_stream): established control tunnels |
-| `agents_cloud_node_filesystem_{free_bytes,size_bytes,free_inodes}` | gauge | `volume` (state, runtime, checkpoint, snapshot, publication, scratch) |
-| `agents_cloud_node_helper_cgroup_{oom_events_total,oom_kills_total}` | counter | helper service cgroup subtree `memory.events` (includes every VMM) |
-| `agents_cloud_node_helper_cgroup_pids`, `agents_cloud_node_helper_cgroup_memory_bytes` | gauge | `pids.current` / `memory.current` of the helper service cgroup subtree |
-| `agents_cloud_node_host_oom_kills_total` | counter | kernel-wide `oom_kill` from `/proc/vmstat` |
-| `agents_cloud_node_helper_open_fds`, `agents_cloud_node_helper_max_fds` | gauge | open fds and soft `RLIMIT_NOFILE` of the helper process, from the [helper poll](#helper-side-metrics) (NaN when unknown) |
-| `agents_cloud_node_helper_goroutines` | gauge | goroutines of the helper process, from the helper poll (NaN when unknown) |
-| `agents_cloud_node_helper_process_metrics_up` | gauge | 1 when the last helper poll succeeded, 0 when it failed or the helper predates the route (REV_S3); NaN before the first poll or without `helper_socket`. While it is 0 the helper gauges are NaN and `AgentsCloudNodeHelperFDsNearLimit` cannot fire |
-| `agents_cloud_node_helper_launch_stage_seconds` | histogram | `path` (start, resume), `stage` (runtime_cgroup, runtime_workspace, runtime_artifacts, runtime_network, runtime_preparation, runtime_spawn, runtime_api, runtime_launch_receipt, snapshot_load, guest_ready, clock_sync, guest_identity, network_rebind, block_probe, network_probe, runtime_inspect): completed host-observed launch stages, timed by the helper |
-| `agents_cloud_node_helper_launch_stage_failures_total` | counter | `path`, `stage` (as above): launches that failed in that stage (cancellations excluded) |
-| `agents_cloud_node_helper_launches_total` | counter | `path`, `outcome` (success, failure, canceled) |
-| `agents_cloud_node_relay_bytes_total` | counter | `relay` (terminal, desktop, preview, file_stream), `direction` (received, sent): bytes on the relay connections to the control plane, TLS and WebSocket framing included |
-| `agents_cloud_node_relay_connections` | gauge | `relay`: open relay connections to the control plane, control tunnels and data streams |
-| `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
+| `shapebox_node_helper_call_duration_seconds` | histogram | `call` (runtime_start, runtime_stop, runtime_delete, snapshot, checkpoint_suspend, checkpoint_resume, checkpoint_collect, checkpoint_cleanup, publication_export_begin, publication_export_release, publication_restore_begin, publication_restore_seal, exec, file), `outcome` (success, failure, canceled) |
+| `shapebox_node_vm_readiness_seconds` | histogram | `path` (start, resume), `stage` (helper_admission, boot_to_ready, restore_to_running, total) |
+| `shapebox_node_vmm_exits_total` | counter | `outcome` (guest_shutdown_observed, forced_termination, unconfirmed_exit, canceled, verified, other), one per distinct stop receipt |
+| `shapebox_node_artifact_bytes_total`, `shapebox_node_artifacts_total` | counter | `kind` (snapshot, checkpoint): logical bytes and count produced |
+| `shapebox_node_relay_tunnels` | gauge | `relay` (terminal, desktop, preview, file_stream): established control tunnels |
+| `shapebox_node_filesystem_{free_bytes,size_bytes,free_inodes}` | gauge | `volume` (state, runtime, checkpoint, snapshot, publication, scratch) |
+| `shapebox_node_helper_cgroup_{oom_events_total,oom_kills_total}` | counter | helper service cgroup subtree `memory.events` (includes every VMM) |
+| `shapebox_node_helper_cgroup_pids`, `shapebox_node_helper_cgroup_memory_bytes` | gauge | `pids.current` / `memory.current` of the helper service cgroup subtree |
+| `shapebox_node_host_oom_kills_total` | counter | kernel-wide `oom_kill` from `/proc/vmstat` |
+| `shapebox_node_helper_open_fds`, `shapebox_node_helper_max_fds` | gauge | open fds and soft `RLIMIT_NOFILE` of the helper process, from the [helper poll](#helper-side-metrics) (NaN when unknown) |
+| `shapebox_node_helper_goroutines` | gauge | goroutines of the helper process, from the helper poll (NaN when unknown) |
+| `shapebox_node_helper_process_metrics_up` | gauge | 1 when the last helper poll succeeded, 0 when it failed or the helper predates the route (REV_S3); NaN before the first poll or without `helper_socket`. While it is 0 the helper gauges are NaN and `ShapeboxNodeHelperFDsNearLimit` cannot fire |
+| `shapebox_node_helper_launch_stage_seconds` | histogram | `path` (start, resume), `stage` (runtime_cgroup, runtime_workspace, runtime_artifacts, runtime_network, runtime_preparation, runtime_spawn, runtime_api, runtime_launch_receipt, snapshot_load, guest_ready, clock_sync, guest_identity, network_rebind, block_probe, network_probe, runtime_inspect): completed host-observed launch stages, timed by the helper |
+| `shapebox_node_helper_launch_stage_failures_total` | counter | `path`, `stage` (as above): launches that failed in that stage (cancellations excluded) |
+| `shapebox_node_helper_launches_total` | counter | `path`, `outcome` (success, failure, canceled) |
+| `shapebox_node_relay_bytes_total` | counter | `relay` (terminal, desktop, preview, file_stream), `direction` (received, sent): bytes on the relay connections to the control plane, TLS and WebSocket framing included |
+| `shapebox_node_relay_connections` | gauge | `relay`: open relay connections to the control plane, control tunnels and data streams |
+| `shapebox_go_*`, `shapebox_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
 The inbox count, certificate expiry, filesystem headroom and cgroup counters
 are refreshed once per run-loop iteration, at most every 30s. If a refresh
@@ -315,7 +315,7 @@ metrics listener. It serves its own counts on its UID-checked socket instead
 goroutines and cumulative launch stage counts since the helper started. When
 `metrics_listen` and `helper_socket` are both set, `node-agent run` polls the
 route at start and then every 30 s (5 s timeout) and re-exports the values
-with the `agents_cloud_node_helper_*` families above. No new configuration
+with the `shapebox_node_helper_*` families above. No new configuration
 field is needed. The reply carries only counts: no path, machine, operation,
 project or other identifier.
 
@@ -351,15 +351,15 @@ project or other identifier.
 Both binaries export the following families, read at scrape time from the Go
 runtime and `/proc/self`:
 
-- `agents_cloud_go_goroutines`
-- `agents_cloud_go_heap_objects_bytes`
-- `agents_cloud_go_memory_total_bytes`
-- `agents_cloud_go_gc_cycles_total`
-- `agents_cloud_go_gc_pause_p99_seconds` and `agents_cloud_go_gc_pause_max_seconds`
+- `shapebox_go_goroutines`
+- `shapebox_go_heap_objects_bytes`
+- `shapebox_go_memory_total_bytes`
+- `shapebox_go_gc_cycles_total`
+- `shapebox_go_gc_pause_p99_seconds` and `shapebox_go_gc_pause_max_seconds`
   (lifetime stop-the-world GC pause distribution, reported as bucket upper bounds)
-- `agents_cloud_process_open_fds`
-- `agents_cloud_process_resident_memory_bytes` (Linux only; NaN elsewhere)
-- `agents_cloud_process_start_time_seconds`
+- `shapebox_process_open_fds`
+- `shapebox_process_resident_memory_bytes` (Linux only; NaN elsewhere)
+- `shapebox_process_start_time_seconds`
 
 These support plan §17's agent memory-growth and GC-pause measurements and the
 soak leak checks. The open-fd count reads a bounded directory listing, and the
@@ -376,7 +376,7 @@ paths, payloads, tickets and credentials are never added. The package is
   attaches each assignment's correlation (`operation_id`, `machine_id`,
   `node_id`, `generation`) to the request context.
 - **node → CP:** node API requests made on behalf of an assignment send the
-  `X-Agents-Cloud-Operation` header. The control plane accepts it only on a
+  `X-Shapebox-Operation` header. The control plane accepts it only on a
   request whose client certificate verified against the node CA (the same
   check as for `traceparent` below). On browser, tenant API and enrollment
   requests it is ignored, so their events carry only the operation a handler
@@ -384,7 +384,7 @@ paths, payloads, tickets and credentials are never added. The package is
 - **node → helper:** helper requests send the same header. The helper accepts
   it only when it is a valid 32-hex ID; anything else is ignored and never
   echoed. Helper runtime failure lines append ` operation_id=<id>`.
-- **Control plane:** every response carries `X-Agents-Cloud-Request` (a random
+- **Control plane:** every response carries `X-Shapebox-Request` (a random
   per-request ID). The CP logs one `api_request` event when a handler admits
   a lifecycle, snapshot or checkpoint operation, when a verified node call
   carrying an operation header is refused (4xx), and on every 5xx. The event carries the
@@ -419,12 +419,12 @@ control-plane, node-agent and helper logs (journal) alone.
   assignment takes the CP-issued operation ID as its trace ID. When a request
   that started its own trace admits an operation, its `api_request` event is
   re-rooted on the operation ID the handler named (its own `span_id` is kept;
-  an inbound `X-Agents-Cloud-Operation` is never used). So the admission event
+  an inbound `X-Shapebox-Operation` is never used). So the admission event
   and every node and helper record of the operation log the operation ID as
   `trace_id` (`TestAdmissionToAssignmentShareTrace`). Earlier handler events
   keep the first trace ID. A trace continued from a node is never re-rooted.
 - **node → CP, node → helper.** Requests made inside an assignment send
-  `traceparent` next to `X-Agents-Cloud-Operation`. Each timed helper call
+  `traceparent` next to `X-Shapebox-Operation`. Each timed helper call
   has its own span: the `helper_call` event's `span_id` is the
   `parent_span_id` of the helper's records. Node requests outside an
   assignment (heartbeats, polling) carry no trace context.
@@ -504,9 +504,9 @@ output. See `internal/diagnostics`, `cmd/shapebox/diagnostics*_test.go`,
 
 [OPS-04](security/findings-register.md#ops-04). The rule files are
 [`packaging/prometheus/control-plane-alerts.yml`](../packaging/prometheus/control-plane-alerts.yml)
-(scrape job `agents-cloud-control-plane`) and
+(scrape job `shapebox-control-plane`) and
 [`packaging/prometheus/node-agent-alerts.yml`](../packaging/prometheus/node-agent-alerts.yml)
-(job `agents-cloud-node-agent`, scraped on the node host because the node
+(job `shapebox-node-agent`, scraped on the node host because the node
 listener is loopback-only). Setup, the operator action for every alert, what
 is not covered and an ad hoc query set are in the [alerts runbook](runbooks/alerts.md);
 the [dashboards](#dashboards) chart the same families.
@@ -517,53 +517,53 @@ not tuned on an installed system.
 
 | Incident class | Alert | Signal (source) | Threshold | Severity |
 | --- | --- | --- | --- | --- |
-| Control plane down; migration drift (refused start) | [`AgentsCloudControlPlaneDown`](runbooks/alerts.md#agentscloudcontrolplanedown) | `up` (Prometheus) | 0 or absent for 2m | critical |
-| PostgreSQL unreachable | [`AgentsCloudDatabaseSnapshotStale`](runbooks/alerts.md#agentsclouddatabasesnapshotstale) | `agents_cloud_observability_snapshot_timestamp_seconds` (CP) | older than 180 s for 2m | critical |
-| PostgreSQL read-only (OPS-07 condition) | [`AgentsCloudDatabaseReadOnly`](runbooks/alerts.md#agentsclouddatabasereadonly) | `agents_cloud_database_read_only` (CP) | = 1 for 2m | critical |
-| Outbox table size (OPS-12, opt-in) | [`AgentsCloudOutboxTableLarge`](runbooks/alerts.md#agentscloudoutboxtablelarge) | `agents_cloud_database_table_bytes{table="outbox_events"}` vs `agents_cloud_outbox_alert_table_bytes` (CP) | above the configured `outbox_alert_table_bytes` for 1h; never while unset (no default) | warning |
-| | [`AgentsCloudBackgroundLoopFailing`](runbooks/alerts.md#agentscloudbackgroundloopfailing) | `agents_cloud_background_loop_failures_total` (CP) | > 2 in 15m (30 s loops), for 5m | warning |
-| API 5xx rate | [`AgentsCloudAPIErrorRateHigh`](runbooks/alerts.md#agentscloudapierrorratehigh) | `agents_cloud_http_requests_total` (CP) | 5xx > 5 % and > 0.02/s for 10m | warning |
-| | `AgentsCloudAPIErrorRateCritical` (same section) | same | 5xx > 25 % and > 0.1/s for 5m | critical |
-| Node not heartbeating, crash-looping | [`AgentsCloudFleetNodeHeartbeatStale`](runbooks/alerts.md#agentscloudfleetnodeheartbeatstale) | `agents_cloud_nodes_heartbeat_stale` (CP) | > 0 for 5m | critical |
-| | [`AgentsCloudNodeAgentDown`](runbooks/alerts.md#agentscloudnodeagentdown) | `up` (node scraper) | 0 or absent for 2m | critical |
-| | [`AgentsCloudNodeAgentRestarting`](runbooks/alerts.md#agentscloudnodeagentrestarting) | `changes(agents_cloud_process_start_time_seconds)` (node) | ≥ 3 starts in 30m | warning |
-| | [`AgentsCloudNodeHeartbeatFailing`](runbooks/alerts.md#agentscloudnodeheartbeatfailing) | `agents_cloud_node_heartbeats_total{result="failure"}` (node) | > 50 % over 10m, for 5m | critical |
-| Node revoked | [`AgentsCloudFleetNodeRevoked`](runbooks/alerts.md#agentscloudfleetnoderevoked) | `agents_cloud_nodes{state="Revoked"}` (CP) | increased in 15m | warning |
-| Certificate expiry (M-B run 2) | [`AgentsCloudFleetNodeCertificateExpiring`](runbooks/alerts.md#agentscloudfleetnodecertificateexpiring) | `agents_cloud_nodes_certificate_min_remaining_seconds` (CP) | < 600 s for 2m (renewal starts at 900 s) | critical |
-| | [`AgentsCloudNodeCertificateExpiring`](runbooks/alerts.md#agentscloudnodecertificateexpiring) | `agents_cloud_node_certificate_expiry_seconds` (node) | < 600 s for 2m | critical |
-| Node CA expiry (OPS-05 K0: the CA cliff, three years by default, one year for CAs made before K3) | [`AgentsCloudNodeCAExpiring`](runbooks/alerts.md#agentscloudnodecaexpiring) | `agents_cloud_node_ca_remaining_seconds` (CP) | < 60 days for 10m | warning |
-| | `AgentsCloudNodeCAExpiryCritical` (same section) | same | < 14 days for 10m | critical |
-| | [`AgentsCloudNodeCACannotIssue`](runbooks/alerts.md#agentscloudnodecacannotissue) | `agents_cloud_node_ca_can_issue_node_certificate` (CP) | = 0 for 1m | critical |
-| Preview certificate expiry (SEC-74) | [`AgentsCloudPreviewCertificateExpiring`](runbooks/alerts.md#agentscloudpreviewcertificateexpiring) | `agents_cloud_preview_certificate_remaining_seconds` (CP) | < 21 days for 10m | warning |
-| | `AgentsCloudPreviewCertificateExpiryCritical` (same section) | same | < 7 days for 10m | critical |
-| | [`AgentsCloudPreviewCertificateReloadFailing`](runbooks/alerts.md#agentscloudpreviewcertificatereloadfailing) | `agents_cloud_preview_certificate_reload_failing` (CP) | = 1 for 15m | warning |
-| Qualification failures | [`AgentsCloudFleetNodeNotReady`](runbooks/alerts.md#agentscloudfleetnodenotready) | `agents_cloud_nodes{state="Validating"}` − stale (CP) | > 0 for 30m | warning |
-| | [`AgentsCloudNodeQualificationDegraded`](runbooks/alerts.md#agentscloudnodequalificationdegraded) | `agents_cloud_node_heartbeats_total{result="degraded"}` (node) | any for 30m | warning |
-| | [`AgentsCloudNodeQualificationAllowRetryFailed`](runbooks/alerts.md#agentscloudnodequalificationallowretryfailed) | `agents_cloud_node_qualification_allow_retries_total{result="failed"}` (node) | any in 1h | warning |
-| `host_stack_changed` (#664) | [`AgentsCloudFleetHostStackUnsanctioned`](runbooks/alerts.md#agentscloudfleethoststackunsanctioned) | `agents_cloud_nodes_host_stack` (CP) | changed/unverified > 0 for 5m | warning |
-| Helper probe rejections, resume failures (CKP-12) | [`AgentsCloudCheckpointResumeFailed`](runbooks/alerts.md#agentscloudcheckpointresumefailed) | `agents_cloud_checkpoint_resume_failures_recent` (CP) | > 0 | warning |
-| | `AgentsCloudNodeCheckpointResumeFailed` (same section) | `agents_cloud_node_helper_call_duration_seconds_count{call="checkpoint_resume",outcome="failure"}` (node) | any in 1h | warning |
-| | [`AgentsCloudMachinesNeedRecovery`](runbooks/alerts.md#agentscloudmachinesneedrecovery) | `agents_cloud_machines{state=~"recovery_required\|resume_refused"}` (CP) | > 0 for 10m | warning |
-| Stuck suspend (CKP-105) | [`AgentsCloudCheckpointSuspendUnsettled`](runbooks/alerts.md#agentscloudcheckpointsuspendunsettled) | `agents_cloud_checkpoint_suspending_oldest_age_seconds` (CP) | > 5 min | warning |
-| | [`AgentsCloudCheckpointSuspendRecoveryRequired`](runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired) | `agents_cloud_checkpoints{state="suspend_recovery_required"}` (CP) | > 0 for 1m | warning |
-| | [`AgentsCloudCheckpointSuspendAbortStuck`](runbooks/alerts.md#agentscloudcheckpointsuspendabortstuck) | `agents_cloud_checkpoints{state="suspend_aborting"}` (CP) | > 0 for 10m | warning |
-| Stuck retirement (CKP-103) | [`AgentsCloudCheckpointRetirementStuck`](runbooks/alerts.md#agentscloudcheckpointretirementstuck) | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` (CP) | > 1 h for 5m | warning |
-| Holds on revoked nodes (CKP-104) | [`AgentsCloudRevokedNodeHoldsCharged`](runbooks/alerts.md#agentscloudrevokednodeholdscharged) | `agents_cloud_storage_holds_revoked_node` (CP) | > 0 for 15m | warning |
-| Reservations near capacity | [`AgentsCloudCapacityDiskNearlyFull`](runbooks/alerts.md#agentscloudcapacitydisknearlyfull) | `agents_cloud_capacity_reserved` / `_allocatable` `{resource="disk_mib"}` (CP) | > 90 % for 15m | warning |
-| Disk or XFS free space low | [`AgentsCloudNodeFilesystemLow`](runbooks/alerts.md#agentscloudnodefilesystemlow) | `agents_cloud_node_filesystem_free_bytes` / `_size_bytes` (node) | < 10 % for 10m | warning |
-| | `AgentsCloudNodeFilesystemCritical` (same section) | same | < 5 % for 5m | critical |
-| | `AgentsCloudNodeFilesystemInodesLow` (same section) | `agents_cloud_node_filesystem_free_inodes` (node) | < 10,000 for 10m | warning |
-| Host memory | [`AgentsCloudNodeOOMKill`](runbooks/alerts.md#agentscloudnodeoomkill) | `agents_cloud_node_helper_cgroup_oom_kills_total`, `agents_cloud_node_host_oom_kills_total` (node) | any in 15m | warning |
-| Helper fd leak (OPS-10) | [`AgentsCloudNodeHelperFDsNearLimit`](runbooks/alerts.md#agentscloudnodehelperfdsnearlimit) | `agents_cloud_node_helper_open_fds` / `_max_fds` (node, from the helper poll) | > 90 % for 10m | warning |
-| Worker failures | [`AgentsCloudNodeWorkerErrors`](runbooks/alerts.md#agentscloudnodeworkererrors) | `agents_cloud_node_worker_errors_total` (node) | > 5 per 15m for 15m | warning |
-| Publications | [`AgentsCloudPublicationTombstonesStranded`](runbooks/alerts.md#agentscloudpublicationtombstonesstranded), [`AgentsCloudPublicationCancellationsRefused`](runbooks/alerts.md#agentscloudpublicationcancellationsrefused) | the two publication gauges (CP) | > 0 for 1h | warning |
-| | [`AgentsCloudPublicationRestoreFailedTerminally`](runbooks/alerts.md#agentscloudpublicationrestorefailedterminally) | `agents_cloud_publication_restore_failures_terminal_recent` (CP) | > 0 for 1m | warning |
-| | [`AgentsCloudPublicationRestoreReleaseStuck`](runbooks/alerts.md#agentscloudpublicationrestorereleasestuck) | `agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds` (CP) | > 30 min for 5m | warning |
-| | [`AgentsCloudNodePublicationJournalRetireRefused`, `…NearFull`](runbooks/alerts.md#agentscloudnodepublicationjournal) | `agents_cloud_node_publication_journal_records` (node) | `retire_refused` > 0 for 1h; `journal` > 900 for 30m | warning |
-| | [`AgentsCloudNodePublicationBucketVersioningNotEnabled`, `…ObjectLockAbsent`, `…ProtectionUnknown`](runbooks/alerts.md#agentscloudnodepublicationbucketprotection) | `agents_cloud_node_publication_bucket_protection` (node, opt-in) | `versioning` or `object_lock` = 0 for 15m; -1 for 2h | warning |
-| Metrics bug | [`AgentsCloudControlPlaneMetricsRefused`, `AgentsCloudNodeMetricsRefused`](runbooks/alerts.md#metrics-series-refused) | `agents_cloud_metrics_series_refused_total` (both) | any in 1h | warning |
-| Scheduled backup (OPS-03) | [`AgentsCloudBackupFailed`](runbooks/alerts.md#agentscloudbackupfailed), [`…NotRunning`](runbooks/alerts.md#agentscloudbackupnotrunning), [`…Stale`](runbooks/alerts.md#agentscloudbackupstale), [`…StatusMissing`](runbooks/alerts.md#agentscloudbackupstatusmissing) | `agents_cloud_backup_last_run_success`, `_last_run_timestamp_seconds`, `_last_verified_snapshot_timestamp_seconds` (backup textfile) | failed 5m; no run or no verified snapshot for 26 h; no series for 1h | warning |
-| | [`AgentsCloudBackupRetentionIncomplete`](runbooks/alerts.md#agentscloudbackupretentionincomplete), [`AgentsCloudBackupOffsiteStale`](runbooks/alerts.md#agentscloudbackupoffsitestale) | `agents_cloud_backup_retention_incomplete`, `_stored_bytes` / `_max_stored_bytes`, `_offsite_*` (backup textfile) | 15m; off-site 26 h | warning |
+| Control plane down; migration drift (refused start) | [`ShapeboxControlPlaneDown`](runbooks/alerts.md#shapeboxcontrolplanedown) | `up` (Prometheus) | 0 or absent for 2m | critical |
+| PostgreSQL unreachable | [`ShapeboxDatabaseSnapshotStale`](runbooks/alerts.md#shapeboxdatabasesnapshotstale) | `shapebox_observability_snapshot_timestamp_seconds` (CP) | older than 180 s for 2m | critical |
+| PostgreSQL read-only (OPS-07 condition) | [`ShapeboxDatabaseReadOnly`](runbooks/alerts.md#shapeboxdatabasereadonly) | `shapebox_database_read_only` (CP) | = 1 for 2m | critical |
+| Outbox table size (OPS-12, opt-in) | [`ShapeboxOutboxTableLarge`](runbooks/alerts.md#shapeboxoutboxtablelarge) | `shapebox_database_table_bytes{table="outbox_events"}` vs `shapebox_outbox_alert_table_bytes` (CP) | above the configured `outbox_alert_table_bytes` for 1h; never while unset (no default) | warning |
+| | [`ShapeboxBackgroundLoopFailing`](runbooks/alerts.md#shapeboxbackgroundloopfailing) | `shapebox_background_loop_failures_total` (CP) | > 2 in 15m (30 s loops), for 5m | warning |
+| API 5xx rate | [`ShapeboxAPIErrorRateHigh`](runbooks/alerts.md#shapeboxapierrorratehigh) | `shapebox_http_requests_total` (CP) | 5xx > 5 % and > 0.02/s for 10m | warning |
+| | `ShapeboxAPIErrorRateCritical` (same section) | same | 5xx > 25 % and > 0.1/s for 5m | critical |
+| Node not heartbeating, crash-looping | [`ShapeboxFleetNodeHeartbeatStale`](runbooks/alerts.md#shapeboxfleetnodeheartbeatstale) | `shapebox_nodes_heartbeat_stale` (CP) | > 0 for 5m | critical |
+| | [`ShapeboxNodeAgentDown`](runbooks/alerts.md#shapeboxnodeagentdown) | `up` (node scraper) | 0 or absent for 2m | critical |
+| | [`ShapeboxNodeAgentRestarting`](runbooks/alerts.md#shapeboxnodeagentrestarting) | `changes(shapebox_process_start_time_seconds)` (node) | ≥ 3 starts in 30m | warning |
+| | [`ShapeboxNodeHeartbeatFailing`](runbooks/alerts.md#shapeboxnodeheartbeatfailing) | `shapebox_node_heartbeats_total{result="failure"}` (node) | > 50 % over 10m, for 5m | critical |
+| Node revoked | [`ShapeboxFleetNodeRevoked`](runbooks/alerts.md#shapeboxfleetnoderevoked) | `shapebox_nodes{state="Revoked"}` (CP) | increased in 15m | warning |
+| Certificate expiry (M-B run 2) | [`ShapeboxFleetNodeCertificateExpiring`](runbooks/alerts.md#shapeboxfleetnodecertificateexpiring) | `shapebox_nodes_certificate_min_remaining_seconds` (CP) | < 600 s for 2m (renewal starts at 900 s) | critical |
+| | [`ShapeboxNodeCertificateExpiring`](runbooks/alerts.md#shapeboxnodecertificateexpiring) | `shapebox_node_certificate_expiry_seconds` (node) | < 600 s for 2m | critical |
+| Node CA expiry (OPS-05 K0: the CA cliff, three years by default, one year for CAs made before K3) | [`ShapeboxNodeCAExpiring`](runbooks/alerts.md#shapeboxnodecaexpiring) | `shapebox_node_ca_remaining_seconds` (CP) | < 60 days for 10m | warning |
+| | `ShapeboxNodeCAExpiryCritical` (same section) | same | < 14 days for 10m | critical |
+| | [`ShapeboxNodeCACannotIssue`](runbooks/alerts.md#shapeboxnodecacannotissue) | `shapebox_node_ca_can_issue_node_certificate` (CP) | = 0 for 1m | critical |
+| Preview certificate expiry (SEC-74) | [`ShapeboxPreviewCertificateExpiring`](runbooks/alerts.md#shapeboxpreviewcertificateexpiring) | `shapebox_preview_certificate_remaining_seconds` (CP) | < 21 days for 10m | warning |
+| | `ShapeboxPreviewCertificateExpiryCritical` (same section) | same | < 7 days for 10m | critical |
+| | [`ShapeboxPreviewCertificateReloadFailing`](runbooks/alerts.md#shapeboxpreviewcertificatereloadfailing) | `shapebox_preview_certificate_reload_failing` (CP) | = 1 for 15m | warning |
+| Qualification failures | [`ShapeboxFleetNodeNotReady`](runbooks/alerts.md#shapeboxfleetnodenotready) | `shapebox_nodes{state="Validating"}` − stale (CP) | > 0 for 30m | warning |
+| | [`ShapeboxNodeQualificationDegraded`](runbooks/alerts.md#shapeboxnodequalificationdegraded) | `shapebox_node_heartbeats_total{result="degraded"}` (node) | any for 30m | warning |
+| | [`ShapeboxNodeQualificationAllowRetryFailed`](runbooks/alerts.md#shapeboxnodequalificationallowretryfailed) | `shapebox_node_qualification_allow_retries_total{result="failed"}` (node) | any in 1h | warning |
+| `host_stack_changed` (#664) | [`ShapeboxFleetHostStackUnsanctioned`](runbooks/alerts.md#shapeboxfleethoststackunsanctioned) | `shapebox_nodes_host_stack` (CP) | changed/unverified > 0 for 5m | warning |
+| Helper probe rejections, resume failures (CKP-12) | [`ShapeboxCheckpointResumeFailed`](runbooks/alerts.md#shapeboxcheckpointresumefailed) | `shapebox_checkpoint_resume_failures_recent` (CP) | > 0 | warning |
+| | `ShapeboxNodeCheckpointResumeFailed` (same section) | `shapebox_node_helper_call_duration_seconds_count{call="checkpoint_resume",outcome="failure"}` (node) | any in 1h | warning |
+| | [`ShapeboxMachinesNeedRecovery`](runbooks/alerts.md#shapeboxmachinesneedrecovery) | `shapebox_machines{state=~"recovery_required\|resume_refused"}` (CP) | > 0 for 10m | warning |
+| Stuck suspend (CKP-105) | [`ShapeboxCheckpointSuspendUnsettled`](runbooks/alerts.md#shapeboxcheckpointsuspendunsettled) | `shapebox_checkpoint_suspending_oldest_age_seconds` (CP) | > 5 min | warning |
+| | [`ShapeboxCheckpointSuspendRecoveryRequired`](runbooks/alerts.md#shapeboxcheckpointsuspendrecoveryrequired) | `shapebox_checkpoints{state="suspend_recovery_required"}` (CP) | > 0 for 1m | warning |
+| | [`ShapeboxCheckpointSuspendAbortStuck`](runbooks/alerts.md#shapeboxcheckpointsuspendabortstuck) | `shapebox_checkpoints{state="suspend_aborting"}` (CP) | > 0 for 10m | warning |
+| Stuck retirement (CKP-103) | [`ShapeboxCheckpointRetirementStuck`](runbooks/alerts.md#shapeboxcheckpointretirementstuck) | `shapebox_checkpoint_resume_retirement_oldest_pending_age_seconds` (CP) | > 1 h for 5m | warning |
+| Holds on revoked nodes (CKP-104) | [`ShapeboxRevokedNodeHoldsCharged`](runbooks/alerts.md#shapeboxrevokednodeholdscharged) | `shapebox_storage_holds_revoked_node` (CP) | > 0 for 15m | warning |
+| Reservations near capacity | [`ShapeboxCapacityDiskNearlyFull`](runbooks/alerts.md#shapeboxcapacitydisknearlyfull) | `shapebox_capacity_reserved` / `_allocatable` `{resource="disk_mib"}` (CP) | > 90 % for 15m | warning |
+| Disk or XFS free space low | [`ShapeboxNodeFilesystemLow`](runbooks/alerts.md#shapeboxnodefilesystemlow) | `shapebox_node_filesystem_free_bytes` / `_size_bytes` (node) | < 10 % for 10m | warning |
+| | `ShapeboxNodeFilesystemCritical` (same section) | same | < 5 % for 5m | critical |
+| | `ShapeboxNodeFilesystemInodesLow` (same section) | `shapebox_node_filesystem_free_inodes` (node) | < 10,000 for 10m | warning |
+| Host memory | [`ShapeboxNodeOOMKill`](runbooks/alerts.md#shapeboxnodeoomkill) | `shapebox_node_helper_cgroup_oom_kills_total`, `shapebox_node_host_oom_kills_total` (node) | any in 15m | warning |
+| Helper fd leak (OPS-10) | [`ShapeboxNodeHelperFDsNearLimit`](runbooks/alerts.md#shapeboxnodehelperfdsnearlimit) | `shapebox_node_helper_open_fds` / `_max_fds` (node, from the helper poll) | > 90 % for 10m | warning |
+| Worker failures | [`ShapeboxNodeWorkerErrors`](runbooks/alerts.md#shapeboxnodeworkererrors) | `shapebox_node_worker_errors_total` (node) | > 5 per 15m for 15m | warning |
+| Publications | [`ShapeboxPublicationTombstonesStranded`](runbooks/alerts.md#shapeboxpublicationtombstonesstranded), [`ShapeboxPublicationCancellationsRefused`](runbooks/alerts.md#shapeboxpublicationcancellationsrefused) | the two publication gauges (CP) | > 0 for 1h | warning |
+| | [`ShapeboxPublicationRestoreFailedTerminally`](runbooks/alerts.md#shapeboxpublicationrestorefailedterminally) | `shapebox_publication_restore_failures_terminal_recent` (CP) | > 0 for 1m | warning |
+| | [`ShapeboxPublicationRestoreReleaseStuck`](runbooks/alerts.md#shapeboxpublicationrestorereleasestuck) | `shapebox_publication_restore_terminal_unreleased_oldest_age_seconds` (CP) | > 30 min for 5m | warning |
+| | [`ShapeboxNodePublicationJournalRetireRefused`, `…NearFull`](runbooks/alerts.md#shapeboxnodepublicationjournal) | `shapebox_node_publication_journal_records` (node) | `retire_refused` > 0 for 1h; `journal` > 900 for 30m | warning |
+| | [`ShapeboxNodePublicationBucketVersioningNotEnabled`, `…ObjectLockAbsent`, `…ProtectionUnknown`](runbooks/alerts.md#shapeboxnodepublicationbucketprotection) | `shapebox_node_publication_bucket_protection` (node, opt-in) | `versioning` or `object_lock` = 0 for 15m; -1 for 2h | warning |
+| Metrics bug | [`ShapeboxControlPlaneMetricsRefused`, `ShapeboxNodeMetricsRefused`](runbooks/alerts.md#metrics-series-refused) | `shapebox_metrics_series_refused_total` (both) | any in 1h | warning |
+| Scheduled backup (OPS-03) | [`ShapeboxBackupFailed`](runbooks/alerts.md#shapeboxbackupfailed), [`…NotRunning`](runbooks/alerts.md#shapeboxbackupnotrunning), [`…Stale`](runbooks/alerts.md#shapeboxbackupstale), [`…StatusMissing`](runbooks/alerts.md#shapeboxbackupstatusmissing) | `shapebox_backup_last_run_success`, `_last_run_timestamp_seconds`, `_last_verified_snapshot_timestamp_seconds` (backup textfile) | failed 5m; no run or no verified snapshot for 26 h; no series for 1h | warning |
+| | [`ShapeboxBackupRetentionIncomplete`](runbooks/alerts.md#shapeboxbackupretentionincomplete), [`ShapeboxBackupOffsiteStale`](runbooks/alerts.md#shapeboxbackupoffsitestale) | `shapebox_backup_retention_incomplete`, `_stored_bytes` / `_max_stored_bytes`, `_offsite_*` (backup textfile) | 15m; off-site 26 h | warning |
 
 Not covered, and why, is listed in the [runbook](runbooks/alerts.md#not-covered):
 off-site destination health and DR drills (OPS-03), a `/readyz` probe (needs a
@@ -601,15 +601,15 @@ reset, a revocation resolving by itself, a counter first scraped at 1).
 
 | File | Scrape job | Rows |
 | --- | --- | --- |
-| [`control-plane.json`](../packaging/grafana/control-plane.json) | `agents-cloud-control-plane` | availability, API, operations, fleet (with node CA validity and authority keys), machines and storage, process |
-| [`node-agent.json`](../packaging/grafana/node-agent.json) | `agents-cloud-node-agent` | agent, privileged helper (call latency and failures, VM readiness, VMM exits, artifacts, relays, cgroup and OOM), helper launch stages, process and relay traffic (OPS-10), filesystems, process |
+| [`control-plane.json`](../packaging/grafana/control-plane.json) | `shapebox-control-plane` | availability, API, operations, fleet (with node CA validity and authority keys), machines and storage, process |
+| [`node-agent.json`](../packaging/grafana/node-agent.json) | `shapebox-node-agent` | agent, privileged helper (call latency and failures, VM readiness, VMM exits, artifacts, relays, cgroup and OOM), helper launch stages, process and relay traffic (OPS-10), filesystems, process |
 | [`backup.json`](../packaging/grafana/backup.json) | any (backup textfile through node_exporter) | last run, retention, off-site copy |
 
 Every dashboard has a `datasource` variable (type Prometheus) and an
 `instance` variable. Every panel, target and variable references the data
 source as `${datasource}`. No data source UID, URL, link or `__inputs`
 export placeholder is hard-coded. The dashboard `uid`s are fixed,
-environment-independent names (`agents-cloud-…`) so file provisioning keeps
+environment-independent names (`shapebox-…`) so file provisioning keeps
 them stable. Load them with Grafana file provisioning, or import them and
 pick the Prometheus data source. If your scrape job names differ, change
 them in both the dashboards and the rule files.

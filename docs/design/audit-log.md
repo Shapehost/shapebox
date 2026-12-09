@@ -56,7 +56,7 @@ Legend for the **Record** column:
 
 **Actor** says whether the record names the authenticated user or node. A durable
 row is still not tamper-evident: the CP database role owns every table. The CP applies its
-own migrations at startup (`docs/operator/install.md:63`), and the Compose database user is
+own migrations at startup (`docs/operator/install.md:75`), and the Compose database user is
 the PostgreSQL superuser (`packaging/compose.yaml:28`). Insert-only triggers such as
 `checkpoint_transition_policy_immutable` (`migrations/0050_checkpoint_transition_preparation.sql:12`)
 stop application bugs, not the role that owns the table.
@@ -154,7 +154,7 @@ stop application bugs, not the role that owns the table.
 
 ### 1.7 Logs
 
-Every CP response carries a request ID, `X-Agents-Cloud-Request`
+Every CP response carries a request ID, `X-Shapebox-Request`
 (`internal/telemetry/correlation.go:25`). The CP logs one `api_request` event for admitted
 lifecycle, snapshot and checkpoint operations, for refused node calls and for every 5xx
 (`docs/observability.md:387-391`). By design these lines carry **no user or project ID**
@@ -203,7 +203,7 @@ in §3.
 | `target_kind` | `text` enum | `user`, `project`, `membership`, `machine`, `snapshot`, `publication`, `checkpoint`, `node`, `certificate`, `ticket`, `session`, `policy`, … |
 | `target_id` | `text` | Opaque target ID. For a membership: `<project>/<user>` |
 | `operation_id` | `text` | The `operations.id` when the action created or advanced one |
-| `request_id` | `text` | `X-Agents-Cloud-Request` of the HTTP request (`internal/telemetry/correlation.go:25`). Empty for CLI and controllers |
+| `request_id` | `text` | `X-Shapebox-Request` of the HTTP request (`internal/telemetry/correlation.go:25`). Empty for CLI and controllers |
 | `source` | `jsonb` | Bounded source context: `{"route_class": "...", "client_commitment": "<hex>"}`. The plain client address goes to the side table in §4.4, not into the hashed row |
 | `details` | `jsonb` | Action-specific, schema-checked, at most 2 KiB. For example `member.set`: `{"role":"viewer","previous_role":"admin"}`; `exec.start`: `{"command_sha256":"…"}`; `node.revoke`: `{"previous_state":"Validating"}` |
 | `prev_hash`, `row_hash`, `row_mac` | `bytea` | Chain and per-row MAC (§3.1) |

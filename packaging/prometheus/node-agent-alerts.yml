@@ -1,8 +1,8 @@
-# agents-cloud alerting minimum: node agent (OPS-04).
+# Shapebox alerting minimum: node agent (OPS-04).
 #
 # The node metrics listener ("metrics_listen") is loopback-only, so scrape it
 # from the node host itself (for example a Prometheus in agent mode that
-# remote-writes to your central server) with job="agents-cloud-node-agent".
+# remote-writes to your central server) with job="shapebox-node-agent".
 # Fleet-wide node alerts that need no node-side scrape are in
 # control-plane-alerts.yml. Every rule links to a section of
 # docs/runbooks/alerts.md.
@@ -10,10 +10,10 @@
 # Checked by TestNodeAgentAlertRules (cmd/node-agent): every metric and label
 # referenced here must be registered by the node agent.
 groups:
-  - name: agents-cloud-node-agent
+  - name: shapebox-node-agent
     rules:
-      - alert: AgentsCloudNodeAgentDown
-        expr: up{job="agents-cloud-node-agent"} == 0 or absent(up{job="agents-cloud-node-agent"})
+      - alert: ShapeboxNodeAgentDown
+        expr: up{job="shapebox-node-agent"} == 0 or absent(up{job="shapebox-node-agent"})
         for: 2m
         labels:
           severity: critical
@@ -21,10 +21,10 @@ groups:
         annotations:
           summary: "Node-agent metrics are not being scraped"
           description: "node-agent run is stopped, crash-looping, revoked (exit 77) or its loopback metrics listener is unreachable from the local scraper."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodeagentdown
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodeagentdown
 
-      - alert: AgentsCloudNodeAgentRestarting
-        expr: changes(agents_cloud_process_start_time_seconds{job="agents-cloud-node-agent"}[30m]) >= 3
+      - alert: ShapeboxNodeAgentRestarting
+        expr: changes(shapebox_process_start_time_seconds{job="shapebox-node-agent"}[30m]) >= 3
         for: 1m
         labels:
           severity: warning
@@ -32,12 +32,12 @@ groups:
         annotations:
           summary: "node-agent restarted {{ $value }} times in 30 minutes"
           description: "The agent is crash-looping; systemd will stop restarting it once its start limit is hit."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodeagentrestarting
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodeagentrestarting
 
-      - alert: AgentsCloudNodeHeartbeatFailing
+      - alert: ShapeboxNodeHeartbeatFailing
         expr: |
-          sum by (job, instance) (rate(agents_cloud_node_heartbeats_total{result="failure"}[10m]))
-            / sum by (job, instance) (rate(agents_cloud_node_heartbeats_total[10m])) > 0.5
+          sum by (job, instance) (rate(shapebox_node_heartbeats_total{result="failure"}[10m]))
+            / sum by (job, instance) (rate(shapebox_node_heartbeats_total[10m])) > 0.5
         for: 5m
         labels:
           severity: critical
@@ -45,10 +45,10 @@ groups:
         annotations:
           summary: "Most heartbeats from this node fail"
           description: "{{ $value | humanizePercentage }} of heartbeats failed over 10 minutes; the control plane will mark the node not Ready."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodeheartbeatfailing
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodeheartbeatfailing
 
-      - alert: AgentsCloudNodeQualificationDegraded
-        expr: sum by (job, instance) (rate(agents_cloud_node_heartbeats_total{result="degraded"}[15m])) > 0
+      - alert: ShapeboxNodeQualificationDegraded
+        expr: sum by (job, instance) (rate(shapebox_node_heartbeats_total{result="degraded"}[15m])) > 0
         for: 30m
         labels:
           severity: warning
@@ -56,10 +56,10 @@ groups:
         annotations:
           summary: "Heartbeats are accepted while qualification is unavailable"
           description: "The node has heartbeated without a current qualification for 30 minutes; it gets no new work."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodequalificationdegraded
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodequalificationdegraded
 
-      - alert: AgentsCloudNodeQualificationAllowRetryFailed
-        expr: sum by (job, instance) (increase(agents_cloud_node_qualification_allow_retries_total{result="failed"}[1h])) > 0
+      - alert: ShapeboxNodeQualificationAllowRetryFailed
+        expr: sum by (job, instance) (increase(shapebox_node_qualification_allow_retries_total{result="failed"}[1h])) > 0
         for: 1m
         labels:
           severity: warning
@@ -67,10 +67,10 @@ groups:
         annotations:
           summary: "A qualification smoke failed after retrying an allow probe"
           description: "{{ $value }} qualification receipt(s) in the last hour were retained as clean failures after one allow-probe retry."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodequalificationallowretryfailed
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodequalificationallowretryfailed
 
-      - alert: AgentsCloudNodeCertificateExpiring
-        expr: agents_cloud_node_certificate_expiry_seconds < 600
+      - alert: ShapeboxNodeCertificateExpiring
+        expr: shapebox_node_certificate_expiry_seconds < 600
         for: 2m
         labels:
           severity: critical
@@ -78,10 +78,10 @@ groups:
         annotations:
           summary: "The node certificate expires in under 10 minutes (or has expired)"
           description: "Remaining lifetime {{ $value | humanizeDuration }}. Renewal starts at 15 minutes, so renewal is failing."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodecertificateexpiring
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodecertificateexpiring
 
-      - alert: AgentsCloudNodeFilesystemLow
-        expr: agents_cloud_node_filesystem_free_bytes / agents_cloud_node_filesystem_size_bytes < 0.10
+      - alert: ShapeboxNodeFilesystemLow
+        expr: shapebox_node_filesystem_free_bytes / shapebox_node_filesystem_size_bytes < 0.10
         for: 10m
         labels:
           severity: warning
@@ -89,10 +89,10 @@ groups:
         annotations:
           summary: "Node volume {{ $labels.volume }} has under 10% free space"
           description: "Free space is {{ $value | humanizePercentage }} of the {{ $labels.volume }} filesystem."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodefilesystemlow
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodefilesystemlow
 
-      - alert: AgentsCloudNodeFilesystemCritical
-        expr: agents_cloud_node_filesystem_free_bytes / agents_cloud_node_filesystem_size_bytes < 0.05
+      - alert: ShapeboxNodeFilesystemCritical
+        expr: shapebox_node_filesystem_free_bytes / shapebox_node_filesystem_size_bytes < 0.05
         for: 5m
         labels:
           severity: critical
@@ -100,10 +100,10 @@ groups:
         annotations:
           summary: "Node volume {{ $labels.volume }} has under 5% free space"
           description: "Free space is {{ $value | humanizePercentage }} of the {{ $labels.volume }} filesystem; checkpoint, snapshot and reflink writes can fail."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodefilesystemlow
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodefilesystemlow
 
-      - alert: AgentsCloudNodeFilesystemInodesLow
-        expr: agents_cloud_node_filesystem_free_inodes < 10000
+      - alert: ShapeboxNodeFilesystemInodesLow
+        expr: shapebox_node_filesystem_free_inodes < 10000
         for: 10m
         labels:
           severity: warning
@@ -111,10 +111,10 @@ groups:
         annotations:
           summary: "Node volume {{ $labels.volume }} has under 10,000 free inodes"
           description: "{{ $value }} inodes are free on the {{ $labels.volume }} filesystem."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodefilesystemlow
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodefilesystemlow
 
-      - alert: AgentsCloudNodeCheckpointResumeFailed
-        expr: sum by (job, instance) (increase(agents_cloud_node_helper_call_duration_seconds_count{call="checkpoint_resume",outcome="failure"}[1h])) > 0
+      - alert: ShapeboxNodeCheckpointResumeFailed
+        expr: sum by (job, instance) (increase(shapebox_node_helper_call_duration_seconds_count{call="checkpoint_resume",outcome="failure"}[1h])) > 0
         for: 1m
         labels:
           severity: warning
@@ -122,10 +122,10 @@ groups:
         annotations:
           summary: "A checkpoint resume helper call failed on this node in the last hour"
           description: "The helper refused or failed {{ $value }} resume call(s), for example `helper probe rejected`; its typed cause is in the helper and node journals."
-          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointresumefailed
+          runbook_url: docs/runbooks/alerts.md#shapeboxcheckpointresumefailed
 
-      - alert: AgentsCloudNodeWorkerErrors
-        expr: sum by (job, instance, worker) (increase(agents_cloud_node_worker_errors_total[15m])) > 5
+      - alert: ShapeboxNodeWorkerErrors
+        expr: sum by (job, instance, worker) (increase(shapebox_node_worker_errors_total[15m])) > 5
         for: 15m
         labels:
           severity: warning
@@ -133,10 +133,10 @@ groups:
         annotations:
           summary: "Node worker {{ $labels.worker }} keeps failing"
           description: "{{ $value }} incomplete {{ $labels.worker }} iterations in 15 minutes, sustained for 15 minutes."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodeworkererrors
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodeworkererrors
 
-      - alert: AgentsCloudNodeOOMKill
-        expr: increase(agents_cloud_node_helper_cgroup_oom_kills_total[15m]) > 0 or increase(agents_cloud_node_host_oom_kills_total[15m]) > 0
+      - alert: ShapeboxNodeOOMKill
+        expr: increase(shapebox_node_helper_cgroup_oom_kills_total[15m]) > 0 or increase(shapebox_node_host_oom_kills_total[15m]) > 0
         for: 1m
         labels:
           severity: warning
@@ -144,12 +144,12 @@ groups:
         annotations:
           summary: "The kernel OOM-killed a process on this node"
           description: "A helper, jailer or VMM in the helper cgroup, or another host process, was OOM-killed in the last 15 minutes."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodeoomkill
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodeoomkill
 
       # OPS-10: the helper's fd count against its own soft RLIMIT_NOFILE. NaN
       # (no reply, or a helper without the metrics route) never fires.
-      - alert: AgentsCloudNodeHelperFDsNearLimit
-        expr: agents_cloud_node_helper_open_fds > 0.9 * agents_cloud_node_helper_max_fds
+      - alert: ShapeboxNodeHelperFDsNearLimit
+        expr: shapebox_node_helper_open_fds > 0.9 * shapebox_node_helper_max_fds
         for: 10m
         labels:
           severity: warning
@@ -157,10 +157,10 @@ groups:
         annotations:
           summary: "The privileged helper is close to its open-file limit"
           description: "The helper has had more than 90 % of its RLIMIT_NOFILE open for 10 minutes; at the limit, launches, relays and guest calls fail to open files or sockets."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodehelperfdsnearlimit
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodehelperfdsnearlimit
 
-      - alert: AgentsCloudNodePublicationJournalRetireRefused
-        expr: agents_cloud_node_publication_journal_records{record="retire_refused"} > 0
+      - alert: ShapeboxNodePublicationJournalRetireRefused
+        expr: shapebox_node_publication_journal_records{record="retire_refused"} > 0
         for: 1h
         labels:
           severity: warning
@@ -168,10 +168,10 @@ groups:
         annotations:
           summary: "The control plane keeps refusing to retire node publication journal records"
           description: "{{ $value }} records stayed unretirable for an hour; the journal cannot shrink."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationjournal
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodepublicationjournal
 
-      - alert: AgentsCloudNodePublicationJournalNearFull
-        expr: agents_cloud_node_publication_journal_records{record="journal"} > 900
+      - alert: ShapeboxNodePublicationJournalNearFull
+        expr: shapebox_node_publication_journal_records{record="journal"} > 900
         for: 30m
         labels:
           severity: warning
@@ -179,12 +179,12 @@ groups:
         annotations:
           summary: "The node publication journal is near its 1,024-record limit"
           description: "{{ $value }} records; at 1,024 the node cannot journal another publication or cancellation."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationjournal
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodepublicationjournal
 
       # SEC-04: exported only with publication_bucket_check or
       # require_bucket_versioning. 1 enabled, 0 not enabled, -1 unknown.
-      - alert: AgentsCloudNodePublicationBucketVersioningNotEnabled
-        expr: agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",control="versioning"} == 0
+      - alert: ShapeboxNodePublicationBucketVersioningNotEnabled
+        expr: shapebox_node_publication_bucket_protection{job="shapebox-node-agent",control="versioning"} == 0
         for: 15m
         labels:
           severity: warning
@@ -192,10 +192,10 @@ groups:
         annotations:
           summary: "The publication bucket does not have versioning enabled"
           description: "The provider reports versioning suspended or never enabled, so any bucket writer can delete or overwrite publications with no recoverable version."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodepublicationbucketprotection
 
-      - alert: AgentsCloudNodePublicationBucketObjectLockAbsent
-        expr: agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",control="object_lock"} == 0
+      - alert: ShapeboxNodePublicationBucketObjectLockAbsent
+        expr: shapebox_node_publication_bucket_protection{job="shapebox-node-agent",control="object_lock"} == 0
         for: 15m
         labels:
           severity: warning
@@ -203,10 +203,10 @@ groups:
         annotations:
           summary: "The publication bucket has no object lock default retention"
           description: "Object lock is off or has no default retention rule; publication objects carry no per-object retention, so nothing stops a writer from deleting versions."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodepublicationbucketprotection
 
-      - alert: AgentsCloudNodePublicationBucketProtectionUnknown
-        expr: agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent"} == -1
+      - alert: ShapeboxNodePublicationBucketProtectionUnknown
+        expr: shapebox_node_publication_bucket_protection{job="shapebox-node-agent"} == -1
         for: 2h
         labels:
           severity: warning
@@ -214,10 +214,10 @@ groups:
         annotations:
           summary: "The publication bucket {{ $labels.control }} configuration is not readable"
           description: "The node could not read the bucket's {{ $labels.control }} configuration for two hours (missing read permission, unsupported provider operation or outage)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodepublicationbucketprotection
 
-      - alert: AgentsCloudNodeMetricsRefused
-        expr: increase(agents_cloud_metrics_series_refused_total{job="agents-cloud-node-agent"}[1h]) > 0
+      - alert: ShapeboxNodeMetricsRefused
+        expr: increase(shapebox_metrics_series_refused_total{job="shapebox-node-agent"}[1h]) > 0
         for: 1m
         labels:
           severity: warning

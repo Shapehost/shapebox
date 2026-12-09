@@ -280,7 +280,7 @@ func (g *fakeGateway) json(w http.ResponseWriter, status int, v any) {
 }
 
 func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
-	c, e := r.Cookie("__Host-agents-cloud")
+	c, e := r.Cookie("__Host-shapebox")
 	if e != nil || c.Value != "private-cookie" || r.Header.Get("Origin") != g.srv.URL {
 		g.mu.Lock()
 		g.cookieRefusals++
@@ -318,7 +318,7 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 		g.issue(w, strings.Split(r.URL.Path, "/")[7])
 	case strings.HasPrefix(r.URL.Path, base+"/terminals/") && strings.HasSuffix(r.URL.Path, "/attach"):
 		g.mu.Unlock()
-		g.attach(w, r, strings.Split(r.URL.Path, "/")[7], "agents-cloud-terminal-v1")
+		g.attach(w, r, strings.Split(r.URL.Path, "/")[7], "shapebox-terminal-v1")
 		g.mu.Lock()
 	case r.URL.Path == base+"/desktops" && r.Method == http.MethodPost:
 		g.createdKeys = append(g.createdKeys, "desktop")
@@ -327,7 +327,7 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 		g.issue(w, "desktop")
 	case r.URL.Path == base+"/desktops/"+strings.Repeat("d", 32)+"/attach":
 		g.mu.Unlock()
-		g.attach(w, r, "desktop", "agents-cloud-desktop-v1")
+		g.attach(w, r, "desktop", "shapebox-desktop-v1")
 		g.mu.Lock()
 	case r.URL.Path == base+"/desktops/"+strings.Repeat("d", 32) && r.Method == http.MethodDelete:
 		g.desktopRevoked = true

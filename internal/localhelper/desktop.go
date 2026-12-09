@@ -20,7 +20,7 @@ import (
 )
 
 const desktopPrefix = "/v1/linux-runtime/desktop/"
-const desktopUpgrade = "agents-cloud-desktop-v1"
+const desktopUpgrade = "shapebox-desktop-v1"
 
 type desktopRequest struct {
 	Discovery *guestdesktop.Discovery `json:"discovery,omitempty"`

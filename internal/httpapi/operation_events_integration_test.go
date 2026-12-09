@@ -70,7 +70,7 @@ func (f *eventFixture) open(t *testing.T, cursor string) (*http.Response, contex
 	if e != nil {
 		t.Fatal(e)
 	}
-	request.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+	request.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 	if cursor != "" {
 		request.Header.Set("Last-Event-ID", cursor)
 	}
@@ -252,7 +252,7 @@ func (w *failedEventWriter) FlushError() error                      { return io.
 func TestOperationSSEWriteFailureAndDatabaseFailureRelease(t *testing.T) {
 	f := newEventFixture(t)
 	r := httptest.NewRequest("GET", f.server.URL+"/v1/projects/"+f.project+"/operations/"+f.operation+"/events", nil)
-	r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+	r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 	writer := &failedEventWriter{header: make(http.Header)}
 	f.handler.ServeHTTP(writer, r)
 	if writer.writes != 1 {
@@ -284,7 +284,7 @@ func (w *slowEventWriter) Write([]byte) (int, error) {
 func TestOperationSSESlowConsumerDeadline(t *testing.T) {
 	f := newEventFixture(t)
 	r := httptest.NewRequest("GET", f.server.URL+"/v1/projects/"+f.project+"/operations/"+f.operation+"/events", nil)
-	r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+	r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 	writer := &slowEventWriter{failedEventWriter{header: make(http.Header)}}
 	started := time.Now()
 	f.handler.ServeHTTP(writer, r)

@@ -8,198 +8,198 @@ tests:
   # renewal fires two minutes after it crossed 600 s.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_node_certificate_expiry_seconds{job="agents-cloud-node-agent",instance="n1"}'
+      - series: 'shapebox_node_certificate_expiry_seconds{job="shapebox-node-agent",instance="n1"}'
         values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
-      - series: 'agents_cloud_node_certificate_expiry_seconds{job="agents-cloud-node-agent",instance="n2"}'
+      - series: 'shapebox_node_certificate_expiry_seconds{job="shapebox-node-agent",instance="n2"}'
         values: '900-30x60'
     alert_rule_test:
       - eval_time: 5m
-        alertname: AgentsCloudNodeCertificateExpiring
+        alertname: ShapeboxNodeCertificateExpiring
         exp_alerts: []
       - eval_time: 8m
-        alertname: AgentsCloudNodeCertificateExpiring
+        alertname: ShapeboxNodeCertificateExpiring
         exp_alerts:
           - exp_labels:
               severity: critical
               component: node-agent
-              job: agents-cloud-node-agent
+              job: shapebox-node-agent
               instance: n2
             exp_annotations:
               summary: "The node certificate expires in under 10 minutes (or has expired)"
               description: "Remaining lifetime 7m 0s. Renewal starts at 15 minutes, so renewal is failing."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecertificateexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodecertificateexpiring"
 
   # A resume helper failure after a restart fires because the series is
   # exported at 0 from start (TestNodeAgentAlertRules checks that). n2 shows
   # why: a series first scraped at 1 hides its only event from increase().
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_node_helper_call_duration_seconds_count{job="agents-cloud-node-agent",instance="n1",call="checkpoint_resume",outcome="failure"}'
+      - series: 'shapebox_node_helper_call_duration_seconds_count{job="shapebox-node-agent",instance="n1",call="checkpoint_resume",outcome="failure"}'
         values: '0x10 1x30'
-      - series: 'agents_cloud_node_helper_call_duration_seconds_count{job="agents-cloud-node-agent",instance="n2",call="checkpoint_resume",outcome="failure"}'
+      - series: 'shapebox_node_helper_call_duration_seconds_count{job="shapebox-node-agent",instance="n2",call="checkpoint_resume",outcome="failure"}'
         values: '_x10 1x30'
     alert_rule_test:
       - eval_time: 10m
-        alertname: AgentsCloudNodeCheckpointResumeFailed
+        alertname: ShapeboxNodeCheckpointResumeFailed
         exp_alerts:
           - exp_labels:
               severity: warning
               component: node-agent
-              job: agents-cloud-node-agent
+              job: shapebox-node-agent
               instance: n1
             exp_annotations:
               summary: "A checkpoint resume helper call failed on this node in the last hour"
               description: "The helper refused or failed 1 resume call(s), for example `helper probe rejected`; its typed cause is in the helper and node journals."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointresumefailed"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxcheckpointresumefailed"
 
   # Heartbeats: mostly failing fires; all succeeding does not.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_node_heartbeats_total{job="agents-cloud-node-agent",instance="n1",result="failure"}'
+      - series: 'shapebox_node_heartbeats_total{job="shapebox-node-agent",instance="n1",result="failure"}'
         values: '0+2x40'
-      - series: 'agents_cloud_node_heartbeats_total{job="agents-cloud-node-agent",instance="n1",result="success"}'
+      - series: 'shapebox_node_heartbeats_total{job="shapebox-node-agent",instance="n1",result="success"}'
         values: '0x40'
-      - series: 'agents_cloud_node_heartbeats_total{job="agents-cloud-node-agent",instance="n2",result="failure"}'
+      - series: 'shapebox_node_heartbeats_total{job="shapebox-node-agent",instance="n2",result="failure"}'
         values: '0x40'
-      - series: 'agents_cloud_node_heartbeats_total{job="agents-cloud-node-agent",instance="n2",result="success"}'
+      - series: 'shapebox_node_heartbeats_total{job="shapebox-node-agent",instance="n2",result="success"}'
         values: '0+2x40'
     alert_rule_test:
       - eval_time: 18m
-        alertname: AgentsCloudNodeHeartbeatFailing
+        alertname: ShapeboxNodeHeartbeatFailing
         exp_alerts:
           - exp_labels:
               severity: critical
               component: node-agent
-              job: agents-cloud-node-agent
+              job: shapebox-node-agent
               instance: n1
             exp_annotations:
               summary: "Most heartbeats from this node fail"
               description: "100% of heartbeats failed over 10 minutes; the control plane will mark the node not Ready."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodeheartbeatfailing"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodeheartbeatfailing"
 
   # The local scraper loses the agent (stopped, crash-looping or revoked).
   - interval: 30s
     input_series:
-      - series: 'up{job="agents-cloud-node-agent",instance="n1"}'
+      - series: 'up{job="shapebox-node-agent",instance="n1"}'
         values: '1x4 0x20'
-      - series: 'up{job="agents-cloud-node-agent",instance="n2"}'
+      - series: 'up{job="shapebox-node-agent",instance="n2"}'
         values: '1x24'
     alert_rule_test:
       - eval_time: 6m
-        alertname: AgentsCloudNodeAgentDown
+        alertname: ShapeboxNodeAgentDown
         exp_alerts:
           - exp_labels:
               severity: critical
               component: node-agent
-              job: agents-cloud-node-agent
+              job: shapebox-node-agent
               instance: n1
             exp_annotations:
               summary: "Node-agent metrics are not being scraped"
               description: "node-agent run is stopped, crash-looping, revoked (exit 77) or its loopback metrics listener is unreachable from the local scraper."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodeagentdown"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodeagentdown"
 
   # SEC-04 bucket protection. n1 is fully protected and never fires; n2 has
   # versioning suspended and no object lock rule; n3 cannot read its bucket
   # configuration. Unknown (-1) needs two hours; 0 needs 15 minutes.
   - interval: 1m
     input_series:
-      - series: 'agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",instance="n1",control="versioning"}'
+      - series: 'shapebox_node_publication_bucket_protection{job="shapebox-node-agent",instance="n1",control="versioning"}'
         values: '1x180'
-      - series: 'agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",instance="n1",control="object_lock"}'
+      - series: 'shapebox_node_publication_bucket_protection{job="shapebox-node-agent",instance="n1",control="object_lock"}'
         values: '1x180'
-      - series: 'agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",instance="n2",control="versioning"}'
+      - series: 'shapebox_node_publication_bucket_protection{job="shapebox-node-agent",instance="n2",control="versioning"}'
         values: '1x10 0x170'
-      - series: 'agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",instance="n2",control="object_lock"}'
+      - series: 'shapebox_node_publication_bucket_protection{job="shapebox-node-agent",instance="n2",control="object_lock"}'
         values: '0x180'
-      - series: 'agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",instance="n3",control="versioning"}'
+      - series: 'shapebox_node_publication_bucket_protection{job="shapebox-node-agent",instance="n3",control="versioning"}'
         values: '-1x180'
-      - series: 'agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",instance="n3",control="object_lock"}'
+      - series: 'shapebox_node_publication_bucket_protection{job="shapebox-node-agent",instance="n3",control="object_lock"}'
         values: '-1x180'
     alert_rule_test:
       - eval_time: 20m
-        alertname: AgentsCloudNodePublicationBucketVersioningNotEnabled
+        alertname: ShapeboxNodePublicationBucketVersioningNotEnabled
         exp_alerts: []
       - eval_time: 27m
-        alertname: AgentsCloudNodePublicationBucketVersioningNotEnabled
+        alertname: ShapeboxNodePublicationBucketVersioningNotEnabled
         exp_alerts:
           - exp_labels:
               severity: warning
               component: node-agent
-              job: agents-cloud-node-agent
+              job: shapebox-node-agent
               instance: n2
               control: versioning
             exp_annotations:
               summary: "The publication bucket does not have versioning enabled"
               description: "The provider reports versioning suspended or never enabled, so any bucket writer can delete or overwrite publications with no recoverable version."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodepublicationbucketprotection"
       - eval_time: 16m
-        alertname: AgentsCloudNodePublicationBucketObjectLockAbsent
+        alertname: ShapeboxNodePublicationBucketObjectLockAbsent
         exp_alerts:
           - exp_labels:
               severity: warning
               component: node-agent
-              job: agents-cloud-node-agent
+              job: shapebox-node-agent
               instance: n2
               control: object_lock
             exp_annotations:
               summary: "The publication bucket has no object lock default retention"
               description: "Object lock is off or has no default retention rule; publication objects carry no per-object retention, so nothing stops a writer from deleting versions."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodepublicationbucketprotection"
       - eval_time: 1h
-        alertname: AgentsCloudNodePublicationBucketProtectionUnknown
+        alertname: ShapeboxNodePublicationBucketProtectionUnknown
         exp_alerts: []
       - eval_time: 2h1m
-        alertname: AgentsCloudNodePublicationBucketProtectionUnknown
+        alertname: ShapeboxNodePublicationBucketProtectionUnknown
         exp_alerts:
           - exp_labels:
               severity: warning
               component: node-agent
-              job: agents-cloud-node-agent
+              job: shapebox-node-agent
               instance: n3
               control: object_lock
             exp_annotations:
               summary: "The publication bucket object_lock configuration is not readable"
               description: "The node could not read the bucket's object_lock configuration for two hours (missing read permission, unsupported provider operation or outage)."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodepublicationbucketprotection"
           - exp_labels:
               severity: warning
               component: node-agent
-              job: agents-cloud-node-agent
+              job: shapebox-node-agent
               instance: n3
               control: versioning
             exp_annotations:
               summary: "The publication bucket versioning configuration is not readable"
               description: "The node could not read the bucket's versioning configuration for two hours (missing read permission, unsupported provider operation or outage)."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodepublicationbucketprotection"
   # OPS-10: helper fds above 90 % of the limit for 10m fire; below the
   # limit, or unknown (NaN from a helper without the route), stay quiet.
   - interval: 1m
     input_series:
-      - series: 'agents_cloud_node_helper_open_fds{job="agents-cloud-node-agent",instance="n1"}'
+      - series: 'shapebox_node_helper_open_fds{job="shapebox-node-agent",instance="n1"}'
         values: '100 950x20'
-      - series: 'agents_cloud_node_helper_max_fds{job="agents-cloud-node-agent",instance="n1"}'
+      - series: 'shapebox_node_helper_max_fds{job="shapebox-node-agent",instance="n1"}'
         values: '1024x21'
-      - series: 'agents_cloud_node_helper_open_fds{job="agents-cloud-node-agent",instance="n2"}'
+      - series: 'shapebox_node_helper_open_fds{job="shapebox-node-agent",instance="n2"}'
         values: '900x20'
-      - series: 'agents_cloud_node_helper_max_fds{job="agents-cloud-node-agent",instance="n2"}'
+      - series: 'shapebox_node_helper_max_fds{job="shapebox-node-agent",instance="n2"}'
         values: '1024x20'
-      - series: 'agents_cloud_node_helper_open_fds{job="agents-cloud-node-agent",instance="n3"}'
+      - series: 'shapebox_node_helper_open_fds{job="shapebox-node-agent",instance="n3"}'
         values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
-      - series: 'agents_cloud_node_helper_max_fds{job="agents-cloud-node-agent",instance="n3"}'
+      - series: 'shapebox_node_helper_max_fds{job="shapebox-node-agent",instance="n3"}'
         values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
     alert_rule_test:
       - eval_time: 10m
-        alertname: AgentsCloudNodeHelperFDsNearLimit
+        alertname: ShapeboxNodeHelperFDsNearLimit
         exp_alerts: []
       - eval_time: 12m
-        alertname: AgentsCloudNodeHelperFDsNearLimit
+        alertname: ShapeboxNodeHelperFDsNearLimit
         exp_alerts:
           - exp_labels:
               severity: warning
               component: node-agent
-              job: agents-cloud-node-agent
+              job: shapebox-node-agent
               instance: n1
             exp_annotations:
               summary: "The privileged helper is close to its open-file limit"
               description: "The helper has had more than 90 % of its RLIMIT_NOFILE open for 10 minutes; at the limit, launches, relays and guest calls fail to open files or sockets."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodehelperfdsnearlimit"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodehelperfdsnearlimit"

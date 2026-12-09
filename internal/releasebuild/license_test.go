@@ -1,9 +1,7 @@
 package releasebuild
 
 import (
-	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"os"
@@ -71,7 +69,7 @@ func TestBuildShipsProjectLicenseAndDeclaresIt(t *testing.T) {
 		}
 	}
 	notices := string(got[release.ThirdPartyNoticesPath])
-	if strings.Contains(notices, "no license file") || !strings.Contains(notices, "The agents-cloud project itself is licensed under Apache-2.0: see LICENSE and NOTICE\nat the root of this archive.") || !strings.Contains(notices, "noVNC core/rfb.js (MPL-2.0)") {
+	if strings.Contains(notices, "no license file") || !strings.Contains(notices, "The shapebox project itself is licensed under Apache-2.0: see LICENSE and NOTICE\nat the root of this archive.") || !strings.Contains(notices, "noVNC core/rfb.js (MPL-2.0)") {
 		t.Fatalf("notices header:\n%s", notices[:min(len(notices), 1200)])
 	}
 }
@@ -85,7 +83,7 @@ func TestBuildDeclaresTheRecognizedProjectLicense(t *testing.T) {
 		t.Fatal(e)
 	}
 	got := extractVerified(t, o, a)
-	if root := sbomPackages(t, got["sbom/vmctl.spdx.json"])["bin/vmctl"]; root.LicenseDeclared != "MIT" {
+	if root := sbomPackages(t, got["sbom/shapebox.spdx.json"])["bin/shapebox"]; root.LicenseDeclared != "MIT" {
 		t.Fatalf("declared %q, want the recognized MIT", root.LicenseDeclared)
 	}
 	if !strings.Contains(string(got[release.ThirdPartyNoticesPath]), "itself is licensed under MIT:") {
@@ -153,40 +151,6 @@ func TestBuildRefusesMissingOrInvalidProjectLicense(t *testing.T) {
 				t.Fatal("failed build left output directory")
 			}
 		})
-	}
-}
-
-// -manifest-format 3 signs the same archive under a manifest the verifier accepts only
-// with LICENSE, NOTICE and THIRD_PARTY_NOTICES; the archive bytes do not depend on the
-// format.
-func TestBuildManifestFormatLicenseVerifies(t *testing.T) {
-	o, run := fixture(t)
-	a, e := build(context.Background(), o, run)
-	if e != nil {
-		t.Fatal(e)
-	}
-	o3 := o
-	o3.OutputDir += "-format3"
-	o3.ManifestFormat = release.FormatLicense
-	b, e := build(context.Background(), o3, run)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if m := readManifest(t, b.Manifest); m.Format != release.FormatLicense {
-		t.Fatal("manifest format", m.Format)
-	}
-	x, _ := os.ReadFile(a.Archive)
-	y, _ := os.ReadFile(b.Archive)
-	if !bytes.Equal(x, y) {
-		t.Fatal("manifest format changed the archive bytes")
-	}
-	key, _, e := loadKey(o.SigningKeyFile)
-	if e != nil {
-		t.Fatal(e)
-	}
-	want := release.Expectation{Version: o.Version, OS: "linux", Arch: "amd64"}
-	if _, e = release.Verify(context.Background(), b.Manifest, b.Signature, b.Archive, key.Public().(ed25519.PublicKey), want); e != nil {
-		t.Fatal("format-3 build does not verify", e)
 	}
 }
 

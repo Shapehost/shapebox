@@ -297,7 +297,7 @@ func fakeControlPlane(t *testing.T, logins *int) *httptest.Server {
 			mu.Lock()
 			*logins++
 			mu.Unlock()
-			http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: "cookie-secret-value", Path: "/", HttpOnly: true})
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "cookie-secret-value", Path: "/", HttpOnly: true})
 			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "u1"}, "csrf": "csrf-secret-value", "expires_at": time.Now().Add(time.Hour)})
 		case strings.HasSuffix(r.URL.Path, "/terminals"):
 			w.WriteHeader(202)
@@ -415,11 +415,11 @@ func cookieControlPlane(t *testing.T, seen *[]string) *httptest.Server {
 		defer mu.Unlock()
 		if r.URL.Path == "/v1/login" {
 			logins++
-			http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: fmt.Sprintf("login-%d", logins), Path: "/", HttpOnly: true})
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: fmt.Sprintf("login-%d", logins), Path: "/", HttpOnly: true})
 			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "u1"}, "csrf": "c", "expires_at": time.Now().Add(time.Hour)})
 			return
 		}
-		c, _ := r.Cookie("agents-cloud-dev")
+		c, _ := r.Cookie("shapebox-dev")
 		*seen = append(*seen, c.Value)
 		w.WriteHeader(409)
 		json.NewEncoder(w).Encode(map[string]string{"error": "conflict"})

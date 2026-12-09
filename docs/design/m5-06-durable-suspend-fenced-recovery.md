@@ -163,8 +163,8 @@ the independent-host proof.
   (`docs/reports/m0-baseline-and-compatibility-2026-11-17.md:43`). "Two VMs on the same parent do
   not provide independent physical compute" (`docs/runbooks/milestone-execution-order.md:11-15`).
 - H-VM2 (a lab03 node on the same parent) and H-HOST (an independent second host) are separate
-  owner gates (`docs/lab-evidence-plan.md:59`, `:69`). LW18 needs H-HOST and has no runbook
-  (`docs/lab-evidence-plan.md:117`).
+  owner gates (`docs/lab-evidence-plan.md:111`, `:122`). LW18 needs H-HOST and has no runbook
+  (`docs/lab-evidence-plan.md:194`).
 - The 23 Nov owner answer to D-01 is "VMs only". The brief recommends renting a host only when
   the two-host gates are the last beta blockers (`docs/decisions-brief.md:431`).
 
@@ -417,7 +417,7 @@ A mismatch found only at load time is found **after** the claim, so K is already
 
 The class therefore adds a **KVM platform** component. The helper observes it as root. No
 collector exists today: the tree reads none of these values, and the node reports only that
-`/dev/kvm` is present (`internal/nodeclient/client.go:798`). S2 writes the collector
+`/dev/kvm` is present (`internal/nodeclient/client.go:812`). S2 writes the collector
 (`KVM_CREATE_VM` and one scratch vCPU for `KVM_GET_TSC_KHZ`, closed again before it returns).
 
 | Sub-component | Observation | Why |
@@ -747,7 +747,7 @@ the CP records them.
 | Marker written, node crashes before the claim | the retry finds its own marker and claims. Until then K is consumed for every other consumer. A crash here can strand K (§7.1) but never run it twice |
 | Versioning or object lock turned off later | the SEC-04 metrics report it. The CP refuses new durable admissions and every consumption of a durable K (`durable_bucket_unprotected`) until it is back |
 | Marker retention shorter than the CP backup retention plus the grace | refused at durable admission (`durable_bucket_unprotected`). The CP compares the marker retention it will request with the configured D-06 retention |
-| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:545`) |
+| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators ([register row](../security/findings-register.md#sec-04)) |
 | A node too old to write markers | a K whose durability left `local_only` is never resumed or claimed on a node without the capability `checkpoint_consumption_marker: 1` (§7.2). Upload admission already requires that capability on the source |
 | A root-compromised consumer node skips the marker | out of scope, like every host-root threat (§6.1) |
 
@@ -1194,7 +1194,7 @@ The remaining-families design found exactly that gap for the M4 import markers
 - *After the source cleanup*, S holds exactly the records of a deleted owner with checkpoint
   history, because the cleanup is M's ordinary deletion and M always has K's row. That is D2's
   class (`checkpoint-deletions`, in design review,
-  `docs/design/reboot-inventory-remaining-families.md:242`), not D1's: the D1 collection
+  `docs/design/reboot-inventory-remaining-families.md:243`), not D1's: the D1 collection
   authority of 0086 refuses any machine with a `machine_checkpoints` row
   (`migrations/0086_reboot_deleted_owner_collection.sql:21`). No new class is needed. Until D2
   lands, a reboot of S after a source cleanup refuses registration, which fails closed, as for
@@ -1435,7 +1435,7 @@ Preconditions:
 - both nodes' fence targets bound (§4.2);
 - the class qualified by step 2 below.
 
-The steps are a sketch. The LW18 runbook (missing today, `docs/lab-evidence-plan.md:117`) is
+The steps are a sketch. The LW18 runbook (missing today, `docs/lab-evidence-plan.md:194`) is
 written from them after S7b merges.
 
 1. **Fingerprints.** Record each node's compatibility tuple, its KVM platform component (§3.1)
@@ -1500,7 +1500,7 @@ Any other outcome fails the run.
 Evidence keys: fingerprints, class digests, the canary receipts, E1 evidence digests, the fence
 rows, transfer attempts, continuity samples, the C3 refusal, the duplicate-runtime check, tamper
 refusal, and the before and after inventories. Credits on pass: I6. Also the CKP-08 durable-suspend
-part, and with H-HOST the shared second-host rows (`docs/lab-evidence-plan.md:117`).
+part, and with H-HOST the shared second-host rows (`docs/lab-evidence-plan.md:194`).
 
 ## 10. Owner questions
 

@@ -22,7 +22,7 @@ restore no member may be the source's CA. **K2b is built**
 - `shapebox user node-ca-rotation status|stage|retire` drive it.
 - Startup refuses an active or verify-only CA whose key is retired, even re-signed.
 - `status` counts usable certificates by `issuer_sha256`.
-- An `agents_cloud_node_ca_rotation_phase` gauge reports the phase.
+- An `shapebox_node_ca_rotation_phase` gauge reports the phase.
 - The `authority.node_ca.stage` and `.retire` audit events (§6.1) are written with SEC-07's
   `audit.RecordAndCommit` in the command's transaction.
 
@@ -94,7 +94,7 @@ It deviates from the design in five places:
 - `cutover` counts every non-revoked node, with no heartbeat-freshness rule:
   the report is the latest heartbeat's, and a node that stops reporting the
   successor becomes a laggard again.
-- No `AgentsCloudAuthorityRotationLaggards` alert or `node.trust.changed`
+- No `ShapeboxAuthorityRotationLaggards` alert or `node.trust.changed`
   observation event (§6); `status` lists the laggards.
 - No `trust_format_unsupported` preflight (INS-01 §7.3): the tool does not
   read the installed release's `compat.json`, so it writes a format 2 set on a
@@ -116,7 +116,7 @@ added too. **The custody-identity part of K6 is built**
 optional `custody_identity_file` compares each verified entry's recorded keys with it, using the
 takeover's own bundle comparison. It reports `key_identity` in `status.json`, exits non-zero and
 keeps the entry on a mismatch, and exports
-`agents_cloud_backup_key_identity_unexported` for `AgentsCloudBackupKeyIdentityUnexported` (§6.2).
+`shapebox_backup_key_identity_unexported` for `ShapeboxBackupKeyIdentityUnexported` (§6.2).
 K4–K8 (and the rest of K6: `KeyIdentity`/bundle v2 and `rotation_due`) are not built. The INS-01 amendment that K3 and
 K4 depend on is proposed as a dated addendum, `docs/design/node-service-upgrade.md` §7
 (2026-11-27, Proposed). Its code citations are against `52e1c54b`. §2.4, §3.3 and §7.1 below
@@ -201,7 +201,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 | `shapebox node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/shapebox/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1032-1033` |
 | The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `shapebox node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:111-129`, `cmd/shapebox/nodeca.go:18-28` |
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:58-66`, `:158` |
-| Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:218-219` |
+| Leaves last one hour, client-auth only, SPIFFE URI `spiffe://shapebox/nodes/<id>` | `internal/nodepki/pki.go:218-219` |
 | The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:211-213`, `:230-232` |
 | The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:128-149`, `:241-243` |
 | A presented certificate is accepted only if its fingerprint **and** serial are in `node_certificates`, its node is `Validating` and not revoked, and its row is `active` or inside `overlap` | `internal/enrollment/rotation.go:31`, `:50` |
@@ -773,12 +773,12 @@ All gauges are bounded and tenant-free, like the existing rules.
 
 | Alert | Signal | Why |
 |---|---|---|
-| `AgentsCloudNodeCAExpiring` | `agents_cloud_node_ca_remaining_seconds` below a threshold (**HUMAN**, Q3; proposed 60 days warning, 14 days critical) | The one-year cliff (§1.1). Ships first (K0) |
-| `AgentsCloudAuthorityRotationStalled` | phase ≠ steady for longer than the agreed overlap | Overlaps should not become permanent |
-| `AgentsCloudAuthorityRotationLaggards` | count of non-revoked nodes not reporting the staged CA or key | Cut-over readiness |
-| `AgentsCloudAuthorityRotationDue` | `rotation_due` after takeover | §4.4 |
-| `AgentsCloudBackupKeyIdentityUnexported` | scheduled-backup typed reason (§4.4) | The bundle no longer matches today's backups |
-| `AgentsCloudNodeGrantUnknownKey` (node) | helper refusals of a grant whose `key_id` is not trusted | A mis-staged node, or a forgery attempt with a revoked key |
+| `ShapeboxNodeCAExpiring` | `shapebox_node_ca_remaining_seconds` below a threshold (**HUMAN**, Q3; proposed 60 days warning, 14 days critical) | The one-year cliff (§1.1). Ships first (K0) |
+| `ShapeboxAuthorityRotationStalled` | phase ≠ steady for longer than the agreed overlap | Overlaps should not become permanent |
+| `ShapeboxAuthorityRotationLaggards` | count of non-revoked nodes not reporting the staged CA or key | Cut-over readiness |
+| `ShapeboxAuthorityRotationDue` | `rotation_due` after takeover | §4.4 |
+| `ShapeboxBackupKeyIdentityUnexported` | scheduled-backup typed reason (§4.4) | The bundle no longer matches today's backups |
+| `ShapeboxNodeGrantUnknownKey` (node) | helper refusals of a grant whose `key_id` is not trusted | A mis-staged node, or a forgery attempt with a revoked key |
 
 Each alert gets a section in `docs/runbooks/alerts.md`, and the rule tests of #676 must name
 only registered metrics.
@@ -795,7 +795,7 @@ only registered metrics.
 | K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool. **Built with K2b `cutover`**, except the INS-01 journal integration (see the status section) | yes | INS-01 U3a (journal, chain and class (i)) to integrate with the installer on installed nodes; the INS-01 amendment for class (i-T), proposed as INS-01 §7.3 (§2.4); Q4 (decided 2026-12-05: node-local) |
 | K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3a; the INS-01 amendment for the reload-only class (i-R), proposed as INS-01 §7.4 (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |
-| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** ([#804](https://github.com/ccycv/agents-cloud/pull/804): `export-keys --identity-output`, `custody_identity_file`, `AgentsCloudBackupKeyIdentityUnexported`) | no | K2 |
+| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** ([#804](https://github.com/ccycv/agents-cloud/pull/804): `export-keys --identity-output`, `custody_identity_file`, `ShapeboxBackupKeyIdentityUnexported`) | no | K2 |
 | K7 | Successor key and promotion statement (optional) | yes | Q8, D-04 |
 | K8 | Lab drills on lab02: CA rotation R0–R4 with one node offline across R2; execution rotation E0–E4 with a suspended checkpoint and an in-flight transition; fenced restore with fresh authority | — | K1–K5 |
 

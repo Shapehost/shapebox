@@ -190,7 +190,7 @@ Blocks: OPS-05 slices past K2a; SEC-07 S2; OPS-36 drill; OPS-03 (manual `export-
   rotation §4.4). Plan (ii) for production. The design works with (i)
   (`docs/design/authority-key-rotation.md` §8 Q1). Keep Ed25519 (Q2).
 
-**K3. Node CA lifetime and OPS-36 interim path** (OPS-05 Q3, OPS-36) **[SEC]**, cheap. **Decided 2026-12-05: the interim procedure, owner as tracker (batch A). The three-year default is built** ([#974](https://github.com/ccycv/agents-cloud/pull/974)): new CAs from `vmctl node-ca-init` (`--validity-years` 1 to 3), a fenced restore and the Compose initializer last three years; existing CAs keep their date; the 60/14-day alerts are unchanged. The lab drill of the runbook's host half is still to book.
+**K3. Node CA lifetime and OPS-36 interim path** (OPS-05 Q3, OPS-36) **[SEC]**, cheap. **Decided 2026-12-05: the interim procedure, owner as tracker (batch A). The three-year default is built** ([#974](https://github.com/ccycv/agents-cloud/pull/974)): new CAs from `shapebox node-ca-init` (`--validity-years` 1 to 3), a fenced restore and the Compose initializer last three years; existing CAs keep their date; the 60/14-day alerts are unchanged. The lab drill of the runbook's host half is still to book.
 Is the one-year CA, followed by a new CA, revoke and re-enrollment before expiry, the accepted interim procedure? Who tracks each installation's expiry date?
 Blocks: OPS-36 (high).
 - Accept the interim procedure and name a tracker: no code, and an outage at the switch (capacity reaches zero).
@@ -200,7 +200,7 @@ Blocks: OPS-36 (high).
   [runbook](runbooks/node-ca-replacement.md) lab drill, and raise the default lifetime to 3
   years in a later slice.
 
-**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap. **Decided 2026-12-05: as recommended (batch A). Q4 and Q7 are built for the node CA** ([#1000](https://github.com/ccycv/agents-cloud/pull/1000)): `vmctl node trust-stage` delivers a new CA to a node, and `node-ca-rotation cutover` refuses until every non-revoked node reports it, except `--exclude` nodes recorded with the cut-over. Q6 waits for K6's `rotation_due`.
+**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap. **Decided 2026-12-05: as recommended (batch A). Q4 and Q7 are built for the node CA** ([#1000](https://github.com/ccycv/agents-cloud/pull/1000)): `shapebox node trust-stage` delivers a new CA to a node, and `node-ca-rotation cutover` refuses until every non-revoked node reports it, except `--exclude` nodes recorded with the cut-over. Q6 waits for K6's `rotation_due`.
 - Q4, new CA delivery: node-local operator command (proposed), or CP-delivered signed by the old CA. **Recommend node-local.** It keeps "never fetch trust roots".
 - Q6, takeover follow-up: enforced deadline, or alert only. **Recommend alert only** for beta (proposed).
 - Q7, laggards: refuse cut-over until every node reports, or sign per node. **Recommend refuse, with named exclusions** (proposed).
@@ -260,7 +260,7 @@ Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy;
 
 **S6. Checkpoint accounting residuals** (CKP-38, CKP-104, CKP-02 Q6, CKP-103, CKP-29), cheap. **Decided 2026-12-05: as recommended (batches A, B, C): CKP-104 option B, CKP-103 abandon (a) for beta and (b) before GA.**
 - CKP-38: **option 1** (#601). The completed delete receipt is the storage release, and `disk_released_at` stays NULL.
-- CKP-104 and CKP-02 Q6: **accept and document for beta.** Holds stay counted. A CP release based on a node-root claim is new authority. **Follow-up decided 2026-12-05: gate the revoke; built in [#957](https://github.com/ccycv/agents-cloud/pull/957).** `vmctl user node-revoke` refuses (`checkpoint_holds_remain`, naming the count) while the node holds checkpoint storage, unless `--accept-checkpoint-hold-leak` is passed, which is recorded with the revoke and in `node.revoke`; `--reason compromised` is never refused. Deletes on a revoked node stay admitted ([nodes](operator/nodes.md#checkpoint-holds-block-the-revoke), [design §6](design/checkpoint-revoked-node-release.md#6-decided-option-b-with-a-revoke-gate-5-december-2026)).
+- CKP-104 and CKP-02 Q6: **accept and document for beta.** Holds stay counted. A CP release based on a node-root claim is new authority. **Follow-up decided 2026-12-05: gate the revoke; built in [#957](https://github.com/ccycv/agents-cloud/pull/957).** `shapebox user node-revoke` refuses (`checkpoint_holds_remain`, naming the count) while the node holds checkpoint storage, unless `--accept-checkpoint-hold-leak` is passed, which is recorded with the revoke and in `node.revoke`; `--reason compromised` is never refused. Deletes on a revoked node stay admitted ([nodes](operator/nodes.md#checkpoint-holds-block-the-revoke), [design §6](design/checkpoint-revoked-node-release.md#6-decided-option-b-with-a-revoke-gate-5-december-2026)).
 - CKP-103: no helper-refusal settlement once an execution row exists (it rests on the CP's never-granted fact). No destructive abandon for beta. The [abandon design](design/checkpoint-resume-retirement-abandon.md) (Proposed, Q1–Q8) found that typing the listed permanent failures gives them no exit. A refusal only settles back to `resuming`. Every retirement of the same attempt then fails the same way, because the cause is the helper's configuration or build, or the immutable resume command (compatibility, which includes a reboot, or network residue). The one exception is a wrong version 2 provenance digest. **So the real question is the abandon** (Q2: recommend (a), teardown-only as an accepted risk for beta, and (b), a fenced abandon with a 30-day forensic hold and two administrators, before GA). Type only that digest case (Q8).
 - CKP-29: **accept the bounded 409 residual.** Nothing is lost or applied twice.
 
@@ -346,7 +346,7 @@ Cost: an `exit_class` wire change is costly.
 **A1. IdP, MFA strength and password sessions** (INS-02, INS-05, INS-13, D-04) **[SEC]**. **Decided 2026-12-05: as recommended; the IdP name is still to be asked.**
 Blocks: INS-02 and INS-05 (high).
 - Choose the organizational IdP and its `acr`/`amr` values (candidates in `docs/operator/authentication-policy.md`).
-- `password_sessions`: `allow`, `refuse_platform_admin` or `refuse`. The refuse modes stop `vmctl user` administration and local-recovery login.
+- `password_sessions`: `allow`, `refuse_platform_admin` or `refuse`. The refuse modes stop `shapebox user` administration and local-recovery login.
 - **Recommend:** pick the IdP the owner already uses; require MFA `amr` for platform administrators; keep `allow` until the IdP is qualified, then `refuse_platform_admin`. CLI OIDC login and invitations follow, and reactivation needs an administrator. INS-13: revoke sessions on the next IdP check.
 
 **A2. Membership and operator capabilities** (SEC-24, SEC-76, the K2b retire note from #725, BRW-28), cheap. **Decided 2026-12-05: as recommended (batch A).**

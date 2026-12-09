@@ -6,7 +6,6 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -16,7 +15,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -29,45 +27,35 @@ type fixture struct {
 	payload    []byte
 }
 
+// releaseBinary is the one binary of releaseFixture.
+const releaseBinary = "bin/shapebox"
+
+// releaseFixture is a signed format-4 release at v1.2.3 whose one binary,
+// releaseBinary, carries payload; its SBOM and the licence files complete it.
+// mutate, if set, changes the tar header of releaseBinary only.
 func releaseFixture(t *testing.T, mutate func(*tar.Header)) fixture {
+	return releaseFixtureAt(t, "v1.2.3", mutate)
+}
+
+func releaseFixtureAt(t *testing.T, version string, mutate func(*tar.Header)) fixture {
 	t.Helper()
-	pub, key, e := ed25519.GenerateKey(rand.Reader)
-	if e != nil {
-		t.Fatal(e)
-	}
 	payload := bytes.Repeat([]byte("bounded release\n"), 5000)
-	var b bytes.Buffer
-	gz := gzip.NewWriter(&b)
-	tw := tar.NewWriter(gz)
-	h := &tar.Header{Name: "bin/vmctl", Mode: 0755, Size: int64(len(payload)), Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR}
-	if mutate != nil {
-		mutate(h)
-	}
-	if e = tw.WriteHeader(h); e != nil {
-		t.Fatal(e)
-	}
-	if h.Typeflag == tar.TypeReg {
-		if _, e = tw.Write(payload); e != nil {
-			t.Fatal(e)
-		}
-	}
-	if e = tw.Close(); e != nil {
-		t.Fatal(e)
-	}
-	if e = gz.Close(); e != nil {
-		t.Fatal(e)
-	}
-	dir, e := filepath.EvalSymlinks(t.TempDir())
-	if e != nil {
-		t.Fatal(e)
-	}
-	f := fixture{pub: pub, key: key, payload: payload, mp: filepath.Join(dir, "manifest.json"), sp: filepath.Join(dir, "manifest.sig"), ap: filepath.Join(dir, "release.tar.gz")}
-	f.m = Manifest{Format: 1, Product: "agents-cloud", Version: "v1.2.3", SourceCommit: strings.Repeat("a", 40), GoVersion: "go1.27.3", OS: "linux", Arch: "amd64", KeyID: KeyID(pub), Archive: Archive{Name: "release.tar.gz", Size: int64(b.Len()), SHA256: digest(b.Bytes())}, Files: []Entry{{Path: "bin/vmctl", Size: int64(len(payload)), SHA256: digest(payload), Mode: 0755}}}
-	if e = os.WriteFile(f.ap, b.Bytes(), 0600); e != nil {
-		t.Fatal(e)
-	}
+	f := buildRelease(t, version, format4Files(t, version, []releaseFile{{releaseBinary, 0755, payload}}), mutate)
+	f.payload = payload
 	f.sign(t)
 	return f
+}
+
+// binIndex is the index of releaseBinary in the manifest's file list.
+func (f fixture) binIndex(t *testing.T) int {
+	t.Helper()
+	for i, e := range f.m.Files {
+		if e.Path == releaseBinary {
+			return i
+		}
+	}
+	t.Fatal("fixture has no", releaseBinary)
+	return -1
 }
 func (f fixture) sign(t *testing.T) {
 	t.Helper()
@@ -107,11 +95,11 @@ func TestVerifyAuthenticatedCanonicalArchive(t *testing.T) {
 				os.WriteFile(g.ap, b, 0600)
 			case "duplicate":
 				b, _ := os.ReadFile(g.mp)
-				b = bytes.Replace(b, []byte(`{"format":1,`), []byte(`{"format":1,"format":1,`), 1)
+				b = bytes.Replace(b, []byte(`{"format":4,`), []byte(`{"format":4,"format":4,`), 1)
 				os.WriteFile(g.mp, b, 0600)
 			case "unknown":
 				b, _ := os.ReadFile(g.mp)
-				b = bytes.Replace(b, []byte(`{"format":1,`), []byte(`{"extra":1,"format":1,`), 1)
+				b = bytes.Replace(b, []byte(`{"format":4,`), []byte(`{"extra":1,"format":4,`), 1)
 				os.WriteFile(g.mp, b, 0600)
 			case "expectation":
 				_, e := Verify(context.Background(), g.mp, g.sp, g.ap, g.pub, Expectation{Version: "v1.2.4", OS: "linux", Arch: "amd64"})
@@ -140,7 +128,7 @@ func TestSignedArchiveStillRejectsUnsafeTar(t *testing.T) {
 					h.Linkname = "outside"
 					h.Size = 0
 				case "traversal":
-					h.Name = "../vmctl"
+					h.Name = "../shapebox"
 				case "unlisted":
 					h.Name = "different"
 				case "mode":
@@ -162,10 +150,11 @@ func TestSignedArchiveStillRejectsUnsafeTar(t *testing.T) {
 }
 func TestCanonicalBoundsAndPaths(t *testing.T) {
 	f := releaseFixture(t, nil)
-	for _, p := range []string{"../vmctl", "/vmctl", "bin//vmctl", "bin/./vmctl", "bin/../vmctl", "bin\\vmctl", "é"} {
+	bin := f.binIndex(t)
+	for _, p := range []string{"../shapebox", "/shapebox", "bin//shapebox", "bin/./shapebox", "bin/../shapebox", "bin\\shapebox", "é"} {
 		m := f.m
 		m.Files = append([]Entry(nil), f.m.Files...)
-		m.Files[0].Path = p
+		m.Files[bin].Path = p
 		if _, e := Canonical(m); e == nil {
 			t.Fatal("unsafe path", p)
 		}
@@ -184,7 +173,7 @@ func TestCanonicalBoundsAndPaths(t *testing.T) {
 	}
 	m = f.m
 	m.Files = append([]Entry(nil), m.Files...)
-	m.Files[0].Size = MaxFileBytes + 1
+	m.Files[bin].Size = MaxFileBytes + 1
 	if _, e := Canonical(m); e == nil {
 		t.Fatal("file bound")
 	}
@@ -210,7 +199,7 @@ func TestExtractionNewDestinationCancellationAndCleanup(t *testing.T) {
 	if _, e := Extract(context.Background(), f.mp, f.sp, f.ap, f.pub, want, dest); e != nil {
 		t.Fatal(e)
 	}
-	b, e := os.ReadFile(filepath.Join(dest, "bin/vmctl"))
+	b, e := os.ReadFile(filepath.Join(dest, releaseBinary))
 	if e != nil || !bytes.Equal(b, f.payload) {
 		t.Fatal("file mismatch", e)
 	}
@@ -299,9 +288,9 @@ func TestSignedTruncationExtraStreamAndFileMismatch(t *testing.T) {
 				f.m.Archive.Size = int64(len(b))
 				f.m.Archive.SHA256 = digest(b)
 			case "file_hash":
-				f.m.Files[0].SHA256 = strings.Repeat("0", 64)
+				f.m.Files[f.binIndex(t)].SHA256 = strings.Repeat("0", 64)
 			case "file_size":
-				f.m.Files[0].Size++
+				f.m.Files[f.binIndex(t)].Size++
 			}
 			f.sign(t)
 			if f.verify() == nil {
@@ -346,11 +335,11 @@ func TestExtractionRefusesSymlinkDestinationAndUnsafeParent(t *testing.T) {
 func TestCanonicalSemVerBuildMetadataArchive(t *testing.T) {
 	f := releaseFixture(t, nil)
 	f.m.Version = "v1.2.3+lab.1"
-	f.m.Archive.Name = "agents-cloud-v1.2.3+lab.1-linux-amd64.tar.gz"
+	f.m.Archive.Name = "shapebox-v1.2.3+lab.1-linux-amd64.tar.gz"
 	if _, err := Canonical(f.m); err != nil {
 		t.Fatal("valid SemVer archive rejected", err)
 	}
-	f.m.Archive.Name = "../agents-cloud-v1.2.3+lab.1-linux-amd64.tar.gz"
+	f.m.Archive.Name = "../shapebox-v1.2.3+lab.1-linux-amd64.tar.gz"
 	if _, err := Canonical(f.m); err == nil {
 		t.Fatal("metadata archive traversal accepted")
 	}
@@ -371,7 +360,14 @@ func TestVerifiedArchivePinsOpenedFileAcrossPathReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	var actual bytes.Buffer
-	if err = unpack(context.Background(), opened, m, func(_ Entry, r io.Reader) error { _, e := io.Copy(&actual, r); return e }); err != nil {
+	if err = unpack(context.Background(), opened, m, func(entry Entry, r io.Reader) error {
+		if entry.Path != releaseBinary {
+			_, e := io.Copy(io.Discard, r)
+			return e
+		}
+		_, e := io.Copy(&actual, r)
+		return e
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(actual.Bytes(), f.payload) {
@@ -412,33 +408,8 @@ func TestVerifiedArchiveRejectsInPlaceMutationBeforeUnpack(t *testing.T) {
 }
 
 func TestUnpackCancellationAfterFirstFileStopsFurtherPayload(t *testing.T) {
-	f := releaseFixture(t, nil)
-	var compressed bytes.Buffer
-	gz := gzip.NewWriter(&compressed)
-	tw := tar.NewWriter(gz)
-	f.m.Files = nil
-	for _, name := range []string{"bin/first", "bin/second"} {
-		entry := Entry{Path: name, Size: int64(len(f.payload)), SHA256: digest(f.payload), Mode: 0755}
-		f.m.Files = append(f.m.Files, entry)
-		if err := tw.WriteHeader(&tar.Header{Name: name, Size: entry.Size, Mode: 0755, Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(f.payload); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	f.m.Archive.Size = int64(compressed.Len())
-	f.m.Archive.SHA256 = digest(compressed.Bytes())
-	if err := os.WriteFile(f.ap, compressed.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
-	f.sign(t)
+	payload := bytes.Repeat([]byte("bounded release\n"), 5000)
+	f := multiFileFixture(t, []releaseFile{{"bin/first", 0755, payload}, {"bin/second", 0755, payload}})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m, opened, err := verifiedArchive(ctx, f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
@@ -446,21 +417,23 @@ func TestUnpackCancellationAfterFirstFileStopsFurtherPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer opened.Close()
-	var copied int64
-	calls := 0
-	err = unpack(ctx, opened, m, func(_ Entry, r io.Reader) error {
-		calls++
+	var after int64
+	cancelled := false
+	err = unpack(ctx, opened, m, func(entry Entry, r io.Reader) error {
 		n, e := io.Copy(io.Discard, r)
-		copied += n
-		if calls == 1 {
-			if e != nil || n != int64(len(f.payload)) {
-				t.Fatal("first entry incomplete", e)
+		if cancelled {
+			after += n
+		}
+		if entry.Path == "bin/first" {
+			if e != nil || n != int64(len(payload)) {
+				t.Fatal("first binary incomplete", e)
 			}
 			cancel()
+			cancelled = true
 		}
 		return e
 	})
-	if err == nil || copied != int64(len(f.payload)) {
-		t.Fatal("cancellation allowed subsequent file payload", err, copied)
+	if err == nil || !cancelled || after != 0 {
+		t.Fatal("cancellation allowed subsequent file payload", err, cancelled, after)
 	}
 }

@@ -19,7 +19,7 @@ import (
 // 5xx answer, so a drifted label value fails too.
 func TestControlPlaneAlertRules(t *testing.T) {
 	m, exposition := exercisedControlPlaneMetrics(t)
-	n, problems, err := rulecheck.CheckFile("../../packaging/prometheus/control-plane-alerts.yml", m.registry.Families(), rulecheck.Options{Component: "control-plane", Job: "agents-cloud-control-plane", RepoRoot: "../..", Exposition: exposition})
+	n, problems, err := rulecheck.CheckFile("../../packaging/prometheus/control-plane-alerts.yml", m.registry.Families(), rulecheck.Options{Component: "control-plane", Job: "shapebox-control-plane", RepoRoot: "../..", Exposition: exposition})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestControlPlaneAlertRules(t *testing.T) {
 // every family it registers (OPS-04).
 func TestControlPlaneDashboard(t *testing.T) {
 	m, exposition := exercisedControlPlaneMetrics(t)
-	checkDashboard(t, "../../packaging/grafana/control-plane.json", m.registry.Families(), rulecheck.DashboardOptions{Job: "agents-cloud-control-plane", Exposition: exposition})
+	checkDashboard(t, "../../packaging/grafana/control-plane.json", m.registry.Families(), rulecheck.DashboardOptions{Job: "shapebox-control-plane", Exposition: exposition})
 }
 
 func checkDashboard(t *testing.T, path string, families []metrics.FamilyInfo, o rulecheck.DashboardOptions) {

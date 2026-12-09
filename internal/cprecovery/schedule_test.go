@@ -308,7 +308,7 @@ func TestPruneNeverTouchesForeignEntries(t *testing.T) {
 	reg := BackupMetrics(ScheduleStatus{StartedAt: day0, FinishedAt: day0, Retention: st})
 	var b bytes.Buffer
 	reg.WriteTo(&b)
-	if !strings.Contains(b.String(), "agents_cloud_backup_retention_incomplete 1\n") {
+	if !strings.Contains(b.String(), "shapebox_backup_retention_incomplete 1\n") {
 		t.Fatal(b.String())
 	}
 }
@@ -655,10 +655,10 @@ func TestTextfileAndStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]float64{
-		"agents_cloud_backup_last_run_success": 1, "agents_cloud_backup_last_run_duration_seconds": 90,
-		"agents_cloud_backup_last_verified_snapshot_timestamp_seconds": float64(snap.Unix()), "agents_cloud_backup_verified_backups": 3,
-		"agents_cloud_backup_stored_bytes": 123, "agents_cloud_backup_max_stored_bytes": 456, "agents_cloud_backup_last_run_deleted_backups": 1,
-		"agents_cloud_backup_offsite_last_success_timestamp_seconds": float64(last.Unix()), "agents_cloud_backup_retention_incomplete": 0,
+		"shapebox_backup_last_run_success": 1, "shapebox_backup_last_run_duration_seconds": 90,
+		"shapebox_backup_last_verified_snapshot_timestamp_seconds": float64(snap.Unix()), "shapebox_backup_verified_backups": 3,
+		"shapebox_backup_stored_bytes": 123, "shapebox_backup_max_stored_bytes": 456, "shapebox_backup_last_run_deleted_backups": 1,
+		"shapebox_backup_offsite_last_success_timestamp_seconds": float64(last.Unix()), "shapebox_backup_retention_incomplete": 0,
 	}
 	for _, s := range exp.Samples {
 		if v, ok := want[s.Name]; ok {
@@ -731,7 +731,7 @@ func TestRunRefusesUnsafeRootAndConcurrentRuns(t *testing.T) {
 		t.Fatal(string(raw), err)
 	}
 	prom, _ := os.ReadFile(c.MetricsTextfile)
-	if !bytes.Contains(prom, []byte("agents_cloud_backup_last_run_success 0\n")) || !bytes.Contains(prom, []byte("agents_cloud_backup_last_verified_snapshot_timestamp_seconds "+strconv.FormatFloat(float64(day0.AddDate(0, 0, -1).Unix()), 'g', -1, 64)+"\n")) {
+	if !bytes.Contains(prom, []byte("shapebox_backup_last_run_success 0\n")) || !bytes.Contains(prom, []byte("shapebox_backup_last_verified_snapshot_timestamp_seconds "+strconv.FormatFloat(float64(day0.AddDate(0, 0, -1).Unix()), 'g', -1, 64)+"\n")) {
 		t.Fatal(string(prom))
 	}
 }
@@ -756,10 +756,10 @@ func TestFutureDatedRecordIsReported(t *testing.T) {
 		t.Fatal(log.String())
 	}
 	text, err := BackupTextfile(ScheduleStatus{StartedAt: planNow, FinishedAt: planNow, Success: true, Retention: got})
-	if err != nil || !bytes.Contains(text, []byte("agents_cloud_backup_retention_incomplete 1\n")) {
+	if err != nil || !bytes.Contains(text, []byte("shapebox_backup_retention_incomplete 1\n")) {
 		t.Fatal(err, string(text))
 	}
-	if want := "agents_cloud_backup_last_verified_snapshot_timestamp_seconds " + strconv.FormatFloat(float64(day0.Unix()), 'g', -1, 64) + "\n"; !bytes.Contains(text, []byte(want)) {
+	if want := "shapebox_backup_last_verified_snapshot_timestamp_seconds " + strconv.FormatFloat(float64(day0.Unix()), 'g', -1, 64) + "\n"; !bytes.Contains(text, []byte(want)) {
 		t.Fatal("textfile lacks", want, string(text))
 	}
 }

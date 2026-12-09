@@ -188,33 +188,33 @@ func (m *nodeMetrics) relay(kind string, delta int) {
 
 func registerNodeTelemetry(r *metrics.Registry, m *nodeMetrics) error {
 	var err error
-	if m.helperCalls, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_node_helper_call_duration_seconds", Help: "Privileged helper call latency by bounded call and outcome.", Labels: []string{"call", "outcome"}, MaxSeries: (len(helperCalls) + 1) * len(callOutcomes)}, helperBuckets); err != nil {
+	if m.helperCalls, err = r.NewHistogram(metrics.Opts{Name: "shapebox_node_helper_call_duration_seconds", Help: "Privileged helper call latency by bounded call and outcome.", Labels: []string{"call", "outcome"}, MaxSeries: (len(helperCalls) + 1) * len(callOutcomes)}, helperBuckets); err != nil {
 		return err
 	}
-	// Exported at 0 from start: AgentsCloudNodeCheckpointResumeFailed uses
+	// Exported at 0 from start: ShapeboxNodeCheckpointResumeFailed uses
 	// increase() on this count, which never sees the first failure of a
 	// series that is created by that failure (OPS-04).
 	m.helperCalls.With("checkpoint_resume", "failure")
-	if m.readiness, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_node_vm_readiness_seconds", Help: "VM readiness stage timings from fresh helper start and resume receipts.", Labels: []string{"path", "stage"}, MaxSeries: len(readinessPaths) * len(readinessStages)}, readinessBuckets); err != nil {
+	if m.readiness, err = r.NewHistogram(metrics.Opts{Name: "shapebox_node_vm_readiness_seconds", Help: "VM readiness stage timings from fresh helper start and resume receipts.", Labels: []string{"path", "stage"}, MaxSeries: len(readinessPaths) * len(readinessStages)}, readinessBuckets); err != nil {
 		return err
 	}
-	if m.vmmExits, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_vmm_exits_total", Help: "Distinct VMM process exits reported by helper stop receipts, by shutdown outcome.", Labels: []string{"outcome"}, MaxSeries: len(vmmExitOutcomes)}); err != nil {
+	if m.vmmExits, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_vmm_exits_total", Help: "Distinct VMM process exits reported by helper stop receipts, by shutdown outcome.", Labels: []string{"outcome"}, MaxSeries: len(vmmExitOutcomes)}); err != nil {
 		return err
 	}
 	for _, o := range vmmExitOutcomes {
 		m.vmmExits.With(o).Add(0)
 	}
-	if m.artifactBytes, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_artifact_bytes_total", Help: "Logical bytes of snapshots and checkpoints produced on this node.", Labels: []string{"kind"}, MaxSeries: len(artifactKinds)}); err != nil {
+	if m.artifactBytes, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_artifact_bytes_total", Help: "Logical bytes of snapshots and checkpoints produced on this node.", Labels: []string{"kind"}, MaxSeries: len(artifactKinds)}); err != nil {
 		return err
 	}
-	if m.artifacts, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_artifacts_total", Help: "Snapshots and checkpoints produced on this node.", Labels: []string{"kind"}, MaxSeries: len(artifactKinds)}); err != nil {
+	if m.artifacts, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_artifacts_total", Help: "Snapshots and checkpoints produced on this node.", Labels: []string{"kind"}, MaxSeries: len(artifactKinds)}); err != nil {
 		return err
 	}
 	for _, k := range artifactKinds {
 		m.artifactBytes.With(k).Add(0)
 		m.artifacts.With(k).Add(0)
 	}
-	if m.relays, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_relay_tunnels", Help: "Established node relay control tunnels by relay kind.", Labels: []string{"relay"}, MaxSeries: len(relayKinds) + 1}); err != nil {
+	if m.relays, err = r.NewGauge(metrics.Opts{Name: "shapebox_node_relay_tunnels", Help: "Established node relay control tunnels by relay kind.", Labels: []string{"relay"}, MaxSeries: len(relayKinds) + 1}); err != nil {
 		return err
 	}
 	for _, k := range relayKinds {
@@ -223,13 +223,13 @@ func registerNodeTelemetry(r *metrics.Registry, m *nodeMetrics) error {
 	fs := func(name, help string) (*metrics.GaugeVec, error) {
 		return r.NewGauge(metrics.Opts{Name: name, Help: help, Labels: []string{"volume"}, MaxSeries: len(filesystemVolumes) + 1})
 	}
-	if m.fsFree, err = fs("agents_cloud_node_filesystem_free_bytes", "Bytes available to unprivileged writers on a monitored node filesystem."); err != nil {
+	if m.fsFree, err = fs("shapebox_node_filesystem_free_bytes", "Bytes available to unprivileged writers on a monitored node filesystem."); err != nil {
 		return err
 	}
-	if m.fsSize, err = fs("agents_cloud_node_filesystem_size_bytes", "Total size of a monitored node filesystem."); err != nil {
+	if m.fsSize, err = fs("shapebox_node_filesystem_size_bytes", "Total size of a monitored node filesystem."); err != nil {
 		return err
 	}
-	if m.fsInodes, err = fs("agents_cloud_node_filesystem_free_inodes", "Free inodes on a monitored node filesystem."); err != nil {
+	if m.fsInodes, err = fs("shapebox_node_filesystem_free_inodes", "Free inodes on a monitored node filesystem."); err != nil {
 		return err
 	}
 	if err = registerHelperMetrics(r, m); err != nil {

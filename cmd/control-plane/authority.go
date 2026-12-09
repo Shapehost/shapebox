@@ -22,14 +22,14 @@ import (
 // the startup warning are the only notice an operator gets.
 const (
 	// nodeCAWarnRemaining is the startup-warning threshold; the alert rules
-	// use the same 60 days (AgentsCloudNodeCAExpiring).
+	// use the same 60 days (ShapeboxNodeCAExpiring).
 	nodeCAWarnRemaining = 60 * 24 * time.Hour
 	// authorityIDPrefix hex characters of a public SHA-256 identify the
 	// loaded material without exposing it.
 	authorityIDPrefix = 12
 )
 
-// authorityKinds is the closed label set of agents_cloud_authority_key_info.
+// authorityKinds is the closed label set of shapebox_authority_key_info.
 var authorityKinds = []string{"node_ca", "execution_signing"}
 
 // authorityState is the authority material the control plane loaded. Only
@@ -66,7 +66,7 @@ type authorityMetrics struct {
 	state atomic.Pointer[authorityState]
 	now   func() time.Time
 	info  *metrics.GaugeVec
-	// rotation is agents_cloud_node_ca_rotation_phase (OPS-05 K2b).
+	// rotation is shapebox_node_ca_rotation_phase (OPS-05 K2b).
 	rotation *metrics.GaugeVec
 }
 
@@ -83,17 +83,17 @@ func registerAuthorityMetrics(r *metrics.Registry, now func() time.Time) (*autho
 	}
 	// Gauge functions report NaN when no node CA is configured (or before
 	// the material is loaded), which never compares below a threshold.
-	if err := r.NewGaugeFunc("agents_cloud_node_ca_not_after_timestamp_seconds", "Unix time at which the loaded node CA certificate expires; NaN when no node CA is configured.", nodeCA(func(i *nodepki.Issuer, _ time.Time) float64 {
+	if err := r.NewGaugeFunc("shapebox_node_ca_not_after_timestamp_seconds", "Unix time at which the loaded node CA certificate expires; NaN when no node CA is configured.", nodeCA(func(i *nodepki.Issuer, _ time.Time) float64 {
 		return float64(i.NotAfter().Unix())
 	})); err != nil {
 		return nil, err
 	}
-	if err := r.NewGaugeFunc("agents_cloud_node_ca_remaining_seconds", "Seconds until the loaded node CA certificate expires, negative once expired; NaN when no node CA is configured. Node certificate issuance stops one node-certificate lifetime (1 h) before 0.", nodeCA(func(i *nodepki.Issuer, now time.Time) float64 {
+	if err := r.NewGaugeFunc("shapebox_node_ca_remaining_seconds", "Seconds until the loaded node CA certificate expires, negative once expired; NaN when no node CA is configured. Node certificate issuance stops one node-certificate lifetime (1 h) before 0.", nodeCA(func(i *nodepki.Issuer, now time.Time) float64 {
 		return i.NotAfter().Sub(now).Seconds()
 	})); err != nil {
 		return nil, err
 	}
-	if err := r.NewGaugeFunc("agents_cloud_node_ca_can_issue_node_certificate", "1 when the loaded node CA can cover a full node certificate lifetime issued now (the issuer's rule), else 0; NaN when no node CA is configured. At 0 enrollment, rotation and certificate recovery fail.", nodeCA(func(i *nodepki.Issuer, now time.Time) float64 {
+	if err := r.NewGaugeFunc("shapebox_node_ca_can_issue_node_certificate", "1 when the loaded node CA can cover a full node certificate lifetime issued now (the issuer's rule), else 0; NaN when no node CA is configured. At 0 enrollment, rotation and certificate recovery fail.", nodeCA(func(i *nodepki.Issuer, now time.Time) float64 {
 		if i.CanCover(now) {
 			return 1
 		}
@@ -102,10 +102,10 @@ func registerAuthorityMetrics(r *metrics.Registry, now func() time.Time) (*autho
 		return nil, err
 	}
 	var err error
-	if a.info, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_authority_key_info", Help: "1 for each loaded authority (node_ca, execution_signing), labeled with the first 12 hex characters of its public SHA-256 (node CA PEM file hash as nodes pin it; execution key_id). The execution signing key has no expiry.", Labels: []string{"authority", "sha256_prefix"}, MaxSeries: len(authorityKinds)}); err != nil {
+	if a.info, err = r.NewGauge(metrics.Opts{Name: "shapebox_authority_key_info", Help: "1 for each loaded authority (node_ca, execution_signing), labeled with the first 12 hex characters of its public SHA-256 (node CA PEM file hash as nodes pin it; execution key_id). The execution signing key has no expiry.", Labels: []string{"authority", "sha256_prefix"}, MaxSeries: len(authorityKinds)}); err != nil {
 		return nil, err
 	}
-	if a.rotation, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_ca_rotation_phase", Help: "1 for the current node CA rotation phase (steady, staged, cut_over) and 0 for the others; no series when no node CA is configured. Read at startup and after every rotation command or status read (OPS-05 K2b).", Labels: []string{"phase"}, MaxSeries: len(enrollment.NodeCAPhases)}); err != nil {
+	if a.rotation, err = r.NewGauge(metrics.Opts{Name: "shapebox_node_ca_rotation_phase", Help: "1 for the current node CA rotation phase (steady, staged, cut_over) and 0 for the others; no series when no node CA is configured. Read at startup and after every rotation command or status read (OPS-05 K2b).", Labels: []string{"phase"}, MaxSeries: len(enrollment.NodeCAPhases)}); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -152,9 +152,9 @@ func authorityWarnings(s authorityState, now time.Time) []string {
 	remaining := s.nodeCA.NotAfter().Sub(now)
 	var out []string
 	if !s.nodeCA.CanCover(now) {
-		out = append(out, fmt.Sprintf("Warning: node CA %s cannot cover a node certificate (valid %s to %s): enrollment, certificate rotation and recovery fail and nodes drop off as their certificates expire; see docs/runbooks/alerts.md#agentscloudnodecacannotissue", idPrefix(s.nodeCAHash), s.nodeCA.NotBefore().UTC().Format(time.RFC3339), notAfter))
+		out = append(out, fmt.Sprintf("Warning: node CA %s cannot cover a node certificate (valid %s to %s): enrollment, certificate rotation and recovery fail and nodes drop off as their certificates expire; see docs/runbooks/alerts.md#shapeboxnodecacannotissue", idPrefix(s.nodeCAHash), s.nodeCA.NotBefore().UTC().Format(time.RFC3339), notAfter))
 	} else if remaining < nodeCAWarnRemaining {
-		out = append(out, fmt.Sprintf("Warning: node CA %s expires in %d days (not after %s); node certificate issuance stops one hour before; see docs/runbooks/alerts.md#agentscloudnodecaexpiring", idPrefix(s.nodeCAHash), int(remaining/(24*time.Hour)), notAfter))
+		out = append(out, fmt.Sprintf("Warning: node CA %s expires in %d days (not after %s); node certificate issuance stops one hour before; see docs/runbooks/alerts.md#shapeboxnodecaexpiring", idPrefix(s.nodeCAHash), int(remaining/(24*time.Hour)), notAfter))
 	}
 	return out
 }

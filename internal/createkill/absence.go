@@ -144,13 +144,13 @@ func has(list []string, v string) bool {
 	return false
 }
 
-// ReservedCapacity parses agents_cloud_capacity_reserved{resource="…"}.
+// ReservedCapacity parses shapebox_capacity_reserved{resource="…"}.
 func ReservedCapacity(text string) (map[string]float64, error) {
 	out := map[string]float64{}
 	s := bufio.NewScanner(strings.NewReader(text))
 	for s.Scan() {
 		line := s.Text()
-		const p = `agents_cloud_capacity_reserved{resource="`
+		const p = `shapebox_capacity_reserved{resource="`
 		if !strings.HasPrefix(line, p) {
 			continue
 		}

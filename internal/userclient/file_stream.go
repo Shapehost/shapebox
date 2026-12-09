@@ -256,12 +256,12 @@ func (c *Client) StreamFileTransfer(ctx context.Context, project, machine string
 	// Reuse pinned TLS/redirect policy but not the metadata client's 20s timeout.
 	client := *c.http
 	client.Timeout = 0
-	ws, _, e := websocket.Dial(ctx, strings.Replace(strings.Replace(c.cfg.Origin, "https://", "wss://", 1), "http://", "ws://", 1)+path+"/stream", &websocket.DialOptions{HTTPClient: &client, HTTPHeader: headers, Subprotocols: []string{"agents-cloud-file-stream-v2"}})
+	ws, _, e := websocket.Dial(ctx, strings.Replace(strings.Replace(c.cfg.Origin, "https://", "wss://", 1), "http://", "ws://", 1)+path+"/stream", &websocket.DialOptions{HTTPClient: &client, HTTPHeader: headers, Subprotocols: []string{"shapebox-file-stream-v2"}})
 	if e != nil {
 		return status, errors.New("transfer stream connection failed")
 	}
 	defer ws.CloseNow()
-	if ws.Subprotocol() != "agents-cloud-file-stream-v2" {
+	if ws.Subprotocol() != "shapebox-file-stream-v2" {
 		return status, errors.New("transfer protocol differs")
 	}
 	first, _ := json.Marshal(struct {

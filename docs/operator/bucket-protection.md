@@ -76,7 +76,7 @@ Two optional `node.json` settings, both off by default. Each requires
 
 | Setting | Effect |
 | --- | --- |
-| `"publication_bucket_check": true` | At `run` start, and then hourly, the node reads the destination bucket's versioning and object-lock configuration. It exports the result as `agents_cloud_node_publication_bucket_protection{control="versioning"\|"object_lock"}`: 1 enabled, 0 not enabled, -1 unknown. It never changes the bucket. |
+| `"publication_bucket_check": true` | At `run` start, and then hourly, the node reads the destination bucket's versioning and object-lock configuration. It exports the result as `shapebox_node_publication_bucket_protection{control="versioning"\|"object_lock"}`: 1 enabled, 0 not enabled, -1 unknown. It never changes the bucket. |
 | `"require_bucket_versioning": true` | Turns the check on, and `run` refuses to start unless the provider confirms `Status=Enabled`. Unknown (no permission, unsupported operation, outage) also refuses. Startup is refused before any publication worker or control-plane request. If versioning is turned off while the node is running, the node reports it but keeps working, so in-flight publications are not stranded. |
 
 Object lock counts as enabled only when it is on **and** has a default
@@ -88,13 +88,13 @@ The default is off on purpose. Requiring versioning or object lock is a
 provider decision (D-05), and the check needs two extra read permissions.
 
 Alerts (`packaging/prometheus/node-agent-alerts.yml`, runbook
-[AgentsCloudNodePublicationBucketProtection](../runbooks/alerts.md#agentscloudnodepublicationbucketprotection)):
+[ShapeboxNodePublicationBucketProtection](../runbooks/alerts.md#shapeboxnodepublicationbucketprotection)):
 
-- `AgentsCloudNodePublicationBucketVersioningNotEnabled`: versioning not
+- `ShapeboxNodePublicationBucketVersioningNotEnabled`: versioning not
   enabled for 15 minutes;
-- `AgentsCloudNodePublicationBucketObjectLockAbsent`: no object lock default
+- `ShapeboxNodePublicationBucketObjectLockAbsent`: no object lock default
   retention for 15 minutes;
-- `AgentsCloudNodePublicationBucketProtectionUnknown`: configuration
+- `ShapeboxNodePublicationBucketProtectionUnknown`: configuration
   unreadable for 2 hours.
 
 ## Least privilege (proposal)
@@ -157,7 +157,7 @@ nodes recorded as holding the collector credential once
    and wait until `shapebox user publication-holder list` shows each live row
    `consistent`.
 4. Set `"publication_collector_holders": "enforce"` and restart the control
-   plane. Check `agents_cloud_publication_tombstones_stranded`: a holder reason
+   plane. Check `shapebox_publication_tombstones_stranded`: a holder reason
    names a node to fix. Tombstones that existed before the switch keep their
    collector (their source node): reassign those whose source is a publisher.
    New tombstones of a publisher source get an eligible collector holder as
@@ -168,8 +168,8 @@ If a node without delete permission is still given a collection (with
 `"off"`, or a wrong holder row), it fails safely: collection stops with the
 tombstone retained (`ErrRetained`/`ErrUnavailable`, never a partial unpinned
 deletion). The failure shows up as
-`agents_cloud_node_worker_errors_total{worker="publication"}` and eventually
-`AgentsCloudPublicationTombstonesStranded`. Going back to `"off"` needs the
+`shapebox_node_worker_errors_total{worker="publication"}` and eventually
+`ShapeboxPublicationTombstonesStranded`. Going back to `"off"` needs the
 full credential on every node that may be handed a collection.
 
 The examples below use AWS IAM syntax with placeholders `BUCKET`, `PREFIX`

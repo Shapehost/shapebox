@@ -57,7 +57,7 @@ type Config struct {
 	StateDirectory            string `json:"state_directory"`
 	// PublicationBucketCheck reads the destination bucket's versioning and
 	// object-lock configuration at start and hourly, exporting the result as
-	// agents_cloud_node_publication_bucket_protection (SEC-04). Off by default:
+	// shapebox_node_publication_bucket_protection (SEC-04). Off by default:
 	// it needs s3:GetBucketVersioning and s3:GetBucketObjectLockConfiguration.
 	PublicationBucketCheck bool `json:"publication_bucket_check,omitempty"`
 	// RequireBucketVersioning refuses to start `run` unless the provider
@@ -753,7 +753,7 @@ func (c *Client) enroll(ctx context.Context) error {
 	if verifyUnder(member, leaf) != nil {
 		return errors.New("issued certificate is not trusted")
 	}
-	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+result.NodeID || len(result.NodeID) != 32 || leaf.IsCA {
+	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+result.NodeID || len(result.NodeID) != 32 || leaf.IsCA {
 		return errors.New("issued node identity mismatch")
 	}
 	if _, err = tls.X509KeyPair([]byte(result.CertificatePEM), keyPEM); err != nil {

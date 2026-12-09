@@ -20,7 +20,7 @@ func TestIdleActionsAuthBoundsAndCapacity(t *testing.T) {
 			return
 		}
 		calls++
-		if _, e := r.Cookie("agents-cloud-dev"); e != nil {
+		if _, e := r.Cookie("shapebox-dev"); e != nil {
 			t.Error("no session")
 		}
 		if r.Method == "POST" && (r.Header.Get("X-CSRF-Token") != "secret-csrf" || r.Header.Get("Origin") == "") {

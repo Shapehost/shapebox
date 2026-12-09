@@ -15,9 +15,9 @@ import (
 	"net"
 )
 
-const ControlProtocol = "agents-cloud-node-file-stream-v2"
-const DataProtocol = "agents-cloud-node-file-data-v2"
-const BrowserProtocol = "agents-cloud-file-stream-v2"
+const ControlProtocol = "shapebox-node-file-stream-v2"
+const DataProtocol = "shapebox-node-file-data-v2"
+const BrowserProtocol = "shapebox-file-stream-v2"
 const MaxControl = 16 << 10
 const MaxWarmControl = 128 << 10
 

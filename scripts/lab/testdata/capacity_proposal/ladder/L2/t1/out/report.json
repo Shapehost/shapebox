@@ -63,7 +63,7 @@
   "latencies": [
     {
       "target": "control-plane",
-      "family": "agents_cloud_http_request_duration_seconds",
+      "family": "shapebox_http_request_duration_seconds",
       "labels": {
         "route_class": "auth"
       },
@@ -75,7 +75,7 @@
     },
     {
       "target": "control-plane",
-      "family": "agents_cloud_http_request_duration_seconds",
+      "family": "shapebox_http_request_duration_seconds",
       "labels": {
         "route_class": "project"
       },
@@ -87,7 +87,7 @@
     },
     {
       "target": "control-plane",
-      "family": "agents_cloud_operation_step_duration_seconds",
+      "family": "shapebox_operation_step_duration_seconds",
       "labels": {
         "op_class": "create",
         "step": "total"
@@ -124,7 +124,7 @@
   "trends": [
     {
       "target": "control-plane",
-      "metric": "agents_cloud_process_resident_memory_bytes",
+      "metric": "shapebox_process_resident_memory_bytes",
       "baseline": 100000000.0,
       "max": 125000000.0,
       "final": 112500000.0,
@@ -133,7 +133,7 @@
     },
     {
       "target": "node-1",
-      "metric": "agents_cloud_process_resident_memory_bytes",
+      "metric": "shapebox_process_resident_memory_bytes",
       "baseline": 56800000.0,
       "max": 71000000.0,
       "final": 63900000.0,
@@ -142,7 +142,7 @@
     },
     {
       "target": "control-plane",
-      "metric": "agents_cloud_go_goroutines",
+      "metric": "shapebox_go_goroutines",
       "baseline": 120,
       "max": 300,
       "final": 125,

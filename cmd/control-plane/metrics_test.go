@@ -92,7 +92,7 @@ func TestStepSamplingFailureKeepsSnapshot(t *testing.T) {
 	}
 	m.refreshOnce(context.Background(), fakeSource{counts: machines.ObservabilityCounts{OutboxPending: 9}, stepErr: errors.New("dial postgres://user:SECRET@db failed")})
 	out := scrape(t, m)
-	if !strings.Contains(out, `agents_cloud_outbox_pending_events 9`) || !strings.Contains(out, `agents_cloud_background_loop_failures_total{loop="metrics_snapshot"} 1`) || strings.Contains(out, "SECRET") {
+	if !strings.Contains(out, `shapebox_outbox_pending_events 9`) || !strings.Contains(out, `shapebox_background_loop_failures_total{loop="metrics_snapshot"} 1`) || strings.Contains(out, "SECRET") {
 		t.Fatalf("step failure must count as a loop failure without discarding the snapshot:\n%s", out)
 	}
 }
@@ -104,24 +104,24 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 	}
 	out := scrape(t, m)
 	for _, loop := range backgroundLoops {
-		if !strings.Contains(out, `agents_cloud_background_loop_failures_total{loop="`+loop+`"} 0`) {
+		if !strings.Contains(out, `shapebox_background_loop_failures_total{loop="`+loop+`"} 0`) {
 			t.Fatalf("loop %s not pre-registered:\n%s", loop, out)
 		}
 	}
-	if !strings.Contains(out, `agents_cloud_build_info{component="control-plane",`) {
+	if !strings.Contains(out, `shapebox_build_info{component="control-plane",`) {
 		t.Fatal("build info missing")
 	}
 	m.refreshOnce(context.Background(), fakeSource{err: errors.New("dial postgres://user:SECRET@db failed")})
 	out = scrape(t, m)
-	if !strings.Contains(out, `agents_cloud_background_loop_failures_total{loop="metrics_snapshot"} 1`) || strings.Contains(out, "SECRET") {
+	if !strings.Contains(out, `shapebox_background_loop_failures_total{loop="metrics_snapshot"} 1`) || strings.Contains(out, "SECRET") {
 		t.Fatalf("failure not counted or leaked:\n%s", out)
 	}
-	if !strings.Contains(out, "agents_cloud_observability_snapshot_timestamp_seconds 0") {
+	if !strings.Contains(out, "shapebox_observability_snapshot_timestamp_seconds 0") {
 		t.Fatal("timestamp must stay zero before first success")
 	}
 	// Before a snapshot the certificate gauge is unknown, never 0 (which an
 	// expiry alert would read as an expired certificate).
-	if !strings.Contains(out, "agents_cloud_nodes_certificate_min_remaining_seconds NaN\n") || !strings.Contains(out, "agents_cloud_nodes_heartbeat_stale 0\n") {
+	if !strings.Contains(out, "shapebox_nodes_certificate_min_remaining_seconds NaN\n") || !strings.Contains(out, "shapebox_nodes_heartbeat_stale 0\n") {
 		t.Fatalf("alerting gauges before the first snapshot:\n%s", out)
 	}
 	certRemaining := -30.5
@@ -147,55 +147,55 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 	}, steps: []machines.StepSample{{Class: "create", Step: "queue", Outcome: "running", Seconds: 0.2}, {Class: "create", Step: "total", Outcome: "succeeded", Seconds: 42}}})
 	out = scrape(t, m)
 	for _, want := range []string{
-		`agents_cloud_operations{type="machine.create",status="pending"} 3`,
-		`agents_cloud_operations{type="other",status="failed"} 1`,
-		`agents_cloud_nodes{state="Ready"} 2`,
-		`agents_cloud_nodes{state="Revoked"} 0`,
-		`agents_cloud_capacity_allocatable{resource="memory_mib"} 262144`,
-		`agents_cloud_capacity_reserved{resource="vcpu"} 8`,
-		`agents_cloud_capacity_reserved_machines 4`,
-		`agents_cloud_nodes_maintenance 1`,
-		`agents_cloud_outbox_pending_events 7`,
-		`agents_cloud_outbox_oldest_pending_age_seconds 12.5`,
-		`agents_cloud_background_loop_duration_seconds_count{loop="metrics_snapshot"} 2`,
-		`agents_cloud_machines{state="running"} 5`,
-		`agents_cloud_checkpoints{state="suspended"} 2`,
-		`agents_cloud_snapshots{state="ready"} 3`,
-		`agents_cloud_storage_holds{kind="checkpoint"} 2`,
-		`agents_cloud_storage_holds_disk_mib{kind="checkpoint"} 2048`,
-		`agents_cloud_sessions_active{kind="desktop"} 1`,
-		`agents_cloud_operation_step_duration_seconds_count{op_class="create",step="queue",outcome="running"} 1`,
-		`agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="60"} 1`,
-		`agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="30"} 0`,
-		`agents_cloud_nodes_heartbeat_stale 1`,
-		`agents_cloud_publication_credential_rotation_due 3`,
-		`agents_cloud_nodes_certificate_min_remaining_seconds -30.5`,
-		`agents_cloud_nodes_host_stack{state="changed"} 1`,
-		`agents_cloud_checkpoint_resume_failures_recent{class="busy"} 2`,
-		`agents_cloud_checkpoint_resume_retirements_pending 1`,
-		`agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds 4000`,
-		`agents_cloud_storage_holds_revoked_node{kind="checkpoint"} 1`,
-		`agents_cloud_storage_holds_revoked_node_disk_mib{kind="checkpoint"} 512`,
-		`agents_cloud_storage_holds_revoked_node{kind="resume_copy"} 0`,
-		`agents_cloud_go_goroutines `,
-		`agents_cloud_process_open_fds `,
+		`shapebox_operations{type="machine.create",status="pending"} 3`,
+		`shapebox_operations{type="other",status="failed"} 1`,
+		`shapebox_nodes{state="Ready"} 2`,
+		`shapebox_nodes{state="Revoked"} 0`,
+		`shapebox_capacity_allocatable{resource="memory_mib"} 262144`,
+		`shapebox_capacity_reserved{resource="vcpu"} 8`,
+		`shapebox_capacity_reserved_machines 4`,
+		`shapebox_nodes_maintenance 1`,
+		`shapebox_outbox_pending_events 7`,
+		`shapebox_outbox_oldest_pending_age_seconds 12.5`,
+		`shapebox_background_loop_duration_seconds_count{loop="metrics_snapshot"} 2`,
+		`shapebox_machines{state="running"} 5`,
+		`shapebox_checkpoints{state="suspended"} 2`,
+		`shapebox_snapshots{state="ready"} 3`,
+		`shapebox_storage_holds{kind="checkpoint"} 2`,
+		`shapebox_storage_holds_disk_mib{kind="checkpoint"} 2048`,
+		`shapebox_sessions_active{kind="desktop"} 1`,
+		`shapebox_operation_step_duration_seconds_count{op_class="create",step="queue",outcome="running"} 1`,
+		`shapebox_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="60"} 1`,
+		`shapebox_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="30"} 0`,
+		`shapebox_nodes_heartbeat_stale 1`,
+		`shapebox_publication_credential_rotation_due 3`,
+		`shapebox_nodes_certificate_min_remaining_seconds -30.5`,
+		`shapebox_nodes_host_stack{state="changed"} 1`,
+		`shapebox_checkpoint_resume_failures_recent{class="busy"} 2`,
+		`shapebox_checkpoint_resume_retirements_pending 1`,
+		`shapebox_checkpoint_resume_retirement_oldest_pending_age_seconds 4000`,
+		`shapebox_storage_holds_revoked_node{kind="checkpoint"} 1`,
+		`shapebox_storage_holds_revoked_node_disk_mib{kind="checkpoint"} 512`,
+		`shapebox_storage_holds_revoked_node{kind="resume_copy"} 0`,
+		`shapebox_go_goroutines `,
+		`shapebox_process_open_fds `,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "agents_cloud_observability_snapshot_timestamp_seconds 0\n") {
+	if strings.Contains(out, "shapebox_observability_snapshot_timestamp_seconds 0\n") {
 		t.Fatal("timestamp not set after success")
 	}
 	// A later snapshot replaces, rather than accumulates, operation series.
 	m.apply(machines.ObservabilityCounts{Operations: []machines.OperationCount{{Type: "machine.stop", Status: "running", Count: 1}}}, time.Now())
 	out = scrape(t, m)
-	if strings.Contains(out, `type="machine.create"`) || !strings.Contains(out, `agents_cloud_operations{type="machine.stop",status="running"} 1`) {
+	if strings.Contains(out, `type="machine.create"`) || !strings.Contains(out, `shapebox_operations{type="machine.stop",status="running"} 1`) {
 		t.Fatalf("stale operation series retained:\n%s", out)
 	}
 	// A snapshot without non-revoked nodes makes the certificate gauge
 	// unknown again and drops the replaced families.
-	if !strings.Contains(out, "agents_cloud_nodes_certificate_min_remaining_seconds NaN\n") || strings.Contains(out, `agents_cloud_nodes_host_stack{`) || strings.Contains(out, `agents_cloud_storage_holds_revoked_node{`) {
+	if !strings.Contains(out, "shapebox_nodes_certificate_min_remaining_seconds NaN\n") || strings.Contains(out, `shapebox_nodes_host_stack{`) || strings.Contains(out, `shapebox_storage_holds_revoked_node{`) {
 		t.Fatalf("alerting gauges not replaced:\n%s", out)
 	}
 	var nilMetrics *controlPlaneMetrics
@@ -217,7 +217,7 @@ func TestControlPlaneHTTPMetricsNeverRecordPathsOrCookies(t *testing.T) {
 	secretID := "feedfacefeedfacefeedfacefeedface"
 	for _, p := range []string{"/v1/session", "/v1/projects/tenant-acme/machines/" + secretID, "/v1/nodes/heartbeat"} {
 		r := httptest.NewRequest(http.MethodGet, p, nil)
-		r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: "SESSION-TOKEN-VALUE"})
+		r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: "SESSION-TOKEN-VALUE"})
 		h.ServeHTTP(httptest.NewRecorder(), r)
 	}
 	out := scrape(t, m)
@@ -227,9 +227,9 @@ func TestControlPlaneHTTPMetricsNeverRecordPathsOrCookies(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`agents_cloud_http_requests_total{route_class="auth",status_class="4xx"} 1`,
-		`agents_cloud_http_requests_total{route_class="project",status_class="2xx"} 1`,
-		`agents_cloud_http_requests_total{route_class="node",status_class="2xx"} 1`,
+		`shapebox_http_requests_total{route_class="auth",status_class="4xx"} 1`,
+		`shapebox_http_requests_total{route_class="project",status_class="2xx"} 1`,
+		`shapebox_http_requests_total{route_class="node",status_class="2xx"} 1`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
@@ -295,7 +295,7 @@ func TestControlPlaneSeriesWithinCap(t *testing.T) {
 	}
 	var b bytes.Buffer
 	m.registry.WriteTo(&b)
-	if strings.Count(b.String(), "agents_cloud_operations{") != len(ops) {
+	if strings.Count(b.String(), "shapebox_operations{") != len(ops) {
 		t.Fatal("operation series truncated")
 	}
 }

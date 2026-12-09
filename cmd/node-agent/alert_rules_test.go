@@ -17,7 +17,7 @@ import (
 // after a restart is never seen.
 func TestNodeAgentAlertRules(t *testing.T) {
 	m, exposition := exercisedNodeMetrics(t)
-	n, problems, err := rulecheck.CheckFile("../../packaging/prometheus/node-agent-alerts.yml", m.registry.Families(), rulecheck.Options{Component: "node-agent", Job: "agents-cloud-node-agent", RepoRoot: "../..", Exposition: exposition})
+	n, problems, err := rulecheck.CheckFile("../../packaging/prometheus/node-agent-alerts.yml", m.registry.Families(), rulecheck.Options{Component: "node-agent", Job: "shapebox-node-agent", RepoRoot: "../..", Exposition: exposition})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestNodeAgentAlertRules(t *testing.T) {
 func TestNodeAgentDashboard(t *testing.T) {
 	m, exposition := exercisedNodeMetrics(t)
 	families := m.registry.Families()
-	s, problems, err := rulecheck.CheckDashboardFile("../../packaging/grafana/node-agent.json", families, rulecheck.DashboardOptions{Job: "agents-cloud-node-agent", Exposition: exposition})
+	s, problems, err := rulecheck.CheckDashboardFile("../../packaging/grafana/node-agent.json", families, rulecheck.DashboardOptions{Job: "shapebox-node-agent", Exposition: exposition})
 	if err != nil {
 		t.Fatal(err)
 	}

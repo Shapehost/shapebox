@@ -29,7 +29,7 @@ func privateDir(t *testing.T) string {
 	return p
 }
 func loginResponse(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: "secret-cookie", Path: "/", HttpOnly: true})
+	http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "secret-cookie", Path: "/", HttpOnly: true})
 	json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "user1"}, "csrf": "secret-csrf", "expires_at": time.Now().Add(time.Hour)})
 }
 func openTest(t *testing.T, origin, dir string) *Client {
@@ -56,7 +56,7 @@ func TestLostMutationReplyReusesDurableBodyAfterRestart(t *testing.T) {
 			loginResponse(w)
 			return
 		}
-		if cookie, e := r.Cookie("agents-cloud-dev"); e != nil || cookie.Value != "secret-cookie" || r.Header.Get("X-CSRF-Token") != "secret-csrf" {
+		if cookie, e := r.Cookie("shapebox-dev"); e != nil || cookie.Value != "secret-cookie" || r.Header.Get("X-CSRF-Token") != "secret-csrf" {
 			t.Error("missing authentication")
 		}
 		body, _ := io.ReadAll(r.Body)
@@ -274,7 +274,7 @@ func TestUnsafeFIFOAndPendingSaveFailBeforeMutation(t *testing.T) {
 }
 func TestTLSCustomCATrustAndWrongTrust(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "__Host-agents-cloud", Value: "tls-secret", Path: "/", HttpOnly: true, Secure: true})
+		http.SetCookie(w, &http.Cookie{Name: "__Host-shapebox", Value: "tls-secret", Path: "/", HttpOnly: true, Secure: true})
 		json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "user1"}, "csrf": "csrf-secret", "expires_at": time.Now().Add(time.Hour)})
 	}))
 	defer server.Close()

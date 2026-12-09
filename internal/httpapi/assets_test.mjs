@@ -2,18 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const source=readFileSync(new URL('./assets.go',import.meta.url),'utf8').split('const script = `')[1].split('`')[0];
+const assetsGo=readFileSync(new URL('./assets.go',import.meta.url),'utf8');
+const source=assetsGo.split('const script = `')[1].split('`')[0];
+const page=assetsGo.split('const page = `')[1].split('`')[0];
 class Element {
  constructor(){this.value='';this.hidden=false;this.disabled=false;this.textContent='';this.children=[];this.listeners={};}
  append(...children){this.children.push(...children);}
  replaceChildren(...children){this.children=children;}
  setAttribute(){} focus(){} addEventListener(name,fn){this.listeners[name]=fn;}
 }
-function app(withEvents=false){
+function app(withEvents=false,pathname='/login'){
  const elements=new Map(),calls=[],responses=[],streams=[],timers=[];let now=0;class ClockDate extends Date{static now(){return now;}}
  class FakeEventSource{constructor(url){this.url=url;this.handlers={};this.readyState=1;this.closed=false;streams.push(this);}addEventListener(name,fn){this.handlers[name]=fn;}close(){this.closed=true;this.readyState=2;}}
  const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
- const context=vm.createContext({AbortController,Date:ClockDate,btoa:value=>Buffer.from(value).toString('base64'),...(withEvents?{EventSource:FakeEventSource}:{}),document:{getElementById:get,createElement:()=>new Element()},location:{pathname:'/login',assign(){}},history:{replaceState(){}},window:{addEventListener(){},confirm:()=>true},setTimeout:(fn,ms)=>{timers.push({fn,ms,due:now+ms,active:true});return timers.length;},clearTimeout(id){if(timers[id-1])timers[id-1].active=false;},crypto:{randomUUID:()=> 'stable-key'},fetch:async(path,options)=>{if(path.endsWith('/snapshot-recovery'))return {status:200,ok:true,json:async()=>({snapshots:[],publications:[],restores:[]})};calls.push({path,options});return responses.shift()||{status:401,ok:false,json:async()=>({error:'unauthorized'})};}});
+ const context=vm.createContext({AbortController,Date:ClockDate,btoa:value=>Buffer.from(value).toString('base64'),...(withEvents?{EventSource:FakeEventSource}:{}),document:{getElementById:get,createElement:()=>new Element()},location:{pathname,assign(){}},history:{replaceState(){}},window:{addEventListener(){},confirm:()=>true},setTimeout:(fn,ms)=>{timers.push({fn,ms,due:now+ms,active:true});return timers.length;},clearTimeout(id){if(timers[id-1])timers[id-1].active=false;},crypto:{randomUUID:()=> 'stable-key'},fetch:async(path,options)=>{if(path.endsWith('/snapshot-recovery'))return {status:200,ok:true,json:async()=>({snapshots:[],publications:[],restores:[]})};calls.push({path,options});return responses.shift()||{status:401,ok:false,json:async()=>({error:'unauthorized'})};}});
  vm.runInContext(source,context);
  return {get,calls,responses,streams,timers,setClock:value=>{now=value;},run:code=>vm.runInContext(code,context)};
 }
@@ -293,4 +295,10 @@ test('publication delete requires its own confirmation and undo uses the revoke 
  a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run('sendRecovery()');assert.equal(a.calls.at(-1).options.body,first.options.body);
  a.run("recoveryRequest=null;window.confirm=()=>{throw new Error('undo must not ask')}");a.responses.push(ok({tombstone:{},replayed:false}));
  await a.run("beginRecovery('delete-revoke','/v1/projects/p1/publications/pub1/delete-revoke',{eligible:true})");assert.equal(a.calls.at(-1).path,'/v1/projects/p1/publications/pub1/delete-revoke');
+});
+test('the product name in the page and the setup title is Shapebox',async()=>{
+ assert.match(page,/<title>Shapebox<\/title>/);assert.match(page,/class="brand">Shapebox<\/a>/);
+ assert.doesNotMatch(assetsGo,/agents[- ]cloud/i);
+ const a=app(false,'/setup');await settle();
+ assert.equal(a.get('title').textContent,'Set up Shapebox');
 });

@@ -17,7 +17,7 @@ import (
 //
 // A receiver that does not know the header (REV_S3 helpers and control
 // planes) ignores it; a receiver that knows it continues the trace only when
-// the caller is an authenticated agents-cloud component and the value is
+// the caller is an authenticated Shapebox component and the value is
 // exactly one well-formed version-00 header, and otherwise starts a new trace.
 // The value is never echoed in a response.
 const TraceparentHeader = "traceparent"
@@ -114,7 +114,7 @@ func StartSpan(ctx context.Context, root string) context.Context {
 }
 
 // ContinueTrace returns ctx carrying the server span of one inbound request.
-// When trusted (the caller is an authenticated agents-cloud component) and h
+// When trusted (the caller is an authenticated Shapebox component) and h
 // carries exactly one valid traceparent, the span continues that trace as a
 // child of the caller's span; otherwise it is a new root span and the header
 // is ignored. Callers must pass trusted=false for any request a tenant,

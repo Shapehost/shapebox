@@ -70,7 +70,7 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 		if admin {
 			r.Header.Set("Origin", origin)
 			r.Header.Set("X-CSRF-Token", login.CSRFToken)
-			r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: login.SessionToken})
+			r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: login.SessionToken})
 		}
 		resp, e := client.Do(r)
 		if e != nil {

@@ -14,19 +14,21 @@ import (
 	"github.com/shapehost/shapebox/internal/release"
 )
 
-// Receipt digests measured at the REL-05 A0 commit, before compat.json version 2 and
-// --min-security-epoch existed (docs/design/release-anti-rollback.md §5). A format-1
-// release without compat.json and one with a version-1 record must keep producing
-// exactly these receipt bytes.
+// Receipt digests first measured at the REL-05 A0 commit, before compat.json version
+// 2 and --min-security-epoch existed (docs/design/release-anti-rollback.md §5), for a
+// format-1 release (3860a194..., e9df99cb...). Rename slice R5 re-measured them for
+// the same releases as format 4 (product shapebox, SBOMs and licence files, the record
+// at share/shapebox/compat.json): a release without compat.json and one with a
+// version-1 record must keep producing exactly these receipt bytes.
 const (
-	pinnedReceiptNoCompatSHA256 = "3860a19484a6dc5a55638157a56727866b61c4ed33bcd230fe13f78f442d0de9"
-	pinnedReceiptCompatV1SHA256 = "e9df99cbf491bd71e5449e140ff0a3d3de7a6b4c311c86af9cc9b425d117c8dc"
+	pinnedReceiptNoCompatSHA256 = "a6e5cf3b93f44c370998acae6793b7f0f630bad94c1edafbc10ab6e3c47ff9cd"
+	pinnedReceiptCompatV1SHA256 = "affca3ea1db76b56de35367fcfa64699db5c3c7832b7f9cfe1e68c8ac4e5e535"
 )
 
 func pinnedReceipt(t *testing.T, files []receiptFile, extra ...string) []byte {
 	t.Helper()
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
-	args, _ := signedReceiptReleaseKey(t, files, 1, key)
+	args, _ := signedReceiptReleaseKey(t, completeReceiptFiles(files), release.Format, key)
 	var out bytes.Buffer
 	if e := releaseCommand(append(args, extra...), &out); e != nil {
 		t.Fatal(e)

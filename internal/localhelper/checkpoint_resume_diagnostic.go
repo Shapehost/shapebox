@@ -13,7 +13,7 @@ import (
 // helper call (CKP-12) as compact JSON. It is optional: REV_S3 helpers never
 // send it and REV_S3 node agents ignore it, and the response status and body
 // stay exactly as before.
-const FailureCauseHeader = "X-Agents-Cloud-Failure-Cause"
+const FailureCauseHeader = "X-Shapebox-Failure-Cause"
 
 // maxFailureCauseHeader bounds the header a client accepts; a valid cause
 // encodes to well under 400 bytes.

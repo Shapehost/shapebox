@@ -94,7 +94,7 @@ func sendCommit(w io.Writer, origin, path string, s session) error {
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", origin)
 	r.Header.Set("X-CSRF-Token", s.CSRF)
-	r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: s.Cookie})
+	r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: s.Cookie})
 	return r.Write(w)
 }
 func awaitClose(r io.Reader) error {

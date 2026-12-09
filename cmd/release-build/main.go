@@ -34,7 +34,7 @@ func options(fs *flag.FlagSet) *releasebuild.Options {
 	fs.StringVar(&o.SigningKeyFile, "signing-key-file", "", "protected external PKCS8 PEM")
 	fs.StringVar(&o.GoBinary, "go", "go", "Go 1.27.3 executable")
 	fs.StringVar(&o.Compat, "compat", "", "tracked repository-relative compatibility declaration; empty ships no compat.json")
-	fs.IntVar(&o.ManifestFormat, "manifest-format", release.FormatLicense, "signed manifest format: 3 (default: verifiers require one SBOM per binary, LICENSE, NOTICE and THIRD_PARTY_NOTICES), 2 (only the SBOMs) or 1 (neither; the only format the pinned verify-bootstrap.py accepts)")
+	fs.IntVar(&o.ManifestFormat, "manifest-format", release.Format, "signed manifest format: only 4 (product shapebox; verifiers require one SBOM per binary, LICENSE, NOTICE and THIRD_PARTY_NOTICES). Formats 1-3 are pre-rename releases: build them with release-build at a pre-rename commit")
 	return o
 }
 

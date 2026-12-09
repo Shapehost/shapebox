@@ -160,12 +160,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/login" {
-		http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: fakeCookie, Path: "/", HttpOnly: true})
+		http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: fakeCookie, Path: "/", HttpOnly: true})
 		writeJSON(w, 200, map[string]any{"user": map[string]string{"id": "user1"}, "csrf": fakeCSRF, "expires_at": time.Now().Add(time.Hour)})
 		return
 	}
 	// Every call carries the session cookie; mutations carry Origin and CSRF.
-	if c, err := r.Cookie("agents-cloud-dev"); err != nil || c.Value != fakeCookie {
+	if c, err := r.Cookie("shapebox-dev"); err != nil || c.Value != fakeCookie {
 		writeJSON(w, 401, map[string]string{"error": "unauthorized"})
 		return
 	}

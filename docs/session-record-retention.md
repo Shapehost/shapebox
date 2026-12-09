@@ -115,10 +115,10 @@ record either untouched or pruned with its tombstone; the next pass continues.
 ## Troubleshooting
 
 The loop is `session_record_retention` in
-`agents_cloud_background_loop_duration_seconds` and
-`agents_cloud_background_loop_failures_total`; a failed pass logs `Session
+`shapebox_background_loop_duration_seconds` and
+`shapebox_background_loop_failures_total`; a failed pass logs `Session
 record retention deferred`
-([AgentsCloudBackgroundLoopFailing](runbooks/alerts.md#agentscloudbackgroundloopfailing)).
+([ShapeboxBackgroundLoopFailing](runbooks/alerts.md#shapeboxbackgroundloopfailing)).
 
 Live records of a project, by kind:
 

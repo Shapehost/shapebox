@@ -114,27 +114,27 @@ func TestControlPlaneCollectorsAgainstPostgreSQL(t *testing.T) {
 	}
 	out := get()
 	for _, want := range []string{
-		`agents_cloud_operations{type="machine.create",status="pending"} 1`,
-		`agents_cloud_operations{type="machine.create",status="failed"} 1`,
-		`agents_cloud_operations{type="other",status="running"} 1`,
-		`agents_cloud_nodes{state="Validating"} 2`,
-		`agents_cloud_nodes{state="Revoked"} 1`,
-		`agents_cloud_nodes{state="Ready"} 0`,
-		`agents_cloud_nodes_maintenance 1`,
-		`agents_cloud_capacity_allocatable{resource="vcpu"} 16`,
-		`agents_cloud_capacity_allocatable{resource="memory_mib"} 65536`,
-		`agents_cloud_capacity_allocatable{resource="disk_mib"} 409600`,
-		`agents_cloud_capacity_reserved{resource="vcpu"} 0`,
-		`agents_cloud_outbox_pending_events 1`,
-		`agents_cloud_background_loop_failures_total{loop="metrics_snapshot"} 0`,
-		`agents_cloud_storage_holds{kind="machine"} 0`,
-		`agents_cloud_storage_holds{kind="checkpoint"} 0`,
-		`agents_cloud_storage_holds_disk_mib{kind="snapshot"} 0`,
-		`agents_cloud_machines{state="running"} 0`,
-		`agents_cloud_checkpoints{state="suspended"} 0`,
-		`agents_cloud_snapshots{state="ready"} 0`,
-		`agents_cloud_sessions_active{kind="desktop"} 0`,
-		`agents_cloud_go_goroutines `,
+		`shapebox_operations{type="machine.create",status="pending"} 1`,
+		`shapebox_operations{type="machine.create",status="failed"} 1`,
+		`shapebox_operations{type="other",status="running"} 1`,
+		`shapebox_nodes{state="Validating"} 2`,
+		`shapebox_nodes{state="Revoked"} 1`,
+		`shapebox_nodes{state="Ready"} 0`,
+		`shapebox_nodes_maintenance 1`,
+		`shapebox_capacity_allocatable{resource="vcpu"} 16`,
+		`shapebox_capacity_allocatable{resource="memory_mib"} 65536`,
+		`shapebox_capacity_allocatable{resource="disk_mib"} 409600`,
+		`shapebox_capacity_reserved{resource="vcpu"} 0`,
+		`shapebox_outbox_pending_events 1`,
+		`shapebox_background_loop_failures_total{loop="metrics_snapshot"} 0`,
+		`shapebox_storage_holds{kind="machine"} 0`,
+		`shapebox_storage_holds{kind="checkpoint"} 0`,
+		`shapebox_storage_holds_disk_mib{kind="snapshot"} 0`,
+		`shapebox_machines{state="running"} 0`,
+		`shapebox_checkpoints{state="suspended"} 0`,
+		`shapebox_snapshots{state="ready"} 0`,
+		`shapebox_sessions_active{kind="desktop"} 0`,
+		`shapebox_go_goroutines `,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
@@ -143,11 +143,11 @@ func TestControlPlaneCollectorsAgainstPostgreSQL(t *testing.T) {
 	// OPS-12 O1: both retention tables are sized from the catalog; neither
 	// has been analyzed, so there is no row estimate yet (not a 0).
 	for _, table := range machines.RetentionTables {
-		if !strings.Contains(out, `agents_cloud_database_table_bytes{table="`+table+`"} `) {
+		if !strings.Contains(out, `shapebox_database_table_bytes{table="`+table+`"} `) {
 			t.Fatalf("no size for %s:\n%s", table, out)
 		}
 	}
-	if strings.Contains(out, `agents_cloud_database_table_rows_estimated{`) || strings.Contains(out, `table="other"`) || !strings.Contains(out, "agents_cloud_outbox_alert_table_bytes NaN\n") {
+	if strings.Contains(out, `shapebox_database_table_rows_estimated{`) || strings.Contains(out, `table="other"`) || !strings.Contains(out, "shapebox_outbox_alert_table_bytes NaN\n") {
 		t.Fatalf("retention gauges before ANALYZE:\n%s", out)
 	}
 	// The first refresh only initialises the transition cursor; a settled
@@ -162,7 +162,7 @@ func TestControlPlaneCollectorsAgainstPostgreSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.refreshOnce(ctx, store)
-	if out = get(); !strings.Contains(out, `agents_cloud_operation_step_duration_seconds_count{op_class="create",step="direct",outcome="failed"} 1`) || !strings.Contains(out, `agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="failed",le="60"} 0`) || !strings.Contains(out, `agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="failed",le="120"} 1`) {
+	if out = get(); !strings.Contains(out, `shapebox_operation_step_duration_seconds_count{op_class="create",step="direct",outcome="failed"} 1`) || !strings.Contains(out, `shapebox_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="failed",le="60"} 0`) || !strings.Contains(out, `shapebox_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="failed",le="120"} 1`) {
 		t.Fatalf("step histogram missing:\n%s", out)
 	}
 	for _, leaked := range []string{secret, "node-secret", "tenant-", "postgres"} {
@@ -195,11 +195,11 @@ func TestControlPlaneCollectorsAgainstPostgreSQL(t *testing.T) {
 	defer db2.Close()
 	m.refreshOnce(ctx, machines.NewStore(db2))
 	out = get()
-	if !strings.Contains(out, `agents_cloud_background_loop_failures_total{loop="metrics_snapshot"} 1`) || strings.Contains(out, secret) {
+	if !strings.Contains(out, `shapebox_background_loop_failures_total{loop="metrics_snapshot"} 1`) || strings.Contains(out, secret) {
 		t.Fatalf("database failure not counted safely:\n%s", out)
 	}
 	m.refreshOnce(ctx, store)
-	if !strings.Contains(get(), `agents_cloud_nodes{state="Revoked"} 1`) {
+	if !strings.Contains(get(), `shapebox_nodes{state="Revoked"} 1`) {
 		t.Fatal("recovery after failure lost gauges")
 	}
 }

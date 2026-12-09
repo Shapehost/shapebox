@@ -402,7 +402,7 @@ export class FileStreamController {
       globalThis.location?.href || "https://localhost",
     );
     url.protocol = "wss:";
-    const ws = this.factory(url.href, "agents-cloud-file-stream-v2");
+    const ws = this.factory(url.href, "shapebox-file-stream-v2");
     this.socket = ws;
     ws.binaryType = "arraybuffer";
     const reader = a.q.action === "get" ? new PayloadReader(d) : null;
@@ -467,7 +467,7 @@ export class FileStreamController {
         opened = true;
         try {
           this.check(e);
-          if (ws.protocol !== "agents-cloud-file-stream-v2") fail();
+          if (ws.protocol !== "shapebox-file-stream-v2") fail();
           ws.send(JSON.stringify({ ticket: ticket.ticket }));
           if (a.q.action === "put") {
             for (let p = 0; p < d.size; p += CHUNK) {

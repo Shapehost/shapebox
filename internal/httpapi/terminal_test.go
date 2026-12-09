@@ -23,13 +23,13 @@ func TestTerminalSocketRejectsBoundaryBeforeUpgrade(t *testing.T) {
 		name, path, origin, protocol string
 		status                       int
 	}{
-		{"missing-origin", "/v1/projects/p/machines/m/terminals/t/attach", "", "agents-cloud-terminal-v1", 403},
-		{"wrong-origin", "/v1/projects/p/machines/m/terminals/t/attach", "https://evil.example", "agents-cloud-terminal-v1", 403},
-		{"missing-cookie", "/v1/projects/p/machines/m/terminals/t/attach", "https://control.example", "agents-cloud-terminal-v1", 401},
-		{"query-ticket", "/v1/projects/p/machines/m/terminals/t/attach?ticket=secret", "https://control.example", "agents-cloud-terminal-v1", 400},
-		{"empty-query", "/v1/projects/p/machines/m/terminals/t/attach?", "https://control.example", "agents-cloud-terminal-v1", 400},
+		{"missing-origin", "/v1/projects/p/machines/m/terminals/t/attach", "", "shapebox-terminal-v1", 403},
+		{"wrong-origin", "/v1/projects/p/machines/m/terminals/t/attach", "https://evil.example", "shapebox-terminal-v1", 403},
+		{"missing-cookie", "/v1/projects/p/machines/m/terminals/t/attach", "https://control.example", "shapebox-terminal-v1", 401},
+		{"query-ticket", "/v1/projects/p/machines/m/terminals/t/attach?ticket=secret", "https://control.example", "shapebox-terminal-v1", 400},
+		{"empty-query", "/v1/projects/p/machines/m/terminals/t/attach?", "https://control.example", "shapebox-terminal-v1", 400},
 		{"wrong-protocol", "/v1/projects/p/machines/m/terminals/t/attach", "https://control.example", "wrong", 400},
-		{"node-browser-origin", "/v1/nodes/terminal-relay", "https://control.example", "agents-cloud-node-terminal-v1", 401},
+		{"node-browser-origin", "/v1/nodes/terminal-relay", "https://control.example", "shapebox-node-terminal-v1", 401},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "https://control.example"+tc.path, nil)

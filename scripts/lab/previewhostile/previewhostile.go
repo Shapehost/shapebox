@@ -24,7 +24,7 @@ import (
 )
 
 // PreviewCookie is the gateway's session cookie (internal/previewgateway).
-const PreviewCookie = "__Host-agents-cloud-preview"
+const PreviewCookie = "__Host-shapebox-preview"
 
 // HSTS is the gateway's fixed value; a guest cannot widen it.
 const HSTS = "max-age=31536000"
@@ -103,9 +103,9 @@ func Handler(marker string) (http.Handler, error) {
 			// SEC-77: a Domain attribute with spaces that http.ParseSetCookie leaves unparsed.
 			h.Add("Set-Cookie", "hostile=1; Path=/; Secure; Domain = preview.test")
 		case "/h/cookie-reserved":
-			h.Add("Set-Cookie", "__Host-agents-cloud-preview=guest-overwrite; Path=/; Secure; HttpOnly")
+			h.Add("Set-Cookie", "__Host-shapebox-preview=guest-overwrite; Path=/; Secure; HttpOnly")
 		case "/h/cookie-reserved-case":
-			h.Add("Set-Cookie", "AGENTS-CLOUD-session=guest; Path=/; Secure")
+			h.Add("Set-Cookie", "SHAPEBOX-session=guest; Path=/; Secure")
 		case "/h/early-hints":
 			// SEC-78: a 103 carrying a cookie the final answer must not inherit.
 			h.Add("Set-Cookie", "early=1; Path=/; Secure")
@@ -260,13 +260,13 @@ func echoStripped(_ *http.Response, b []byte) string {
 		return "the echo answer is not JSON"
 	}
 	for _, h := range echo.Headers {
-		if h == "authorization" || h == "proxy-authorization" || h == "forwarded" || h == "x-forwarded-for" || strings.HasPrefix(h, "x-agents-") {
+		if h == "authorization" || h == "proxy-authorization" || h == "forwarded" || h == "x-forwarded-for" || strings.HasPrefix(h, "x-agents-") || strings.HasPrefix(h, "x-shapebox-") {
 			return "request header " + h + " reached the guest"
 		}
 	}
 	own := false
 	for _, c := range echo.Cookies {
-		if strings.HasPrefix(strings.ToLower(c), "__host-agents-") || strings.HasPrefix(strings.ToLower(c), "agents-cloud") {
+		if strings.HasPrefix(strings.ToLower(c), "__host-shapebox") || strings.HasPrefix(strings.ToLower(c), "shapebox") {
 			return "a gateway cookie reached the guest"
 		}
 		own = own || c == "guest-own"

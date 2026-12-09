@@ -1,9 +1,9 @@
 {
-  "title": "agents-cloud control plane",
-  "uid": "agents-cloud-control-plane",
+  "title": "Shapebox control plane",
+  "uid": "shapebox-control-plane",
   "description": "Control-plane API, operations, fleet and storage state. Built only from families the control plane registers (TestControlPlaneDashboard).",
   "tags": [
-    "agents-cloud"
+    "shapebox"
   ],
   "editable": true,
   "graphTooltip": 1,
@@ -38,10 +38,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(agents_cloud_build_info{job=\"agents-cloud-control-plane\"}, instance)",
+          "query": "label_values(shapebox_build_info{job=\"shapebox-control-plane\"}, instance)",
           "refId": "instance"
         },
-        "definition": "label_values(agents_cloud_build_info{job=\"agents-cloud-control-plane\"}, instance)",
+        "definition": "label_values(shapebox_build_info{job=\"shapebox-control-plane\"}, instance)",
         "includeAll": true,
         "multi": true,
         "allValue": ".*",
@@ -93,11 +93,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "up{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "up{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudControlPlaneDown",
+      "description": "ShapeboxControlPlaneDown",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -138,11 +138,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - agents_cloud_observability_snapshot_timestamp_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "time() - shapebox_observability_snapshot_timestamp_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "Age of the last PostgreSQL observability snapshot (AgentsCloudDatabaseSnapshotStale).",
+      "description": "Age of the last PostgreSQL observability snapshot (ShapeboxDatabaseSnapshotStale).",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -183,11 +183,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_database_read_only{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_database_read_only{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudDatabaseReadOnly",
+      "description": "ShapeboxDatabaseReadOnly",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -228,7 +228,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_build_info{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_build_info{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{version}} {{revision}} {{go_version}}"
         }
       ],
@@ -285,7 +285,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (status_class) (rate(agents_cloud_http_requests_total{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (status_class) (rate(shapebox_http_requests_total{job=\"shapebox-control-plane\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{status_class}}"
         }
       ],
@@ -328,11 +328,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(agents_cloud_http_requests_total{job=\"agents-cloud-control-plane\", instance=~\"$instance\", status_class=\"5xx\"}[$__rate_interval])) / clamp_min(sum(rate(agents_cloud_http_requests_total{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[$__rate_interval])), 1e-9)",
+          "expr": "sum(rate(shapebox_http_requests_total{job=\"shapebox-control-plane\", instance=~\"$instance\", status_class=\"5xx\"}[$__rate_interval])) / clamp_min(sum(rate(shapebox_http_requests_total{job=\"shapebox-control-plane\", instance=~\"$instance\"}[$__rate_interval])), 1e-9)",
           "legendFormat": "5xx"
         }
       ],
-      "description": "AgentsCloudAPIErrorRateHigh / AgentsCloudAPIErrorRateCritical",
+      "description": "ShapeboxAPIErrorRateHigh / ShapeboxAPIErrorRateCritical",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -372,7 +372,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (route_class) (rate(agents_cloud_http_requests_total{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (route_class) (rate(shapebox_http_requests_total{job=\"shapebox-control-plane\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{route_class}}"
         }
       ],
@@ -415,7 +415,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, route_class) (rate(agents_cloud_http_request_duration_seconds_bucket{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, route_class) (rate(shapebox_http_request_duration_seconds_bucket{job=\"shapebox-control-plane\", instance=~\"$instance\"}[$__rate_interval])))",
           "legendFormat": "{{route_class}}"
         }
       ],
@@ -458,7 +458,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (route_class) (agents_cloud_http_streams_active{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (route_class) (shapebox_http_streams_active{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{route_class}}"
         }
       ],
@@ -514,7 +514,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (type, status) (agents_cloud_operations{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (type, status) (shapebox_operations{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{type}} {{status}}"
         }
       ],
@@ -557,7 +557,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, op_class, step) (rate(agents_cloud_operation_step_duration_seconds_bucket{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, op_class, step) (rate(shapebox_operation_step_duration_seconds_bucket{job=\"shapebox-control-plane\", instance=~\"$instance\"}[$__rate_interval])))",
           "legendFormat": "{{op_class}} {{step}}"
         }
       ],
@@ -600,7 +600,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (op_class, outcome) (rate(agents_cloud_operation_step_duration_seconds_count{job=\"agents-cloud-control-plane\", instance=~\"$instance\", step=\"total\"}[$__rate_interval]))",
+          "expr": "sum by (op_class, outcome) (rate(shapebox_operation_step_duration_seconds_count{job=\"shapebox-control-plane\", instance=~\"$instance\", step=\"total\"}[$__rate_interval]))",
           "legendFormat": "{{op_class}} {{outcome}}"
         }
       ],
@@ -643,7 +643,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_outbox_pending_events{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_outbox_pending_events{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -686,7 +686,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_outbox_oldest_pending_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_outbox_oldest_pending_age_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -729,11 +729,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (loop) (increase(agents_cloud_background_loop_failures_total{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (loop) (increase(shapebox_background_loop_failures_total{job=\"shapebox-control-plane\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{loop}}"
         }
       ],
-      "description": "AgentsCloudBackgroundLoopFailing",
+      "description": "ShapeboxBackgroundLoopFailing",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -773,7 +773,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, loop) (rate(agents_cloud_background_loop_duration_seconds_bucket{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, loop) (rate(shapebox_background_loop_duration_seconds_bucket{job=\"shapebox-control-plane\", instance=~\"$instance\"}[$__rate_interval])))",
           "legendFormat": "{{loop}}"
         }
       ],
@@ -829,7 +829,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (state) (agents_cloud_nodes{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (state) (shapebox_nodes{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{state}}"
         }
       ],
@@ -872,7 +872,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_nodes_heartbeat_stale{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_nodes_heartbeat_stale{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "heartbeat stale"
         },
         {
@@ -881,11 +881,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_nodes_maintenance{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_nodes_maintenance{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "maintenance"
         }
       ],
-      "description": "AgentsCloudFleetNodeHeartbeatStale",
+      "description": "ShapeboxFleetNodeHeartbeatStale",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -925,11 +925,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_nodes_certificate_min_remaining_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_nodes_certificate_min_remaining_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudFleetNodeCertificateExpiring; renewal starts at 900 s.",
+      "description": "ShapeboxFleetNodeCertificateExpiring; renewal starts at 900 s.",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -969,11 +969,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (state) (agents_cloud_nodes_host_stack{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (state) (shapebox_nodes_host_stack{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{state}}"
         }
       ],
-      "description": "AgentsCloudFleetHostStackUnsanctioned",
+      "description": "ShapeboxFleetHostStackUnsanctioned",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1013,11 +1013,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_ca_remaining_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_ca_remaining_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudNodeCAExpiring (60 days) and AgentsCloudNodeCAExpiryCritical (14 days). Issuance stops one hour before 0; no series value (NaN) means no node CA is configured.",
+      "description": "ShapeboxNodeCAExpiring (60 days) and ShapeboxNodeCAExpiryCritical (14 days). Issuance stops one hour before 0; no series value (NaN) means no node CA is configured.",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1070,7 +1070,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_ca_can_issue_node_certificate{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_ca_can_issue_node_certificate{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "can issue {{instance}}"
         },
         {
@@ -1079,7 +1079,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_ca_not_after_timestamp_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} * 1000",
+          "expr": "shapebox_node_ca_not_after_timestamp_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"} * 1000",
           "legendFormat": "not after {{instance}}"
         },
         {
@@ -1088,7 +1088,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_authority_key_info{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_authority_key_info{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{authority}} {{sha256_prefix}}"
         },
         {
@@ -1097,11 +1097,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_ca_rotation_phase{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} == 1",
+          "expr": "shapebox_node_ca_rotation_phase{job=\"shapebox-control-plane\", instance=~\"$instance\"} == 1",
           "legendFormat": "rotation {{phase}}"
         }
       ],
-      "description": "can issue: AgentsCloudNodeCACannotIssue pages at 0. not after: the node CA expiry date. authority key info: SHA-256 prefixes of the loaded node CA file and execution key_id. rotation: the current node CA rotation phase (steady, staged, cut_over; OPS-05 K2b).",
+      "description": "can issue: ShapeboxNodeCACannotIssue pages at 0. not after: the node CA expiry date. authority key info: SHA-256 prefixes of the loaded node CA file and execution key_id. rotation: the current node CA rotation phase (steady, staged, cut_over; OPS-05 K2b).",
       "options": {
         "showHeader": true
       }
@@ -1146,7 +1146,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (state) (agents_cloud_machines{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (state) (shapebox_machines{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{state}}"
         }
       ],
@@ -1189,7 +1189,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (state) (agents_cloud_checkpoints{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (state) (shapebox_checkpoints{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{state}}"
         }
       ],
@@ -1232,7 +1232,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (state) (agents_cloud_snapshots{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (state) (shapebox_snapshots{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{state}}"
         }
       ],
@@ -1275,7 +1275,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (kind) (agents_cloud_sessions_active{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (kind) (shapebox_sessions_active{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{kind}}"
         }
       ],
@@ -1318,11 +1318,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (resource) (agents_cloud_capacity_reserved{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}) / sum by (resource) (agents_cloud_capacity_allocatable{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (resource) (shapebox_capacity_reserved{job=\"shapebox-control-plane\", instance=~\"$instance\"}) / sum by (resource) (shapebox_capacity_allocatable{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{resource}}"
         }
       ],
-      "description": "Reserved over allocatable (AgentsCloudCapacityDiskNearlyFull).",
+      "description": "Reserved over allocatable (ShapeboxCapacityDiskNearlyFull).",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1362,7 +1362,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_capacity_reserved_machines{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_capacity_reserved_machines{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1405,7 +1405,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (kind) (agents_cloud_storage_holds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (kind) (shapebox_storage_holds{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{kind}}"
         }
       ],
@@ -1448,7 +1448,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (kind) (agents_cloud_storage_holds_disk_mib{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (kind) (shapebox_storage_holds_disk_mib{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{kind}}"
         }
       ],
@@ -1491,7 +1491,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (kind) (agents_cloud_storage_holds_revoked_node{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (kind) (shapebox_storage_holds_revoked_node{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{kind}}"
         },
         {
@@ -1500,11 +1500,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(agents_cloud_storage_holds_revoked_node_disk_mib{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum(shapebox_storage_holds_revoked_node_disk_mib{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "disk MiB"
         }
       ],
-      "description": "AgentsCloudRevokedNodeHoldsCharged",
+      "description": "ShapeboxRevokedNodeHoldsCharged",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1544,11 +1544,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (class) (agents_cloud_checkpoint_resume_failures_recent{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (class) (shapebox_checkpoint_resume_failures_recent{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{class}}"
         }
       ],
-      "description": "AgentsCloudCheckpointResumeFailed",
+      "description": "ShapeboxCheckpointResumeFailed",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1588,7 +1588,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_checkpoint_resume_retirements_pending{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_checkpoint_resume_retirements_pending{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "pending"
         },
         {
@@ -1597,11 +1597,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} / 3600",
+          "expr": "shapebox_checkpoint_resume_retirement_oldest_pending_age_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"} / 3600",
           "legendFormat": "oldest (hours)"
         }
       ],
-      "description": "AgentsCloudCheckpointRetirementStuck",
+      "description": "ShapeboxCheckpointRetirementStuck",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1641,7 +1641,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (reason) (agents_cloud_publication_tombstones_stranded{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (reason) (shapebox_publication_tombstones_stranded{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "stranded {{reason}}"
         },
         {
@@ -1650,7 +1650,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (reason) (agents_cloud_publication_cancellations_refused{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (reason) (shapebox_publication_cancellations_refused{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "refused {{reason}}"
         },
         {
@@ -1659,7 +1659,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(agents_cloud_publication_credential_rotation_due{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum(shapebox_publication_credential_rotation_due{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "credential rotation due"
         }
       ],
@@ -1715,7 +1715,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_process_resident_memory_bytes{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_process_resident_memory_bytes{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1758,7 +1758,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_memory_total_bytes{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_memory_total_bytes{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "total {{instance}}"
         },
         {
@@ -1767,7 +1767,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_heap_objects_bytes{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_heap_objects_bytes{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "heap objects {{instance}}"
         }
       ],
@@ -1810,7 +1810,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_goroutines{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_goroutines{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1853,7 +1853,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_process_open_fds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_process_open_fds{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1896,7 +1896,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_gc_pause_p99_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_gc_pause_p99_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "p99 {{instance}}"
         },
         {
@@ -1905,7 +1905,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_gc_pause_max_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_gc_pause_max_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "max {{instance}}"
         }
       ],
@@ -1948,7 +1948,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(agents_cloud_go_gc_cycles_total{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "rate(shapebox_go_gc_cycles_total{job=\"shapebox-control-plane\", instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1991,7 +1991,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "changes(agents_cloud_process_start_time_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[1h])",
+          "expr": "changes(shapebox_process_start_time_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"}[1h])",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -2035,7 +2035,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_metrics_series{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_metrics_series{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "series {{instance}}"
         },
         {
@@ -2044,11 +2044,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "increase(agents_cloud_metrics_series_refused_total{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "increase(shapebox_metrics_series_refused_total{job=\"shapebox-control-plane\", instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "refused {{instance}}"
         }
       ],
-      "description": "A non-zero refusal count is a bug (AgentsCloud*MetricsRefused).",
+      "description": "A non-zero refusal count is a bug (Shapebox*MetricsRefused).",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -2101,11 +2101,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_preview_certificate_remaining_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_preview_certificate_remaining_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudPreviewCertificateExpiring (21 days) and AgentsCloudPreviewCertificateExpiryCritical (7 days). The gateway re-reads its certificate every minute, so a renewal shows as a step up; no series value (NaN) means the preview gateway is disabled.",
+      "description": "ShapeboxPreviewCertificateExpiring (21 days) and ShapeboxPreviewCertificateExpiryCritical (7 days). The gateway re-reads its certificate every minute, so a renewal shows as a step up; no series value (NaN) means the preview gateway is disabled.",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -2182,7 +2182,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_preview_certificate_reload_failing{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_preview_certificate_reload_failing{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "reload failing {{instance}}"
         },
         {
@@ -2191,7 +2191,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_preview_certificate_not_after_timestamp_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} * 1000",
+          "expr": "shapebox_preview_certificate_not_after_timestamp_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"} * 1000",
           "legendFormat": "not after {{instance}}"
         },
         {
@@ -2200,7 +2200,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_preview_certificate_last_reload_success_timestamp_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} * 1000",
+          "expr": "shapebox_preview_certificate_last_reload_success_timestamp_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"} * 1000",
           "legendFormat": "last load {{instance}}"
         },
         {
@@ -2209,11 +2209,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_preview_certificate_last_reload_failure_timestamp_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} * 1000",
+          "expr": "shapebox_preview_certificate_last_reload_failure_timestamp_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"} * 1000",
           "legendFormat": "last refusal {{instance}}"
         }
       ],
-      "description": "reload failing: AgentsCloudPreviewCertificateReloadFailing at 1 (changed files refused, the old pair is still served). not after: the served certificate's expiry. last load: startup or the last accepted reload. last refusal: 1970 when nothing was refused since startup.",
+      "description": "reload failing: ShapeboxPreviewCertificateReloadFailing at 1 (changed files refused, the old pair is still served). not after: the served certificate's expiry. last load: startup or the last accepted reload. last refusal: 1970 when nothing was refused since startup.",
       "options": {
         "showHeader": true
       }
@@ -2245,7 +2245,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(agents_cloud_release_security_floor{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "max(shapebox_release_security_floor{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "floor"
         },
         {
@@ -2254,7 +2254,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(agents_cloud_release_security_epoch{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "max(shapebox_release_security_epoch{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "compiled epoch {{instance}}"
         },
         {
@@ -2263,7 +2263,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(agents_cloud_nodes_below_security_floor{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "max(shapebox_nodes_below_security_floor{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "nodes below floor"
         }
       ],
@@ -2307,7 +2307,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (state) (agents_cloud_nodes_security_epoch{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (state) (shapebox_nodes_security_epoch{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "{{state}}"
         }
       ],
@@ -2364,7 +2364,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_database_table_bytes{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_database_table_bytes{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{table}} {{instance}}"
         },
         {
@@ -2373,7 +2373,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_outbox_alert_table_bytes{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_outbox_alert_table_bytes{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "outbox alert threshold {{instance}}"
         }
       ],
@@ -2388,7 +2388,7 @@
           "sort": "desc"
         }
       },
-      "description": "pg_total_relation_size (heap, indexes, TOAST) of outbox_events and machine_runtime_observations, which nothing prunes yet. The threshold line is outbox_alert_table_bytes (AgentsCloudOutboxTableLarge); it is absent while unset, and so is the alert."
+      "description": "pg_total_relation_size (heap, indexes, TOAST) of outbox_events and machine_runtime_observations, which nothing prunes yet. The threshold line is outbox_alert_table_bytes (ShapeboxOutboxTableLarge); it is absent while unset, and so is the alert."
     },
     {
       "id": 54,
@@ -2417,7 +2417,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_database_table_rows_estimated{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_database_table_rows_estimated{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{table}} {{instance}}"
         }
       ],
@@ -2461,7 +2461,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_database_table_stats_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_database_table_stats_age_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{table}} {{instance}}"
         }
       ],
@@ -2505,7 +2505,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_checkpoint_suspending_oldest_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} / 60",
+          "expr": "shapebox_checkpoint_suspending_oldest_age_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"} / 60",
           "legendFormat": "oldest suspending (minutes)"
         },
         {
@@ -2514,11 +2514,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_checkpoint_suspend_failures_recorded{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_checkpoint_suspend_failures_recorded{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "typed suspend failures"
         }
       ],
-      "description": "AgentsCloudCheckpointSuspendUnsettled",
+      "description": "ShapeboxCheckpointSuspendUnsettled",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -2558,7 +2558,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (class) (agents_cloud_publication_restore_failures_terminal_recent{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "expr": "sum by (class) (shapebox_publication_restore_failures_terminal_recent{job=\"shapebox-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "terminal {{class}} (last hour)"
         },
         {
@@ -2567,7 +2567,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_publication_restore_terminal_unreleased{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "expr": "shapebox_publication_restore_terminal_unreleased{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "terminal, release pending"
         },
         {
@@ -2576,11 +2576,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} / 60",
+          "expr": "shapebox_publication_restore_terminal_unreleased_oldest_age_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"} / 60",
           "legendFormat": "oldest release pending (minutes)"
         }
       ],
-      "description": "AgentsCloudPublicationRestoreFailedTerminally, AgentsCloudPublicationRestoreReleaseStuck",
+      "description": "ShapeboxPublicationRestoreFailedTerminally, ShapeboxPublicationRestoreReleaseStuck",
       "options": {
         "legend": {
           "displayMode": "list",

@@ -21,7 +21,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const cookieName = "__Host-agents-cloud"
+const cookieName = "__Host-shapebox"
 
 var codePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
 

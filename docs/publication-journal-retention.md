@@ -89,7 +89,7 @@ The retirement row is the durable, control-plane-side settlement.
 | Records kept as local evidence (`publicationJournalKeep`) | 512 newest |
 | Order of retirement | oldest terminal first: terminal time, then ID |
 | Requests per poll (`publicationRetireBatch`) | at most 64 |
-| A typed refusal (400, 403, 404, 409) | the record is kept and skipped; asked about again after an hour (in memory); reported as an incomplete publication iteration when it happens, and counted in `agents_cloud_node_publication_journal_records{record="retire_refused"}` while it is skipped |
+| A typed refusal (400, 403, 404, 409) | the record is kept and skipped; asked about again after an hour (in memory); reported as an incomplete publication iteration when it happens, and counted in `shapebox_node_publication_journal_records{record="retire_refused"}` while it is skipped |
 | Any other failure (transport, 5xx, invalid confirmation, local I/O) | stops retirement for this poll; the rest of the poll still runs |
 
 Retirement runs first in the poll. A full journal of settled records frees
@@ -144,7 +144,7 @@ The control plane:
   (count, first and last time). This grants nothing, and the publication
   stays `canceling`;
 - shows it as `cancellation_refusal` on the publication, and in
-  `agents_cloud_publication_cancellations_refused`, until the cancellation
+  `shapebox_publication_cancellations_refused`, until the cancellation
   is drained;
 - orders `cancellation-next` by `last_refused_at NULLS FIRST`. Unrefused
   cancellations come first, then the least recently refused. Today
@@ -162,7 +162,7 @@ The control plane now upserts the identity each authenticated collector
 reports into `snapshot_publication_collector_reports`. It writes only when
 the identity changes, or at most once a minute. `publication-retention`
 derives `stranded_reason` from it, and the gauge
-`agents_cloud_publication_tombstones_stranded{reason}` uses the same SQL
+`shapebox_publication_tombstones_stranded{reason}` uses the same SQL
 expression. The four values are in the
 [operator page](operator/publications.md#stranded-tombstones). The reason is
 evidence only; the hand-out's own checks are unchanged.

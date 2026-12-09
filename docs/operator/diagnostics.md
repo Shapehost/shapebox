@@ -16,7 +16,7 @@ Metrics, structured logs and listeners are all **off by default**.
 Set `AGENTS_CLOUD_LOG_FORMAT=json` (or `text`) to get structured slog output
 from the control plane and the node agent. Correlation uses opaque IDs only: the
 32-hex operation ID, machine, node and generation. Every CP response carries
-`X-Agents-Cloud-Request`. Use that ID and the operation ID to join CP, node and
+`X-Shapebox-Request`. Use that ID and the operation ID to join CP, node and
 helper lines ([log correlation](../observability.md#log-correlation)).
 
 There is no log retention, shipping or rotation configuration in the product.
@@ -33,7 +33,7 @@ Retention is whatever the journal or container runtime keeps.
   by `node-agent run`; `internal/nodeclient/client.go`).
 
 Metrics are plain HTTP with no authentication. **Do not expose them publicly.**
-A non-zero `agents_cloud_metrics_series_refused_total` is a bug to report.
+A non-zero `shapebox_metrics_series_refused_total` is a bug to report.
 Prometheus alert rules are in `packaging/prometheus/`, with one
 [alerts runbook](../runbooks/alerts.md) section per alert. Nothing routes
 alerts to a person yet, and there are no dashboards.

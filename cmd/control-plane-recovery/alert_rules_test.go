@@ -78,7 +78,7 @@ func backupTextfileFamilies(t *testing.T) ([]metrics.FamilyInfo, []byte) {
 			families = append(families, f)
 		}
 	}
-	if bytes.Contains(text, []byte("agents_cloud_metrics_series")) {
+	if bytes.Contains(text, []byte("shapebox_metrics_series")) {
 		t.Fatal("textfile carries the registry's own families")
 	}
 	return families, text

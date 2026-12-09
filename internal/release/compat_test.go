@@ -167,8 +167,53 @@ type releaseFile struct {
 	data []byte
 }
 
-// multiFileFixture builds a signed release over the given files, in manifest order.
-func multiFileFixture(t *testing.T, files []releaseFile) fixture {
+// licenseFixtureFiles are LICENSE, NOTICE and THIRD_PARTY_NOTICES as a format-4
+// release must ship them.
+var licenseFixtureFiles = map[string][]byte{
+	LicensePath:           []byte("Apache License\nVersion 2.0, January 2004\n"),
+	NoticePath:            []byte("shapebox\nCopyright 2026 The shapebox Authors\n"),
+	ThirdPartyNoticesPath: []byte("THIRD-PARTY NOTICES\n"),
+}
+
+// sbomFor is an SPDX document, in the shape release-build emits, that describes the
+// binary bin/<name> with bytes b at version.
+func sbomFor(t *testing.T, name string, b []byte, version string) []byte {
+	t.Helper()
+	d := goodSBOM(name)
+	d.Packages[0].VersionInfo = version
+	d.Packages[0].Checksums = []sbomCheck{{"SHA256", digest(b)}}
+	return encodeSBOM(t, d)
+}
+
+// format4Files completes files to a file set a format-4 manifest at version accepts:
+// every bin/<name> without an SBOM gets one that describes it, and missing licence
+// files are added. The result is in manifest (path) order.
+func format4Files(t *testing.T, version string, files []releaseFile) []releaseFile {
+	t.Helper()
+	have := map[string]bool{}
+	for _, f := range files {
+		have[f.path] = true
+	}
+	out := append([]releaseFile(nil), files...)
+	for _, f := range files {
+		if name, ok := strings.CutPrefix(f.path, "bin/"); ok && !have["sbom/"+name+".spdx.json"] {
+			out = append(out, releaseFile{"sbom/" + name + ".spdx.json", 0644, sbomFor(t, name, f.data, version)})
+		}
+	}
+	for p, b := range licenseFixtureFiles {
+		if !have[p] {
+			out = append(out, releaseFile{p, 0644, b})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	return out
+}
+
+// buildRelease writes an archive over files, in the given (manifest) order, and an
+// unsigned format-4 manifest for it at version with a new key. mutate, if set,
+// changes the tar header of releaseBinary only; the manifest keeps the unmutated
+// entry.
+func buildRelease(t *testing.T, version string, files []releaseFile, mutate func(*tar.Header)) fixture {
 	t.Helper()
 	pub, key, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
@@ -180,11 +225,17 @@ func multiFileFixture(t *testing.T, files []releaseFile) fixture {
 	tw := tar.NewWriter(gz)
 	var entries []Entry
 	for _, f := range files {
-		if e = tw.WriteHeader(&tar.Header{Name: f.path, Mode: f.mode, Size: int64(len(f.data)), Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR}); e != nil {
+		h := &tar.Header{Name: f.path, Mode: f.mode, Size: int64(len(f.data)), Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR}
+		if mutate != nil && f.path == releaseBinary {
+			mutate(h)
+		}
+		if e = tw.WriteHeader(h); e != nil {
 			t.Fatal(e)
 		}
-		if _, e = tw.Write(f.data); e != nil {
-			t.Fatal(e)
+		if h.Typeflag == tar.TypeReg {
+			if _, e = tw.Write(f.data); e != nil {
+				t.Fatal(e)
+			}
 		}
 		entries = append(entries, Entry{Path: f.path, Size: int64(len(f.data)), SHA256: digest(f.data), Mode: uint32(f.mode)})
 	}
@@ -199,10 +250,24 @@ func multiFileFixture(t *testing.T, files []releaseFile) fixture {
 		t.Fatal(e)
 	}
 	f := fixture{pub: pub, key: key, mp: filepath.Join(dir, "manifest.json"), sp: filepath.Join(dir, "manifest.sig"), ap: filepath.Join(dir, "release.tar.gz")}
-	f.m = Manifest{Format: 1, Product: "agents-cloud", Version: "v1.2.3", SourceCommit: strings.Repeat("a", 40), GoVersion: "go1.27.3", OS: "linux", Arch: "amd64", KeyID: KeyID(pub), Archive: Archive{Name: "release.tar.gz", Size: int64(b.Len()), SHA256: digest(b.Bytes())}, Files: entries}
+	f.m = Manifest{Format: Format, Product: Product, Version: version, SourceCommit: strings.Repeat("a", 40), GoVersion: "go1.27.3", OS: "linux", Arch: "amd64", KeyID: KeyID(pub), Archive: Archive{Name: "release.tar.gz", Size: int64(b.Len()), SHA256: digest(b.Bytes())}, Files: entries}
 	if e = os.WriteFile(f.ap, b.Bytes(), 0600); e != nil {
 		t.Fatal(e)
 	}
+	return f
+}
+
+// multiFileFixture builds a signed format-4 release at v1.2.3 over files completed by
+// format4Files.
+func multiFileFixture(t *testing.T, files []releaseFile) fixture {
+	t.Helper()
+	return releaseAt(t, "v1.2.3", files)
+}
+
+// releaseAt is multiFileFixture at version.
+func releaseAt(t *testing.T, version string, files []releaseFile) fixture {
+	t.Helper()
+	f := buildRelease(t, version, format4Files(t, version, files), nil)
 	f.sign(t)
 	return f
 }

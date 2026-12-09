@@ -348,7 +348,7 @@ func expiredLeaf(t *testing.T, c *Client, ca trustCA) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, _ := url.Parse("spiffe://agents-cloud/nodes/" + trustNodeID)
+	u, _ := url.Parse("spiffe://shapebox/nodes/" + trustNodeID)
 	now := time.Now()
 	// Inside the CA's validity (recovery verifies at the leaf's NotAfter),
 	// and already expired.

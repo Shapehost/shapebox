@@ -76,27 +76,27 @@ func newNodeMetrics() (*nodeMetrics, error) {
 	r := metrics.NewRegistry(nodeSeriesCap)
 	m := &nodeMetrics{registry: r, now: time.Now, seen: newSeenSet(4096)}
 	var err error
-	if err = metrics.RegisterBuildInfo(r, "agents_cloud", "node-agent"); err != nil {
+	if err = metrics.RegisterBuildInfo(r, "shapebox", "node-agent"); err != nil {
 		return nil, err
 	}
-	if err = metrics.RegisterProcessMetrics(r, "agents_cloud"); err != nil {
+	if err = metrics.RegisterProcessMetrics(r, "shapebox"); err != nil {
 		return nil, err
 	}
 	if err = registerNodeTelemetry(r, m); err != nil {
 		return nil, err
 	}
-	if m.heartbeats, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_heartbeats_total", Help: "Heartbeat attempts by result (degraded: accepted while qualification is unavailable).", Labels: []string{"result"}, MaxSeries: len(heartbeatResults)}); err != nil {
+	if m.heartbeats, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_heartbeats_total", Help: "Heartbeat attempts by result (degraded: accepted while qualification is unavailable).", Labels: []string{"result"}, MaxSeries: len(heartbeatResults)}); err != nil {
 		return nil, err
 	}
 	for _, result := range heartbeatResults {
 		m.heartbeats.With(result).Add(0)
 	}
-	latency, err := r.NewHistogram(metrics.Opts{Name: "agents_cloud_node_heartbeat_duration_seconds", Help: "Heartbeat round-trip latency, including failures."}, metrics.LatencyBuckets)
+	latency, err := r.NewHistogram(metrics.Opts{Name: "shapebox_node_heartbeat_duration_seconds", Help: "Heartbeat round-trip latency, including failures."}, metrics.LatencyBuckets)
 	if err != nil {
 		return nil, err
 	}
 	m.heartbeatLatency = latency.With()
-	if m.allowRetries, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_qualification_allow_retries_total", Help: "Qualification receipts whose smoke retried one allow probe, by stage and result (accepted by the control plane, or retained as a clean failure).", Labels: []string{"stage", "result"}, MaxSeries: len(allowRetryStages) * len(allowRetryResults)}); err != nil {
+	if m.allowRetries, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_qualification_allow_retries_total", Help: "Qualification receipts whose smoke retried one allow probe, by stage and result (accepted by the control plane, or retained as a clean failure).", Labels: []string{"stage", "result"}, MaxSeries: len(allowRetryStages) * len(allowRetryResults)}); err != nil {
 		return nil, err
 	}
 	for _, stage := range allowRetryStages {
@@ -104,22 +104,22 @@ func newNodeMetrics() (*nodeMetrics, error) {
 			m.allowRetries.With(stage, result).Add(0)
 		}
 	}
-	if m.workerErrors, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_worker_errors_total", Help: "Incomplete worker or reconciliation iterations by worker kind.", Labels: []string{"worker"}, MaxSeries: len(nodeWorkerKinds)}); err != nil {
+	if m.workerErrors, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_worker_errors_total", Help: "Incomplete worker or reconciliation iterations by worker kind.", Labels: []string{"worker"}, MaxSeries: len(nodeWorkerKinds)}); err != nil {
 		return nil, err
 	}
 	for _, kind := range nodeWorkerKinds {
 		m.workerErrors.With(kind).Add(0)
 	}
-	if m.inbox, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_command_inbox_records", Help: "Durable command-inbox records by kind.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
+	if m.inbox, err = r.NewGauge(metrics.Opts{Name: "shapebox_node_command_inbox_records", Help: "Durable command-inbox records by kind.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
 		return nil, err
 	}
-	if m.journal, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_publication_journal_records", Help: "Publication journal records (journal), and those whose retirement the control plane refused within the last hour (retire_refused), as of the last publication poll.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
+	if m.journal, err = r.NewGauge(metrics.Opts{Name: "shapebox_node_publication_journal_records", Help: "Publication journal records (journal), and those whose retirement the control plane refused within the last hour (retire_refused), as of the last publication poll.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
 		return nil, err
 	}
-	if m.bucket, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_publication_bucket_protection", Help: "Publication destination bucket protection as last reported by the provider, by control (versioning, object_lock with a default retention rule): 1 enabled, 0 not enabled, -1 unknown (not readable). Exported only when publication_bucket_check or require_bucket_versioning is set.", Labels: []string{"control"}, MaxSeries: len(bucketControls)}); err != nil {
+	if m.bucket, err = r.NewGauge(metrics.Opts{Name: "shapebox_node_publication_bucket_protection", Help: "Publication destination bucket protection as last reported by the provider, by control (versioning, object_lock with a default retention rule): 1 enabled, 0 not enabled, -1 unknown (not readable). Exported only when publication_bucket_check or require_bucket_versioning is set.", Labels: []string{"control"}, MaxSeries: len(bucketControls)}); err != nil {
 		return nil, err
 	}
-	if err = r.NewGaugeFunc("agents_cloud_node_certificate_expiry_seconds", "Seconds until the node certificate expires; negative when expired, NaN before the first read.", func() float64 {
+	if err = r.NewGaugeFunc("shapebox_node_certificate_expiry_seconds", "Seconds until the node certificate expires; negative when expired, NaN before the first read.", func() float64 {
 		n := m.notAfter.Load()
 		if n == 0 {
 			return math.NaN()
@@ -128,7 +128,7 @@ func newNodeMetrics() (*nodeMetrics, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err = r.NewGaugeFunc("agents_cloud_node_certificate_not_after_timestamp_seconds", "Unix time at which the node certificate expires; 0 before the first read.", func() float64 { return float64(m.notAfter.Load()) }); err != nil {
+	if err = r.NewGaugeFunc("shapebox_node_certificate_not_after_timestamp_seconds", "Unix time at which the node certificate expires; 0 before the first read.", func() float64 { return float64(m.notAfter.Load()) }); err != nil {
 		return nil, err
 	}
 	return m, nil

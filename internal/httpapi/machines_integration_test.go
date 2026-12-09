@@ -62,7 +62,7 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 		r.Header.Set("Origin", origin)
 		r.Header.Set("Content-Type", "application/json")
 		if session != "" {
-			r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: session})
+			r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: session})
 		}
 		if csrf != "" {
 			r.Header.Set("X-CSRF-Token", csrf)
@@ -90,7 +90,7 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: test.session})
+		r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: test.session})
 		response, e := server.Client().Do(r)
 		if e != nil {
 			t.Fatal(e)

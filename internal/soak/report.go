@@ -360,43 +360,43 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 			add(Check{Name: name, Target: n, Status: statusOf(f <= b+slack), Baseline: b, Final: f, Limit: "<= baseline + " + strconv.FormatFloat(slack, 'g', -1, 64)})
 		}
 		// Control-plane accounting (present only on the CP target).
-		if _, okB := sum(base, "agents_cloud_capacity_reserved_machines", nil); okB {
-			if _, okF := sum(final, "agents_cloud_capacity_reserved_machines", nil); okF {
+		if _, okB := sum(base, "shapebox_capacity_reserved_machines", nil); okB {
+			if _, okF := sum(final, "shapebox_capacity_reserved_machines", nil); okF {
 				accounting = true
 			}
 		}
-		notAbove("reserved_machines", "agents_cloud_capacity_reserved_machines", nil, 0)
+		notAbove("reserved_machines", "shapebox_capacity_reserved_machines", nil, 0)
 		for _, r := range []string{"vcpu", "memory_mib", "disk_mib"} {
 			r := r
-			notAbove("reserved_"+r, "agents_cloud_capacity_reserved", func(l map[string]string) bool { return l["resource"] == r }, 0)
+			notAbove("reserved_"+r, "shapebox_capacity_reserved", func(l map[string]string) bool { return l["resource"] == r }, 0)
 		}
-		for kind := range byLabel(final, "agents_cloud_storage_holds", "kind") {
+		for kind := range byLabel(final, "shapebox_storage_holds", "kind") {
 			kind := kind
-			notAbove("holds_"+kind, "agents_cloud_storage_holds", func(l map[string]string) bool { return l["kind"] == kind }, 0)
+			notAbove("holds_"+kind, "shapebox_storage_holds", func(l map[string]string) bool { return l["kind"] == kind }, 0)
 		}
-		notAbove("active_operations", "agents_cloud_operations", func(l map[string]string) bool { return l["status"] == "pending" || l["status"] == "running" }, 0)
-		notAbove("active_sessions", "agents_cloud_sessions_active", nil, 0)
-		notAbove("open_streams", "agents_cloud_http_streams_active", nil, 0)
+		notAbove("active_operations", "shapebox_operations", func(l map[string]string) bool { return l["status"] == "pending" || l["status"] == "running" }, 0)
+		notAbove("active_sessions", "shapebox_sessions_active", nil, 0)
+		notAbove("open_streams", "shapebox_http_streams_active", nil, 0)
 		// Process leaks (every target).
-		notAbove("open_fds", "agents_cloud_process_open_fds", nil, tol.OpenFDs)
-		notAbove("goroutines", "agents_cloud_go_goroutines", nil, tol.Goroutines)
-		notAbove("series_refused", "agents_cloud_metrics_series_refused_total", nil, 0)
-		if b, okB := sum(base, "agents_cloud_process_resident_memory_bytes", nil); okB && b > 0 {
-			if f, okF := sum(final, "agents_cloud_process_resident_memory_bytes", nil); okF {
+		notAbove("open_fds", "shapebox_process_open_fds", nil, tol.OpenFDs)
+		notAbove("goroutines", "shapebox_go_goroutines", nil, tol.Goroutines)
+		notAbove("series_refused", "shapebox_metrics_series_refused_total", nil, 0)
+		if b, okB := sum(base, "shapebox_process_resident_memory_bytes", nil); okB && b > 0 {
+			if f, okF := sum(final, "shapebox_process_resident_memory_bytes", nil); okF {
 				add(ratioCheck("resident_growth_ratio", n, f/b-1, tol.ResidentGrowth, true, ""))
 			}
 		}
-		if f, ok := sum(final, "agents_cloud_go_gc_pause_p99_seconds", nil); ok {
+		if f, ok := sum(final, "shapebox_go_gc_pause_p99_seconds", nil); ok {
 			add(Check{Name: "gc_pause_p99", Target: n, Status: statusOf(f <= tol.GCPauseP99Second), Final: f, Limit: "<= " + strconv.FormatFloat(tol.GCPauseP99Second, 'g', -1, 64) + "s"})
 		}
 		// Node leaks.
-		notAbove("helper_processes", "agents_cloud_node_helper_cgroup_pids", nil, tol.HelperPids)
-		notAbove("helper_oom_kills", "agents_cloud_node_helper_cgroup_oom_kills_total", nil, 0)
-		notAbove("host_oom_kills", "agents_cloud_node_host_oom_kills_total", nil, 0)
-		for vol := range byLabel(final, "agents_cloud_node_filesystem_free_bytes", "volume") {
+		notAbove("helper_processes", "shapebox_node_helper_cgroup_pids", nil, tol.HelperPids)
+		notAbove("helper_oom_kills", "shapebox_node_helper_cgroup_oom_kills_total", nil, 0)
+		notAbove("host_oom_kills", "shapebox_node_host_oom_kills_total", nil, 0)
+		for vol := range byLabel(final, "shapebox_node_filesystem_free_bytes", "volume") {
 			match := func(l map[string]string) bool { return l["volume"] == vol }
-			b, okB := sum(base, "agents_cloud_node_filesystem_free_bytes", match)
-			f, okF := sum(final, "agents_cloud_node_filesystem_free_bytes", match)
+			b, okB := sum(base, "shapebox_node_filesystem_free_bytes", match)
+			f, okF := sum(final, "shapebox_node_filesystem_free_bytes", match)
 			if okB && okF {
 				add(Check{Name: "disk_free_" + vol, Target: n, Status: statusOf(f >= b-tol.DiskFreeBytes), Baseline: b, Final: f, Limit: ">= baseline - " + strconv.FormatFloat(tol.DiskFreeBytes, 'g', -1, 64)})
 			}
@@ -404,7 +404,7 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 	}
 	// Reservation and hold leak checks exist only for a target exporting the
 	// control-plane aggregates; a run without one cannot pass silently.
-	add(Check{Name: "control_plane_accounting", Status: statusOf(accounting), Limit: "a target exports agents_cloud_capacity_reserved_machines at baseline and final"})
+	add(Check{Name: "control_plane_accounting", Status: statusOf(accounting), Limit: "a target exports shapebox_capacity_reserved_machines at baseline and final"})
 	rep.Pass = passOf(rep.Checks)
 	return rep
 }
@@ -570,7 +570,7 @@ func latencies(target string, t *targetSamples) []LatencyStats {
 	return out
 }
 
-var trendMetrics = []string{"agents_cloud_process_resident_memory_bytes", "agents_cloud_go_heap_objects_bytes", "agents_cloud_go_goroutines", "agents_cloud_process_open_fds", "agents_cloud_node_helper_cgroup_pids", "agents_cloud_node_helper_cgroup_memory_bytes"}
+var trendMetrics = []string{"shapebox_process_resident_memory_bytes", "shapebox_go_heap_objects_bytes", "shapebox_go_goroutines", "shapebox_process_open_fds", "shapebox_node_helper_cgroup_pids", "shapebox_node_helper_cgroup_memory_bytes"}
 
 func trends(target string, t *targetSamples, info RunInfo) []Trend {
 	var out []Trend
@@ -639,40 +639,40 @@ func capacity(names []string, targets map[string]*targetSamples) Capacity {
 				continue
 			}
 			v := s.Values
-			if m, ok := sum(v, "agents_cloud_capacity_reserved_machines", nil); ok && m >= c.PeakReservedMachines {
+			if m, ok := sum(v, "shapebox_capacity_reserved_machines", nil); ok && m >= c.PeakReservedMachines {
 				c.PeakReservedMachines = m
-				for r, x := range byLabel(v, "agents_cloud_capacity_reserved", "resource") {
+				for r, x := range byLabel(v, "shapebox_capacity_reserved", "resource") {
 					c.PeakReserved[r] = x
 				}
-				for r, x := range byLabel(v, "agents_cloud_capacity_allocatable", "resource") {
+				for r, x := range byLabel(v, "shapebox_capacity_allocatable", "resource") {
 					c.AllocatableAtPeak[r] = x
 				}
 			}
-			if m, ok := sum(v, "agents_cloud_machines", func(l map[string]string) bool { return l["state"] == "running" }); ok {
+			if m, ok := sum(v, "shapebox_machines", func(l map[string]string) bool { return l["state"] == "running" }); ok {
 				c.PeakRunningMachines = math.Max(c.PeakRunningMachines, m)
 			}
-			for k, x := range byLabel(v, "agents_cloud_storage_holds", "kind") {
+			for k, x := range byLabel(v, "shapebox_storage_holds", "kind") {
 				c.PeakHolds[k] = math.Max(c.PeakHolds[k], x)
 			}
-			for k, x := range byLabel(v, "agents_cloud_sessions_active", "kind") {
+			for k, x := range byLabel(v, "shapebox_sessions_active", "kind") {
 				c.PeakActiveSessions[k] = math.Max(c.PeakActiveSessions[k], x)
 			}
-			for vol, x := range byLabel(v, "agents_cloud_node_filesystem_free_bytes", "volume") {
+			for vol, x := range byLabel(v, "shapebox_node_filesystem_free_bytes", "volume") {
 				key := n + "/" + vol
 				if cur, ok := c.MinFilesystemFree[key]; !ok || x < cur {
 					c.MinFilesystemFree[key] = x
 				}
 			}
-			if x, ok := v["agents_cloud_node_helper_cgroup_pids"]; ok {
+			if x, ok := v["shapebox_node_helper_cgroup_pids"]; ok {
 				c.PeakHelperPids[n] = math.Max(c.PeakHelperPids[n], x)
 			}
-			if x, ok := v["agents_cloud_node_helper_cgroup_memory_bytes"]; ok {
+			if x, ok := v["shapebox_node_helper_cgroup_memory_bytes"]; ok {
 				c.PeakHelperMemory[n] = math.Max(c.PeakHelperMemory[n], x)
 			}
 		}
 		if t.firstBaseline != nil && t.lastObserved != nil {
-			end := byLabel(t.lastObserved.Values, "agents_cloud_node_artifact_bytes_total", "kind")
-			start := byLabel(t.firstBaseline.Values, "agents_cloud_node_artifact_bytes_total", "kind")
+			end := byLabel(t.lastObserved.Values, "shapebox_node_artifact_bytes_total", "kind")
+			start := byLabel(t.firstBaseline.Values, "shapebox_node_artifact_bytes_total", "kind")
 			for k, x := range end {
 				c.ArtifactBytes[n+"/"+k] = x - start[k]
 			}

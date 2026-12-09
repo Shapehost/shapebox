@@ -513,12 +513,12 @@ silently unreadable.
 Leak checks compare each target's **last baseline** sample with its **final**
 sample. The cluster is drained at both points, so anything that grew is a leak.
 A series absent from one of the two samples counts as zero there:
-`agents_cloud_operations` exports only non-zero type/status counts, and
-`agents_cloud_http_streams_active` has no series before the first stream, so
+`shapebox_operations` exports only non-zero type/status counts, and
+`shapebox_http_streams_active` has no series before the first stream, so
 an idle baseline has no `status="pending"` or `status="running"` operation
 series, and work left active at the end still fails. A series cannot vanish
 silently because the exporter failed: refused series raise
-`agents_cloud_metrics_series_refused_total` (checked below) and unreadable
+`shapebox_metrics_series_refused_total` (checked below) and unreadable
 process or node gauges are exported as NaN, which fails the check. A check
 whose metric is absent from both samples is omitted for that target, but a
 target without a successful baseline and final sample fails `leak_checks`,
@@ -527,17 +527,17 @@ control-plane reservation aggregates at both points.
 
 | Check | Metric | Fails when |
 | --- | --- | --- |
-| `reserved_machines`, `reserved_{vcpu,memory_mib,disk_mib}` | `agents_cloud_capacity_reserved*` | final > baseline (reservation leak) |
-| `holds_<kind>` | `agents_cloud_storage_holds{kind}` | final > baseline (hold leak: snapshot, checkpoint, staging, cold source, resume copy) |
-| `active_operations` | `agents_cloud_operations{status=pending\|running}` | final > baseline (stuck operations) |
-| `active_sessions`, `open_streams` | `agents_cloud_sessions_active`, `agents_cloud_http_streams_active` | final > baseline |
-| `open_fds`, `goroutines` | `agents_cloud_process_open_fds`, `agents_cloud_go_goroutines` | final > baseline + tolerance |
-| `resident_growth_ratio` | `agents_cloud_process_resident_memory_bytes` (Linux) | final/baseline − 1 > tolerance |
-| `gc_pause_p99` | `agents_cloud_go_gc_pause_p99_seconds` | final > tolerance |
-| `series_refused` | `agents_cloud_metrics_series_refused_total` | any new refusal |
-| `helper_processes` | `agents_cloud_node_helper_cgroup_pids` | final > baseline + tolerance (VMM/jailer process leak) |
+| `reserved_machines`, `reserved_{vcpu,memory_mib,disk_mib}` | `shapebox_capacity_reserved*` | final > baseline (reservation leak) |
+| `holds_<kind>` | `shapebox_storage_holds{kind}` | final > baseline (hold leak: snapshot, checkpoint, staging, cold source, resume copy) |
+| `active_operations` | `shapebox_operations{status=pending\|running}` | final > baseline (stuck operations) |
+| `active_sessions`, `open_streams` | `shapebox_sessions_active`, `shapebox_http_streams_active` | final > baseline |
+| `open_fds`, `goroutines` | `shapebox_process_open_fds`, `shapebox_go_goroutines` | final > baseline + tolerance |
+| `resident_growth_ratio` | `shapebox_process_resident_memory_bytes` (Linux) | final/baseline − 1 > tolerance |
+| `gc_pause_p99` | `shapebox_go_gc_pause_p99_seconds` | final > tolerance |
+| `series_refused` | `shapebox_metrics_series_refused_total` | any new refusal |
+| `helper_processes` | `shapebox_node_helper_cgroup_pids` | final > baseline + tolerance (VMM/jailer process leak) |
 | `helper_oom_kills`, `host_oom_kills` | node cgroup and `/proc/vmstat` OOM-kill counters | any OOM kill during the run |
-| `disk_free_<volume>` | `agents_cloud_node_filesystem_free_bytes{volume}` | final < baseline − tolerance (disk leak) |
+| `disk_free_<volume>` | `shapebox_node_filesystem_free_bytes{volume}` | final < baseline − tolerance (disk leak) |
 | `action_failure_ratio` | client events (drain actions excluded) | failures / actions > tolerance, or no actions completed |
 | `scrape_failure_ratio` | samples per target | failed / total > tolerance |
 | `drain_complete`, `phases_recorded` | run.json and samples | anything left behind, or a phase without samples |
@@ -549,7 +549,7 @@ control-plane reservation aggregates at both points.
 | `state_loss` | canary events (only with `state_canary`; otherwise `skipped`) | any typed marker mismatch, or no verification completed ([canaries](#state-loss-canaries)) |
 | `kernel_objects` | `inventory/` per node (otherwise `skipped`) | an object only in the final inventory, or an incomplete pair ([inventory](#kernel-object-inventory)) |
 | `combined_window` | `combine` only | a run without a steady start or a final sample |
-| `control_plane_accounting` | samples | no target exports `agents_cloud_capacity_reserved_machines` at baseline and final |
+| `control_plane_accounting` | samples | no target exports `shapebox_capacity_reserved_machines` at baseline and final |
 
 The report also contains:
 

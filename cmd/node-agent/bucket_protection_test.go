@@ -89,7 +89,7 @@ func bucketSeries(t *testing.T, m *nodeMetrics) string {
 	t.Helper()
 	var lines []string
 	for _, line := range strings.Split(nodeScrape(t, m), "\n") {
-		if strings.HasPrefix(line, "agents_cloud_node_publication_bucket_protection{") {
+		if strings.HasPrefix(line, "shapebox_node_publication_bucket_protection{") {
 			lines = append(lines, line)
 		}
 	}
@@ -105,11 +105,11 @@ func TestBucketProtectionCheckExportsAndRequires(t *testing.T) {
 		refused bool
 		series  string
 	}{
-		{"versioned_locked", "Enabled", true, true, false, "agents_cloud_node_publication_bucket_protection{control=\"object_lock\"} 1\nagents_cloud_node_publication_bucket_protection{control=\"versioning\"} 1"},
-		{"versioned_unlocked_required", "Enabled", false, true, false, "agents_cloud_node_publication_bucket_protection{control=\"object_lock\"} 0\nagents_cloud_node_publication_bucket_protection{control=\"versioning\"} 1"},
-		{"suspended_required", "Suspended", true, true, true, "agents_cloud_node_publication_bucket_protection{control=\"object_lock\"} 1\nagents_cloud_node_publication_bucket_protection{control=\"versioning\"} 0"},
-		{"never_versioned_required", "", false, true, true, "agents_cloud_node_publication_bucket_protection{control=\"object_lock\"} 0\nagents_cloud_node_publication_bucket_protection{control=\"versioning\"} 0"},
-		{"suspended_check_only", "Suspended", false, false, false, "agents_cloud_node_publication_bucket_protection{control=\"object_lock\"} 0\nagents_cloud_node_publication_bucket_protection{control=\"versioning\"} 0"},
+		{"versioned_locked", "Enabled", true, true, false, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 1\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 1"},
+		{"versioned_unlocked_required", "Enabled", false, true, false, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 0\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 1"},
+		{"suspended_required", "Suspended", true, true, true, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 1\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 0"},
+		{"never_versioned_required", "", false, true, true, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 0\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 0"},
+		{"suspended_check_only", "Suspended", false, false, false, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 0\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBucketS3(t, tc.status, tc.locked)
@@ -148,7 +148,7 @@ func TestBucketProtectionUnreadableIsUnknownAndRefused(t *testing.T) {
 	if _, err = checkBucketProtection(context.Background(), failing, true, m); !errors.Is(err, errBucketVersioningRequired) {
 		t.Fatal(err)
 	}
-	want := "agents_cloud_node_publication_bucket_protection{control=\"object_lock\"} -1\nagents_cloud_node_publication_bucket_protection{control=\"versioning\"} -1"
+	want := "shapebox_node_publication_bucket_protection{control=\"object_lock\"} -1\nshapebox_node_publication_bucket_protection{control=\"versioning\"} -1"
 	if got := bucketSeries(t, m); got != want {
 		t.Fatalf("series:\n%s", got)
 	}
@@ -183,7 +183,7 @@ func TestBucketProtectionPeriodicCheckFollowsProvider(t *testing.T) {
 	done := make(chan struct{})
 	stop := captureStderr(t)
 	go func() { defer close(done); runBucketProtectionChecks(ctx, read, true, m, 10*time.Millisecond) }()
-	want := "agents_cloud_node_publication_bucket_protection{control=\"object_lock\"} 0\nagents_cloud_node_publication_bucket_protection{control=\"versioning\"} 0"
+	want := "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 0\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 0"
 	deadline := time.Now().Add(10 * time.Second)
 	for bucketSeries(t, m) != want {
 		if time.Now().After(deadline) {

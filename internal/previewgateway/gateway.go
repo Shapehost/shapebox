@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const CookieName = "__Host-agents-cloud-preview"
+const CookieName = "__Host-shapebox-preview"
 const BootstrapPath = "/_agents/bootstrap"
 const maxBody = 8 << 20
 
@@ -324,7 +324,7 @@ func dropSecurityHeaders(h http.Header) {
 func stripRequest(h http.Header) {
 	for k := range h {
 		lower := strings.ToLower(k)
-		if lower == "authorization" || lower == "proxy-authorization" || lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-agents-") {
+		if lower == "authorization" || lower == "proxy-authorization" || lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-agents-") || strings.HasPrefix(lower, "x-shapebox-") {
 			h.Del(k)
 		}
 	}
@@ -332,15 +332,33 @@ func stripRequest(h http.Header) {
 	cookies := req.Cookies()
 	h.Del("Cookie")
 	for _, c := range cookies {
-		if !strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") && !strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
+		if !platformCookie(c.Name) {
 			req.AddCookie(c)
 		}
 	}
 }
+
+// platformCookies are the cookie name prefixes the gateway reserves, matched
+// in any case: a guest can neither set a cookie so named nor receive one.
+// They cover the platform's cookies (__Host-shapebox, __Host-shapebox-oidc,
+// __Host-shapebox-preview, shapebox-dev) and, still reserved after the
+// rename (R6), the pre-rename prefixes, so a browser that kept a cookie of
+// an earlier install never hands it to a guest.
+var platformCookies = [...]string{"__host-shapebox", "shapebox", "__host-agents-", "agents-cloud"}
+
+func platformCookie(name string) bool {
+	lower := strings.ToLower(name)
+	for _, p := range platformCookies {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	return false
+}
 func sanitizeResponse(r *http.Response) error {
 	for _, raw := range r.Header.Values("Set-Cookie") {
 		c, e := http.ParseSetCookie(raw)
-		if e != nil || c.Domain != "" || setCookieDomain(raw) || strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") || strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
+		if e != nil || c.Domain != "" || setCookieDomain(raw) || platformCookie(c.Name) {
 			return errUnavailable
 		}
 	}

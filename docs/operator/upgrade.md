@@ -389,7 +389,7 @@ incarnation: the helper's fixed VMM exit class (`oom_killed_own_limit`,
 `oom_killed_ancestor`, `requested_stop`, `signaled`, `exited`, `unknown`).
 Only the machine's own node writes it, through
 `/v1/nodes/commands/vmm-exit`, after the helper answers that incarnation's
-lookup with `409` and the `X-Agents-Cloud-VMM-Exit` header
+lookup with `409` and the `X-Shapebox-VMM-Exit` header
 ([INS-04 map](../ins-04-oom-capacity.md)). The machine list then shows an
 optional `vmm_exit` object (`class`, `reported_at`) while that incarnation is
 current. The migration changes no row. A report changes no machine, operation,
@@ -799,7 +799,7 @@ commands changed. No migration and no wire change.
   Compose initializer's CA are three years too. **An existing CA keeps its own
   date:** nothing rewrites `ca.pem` or `ca-key.pem`, `node-ca-init` still
   refuses an existing directory, and the 60-day and 14-day expiry alerts
-  ([alerts](../runbooks/alerts.md#agentscloudnodecaexpiring)) are unchanged.
+  ([alerts](../runbooks/alerts.md#shapeboxnodecaexpiring)) are unchanged.
   An installation made before this change still reaches its one-year expiry
   and needs the [node CA replacement](../runbooks/node-ca-replacement.md)
   before it; the replacement's new CA then lasts three years.

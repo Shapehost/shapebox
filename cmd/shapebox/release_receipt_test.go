@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -26,11 +27,42 @@ type receiptFile struct {
 	data []byte
 }
 
-// signedReceiptRelease writes a signed release over files and returns the verify
-// arguments and the signed manifest.
+// receiptLicenseFiles are LICENSE, NOTICE and THIRD_PARTY_NOTICES as a format-4
+// release must ship them.
+var receiptLicenseFiles = []receiptFile{
+	{release.LicensePath, 0644, []byte("Apache License\nVersion 2.0, January 2004\n")},
+	{release.NoticePath, 0644, []byte("shapebox\n")},
+	{release.ThirdPartyNoticesPath, 0644, []byte("THIRD-PARTY NOTICES\n")},
+}
+
+// completeReceiptFiles adds what a format-4 manifest requires to files: an SBOM for
+// every bin/<name> that has none, and the licence files. The result is in manifest
+// (path) order.
+func completeReceiptFiles(files []receiptFile) []receiptFile {
+	have := map[string]bool{}
+	for _, f := range files {
+		have[f.path] = true
+	}
+	out := append([]receiptFile(nil), files...)
+	for _, f := range files {
+		if name, ok := strings.CutPrefix(f.path, "bin/"); ok && !have["sbom/"+name+".spdx.json"] {
+			out = append(out, receiptFile{"sbom/" + name + ".spdx.json", 0644, receiptSBOM(f.data, name)})
+		}
+	}
+	for _, f := range receiptLicenseFiles {
+		if !have[f.path] {
+			out = append(out, f)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	return out
+}
+
+// signedReceiptRelease writes a signed format-4 release over files, completed by
+// completeReceiptFiles, and returns the verify arguments and the signed manifest.
 func signedReceiptRelease(t *testing.T, files []receiptFile) ([]string, release.Manifest) {
 	t.Helper()
-	return signedReceiptReleaseFormat(t, files, 1)
+	return signedReceiptReleaseFormat(t, completeReceiptFiles(files), release.Format)
 }
 
 // signedReceiptReleaseFormat is signedReceiptRelease with an explicit manifest format.
@@ -44,8 +76,28 @@ func signedReceiptReleaseFormat(t *testing.T, files []receiptFile, format int) (
 }
 
 // signedReceiptReleaseKey is signedReceiptReleaseFormat with an explicit signing key,
-// so a fixed key gives the same receipt bytes on every run.
+// so a fixed key gives the same receipt bytes on every run. files are archived as
+// given, and the manifest is signed with release.Sign.
 func signedReceiptReleaseKey(t *testing.T, files []receiptFile, format int, key ed25519.PrivateKey) ([]string, release.Manifest) {
+	t.Helper()
+	args, m := unsignedReceiptRelease(t, files, format, key)
+	raw, sig, e := release.Sign(m, key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(args[2], raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(args[4], sig, 0600); e != nil {
+		t.Fatal(e)
+	}
+	return args, m
+}
+
+// unsignedReceiptRelease writes the archive over files, as given, and the trusted
+// public key of key, and returns the verify arguments and the manifest, which it does
+// not write.
+func unsignedReceiptRelease(t *testing.T, files []receiptFile, format int, key ed25519.PrivateKey) ([]string, release.Manifest) {
 	t.Helper()
 	pub := key.Public().(ed25519.PublicKey)
 	var e error
@@ -75,16 +127,12 @@ func signedReceiptReleaseKey(t *testing.T, files []receiptFile, format int, key 
 		t.Fatal(e)
 	}
 	sum := sha256.Sum256(b.Bytes())
-	m := release.Manifest{Format: format, Product: "agents-cloud", Version: "v1.2.3", SourceCommit: strings.Repeat("a", 40), GoVersion: "go1.27.3", OS: "linux", Arch: "amd64", KeyID: release.KeyID(pub), Archive: release.Archive{Name: "release.tar.gz", Size: int64(b.Len()), SHA256: hex.EncodeToString(sum[:])}, Files: entries}
-	raw, sig, e := release.Sign(m, key)
-	if e != nil {
-		t.Fatal(e)
-	}
+	m := release.Manifest{Format: format, Product: release.Product, Version: "v1.2.3", SourceCommit: strings.Repeat("a", 40), GoVersion: "go1.27.3", OS: "linux", Arch: "amd64", KeyID: release.KeyID(pub), Archive: release.Archive{Name: "release.tar.gz", Size: int64(b.Len()), SHA256: hex.EncodeToString(sum[:])}, Files: entries}
 	der, e := x509.MarshalPKIXPublicKey(pub)
 	if e != nil {
 		t.Fatal(e)
 	}
-	paths := map[string][]byte{"manifest.json": raw, "manifest.sig": sig, "release.tar.gz": b.Bytes(), "trusted.pem": pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})}
+	paths := map[string][]byte{"release.tar.gz": b.Bytes(), "trusted.pem": pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})}
 	for name, data := range paths {
 		if e = os.WriteFile(filepath.Join(dir, name), data, 0600); e != nil {
 			t.Fatal(e)

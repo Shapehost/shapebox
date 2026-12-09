@@ -510,7 +510,7 @@ var authzNodeSockets = map[string]string{
 	"/v1/nodes/file-stream-data":  filestreamrelay.DataProtocol,
 	"/v1/nodes/desktop-relay":     desktoprelay.ControlProtocol,
 	"/v1/nodes/desktop-data":      desktoprelay.DataProtocol,
-	"/v1/nodes/terminal-relay":    "agents-cloud-node-terminal-v1",
+	"/v1/nodes/terminal-relay":    "shapebox-node-terminal-v1",
 }
 
 // authzNonRouteTokens are lowercase literals compared against identifiers in

@@ -24,7 +24,7 @@ once per cache interval). A refusal is
 | Any other browser request (no cookie, forged or unknown cookie, first request after a restart) | `client` (its address), then `anonymous_global`. After the route authenticates the session, `user` is charged once and the session becomes recognized |
 | Login page class without a recognized cookie: `GET` without query of the login page (`/`, `/login`, `/setup`), its static assets (`/app.js`, `/app.css`, `/favicon.ico`, the terminal, desktop, file-stream, Android, preview, account and idle scripts, `/vendor/xterm.*`, `/vendor/addon-fit.js`, everything under `/vendor/novnc/`), `GET /v1/oidc/config`, and `GET /v1/session` **without** a session cookie | `client` (its address), then `login_page_global` instead of `anonymous_global`. When `login_page_global` refuses, a known address (below) is admitted from the login page reserve |
 | `POST /v1/login`, `/v1/bootstrap`, `/v1/oidc/start` and `GET /v1/oidc/callback` without a recognized cookie | `client` only. Their global ceiling is the login throttle's (below) |
-| Node mTLS API route or node relay socket with a CA-verified client certificate | `node`: one bucket per node identity (the certificate's `spiffe://agents-cloud/nodes/<id>` URI), checked after CA chain verification (relay sockets: also after the revocation-snapshot check) and before any database work or relay slot. Every node route the dispatcher sends to the node API handler is classified by the same function (`isMachineRoute`), including the node reboot-recovery routes |
+| Node mTLS API route or node relay socket with a CA-verified client certificate | `node`: one bucket per node identity (the certificate's `spiffe://shapebox/nodes/<id>` URI), checked after CA chain verification (relay sockets: also after the revocation-snapshot check) and before any database work or relay slot. Every node route the dispatcher sends to the node API handler is classified by the same function (`isMachineRoute`), including the node reboot-recovery routes |
 | The same node paths without a verified client certificate | As an anonymous browser request (they are refused before database work) |
 | Node enrollment and certificate-recovery redeem | Their own redeem throttle only (unchanged: 10 per address, global burst 20, 2/s) |
 
@@ -191,7 +191,7 @@ and the browser stream is closed `4429 capacity`
 including the node's whole-connection bound, stays the untyped
 `4503 node_unavailable`, so no other project's usage is revealed. The node
 types the refusal only on a relay connection whose upgrade response carried
-`Agents-Cloud-Relay-Refusals: capacity` (control planes from this release on):
+`Shapebox-Relay-Refusals: capacity` (control planes from this release on):
 an older control plane, which rejects unknown response fields, keeps getting
 the untyped answer. Preview refusals stay untyped (`409`). The share is set in
 the node agent configuration:

@@ -9,15 +9,10 @@ import (
 	"strings"
 )
 
-// FormatSBOM is the first manifest format that makes SBOMs mandatory (REL-11). A
-// format-1 manifest (every release built before it) verifies exactly as before:
-// SBOM entries are ordinary files and nothing requires them. A FormatSBOM manifest
-// must list, for every shipped binary bin/<name>, exactly one SBOM
-// sbom/<name>.spdx.json and no other sbom/ entry, and each SBOM must be an SPDX 2.3
-// document that describes exactly that binary by its signed SHA-256 and the
-// manifest's version. The format number is signed, so it cannot be lowered without
-// breaking the signature.
-const FormatSBOM = 2
+// SBOMs are mandatory in a Format manifest (REL-11, introduced by format 2): it must
+// list, for every shipped binary bin/<name>, exactly one SBOM sbom/<name>.spdx.json
+// and no other sbom/ entry, and each SBOM must be an SPDX 2.3 document that
+// describes exactly that binary by its signed SHA-256 and the manifest's version.
 
 // MaxSBOMBytes bounds one SBOM. The largest shipped document (control-plane, with
 // the vendored browser files) is far smaller.
@@ -25,11 +20,9 @@ const MaxSBOMBytes = 4 << 20
 
 const sbomPrefix, sbomSuffix = "sbom/", ".spdx.json"
 
-func requiresSBOM(m Manifest) bool { return m.Format >= FormatSBOM }
-
-// sbomEntries checks a FormatSBOM manifest's file list and returns the SBOM path of
-// every binary. It is part of the canonical-manifest rules, so a FormatSBOM manifest
-// without its SBOMs can be neither signed nor verified.
+// sbomEntries checks a manifest's file list and returns the SBOM path of every
+// binary. It is part of the canonical-manifest rules, so a manifest without its
+// SBOMs can be neither signed nor verified.
 func sbomEntries(m Manifest) (map[string]Entry, bool) {
 	bins := map[string]Entry{}
 	sboms := map[string]Entry{}
@@ -134,12 +127,9 @@ func checkSBOM(m Manifest, entry, bin Entry, b []byte) bool {
 	return described != "" && found
 }
 
-// checkCaptured verifies every SBOM a FormatSBOM manifest requires, from the bytes
-// captured during a fully verified unpack. A format-1 manifest needs none.
+// checkCaptured verifies every SBOM the manifest requires, from the bytes captured
+// during a fully verified unpack.
 func checkCaptured(m Manifest, captured map[string][]byte) error {
-	if !requiresSBOM(m) {
-		return nil
-	}
 	covered, ok := sbomEntries(m)
 	if !ok {
 		return ErrInvalid
@@ -153,18 +143,15 @@ func checkCaptured(m Manifest, captured map[string][]byte) error {
 }
 
 // capturedPaths is the set of entries whose bytes verification keeps: the
-// compatibility record if listed, and every SBOM a FormatSBOM manifest requires.
-// It is empty for a format-1 manifest without a record.
+// compatibility record if listed, and every SBOM the manifest requires.
 func capturedPaths(m Manifest, compat *Entry) map[string]bool {
 	paths := map[string]bool{}
 	if compat != nil {
 		paths[CompatPath] = true
 	}
-	if requiresSBOM(m) {
-		covered, _ := sbomEntries(m)
-		for p := range covered {
-			paths[p] = true
-		}
+	covered, _ := sbomEntries(m)
+	for p := range covered {
+		paths[p] = true
 	}
 	return paths
 }

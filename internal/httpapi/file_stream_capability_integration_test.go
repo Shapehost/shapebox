@@ -34,7 +34,7 @@ func TestFileStreamSessionAndLoginCapability(t *testing.T) {
 					req.Header.Set("Origin", f.server.URL)
 					req.Header.Set("Content-Type", "application/json")
 				} else {
-					req.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+					req.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 				}
 				response, err := http.DefaultClient.Do(req)
 				if err != nil {

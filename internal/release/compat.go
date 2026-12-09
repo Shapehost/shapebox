@@ -14,10 +14,10 @@ import (
 )
 
 // CompatPath is the release compatibility record (docs/design/node-service-upgrade.md
-// §3.2, slice U1). It is an ordinary signed-manifest file entry, so the manifest format
-// does not change, and a release without it still verifies. Only a release that carries
-// it can later be a node-service upgrade target.
-const CompatPath = "share/agents-cloud/compat.json"
+// §3.2, slice U1). It is an ordinary signed-manifest file entry, and a release without
+// it still verifies. Only a release that carries it can later be a node-service upgrade
+// target. Format 4 moved it from share/agents-cloud/ to share/shapebox/ (rename slice R5).
+const CompatPath = "share/shapebox/compat.json"
 
 // MaxCompatBytes bounds the record. A canonical record with the largest allowed
 // transition_from list stays well below it.

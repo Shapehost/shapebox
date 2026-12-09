@@ -72,7 +72,7 @@ func TestSBOMAndNoticesAreSignedManifestEntriesAndDeterministic(t *testing.T) {
 	if entry, ok := covered["THIRD_PARTY_NOTICES"]; !ok || entry.SHA256 != digest(got["THIRD_PARTY_NOTICES"]) {
 		t.Fatal("notices not covered by signed manifest")
 	}
-	if covered["sbom/vmctl.spdx.json"].SHA256 == covered["sbom/control-plane.spdx.json"].SHA256 {
+	if covered["sbom/shapebox.spdx.json"].SHA256 == covered["sbom/control-plane.spdx.json"].SHA256 {
 		t.Fatal("distinct binaries share an SBOM")
 	}
 
@@ -94,7 +94,7 @@ func TestSBOMAndNoticesAreSignedManifestEntriesAndDeterministic(t *testing.T) {
 		}
 	}
 	var vm spdxDocument
-	json.Unmarshal(got["sbom/vmctl.spdx.json"], &vm)
+	json.Unmarshal(got["sbom/shapebox.spdx.json"], &vm)
 	for _, p := range vm.Packages {
 		if strings.Contains(p.Name, "xterm") || p.Name == "noVNC" {
 			t.Fatal("vendored browser libraries listed for a binary that does not embed them")

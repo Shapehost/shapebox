@@ -138,7 +138,7 @@ func WriteTransient(w http.ResponseWriter, e error) {
 // fields disallowed and would drop the whole relay connection. An absent
 // header (older control plane, or a proxy that strips it) leaves the refusal
 // untyped (ok:false only), as before.
-const RefusalsHeader = "Agents-Cloud-Relay-Refusals"
+const RefusalsHeader = "Shapebox-Relay-Refusals"
 
 // RefusalCapacity is the only typed open refusal: the node refused the stream
 // because its project already holds its share of the relay connection's

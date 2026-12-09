@@ -14,7 +14,7 @@ import (
 // It is optional: REV_S3 helpers never send it and REV_S3 node agents
 // ignore it; the status and body are unchanged. It is evidence only and
 // never authorizes a restart or a capacity release.
-const VMMExitHeader = "X-Agents-Cloud-VMM-Exit"
+const VMMExitHeader = "X-Shapebox-VMM-Exit"
 
 // setVMMExit adds the class header when err carries a valid class.
 func setVMMExit(w http.ResponseWriter, err error) {

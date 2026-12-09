@@ -302,7 +302,7 @@ func (l *requestLimiter) forgetUser(user string) {
 // nodeIdentity is the CA-issued SPIFFE node identity of a verified leaf, or
 // a certificate digest if the leaf carries none (refused later by the store).
 func nodeIdentity(leaf *x509.Certificate) string {
-	const prefix = "spiffe://agents-cloud/nodes/"
+	const prefix = "spiffe://shapebox/nodes/"
 	if len(leaf.URIs) == 1 {
 		if u := leaf.URIs[0].String(); strings.HasPrefix(u, prefix) && len(u) > len(prefix) {
 			return "node:" + u[len(prefix):]

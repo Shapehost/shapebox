@@ -26,7 +26,7 @@ function harness(api,{deferAttach=false}={}){
 }
 test('ticket is first socket message and never placed in URL; noVNC receives an existing channel',async()=>{
  const calls=[];const h=harness(async(path,method,body)=>{calls.push({path,method,body});return path.endsWith('/tickets')?{ticket:'secret-ticket'}:{desktop:{id:'d'}};});
- await h.ui.connect();const socket=h.sockets[0];assert.equal(socket.url,'wss://cloud.test/v1/projects/p/machines/m/desktops/d/attach');assert.equal(socket.protocol,'agents-cloud-desktop-v1');assert.equal(socket.sent.length,0);
+ await h.ui.connect();const socket=h.sockets[0];assert.equal(socket.url,'wss://cloud.test/v1/projects/p/machines/m/desktops/d/attach');assert.equal(socket.protocol,'shapebox-desktop-v1');assert.equal(socket.sent.length,0);
  socket.onopen();assert.deepEqual(socket.sent,['{"ticket":"secret-ticket"}']);assert.equal(h.rfbs[0].socket,socket);assert.equal(h.rfbs[0].viewOnly,true);assert.equal(h.rfbs[0].resizeSession,false);
  h.ui.disconnect();assert.equal(socket.closed,true);assert.equal(h.rfbs[0].disconnected,true);await h.ui.connect();assert.equal(calls.filter(c=>c.path.endsWith('/desktops')).length,1);assert.equal(calls.filter(c=>c.path.endsWith('/tickets')).length,2);
 });

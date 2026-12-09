@@ -1,7 +1,6 @@
 package release
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,10 +11,10 @@ import (
 	"testing"
 )
 
-// REL-11 (verifier part): a FormatSBOM manifest requires one SBOM per binary that
-// describes that binary by its signed digest; a format-1 manifest is unchanged.
+// REL-11 (verifier part): a manifest requires one SBOM per binary that describes
+// that binary by its signed digest.
 
-var sbomBins = map[string][]byte{"node-agent": []byte("node agent binary\n"), "vmctl": []byte("vmctl binary\n")}
+var sbomBins = map[string][]byte{"node-agent": []byte("node agent binary\n"), "shapebox": []byte("shapebox binary\n")}
 
 type sbomDoc struct {
 	SPDXVersion   string        `json:"spdxVersion"`
@@ -61,14 +60,18 @@ func encodeSBOM(t *testing.T, d sbomDoc) []byte {
 	return append(b, '\n')
 }
 
-// sbomRelease builds a release over sbomBins plus the given extra files, with the
-// given manifest format. raw signs without the canonical rules, so a manifest that
-// Sign refuses still reaches the verifier.
+// sbomRelease builds a release over sbomBins and the licence files plus the given
+// extra files (a nil value removes a file), with the given manifest format. raw signs
+// without the canonical rules, so a manifest that Sign refuses still reaches the
+// verifier.
 func sbomRelease(t *testing.T, format int, extra map[string][]byte, modes map[string]int64, raw bool) fixture {
 	t.Helper()
 	all := map[string][]byte{}
 	for n, b := range sbomBins {
 		all["bin/"+n] = b
+	}
+	for p, b := range licenseFixtureFiles {
+		all[p] = b
 	}
 	for p, b := range extra {
 		if b == nil {
@@ -93,7 +96,7 @@ func sbomRelease(t *testing.T, format int, extra map[string][]byte, modes map[st
 		}
 		files = append(files, releaseFile{p, mode, all[p]})
 	}
-	f := multiFileFixture(t, files)
+	f := buildRelease(t, "v1.2.3", files, nil)
 	f.m.Format = format
 	if raw {
 		signRaw(t, f, f.m)
@@ -104,91 +107,67 @@ func sbomRelease(t *testing.T, format int, extra map[string][]byte, modes map[st
 }
 
 func goodSBOMFiles(t *testing.T) map[string][]byte {
-	return map[string][]byte{"sbom/node-agent.spdx.json": encodeSBOM(t, goodSBOM("node-agent")), "sbom/vmctl.spdx.json": encodeSBOM(t, goodSBOM("vmctl"))}
+	return map[string][]byte{"sbom/node-agent.spdx.json": encodeSBOM(t, goodSBOM("node-agent")), "sbom/shapebox.spdx.json": encodeSBOM(t, goodSBOM("shapebox"))}
 }
 
-func TestFormatSBOMReleaseVerifiesAndExtracts(t *testing.T) {
-	f := sbomRelease(t, FormatSBOM, goodSBOMFiles(t), nil, false)
-	if m, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); e != nil || m.Format != FormatSBOM {
-		t.Fatal("format-2 release with SBOMs", e)
+func TestReleaseWithSBOMsVerifiesAndExtracts(t *testing.T) {
+	f := sbomRelease(t, Format, goodSBOMFiles(t), nil, false)
+	if m, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); e != nil || m.Format != Format {
+		t.Fatal("format-4 release with SBOMs", e)
 	}
 	dest := filepath.Join(protectedTestParent(t), "release")
 	if _, e := Extract(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant, dest); e != nil {
 		t.Fatal(e)
 	}
-	if b, e := os.ReadFile(filepath.Join(dest, "sbom/vmctl.spdx.json")); e != nil || string(b) != string(goodSBOMFiles(t)["sbom/vmctl.spdx.json"]) {
+	if b, e := os.ReadFile(filepath.Join(dest, "sbom/shapebox.spdx.json")); e != nil || string(b) != string(goodSBOMFiles(t)["sbom/shapebox.spdx.json"]) {
 		t.Fatal("extracted SBOM", e)
 	}
 }
 
-// Older releases: format 1 with or without SBOM files verifies as before, even with
-// SBOMs that a format-2 verifier would refuse.
-func TestFormat1ReleaseDoesNotRequireSBOM(t *testing.T) {
-	for name, extra := range map[string]map[string][]byte{
-		"no_sbom":         nil,
-		"one_sbom":        {"sbom/vmctl.spdx.json": encodeSBOM(t, goodSBOM("vmctl"))},
-		"unbound_sbom":    {"sbom/vmctl.spdx.json": []byte("not spdx\n")},
-		"orphan_sbom":     {"sbom/ghost.spdx.json": []byte("{}\n")},
-		"nested_bin_path": {"bin/x/y": []byte("y\n")},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := sbomRelease(t, 1, extra, nil, false)
-			if _, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); e != nil {
-				t.Fatal("format-1 release refused", e)
-			}
-		})
-	}
-}
-
-func TestFormatSBOMManifestRefusesMissingOrMalformedEntries(t *testing.T) {
+func TestManifestRefusesMissingOrMalformedSBOMEntries(t *testing.T) {
 	good := goodSBOMFiles(t)
 	cases := map[string]struct {
 		extra map[string][]byte
 		modes map[string]int64
 	}{
 		"no_sbom":        {nil, nil},
-		"one_missing":    {map[string][]byte{"sbom/vmctl.spdx.json": good["sbom/vmctl.spdx.json"]}, nil},
-		"orphan":         {merge(good, map[string][]byte{"sbom/ghost.spdx.json": good["sbom/vmctl.spdx.json"]}), nil},
-		"wrong_suffix":   {merge(good, map[string][]byte{"sbom/vmctl.spdx.json": nil, "sbom/vmctl.json": good["sbom/vmctl.spdx.json"]}), nil},
-		"executable":     {good, map[string]int64{"sbom/vmctl.spdx.json": 0755}},
+		"one_missing":    {map[string][]byte{"sbom/shapebox.spdx.json": good["sbom/shapebox.spdx.json"]}, nil},
+		"orphan":         {merge(good, map[string][]byte{"sbom/ghost.spdx.json": good["sbom/shapebox.spdx.json"]}), nil},
+		"wrong_suffix":   {merge(good, map[string][]byte{"sbom/shapebox.spdx.json": nil, "sbom/shapebox.json": good["sbom/shapebox.spdx.json"]}), nil},
+		"executable":     {good, map[string]int64{"sbom/shapebox.spdx.json": 0755}},
 		"nested_bin":     {merge(good, map[string][]byte{"bin/x/y": []byte("y\n")}), nil},
-		"no_binaries":    {map[string][]byte{"bin/node-agent": nil, "bin/vmctl": nil, "share/x": []byte("x\n")}, nil},
-		"empty_sbom":     {merge(good, map[string][]byte{"sbom/vmctl.spdx.json": {}}), nil},
-		"nested_sbom":    {merge(good, map[string][]byte{"sbom/vmctl.spdx.json": nil, "sbom/x/vmctl.spdx.json": good["sbom/vmctl.spdx.json"]}), nil},
-		"empty_sbom_bin": {merge(good, map[string][]byte{"sbom/.spdx.json": good["sbom/vmctl.spdx.json"]}), nil},
+		"no_binaries":    {map[string][]byte{"bin/node-agent": nil, "bin/shapebox": nil, "share/x": []byte("x\n")}, nil},
+		"empty_sbom":     {merge(good, map[string][]byte{"sbom/shapebox.spdx.json": {}}), nil},
+		"nested_sbom":    {merge(good, map[string][]byte{"sbom/shapebox.spdx.json": nil, "sbom/x/shapebox.spdx.json": good["sbom/shapebox.spdx.json"]}), nil},
+		"empty_sbom_bin": {merge(good, map[string][]byte{"sbom/.spdx.json": good["sbom/shapebox.spdx.json"]}), nil},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			f := sbomRelease(t, FormatSBOM, c.extra, c.modes, true)
+			f := sbomRelease(t, Format, c.extra, c.modes, true)
 			if _, _, e := Sign(f.m, f.key); !errors.Is(e, ErrInvalid) {
-				t.Fatal("Sign accepted a format-2 manifest without its SBOMs", e)
+				t.Fatal("Sign accepted a manifest without its SBOMs", e)
 			}
 			if _, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); !errors.Is(e, ErrInvalid) {
-				t.Fatal("format-2 release without its SBOMs verified", e)
+				t.Fatal("release without its SBOMs verified", e)
 			}
 			parent := protectedTestParent(t)
 			if _, e := Extract(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant, filepath.Join(parent, "release")); !errors.Is(e, ErrInvalid) {
-				t.Fatal("format-2 release without its SBOMs extracted", e)
+				t.Fatal("release without its SBOMs extracted", e)
 			}
 			assertNothingPublished(t, parent)
 		})
 	}
 	// An oversize SBOM entry is refused from the manifest alone.
-	f := sbomRelease(t, FormatSBOM, good, nil, false)
+	f := sbomRelease(t, Format, good, nil, false)
 	m := f.m
 	m.Files = append([]Entry(nil), m.Files...)
 	for i := range m.Files {
-		if m.Files[i].Path == "sbom/vmctl.spdx.json" {
+		if m.Files[i].Path == "sbom/shapebox.spdx.json" {
 			m.Files[i].Size = MaxSBOMBytes + 1
 		}
 	}
 	if _, e := Canonical(m); !errors.Is(e, ErrInvalid) {
 		t.Fatal("oversize SBOM entry accepted", e)
-	}
-	m = f.m
-	m.Format = FormatLicense + 1
-	if _, e := Canonical(m); !errors.Is(e, ErrInvalid) {
-		t.Fatal("unknown manifest format accepted", e)
 	}
 }
 
@@ -203,11 +182,11 @@ func merge(a, b map[string][]byte) map[string][]byte {
 	return out
 }
 
-func TestFormatSBOMRefusesSBOMNotDescribingItsBinary(t *testing.T) {
+func TestRefusesSBOMNotDescribingItsBinary(t *testing.T) {
 	cases := map[string]func(*sbomDoc){
 		"other_digest":   func(d *sbomDoc) { d.Packages[0].Checksums[0].Value = digest(sbomBins["node-agent"]) },
 		"other_binary":   func(d *sbomDoc) { d.Packages[0].Name = "bin/node-agent" },
-		"unnamed_binary": func(d *sbomDoc) { d.Packages[0].Name = "vmctl" },
+		"unnamed_binary": func(d *sbomDoc) { d.Packages[0].Name = "shapebox" },
 		"wrong_version":  func(d *sbomDoc) { d.Packages[0].VersionInfo = "v1.2.2" },
 		"no_sha256":      func(d *sbomDoc) { d.Packages[0].Checksums[0].Algorithm = "SHA1" },
 		"two_sha256": func(d *sbomDoc) {
@@ -226,20 +205,20 @@ func TestFormatSBOMRefusesSBOMNotDescribingItsBinary(t *testing.T) {
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
-			d := goodSBOM("vmctl")
+			d := goodSBOM("shapebox")
 			mutate(&d)
 			refuseSBOMBytes(t, encodeSBOM(t, d))
 		})
 	}
 	t.Run("not_json", func(t *testing.T) { refuseSBOMBytes(t, []byte("not spdx\n")) })
-	t.Run("trailing", func(t *testing.T) { refuseSBOMBytes(t, append(encodeSBOM(t, goodSBOM("vmctl")), []byte("{}\n")...)) })
+	t.Run("trailing", func(t *testing.T) { refuseSBOMBytes(t, append(encodeSBOM(t, goodSBOM("shapebox")), []byte("{}\n")...)) })
 }
 
-// refuseSBOMBytes signs a release whose vmctl SBOM is b (signed and hash-consistent)
+// refuseSBOMBytes signs a release whose shapebox SBOM is b (signed and hash-consistent)
 // and requires verify and extract to refuse it, publishing nothing.
 func refuseSBOMBytes(t *testing.T, b []byte) {
 	t.Helper()
-	f := sbomRelease(t, FormatSBOM, merge(goodSBOMFiles(t), map[string][]byte{"sbom/vmctl.spdx.json": b}), nil, false)
+	f := sbomRelease(t, Format, merge(goodSBOMFiles(t), map[string][]byte{"sbom/shapebox.spdx.json": b}), nil, false)
 	if _, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); !errors.Is(e, ErrInvalid) {
 		t.Fatal("SBOM not describing its binary verified", e)
 	}
@@ -252,12 +231,12 @@ func refuseSBOMBytes(t *testing.T, b []byte) {
 
 // A tampered SBOM in the archive, under an unchanged signed manifest, fails its
 // signed digest.
-func TestFormatSBOMRefusesTamperedSBOM(t *testing.T) {
+func TestRefusesTamperedSBOM(t *testing.T) {
 	good := goodSBOMFiles(t)
-	f := sbomRelease(t, FormatSBOM, good, nil, false)
-	d := goodSBOM("vmctl")
+	f := sbomRelease(t, Format, good, nil, false)
+	d := goodSBOM("shapebox")
 	d.Packages[1].VersionInfo = "v0.30.1"
-	tampered := sbomRelease(t, FormatSBOM, merge(good, map[string][]byte{"sbom/vmctl.spdx.json": encodeSBOM(t, d)}), nil, false)
+	tampered := sbomRelease(t, Format, merge(good, map[string][]byte{"sbom/shapebox.spdx.json": encodeSBOM(t, d)}), nil, false)
 	b, e := os.ReadFile(tampered.ap)
 	if e != nil {
 		t.Fatal(e)
@@ -279,46 +258,13 @@ func TestFormatSBOMRefusesTamperedSBOM(t *testing.T) {
 	var entry, bin Entry
 	for _, x := range f.m.Files {
 		switch x.Path {
-		case "sbom/vmctl.spdx.json":
+		case "sbom/shapebox.spdx.json":
 			entry = x
-		case "bin/vmctl":
+		case "bin/shapebox":
 			bin = x
 		}
 	}
-	if !checkSBOM(f.m, entry, bin, good["sbom/vmctl.spdx.json"]) || checkSBOM(f.m, entry, bin, encodeSBOM(t, d)) {
+	if !checkSBOM(f.m, entry, bin, good["sbom/shapebox.spdx.json"]) || checkSBOM(f.m, entry, bin, encodeSBOM(t, d)) {
 		t.Fatal("checkSBOM digest binding")
 	}
-}
-
-// The manifest format is signed: lowering a format-2 manifest to format 1 under its
-// original signature, to skip the SBOM requirement, breaks the signature.
-func TestFormatSBOMCannotBeDowngradedUnderItsSignature(t *testing.T) {
-	f := sbomRelease(t, FormatSBOM, goodSBOMFiles(t), nil, false)
-	if _, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); e != nil {
-		t.Fatal("format-2 release", e)
-	}
-	b, e := os.ReadFile(f.mp)
-	if e != nil {
-		t.Fatal(e)
-	}
-	down := bytes.Replace(b, []byte(`{"format":2,`), []byte(`{"format":1,`), 1)
-	if bytes.Equal(down, b) {
-		t.Fatal("fixture manifest does not start with format 2")
-	}
-	m := f.m
-	m.Format = 1
-	if c, e := Canonical(m); e != nil || !bytes.Equal(c, down) {
-		t.Fatal("downgraded bytes are not the canonical format-1 manifest", e)
-	}
-	if e = os.WriteFile(f.mp, down, 0600); e != nil {
-		t.Fatal(e)
-	}
-	if _, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); !errors.Is(e, ErrInvalid) {
-		t.Fatal("format-2 manifest lowered to format 1 verified under its signature", e)
-	}
-	parent := protectedTestParent(t)
-	if _, e := Extract(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant, filepath.Join(parent, "release")); !errors.Is(e, ErrInvalid) {
-		t.Fatal("downgraded manifest extracted", e)
-	}
-	assertNothingPublished(t, parent)
 }

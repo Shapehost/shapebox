@@ -123,7 +123,7 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 	req, _ := http.NewRequest("POST", f.server.URL+path, bytes.NewReader(body))
 	req.Header.Set("Origin", f.server.URL)
 	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+	req.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 	resp, e := http.DefaultClient.Do(req)
 	if e != nil {
 		t.Fatal(e)
@@ -145,7 +145,7 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 	terminalPOST(t, f, path+"/commit", f.token, `{}`, 409, nil)
 	var ticket machines.FileTransferTicket
 	terminalPOST(t, f, path+"/tickets", f.token, `{}`, 201, &ticket)
-	browser, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/stream", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"agents-cloud-dev=" + f.token}}, Subprotocols: []string{filestreamrelay.BrowserProtocol}})
+	browser, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/stream", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"shapebox-dev=" + f.token}}, Subprotocols: []string{filestreamrelay.BrowserProtocol}})
 	if e != nil {
 		t.Fatal(e)
 	}

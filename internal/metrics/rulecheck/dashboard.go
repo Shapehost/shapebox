@@ -42,7 +42,7 @@ type DashboardSummary struct {
 const DatasourceVariable = "${datasource}"
 
 var (
-	dashboardUID   = regexp.MustCompile(`^agents-cloud-[a-z0-9-]{1,26}$`)
+	dashboardUID   = regexp.MustCompile(`^shapebox-[a-z0-9-]{1,30}$`)
 	variableName   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	panelTypes     = map[string]bool{"timeseries": true, "stat": true, "table": true, "bargauge": true, "gauge": true}
 	builtinRanges  = map[string]bool{"__rate_interval": true, "__interval": true, "__range": true}
