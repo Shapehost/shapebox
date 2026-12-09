@@ -1,10 +1,7 @@
-agents-cloud
-Copyright 2026 The agents-cloud Authors
+Shapebox
+Copyright 2026 The Shapebox Authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
-
-The project will be renamed `bothy` in a later, separate change. Until then the
-module path, command names and install paths keep the `agents-cloud` name.
 
 Third-party components embedded in this repository
 --------------------------------------------------

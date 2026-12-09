@@ -1,4 +1,4 @@
-# Agents Cloud
+# Shapebox
 
 Implementation workspace for a self-hosted, open-source Firecracker orchestrator for Linux and Android environments.
 

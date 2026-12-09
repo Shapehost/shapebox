@@ -144,7 +144,10 @@ pinned binaries are built from their pinned commits, which this does not change.
   sentence that names `bothy`), the 197 live docs.
 - The web UI setup title (`internal/httpapi/assets.go:50`, "Set up Agents Cloud").
 - systemd `Description=` lines and the sysusers GECOS field in `packaging/`, the OCI labels in
-  `packaging/control-plane/Dockerfile` (title and source URL).
+  `packaging/control-plane/Dockerfile` (title and source URL). The `Description=` lines and the
+  GECOS field moved to R8 (coordinator, 9 Dec 2026): the LW1 release-N install pins
+  (`scripts/lab/test_release_n_install_pins.py`) hold the shipped control-plane unit and sysusers
+  file at their M5/G3 digests, and R8 renames those files anyway. The source URL moves with R11.
 - `LICENSE` has no project name. Nothing to do.
 
 **Proposal: rename now** (R4). No format impact.
@@ -307,7 +310,7 @@ images branded from day one.
 | Repository | `github.com/ccycv/agents-cloud`, private | Owner creates the Shape.host org and transfers the repository with its name set to the slug from Q1. GitHub keeps issues, PRs and history and redirects the old URL while no new repository takes the old path |
 | PR and blob links | 3,010 `…/agents-cloud/pull/N` links, most in historical reports | Keep in historical docs (the redirect serves them). Rewrite in live docs after the transfer (R11), mechanical |
 | Go module | see §4.1 | No redirect needed |
-| Container images | built locally; compose takes the image from `AGENTS_CONTROL_PLANE_IMAGE` | When images are published: `ghcr.io/<org>/shapebox-control-plane`. The Dockerfile source label changes in R4 |
+| Container images | built locally; compose takes the image from `AGENTS_CONTROL_PLANE_IMAGE` | When images are published: `ghcr.io/<org>/shapebox-control-plane`. The Dockerfile source label changes with the repository URL in R11 |
 | Domains | none owned for the product; the preview domain (N4) is still open | Owner checks the domains in §9; N4 may now take a Shape.host name |
 | `SECURITY.md` reporting URL | names the repository | R11, after the transfer |
 
@@ -336,11 +339,11 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
 | R1 | Residue guard with the full allowlist; frozen-domain-separator list; `serviceinstall` legacy layout used by the historical packages | — | ~400 | unit, the m3teardown and d03teardown suites, docscheck |
 | R2 | Module path | Q1, Q9 | ~3,700 import lines in ~1,850 files (mechanical) + ~20 guard strings | gofmt/vet, full unit run, all 18 hostruntime groups, PG suites, docscheck, citation re-map |
 | R3 | `vmctl` → `shapebox` (directory, usage strings, state directory, docs) | R2 | ~2,400 (mostly docs) | unit, cmd/shapebox integration tests, docscheck |
-| R4 | Prose and UI: README, SECURITY, NOTICE (drop the `bothy` sentence), UI title, unit descriptions, Dockerfile labels, live docs prose | R2 | ~300 | httpapi JS tests, docscheck |
+| R4 | Prose and UI: README, SECURITY, NOTICE (drop the `bothy` sentence), UI title, Dockerfile title label, live docs prose; product-name residue guard | R2 | ~300 | httpapi JS tests, docscheck |
 | R5 | Release format 4: product `shapebox`, archive and SBOM names, `share/shapebox/`, domain (Q6), `verify-bootstrap-v4.py` | Q6, R4 | ~250 | release and releasebuild tests, a test-key build and verify dry run |
 | R6 | Wire identifiers: subprotocols, cookies, headers, SPIFFE URI, the audit setting | Q3 | ~300 incl. tests and JS | httpapi, userclient, nodeclient, enrollment, localhelper, noderelay suites, PG suites |
 | R7 | Metrics, alerts, dashboards, alert runbook anchors | Q2 | ~900 (packaging heavy) | promtool tests, unit |
-| R8 | On-host surface: units, paths, accounts, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot) |
+| R8 | On-host surface: units and their `Description=` lines, paths, accounts and the sysusers GECOS, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot) |
 | R9 | Guest-side names and image builders, new image pins | Q8, an image rebuild | ~150 + new pins | guestprotocol suites, image build and boot qualification on the lab host |
 | R10 | Test env vars and `agents_cloud_test` | #1001 (landed, `a6dd094b`); the coordinator agrees the `.github/` change | ~400 | full CI on the new names; labci runner update |
 | R11 | Live-doc links and `SECURITY.md` URL to the new repository | transfer done | ~500 | docscheck |

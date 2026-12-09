@@ -377,7 +377,7 @@ func run() error {
 			done <- server.ServeTLS(listener, "", "")
 		}
 	}()
-	fmt.Fprintln(os.Stdout, "Agents Cloud control plane is serving")
+	fmt.Fprintln(os.Stdout, "Shapebox control plane is serving")
 	var serveErr error
 	select {
 	case serveErr = <-done:
