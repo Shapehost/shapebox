@@ -126,7 +126,7 @@ func TestNodeMetricsAllowRetries(t *testing.T) {
 	out := nodeScrape(t, m)
 	for _, stage := range allowRetryStages {
 		for _, result := range allowRetryResults {
-			if !strings.Contains(out, `agents_cloud_node_qualification_allow_retries_total{stage="`+stage+`",result="`+result+`"} 0`) {
+			if !strings.Contains(out, `shapebox_node_qualification_allow_retries_total{stage="`+stage+`",result="`+result+`"} 0`) {
 				t.Fatalf("missing series %s %s:\n%s", stage, result, out)
 			}
 		}
@@ -137,7 +137,7 @@ func TestNodeMetricsAllowRetries(t *testing.T) {
 	var nilMetrics *nodeMetrics
 	nilMetrics.allowRetry(nodeclient.QualificationAllowRetry{Stage: "dns-allow", Result: "accepted"})
 	out = nodeScrape(t, m)
-	if !strings.Contains(out, `agents_cloud_node_qualification_allow_retries_total{stage="dns-allow",result="accepted"} 1`) || !strings.Contains(out, `agents_cloud_node_qualification_allow_retries_total{stage="invalid",result="failed"} 1`) || strings.Contains(out, "private-deny") || strings.Contains(out, "unexpected") {
+	if !strings.Contains(out, `shapebox_node_qualification_allow_retries_total{stage="dns-allow",result="accepted"} 1`) || !strings.Contains(out, `shapebox_node_qualification_allow_retries_total{stage="invalid",result="failed"} 1`) || strings.Contains(out, "private-deny") || strings.Contains(out, "unexpected") {
 		t.Fatalf("exposition:\n%s", out)
 	}
 }

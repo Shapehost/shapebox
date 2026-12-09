@@ -20,7 +20,7 @@ been re-pinned.
 
 A suspend that fails after the helper's durable suspend intent can never be
 retried: the guest stays paused (or running but fenced) and every hold stays
-(alert `AgentsCloudCheckpointSuspendUnsettled`). Since slice S2 the node asks
+(alert `ShapeboxCheckpointSuspendUnsettled`). Since slice S2 the node asks
 the helper for a read-only probe. When the probe finds the exact live owner
 and no publication trace (`running_unpublished` or `paused_unpublished`), a
 **project writer** (owner, admin or operator of the project; never a viewer,
@@ -97,7 +97,7 @@ runtime changed after the probe). The node reports it; the checkpoint becomes
 `suspend_recovery_required`, the machine `recovery_required`, the abort
 operation `failed` with the class, and every hold and the suspend operation
 stay as they were. See the runbook entry
-[AgentsCloudCheckpointSuspendRecoveryRequired](../runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired).
+[ShapeboxCheckpointSuspendRecoveryRequired](../runbooks/alerts.md#shapeboxcheckpointsuspendrecoveryrequired).
 An unanswered Firecracker call (`undecided`) and any other error are retried
 with a fresh grant.
 
@@ -106,7 +106,7 @@ observation it was admitted on, so the node does not probe it again and the
 R4 residue disposal (slice S5b) does not take it. An admitted abort whose node
 is revoked, reboots or restarts its helper before the abort settles stays
 `suspend_aborting` the same way (alert
-[AgentsCloudCheckpointSuspendAbortStuck](../runbooks/alerts.md#agentscloudcheckpointsuspendabortstuck)).
+[ShapeboxCheckpointSuspendAbortStuck](../runbooks/alerts.md#shapeboxcheckpointsuspendabortstuck)).
 Both hold every reservation until a later slice or an installation teardown.
 
 ## Competing actions

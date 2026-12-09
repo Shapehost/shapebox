@@ -85,9 +85,9 @@ choose new numbers.
 
 | Signal | Source | What to do |
 |---|---|---|
-| `AgentsCloudNodeCAExpiring`: `agents_cloud_node_ca_remaining_seconds < 60 * 86400` for 10 min (warning) | `packaging/prometheus/control-plane-alerts.yml:110-112`; startup line `Warning: node CA … expires in N days` (`cmd/control-plane/authority.go:26`, `:157`) | Start [§2](#2-preparation) and book the maintenance window ([alert](alerts.md#agentscloudnodecaexpiring)) |
-| `AgentsCloudNodeCAExpiryCritical`: under 14 days (critical) | `packaging/prometheus/control-plane-alerts.yml:121-122` | The window must already be booked. Do not wait for this alert |
-| `AgentsCloudNodeCACannotIssue`: `agents_cloud_node_ca_can_issue_node_certificate == 0` (page) | `packaging/prometheus/control-plane-alerts.yml:134-135` | Too late for this procedure as written. See [cannot issue](alerts.md#agentscloudnodecacannotissue) |
+| `ShapeboxNodeCAExpiring`: `shapebox_node_ca_remaining_seconds < 60 * 86400` for 10 min (warning) | `packaging/prometheus/control-plane-alerts.yml:110-112`; startup line `Warning: node CA … expires in N days` (`cmd/control-plane/authority.go:26`, `:157`) | Start [§2](#2-preparation) and book the maintenance window ([alert](alerts.md#shapeboxnodecaexpiring)) |
+| `ShapeboxNodeCAExpiryCritical`: under 14 days (critical) | `packaging/prometheus/control-plane-alerts.yml:121-122` | The window must already be booked. Do not wait for this alert |
+| `ShapeboxNodeCACannotIssue`: `shapebox_node_ca_can_issue_node_certificate == 0` (page) | `packaging/prometheus/control-plane-alerts.yml:134-135` | Too late for this procedure as written. See [cannot issue](alerts.md#shapeboxnodecacannotissue) |
 
 **The hard deadline is earlier than the CA's expiry.** The issuer refuses as
 soon as the CA cannot cover a one-hour certificate (`Issuer.CanCover`,
@@ -99,8 +99,8 @@ must happen, **before `NotAfter` − 1 h of the old CA**. Leave margin: a
 teardown that is refused needs time to resolve.
 
 The container drill checked the cliff with a CA 62 minutes from expiry.
-`agents_cloud_node_ca_can_issue_node_certificate` went from 1 to 0 when
-`agents_cloud_node_ca_remaining_seconds` reached 3600. From then on enrollment
+`shapebox_node_ca_can_issue_node_certificate` went from 1 to 0 when
+`shapebox_node_ca_remaining_seconds` reached 3600. From then on enrollment
 failed, and the node printed only `node agent failed: control-plane request
 failed`. The control plane still restarted, with the startup line
 `Warning: node CA … cannot cover a node certificate …`.
@@ -193,7 +193,7 @@ openssl x509 -in NEW_DIR/ca.pem -outform DER | sha256sum   # DER hash: node_cert
 openssl x509 -noout -enddate -in NEW_DIR/ca.pem
 ```
 
-The control plane's `agents_cloud_authority_key_info{authority="node_ca"}`
+The control plane's `shapebox_authority_key_info{authority="node_ca"}`
 labels the loaded CA with the first 12 hex characters of the PEM file hash
 (`cmd/control-plane/authority.go:105`).
 
@@ -341,7 +341,7 @@ typed snapshot delete keeps the row with `state='deleted'` and its node ID
 blocks the revocation. The plan reads the database only. It is not evidence that a
 runtime stopped ([maintenance plan](../operator/upgrade.md#maintenance-plan)).
 If anything remains, resolve it now. After the revocation it can no longer be
-released ([AgentsCloudRevokedNodeHoldsCharged](alerts.md#agentscloudrevokednodeholdscharged)).
+released ([ShapeboxRevokedNodeHoldsCharged](alerts.md#shapeboxrevokednodeholdscharged)).
 
 ### 3.4 Revoke
 
@@ -363,9 +363,9 @@ leak is avoidable ([checkpoint holds block the revoke](../operator/nodes.md#chec
 `DATA/service-agent/revoked.json` exists, and `NRestarts=0`. Do not use
 `ExecMainStatus=77` as evidence
 ([what the agent does](../operator/nodes.md#what-the-node-agent-does-after-revocation)).
-`AgentsCloudFleetNodeRevoked` fires, and `AgentsCloudNodeAgentDown` fires
+`ShapeboxFleetNodeRevoked` fires, and `ShapeboxNodeAgentDown` fires
 until you remove the node's scrape target
-([alert](alerts.md#agentscloudfleetnoderevoked)). Both are expected.
+([alert](alerts.md#shapeboxfleetnoderevoked)). Both are expected.
 
 ## 4. The switch
 
@@ -392,11 +392,11 @@ recorded, for each one that has not, that you accept what happens to it below.
    `CONFIG.pre-ops36` back and restart ([§8](#8-abort-and-rollback-points-what-is-irreversible)).
 
 2. **Check the switch:**
-   - `agents_cloud_authority_key_info{authority="node_ca"}` carries the new
+   - `shapebox_authority_key_info{authority="node_ca"}` carries the new
      CA's 12-character PEM hash prefix.
-   - `agents_cloud_node_ca_remaining_seconds` is about the new CA's lifetime
+   - `shapebox_node_ca_remaining_seconds` is about the new CA's lifetime
      (three years by default), and
-     `agents_cloud_node_ca_can_issue_node_certificate` is `1`. The CA alerts
+     `shapebox_node_ca_can_issue_node_certificate` is `1`. The CA alerts
      clear, because they read the CA the control plane loaded.
    - The startup log has no `Warning: node CA` line.
 
@@ -412,7 +412,7 @@ recorded, for each one that has not, that you accept what happens to it below.
    minutes after the switch, depending on its certificate's age. That is a
    margin for work already in flight. Do not plan work in it. A node that
    drops off before its teardown leaves its holds stranded
-   ([AgentsCloudRevokedNodeHoldsCharged](alerts.md#agentscloudrevokednodeholdscharged)).
+   ([ShapeboxRevokedNodeHoldsCharged](alerts.md#shapeboxrevokednodeholdscharged)).
    Do not run `node-agent rotate` on such a node: it starts that end at once.
 
    Observed in the container drill: the forced rotation printed
@@ -641,7 +641,7 @@ Review the rest of the plan as for a first install
   shows the new CA's DER hash.
 - After at least one hour, the node has rotated under the new CA with no
   `issuer pin mismatch` in its journal, and
-  `agents_cloud_nodes_certificate_min_remaining_seconds` is healthy.
+  `shapebox_nodes_certificate_min_remaining_seconds` is healthy.
 - Qualification and the artifact policy are separate gates, as for any fresh
   node ([enrollment](../operator/nodes.md#enrollment) step 3). Settings keyed
   by node ID, such as the capacity spec (`node-capacity-set`) and the
@@ -867,7 +867,7 @@ digest, journal ranges, and the metrics named on this page.
       after, every typed command, the publication's accepted completion, an
       empty plan before revocation, the snapshot list with the deleted rows
       still listed as `deleted`, and the revocation evidence on the host.
-      `agents_cloud_storage_holds_revoked_node_disk_mib` stays 0.
+      `shapebox_storage_holds_revoked_node_disk_mib` stays 0.
 - [ ] Measure the time [§3](#3-per-node-before-the-switch) takes per node, and
       per machine for evacuation.
 - [ ] [§4](#4-the-switch): startup output, the authority metric, the CA gauges.

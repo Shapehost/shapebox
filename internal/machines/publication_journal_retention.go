@@ -244,7 +244,7 @@ func publicationCancellationRefusal(ctx context.Context, q interface {
 // tombstone whose destination identity the collector does not report
 // (SNP-09), and a revoked or silent collector asks for nothing. Such a
 // tombstone shows no deferred_reason. publication-retention and the
-// agents_cloud_publication_tombstones_stranded gauge derive the reason from
+// shapebox_publication_tombstones_stranded gauge derive the reason from
 // the collector's last report (snapshot_publication_collector_reports).
 
 // Stranded reasons derived from the collector's credential holder record

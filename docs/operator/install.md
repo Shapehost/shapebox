@@ -61,7 +61,7 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   ([request limits](request-limits.md)).
 - Create the node issuer with `shapebox node-ca-init --directory NEW_PRIVATE_DIR`.
   The CA is valid three years (`--validity-years 1|2|3` to choose); record its
-  `NotAfter` and watch the [expiry alerts](../runbooks/alerts.md#agentscloudnodecaexpiring).
+  `NotAfter` and watch the [expiry alerts](../runbooks/alerts.md#shapeboxnodecaexpiring).
   Configure `node_ca_cert_file` and `node_ca_key_file`. Runtime-enabled
   installations also need `execution_signing_key_file`: a distinct Ed25519 PKCS8
   PEM private key ([M3 preparation](../runbooks/m3-persistent-workflow-preparation.md)).

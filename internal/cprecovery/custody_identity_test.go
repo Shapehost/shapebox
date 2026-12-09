@@ -393,7 +393,7 @@ func TestScheduleConfigCustodyIdentityPath(t *testing.T) {
 
 // A run that fails before it has a verified entry compares nothing: the
 // check is skipped, reports no unexported keys, and the run's own failure is
-// the error (AgentsCloudBackupFailed covers it).
+// the error (ShapeboxBackupFailed covers it).
 func TestScheduledRunSkipsKeyIdentityWithoutVerifiedEntry(t *testing.T) {
 	root, metricsDir, etc := privateDir(t), privateDir(t), privateDir(t)
 	serverConfig := filepath.Join(etc, "server.json")
@@ -414,7 +414,7 @@ func TestScheduledRunSkipsKeyIdentityWithoutVerifiedEntry(t *testing.T) {
 		}
 	}
 	text, _ := os.ReadFile(textfile)
-	for _, line := range []string{"agents_cloud_backup_key_identity_check_configured 1\n", "agents_cloud_backup_key_identity_unexported 0\n"} {
+	for _, line := range []string{"shapebox_backup_key_identity_check_configured 1\n", "shapebox_backup_key_identity_unexported 0\n"} {
 		if !bytes.Contains(text, []byte(line)) {
 			t.Fatalf("textfile lacks %q:\n%s", line, text)
 		}
@@ -460,10 +460,10 @@ func TestBackupMetricsKeyIdentity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st := base
 			st.KeyIdentity = c.ki
-			if got := line(st, "agents_cloud_backup_key_identity_check_configured"); got != c.configured {
+			if got := line(st, "shapebox_backup_key_identity_check_configured"); got != c.configured {
 				t.Fatalf("configured = %s, want %s", got, c.configured)
 			}
-			if got := line(st, "agents_cloud_backup_key_identity_unexported"); got != c.unexport {
+			if got := line(st, "shapebox_backup_key_identity_unexported"); got != c.unexport {
 				t.Fatalf("unexported = %s, want %s", got, c.unexport)
 			}
 		})

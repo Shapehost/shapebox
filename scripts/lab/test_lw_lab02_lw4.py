@@ -330,23 +330,23 @@ class Ops10Fixture(Fixture):
         return t.replace('REFRESH_S = 35\n', 'REFRESH_S = %s\n' % getattr(self, 'refresh', 0.05))
 
     def metrics(self):
-        v = {'agents_cloud_node_helper_process_metrics_up': 1, 'agents_cloud_node_helper_max_fds': 65536, 'agents_cloud_node_helper_open_fds': 35,
-             'agents_cloud_node_helper_goroutines': 41, 'agents_cloud_node_helper_cgroup_pids': 12,
-             'agents_cloud_node_helper_cgroup_memory_bytes': 300 * MIB + 5 * MIB, 'agents_cloud_node_helper_cgroup_oom_events_total': 2,
-             'agents_cloud_node_helper_cgroup_oom_kills_total': 1, 'agents_cloud_node_host_oom_kills_total': 3}
+        v = {'shapebox_node_helper_process_metrics_up': 1, 'shapebox_node_helper_max_fds': 65536, 'shapebox_node_helper_open_fds': 35,
+             'shapebox_node_helper_goroutines': 41, 'shapebox_node_helper_cgroup_pids': 12,
+             'shapebox_node_helper_cgroup_memory_bytes': 300 * MIB + 5 * MIB, 'shapebox_node_helper_cgroup_oom_events_total': 2,
+             'shapebox_node_helper_cgroup_oom_kills_total': 1, 'shapebox_node_host_oom_kills_total': 3}
         for name, path in (('state', self.state), ('runtime', self.rt)):
             st = os.statvfs(str(path))
-            v['agents_cloud_node_filesystem_size_bytes{volume="%s"}' % name] = st.f_blocks * st.f_bsize
-            v['agents_cloud_node_filesystem_free_bytes{volume="%s"}' % name] = st.f_bavail * st.f_bsize - 10 * MIB
-            v['agents_cloud_node_filesystem_free_inodes{volume="%s"}' % name] = st.f_ffree
+            v['shapebox_node_filesystem_size_bytes{volume="%s"}' % name] = st.f_blocks * st.f_bsize
+            v['shapebox_node_filesystem_free_bytes{volume="%s"}' % name] = st.f_bavail * st.f_bsize - 10 * MIB
+            v['shapebox_node_filesystem_free_inodes{volume="%s"}' % name] = st.f_ffree
         for k, d in self.dev.items():
             v[k] = d(v[k]) if callable(d) else d
-        lines = ['# HELP x y', '# TYPE agents_cloud_node_helper_open_fds gauge', 'agents_cloud_go_goroutines 9']
+        lines = ['# HELP x y', '# TYPE shapebox_node_helper_open_fds gauge', 'shapebox_go_goroutines 9']
         lines += ['%s %s' % (k, 'NaN' if isinstance(x, float) and x != x else repr(x)) for k, x in v.items() if k not in self.missing]
-        lines += ['agents_cloud_node_helper_launches_total{path="start",outcome="success"} 4',
-                  'agents_cloud_node_helper_launch_stage_seconds_count{path="start",stage="guest_ready"} 4',
-                  'agents_cloud_node_helper_launch_stage_failures_total{path="start",stage="runtime_spawn"} 0',
-                  'agents_cloud_node_relay_bytes_total{relay="file_stream",direction="sent"} 1048576']
+        lines += ['shapebox_node_helper_launches_total{path="start",outcome="success"} 4',
+                  'shapebox_node_helper_launch_stage_seconds_count{path="start",stage="guest_ready"} 4',
+                  'shapebox_node_helper_launch_stage_failures_total{path="start",stage="runtime_spawn"} 0',
+                  'shapebox_node_relay_bytes_total{relay="file_stream",direction="sent"} 1048576']
         return '\n'.join(lines) + '\n' + self.extra
 
     def observe(self, code=0, **kw):
@@ -386,24 +386,24 @@ class Ops10(unittest.TestCase):
         self.assertEqual(len(d['comparisons']), 9 + 6)
         self.assertEqual(d['host']['open_fds'], 37)
         self.assertEqual(d['host']['max_fds'], 65536)
-        self.assertEqual(d['launch'], {'agents_cloud_node_helper_launch_stage_failures_total{path="start",stage="runtime_spawn"}': 0.0,
-                                       'agents_cloud_node_helper_launch_stage_seconds_count{path="start",stage="guest_ready"}': 4.0,
-                                       'agents_cloud_node_helper_launches_total{path="start",outcome="success"}': 4.0})
-        self.assertEqual(list(d['relay']), ['agents_cloud_node_relay_bytes_total{relay="file_stream",direction="sent"}'])
+        self.assertEqual(d['launch'], {'shapebox_node_helper_launch_stage_failures_total{path="start",stage="runtime_spawn"}': 0.0,
+                                       'shapebox_node_helper_launch_stage_seconds_count{path="start",stage="guest_ready"}': 4.0,
+                                       'shapebox_node_helper_launches_total{path="start",outcome="success"}': 4.0})
+        self.assertEqual(list(d['relay']), ['shapebox_node_relay_bytes_total{relay="file_stream",direction="sent"}'])
 
     def test_each_deviation_is_reported(self):
-        cases = [('agents_cloud_node_helper_process_metrics_up', 0, 'helper poll up'),
-                 ('agents_cloud_node_helper_max_fds', 1024, 'helper max fds'),
-                 ('agents_cloud_node_helper_open_fds', 46, 'helper open fds'),
-                 ('agents_cloud_node_helper_goroutines', 0, 'helper goroutines'),
-                 ('agents_cloud_node_helper_cgroup_pids', 17, 'helper cgroup pids'),
-                 ('agents_cloud_node_helper_cgroup_memory_bytes', 380 * MIB, 'helper cgroup memory'),
-                 ('agents_cloud_node_helper_cgroup_oom_events_total', 3, 'helper cgroup oom events'),
-                 ('agents_cloud_node_helper_cgroup_oom_kills_total', 0, 'helper cgroup oom kills'),
-                 ('agents_cloud_node_host_oom_kills_total', 4, 'host oom kills'),
-                 ('agents_cloud_node_filesystem_size_bytes{volume="runtime"}', lambda x: x + 4096, 'fs size runtime'),
-                 ('agents_cloud_node_filesystem_free_bytes{volume="state"}', lambda x: x - max(600 * MIB, x // 20), 'fs free state'),
-                 ('agents_cloud_node_filesystem_free_inodes{volume="state"}', lambda x: x + 5000 + x // 50, 'fs inodes state')]
+        cases = [('shapebox_node_helper_process_metrics_up', 0, 'helper poll up'),
+                 ('shapebox_node_helper_max_fds', 1024, 'helper max fds'),
+                 ('shapebox_node_helper_open_fds', 46, 'helper open fds'),
+                 ('shapebox_node_helper_goroutines', 0, 'helper goroutines'),
+                 ('shapebox_node_helper_cgroup_pids', 17, 'helper cgroup pids'),
+                 ('shapebox_node_helper_cgroup_memory_bytes', 380 * MIB, 'helper cgroup memory'),
+                 ('shapebox_node_helper_cgroup_oom_events_total', 3, 'helper cgroup oom events'),
+                 ('shapebox_node_helper_cgroup_oom_kills_total', 0, 'helper cgroup oom kills'),
+                 ('shapebox_node_host_oom_kills_total', 4, 'host oom kills'),
+                 ('shapebox_node_filesystem_size_bytes{volume="runtime"}', lambda x: x + 4096, 'fs size runtime'),
+                 ('shapebox_node_filesystem_free_bytes{volume="state"}', lambda x: x - max(600 * MIB, x // 20), 'fs free state'),
+                 ('shapebox_node_filesystem_free_inodes{volume="state"}', lambda x: x + 5000 + x // 50, 'fs inodes state')]
         for series, value, check in cases:
             f = Ops10Fixture(self)
             f.dev = {series: value}
@@ -421,13 +421,13 @@ class Ops10(unittest.TestCase):
         def stale_then_fresh(x):
             calls['n'] += 1
             return x if calls['n'] > 1 else 999  # the first scrape still holds an old value
-        f.dev = {'agents_cloud_node_helper_open_fds': lambda x: stale_then_fresh(37)}
+        f.dev = {'shapebox_node_helper_open_fds': lambda x: stale_then_fresh(37)}
         d = f.observe()
         self.assertTrue(d['all_match'], d['comparisons'])
-        self.assertEqual(d['first_scrape']['agents_cloud_node_helper_open_fds'], 999)
+        self.assertEqual(d['first_scrape']['shapebox_node_helper_open_fds'], 999)
         f2 = Ops10Fixture(self)
         calls['n'] = 0
-        f2.dev = {'agents_cloud_node_helper_open_fds': lambda x: 37 if calls.__setitem__('n', calls['n'] + 1) or calls['n'] == 1 else 999}
+        f2.dev = {'shapebox_node_helper_open_fds': lambda x: 37 if calls.__setitem__('n', calls['n'] + 1) or calls['n'] == 1 else 999}
         self.assertEqual(self.rows(f2.observe())['helper open fds'], 'differs')
 
     def test_a_host_change_during_the_wait_matches_the_second_host_read(self):
@@ -442,7 +442,7 @@ class Ops10(unittest.TestCase):
                 threading.Timer(0.3, lambda: pids.write_text('30\n')).start()
                 return 12
             return 30
-        f.dev = {'agents_cloud_node_helper_cgroup_pids': after_change}
+        f.dev = {'shapebox_node_helper_cgroup_pids': after_change}
         d = f.observe()
         self.assertEqual((d['host']['cgroup_pids'], d['host_after']['cgroup_pids']), (12, 30))
         self.assertEqual(self.rows(d)['helper cgroup pids'], 'match', d['comparisons'])
@@ -458,18 +458,18 @@ class Ops10(unittest.TestCase):
         def fresh_after_wait(x):
             ok = stamp.exists() and time.time() - stamp.stat().st_mtime >= 0.4
             return x if ok else 999
-        f.dev = {'agents_cloud_node_helper_cgroup_pids': fresh_after_wait}
+        f.dev = {'shapebox_node_helper_cgroup_pids': fresh_after_wait}
         d = f.observe()
-        self.assertEqual(d['first_scrape']['agents_cloud_node_helper_cgroup_pids'], 999)
+        self.assertEqual(d['first_scrape']['shapebox_node_helper_cgroup_pids'], 999)
         self.assertEqual(self.rows(d)['helper cgroup pids'], 'match', d['comparisons'])
 
     def test_within_tolerance_and_nan_and_missing(self):
         f = Ops10Fixture(self)
-        f.dev = {'agents_cloud_node_helper_open_fds': 45, 'agents_cloud_node_helper_cgroup_pids': 16,
-                 'agents_cloud_node_helper_cgroup_memory_bytes': 300 * MIB + 60 * MIB}
+        f.dev = {'shapebox_node_helper_open_fds': 45, 'shapebox_node_helper_cgroup_pids': 16,
+                 'shapebox_node_helper_cgroup_memory_bytes': 300 * MIB + 60 * MIB}
         self.assertTrue(f.observe()['all_match'])
-        f.dev = {'agents_cloud_node_helper_open_fds': float('nan')}
-        f.missing = {'agents_cloud_node_helper_goroutines'}
+        f.dev = {'shapebox_node_helper_open_fds': float('nan')}
+        f.missing = {'shapebox_node_helper_goroutines'}
         d = f.observe()
         rows = self.rows(d)
         self.assertEqual((rows['helper open fds'], rows['helper goroutines']), ('nan', 'missing'))

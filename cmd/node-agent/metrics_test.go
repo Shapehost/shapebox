@@ -47,7 +47,7 @@ func TestNodeMetricsHeartbeatWorkersInboxAndCertificate(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	m.now = func() time.Time { return now }
 	out := nodeScrape(t, m)
-	if !strings.Contains(out, "agents_cloud_node_certificate_expiry_seconds NaN") || !strings.Contains(out, `agents_cloud_node_heartbeats_total{result="failure"} 0`) || !strings.Contains(out, `agents_cloud_build_info{component="node-agent",`) {
+	if !strings.Contains(out, "shapebox_node_certificate_expiry_seconds NaN") || !strings.Contains(out, `shapebox_node_heartbeats_total{result="failure"} 0`) || !strings.Contains(out, `shapebox_build_info{component="node-agent",`) {
 		t.Fatalf("initial exposition:\n%s", out)
 	}
 	ctx := context.Background()
@@ -60,26 +60,26 @@ func TestNodeMetricsHeartbeatWorkersInboxAndCertificate(t *testing.T) {
 	report := 0
 	m.onWorkerError("exec", func() { report++ })()
 	m.workerError("lifecycle_reconcile")
-	if out := nodeScrape(t, m); strings.Contains(out, "agents_cloud_node_publication_journal_records{") {
+	if out := nodeScrape(t, m); strings.Contains(out, "shapebox_node_publication_journal_records{") {
 		t.Fatalf("journal records exported before the first publication poll:\n%s", out)
 	}
 	m.observe(fakeNodeSource{notAfter: now.Add(90 * time.Minute), commands: 3, receipt: 2, journal: 520, refused: 8, journalKnown: true})
 	m.observe(fakeNodeSource{err: errors.New("state unreadable")})
 	out = nodeScrape(t, m)
 	for _, want := range []string{
-		`agents_cloud_node_heartbeats_total{result="success"} 1`,
-		`agents_cloud_node_heartbeats_total{result="failure"} 1`,
-		`agents_cloud_node_heartbeats_total{result="degraded"} 1`,
-		`agents_cloud_node_heartbeat_duration_seconds_count 3`,
-		`agents_cloud_node_worker_errors_total{worker="exec"} 1`,
-		`agents_cloud_node_worker_errors_total{worker="lifecycle_reconcile"} 1`,
-		`agents_cloud_node_worker_errors_total{worker="terminal_relay"} 0`,
-		`agents_cloud_node_command_inbox_records{record="command"} 3`,
-		`agents_cloud_node_command_inbox_records{record="receipt"} 2`,
-		`agents_cloud_node_publication_journal_records{record="journal"} 520`,
-		`agents_cloud_node_publication_journal_records{record="retire_refused"} 8`,
-		`agents_cloud_node_certificate_expiry_seconds 5400`,
-		`agents_cloud_node_certificate_not_after_timestamp_seconds 1.8000054e+09`,
+		`shapebox_node_heartbeats_total{result="success"} 1`,
+		`shapebox_node_heartbeats_total{result="failure"} 1`,
+		`shapebox_node_heartbeats_total{result="degraded"} 1`,
+		`shapebox_node_heartbeat_duration_seconds_count 3`,
+		`shapebox_node_worker_errors_total{worker="exec"} 1`,
+		`shapebox_node_worker_errors_total{worker="lifecycle_reconcile"} 1`,
+		`shapebox_node_worker_errors_total{worker="terminal_relay"} 0`,
+		`shapebox_node_command_inbox_records{record="command"} 3`,
+		`shapebox_node_command_inbox_records{record="receipt"} 2`,
+		`shapebox_node_publication_journal_records{record="journal"} 520`,
+		`shapebox_node_publication_journal_records{record="retire_refused"} 8`,
+		`shapebox_node_certificate_expiry_seconds 5400`,
+		`shapebox_node_certificate_not_after_timestamp_seconds 1.8000054e+09`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
@@ -120,7 +120,7 @@ func TestNodeMetricsListenerServesLoopback(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(body), `agents_cloud_node_heartbeats_total{result="success"} 1`) || !strings.Contains(string(body), `agents_cloud_node_filesystem_free_bytes{volume="state"} `) {
+	if resp.StatusCode != 200 || !strings.Contains(string(body), `shapebox_node_heartbeats_total{result="success"} 1`) || !strings.Contains(string(body), `shapebox_node_filesystem_free_bytes{volume="state"} `) {
 		t.Fatal(resp.StatusCode, string(body))
 	}
 	stop()

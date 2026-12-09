@@ -211,7 +211,7 @@ Built:
    admission accounting (`usageWhere`) that only a node receipt releases: `checkpoint`
    (`machine_checkpoint_reservations`), `cold_source` (the source disk a cold recovery keeps) and
    `resume_copy` (a retry's additional copy, `additional_disk_mib>0`, not disposed, released or
-   reboot-collected). The `agents_cloud_storage_holds_revoked_node` gauge now uses the same queries
+   reboot-collected). The `shapebox_storage_holds_revoked_node` gauge now uses the same queries
    for its two kinds, so the gate and the gauge cannot drift. The gauge does not count
    `cold_source`; adding it is a metrics change left for later.
 2. **Gate.** `RevokeNode` (`internal/enrollment/store.go`) checks the administrator, takes the node
@@ -242,5 +242,5 @@ Built:
 
 Operator documentation: [nodes](../operator/nodes.md#checkpoint-holds-block-the-revoke),
 [uninstall](../operator/uninstall.md#order-typed-workload-teardown-first),
-[alert runbook](../runbooks/alerts.md#agentscloudrevokednodeholdscharged),
+[alert runbook](../runbooks/alerts.md#shapeboxrevokednodeholdscharged),
 [node CA replacement](../runbooks/node-ca-replacement.md) §3.4.

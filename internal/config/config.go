@@ -72,7 +72,7 @@ type Config struct {
 	// lie in 100..60000.
 	AuditHeadLockTimeoutMS int64 `json:"audit_head_lock_timeout_ms,omitempty"`
 	// OutboxAlertTableBytes is the outbox_events size above which
-	// AgentsCloudOutboxTableLarge fires (OPS-12 O2,
+	// ShapeboxOutboxTableLarge fires (OPS-12 O2,
 	// docs/design/outbox-retention.md §4.2). Zero (the default) sets no
 	// threshold and the alert stays off: the right size depends on the
 	// installation (design Q5). Explicit values must lie in 1 MiB..64 TiB.

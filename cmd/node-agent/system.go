@@ -93,11 +93,11 @@ func registerCgroupMetrics(r *metrics.Registry, m *nodeMetrics) error {
 		v          *atomic.Uint64
 		bit        uint32
 	}{
-		{"agents_cloud_node_helper_cgroup_oom_events_total", "memory.events oom count for the helper service cgroup subtree (NaN when unreadable).", true, &c.oom, knownOOM},
-		{"agents_cloud_node_helper_cgroup_oom_kills_total", "memory.events oom_kill count for the helper service cgroup subtree, including VMMs (NaN when unreadable).", true, &c.oomKill, knownOOMKill},
-		{"agents_cloud_node_helper_cgroup_pids", "Tasks in the helper service cgroup subtree: helper, jailers and VMMs (NaN when unreadable).", false, &c.pids, knownPids},
-		{"agents_cloud_node_helper_cgroup_memory_bytes", "memory.current of the helper service cgroup subtree (NaN when unreadable).", false, &c.memory, knownMemory},
-		{"agents_cloud_node_host_oom_kills_total", "Kernel-wide OOM kills from /proc/vmstat (NaN when unreadable).", true, &c.hostOOMKill, knownHostOOMKill},
+		{"shapebox_node_helper_cgroup_oom_events_total", "memory.events oom count for the helper service cgroup subtree (NaN when unreadable).", true, &c.oom, knownOOM},
+		{"shapebox_node_helper_cgroup_oom_kills_total", "memory.events oom_kill count for the helper service cgroup subtree, including VMMs (NaN when unreadable).", true, &c.oomKill, knownOOMKill},
+		{"shapebox_node_helper_cgroup_pids", "Tasks in the helper service cgroup subtree: helper, jailers and VMMs (NaN when unreadable).", false, &c.pids, knownPids},
+		{"shapebox_node_helper_cgroup_memory_bytes", "memory.current of the helper service cgroup subtree (NaN when unreadable).", false, &c.memory, knownMemory},
+		{"shapebox_node_host_oom_kills_total", "Kernel-wide OOM kills from /proc/vmstat (NaN when unreadable).", true, &c.hostOOMKill, knownHostOOMKill},
 	} {
 		d := d
 		fn := func() float64 { return c.load(d.v, d.bit) }

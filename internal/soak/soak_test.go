@@ -371,12 +371,12 @@ func (f *fakeCluster) cpMetrics() string {
 			vec.With(values...).Set(v)
 		}
 	}
-	g("agents_cloud_capacity_reserved_machines", nil, nil, float64(reserved))
-	g("agents_cloud_machines", []string{"state"}, []string{"running"}, float64(running))
-	g("agents_cloud_storage_holds", []string{"kind"}, []string{"snapshot"}, float64(holds))
-	g("agents_cloud_process_open_fds", nil, nil, 20+f.leakFDsPerAction*float64(f.actions.Load()))
-	g("agents_cloud_go_goroutines", nil, nil, 30)
-	h := r.MustHistogram(metrics.Opts{Name: "agents_cloud_operation_step_duration_seconds", Help: "h", Labels: []string{"op_class", "step", "outcome"}}, []float64{1, 10, 60})
+	g("shapebox_capacity_reserved_machines", nil, nil, float64(reserved))
+	g("shapebox_machines", []string{"state"}, []string{"running"}, float64(running))
+	g("shapebox_storage_holds", []string{"kind"}, []string{"snapshot"}, float64(holds))
+	g("shapebox_process_open_fds", nil, nil, 20+f.leakFDsPerAction*float64(f.actions.Load()))
+	g("shapebox_go_goroutines", nil, nil, 30)
+	h := r.MustHistogram(metrics.Opts{Name: "shapebox_operation_step_duration_seconds", Help: "h", Labels: []string{"op_class", "step", "outcome"}}, []float64{1, 10, 60})
 	for i := int64(0); i < f.actions.Load(); i++ {
 		h.With("create", "total", "succeeded").Observe(5)
 	}
@@ -469,7 +469,7 @@ func TestCleanRunPassesAndDrains(t *testing.T) {
 	}
 	var step *LatencyStats
 	for i := range rep.Latencies {
-		if rep.Latencies[i].Family == "agents_cloud_operation_step_duration_seconds" {
+		if rep.Latencies[i].Family == "shapebox_operation_step_duration_seconds" {
 			step = &rep.Latencies[i]
 		}
 	}
@@ -679,7 +679,7 @@ func TestMissingLeakEvidenceFails(t *testing.T) {
 	now := time.Now().UTC()
 	info := RunInfo{RunID: "r", Started: now, Tolerances: Tolerances{OpenFDs: 1, Goroutines: 1, ActionFailure: 0.5, ScrapeFailure: 0.5}}
 	events := []Event{{Time: now, Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1}}
-	cp := map[string]float64{"agents_cloud_capacity_reserved_machines": 0}
+	cp := map[string]float64{"shapebox_capacity_reserved_machines": 0}
 	sample := func(target, phase string, ok bool, v map[string]float64) Sample {
 		return Sample{Time: now, Target: target, Phase: phase, OK: ok, Values: v}
 	}
@@ -690,7 +690,7 @@ func TestMissingLeakEvidenceFails(t *testing.T) {
 		t.Fatalf("missing final sample must fail: %+v\n%s", c, Markdown(rep))
 	}
 	// A run whose targets never export control-plane accounting cannot pass.
-	node := map[string]float64{"agents_cloud_process_open_fds": 10}
+	node := map[string]float64{"shapebox_process_open_fds": 10}
 	rep = Evaluate(info, []Sample{sample("node", PhaseBaseline, true, node), sample("node", PhaseSteady, true, node), sample("node", PhaseFinal, true, node)}, events)
 	if c := check(rep, "control_plane_accounting"); rep.Pass || c == nil || c.Status != "fail" {
 		t.Fatalf("missing accounting must fail: %+v\n%s", c, Markdown(rep))
@@ -760,8 +760,8 @@ func TestLeakAfterIdleBaselineFails(t *testing.T) {
 	sample := func(phase string, v map[string]float64) Sample {
 		return Sample{Time: now, Target: "cp", Phase: phase, OK: true, Values: v}
 	}
-	idle := map[string]float64{"agents_cloud_capacity_reserved_machines": 0, `agents_cloud_operations{status="succeeded",type="create"}`: 3}
-	leaked := map[string]float64{"agents_cloud_capacity_reserved_machines": 0, `agents_cloud_operations{status="succeeded",type="create"}`: 5, `agents_cloud_operations{status="running",type="create"}`: 1, `agents_cloud_sessions_active{kind="terminal"}`: 2}
+	idle := map[string]float64{"shapebox_capacity_reserved_machines": 0, `shapebox_operations{status="succeeded",type="create"}`: 3}
+	leaked := map[string]float64{"shapebox_capacity_reserved_machines": 0, `shapebox_operations{status="succeeded",type="create"}`: 5, `shapebox_operations{status="running",type="create"}`: 1, `shapebox_sessions_active{kind="terminal"}`: 2}
 	rep := Evaluate(info, []Sample{sample(PhaseBaseline, idle), sample(PhaseSteady, idle), sample(PhaseFinal, leaked)}, events)
 	for _, name := range []string{"active_operations", "active_sessions"} {
 		if c := check(rep, name); rep.Pass || c == nil || c.Status != "fail" || c.Baseline != 0 {
@@ -769,7 +769,7 @@ func TestLeakAfterIdleBaselineFails(t *testing.T) {
 		}
 	}
 	// Work that was active at baseline and finished drops its series: pass.
-	busy := map[string]float64{"agents_cloud_capacity_reserved_machines": 0, `agents_cloud_operations{status="running",type="create"}`: 1}
+	busy := map[string]float64{"shapebox_capacity_reserved_machines": 0, `shapebox_operations{status="running",type="create"}`: 1}
 	rep = Evaluate(info, []Sample{sample(PhaseBaseline, busy), sample(PhaseSteady, idle), sample(PhaseFinal, idle)}, events)
 	if c := check(rep, "active_operations"); !rep.Pass || c == nil || c.Status != "pass" || c.Final != 0 {
 		t.Fatalf("drained operations must pass: %+v\n%s", c, Markdown(rep))

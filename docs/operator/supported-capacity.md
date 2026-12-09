@@ -55,9 +55,9 @@ Each value is per node, for the workload above.
 | Create to running, p99 | Client-observed time from the create request to the machine reported `running` | the `create` event p99 in each tenant's `report.json` (worst tenant) | measured × 2, rounded up to the second | pending LW7 measurement |
 | Suspend, p99 | Client-observed time from suspend to `suspended` | the `suspend` event p99 (a `checkpoint_cycle` pick records it, `internal/soak/runner.go:559-570`) | measured × 2 | pending LW7 measurement |
 | Resume, p99 | Client-observed time from resume to `running` | the `resume` event p99 | measured × 2 | pending LW7 measurement |
-| Control-plane API p99 per route class | Server-side request latency, by `route_class` | `agents_cloud_http_request_duration_seconds` on the control-plane target (`docs/observability.md:76`). The bucket upper bound is reported, so the value is conservative | measured × 2 | pending LW7 measurement |
-| Control-plane and node-agent memory | Resident memory at the proposed load, and the alert threshold above it | peak of `agents_cloud_process_resident_memory_bytes` per target | alert at 1.5 × peak | pending LW7 measurement |
-| GC pause p99 | Go GC pause p99 of each process | the final sample of `agents_cloud_go_gc_pause_p99_seconds` (the report keeps no worst sample) | the soak tolerance, if the measured value is below it | pending LW7 measurement |
+| Control-plane API p99 per route class | Server-side request latency, by `route_class` | `shapebox_http_request_duration_seconds` on the control-plane target (`docs/observability.md:76`). The bucket upper bound is reported, so the value is conservative | measured × 2 | pending LW7 measurement |
+| Control-plane and node-agent memory | Resident memory at the proposed load, and the alert threshold above it | peak of `shapebox_process_resident_memory_bytes` per target | alert at 1.5 × peak | pending LW7 measurement |
+| GC pause p99 | Go GC pause p99 of each process | the final sample of `shapebox_go_gc_pause_p99_seconds` (the report keeps no worst sample) | the soak tolerance, if the measured value is below it | pending LW7 measurement |
 | Soak concurrency (LW11) | The load the 72 h soak runs at | derived from the two rows above it | proposed tenants and machines, `workers` 2 each | pending LW7 measurement |
 
 ## What this page will not cover

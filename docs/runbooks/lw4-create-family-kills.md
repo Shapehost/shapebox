@@ -186,7 +186,7 @@ cat "$H/supervisor/cgroup.freeze"
 
 1. [M3 fresh cycle §A.1–A.4](m3-lab02-fresh-cycle.md#a-pre-checks-before-each-lab-window)
    with release N's boot ID and node ID. Parent comparison before.
-2. P-2. Record CP reservations (`agents_cloud_capacity_reserved`,
+2. P-2. Record CP reservations (`shapebox_capacity_reserved`,
    `docs/observability.md:81`) as **C0**.
 3. One uninterrupted create and delete per network mode. Record the time
    between the first and the last record (the window each kill point has),
@@ -309,13 +309,13 @@ send "$E/l2-balloon" "$E/l2-balloon.sh"   # blocks for the fill and HOLD_S; star
 | --- | --- | --- |
 | L.1 | Before: no fixture machine runs. Read set (§B) and `ops10` (§O) once. Record `T` and its inputs | — |
 | L.2 control | Balloon `LEAVE_MIB = T + 1024`, `HOLD_S = 300`. While it holds (`held_from` in its output, or 60 s after the send), create and start `ML2` (fresh `--request`) | receipt `"verdict":"held"`, `samples_min_mib` ≥ `T`; `ML2` reaches `running`. This shows the balloon alone does not block a create. Stop and delete `ML2` after the balloon ends |
-| L.3 refusal | Balloon `LEAVE_MIB = T − 512`, `HOLD_S = 600`. While it holds, create and start `ML3`. Watch it for 5 minutes | the balloon's `samples_max_mib` < `T` for the whole hold. The helper journal shows the start refused, with its exact text recorded (`smoke busy` from fleet admission, or `persistent runtime requires …MiB available memory`). The §B read set shows no `$WS/fleet/<OP>.json`, no start intent, no `ac-persistent-<OP>`, no cgroup leaf and no VMM. `ML3` is never `running` during the hold. `agents_cloud_node_helper_launches_total` does not change (§O.3) |
+| L.3 refusal | Balloon `LEAVE_MIB = T − 512`, `HOLD_S = 600`. While it holds, create and start `ML3`. Watch it for 5 minutes | the balloon's `samples_max_mib` < `T` for the whole hold. The helper journal shows the start refused, with its exact text recorded (`smoke busy` from fleet admission, or `persistent runtime requires …MiB available memory`). The §B read set shows no `$WS/fleet/<OP>.json`, no start intent, no `ac-persistent-<OP>`, no cgroup leaf and no VMM. `ML3` is never `running` during the hold. `shapebox_node_helper_launches_total` does not change (§O.3) |
 | L.4 | After the balloon frees (`after_mib` back near L.1's value) | the node's retry starts `ML3` within 5 minutes (`running`). If the CP records a failed start instead, record it. That is acceptable for LNX-04 only if compute was released and nothing launched during the hold |
 | L.5 | Delete `ML3`. Run the §C step-8 admission check and the read set | full cleanup, as §C step 7 |
 
 Stop: a VMM launched for `ML3` while the balloon held `MemAvailable` under
 `T`; a balloon exit 4 (`floor`, `fault`, `interrupted`); any OOM kill of a
-process other than the balloon (`agents_cloud_node_host_oom_kills_total` rose,
+process other than the balloon (`shapebox_node_host_oom_kills_total` rose,
 and the kernel log names another process); the CP or PostgreSQL on lab02
 failing a request during the hold. If the refusal came from
 `ErrAncestorCapacity` (a cgroup `memory.max`, logged as such), record it as
@@ -357,10 +357,10 @@ reviewed node configuration change before the window.
 | Step | When | Pass |
 | --- | --- | --- |
 | O.1 baseline | before §A.3 | `all_match` true. Every row is `match` (helper poll up, max fds exact, open fds, cgroup pids and memory within tolerance, OOM counters and filesystem sizes exact, free bytes and inodes within tolerance) |
-| O.2 launch stages | before and after §A.3's first uninterrupted create | `agents_cloud_node_helper_launches_total{path="start",outcome="success"}` +1. Each `…_launch_stage_seconds_count{path="start",stage=…}` the start path entered +1 (record which stages moved). No `…_launch_stage_failures_total` series moved |
+| O.2 launch stages | before and after §A.3's first uninterrupted create | `shapebox_node_helper_launches_total{path="start",outcome="success"}` +1. Each `…_launch_stage_seconds_count{path="start",stage=…}` the start path entered +1 (record which stages moved). No `…_launch_stage_failures_total` series moved |
 | O.3 refusal is not a launch | before and after L.3 | no launch, stage or failure series moved: fleet admission refuses before the launch is timed |
 | O.4 helper restart | within 60 s after the helper is `active` again after the first §C helper kill | `all_match` true for the new helper process; no `launches_total` series went down (the node adds the new helper's counts, [helper-side metrics](../observability.md#helper-side-metrics)) |
-| O.5 relay | before and after one `shapebox user file-upload` of a 1 MiB file to a running fixture machine | the `agents_cloud_node_relay_bytes_total{relay="file_stream",…}` series together rose by at least 1,048,576; `agents_cloud_node_relay_connections{relay="file_stream"}` is back at its O.5-before value |
+| O.5 relay | before and after one `shapebox user file-upload` of a 1 MiB file to a running fixture machine | the `shapebox_node_relay_bytes_total{relay="file_stream",…}` series together rose by at least 1,048,576; `shapebox_node_relay_connections{relay="file_stream"}` is back at its O.5-before value |
 | O.6 end | after teardown | `all_match` true |
 
 A `differs`, `nan` or `missing` row is an OPS-10 finding. Record it with both
@@ -436,5 +436,5 @@ reviewed [`lab-create-kill`](lw4-create-kill-tool.md) tool.
 | File | SHA-256 |
 | --- | --- |
 | `scripts/lab/lw_lab02/lw4-mem-balloon.sh` (mutating, lab fault injection) | `395d2925093d76fd0680950233f7fb74152067994f53fba679ba81127deb792f` |
-| `scripts/lab/lw_lab02/lw4-ops10-observe.sh` (read-only) | `ca6a9a1286b63b3543ddc0be9a4bb07656c0af09702f5feb56483eab4965f1eb` |
-| `scripts/lab/test_lw_lab02_lw4.py` (tests) | `1fd85b978ed44751a0ba5bbebf2d9e74280964896038c99f6251056e4cc0093d` |
+| `scripts/lab/lw_lab02/lw4-ops10-observe.sh` (read-only) | `6eaebdd48ee7d4034e32b83fe6fbd34c3add2b7a7db6b8806927d74b1fa58054` |
+| `scripts/lab/test_lw_lab02_lw4.py` (tests) | `3b6128dde74c5a268cfc9f745845046a8fbb590dec68f11b15a57d994204c0b0` |

@@ -5,7 +5,7 @@
 // lower cap. A label combination that would exceed either cap, or that carries
 // an invalid label value, is refused: the caller receives a nil handle whose
 // methods are no-ops and the refusal is counted in
-// agents_cloud_metrics_series_refused_total. Callers must still restrict label
+// shapebox_metrics_series_refused_total. Callers must still restrict label
 // values to small fixed enumerations; the caps are a backstop, not a design.
 package metrics
 
@@ -91,8 +91,8 @@ func NewRegistry(maxSeries int) *Registry {
 		maxSeries = DefaultMaxSeries
 	}
 	r := &Registry{families: map[string]family{}, maxSeries: int64(maxSeries)}
-	r.mustRegisterFunc("agents_cloud_metrics_series_refused_total", "Label combinations refused by series caps or label validation.", "counter", func() float64 { return float64(r.refused.Load()) })
-	r.mustRegisterFunc("agents_cloud_metrics_series", "Series currently held by this registry.", "gauge", func() float64 { return float64(r.series.Load()) })
+	r.mustRegisterFunc("shapebox_metrics_series_refused_total", "Label combinations refused by series caps or label validation.", "counter", func() float64 { return float64(r.refused.Load()) })
+	r.mustRegisterFunc("shapebox_metrics_series", "Series currently held by this registry.", "gauge", func() float64 { return float64(r.series.Load()) })
 	return r
 }
 

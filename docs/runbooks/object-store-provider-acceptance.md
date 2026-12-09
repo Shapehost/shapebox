@@ -113,14 +113,14 @@ the TLS mode (above).
    (`internal/nodeclient/client.go:62`). Both settings require
    `publication_reconciliation` (`internal/nodeclient/client.go:278`). This is
    a reviewed config change and node restart, done before the window.
-3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
+3. Read `shapebox_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for
    versioning, and 1 or 0 for object lock matching OBJ-3, never -1.
 4. Negative: the test administrator suspends versioning on `PUB`. The node
    re-checks only once an hour (`cmd/node-agent/bucket_protection.go:23`), so
    keep versioning suspended until the gauge reads 0 (at most about 65
    minutes; if it has not changed by then, stop and report). Pass: the gauge
-   reads 0, the input of `AgentsCloudNodePublicationBucketVersioningNotEnabled`
+   reads 0, the input of `ShapeboxNodePublicationBucketVersioningNotEnabled`
    holds for its 15 minutes (`packaging/prometheus/node-agent-alerts.yml:187-188`;
    the gauge stays 0 until the next hourly check after re-enabling), and the
    node keeps publishing. While versioning is suspended, a delete removes the
@@ -251,8 +251,8 @@ tests on a fake tree only; none has run on any host:
     … counted=5` once; the restore operation ends `failed` with
     `failure.class` `integrity_mismatch`, the machine `deleted`, and the
     reservation, staging and publication reference are released. The control
-    plane's `agents_cloud_publication_restore_failures_terminal_recent`
-    rises and `AgentsCloudPublicationRestoreFailedTerminally` fires. Before:
+    plane's `shapebox_publication_restore_failures_terminal_recent`
+    rises and `ShapeboxPublicationRestoreFailedTerminally` fires. Before:
     `pending` until an operator abort.
 - **A7.** Chunks are created with `If-None-Match: *`
   (`internal/snapshotstore/s3.go:262`). The publication journal is written by
@@ -336,16 +336,16 @@ obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "
    `Publication restore failed: operation=<M6's restore operation>
    class=integrity_mismatch attempt=1 …` exactly once; the integrity error
    text itself is never logged. And
-   `agents_cloud_node_worker_errors_total{worker="publication_restore"}`
-   rises. The node's `agents_cloud_node_helper_call_duration_seconds` shows no
+   `shapebox_node_worker_errors_total{worker="publication_restore"}`
+   rises. The node's `shapebox_node_helper_call_duration_seconds` shows no
    new `publication_restore_seal` call, and the helper journal no runtime start
    for `M6`'s operation. Run the LW4 read set
    ([LW4 §B](lw4-create-family-kills.md#b-names-and-reads)): no VMM, no
    namespace and no cgroup leaf exist for it.
 7. Abort: `shapebox user publication-restore-abort --project $P6 --machine $M6
    --request a6-abort`. Pass: the abort completes. The machine's compute and
-   the restore staging are released: `agents_cloud_capacity_reserved` and
-   `agents_cloud_storage_holds{kind="restore_staging"}` return to their values
+   the restore staging are released: `shapebox_capacity_reserved` and
+   `shapebox_storage_holds{kind="restore_staging"}` return to their values
    from before step 5. The publication stays `verified` with its remote
    charge (A1's rule).
 8. Repair (`MODE=repair`, same values and confirmation). Pass: exit 0,

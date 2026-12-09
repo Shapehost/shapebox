@@ -453,11 +453,11 @@ func TestSEC74PreviewCertificateMetrics(t *testing.T) {
 	m := clockedMetrics(t, &now)
 	m.previewCert.now = func() time.Time { return now }
 	const (
-		notAfter  = "agents_cloud_preview_certificate_not_after_timestamp_seconds"
-		remaining = "agents_cloud_preview_certificate_remaining_seconds"
-		success   = "agents_cloud_preview_certificate_last_reload_success_timestamp_seconds"
-		failure   = "agents_cloud_preview_certificate_last_reload_failure_timestamp_seconds"
-		failing   = "agents_cloud_preview_certificate_reload_failing"
+		notAfter  = "shapebox_preview_certificate_not_after_timestamp_seconds"
+		remaining = "shapebox_preview_certificate_remaining_seconds"
+		success   = "shapebox_preview_certificate_last_reload_success_timestamp_seconds"
+		failure   = "shapebox_preview_certificate_last_reload_failure_timestamp_seconds"
+		failing   = "shapebox_preview_certificate_reload_failing"
 	)
 	for _, name := range []string{notAfter, remaining, success, failure, failing} {
 		if v := gaugeValue(t, exposition(t, m), name); !math.IsNaN(v) {
@@ -518,11 +518,11 @@ func TestSEC74PreviewAlertRulesOnExportedValues(t *testing.T) {
 	}{
 		{"fresh", 90 * day, false, ""},
 		{"exactly 21 days", 21 * day, false, ""},
-		{"just under 21 days", 21*day - time.Second, false, "AgentsCloudPreviewCertificateExpiring"},
-		{"exactly 7 days", 7 * day, false, "AgentsCloudPreviewCertificateExpiring"},
-		{"just under 7 days", 7*day - time.Second, false, "AgentsCloudPreviewCertificateExpiring AgentsCloudPreviewCertificateExpiryCritical"},
-		{"expired", -day, false, "AgentsCloudPreviewCertificateExpiring AgentsCloudPreviewCertificateExpiryCritical"},
-		{"refused reload", 60 * day, true, "AgentsCloudPreviewCertificateReloadFailing"},
+		{"just under 21 days", 21*day - time.Second, false, "ShapeboxPreviewCertificateExpiring"},
+		{"exactly 7 days", 7 * day, false, "ShapeboxPreviewCertificateExpiring"},
+		{"just under 7 days", 7*day - time.Second, false, "ShapeboxPreviewCertificateExpiring ShapeboxPreviewCertificateExpiryCritical"},
+		{"expired", -day, false, "ShapeboxPreviewCertificateExpiring ShapeboxPreviewCertificateExpiryCritical"},
+		{"refused reload", 60 * day, true, "ShapeboxPreviewCertificateReloadFailing"},
 	} {
 		now := pair.notAfter.Add(-k.left)
 		m := clockedMetrics(t, &now)
@@ -532,18 +532,18 @@ func TestSEC74PreviewAlertRulesOnExportedValues(t *testing.T) {
 			c.Reload()
 		}
 		reportPreviewCertificate(&bytes.Buffer{}, m, c, now)
-		if got := strings.Join(alertsFiring(t, rules, exposition(t, m), "AgentsCloudPreviewCertificate"), " "); got != k.want {
+		if got := strings.Join(alertsFiring(t, rules, exposition(t, m), "ShapeboxPreviewCertificate"), " "); got != k.want {
 			t.Errorf("%s: firing %q, want %q", k.name, got, k.want)
 		}
 	}
 	// Without the gateway nothing fires.
 	now := time.Now()
-	if got := alertsFiring(t, rules, exposition(t, clockedMetrics(t, &now)), "AgentsCloudPreviewCertificate"); len(got) != 0 {
+	if got := alertsFiring(t, rules, exposition(t, clockedMetrics(t, &now)), "ShapeboxPreviewCertificate"); len(got) != 0 {
 		t.Fatal("preview alerts fire without the gateway", got)
 	}
 	n := 0
 	for _, r := range rules {
-		if strings.HasPrefix(r.Alert, "AgentsCloudPreviewCertificate") {
+		if strings.HasPrefix(r.Alert, "ShapeboxPreviewCertificate") {
 			n++
 		}
 	}

@@ -799,7 +799,7 @@ commands changed. No migration and no wire change.
   Compose initializer's CA are three years too. **An existing CA keeps its own
   date:** nothing rewrites `ca.pem` or `ca-key.pem`, `node-ca-init` still
   refuses an existing directory, and the 60-day and 14-day expiry alerts
-  ([alerts](../runbooks/alerts.md#agentscloudnodecaexpiring)) are unchanged.
+  ([alerts](../runbooks/alerts.md#shapeboxnodecaexpiring)) are unchanged.
   An installation made before this change still reaches its one-year expiry
   and needs the [node CA replacement](../runbooks/node-ca-replacement.md)
   before it; the replacement's new CA then lasts three years.

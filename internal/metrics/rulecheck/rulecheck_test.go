@@ -14,7 +14,7 @@ const sample = `# leading comment
 groups:
   - name: example
     rules:
-      - alert: AgentsCloudExampleHigh
+      - alert: ShapeboxExampleHigh
         expr: |
           sum by (job, instance) (rate(example_requests_total{status_class="5xx"}[5m]))
             / sum by (job, instance) (rate(example_requests_total[5m])) > 0.05
@@ -27,7 +27,7 @@ groups:
           description: 'It''s high: {{ $value }}'
           runbook_url: docs/runbooks/alerts.md#example-high
 
-      - alert: AgentsCloudExampleDown
+      - alert: ShapeboxExampleDown
         expr: up{job="example"} == 0
         for: 2m
         labels:
@@ -41,7 +41,7 @@ groups:
           runbook_url: docs/runbooks/alerts.md#example-down
 `
 
-const sampleRunbook = "# Alerts\n\n## Example high\n\n`AgentsCloudExampleHigh` fires.\n\n## Example down\n\nAgentsCloudExampleDown.\n"
+const sampleRunbook = "# Alerts\n\n## Example high\n\n`ShapeboxExampleHigh` fires.\n\n## Example down\n\nShapeboxExampleDown.\n"
 
 func fixture(t *testing.T) (string, []metrics.FamilyInfo) {
 	root := t.TempDir()
@@ -62,7 +62,7 @@ func TestParseAndCheckSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rules) != 2 || rules[0].Alert != "AgentsCloudExampleHigh" || rules[1].For != "2m" {
+	if len(rules) != 2 || rules[0].Alert != "ShapeboxExampleHigh" || rules[1].For != "2m" {
 		t.Fatalf("rules %+v", rules)
 	}
 	if !strings.Contains(rules[0].Expr, "\n  / sum") || rules[0].Annotations["summary"] != `Example "quoted" summary` || rules[0].Annotations["description"] != "It's high: {{ $value }}" || rules[1].Annotations["description"] != "folded text" {
@@ -100,7 +100,7 @@ func TestSelectors(t *testing.T) {
 
 func TestCheckFindsDrift(t *testing.T) {
 	root, families := fixture(t)
-	base := Rule{File: "x.yml", Alert: "AgentsCloudExampleHigh", Expr: `example_requests_total > 0`, For: "5m",
+	base := Rule{File: "x.yml", Alert: "ShapeboxExampleHigh", Expr: `example_requests_total > 0`, For: "5m",
 		Labels:      map[string]string{"severity": "warning", "component": "example"},
 		Annotations: map[string]string{"summary": "s", "description": "d", "runbook_url": "docs/runbooks/alerts.md#example-high"}}
 	opts := Options{Component: "example", Job: "example", RepoRoot: root, Shared: map[string]bool{"example_seconds_count": true}}
@@ -210,7 +210,7 @@ func TestCheckAgainstExposition(t *testing.T) {
 	}
 	opts := Options{Component: "example", Job: "example", RepoRoot: root, Shared: map[string]bool{}, Exposition: []byte(b.String())}
 	rule := func(expr string) Rule {
-		return Rule{File: "x.yml", Alert: "AgentsCloudExampleHigh", Expr: expr, For: "5m",
+		return Rule{File: "x.yml", Alert: "ShapeboxExampleHigh", Expr: expr, For: "5m",
 			Labels:      map[string]string{"severity": "warning", "component": "example"},
 			Annotations: map[string]string{"summary": "s", "description": "d", "runbook_url": "docs/runbooks/alerts.md#example-high"}}
 	}

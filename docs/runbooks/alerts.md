@@ -22,19 +22,19 @@ rendered them.
 ## Setup
 
 1. Enable the control-plane listener (`"metrics": {"listen": "127.0.0.1:9464"}`)
-   and scrape it with `job="agents-cloud-control-plane"`. A scraper on another
+   and scrape it with `job="shapebox-control-plane"`. A scraper on another
    host needs `"allow_non_loopback": true` on a protected scrape network; the
    listener is plain HTTP without authentication.
 2. Enable the node listener (`"metrics_listen": "127.0.0.1:9465"`) on every
    node. It is loopback-only with no override, so scrape it **on the node
-   host** with `job="agents-cloud-node-agent"`, for example with a Prometheus
+   host** with `job="shapebox-node-agent"`, for example with a Prometheus
    in agent mode that remote-writes to the central server. Add the helper
    storage roots with `metrics_filesystems` so the disk alerts see them
    ([node agent](../observability.md#node-agent)).
 3. Load both rule files. The job names are part of the rules: `up`
    selectors and the selectors on families every component exports
-   (`agents_cloud_process_*`, `agents_cloud_go_*`, `agents_cloud_build_info`,
-   `agents_cloud_metrics_series*`) name them. If you use other job names,
+   (`shapebox_process_*`, `shapebox_go_*`, `shapebox_build_info`,
+   `shapebox_metrics_series*`) name them. If you use other job names,
    change them in both files.
 4. For the [scheduled control-plane backup](control-plane-backup-schedule.md)
    (OPS-03), set `metrics_textfile` in its schedule configuration, expose that
@@ -47,21 +47,21 @@ rendered them.
    the same job names as the rules.
 6. Optionally set `outbox_alert_table_bytes` in the control-plane
    configuration to turn on
-   [AgentsCloudOutboxTableLarge](#agentscloudoutboxtablelarge). It has no
+   [ShapeboxOutboxTableLarge](#shapeboxoutboxtablelarge). It has no
    default, and the rule stays silent while it is unset.
 
 ```yaml
 # prometheus.yml (central server)
 rule_files:
-  - /etc/prometheus/agents-cloud/control-plane-alerts.yml
-  - /etc/prometheus/agents-cloud/node-agent-alerts.yml
-  - /etc/prometheus/agents-cloud/backup-alerts.yml
+  - /etc/prometheus/shapebox/control-plane-alerts.yml
+  - /etc/prometheus/shapebox/node-agent-alerts.yml
+  - /etc/prometheus/shapebox/backup-alerts.yml
 scrape_configs:
-  - job_name: agents-cloud-control-plane
+  - job_name: shapebox-control-plane
     static_configs:
       - targets: ["127.0.0.1:9464"]
 # On each node, a Prometheus in agent mode scrapes job_name
-# agents-cloud-node-agent at 127.0.0.1:9465 and remote-writes it here.
+# shapebox-node-agent at 127.0.0.1:9465 and remote-writes it here.
 ```
 
 `runbook_url` annotations are repository paths
@@ -73,8 +73,8 @@ Severity `critical` means a tenant-visible outage or one that is imminent
 operator within the working day.
 
 Some conditions have no product remedy today and keep their alert firing
-until an operator acts outside the product (`AgentsCloudCheckpointRetirementStuck`,
-`AgentsCloudRevokedNodeHoldsCharged`, and the fleet node alerts for a node
+until an operator acts outside the product (`ShapeboxCheckpointRetirementStuck`,
+`ShapeboxRevokedNodeHoldsCharged`, and the fleet node alerts for a node
 abandoned without a revoke). Once the evidence is recorded and the case is
 escalated, silence that alert in Alertmanager with an expiry and a link to
 the escalation, rather than editing the rule.
@@ -88,25 +88,25 @@ the escalation, rather than editing the rule.
   [installed DR drill](control-plane-dr-drill.md) is a manual procedure with
   no metric ([OPS-03](../security/findings-register.md#ops-03)).
 - **`/readyz`.** No rule probes it; Prometheus cannot without a blackbox
-  exporter. From inside the control plane, `AgentsCloudDatabaseSnapshotStale`
-  covers an unreachable database and `AgentsCloudDatabaseReadOnly` the
+  exporter. From inside the control plane, `ShapeboxDatabaseSnapshotStale`
+  covers an unreachable database and `ShapeboxDatabaseReadOnly` the
   read-only condition `/readyz` also refuses.
 - **Migration drift while running.** The control plane applies migrations at
   start and refuses to start on a schema it cannot reconcile, so drift shows
-  as `AgentsCloudControlPlaneDown`. `shapebox diagnostics --offline` does not
+  as `ShapeboxControlPlaneDown`. `shapebox diagnostics --offline` does not
   check the schema; run `shapebox diagnostics` (it reports `schema:
   current|incomplete|drift|unknown`).
 - **Host disk outside the node volumes.** The control-plane host and any
   path not in `metrics_filesystems` need a host exporter.
 - **The execution signing key and the server TLS certificate.** The
   execution key is a bare Ed25519 key with no validity period, so there is
-  nothing to expire; `agents_cloud_authority_key_info{authority="execution_signing"}`
+  nothing to expire; `shapebox_authority_key_info{authority="execution_signing"}`
   only shows which `key_id` is loaded. Nothing measures the control plane's
   own TLS certificate (`tls_cert_file`) or the server CA nodes pin; check
   those with `openssl x509 -enddate`. The node CA is covered by
-  [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring) and the preview
+  [ShapeboxNodeCAExpiring](#shapeboxnodecaexpiring) and the preview
   certificate by
-  [AgentsCloudPreviewCertificateExpiring](#agentscloudpreviewcertificateexpiring).
+  [ShapeboxPreviewCertificateExpiring](#shapeboxpreviewcertificateexpiring).
 - **Launch stage failures and slow stages, relay traffic.** The helper's
   launch stage and relay byte metrics ([OPS-10](../security/findings-register.md#ops-10))
   have dashboards but no alert rule. Their thresholds depend on the image,
@@ -127,25 +127,25 @@ chart these families too):
 
 | Question | Query |
 | --- | --- |
-| Node states | `agents_cloud_nodes` |
-| Silent nodes | `agents_cloud_nodes_heartbeat_stale` |
-| Shortest certificate lifetime | `agents_cloud_nodes_certificate_min_remaining_seconds` |
-| Host-stack guard | `agents_cloud_nodes_host_stack` |
-| API 5xx ratio | `sum(rate(agents_cloud_http_requests_total{status_class="5xx"}[5m])) / sum(rate(agents_cloud_http_requests_total[5m]))` |
-| API p99 by route class | `histogram_quantile(0.99, sum by (le, route_class) (rate(agents_cloud_http_request_duration_seconds_bucket[5m])))` |
-| Operation p95 by class | `histogram_quantile(0.95, sum by (le, op_class) (rate(agents_cloud_operation_step_duration_seconds_bucket{step="total"}[30m])))` |
-| Failed operations | `agents_cloud_operations{status="failed"}` |
-| Machines needing recovery | `agents_cloud_machines{state=~"recovery_required\|resume_refused"}` |
-| Checkpoints by state | `agents_cloud_checkpoints` |
-| Holds by kind | `agents_cloud_storage_holds_disk_mib` |
-| Disk reserved / allocatable | `agents_cloud_capacity_reserved{resource="disk_mib"} / agents_cloud_capacity_allocatable{resource="disk_mib"}` |
-| Node volume free ratio | `agents_cloud_node_filesystem_free_bytes / agents_cloud_node_filesystem_size_bytes` |
-| Helper call p95 | `histogram_quantile(0.95, sum by (le, call) (rate(agents_cloud_node_helper_call_duration_seconds_bucket[30m])))` |
-| Node worker errors | `increase(agents_cloud_node_worker_errors_total[1h])` |
-| Helper fd headroom | `agents_cloud_node_helper_open_fds / agents_cloud_node_helper_max_fds` |
-| Launch stage p95 | `histogram_quantile(0.95, sum by (le, path, stage) (rate(agents_cloud_node_helper_launch_stage_seconds_bucket[30m])))` |
-| Launch failures by stage | `increase(agents_cloud_node_helper_launch_stage_failures_total[1h]) > 0` |
-| Relay traffic | `sum by (relay, direction) (rate(agents_cloud_node_relay_bytes_total[5m]))` |
+| Node states | `shapebox_nodes` |
+| Silent nodes | `shapebox_nodes_heartbeat_stale` |
+| Shortest certificate lifetime | `shapebox_nodes_certificate_min_remaining_seconds` |
+| Host-stack guard | `shapebox_nodes_host_stack` |
+| API 5xx ratio | `sum(rate(shapebox_http_requests_total{status_class="5xx"}[5m])) / sum(rate(shapebox_http_requests_total[5m]))` |
+| API p99 by route class | `histogram_quantile(0.99, sum by (le, route_class) (rate(shapebox_http_request_duration_seconds_bucket[5m])))` |
+| Operation p95 by class | `histogram_quantile(0.95, sum by (le, op_class) (rate(shapebox_operation_step_duration_seconds_bucket{step="total"}[30m])))` |
+| Failed operations | `shapebox_operations{status="failed"}` |
+| Machines needing recovery | `shapebox_machines{state=~"recovery_required\|resume_refused"}` |
+| Checkpoints by state | `shapebox_checkpoints` |
+| Holds by kind | `shapebox_storage_holds_disk_mib` |
+| Disk reserved / allocatable | `shapebox_capacity_reserved{resource="disk_mib"} / shapebox_capacity_allocatable{resource="disk_mib"}` |
+| Node volume free ratio | `shapebox_node_filesystem_free_bytes / shapebox_node_filesystem_size_bytes` |
+| Helper call p95 | `histogram_quantile(0.95, sum by (le, call) (rate(shapebox_node_helper_call_duration_seconds_bucket[30m])))` |
+| Node worker errors | `increase(shapebox_node_worker_errors_total[1h])` |
+| Helper fd headroom | `shapebox_node_helper_open_fds / shapebox_node_helper_max_fds` |
+| Launch stage p95 | `histogram_quantile(0.95, sum by (le, path, stage) (rate(shapebox_node_helper_launch_stage_seconds_bucket[30m])))` |
+| Launch failures by stage | `increase(shapebox_node_helper_launch_stage_failures_total[1h]) > 0` |
+| Relay traffic | `sum by (relay, direction) (rate(shapebox_node_relay_bytes_total[5m]))` |
 
 ## Before acting on any alert
 
@@ -156,7 +156,7 @@ heartbeat or a missing process is **not** evidence that a runtime stopped.
 
 ## Control plane and database
 
-### AgentsCloudControlPlaneDown
+### ShapeboxControlPlaneDown
 
 The control plane is not being scraped: the process is down, refused to
 start, or its metrics listener is unreachable.
@@ -178,12 +178,12 @@ start, or its metrics listener is unreachable.
    database, follow [backup and restore](../operator/backup-restore.md); choose
    `fenced` unless you have trusted evidence for `takeover`.
 
-### AgentsCloudDatabaseSnapshotStale
+### ShapeboxDatabaseSnapshotStale
 
 The control plane has not completed its 30 s read-only snapshot for over
 three minutes. PostgreSQL is unreachable or too slow. (A read-only database
 still answers the read-only snapshot: that is
-[AgentsCloudDatabaseReadOnly](#agentsclouddatabasereadonly).) Every
+[ShapeboxDatabaseReadOnly](#shapeboxdatabasereadonly).) Every
 database-derived gauge is frozen at its last value, so the other control-plane
 alerts may be stale too.
 
@@ -196,7 +196,7 @@ alerts may be stale too.
 3. Do not restore a backup while the database may still come back; a restore
    is a separate, fenced decision ([disaster recovery](disaster-recovery.md)).
 
-### AgentsCloudDatabaseReadOnly
+### ShapeboxDatabaseReadOnly
 
 The control plane's PostgreSQL session would refuse every mutation: the
 server is in recovery (a standby, or a primary that has not finished crash
@@ -217,7 +217,7 @@ snapshot keep working; every API mutation and node receipt fails, and
    do not promote or restore without the fenced decision in
    [disaster recovery](disaster-recovery.md).
 
-### AgentsCloudBackgroundLoopFailing
+### ShapeboxBackgroundLoopFailing
 
 A control-plane background loop (`exec_private_purge`,
 `exec_job_private_purge`, `file_private_purge`, `idle_reconcile`,
@@ -226,7 +226,7 @@ never logged verbatim; the journal shows the fixed line for the loop (for
 example `Metrics snapshot deferred`).
 
 1. If `loop="metrics_snapshot"`, treat it as
-   [AgentsCloudDatabaseSnapshotStale](#agentsclouddatabasesnapshotstale).
+   [ShapeboxDatabaseSnapshotStale](#shapeboxdatabasesnapshotstale).
 2. Otherwise check the database the same way. A purge loop that keeps
    failing leaves expired private exec or file payloads in place longer.
 3. If `loop="session_record_retention"` (journal line `Session record
@@ -234,27 +234,27 @@ example `Metrics snapshot deferred`).
    against their project and node, and ended records are not pruned. See
    [session record retention](../session-record-retention.md#troubleshooting).
 
-### AgentsCloudAPIErrorRateHigh
+### ShapeboxAPIErrorRateHigh
 
-`AgentsCloudAPIErrorRateHigh` (over 5 % for 10 minutes) and
-`AgentsCloudAPIErrorRateCritical` (over 25 % for 5 minutes) use these steps.
+`ShapeboxAPIErrorRateHigh` (over 5 % for 10 minutes) and
+`ShapeboxAPIErrorRateCritical` (over 25 % for 5 minutes) use these steps.
 Every 5xx answer logs one `api_request` event with the request ID, route
 class, status and correlation fields
 ([log correlation](../observability.md#log-correlation)).
 
-1. Find the route class: `sum by (route_class) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m]))`.
+1. Find the route class: `sum by (route_class) (rate(shapebox_http_requests_total{status_class="5xx"}[5m]))`.
 2. Read the `api_request` events with status ≥ 500 in the control-plane
    journal; join them to node and helper lines by operation ID.
-3. If the database is the cause, `AgentsCloudDatabaseSnapshotStale` usually
+3. If the database is the cause, `ShapeboxDatabaseSnapshotStale` usually
    fires too. Otherwise keep a diagnostics bundle and the journal range for
    the report.
 
-### AgentsCloudOutboxTableLarge
+### ShapeboxOutboxTableLarge
 
 **Opt-in.** This alert fires only after you set `outbox_alert_table_bytes`
 (bytes, 1 MiB to 64 TiB) in the control-plane configuration and restart the
 control plane. Without it the threshold gauge
-`agents_cloud_outbox_alert_table_bytes` is NaN and the rule never fires. The
+`shapebox_outbox_alert_table_bytes` is NaN and the rule never fires. The
 product sets no default: the right size depends on the database host and
 the number of running machines
 ([OPS-12](../security/findings-register.md#ops-12), design Q5).
@@ -267,7 +267,7 @@ table is not a fault in itself: the
 and why none is deleted today.
 
 1. Look at the **Database retention** row of the control-plane dashboard:
-   `agents_cloud_database_table_bytes` for both `outbox_events` and
+   `shapebox_database_table_bytes` for both `outbox_events` and
    `machine_runtime_observations`, which grows at least as fast, and the
    free space of the PostgreSQL volume.
 2. Plan space for both tables, or raise the threshold to a size you have
@@ -282,20 +282,20 @@ and why none is deleted today.
 
 ### Metrics series refused
 
-`AgentsCloudControlPlaneMetricsRefused` and `AgentsCloudNodeMetricsRefused`
+`ShapeboxControlPlaneMetricsRefused` and `ShapeboxNodeMetricsRefused`
 fire when a registry refused a label combination
-(`agents_cloud_metrics_series_refused_total`). Some metric values are then
+(`shapebox_metrics_series_refused_total`). Some metric values are then
 missing, so other alerts can stay silent. This is a bug: report it with the
-component's build info (`agents_cloud_build_info`) and a scrape of its
+component's build info (`shapebox_build_info`) and a scrape of its
 `/metrics`.
 
 ## Preview gateway
 
-### AgentsCloudPreviewCertificateExpiring
+### ShapeboxPreviewCertificateExpiring
 
-`AgentsCloudPreviewCertificateExpiring` (warning, under 21 days) and
-`AgentsCloudPreviewCertificateExpiryCritical` (critical, under 7 days) watch
-`agents_cloud_preview_certificate_remaining_seconds`: the time left on the
+`ShapeboxPreviewCertificateExpiring` (warning, under 21 days) and
+`ShapeboxPreviewCertificateExpiryCritical` (critical, under 7 days) watch
+`shapebox_preview_certificate_remaining_seconds`: the time left on the
 wildcard certificate the preview gateway serves
 ([SEC-74](../security/findings-register.md#sec-74)). The control plane also
 logs `Warning: preview TLS certificate expires in N days` at startup under
@@ -307,29 +307,29 @@ about 90 days and is usually renewed 30 days before expiry, so 21 days left
 means a renewal did not happen or was not loaded.
 
 1. Check what is served and what is on disk:
-   `agents_cloud_preview_certificate_not_after_timestamp_seconds` against
+   `shapebox_preview_certificate_not_after_timestamp_seconds` against
    `openssl x509 -noout -enddate -in PREVIEW_TLS_CERT_FILE` (the preview
    `tls_cert_file`). If the file is newer than what is served, the reload
    refused it: see
-   [AgentsCloudPreviewCertificateReloadFailing](#agentscloudpreviewcertificatereloadfailing).
+   [ShapeboxPreviewCertificateReloadFailing](#shapeboxpreviewcertificatereloadfailing).
 2. If the file is the old certificate too, renewal did not run. Check the
    issuing system (for ACME, the DNS-01 credential and the CA's answer) and
    renew. Write the new certificate and key at the configured paths. The
    gateway re-reads both files every minute; no restart is needed. Within a
-   minute `agents_cloud_preview_certificate_last_reload_success_timestamp_seconds`
+   minute `shapebox_preview_certificate_last_reload_success_timestamp_seconds`
    moves, the log shows `preview TLS certificate … reloaded`, and the
    remaining time steps up.
 3. At the critical alert, renew by any means available. A restart loads the
    files the same way and is not faster.
 
-### AgentsCloudPreviewCertificateReloadFailing
+### ShapeboxPreviewCertificateReloadFailing
 
-`agents_cloud_preview_certificate_reload_failing` has been 1 for 15 minutes:
+`shapebox_preview_certificate_reload_failing` has been 1 for 15 minutes:
 the preview certificate or key on disk changed, but the pair fails a check
 that startup applies, or its validity period check (reload only), so the
 gateway **still serves the previous certificate**. The refusal is logged once per distinct file content as
 `Warning: preview TLS reload refused, still serving <id>: <check>`;
-`agents_cloud_preview_certificate_last_reload_failure_timestamp_seconds` is
+`shapebox_preview_certificate_last_reload_failure_timestamp_seconds` is
 when. A pair written in two steps (certificate, then key) is refused until
 both files match, which is why the alert waits 15 minutes.
 
@@ -357,7 +357,7 @@ option, not implemented.
 
 ## Nodes
 
-### AgentsCloudFleetNodeHeartbeatStale
+### ShapeboxFleetNodeHeartbeatStale
 
 A non-revoked node has not heartbeated for two minutes (or never has since
 enrollment). It is no longer
@@ -371,24 +371,24 @@ unchanged; absence is not evidence that anything stopped.
    ([after revocation](../operator/nodes.md#what-the-node-agent-does-after-revocation)).
    An `untrusted issued certificate` exit means the certificate expired while
    the agent was down: see
-   [AgentsCloudFleetNodeCertificateExpiring](#agentscloudfleetnodecertificateexpiring).
+   [ShapeboxFleetNodeCertificateExpiring](#shapeboxfleetnodecertificateexpiring).
    A unit in `failed` after repeated exits is a crash loop: see
-   [AgentsCloudNodeAgentRestarting](#agentscloudnodeagentrestarting).
+   [ShapeboxNodeAgentRestarting](#shapeboxnodeagentrestarting).
 3. If the host is reachable and the agent is healthy, check the network path
    to the control plane (the partition drill:
    [resilience drills](resilience-drills.md#m7-network-partition--nodecp-partition)).
 4. Do not revoke a node to make the alert go away: revocation does not stop
    runtimes or release holds
-   ([AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged)).
+   ([ShapeboxRevokedNodeHoldsCharged](#shapeboxrevokednodeholdscharged)).
 
-### AgentsCloudFleetNodeCertificateExpiring
+### ShapeboxFleetNodeCertificateExpiring
 
 The smallest node certificate lifetime among non-revoked nodes is under ten
 minutes, or negative. Node certificates last one hour and `node-agent run`
 renews them from 15 minutes before expiry
 ([certificate rotation](../operator/nodes.md#certificate-rotation-renewal)),
 so a running, connected agent should never reach this. The usual cause is an
-agent that is down (`AgentsCloudFleetNodeHeartbeatStale` fires too).
+agent that is down (`ShapeboxFleetNodeHeartbeatStale` fires too).
 
 1. If the agent is running and the certificate still has minutes left, run
    `node-agent rotate --config FILE` as the node UID and read its error.
@@ -398,19 +398,19 @@ agent that is down (`AgentsCloudFleetNodeHeartbeatStale` fires too).
 3. A node you have abandoned keeps this alert firing until it is recovered or
    revoked; decide which, after its typed workload teardown.
 
-### AgentsCloudNodeCertificateExpiring
+### ShapeboxNodeCertificateExpiring
 
 The node-side view of the same condition, from
-`agents_cloud_node_certificate_expiry_seconds` on a running agent. Renewal is
+`shapebox_node_certificate_expiry_seconds` on a running agent. Renewal is
 failing although the agent runs. Follow
-[AgentsCloudFleetNodeCertificateExpiring](#agentscloudfleetnodecertificateexpiring),
+[ShapeboxFleetNodeCertificateExpiring](#shapeboxfleetnodecertificateexpiring),
 step 1 first, and look for `rotation` errors in the node journal.
 
-### AgentsCloudNodeCAExpiring
+### ShapeboxNodeCAExpiring
 
-`AgentsCloudNodeCAExpiring` (warning, under 60 days) and
-`AgentsCloudNodeCAExpiryCritical` (critical, under 14 days) watch
-`agents_cloud_node_ca_remaining_seconds`: the time left on the node CA the
+`ShapeboxNodeCAExpiring` (warning, under 60 days) and
+`ShapeboxNodeCAExpiryCritical` (critical, under 14 days) watch
+`shapebox_node_ca_remaining_seconds`: the time left on the node CA the
 control plane loaded at startup ([OPS-05](../security/findings-register.md#ops-05),
 slice K0 of the [authority-key rotation design](../design/authority-key-rotation.md)).
 The control plane also logs `Warning: node CA … expires in N days` at startup
@@ -421,7 +421,7 @@ years** by default (`--validity-years` 1 to 3; a CA made before the OPS-05 K3
 lifetime change of 2026-12-05 lasts **one year** and keeps that date), and
 nothing renews it. One hour before it expires the issuer refuses every
 node certificate (see
-[AgentsCloudNodeCACannotIssue](#agentscloudnodecacannotissue)). From then on
+[ShapeboxNodeCACannotIssue](#shapeboxnodecacannotissue)). From then on
 enrollment, certificate rotation and expired-certificate recovery fail, and
 every node is refused as its one-hour certificate runs out. A takeover
 restore keeps the source's CA, and with it the source's expiry date. A fenced
@@ -430,7 +430,7 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
 1. Confirm the date on the control-plane host:
    `openssl x509 -noout -enddate -in NODE_CA_CERT_FILE` (the
    `node_ca_cert_file` of the control-plane configuration). The
-   `sha256_prefix` of `agents_cloud_authority_key_info{authority="node_ca"}`
+   `sha256_prefix` of `shapebox_authority_key_info{authority="node_ca"}`
    is the start of the SHA-256 of that file, the value each node pins as
    `node_ca_sha256` in its `identity.json`.
 2. **There is no supported CA rotation or renewal procedure today.** Rotation
@@ -483,9 +483,9 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
 4. Do not wait for the critical alert: at 14 days the re-enrollment of the
    whole fleet has to be scheduled now.
 
-### AgentsCloudNodeCACannotIssue
+### ShapeboxNodeCACannotIssue
 
-`agents_cloud_node_ca_can_issue_node_certificate` is 0: the loaded node CA is
+`shapebox_node_ca_can_issue_node_certificate` is 0: the loaded node CA is
 not valid for a full one-hour node certificate from now. The issuer applies
 the same rule (`nodepki.Issuer.CanCover`) and refuses with `CA validity
 cannot cover node certificate`. This is a **fleet outage in progress**: no
@@ -506,20 +506,20 @@ node CA … cannot cover a node certificate` at startup in this state.
    Revoking it still works (a control-plane action), but its machines,
    checkpoints and holds then stay on the control plane with no typed way to
    release them
-   ([AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged)).
+   ([ShapeboxRevokedNodeHoldsCharged](#shapeboxrevokednodeholdscharged)).
    It is not a drilled procedure; OPS-05 tracks the rotation that would avoid
    it.
 
 The three node CA gauges are NaN only when no node CA is configured. A
 configured CA that cannot be read or loaded stops the control plane at
 startup (`cmd/control-plane/main.go:136-156`), so
-[AgentsCloudControlPlaneDown](#agentscloudcontrolplanedown) fires instead. A
+[ShapeboxControlPlaneDown](#shapeboxcontrolplanedown) fires instead. A
 configuration that drops `node_ca_cert_file` leaves NaN and no CA alert;
 nodes then fail mutual TLS and
-[AgentsCloudFleetNodeHeartbeatStale](#agentscloudfleetnodeheartbeatstale)
+[ShapeboxFleetNodeHeartbeatStale](#shapeboxfleetnodeheartbeatstale)
 fires.
 
-### AgentsCloudFleetNodeRevoked
+### ShapeboxFleetNodeRevoked
 
 A node became `Revoked` in the last 15 minutes. Revocation is an
 administrator action or part of a fenced control-plane restore (which
@@ -530,14 +530,14 @@ revokes every node).
    alerts (heartbeat, certificate, host stack) no longer count the node.
 2. Remove the node's scrape target (or stop its local scraper): the revoked
    agent exits 77 and stays stopped, so
-   [AgentsCloudNodeAgentDown](#agentscloudnodeagentdown) fires for that host
+   [ShapeboxNodeAgentDown](#shapeboxnodeagentdown) fires for that host
    until its target is gone.
 3. If its workloads were not torn down first, its checkpoint holds stay
-   charged: see [AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged).
+   charged: see [ShapeboxRevokedNodeHoldsCharged](#shapeboxrevokednodeholdscharged).
 4. There is no un-revoke. To reuse the host, follow
    [re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host).
 
-### AgentsCloudFleetNodeNotReady
+### ShapeboxFleetNodeNotReady
 
 Nodes heartbeat but have been `Validating` for 30 minutes: their
 qualification is missing, expired, failed or awaiting explicit recovery, or
@@ -550,31 +550,31 @@ their qualified artifacts have no approved policy.
    `node-agent qualification-recover` advances retained progress.
 3. If the artifact policy is missing, approve it for the pool.
 4. A host-stack change also blocks work: see
-   [AgentsCloudFleetHostStackUnsanctioned](#agentscloudfleethoststackunsanctioned).
+   [ShapeboxFleetHostStackUnsanctioned](#shapeboxfleethoststackunsanctioned).
 
-### AgentsCloudNodeAgentDown
+### ShapeboxNodeAgentDown
 
 The local scraper cannot reach `node-agent run`'s loopback listener. The
 agent is stopped, crash-looping, revoked or not configured with
 `metrics_listen`. Check the unit and journal as in
-[AgentsCloudFleetNodeHeartbeatStale](#agentscloudfleetnodeheartbeatstale),
+[ShapeboxFleetNodeHeartbeatStale](#shapeboxfleetnodeheartbeatstale),
 step 2. If the agent runs and heartbeats but the listener stopped, the node
 logs `Metrics listener stopped; node work continues`; restart the agent at a
 quiet moment.
 
 A revoked agent stays stopped, so this alert fires for its host until you
 remove the host's scrape target (part of revoking a node on purpose, see
-[AgentsCloudFleetNodeRevoked](#agentscloudfleetnoderevoked)). The `absent()`
+[ShapeboxFleetNodeRevoked](#shapeboxfleetnoderevoked)). The `absent()`
 half only fires when no node target reports at all: a host whose local
 scraper is down with it sends nothing, and only the control plane's
-[AgentsCloudFleetNodeHeartbeatStale](#agentscloudfleetnodeheartbeatstale)
+[ShapeboxFleetNodeHeartbeatStale](#shapeboxfleetnodeheartbeatstale)
 sees it.
 
-### AgentsCloudNodeAgentRestarting
+### ShapeboxNodeAgentRestarting
 
 The agent started three or more times in 30 minutes: a crash loop. systemd
 stops restarting it once the start limit is hit, and the node then also fires
-`AgentsCloudNodeAgentDown`.
+`ShapeboxNodeAgentDown`.
 
 1. Read the last exit line of each start in the node journal. Each start
    logs one reason; most qualification states keep the agent up since the
@@ -586,20 +586,20 @@ stops restarting it once the start limit is hit, and the node then also fires
 3. Do not delete node state, journals or `revoked.json` to get past an exit
    ([incident basics](../operator/diagnostics.md#incident-basics)).
 
-### AgentsCloudNodeHeartbeatFailing
+### ShapeboxNodeHeartbeatFailing
 
 More than half of this node's heartbeats fail. The control plane will mark
 the node not `Ready`. Check the network path and the control plane
-(`AgentsCloudControlPlaneDown`, `AgentsCloudAPIErrorRateHigh`), then the node
+(`ShapeboxControlPlaneDown`, `ShapeboxAPIErrorRateHigh`), then the node
 journal for the refusal (for example `node_revoked` or a TLS error).
 
-### AgentsCloudNodeQualificationDegraded
+### ShapeboxNodeQualificationDegraded
 
 Heartbeats are accepted (`result="degraded"`) but the node has no current
 qualification: it stays `Validating` and launches no new qualification work.
-Follow [AgentsCloudFleetNodeNotReady](#agentscloudfleetnodenotready), step 2.
+Follow [ShapeboxFleetNodeNotReady](#shapeboxfleetnodenotready), step 2.
 
-### AgentsCloudNodeQualificationAllowRetryFailed
+### ShapeboxNodeQualificationAllowRetryFailed
 
 A qualification smoke failed even after one allow-probe retry; the receipt
 was retained as a clean failure. The guest network probe needs internet
@@ -607,7 +607,7 @@ egress. Read the helper's `qualification_probe_retry` event, then follow
 [a retried allow probe](../operator/nodes.md#a-retried-allow-probe) and
 [qualification awaiting explicit recovery](../operator/nodes.md#qualification-awaiting-explicit-recovery).
 
-### AgentsCloudFleetHostStackUnsanctioned
+### ShapeboxFleetHostStackUnsanctioned
 
 Nodes report a host stack (kernel, microcode, Firecracker or jailer pins)
 that differs from the sanctioned baseline, or one that could not be verified.
@@ -622,10 +622,10 @@ or alters a checkpoint.
 
 ## Checkpoints and holds
 
-### AgentsCloudCheckpointResumeFailed
+### ShapeboxCheckpointResumeFailed
 
-`AgentsCloudCheckpointResumeFailed` (control plane: typed causes recorded in
-the last hour, CKP-12) and `AgentsCloudNodeCheckpointResumeFailed` (node: a
+`ShapeboxCheckpointResumeFailed` (control plane: typed causes recorded in
+the last hour, CKP-12) and `ShapeboxNodeCheckpointResumeFailed` (node: a
 failed `checkpoint_resume` helper call, for example `helper probe rejected`)
 use these steps. A failed resume keeps the checkpoint and its holds; nothing
 retries it automatically.
@@ -639,21 +639,21 @@ retries it automatically.
    ([guest console tail](checkpoint-resume-diagnostics.md#guest-console-tail)),
    before any recovery ([after a failure](checkpoint-resume-diagnostics.md#after-a-failure)).
 3. If the cause is a host-stack refusal, see
-   [AgentsCloudFleetHostStackUnsanctioned](#agentscloudfleethoststackunsanctioned).
+   [ShapeboxFleetHostStackUnsanctioned](#shapeboxfleethoststackunsanctioned).
 
-### AgentsCloudMachinesNeedRecovery
+### ShapeboxMachinesNeedRecovery
 
 Machines are `recovery_required` or `resume_refused`. They wait for an
 explicit, typed operator recovery. `resume_refused` follows a prelaunch
 refusal probe or a resume the helper refused.
 
 1. Read the machine's operation history and the resume failure cause
-   ([AgentsCloudCheckpointResumeFailed](#agentscloudcheckpointresumefailed)).
+   ([ShapeboxCheckpointResumeFailed](#shapeboxcheckpointresumefailed)).
 2. Use the maintenance plan for the node
    ([maintenance plan](../operator/upgrade.md#maintenance-plan)); it lists the
    recovery choices the product offers for each held machine.
 
-### AgentsCloudCheckpointRetirementStuck
+### ShapeboxCheckpointRetirementStuck
 
 An admitted checkpoint resume retirement has been unsettled (neither
 completed nor refused) for over an hour
@@ -678,7 +678,7 @@ corrected retirement can be admitted.
    and escalate: the only exit is the installation teardown (CKP-103
    remainder); silence the alert with an expiry once escalated.
 
-### AgentsCloudCheckpointSuspendUnsettled
+### ShapeboxCheckpointSuspendUnsettled
 
 A checkpoint has stayed `suspending` for over five minutes
 ([CKP-105](../security/findings-register.md#ckp-105)). A suspend grant lasts
@@ -726,7 +726,7 @@ slices S2–S5). Nothing retries it and every hold stays charged.
    lists for W3″ (installation teardown); silence the alert with an expiry
    once escalated.
 
-### AgentsCloudCheckpointSuspendRecoveryRequired
+### ShapeboxCheckpointSuspendRecoveryRequired
 
 A checkpoint is `suspend_recovery_required`
 ([CKP-105](../security/findings-register.md#ckp-105), slice S2): the helper's
@@ -786,13 +786,13 @@ operation stay as they were, and the node stops delivering the checkpoint.
 3. Do not restart the helper or delete files by hand. Record the evidence and
    escalate; silence the alert with an expiry once escalated.
 
-### AgentsCloudCheckpointSuspendAbortStuck
+### ShapeboxCheckpointSuspendAbortStuck
 
 A project writer's abort of a failed suspend
 ([CKP-105](../security/findings-register.md#ckp-105), slice S4,
 [failed suspend abort](../operator/checkpoint-suspend-abort.md)) has been
 `suspend_aborting` for over ten minutes. Admission moved the checkpoint out
-of `suspending`, so [AgentsCloudCheckpointSuspendUnsettled](#agentscloudcheckpointsuspendunsettled)
+of `suspending`, so [ShapeboxCheckpointSuspendUnsettled](#shapeboxcheckpointsuspendunsettled)
 no longer covers it. A healthy abort settles within seconds of the node's
 next checkpoint poll. Every hold stays charged and the guest may still be
 paused.
@@ -815,7 +815,7 @@ paused.
 5. Do not edit the checkpoint row, restart the helper or delete files by
    hand. Silence the alert with an expiry once escalated.
 
-### AgentsCloudRevokedNodeHoldsCharged
+### ShapeboxRevokedNodeHoldsCharged
 
 Checkpoint reservations or retry resume copies (attempts that charged an
 additional copy) remain on revoked nodes
@@ -842,32 +842,32 @@ older than the gate ([checkpoint holds block the revoke](../operator/nodes.md#ch
    control plane); record that.
 3. There is no control-plane-only release: for beta the owner accepted these
    holds as charged (CKP-104 option B, 2026-12-05). Record the counts
-   (`agents_cloud_storage_holds_revoked_node_disk_mib`); they settle only with an
+   (`shapebox_storage_holds_revoked_node_disk_mib`); they settle only with an
    installation teardown of the control plane. Silence the alert with an
    expiry once recorded. The gauge counts checkpoint reservations and retry
    copies; the gate and the record also count cold recovery source disks.
 
-### AgentsCloudCapacityDiskNearlyFull
+### ShapeboxCapacityDiskNearlyFull
 
 Over 90 % of the allocatable disk of non-revoked, non-maintenance nodes is
 reserved. Admission will soon refuse new machines, snapshots and
 checkpoints. Reserved capacity on maintenance or revoked nodes still counts,
 so reserved can exceed allocatable.
 
-1. Break it down by hold kind: `agents_cloud_storage_holds_disk_mib`. A kind
+1. Break it down by hold kind: `shapebox_storage_holds_disk_mib`. A kind
    that only grows is a leak to investigate
    ([observability](../observability.md#control-plane)).
 2. Check for holds that cannot drain:
-   [AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged),
-   [AgentsCloudCheckpointRetirementStuck](#agentscloudcheckpointretirementstuck).
+   [ShapeboxRevokedNodeHoldsCharged](#shapeboxrevokednodeholdscharged),
+   [ShapeboxCheckpointRetirementStuck](#shapeboxcheckpointretirementstuck).
 3. Add capacity or ask projects to delete checkpoints, snapshots and
    machines they no longer need.
 
-### AgentsCloudNodeFilesystemLow
+### ShapeboxNodeFilesystemLow
 
-`AgentsCloudNodeFilesystemLow` (under 10 % free), `AgentsCloudNodeFilesystemCritical`
-(under 5 %) and `AgentsCloudNodeFilesystemInodesLow` (under 10,000 inodes)
-cover the node volumes in `agents_cloud_node_filesystem_*` (`state` and the
+`ShapeboxNodeFilesystemLow` (under 10 % free), `ShapeboxNodeFilesystemCritical`
+(under 5 %) and `ShapeboxNodeFilesystemInodesLow` (under 10,000 inodes)
+cover the node volumes in `shapebox_node_filesystem_*` (`state` and the
 helper roots configured in `metrics_filesystems`, such as the XFS checkpoint
 and runtime roots). Reflink clones, checkpoints and snapshots write there; a
 full volume makes them fail.
@@ -880,24 +880,24 @@ full volume makes them fail.
    directories by hand: they are inputs to typed recovery
    ([incident basics](../operator/diagnostics.md#incident-basics)).
 
-### AgentsCloudNodeOOMKill
+### ShapeboxNodeOOMKill
 
 The kernel OOM-killed a process in the helper cgroup (helper, jailer or VMM)
 or elsewhere on the host. A killed VMM ends its machine's runtime without a
 helper stop receipt.
 
-1. Compare `agents_cloud_node_helper_cgroup_memory_bytes` with the host's
+1. Compare `shapebox_node_helper_cgroup_memory_bytes` with the host's
    memory and the node capacity spec; the spec may promise more memory than
    the host has.
 2. Find the killed process in the kernel log (`journalctl -k`). Reconcile the
    affected machines through the normal lifecycle; do not assume a runtime
    stopped until the node reports it.
 
-### AgentsCloudNodeHelperFDsNearLimit
+### ShapeboxNodeHelperFDsNearLimit
 
 The privileged helper has had more than 90 % of its open-file limit in use for
 10 minutes ([OPS-10](../security/findings-register.md#ops-10)). The node agent
-reads `agents_cloud_node_helper_open_fds` and `agents_cloud_node_helper_max_fds`
+reads `shapebox_node_helper_open_fds` and `shapebox_node_helper_max_fds`
 from the helper every 30 s. The limit is the helper's soft `RLIMIT_NOFILE`
 after the Go runtime has raised it to the hard limit. At the limit, launches,
 relay streams and guest calls start failing because the helper cannot open
@@ -907,8 +907,8 @@ files or sockets.
    *Relay connections* and *Launches by outcome*. Fds that track relay
    connections or running machines are load. Fds that keep rising while both
    are flat are a leak.
-2. Check `agents_cloud_node_helper_goroutines` and
-   `agents_cloud_node_helper_cgroup_pids` for the same trend.
+2. Check `shapebox_node_helper_goroutines` and
+   `shapebox_node_helper_cgroup_pids` for the same trend.
 3. A leak needs a helper restart in a maintenance window
    (`systemctl restart agents-cloud-helper.service`): drain the node first,
    because a restart interrupts in-flight helper calls. Keep the
@@ -918,22 +918,22 @@ files or sockets.
 
 The alert stays quiet when the values are unknown (NaN), for example when the
 helper predates the metrics route (REV_S3) or the last poll failed. A blind
-alert is visible as `agents_cloud_node_helper_process_metrics_up == 0` (the
+alert is visible as `shapebox_node_helper_process_metrics_up == 0` (the
 *Helper goroutines* panel charts it); on a REV_S3 helper that is expected until
 the helper is upgraded, otherwise check the helper socket and the helper's
 journal.
 
-### AgentsCloudNodeWorkerErrors
+### ShapeboxNodeWorkerErrors
 
 A node worker (`publication`, `checkpoint`, `exec`, a relay, a reconciler)
 has more than five incomplete iterations per 15 minutes for 15 minutes. Read
 the node journal for that worker; errors are typed lines without payloads.
 For `worker="publication"`, also see
-[AgentsCloudNodePublicationJournal](#agentscloudnodepublicationjournal).
+[ShapeboxNodePublicationJournal](#shapeboxnodepublicationjournal).
 
 ## Publications
 
-### AgentsCloudPublicationTombstonesStranded
+### ShapeboxPublicationTombstonesStranded
 
 Live, uncollected publication tombstones past grace that the collection
 hand-out will not give their collector. Follow
@@ -959,15 +959,15 @@ remote charge stays held until you act:
 After a fenced restore every node is revoked, so every due tombstone strands
 until holders are granted to the re-enrolled nodes.
 
-### AgentsCloudPublicationCancellationsRefused
+### ShapeboxPublicationCancellationsRefused
 
 A node refused to journal a cancellation because its publication journal is
 full (`node_journal_full`). The publication stays `canceling` with its holds.
 Follow [a cancellation the node cannot journal](../operator/publications.md#a-cancellation-the-node-cannot-journal)
 and, on the node,
-[AgentsCloudNodePublicationJournal](#agentscloudnodepublicationjournal).
+[ShapeboxNodePublicationJournal](#shapeboxnodepublicationjournal).
 
-### AgentsCloudPublicationRestoreFailedTerminally
+### ShapeboxPublicationRestoreFailedTerminally
 
 A publication restore failed terminally ([SNP-56](../security/findings-register.md#snp-56)):
 its node reported five import failures of the classes `integrity_mismatch`
@@ -984,9 +984,9 @@ The restore needs nothing more. The publication does: every later restore of
 it will fail the same way. Compare its stored objects with the manifest from
 a test-administrator listing (the [A6 observe step](object-store-provider-acceptance.md)
 shows how) and tombstone it if it cannot be repaired. If releases do not
-follow, see [AgentsCloudPublicationRestoreReleaseStuck](#agentscloudpublicationrestorereleasestuck).
+follow, see [ShapeboxPublicationRestoreReleaseStuck](#shapeboxpublicationrestorereleasestuck).
 
-### AgentsCloudPublicationRestoreReleaseStuck
+### ShapeboxPublicationRestoreReleaseStuck
 
 A terminal publication restore's abort has not been released for 30
 minutes. The release needs the restore's node: it drains the import, gets a
@@ -996,30 +996,30 @@ for `Publication restore incomplete` lines with `class=abort` or
 `class=control_plane`. A revoked node cannot release; the holds then stay
 charged as for any unstarted restore on a revoked node.
 
-### AgentsCloudNodePublicationJournal
+### ShapeboxNodePublicationJournal
 
-`AgentsCloudNodePublicationJournalRetireRefused` (the control plane refused
-to retire records for an hour) and `AgentsCloudNodePublicationJournalNearFull`
+`ShapeboxNodePublicationJournalRetireRefused` (the control plane refused
+to retire records for an hour) and `ShapeboxNodePublicationJournalNearFull`
 (over 900 of 1,024 records) mean the node journal cannot shrink. Follow
 [node publication journal retention](../operator/publications.md#node-publication-journal-retention).
 A refusal after a control-plane backup restore usually means the restored
 database lost the publication's settled state.
 
-### AgentsCloudNodePublicationBucketProtection
+### ShapeboxNodePublicationBucketProtection
 
 Exported only on nodes configured with `publication_bucket_check` or
 `require_bucket_versioning` ([bucket protection](../operator/bucket-protection.md)).
 The node reads the destination bucket's versioning and object-lock
 configuration at start and hourly.
 
-- `AgentsCloudNodePublicationBucketVersioningNotEnabled`: the provider reports
+- `ShapeboxNodePublicationBucketVersioningNotEnabled`: the provider reports
   versioning suspended or never enabled. A deleted or overwritten publication
   object then has no older version to recover. Readers still refuse altered
   objects (pinned manifest digests, chunk hashes), but a deletion is permanent.
-- `AgentsCloudNodePublicationBucketObjectLockAbsent`: object lock is off, or it
+- `ShapeboxNodePublicationBucketObjectLockAbsent`: object lock is off, or it
   has no default retention rule. Publication PUTs carry no per-object
   retention, so only a default rule protects them.
-- `AgentsCloudNodePublicationBucketProtectionUnknown`: the node could not read
+- `ShapeboxNodePublicationBucketProtectionUnknown`: the node could not read
   the configuration for two hours (no `s3:GetBucketVersioning` or
   `s3:GetBucketObjectLockConfiguration`, an unsupported provider operation, or
   an outage). Unknown is never treated as enabled.
@@ -1038,9 +1038,9 @@ with the run's `status.json` in the backup root (`failed_stage`, `reason`,
 `journalctl -u agents-cloud-control-plane-backup.service`. Procedures are in
 the [scheduled backup runbook](control-plane-backup-schedule.md).
 
-### AgentsCloudBackupStatusMissing
+### ShapeboxBackupStatusMissing
 
-No `agents_cloud_backup_*` series exists. The timer was never enabled, the
+No `shapebox_backup_*` series exists. The timer was never enabled, the
 first run has not happened, `metrics_textfile` is not set, or the
 node_exporter textfile collector does not read that directory. Until this is
 fixed none of the other backup alerts can fire.
@@ -1051,7 +1051,7 @@ fixed none of the other backup alerts can fire.
    directory node_exporter's `--collector.textfile.directory` names.
 3. Run one backup now ([run once](control-plane-backup-schedule.md#run-once-and-check)).
 
-### AgentsCloudBackupFailed
+### ShapeboxBackupFailed
 
 The last run did not produce a verified backup. Older verified backups are
 untouched: a failed run never deletes a verified entry.
@@ -1069,7 +1069,7 @@ untouched: a failed run never deletes a verified entry.
    and names the random `ac_backup_verify_…` database; drop it by hand.
 4. Fix the cause and [run once](control-plane-backup-schedule.md#run-once-and-check).
 
-### AgentsCloudBackupNotRunning
+### ShapeboxBackupNotRunning
 
 No run started for over 26 hours. The timer is disabled or failing to
 trigger, a run is stuck (a second run refuses while the first holds the
@@ -1081,16 +1081,16 @@ backup root's lock), or the host was down.
    PostgreSQL: check `pg_stat_activity` for the `agents-cloud-recovery`
    application name.
 
-### AgentsCloudBackupStale
+### ShapeboxBackupStale
 
 The newest verified backup's database snapshot is over 26 hours old: the
 recovery point of a control-plane restore is now that old. A value near the
 Unix epoch means no verified backup exists at all. This usually follows
-`AgentsCloudBackupFailed` or `AgentsCloudBackupNotRunning`; fix that first.
+`ShapeboxBackupFailed` or `ShapeboxBackupNotRunning`; fix that first.
 If neither fires, check that `status.json` and the textfile come from the
 same backup root, and that a verified entry was not removed by hand.
 
-### AgentsCloudBackupRetentionIncomplete
+### ShapeboxBackupRetentionIncomplete
 
 Retention could not finish. Either a deletion was deferred (more than
 `max_deletions_per_run` entries were due), refused (an entry file could not
@@ -1110,7 +1110,7 @@ the job's clock; it is kept but not ranked), or the stored bytes exceed
    backup alone is larger than the bound (it is never deleted to meet it):
    raise `max_total_bytes` or add space.
 
-### AgentsCloudBackupKeyIdentityUnexported
+### ShapeboxBackupKeyIdentityUnexported
 
 The last verified backup records authority keys (node CA certificate,
 execution public key) that the bundle named by `custody_identity_file` does
@@ -1131,7 +1131,7 @@ kept ([key bundle check](control-plane-backup-schedule.md#key-bundle-check)).
    the older backups that the old bundle can restore by takeover age out.
 3. The alert clears after the next run that reports `exported`.
 
-### AgentsCloudBackupOffsiteStale
+### ShapeboxBackupOffsiteStale
 
 An off-site hook is configured and has not succeeded for over 26 hours.
 Local backups and their retention continue. `status.json` records the hook's

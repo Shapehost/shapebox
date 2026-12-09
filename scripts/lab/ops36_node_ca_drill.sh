@@ -62,7 +62,7 @@ contains() {
 refusal() { contains "$1-text" "refusal text of $1" "$O/$1.out" "$2"; }
 sqlq() { "$B/drill-tool" sql "$DSN" "$1"; }
 metric() { curl -s "$METRICS" | awk -v m="$1" '$1 == m {print $2}'; }
-nodeca_prefix() { curl -s "$METRICS" | sed -n 's/^agents_cloud_authority_key_info{authority="node_ca",sha256_prefix="\([0-9a-f]*\)"} 1$/\1/p'; }
+nodeca_prefix() { curl -s "$METRICS" | sed -n 's/^shapebox_authority_key_info{authority="node_ca",sha256_prefix="\([0-9a-f]*\)"} 1$/\1/p'; }
 CPPID=
 start_cp() { # NAME: start with $CONFIG and wait until the metrics listener answers
   "$B/control-plane" --config "$CONFIG" >"$O/cp-$1.log" 2>&1 &
@@ -169,13 +169,13 @@ if [ "${OPS36_SKIP_CLIFF:-0}" != 1 ]; then
   cfg "$D/etc/cliff.json" "$D/cliff-ca"; cp "$D/etc/cliff.json" "$CONFIG"
   step s1-cliff-start ok "control plane starts with a CA 62 min from expiry" -- start_cp cliff
   contains s1-cliff-warning "startup warns about the CA" "$O/cp-cliff.log" "Warning: node CA .* expires in 0 days"
-  check s1-cliff-can-issue-before "can_issue gauge before the cliff" 1 "$(metric agents_cloud_node_ca_can_issue_node_certificate)"
+  check s1-cliff-can-issue-before "can_issue gauge before the cliff" 1 "$(metric shapebox_node_ca_can_issue_node_certificate)"
   # Admin session while the CP is up (it is reused for the whole drill).
   step p0-admin-redeem ok "redeem the bootstrap (POST /v1/bootstrap)" -- curl -sf --cacert "$D/tls/server-ca.pem" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' --data-binary @"$D/admin-bootstrap.json" -o /dev/null "$ORIGIN/v1/bootstrap"
   step p0-admin-login ok "shapebox user login" -- "$B/shapebox" user login --origin "$ORIGIN" --ca-file "$D/tls/server-ca.pem" --state-dir "$D/admin" --email ops36-admin@example.test --password-stdin <"$D/admin-password"
-  for _ in $(seq 240); do [ "$(metric agents_cloud_node_ca_can_issue_node_certificate)" = 0 ] && break; sleep 1; done
-  check s1-cliff-can-issue-after "can_issue gauge at NotAfter - 1h" 0 "$(metric agents_cloud_node_ca_can_issue_node_certificate)"
-  note "remaining_seconds at the cliff: $(metric agents_cloud_node_ca_remaining_seconds)"
+  for _ in $(seq 240); do [ "$(metric shapebox_node_ca_can_issue_node_certificate)" = 0 ] && break; sleep 1; done
+  check s1-cliff-can-issue-after "can_issue gauge at NotAfter - 1h" 0 "$(metric shapebox_node_ca_can_issue_node_certificate)"
+  note "remaining_seconds at the cliff: $(metric shapebox_node_ca_remaining_seconds)"
   CLIFF_ID=$(ticket cliff ops36-cliff)
   node_cfg cliff "$D/cliff-ca/ca.pem" "$CLIFF_ID"
   step s1-cliff-enroll fail "enrollment past the cliff is refused" -- agent enroll cliff
@@ -268,8 +268,8 @@ cp -p "$CONFIG.ops36" "$CONFIG"
 SWITCH=$(ts)
 step s4-start-new ok "§4 step 1 restart on the new CA with the old CA verify-only" -- start_cp new
 check s4-prefix-new "§4 step 2 authority_key_info names the new CA" "${NEW_PEM:0:12}" "$(nodeca_prefix)"
-check s4-can-issue "§4 step 2 can_issue" 1 "$(metric agents_cloud_node_ca_can_issue_node_certificate)"
-REM=$(metric agents_cloud_node_ca_remaining_seconds)
+check s4-can-issue "§4 step 2 can_issue" 1 "$(metric shapebox_node_ca_can_issue_node_certificate)"
+REM=$(metric shapebox_node_ca_remaining_seconds)
 check s4-remaining "§4 step 2 remaining_seconds is about three years, the node-ca-init default (> 1094 days; value $REM)" yes "$(awk -v r="${REM:-0}" 'BEGIN{print (r+0 > 94521600) ? "yes" : "no"}')"
 check s4-no-warning "§4 step 2 no 'Warning: node CA' line" 0 "$(grep -c 'Warning: node CA' "$O/cp-new.log")"
 step s4-window-after ok "§4 step 3 query after the switch" -- sqlq "$SQL"

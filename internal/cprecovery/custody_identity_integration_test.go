@@ -55,7 +55,7 @@ func TestScheduledBackupKeyIdentityCheck(t *testing.T) {
 	gauges := func(t *testing.T, configured, unexported string) {
 		t.Helper()
 		prom, _ := os.ReadFile(textfile)
-		for _, want := range []string{"agents_cloud_backup_last_run_success 1\n", "agents_cloud_backup_key_identity_check_configured " + configured + "\n", "agents_cloud_backup_key_identity_unexported " + unexported + "\n"} {
+		for _, want := range []string{"shapebox_backup_last_run_success 1\n", "shapebox_backup_key_identity_check_configured " + configured + "\n", "shapebox_backup_key_identity_unexported " + unexported + "\n"} {
 			if !bytes.Contains(prom, []byte(want)) {
 				t.Fatalf("textfile lacks %q:\n%s", want, prom)
 			}

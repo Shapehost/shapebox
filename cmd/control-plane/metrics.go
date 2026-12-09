@@ -103,35 +103,35 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	r := metrics.NewRegistry(controlPlaneSeriesCap)
 	m := &controlPlaneMetrics{registry: r}
 	var err error
-	if m.http, err = metrics.NewHTTPInstrument(r, "agents_cloud", routeClasses, streamingClasses, routeClass); err != nil {
+	if m.http, err = metrics.NewHTTPInstrument(r, "shapebox", routeClasses, streamingClasses, routeClass); err != nil {
 		return nil, err
 	}
-	if err = metrics.RegisterBuildInfo(r, "agents_cloud", "control-plane"); err != nil {
+	if err = metrics.RegisterBuildInfo(r, "shapebox", "control-plane"); err != nil {
 		return nil, err
 	}
-	if err = metrics.RegisterProcessMetrics(r, "agents_cloud"); err != nil {
+	if err = metrics.RegisterProcessMetrics(r, "shapebox"); err != nil {
 		return nil, err
 	}
 	loopBuckets := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
-	if m.loopDuration, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_background_loop_duration_seconds", Help: "Duration of one control-plane background loop step.", Labels: []string{"loop"}, MaxSeries: len(backgroundLoops)}, loopBuckets); err != nil {
+	if m.loopDuration, err = r.NewHistogram(metrics.Opts{Name: "shapebox_background_loop_duration_seconds", Help: "Duration of one control-plane background loop step.", Labels: []string{"loop"}, MaxSeries: len(backgroundLoops)}, loopBuckets); err != nil {
 		return nil, err
 	}
-	if m.loopFailures, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_background_loop_failures_total", Help: "Failed control-plane background loop steps.", Labels: []string{"loop"}, MaxSeries: len(backgroundLoops)}); err != nil {
+	if m.loopFailures, err = r.NewCounter(metrics.Opts{Name: "shapebox_background_loop_failures_total", Help: "Failed control-plane background loop steps.", Labels: []string{"loop"}, MaxSeries: len(backgroundLoops)}); err != nil {
 		return nil, err
 	}
 	for _, loop := range backgroundLoops {
 		m.loopFailures.With(loop).Add(0)
 	}
-	if m.operations, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_operations", Help: "Operations in PostgreSQL by bounded type and status.", Labels: []string{"type", "status"}, MaxSeries: (len(machines.OperationTypes) + 2) * (len(machines.OperationStatuses) + 1)}); err != nil {
+	if m.operations, err = r.NewGauge(metrics.Opts{Name: "shapebox_operations", Help: "Operations in PostgreSQL by bounded type and status.", Labels: []string{"type", "status"}, MaxSeries: (len(machines.OperationTypes) + 2) * (len(machines.OperationStatuses) + 1)}); err != nil {
 		return nil, err
 	}
-	if m.nodes, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_nodes", Help: "Enrolled nodes by derived inventory state.", Labels: []string{"state"}, MaxSeries: len(machines.NodeStates) + 1}); err != nil {
+	if m.nodes, err = r.NewGauge(metrics.Opts{Name: "shapebox_nodes", Help: "Enrolled nodes by derived inventory state.", Labels: []string{"state"}, MaxSeries: len(machines.NodeStates) + 1}); err != nil {
 		return nil, err
 	}
-	if m.allocatable, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_capacity_allocatable", Help: "Configured capacity summed over non-revoked nodes outside maintenance (vCPU, MiB).", Labels: []string{"resource"}, MaxSeries: len(capacityKinds)}); err != nil {
+	if m.allocatable, err = r.NewGauge(metrics.Opts{Name: "shapebox_capacity_allocatable", Help: "Configured capacity summed over non-revoked nodes outside maintenance (vCPU, MiB).", Labels: []string{"resource"}, MaxSeries: len(capacityKinds)}); err != nil {
 		return nil, err
 	}
-	if m.reserved, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_capacity_reserved", Help: "Capacity reserved by admission accounting summed over all nodes (vCPU, MiB).", Labels: []string{"resource"}, MaxSeries: len(capacityKinds)}); err != nil {
+	if m.reserved, err = r.NewGauge(metrics.Opts{Name: "shapebox_capacity_reserved", Help: "Capacity reserved by admission accounting summed over all nodes (vCPU, MiB).", Labels: []string{"resource"}, MaxSeries: len(capacityKinds)}); err != nil {
 		return nil, err
 	}
 	gauge := func(name, help string) (*metrics.Gauge, error) {
@@ -141,118 +141,118 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 		}
 		return g.With(), nil
 	}
-	if m.reservedMachines, err = gauge("agents_cloud_capacity_reserved_machines", "Machines holding an unreleased reservation."); err != nil {
+	if m.reservedMachines, err = gauge("shapebox_capacity_reserved_machines", "Machines holding an unreleased reservation."); err != nil {
 		return nil, err
 	}
-	if m.maintenanceNodes, err = gauge("agents_cloud_nodes_maintenance", "Non-revoked nodes whose capacity is in maintenance."); err != nil {
+	if m.maintenanceNodes, err = gauge("shapebox_nodes_maintenance", "Non-revoked nodes whose capacity is in maintenance."); err != nil {
 		return nil, err
 	}
-	if m.outboxPending, err = gauge("agents_cloud_outbox_pending_events", "Undelivered outbox events."); err != nil {
+	if m.outboxPending, err = gauge("shapebox_outbox_pending_events", "Undelivered outbox events."); err != nil {
 		return nil, err
 	}
-	if m.outboxOldest, err = gauge("agents_cloud_outbox_oldest_pending_age_seconds", "Age of the oldest undelivered outbox event."); err != nil {
+	if m.outboxOldest, err = gauge("shapebox_outbox_oldest_pending_age_seconds", "Age of the oldest undelivered outbox event."); err != nil {
 		return nil, err
 	}
-	if m.machineStates, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_machines", Help: "Machines by bounded observed state.", Labels: []string{"state"}, MaxSeries: len(machines.MachineStates) + 1}); err != nil {
+	if m.machineStates, err = r.NewGauge(metrics.Opts{Name: "shapebox_machines", Help: "Machines by bounded observed state.", Labels: []string{"state"}, MaxSeries: len(machines.MachineStates) + 1}); err != nil {
 		return nil, err
 	}
-	if m.checkpointStates, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_checkpoints", Help: "Managed checkpoints by bounded state.", Labels: []string{"state"}, MaxSeries: len(machines.CheckpointStates) + 1}); err != nil {
+	if m.checkpointStates, err = r.NewGauge(metrics.Opts{Name: "shapebox_checkpoints", Help: "Managed checkpoints by bounded state.", Labels: []string{"state"}, MaxSeries: len(machines.CheckpointStates) + 1}); err != nil {
 		return nil, err
 	}
-	if m.snapshotStates, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_snapshots", Help: "Disk snapshots by bounded state.", Labels: []string{"state"}, MaxSeries: len(machines.SnapshotStates) + 1}); err != nil {
+	if m.snapshotStates, err = r.NewGauge(metrics.Opts{Name: "shapebox_snapshots", Help: "Disk snapshots by bounded state.", Labels: []string{"state"}, MaxSeries: len(machines.SnapshotStates) + 1}); err != nil {
 		return nil, err
 	}
-	if m.holds, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds", Help: "Unreleased reservations and storage holds by kind (admission accounting tables).", Labels: []string{"kind"}, MaxSeries: len(machines.HoldKinds)}); err != nil {
+	if m.holds, err = r.NewGauge(metrics.Opts{Name: "shapebox_storage_holds", Help: "Unreleased reservations and storage holds by kind (admission accounting tables).", Labels: []string{"kind"}, MaxSeries: len(machines.HoldKinds)}); err != nil {
 		return nil, err
 	}
-	if m.holdDisk, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds_disk_mib", Help: "Disk MiB held by unreleased reservations and storage holds by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.HoldKinds)}); err != nil {
+	if m.holdDisk, err = r.NewGauge(metrics.Opts{Name: "shapebox_storage_holds_disk_mib", Help: "Disk MiB held by unreleased reservations and storage holds by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.HoldKinds)}); err != nil {
 		return nil, err
 	}
-	if m.sessions, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_sessions_active", Help: "Unexpired, unrevoked interactive sessions by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.SessionKinds) + 1}); err != nil {
+	if m.sessions, err = r.NewGauge(metrics.Opts{Name: "shapebox_sessions_active", Help: "Unexpired, unrevoked interactive sessions by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.SessionKinds) + 1}); err != nil {
 		return nil, err
 	}
-	if m.strandedTombs, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_tombstones_stranded", Help: "Live, uncollected publication tombstones past grace that the collection hand-out will not give their collector, by derived reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationStrandedReasons) + 1}); err != nil {
+	if m.strandedTombs, err = r.NewGauge(metrics.Opts{Name: "shapebox_publication_tombstones_stranded", Help: "Live, uncollected publication tombstones past grace that the collection hand-out will not give their collector, by derived reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationStrandedReasons) + 1}); err != nil {
 		return nil, err
 	}
-	if m.refusedCancels, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_cancellations_refused", Help: "Canceling publications whose node refused to journal the cancellation, by typed reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationCancellationRefusalReasons) + 1}); err != nil {
+	if m.refusedCancels, err = r.NewGauge(metrics.Opts{Name: "shapebox_publication_cancellations_refused", Help: "Canceling publications whose node refused to journal the cancellation, by typed reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationCancellationRefusalReasons) + 1}); err != nil {
 		return nil, err
 	}
-	if m.restoreTerminal, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_restore_failures_terminal_recent", Help: "Publication restores that failed terminally (integrity_mismatch or store_missing at the attempt bound) within the last hour, by class (SNP-56).", Labels: []string{"class"}, MaxSeries: len(machines.PublicationRestoreTerminalClasses) + 1}); err != nil {
+	if m.restoreTerminal, err = r.NewGauge(metrics.Opts{Name: "shapebox_publication_restore_failures_terminal_recent", Help: "Publication restores that failed terminally (integrity_mismatch or store_missing at the attempt bound) within the last hour, by class (SNP-56).", Labels: []string{"class"}, MaxSeries: len(machines.PublicationRestoreTerminalClasses) + 1}); err != nil {
 		return nil, err
 	}
-	if m.restoreUnreleased, err = gauge("agents_cloud_publication_restore_terminal_unreleased", "Terminally failed publication restores whose automatic abort is not yet released (SNP-56)."); err != nil {
+	if m.restoreUnreleased, err = gauge("shapebox_publication_restore_terminal_unreleased", "Terminally failed publication restores whose automatic abort is not yet released (SNP-56)."); err != nil {
 		return nil, err
 	}
-	if m.restoreUnreleasedOldest, err = gauge("agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds", "Age of the oldest terminally failed publication restore whose abort is not yet released, from its terminal report; 0 when none (SNP-56)."); err != nil {
+	if m.restoreUnreleasedOldest, err = gauge("shapebox_publication_restore_terminal_unreleased_oldest_age_seconds", "Age of the oldest terminally failed publication restore whose abort is not yet released, from its terminal report; 0 when none (SNP-56)."); err != nil {
 		return nil, err
 	}
-	if m.rotationDue, err = gauge("agents_cloud_publication_credential_rotation_due", "Publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated (report only)."); err != nil {
+	if m.rotationDue, err = gauge("shapebox_publication_credential_rotation_due", "Publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated (report only)."); err != nil {
 		return nil, err
 	}
-	if m.steps, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_operation_step_duration_seconds", Help: "Operation step durations from recorded transitions (queue, progress, execute, direct, total) by bounded class and outcome.", Labels: []string{"op_class", "step", "outcome"}, MaxSeries: len(machines.OperationClasses) * 11}, stepBuckets); err != nil {
+	if m.steps, err = r.NewHistogram(metrics.Opts{Name: "shapebox_operation_step_duration_seconds", Help: "Operation step durations from recorded transitions (queue, progress, execute, direct, total) by bounded class and outcome.", Labels: []string{"op_class", "step", "outcome"}, MaxSeries: len(machines.OperationClasses) * 11}, stepBuckets); err != nil {
 		return nil, err
 	}
-	if m.heartbeatStale, err = gauge("agents_cloud_nodes_heartbeat_stale", "Non-revoked nodes whose last heartbeat is missing or older than two minutes."); err != nil {
+	if m.heartbeatStale, err = gauge("shapebox_nodes_heartbeat_stale", "Non-revoked nodes whose last heartbeat is missing or older than two minutes."); err != nil {
 		return nil, err
 	}
 	// A gauge function, because Gauge.Set ignores NaN and a zero before the
 	// first snapshot would read as an expired certificate.
 	m.certMinRemaining.Store(math.Float64bits(math.NaN()))
-	if err = r.NewGaugeFunc("agents_cloud_nodes_certificate_min_remaining_seconds", "Smallest node certificate remaining lifetime over non-revoked nodes as of the last snapshot; negative when one has expired, NaN when there is none or before the first snapshot.", func() float64 { return math.Float64frombits(m.certMinRemaining.Load()) }); err != nil {
+	if err = r.NewGaugeFunc("shapebox_nodes_certificate_min_remaining_seconds", "Smallest node certificate remaining lifetime over non-revoked nodes as of the last snapshot; negative when one has expired, NaN when there is none or before the first snapshot.", func() float64 { return math.Float64frombits(m.certMinRemaining.Load()) }); err != nil {
 		return nil, err
 	}
-	if m.hostStack, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_nodes_host_stack", Help: "Non-revoked nodes by reported host-stack guard state (nodes that report none are not counted).", Labels: []string{"state"}, MaxSeries: len(machines.HostStackStates) + 1}); err != nil {
+	if m.hostStack, err = r.NewGauge(metrics.Opts{Name: "shapebox_nodes_host_stack", Help: "Non-revoked nodes by reported host-stack guard state (nodes that report none are not counted).", Labels: []string{"state"}, MaxSeries: len(machines.HostStackStates) + 1}); err != nil {
 		return nil, err
 	}
-	if err = r.NewGaugeFunc("agents_cloud_release_security_epoch", "Security epoch compiled into this control plane (REL-05).", func() float64 { return float64(securityepoch.Current) }); err != nil {
+	if err = r.NewGaugeFunc("shapebox_release_security_epoch", "Security epoch compiled into this control plane (REL-05).", func() float64 { return float64(securityepoch.Current) }); err != nil {
 		return nil, err
 	}
-	if m.securityFloor, err = gauge("agents_cloud_release_security_floor", "The control plane's release security floor as of the last snapshot (REL-05)."); err != nil {
+	if m.securityFloor, err = gauge("shapebox_release_security_floor", "The control plane's release security floor as of the last snapshot (REL-05)."); err != nil {
 		return nil, err
 	}
-	if m.nodesSecurity, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_nodes_security_epoch", Help: "Non-revoked nodes by reported security epoch against the control plane's floor (unknown: no or unreadable report).", Labels: []string{"state"}, MaxSeries: len(machines.SecurityEpochStates)}); err != nil {
+	if m.nodesSecurity, err = r.NewGauge(metrics.Opts{Name: "shapebox_nodes_security_epoch", Help: "Non-revoked nodes by reported security epoch against the control plane's floor (unknown: no or unreadable report).", Labels: []string{"state"}, MaxSeries: len(machines.SecurityEpochStates)}); err != nil {
 		return nil, err
 	}
-	if m.nodesBelowFloor, err = gauge("agents_cloud_nodes_below_security_floor", "Non-revoked nodes below the control plane's security floor, counting an unknown epoch as 0 (REL-05, report only)."); err != nil {
+	if m.nodesBelowFloor, err = gauge("shapebox_nodes_below_security_floor", "Non-revoked nodes below the control plane's security floor, counting an unknown epoch as 0 (REL-05, report only)."); err != nil {
 		return nil, err
 	}
-	if m.resumeFailures, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_checkpoint_resume_failures_recent", Help: "Typed checkpoint resume failure causes recorded within the last hour, by cause class.", Labels: []string{"class"}, MaxSeries: len(machines.ResumeFailureClasses) + 1}); err != nil {
+	if m.resumeFailures, err = r.NewGauge(metrics.Opts{Name: "shapebox_checkpoint_resume_failures_recent", Help: "Typed checkpoint resume failure causes recorded within the last hour, by cause class.", Labels: []string{"class"}, MaxSeries: len(machines.ResumeFailureClasses) + 1}); err != nil {
 		return nil, err
 	}
-	if m.retirementsPending, err = gauge("agents_cloud_checkpoint_resume_retirements_pending", "Admitted checkpoint resume retirements not yet settled (neither completed nor refused)."); err != nil {
+	if m.retirementsPending, err = gauge("shapebox_checkpoint_resume_retirements_pending", "Admitted checkpoint resume retirements not yet settled (neither completed nor refused)."); err != nil {
 		return nil, err
 	}
-	if m.retirementOldest, err = gauge("agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds", "Age of the oldest admitted checkpoint resume retirement not yet settled; 0 when none."); err != nil {
+	if m.retirementOldest, err = gauge("shapebox_checkpoint_resume_retirement_oldest_pending_age_seconds", "Age of the oldest admitted checkpoint resume retirement not yet settled; 0 when none."); err != nil {
 		return nil, err
 	}
-	if m.suspendingOldest, err = gauge("agents_cloud_checkpoint_suspending_oldest_age_seconds", "Age of the oldest checkpoint still suspending, from its admission; 0 when none (CKP-105)."); err != nil {
+	if m.suspendingOldest, err = gauge("shapebox_checkpoint_suspending_oldest_age_seconds", "Age of the oldest checkpoint still suspending, from its admission; 0 when none (CKP-105)."); err != nil {
 		return nil, err
 	}
-	if m.suspendFailures, err = gauge("agents_cloud_checkpoint_suspend_failures_recorded", "Suspending checkpoints with a recorded typed suspend failure: the suspend can no longer succeed and stays held (CKP-105)."); err != nil {
+	if m.suspendFailures, err = gauge("shapebox_checkpoint_suspend_failures_recorded", "Suspending checkpoints with a recorded typed suspend failure: the suspend can no longer succeed and stays held (CKP-105)."); err != nil {
 		return nil, err
 	}
-	if m.revokedHolds, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds_revoked_node", Help: "Unreleased checkpoint holds on revoked nodes, by kind; no node receipt can release them.", Labels: []string{"kind"}, MaxSeries: len(machines.RevokedNodeHoldKinds)}); err != nil {
+	if m.revokedHolds, err = r.NewGauge(metrics.Opts{Name: "shapebox_storage_holds_revoked_node", Help: "Unreleased checkpoint holds on revoked nodes, by kind; no node receipt can release them.", Labels: []string{"kind"}, MaxSeries: len(machines.RevokedNodeHoldKinds)}); err != nil {
 		return nil, err
 	}
-	if m.revokedHoldDisk, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds_revoked_node_disk_mib", Help: "Disk MiB of unreleased checkpoint holds on revoked nodes, by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.RevokedNodeHoldKinds)}); err != nil {
+	if m.revokedHoldDisk, err = r.NewGauge(metrics.Opts{Name: "shapebox_storage_holds_revoked_node_disk_mib", Help: "Disk MiB of unreleased checkpoint holds on revoked nodes, by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.RevokedNodeHoldKinds)}); err != nil {
 		return nil, err
 	}
-	if m.databaseReadOnly, err = gauge("agents_cloud_database_read_only", "1 when the last snapshot found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails), else 0; 0 before the first snapshot."); err != nil {
+	if m.databaseReadOnly, err = gauge("shapebox_database_read_only", "1 when the last snapshot found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails), else 0; 0 before the first snapshot."); err != nil {
 		return nil, err
 	}
-	if m.tableBytes, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_database_table_bytes", Help: "Total size of a table that nothing prunes yet, with indexes and TOAST (pg_total_relation_size), as of the last snapshot.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+	if m.tableBytes, err = r.NewGauge(metrics.Opts{Name: "shapebox_database_table_bytes", Help: "Total size of a table that nothing prunes yet, with indexes and TOAST (pg_total_relation_size), as of the last snapshot.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
 		return nil, err
 	}
-	if m.tableRows, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_database_table_rows_estimated", Help: "Planner row estimate (pg_class.reltuples) of a table that nothing prunes yet; absent before its first ANALYZE.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+	if m.tableRows, err = r.NewGauge(metrics.Opts{Name: "shapebox_database_table_rows_estimated", Help: "Planner row estimate (pg_class.reltuples) of a table that nothing prunes yet; absent before its first ANALYZE.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
 		return nil, err
 	}
-	if m.tableStatsAge, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_database_table_stats_age_seconds", Help: "Seconds since the last ANALYZE or autoanalyze of a table that nothing prunes yet, the age of its row estimate; absent when never analyzed.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+	if m.tableStatsAge, err = r.NewGauge(metrics.Opts{Name: "shapebox_database_table_stats_age_seconds", Help: "Seconds since the last ANALYZE or autoanalyze of a table that nothing prunes yet, the age of its row estimate; absent when never analyzed.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
 		return nil, err
 	}
 	// A gauge function, because Gauge.Set ignores NaN: NaN (unset) makes the
-	// comparison in AgentsCloudOutboxTableLarge yield nothing.
+	// comparison in ShapeboxOutboxTableLarge yield nothing.
 	m.outboxAlertBytes.Store(math.Float64bits(math.NaN()))
-	if err = r.NewGaugeFunc("agents_cloud_outbox_alert_table_bytes", "Configured outbox_alert_table_bytes threshold for AgentsCloudOutboxTableLarge; NaN when unset, so the alert is off.", func() float64 { return math.Float64frombits(m.outboxAlertBytes.Load()) }); err != nil {
+	if err = r.NewGaugeFunc("shapebox_outbox_alert_table_bytes", "Configured outbox_alert_table_bytes threshold for ShapeboxOutboxTableLarge; NaN when unset, so the alert is off.", func() float64 { return math.Float64frombits(m.outboxAlertBytes.Load()) }); err != nil {
 		return nil, err
 	}
 	if m.authority, err = registerAuthorityMetrics(r, time.Now); err != nil {
@@ -261,7 +261,7 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.previewCert, err = registerPreviewCertMetrics(r, time.Now); err != nil {
 		return nil, err
 	}
-	if m.snapshotTimestamp, err = gauge("agents_cloud_observability_snapshot_timestamp_seconds", "Unix time of the last successful PostgreSQL aggregate snapshot; 0 before the first."); err != nil {
+	if m.snapshotTimestamp, err = gauge("shapebox_observability_snapshot_timestamp_seconds", "Unix time of the last successful PostgreSQL aggregate snapshot; 0 before the first."); err != nil {
 		return nil, err
 	}
 	return m, nil

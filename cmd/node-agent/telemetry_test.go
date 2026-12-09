@@ -54,9 +54,9 @@ func TestHelperCallTimesCorrelatesAndPropagates(t *testing.T) {
 	helperCall[int](nil, context.Background(), "file", telemetry.Correlation{}, func(context.Context) (int, error) { return 0, nil })
 	out := scrapeNode(t, m)
 	for _, want := range []string{
-		`agents_cloud_node_helper_call_duration_seconds_count{call="runtime_start",outcome="success"} 1`,
-		`agents_cloud_node_helper_call_duration_seconds_count{call="snapshot",outcome="canceled"} 1`,
-		`agents_cloud_node_helper_call_duration_seconds_count{call="exec",outcome="failure"} 1`,
+		`shapebox_node_helper_call_duration_seconds_count{call="runtime_start",outcome="success"} 1`,
+		`shapebox_node_helper_call_duration_seconds_count{call="snapshot",outcome="canceled"} 1`,
+		`shapebox_node_helper_call_duration_seconds_count{call="exec",outcome="failure"} 1`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
@@ -97,15 +97,15 @@ func TestReadinessExitAndArtifactAccounting(t *testing.T) {
 	m.relay("terminal", -1)
 	out := scrapeNode(t, m)
 	for _, want := range []string{
-		`agents_cloud_node_vm_readiness_seconds_count{path="start",stage="boot_to_ready"} 1`,
-		`agents_cloud_node_vm_readiness_seconds_bucket{path="start",stage="helper_admission",le="0.25"} 1`,
-		`agents_cloud_node_vm_readiness_seconds_sum{path="start",stage="total"} 3`,
-		`agents_cloud_node_vm_readiness_seconds_sum{path="resume",stage="restore_to_running"} 1.4`,
-		`agents_cloud_node_vmm_exits_total{outcome="forced_termination"} 1`,
-		`agents_cloud_node_vmm_exits_total{outcome="other"} 1`,
-		`agents_cloud_node_artifact_bytes_total{kind="checkpoint"} 1.048576e+06`,
-		`agents_cloud_node_artifacts_total{kind="checkpoint"} 1`,
-		`agents_cloud_node_relay_tunnels{relay="terminal"} 1`,
+		`shapebox_node_vm_readiness_seconds_count{path="start",stage="boot_to_ready"} 1`,
+		`shapebox_node_vm_readiness_seconds_bucket{path="start",stage="helper_admission",le="0.25"} 1`,
+		`shapebox_node_vm_readiness_seconds_sum{path="start",stage="total"} 3`,
+		`shapebox_node_vm_readiness_seconds_sum{path="resume",stage="restore_to_running"} 1.4`,
+		`shapebox_node_vmm_exits_total{outcome="forced_termination"} 1`,
+		`shapebox_node_vmm_exits_total{outcome="other"} 1`,
+		`shapebox_node_artifact_bytes_total{kind="checkpoint"} 1.048576e+06`,
+		`shapebox_node_artifacts_total{kind="checkpoint"} 1`,
+		`shapebox_node_relay_tunnels{relay="terminal"} 1`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
@@ -125,7 +125,7 @@ func TestCgroupAndFilesystemObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := scrapeNode(t, m); !strings.Contains(out, "agents_cloud_node_helper_cgroup_oom_kills_total NaN") {
+	if out := scrapeNode(t, m); !strings.Contains(out, "shapebox_node_helper_cgroup_oom_kills_total NaN") {
 		t.Fatalf("unread cgroup must be NaN:\n%s", out)
 	}
 	os.WriteFile(filepath.Join(root, "memory.events"), []byte("low 0\nhigh 0\nmax 4\noom 3\noom_kill 2\n"), 0o600)
@@ -135,10 +135,10 @@ func TestCgroupAndFilesystemObservation(t *testing.T) {
 	m.observeFilesystems()
 	out := scrapeNode(t, m)
 	for _, want := range []string{
-		"agents_cloud_node_helper_cgroup_oom_kills_total 2",
-		"agents_cloud_node_helper_cgroup_oom_events_total 3",
-		"agents_cloud_node_helper_cgroup_pids 17",
-		`agents_cloud_node_filesystem_size_bytes{volume="state"} `,
+		"shapebox_node_helper_cgroup_oom_kills_total 2",
+		"shapebox_node_helper_cgroup_oom_events_total 3",
+		"shapebox_node_helper_cgroup_pids 17",
+		`shapebox_node_filesystem_size_bytes{volume="state"} `,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)

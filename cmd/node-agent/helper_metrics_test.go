@@ -35,13 +35,13 @@ func TestHelperPollDeltas(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustContain(t, scrapeNode(t, m),
-		"agents_cloud_node_helper_open_fds NaN",
-		"agents_cloud_node_helper_max_fds NaN",
-		"agents_cloud_node_helper_goroutines NaN",
-		"agents_cloud_node_helper_process_metrics_up NaN",
-		`agents_cloud_node_helper_launches_total{path="resume",outcome="canceled"} 0`,
-		`agents_cloud_node_helper_launch_stage_failures_total{path="start",stage="guest_ready"} 0`,
-		`agents_cloud_node_helper_launch_stage_seconds_count{path="resume",stage="snapshot_load"} 0`,
+		"shapebox_node_helper_open_fds NaN",
+		"shapebox_node_helper_max_fds NaN",
+		"shapebox_node_helper_goroutines NaN",
+		"shapebox_node_helper_process_metrics_up NaN",
+		`shapebox_node_helper_launches_total{path="resume",outcome="canceled"} 0`,
+		`shapebox_node_helper_launch_stage_failures_total{path="start",stage="guest_ready"} 0`,
+		`shapebox_node_helper_launch_stage_seconds_count{path="resume",stage="snapshot_load"} 0`,
 	)
 	gi := 9 // guest_ready
 	if hostruntime.LaunchStages[gi] != "guest_ready" {
@@ -53,12 +53,12 @@ func TestHelperPollDeltas(t *testing.T) {
 	a.Launches[0][0] = 5
 	m.observeHelper(helperReply(t0, 40, a), nil)
 	mustContain(t, scrapeNode(t, m),
-		"agents_cloud_node_helper_open_fds 40",
-		"agents_cloud_node_helper_max_fds 1024",
-		"agents_cloud_node_helper_goroutines 12",
-		"agents_cloud_node_helper_process_metrics_up 1",
-		`agents_cloud_node_helper_launches_total{path="start",outcome="success"} 0`,
-		`agents_cloud_node_helper_launch_stage_seconds_count{path="start",stage="guest_ready"} 0`,
+		"shapebox_node_helper_open_fds 40",
+		"shapebox_node_helper_max_fds 1024",
+		"shapebox_node_helper_goroutines 12",
+		"shapebox_node_helper_process_metrics_up 1",
+		`shapebox_node_helper_launches_total{path="start",outcome="success"} 0`,
+		`shapebox_node_helper_launch_stage_seconds_count{path="start",stage="guest_ready"} 0`,
 	)
 	b := a
 	b.Stages[0][gi].Buckets[6] += 1
@@ -70,37 +70,37 @@ func TestHelperPollDeltas(t *testing.T) {
 	b.Launches[1][1] = 2
 	m.observeHelper(helperReply(t0, 41, b), nil)
 	mustContain(t, scrapeNode(t, m),
-		`agents_cloud_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="1"} 0`,
-		`agents_cloud_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="2.5"} 1`,
-		`agents_cloud_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="90"} 1`,
-		`agents_cloud_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="+Inf"} 2`,
-		`agents_cloud_node_helper_launch_stage_seconds_sum{path="start",stage="guest_ready"} 102`,
-		`agents_cloud_node_helper_launch_stage_failures_total{path="resume",stage="guest_ready"} 2`,
-		`agents_cloud_node_helper_launches_total{path="start",outcome="success"} 2`,
-		`agents_cloud_node_helper_launches_total{path="resume",outcome="failure"} 2`,
+		`shapebox_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="1"} 0`,
+		`shapebox_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="2.5"} 1`,
+		`shapebox_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="90"} 1`,
+		`shapebox_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="+Inf"} 2`,
+		`shapebox_node_helper_launch_stage_seconds_sum{path="start",stage="guest_ready"} 102`,
+		`shapebox_node_helper_launch_stage_failures_total{path="resume",stage="guest_ready"} 2`,
+		`shapebox_node_helper_launches_total{path="start",outcome="success"} 2`,
+		`shapebox_node_helper_launches_total{path="resume",outcome="failure"} 2`,
 	)
 	// A decrease from the same helper is not a valid sequence: nothing counted.
 	m.observeHelper(helperReply(t0, 41, a), nil)
-	mustContain(t, scrapeNode(t, m), `agents_cloud_node_helper_launches_total{path="start",outcome="success"} 2`)
+	mustContain(t, scrapeNode(t, m), `shapebox_node_helper_launches_total{path="start",outcome="success"} 2`)
 	// A restarted helper: every count is new.
 	var c hostruntime.LaunchStageSnapshot
 	c.Launches[0][2] = 1
 	c.Launches[0][0] = 1
 	m.observeHelper(helperReply(t0.Add(time.Hour), 9, c), nil)
 	mustContain(t, scrapeNode(t, m),
-		`agents_cloud_node_helper_launches_total{path="start",outcome="success"} 3`,
-		`agents_cloud_node_helper_launches_total{path="start",outcome="canceled"} 1`,
-		"agents_cloud_node_helper_open_fds 9",
+		`shapebox_node_helper_launches_total{path="start",outcome="success"} 3`,
+		`shapebox_node_helper_launches_total{path="start",outcome="canceled"} 1`,
+		"shapebox_node_helper_open_fds 9",
 	)
 	// A REV_S3 helper answers the unknown route with 400: unknown, nothing counted.
 	m.observeHelper(localhelper.ProcessMetrics{}, errors.New("invalid probe request"))
 	out := scrapeNode(t, m)
-	mustContain(t, out, "agents_cloud_node_helper_open_fds NaN", "agents_cloud_node_helper_max_fds NaN", "agents_cloud_node_helper_process_metrics_up 0", `agents_cloud_node_helper_launches_total{path="start",outcome="success"} 3`)
+	mustContain(t, out, "shapebox_node_helper_open_fds NaN", "shapebox_node_helper_max_fds NaN", "shapebox_node_helper_process_metrics_up 0", `shapebox_node_helper_launches_total{path="start",outcome="success"} 3`)
 	// An invalid reply is unknown too; -1 from the helper is NaN.
 	m.observeHelper(localhelper.ProcessMetrics{Version: 2}, nil)
-	mustContain(t, scrapeNode(t, m), "agents_cloud_node_helper_goroutines NaN", "agents_cloud_node_helper_process_metrics_up 0")
+	mustContain(t, scrapeNode(t, m), "shapebox_node_helper_goroutines NaN", "shapebox_node_helper_process_metrics_up 0")
 	m.observeHelper(localhelper.ProcessMetrics{Version: 1, Scope: "helper_process", StartedAt: t0.Add(time.Hour), OpenFDs: 3, MaxFDs: -1, Goroutines: 2, Launch: c}, nil)
-	mustContain(t, scrapeNode(t, m), "agents_cloud_node_helper_max_fds NaN", "agents_cloud_node_helper_open_fds 3")
+	mustContain(t, scrapeNode(t, m), "shapebox_node_helper_max_fds NaN", "shapebox_node_helper_open_fds 3")
 	if m.registry.Refused() != 0 {
 		t.Fatal("refused series")
 	}
@@ -130,7 +130,7 @@ func TestHelperPollLoop(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no poll at start")
 	}
-	for i := 0; i < 100 && !strings.Contains(scrapeNode(t, m), "agents_cloud_node_helper_open_fds 77"); i++ {
+	for i := 0; i < 100 && !strings.Contains(scrapeNode(t, m), "shapebox_node_helper_open_fds 77"); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
@@ -139,7 +139,7 @@ func TestHelperPollLoop(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("poll loop did not end")
 	}
-	mustContain(t, scrapeNode(t, m), "agents_cloud_node_helper_open_fds 77")
+	mustContain(t, scrapeNode(t, m), "shapebox_node_helper_open_fds 77")
 	m.pollHelper(ctx, time.Millisecond, nil)
 }
 
@@ -164,14 +164,14 @@ func TestRelayTrafficMetrics(t *testing.T) {
 	o.Connections("m-123/project", 1)
 	out := scrapeNode(t, m)
 	mustContain(t, out,
-		`agents_cloud_node_relay_connections{relay="desktop"} 1`,
-		`agents_cloud_node_relay_connections{relay="terminal"} 0`,
-		`agents_cloud_node_relay_bytes_total{relay="desktop",direction="received"} 100`,
-		`agents_cloud_node_relay_bytes_total{relay="desktop",direction="sent"} 7`,
-		`agents_cloud_node_relay_bytes_total{relay="file_stream",direction="received"} 5`,
-		`agents_cloud_node_relay_bytes_total{relay="file_stream",direction="sent"} 6`,
-		`agents_cloud_node_relay_bytes_total{relay="other",direction="sent"} 2`,
-		`agents_cloud_node_relay_connections{relay="other"} 1`,
+		`shapebox_node_relay_connections{relay="desktop"} 1`,
+		`shapebox_node_relay_connections{relay="terminal"} 0`,
+		`shapebox_node_relay_bytes_total{relay="desktop",direction="received"} 100`,
+		`shapebox_node_relay_bytes_total{relay="desktop",direction="sent"} 7`,
+		`shapebox_node_relay_bytes_total{relay="file_stream",direction="received"} 5`,
+		`shapebox_node_relay_bytes_total{relay="file_stream",direction="sent"} 6`,
+		`shapebox_node_relay_bytes_total{relay="other",direction="sent"} 2`,
+		`shapebox_node_relay_connections{relay="other"} 1`,
 	)
 	if strings.Contains(out, "m-123") {
 		t.Fatal("relay identifier leaked into a label")

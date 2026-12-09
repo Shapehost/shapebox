@@ -177,7 +177,7 @@ type Options struct {
 }
 
 var (
-	alertName   = regexp.MustCompile(`^AgentsCloud[A-Z][A-Za-z0-9]*$`)
+	alertName   = regexp.MustCompile(`^Shapebox[A-Z][A-Za-z0-9]*$`)
 	duration    = regexp.MustCompile(`^[1-9][0-9]*[smhd]$`)
 	runbookLink = regexp.MustCompile(`^docs/runbooks/[a-z0-9-]+\.md#[a-z0-9-]+$`)
 	severities  = map[string]bool{"critical": true, "warning": true}
@@ -406,7 +406,7 @@ func Section(doc, anchor string) (string, bool) {
 	return "", false
 }
 
-// SharedSeries returns the series names every agents-cloud component exports
+// SharedSeries returns the series names every Shapebox component exports
 // under prefix: the registry's own families, build info and the process and
 // Go runtime families. Selectors on them must pin the component's job.
 func SharedSeries(prefix string) (map[string]bool, error) {
@@ -431,7 +431,7 @@ func CheckFile(path string, families []metrics.FamilyInfo, o Options) (int, []st
 		return 0, nil, err
 	}
 	if o.Shared == nil {
-		if o.Shared, err = SharedSeries("agents_cloud"); err != nil {
+		if o.Shared, err = SharedSeries("shapebox"); err != nil {
 			return 0, nil, err
 		}
 	}

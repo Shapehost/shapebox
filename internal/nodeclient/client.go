@@ -57,7 +57,7 @@ type Config struct {
 	StateDirectory            string `json:"state_directory"`
 	// PublicationBucketCheck reads the destination bucket's versioning and
 	// object-lock configuration at start and hourly, exporting the result as
-	// agents_cloud_node_publication_bucket_protection (SEC-04). Off by default:
+	// shapebox_node_publication_bucket_protection (SEC-04). Off by default:
 	// it needs s3:GetBucketVersioning and s3:GetBucketObjectLockConfiguration.
 	PublicationBucketCheck bool `json:"publication_bucket_check,omitempty"`
 	// RequireBucketVersioning refuses to start `run` unless the provider

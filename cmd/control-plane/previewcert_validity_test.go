@@ -38,7 +38,7 @@ func TestSEC74ReloadRefusesExpiredCertificate(t *testing.T) {
 	if s := c.Status(); !s.Failing || !s.LastFailure.Equal(e.now) || !s.NotAfter.Equal(good.notAfter) {
 		t.Fatalf("status %+v", s)
 	}
-	if v := gaugeValue(t, exposition(t, m), "agents_cloud_preview_certificate_reload_failing"); v != 1 {
+	if v := gaugeValue(t, exposition(t, m), "shapebox_preview_certificate_reload_failing"); v != 1 {
 		t.Fatal("reload_failing", v)
 	}
 	want := "Warning: preview TLS reload refused, still serving " + previewgateway.ShortID(c.Current()) + ": new preview TLS certificate "
@@ -62,7 +62,7 @@ func TestSEC74ReloadRefusesExpiredCertificate(t *testing.T) {
 		t.Fatal("valid renewal", changed, err)
 	}
 	e.wantServed(t, addr, renewed, "after valid renewal")
-	if v := gaugeValue(t, exposition(t, m), "agents_cloud_preview_certificate_reload_failing"); v != 0 || c.Status().Failing {
+	if v := gaugeValue(t, exposition(t, m), "shapebox_preview_certificate_reload_failing"); v != 0 || c.Status().Failing {
 		t.Fatal("reload_failing after a valid renewal", v)
 	}
 }

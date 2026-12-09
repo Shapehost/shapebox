@@ -271,7 +271,7 @@ class RowTests(unittest.TestCase):
         rep = report("a", routes={"project": 0.3, "auth": 0.05})
         rep["latencies"] += [
             {"target": "node-1", "family": cp.HTTP_FAMILY, "labels": {"route_class": "project"}, "p99_seconds": 9.0},
-            {"target": "control-plane", "family": "agents_cloud_operation_step_duration_seconds", "labels": {"route_class": "project"}, "p99_seconds": 8.0},
+            {"target": "control-plane", "family": "shapebox_operation_step_duration_seconds", "labels": {"route_class": "project"}, "p99_seconds": 8.0},
             {"target": "control-plane", "family": cp.HTTP_FAMILY, "labels": {}, "p99_seconds": 7.0},
         ]
         text, r = self.one(rep)
@@ -293,7 +293,7 @@ class RowTests(unittest.TestCase):
         rep["latencies"] = [{"target": "cp", "family": cp.HTTP_FAMILY, "labels": {"route_class": "admin"}, "p99_seconds": 1.0}]
         _, r = self.one(rep)
         self.assertEqual(r["CP API p99 per route class"],
-                         "| CP API p99 per route class | L0: no `agents_cloud_http_request_duration_seconds` on target `control-plane` | — | × 2 | |")
+                         "| CP API p99 per route class | L0: no `shapebox_http_request_duration_seconds` on target `control-plane` | — | × 2 | |")
         _, r = self.one(rep, cp_target="cp")
         self.assertIn("| 2.000 s |", r["CP API p99, `admin`"])
 
@@ -312,7 +312,7 @@ class RowTests(unittest.TestCase):
         lad.put(0, 1, report("a", rss={"control-plane": 100.0, "node-1": 51.0}))
         lad.put(0, 2, report("b", rss={"control-plane": 300.0, "node-1": 50.0}))
         rep = report("c", rss={"control-plane": 200.0})
-        rep["trends"].append({"target": "control-plane", "metric": "agents_cloud_go_goroutines", "max": 9999.0})
+        rep["trends"].append({"target": "control-plane", "metric": "shapebox_go_goroutines", "max": 9999.0})
         lad.put(0, 3, rep)
         r = rows(lad.build()[0])
         self.assertEqual(r["RSS, `control-plane`"],
@@ -322,7 +322,7 @@ class RowTests(unittest.TestCase):
     def test_no_rss(self):
         _, r = self.one(report("a", rss={}))
         self.assertEqual(r["CP and node RSS at the proposed load"],
-                         "| CP and node RSS at the proposed load | L0: no `agents_cloud_process_resident_memory_bytes` trend | — | alert at 1.5 × peak | |")
+                         "| CP and node RSS at the proposed load | L0: no `shapebox_process_resident_memory_bytes` trend | — | alert at 1.5 × peak | |")
 
     def test_gc_at_or_below_tolerance_proposes_tolerance(self):
         _, r = self.one(report("a", gc={"control-plane": 0.1}))

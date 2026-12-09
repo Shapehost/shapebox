@@ -107,14 +107,14 @@ SEC-08 row.
 6. **Rotation.** The gateway re-reads its certificate and key files every
    minute and serves a changed pair once it passes every startup check; no
    restart is needed ([SEC-74](../security/findings-register.md#sec-74),
-   [reload](alerts.md#agentscloudpreviewcertificatereloadfailing)). Replace
+   [reload](alerts.md#shapeboxpreviewcertificatereloadfailing)). Replace
    each file atomically: write a temporary file in the same directory and
    rename it over the configured path. The key stays a protected regular
    file, not a symlink, so a certbot `live/` path (a symlink) is refused;
    copy it from a deploy hook (`install -m 0600`). A pair that fails a check
-   is refused and the old one stays served. `AgentsCloudPreviewCertificateExpiring` warns at 21
-   days left and `AgentsCloudPreviewCertificateExpiryCritical` at 7 days
-   ([expiry](alerts.md#agentscloudpreviewcertificateexpiring)). Decide the
+   is refused and the old one stays served. `ShapeboxPreviewCertificateExpiring` warns at 21
+   days left and `ShapeboxPreviewCertificateExpiryCritical` at 7 days
+   ([expiry](alerts.md#shapeboxpreviewcertificateexpiring)). Decide the
    renewal interval, which system writes the files, and who receives the
    alerts.
 7. **HSTS preload.** The gateway sends host-only HSTS. Decide whether to

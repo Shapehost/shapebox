@@ -182,11 +182,11 @@ var targetName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // DefaultKeepBuckets are latency families whose buckets support percentiles.
 var DefaultKeepBuckets = []string{
-	"agents_cloud_operation_step_duration_seconds",
-	"agents_cloud_http_request_duration_seconds",
-	"agents_cloud_node_helper_call_duration_seconds",
-	"agents_cloud_node_vm_readiness_seconds",
-	"agents_cloud_node_heartbeat_duration_seconds",
+	"shapebox_operation_step_duration_seconds",
+	"shapebox_http_request_duration_seconds",
+	"shapebox_node_helper_call_duration_seconds",
+	"shapebox_node_vm_readiness_seconds",
+	"shapebox_node_heartbeat_duration_seconds",
 }
 
 // LoadConfig reads a strict JSON configuration and applies defaults.
