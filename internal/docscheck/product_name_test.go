@@ -191,15 +191,15 @@ func TestProductNameGuardRefuses(t *testing.T) {
 		files map[string]string
 		want  string
 	}{
-		"ui title":          {base(map[string]string{"internal/httpapi/assets.go": "<title>" + old + "</title>\n"}), "the product name is Shapebox"},
-		"lower case":        {base(map[string]string{"docs/operator/x.md": "the " + strings.ToLower(old) + " node\n"}), "the product name is Shapebox"},
-		"upper case":        {base(map[string]string{"docs/operator/x.md": "THE " + strings.ToUpper(old) + " NODE\n"}), "the product name is Shapebox"},
-		"double space":      {base(map[string]string{"docs/operator/x.md": "the Agents  Cloud node\n"}), "docs/operator/x.md:1: " + old + " node: the product"},
-		"tab":               {base(map[string]string{"docs/operator/x.md": "the Agents\tCloud node\n"}), "the product name is Shapebox"},
-		"wrapped prose":     {base(map[string]string{"docs/operator/x.md": "intro\nrun the Agents\nCloud control plane\n"}), "docs/operator/x.md:2: " + old + " control plane: the product"},
-		"wrapped comment":   {base(map[string]string{"internal/x/x.go": "// the Agents\n// Cloud node\n"}), "the product name is Shapebox"},
-		"wrapped quote":     {base(map[string]string{"docs/operator/x.md": "> the agents\r\n> cloud node\r\n"}), "the product name is Shapebox"},
-		"allowed twice":     {base(map[string]string{"internal/nodepki/pki.go": `CommonName: "` + old + ` node CA"` + "\n"}), "internal/nodepki/pki.go:2: " + old + " node CA: the product"},
+		"ui title":        {base(map[string]string{"internal/httpapi/assets.go": "<title>" + old + "</title>\n"}), "the product name is Shapebox"},
+		"lower case":      {base(map[string]string{"docs/operator/x.md": "the " + strings.ToLower(old) + " node\n"}), "the product name is Shapebox"},
+		"upper case":      {base(map[string]string{"docs/operator/x.md": "THE " + strings.ToUpper(old) + " NODE\n"}), "the product name is Shapebox"},
+		"double space":    {base(map[string]string{"docs/operator/x.md": "the " + strings.Replace(old, " ", "  ", 1) + " node\n"}), "docs/operator/x.md:1: " + old + " node: the product"},
+		"tab":             {base(map[string]string{"docs/operator/x.md": "the Agents\tCloud node\n"}), "the product name is Shapebox"},
+		"wrapped prose":   {base(map[string]string{"docs/operator/x.md": "intro\nrun the Agents\nCloud control plane\n"}), "docs/operator/x.md:2: " + old + " control plane: the product"},
+		"wrapped comment": {base(map[string]string{"internal/x/x.go": "// the Agents\n// Cloud node\n"}), "the product name is Shapebox"},
+		"wrapped quote":   {base(map[string]string{"docs/operator/x.md": "> the agents\r\n> cloud node\r\n"}), "the product name is Shapebox"},
+		"allowed twice":   {base(map[string]string{"internal/nodepki/pki.go": `CommonName: "` + old + ` node CA"` + "\n"}), "internal/nodepki/pki.go:2: " + old + " node CA: the product"},
 		"exception gone": {func() map[string]string {
 			f := base(nil)
 			delete(f, "internal/nodepki/pki.go")
