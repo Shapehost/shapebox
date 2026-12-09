@@ -1,101 +1,94 @@
 package releasebuild
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/release"
 )
 
-// REL-11: -manifest-format 2 signs the same archive under a format-2 manifest, which
-// the verifier accepts only with every binary's SBOM describing that binary. Format 1
-// stays selectable; the default is format 3 (TestBuildDefaultsToManifestFormatLicense).
-// The archive bytes do not depend on the format (pinned by
-// TestBuildWithoutCompatIsByteIdenticalToPreU1).
-func TestBuildManifestFormatSBOMVerifies(t *testing.T) {
+// Rename slice R5 (docs/design/rename-shapebox.md §4.3.2, owner answer Q6): every
+// build signs manifest format 4, product shapebox, under the shapebox release domain,
+// with shapebox-<version>-linux-amd64 names, bin/shapebox and the <base>.shapebox
+// companion. 0 and 4 are the only accepted -manifest-format values; formats 1-3 are
+// pre-rename agents-cloud releases, built at a pre-rename commit.
+func TestBuildSignsFormat4ShapeboxRelease(t *testing.T) {
 	o, run := fixture(t)
-	o.ManifestFormat = 1
 	a, e := build(context.Background(), o, run)
 	if e != nil {
 		t.Fatal(e)
 	}
-	o2 := o
-	o2.OutputDir += "-format2"
-	o2.ManifestFormat = release.FormatSBOM
-	b, e := build(context.Background(), o2, run)
-	if e != nil {
-		t.Fatal(e)
+	base := "shapebox-" + o.Version + "-linux-amd64"
+	for got, want := range map[string]string{a.Archive: base + ".tar.gz", a.Manifest: base + ".manifest.json", a.Signature: base + ".manifest.sig", a.Companion: base + ".shapebox"} {
+		if filepath.Base(got) != want {
+			t.Fatalf("output %s, want %s", got, want)
+		}
 	}
-	m1, m2 := readManifest(t, a.Manifest), readManifest(t, b.Manifest)
-	if m1.Format != 1 || m2.Format != release.FormatSBOM {
-		t.Fatal("manifest formats", m1.Format, m2.Format)
+	m := readManifest(t, a.Manifest)
+	if m.Format != 4 || release.Format != 4 || m.Product != "shapebox" || m.Archive.Name != base+".tar.gz" {
+		t.Fatalf("manifest format %d product %q archive %q", m.Format, m.Product, m.Archive.Name)
 	}
-	x, _ := os.ReadFile(a.Archive)
-	y, _ := os.ReadFile(b.Archive)
-	if !bytes.Equal(x, y) {
-		t.Fatal("manifest format changed the archive bytes")
+	paths := map[string]release.Entry{}
+	for _, f := range m.Files {
+		paths[f.Path] = f
+		if strings.Contains(f.Path, "vmctl") {
+			t.Fatal("format-4 archive still names vmctl:", f.Path)
+		}
+	}
+	shapebox, ok := paths["bin/shapebox"]
+	if _, sbom := paths["sbom/shapebox.spdx.json"]; !ok || !sbom {
+		t.Fatal("bin/shapebox or its SBOM missing", paths)
+	}
+	companion, e := os.ReadFile(a.Companion)
+	if e != nil || digest(companion) != shapebox.SHA256 || int64(len(companion)) != shapebox.Size {
+		t.Fatal("companion is not the signed bin/shapebox", e)
 	}
 	key, _, e := loadKey(o.SigningKeyFile)
 	if e != nil {
 		t.Fatal(e)
 	}
 	want := release.Expectation{Version: o.Version, OS: "linux", Arch: "amd64"}
-	if _, e = release.Verify(context.Background(), b.Manifest, b.Signature, b.Archive, key.Public().(ed25519.PublicKey), want); e != nil {
-		t.Fatal("format-2 build does not verify", e)
+	if _, e = release.Verify(context.Background(), a.Manifest, a.Signature, a.Archive, key.Public().(ed25519.PublicKey), want); e != nil {
+		t.Fatal("format-4 build does not verify", e)
 	}
-	o3 := o
-	o3.OutputDir += "-format4"
-	o3.ManifestFormat = release.FormatLicense + 1
-	if _, e = build(context.Background(), o3, run); e == nil {
-		t.Fatal("unsupported manifest format built")
-	}
-	if _, e = os.Stat(o3.OutputDir); !os.IsNotExist(e) {
-		t.Fatal("refused format left output", e)
-	}
-}
-
-// Owner decision 2026-12-06 (after the M5 track closed): a build that names no format
-// signs manifest format 3, which the verifier accepts only with every SBOM and LICENSE,
-// NOTICE and THIRD_PARTY_NOTICES. Format 1 still builds and verifies on request, under
-// the same archive bytes, and the old manifest's signature does not carry over.
-func TestBuildDefaultsToManifestFormatLicense(t *testing.T) {
-	o, run := fixture(t)
-	a, e := build(context.Background(), o, run)
+	// The signature is over the shapebox domain: the bytes signed under the frozen
+	// agents-cloud domain would not verify.
+	raw, e := os.ReadFile(a.Manifest)
 	if e != nil {
 		t.Fatal(e)
 	}
-	o1 := o
-	o1.OutputDir += "-format1"
-	o1.ManifestFormat = 1
-	b, e := build(context.Background(), o1, run)
-	if e != nil {
-		t.Fatal(e)
-	}
-	m3, m1 := readManifest(t, a.Manifest), readManifest(t, b.Manifest)
-	if m3.Format != release.FormatLicense || m1.Format != 1 {
-		t.Fatal("manifest formats", m3.Format, m1.Format)
-	}
-	x, _ := os.ReadFile(a.Archive)
-	y, _ := os.ReadFile(b.Archive)
-	if !bytes.Equal(x, y) {
-		t.Fatal("manifest format changed the archive bytes")
-	}
-	key, _, e := loadKey(o.SigningKeyFile)
+	sig, e := os.ReadFile(a.Signature)
 	if e != nil {
 		t.Fatal(e)
 	}
 	pub := key.Public().(ed25519.PublicKey)
-	want := release.Expectation{Version: o.Version, OS: "linux", Arch: "amd64"}
-	for _, r := range []Result{a, b} {
-		if _, e = release.Verify(context.Background(), r.Manifest, r.Signature, r.Archive, pub, want); e != nil {
-			t.Fatal("build does not verify", r.Manifest, e)
-		}
+	if !ed25519.Verify(pub, append([]byte("shapebox/release-manifest/v1\x00"), raw...), sig) || ed25519.Verify(pub, append([]byte("agents-cloud/release-manifest/v1\x00"), raw...), sig) {
+		t.Fatal("signature domain is not shapebox/release-manifest/v1")
 	}
-	// The format-1 signature does not cover the format-3 manifest.
-	if _, e = release.Verify(context.Background(), a.Manifest, b.Signature, a.Archive, pub, want); e == nil {
-		t.Fatal("format-1 signature verified the format-3 manifest")
+	explicit := o
+	explicit.OutputDir += "-explicit"
+	explicit.ManifestFormat = release.Format
+	if _, e = build(context.Background(), explicit, run); e != nil {
+		t.Fatal("explicit format 4", e)
+	}
+}
+
+func TestBuildRefusesPreRenameManifestFormats(t *testing.T) {
+	o, run := fixture(t)
+	for _, format := range []int{1, 2, 3, 5, -1} {
+		r := o
+		r.OutputDir += "-refused"
+		r.ManifestFormat = format
+		if _, e := build(context.Background(), r, run); e == nil || !strings.Contains(e.Error(), "unsupported manifest format") {
+			t.Fatal("format", format, "built:", e)
+		}
+		if _, e := os.Stat(r.OutputDir); !errors.Is(e, os.ErrNotExist) {
+			t.Fatal("refused format left output", e)
+		}
 	}
 }

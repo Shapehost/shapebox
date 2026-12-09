@@ -8,41 +8,43 @@ needs its own authorization.
 ## 1. Verify the signed release
 
 Source: [signed release archives](../signed-release-archives.md),
-`scripts/release/verify-bootstrap-v3.py`, `cmd/shapebox/release.go`, `internal/release`.
+`scripts/release/verify-bootstrap-v4.py`, `cmd/shapebox/release.go`, `internal/release`.
 
 1. Get the publisher's Ed25519 public key (PEM) through a separate authenticated
    channel. A key downloaded next to the archive cannot establish its own trust.
    **The only signing key used so far is a disposable test key.** Production key
    custody and distribution are open (D-03/D-04).
-2. Authenticate the standalone `shapebox` companion **before you run it**. Use
-   `verify-bootstrap-v3.py` from an independently trusted checkout and a trusted
-   OpenSSL that supports Ed25519 `pkeyutl -rawin`. The helper checks the signature
-   over the domain-prefixed manifest (formats 1, 2 and 3), then checks the size and hash of
-   `bin/vmctl` against the companion. It never runs the companion. The older `verify-bootstrap.py` accepts only format 1 and refuses current default (format 3) releases.
+2. Authenticate the standalone companion `shapebox-<version>-linux-amd64.shapebox`
+   **before you run it**. Use `verify-bootstrap-v4.py` from an independently trusted
+   checkout and a trusted OpenSSL that supports Ed25519 `pkeyutl -rawin`. The helper
+   checks the signature over the domain-prefixed manifest (format 4 only, domain
+   `shapebox/release-manifest/v1`), then checks the size and hash of `bin/shapebox`
+   against the companion. It never runs the companion.
 3. Run the authenticated companion:
    `shapebox release verify` and then `shapebox release extract … --destination NEW_DIRECTORY`.
    Both require `--manifest --signature --archive --trusted-key --version --os linux --arch amd64`.
    The destination must not exist.
-4. Review `THIRD_PARTY_NOTICES` and `sbom/*.spdx.json`. Both are signed-manifest
-   entries. The verifier requires them (and `LICENSE`, `NOTICE`) for a format-3 manifest, the default, and the SBOMs for format 2;
-   for a format-1 release it does not, so check the authenticated manifest for them if your policy needs them.
+4. Review `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES` and `sbom/*.spdx.json`. All are
+   signed-manifest entries, and the verifier requires them.
 
 The archive holds five binaries (`bin/control-plane`, `bin/control-plane-recovery`,
-`bin/guest-agent`, `bin/node-agent`, `bin/vmctl`), one SBOM per binary, the
-notices, and two reviewed text files under `share/`: the control-plane unit and
-its optional `sysusers.d` account file. Extraction installs nothing.
+`bin/guest-agent`, `bin/node-agent`, `bin/shapebox`), one SBOM per binary, the
+licence files and notices, and two reviewed text files under `share/`: the
+control-plane unit and its optional `sysusers.d` account file. Extraction installs
+nothing.
 
-The `shapebox` command is the archive's `bin/vmctl` (SBOM `sbom/vmctl.spdx.json`,
-companion `<base>.vmctl`). Those archive names are part of the signed layout that
-`verify-bootstrap-v3.py` selects by path; they become `shapebox` only with release
-format 4 ([rename plan](../design/rename-shapebox.md) §4.3.2, slice R5). The binary
-does not depend on its file name; this guide calls it `shapebox`.
+Releases built before the rename (manifest formats 1 to 3: `agents-cloud-*` files,
+`bin/vmctl`, the `.vmctl` companion) are not accepted by this release's `shapebox
+release verify` or by `verify-bootstrap-v4.py`. Verify one with
+`verify-bootstrap-v3.py` and the `vmctl` companion it ships
+([format 4](../signed-release-archives.md#format-4-the-shapebox-release)). The
+rename release is a fresh install ([rename plan](../design/rename-shapebox.md) Q3).
 
 The verifier has no freshness or automatic anti-rollback check. It accepts any
 validly signed version that you name explicitly. If you know the security epoch
 of the newest release that has run in this installation, add
 `--min-security-epoch N`: a release with a lower epoch is refused with
-`release_below_security_floor`, and one without `share/agents-cloud/compat.json`
+`release_below_security_floor`, and one without `share/shapebox/compat.json`
 counts as epoch 0 ([REL-05](../security/findings-register.md#rel-05)). Keep the
 manifest and verification output as provenance.
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -28,8 +29,11 @@ var faultWant = Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
 func faultRelease(t *testing.T) (fixture, map[string][]byte) {
 	t.Helper()
 	big := bytes.Repeat([]byte("node agent payload\n"), 6000) // 114000 bytes, four writes
-	files := map[string][]byte{"bin/node-agent": big, "bin/vmctl": []byte("vmctl\n"), "share/x/notes.txt": []byte("notes\n")}
-	f := multiFileFixture(t, []releaseFile{{"bin/node-agent", 0755, big}, {"bin/vmctl", 0755, files["bin/vmctl"]}, {"share/x/notes.txt", 0644, files["share/x/notes.txt"]}})
+	f := multiFileFixture(t, []releaseFile{{"bin/node-agent", 0755, big}, {"bin/shapebox", 0755, []byte("shapebox\n")}, {"share/x/notes.txt", 0644, []byte("notes\n")}})
+	files := map[string][]byte{}
+	for _, e := range format4Files(t, "v1.2.3", []releaseFile{{"bin/node-agent", 0755, big}, {"bin/shapebox", 0755, []byte("shapebox\n")}, {"share/x/notes.txt", 0644, []byte("notes\n")}}) {
+		files[e.path] = e.data
+	}
 	return f, files
 }
 
@@ -94,7 +98,8 @@ func TestExtractFaultAtEveryStepPublishesNothingAndRetries(t *testing.T) {
 			t.Fatalf("seam step %s never ran; counts %v", op, counts)
 		}
 	}
-	if counts["write"] < 6 || counts["mkdir"] != 3 || counts["create"] != 3 {
+	// bin, sbom, share and share/x; three files, two SBOMs and three licence files.
+	if counts["write"] < 6 || counts["mkdir"] != 4 || counts["create"] != 8 {
 		t.Fatalf("fixture does not exercise multiple writes and directories: %v", counts)
 	}
 	for op, errno := range faultOps {
@@ -169,25 +174,36 @@ func signRaw(t *testing.T, f fixture, m Manifest) {
 // Size bounds are enforced on the signed manifest before any staging, and a member
 // larger than its signed entry is refused before its bytes are trusted.
 func TestExtractSizeCapsPublishNothing(t *testing.T) {
+	agent := func(m Manifest) int {
+		for i, e := range m.Files {
+			if e.Path == "bin/node-agent" {
+				return i
+			}
+		}
+		t.Fatal("fixture has no bin/node-agent")
+		return -1
+	}
 	cases := map[string]func(f fixture) Manifest{
 		"member_over_max": func(f fixture) Manifest {
 			m := f.m
 			m.Files = append([]Entry(nil), f.m.Files...)
-			m.Files[0].Size = MaxFileBytes + 1
+			m.Files[agent(m)].Size = MaxFileBytes + 1
 			return m
 		},
+		// Five more files at the per-file bound, every other format-4 rule kept.
 		"total_over_cap": func(f fixture) Manifest {
 			m := f.m
-			m.Files = nil
+			m.Files = append([]Entry(nil), f.m.Files...)
 			for i := 0; i < 5; i++ {
-				m.Files = append(m.Files, Entry{Path: fmt.Sprintf("bin/f%d", i), Size: MaxFileBytes, SHA256: strings.Repeat("0", 64), Mode: 0644})
+				m.Files = append(m.Files, Entry{Path: fmt.Sprintf("share/f%d", i), Size: MaxFileBytes, SHA256: strings.Repeat("0", 64), Mode: 0644})
 			}
+			sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Path < m.Files[j].Path })
 			return m
 		},
 		"member_larger_than_signed": func(f fixture) Manifest {
 			m := f.m
 			m.Files = append([]Entry(nil), f.m.Files...)
-			m.Files[0].Size--
+			m.Files[agent(m)].Size--
 			return m
 		},
 	}

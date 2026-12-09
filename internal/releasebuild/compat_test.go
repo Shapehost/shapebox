@@ -80,7 +80,7 @@ func TestBuildWithoutCompatShipsNoRecord(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, f := range readManifest(t, a.Manifest).Files {
-		if strings.HasPrefix(f.Path, "share/agents-cloud/") {
+		if strings.HasPrefix(f.Path, "share/shapebox/") {
 			t.Fatal("record shipped without a declaration", f.Path)
 		}
 	}

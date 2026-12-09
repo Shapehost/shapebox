@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/shapehost/shapebox/internal/release"
 )
 
 // buildNotices renders THIRD_PARTY_NOTICES for every component in the inventory. Identical
@@ -13,7 +15,7 @@ import (
 func buildNotices(version, commit, licenseID string, inv *inventory) []byte {
 	var b bytes.Buffer
 	rule := strings.Repeat("=", 78) + "\n"
-	fmt.Fprintf(&b, "THIRD-PARTY NOTICES for agents-cloud %s (source commit %s)\n\n", version, commit)
+	fmt.Fprintf(&b, "THIRD-PARTY NOTICES for %s %s (source commit %s)\n\n", release.Product, version, commit)
 	b.WriteString("This archive's binaries link the Go standard library and the third-party Go\n")
 	b.WriteString("modules below, and the control-plane embeds the vendored browser libraries\n")
 	b.WriteString("below. The component list is derived from the Go build info embedded in each\n")
@@ -21,7 +23,7 @@ func buildNotices(version, commit, licenseID string, inv *inventory) []byte {
 	b.WriteString("are copied verbatim from the verified module cache, the Go toolchain and the\n")
 	b.WriteString("vendored sources. License identifiers are heuristic text matches, not legal\n")
 	b.WriteString("conclusions. The sbom/*.spdx.json files carry the same inventory per binary.\n")
-	fmt.Fprintf(&b, "The agents-cloud project itself is licensed under %s: see LICENSE and NOTICE\n", licenseID)
+	fmt.Fprintf(&b, "The %s project itself is licensed under %s: see LICENSE and NOTICE\n", release.Product, licenseID)
 	b.WriteString("at the root of this archive. NOTICE also records where the source of the\n")
 	b.WriteString("locally modified noVNC core/rfb.js (MPL-2.0) is available.\n\n")
 	b.WriteString(rule + "COMPONENTS\n" + rule)

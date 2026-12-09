@@ -179,7 +179,7 @@ one same-boot transition on installed lab02 services:
 | Piece | Where | What it gives an upgrade |
 |---|---|---|
 | Release verification | `shapebox release verify\|extract` (`cmd/shapebox/release.go:22-89`); `internal/release/archive.go:80`, `:223` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
-| Trust bootstrap | `scripts/release/verify-bootstrap-v3.py` (formats 1–3; `verify-bootstrap.py`, format 1 only, is kept for the historical M5 runbook); `docs/signed-release-archives.md:99` | Authenticates the `shapebox` companion before it runs |
+| Trust bootstrap | `scripts/release/verify-bootstrap-v4.py` (format 4, the shapebox release; `verify-bootstrap-v3.py`, formats 1–3, and `verify-bootstrap.py`, format 1 only, are kept for pre-rename releases); `docs/signed-release-archives.md:99` | Authenticates the `shapebox` companion before it runs |
 | Installer lock | `internal/serviceinstall/platform_linux.go:53-64` | Excludes a concurrent install, sanction or disarm |
 | Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:100-120` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
 | Maintenance plan | `GET /v1/nodes/{node}/maintenance-plan`; `internal/machines/node_maintenance.go:527` | `upgrade.allowed` is true only when the node is cordoned, its heartbeat is current and no machine blocks. Advisory only: no installer reads it (`docs/operator/upgrade.md`, "Maintenance plan") |
@@ -680,7 +680,8 @@ directory (`internal/release/archive.go:223`). The plan records:
 `upgrade-plan` reads only the extracted `bin/node-agent` and one new signed file. It never
 fetches a key and never trusts a key named by the release (`docs/signed-release-archives.md:80`, `:95`).
 
-**New: `share/agents-cloud/compat.json`.** It ships as an ordinary signed-manifest file
+**New: `share/agents-cloud/compat.json`** (`share/shapebox/compat.json` from release format 4,
+rename slice R5). It ships as an ordinary signed-manifest file
 entry, like the SBOMs, so the **manifest format does not change**. It turns the prose
 release notes into checks:
 

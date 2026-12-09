@@ -8,17 +8,16 @@ import (
 	"github.com/shapehost/shapebox/internal/release"
 )
 
-// The producer default is manifest format 3 (owner decision 2026-12-06, after the M5
-// track closed); formats 1 and 2 stay selectable.
-func TestManifestFormatFlagDefaultsToLicenseFormat(t *testing.T) {
+// The producer signs manifest format 4 (rename slice R5); the flag exists so a request
+// for an older format is refused by name rather than ignored.
+func TestManifestFormatFlagDefaultsToFormat4(t *testing.T) {
 	for _, c := range []struct {
 		args []string
 		want int
 	}{
-		{nil, release.FormatLicense},
-		{[]string{"-manifest-format", "1"}, 1},
-		{[]string{"-manifest-format", "2"}, release.FormatSBOM},
-		{[]string{"-manifest-format", "3"}, release.FormatLicense},
+		{nil, release.Format},
+		{[]string{"-manifest-format", "4"}, release.Format},
+		{[]string{"-manifest-format", "3"}, 3},
 	} {
 		fs := flag.NewFlagSet("release-build", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -30,7 +29,7 @@ func TestManifestFormatFlagDefaultsToLicenseFormat(t *testing.T) {
 			t.Fatalf("%v: %+v", c.args, *o)
 		}
 	}
-	if release.FormatLicense != 3 {
-		t.Fatal("FormatLicense", release.FormatLicense)
+	if release.Format != 4 {
+		t.Fatal("Format", release.Format)
 	}
 }

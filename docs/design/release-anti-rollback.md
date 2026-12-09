@@ -285,7 +285,7 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
 - **REV_S3 (`internal/revs3frozen`).** No change. A REV_S3 node reports no epoch, and a
   REV_S3 CP ignores the new capability.
 - **Older verifiers.** They refuse a version 2 record, which is acceptable (§3.1). The pinned
-  `scripts/release/verify-bootstrap.py` and its successor `verify-bootstrap-v3.py` do not parse `compat.json`, so they are unaffected.
+  `scripts/release/verify-bootstrap.py` and its successors `verify-bootstrap-v3.py` and `verify-bootstrap-v4.py` do not parse `compat.json`, so they are unaffected.
 - **Fresh install.** Byte-identical without the new pin (F13).
 - **Migrations.** Next free number at implementation time. Nothing is reserved here.
 
