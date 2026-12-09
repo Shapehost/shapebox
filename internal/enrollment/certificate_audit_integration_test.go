@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // certificateAuditRow is one audit event with its details decoded as JSON

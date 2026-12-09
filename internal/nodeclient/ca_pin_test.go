@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // OPS-05 K0 (docs/design/authority-key-rotation.md §1.2) pins how a node

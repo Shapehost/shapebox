@@ -14,16 +14,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/desktoprelay"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/desktoprelay"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/filestreamrelay"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 // closeFixture is a running machine in f.project with the desktop, terminal

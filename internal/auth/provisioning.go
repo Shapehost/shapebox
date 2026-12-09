@@ -13,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 var ErrProvisionConflict = errors.New("provisioning request conflicts with current state")

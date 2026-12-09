@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // ordinaryRecoveryCopyAllocation identifies only the failed initial resume copy.

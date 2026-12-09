@@ -1,6 +1,6 @@
 package config
 
-import "github.com/ccycv/agents-cloud/internal/streamlimit"
+import "github.com/shapehost/shapebox/internal/streamlimit"
 
 // StreamSharesConfig caps how much of every long-lived browser stream pool
 // (operation events, terminal, desktop, file-stream and preview) one user and

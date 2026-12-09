@@ -7,18 +7,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/userclient"
 	"io"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/bootstrapfile"
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/securityepoch"
-	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/bootstrapfile"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/securityepoch"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 func run(args []string, out io.Writer) error {

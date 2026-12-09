@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // Machine endpoints accept no browser session identity. Redemption uses a one-use

@@ -3,7 +3,7 @@ package desktoprfb
 import (
 	"bytes"
 	"encoding/binary"
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
 	"testing"
 )
 

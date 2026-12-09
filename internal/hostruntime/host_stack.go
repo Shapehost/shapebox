@@ -1,6 +1,6 @@
 package hostruntime
 
-import "github.com/ccycv/agents-cloud/internal/hoststack"
+import "github.com/shapehost/shapebox/internal/hoststack"
 
 // HostStackOf derives the CKP-22 host stack from a validated generation
 // observation. Every field is one a RAM checkpoint binds through

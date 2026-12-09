@@ -7,7 +7,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 // Every POST route of the authorization matrix is classified into exactly the

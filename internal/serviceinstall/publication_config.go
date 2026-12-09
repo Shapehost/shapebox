@@ -3,11 +3,11 @@ package serviceinstall
 import (
 	"encoding/json"
 	"errors"
-	protected "github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
-	"github.com/ccycv/agents-cloud/internal/publicationconfig"
-	"github.com/ccycv/agents-cloud/internal/servicecredentials"
+	protected "github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/publicationconfig"
+	"github.com/shapehost/shapebox/internal/servicecredentials"
 	"strings"
 )
 

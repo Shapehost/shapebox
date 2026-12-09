@@ -2,8 +2,8 @@ package httpapi
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/previeworigin"
-	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/previeworigin"
+	"github.com/shapehost/shapebox/internal/previewrelay"
 	"net/http"
 	"net/http/httptest"
 	"strings"

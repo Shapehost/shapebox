@@ -3,7 +3,7 @@ package guestexec
 import (
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 )
 
 // TestSEC16HostileComponentsRefused injects every SEC-16 hostile path

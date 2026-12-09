@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 func TestRedactIsDefaultDenyForStrings(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Upgrade preflight (M5-06/M7-02). A RAM/device checkpoint is bound to the

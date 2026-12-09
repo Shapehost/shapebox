@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/hoststack"
 )
 
 // commandDirectorySafe checks a journal directory, a direct child of the

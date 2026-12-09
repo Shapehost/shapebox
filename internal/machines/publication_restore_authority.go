@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 func publicationRestoreAvailable(ctx context.Context, tx *sql.Tx, p SnapshotPublication) error {

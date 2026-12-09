@@ -2,7 +2,7 @@ package machines
 
 import (
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // MachineCommandPreimageSHA256 binds every outer command field except the nested

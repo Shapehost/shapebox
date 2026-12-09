@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/rolesplittest"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shapehost/shapebox/internal/rolesplittest"
 )
 
 // auditRoleSplitVersion is this migration's number. If another migration

@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 	"time"
 )
 

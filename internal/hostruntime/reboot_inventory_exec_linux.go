@@ -3,7 +3,7 @@
 package hostruntime
 
 import (
-	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestexec"
 	"strings"
 )
 

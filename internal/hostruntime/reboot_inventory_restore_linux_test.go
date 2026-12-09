@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
+	"github.com/shapehost/shapebox/internal/guestbootstrap"
 )
 
 // inventoryRestore is a retained root with one restored owner (CKP-06 R1)

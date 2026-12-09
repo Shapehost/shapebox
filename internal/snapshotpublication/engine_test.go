@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 )
 
 const publicationID = "33333333333333333333333333333333"

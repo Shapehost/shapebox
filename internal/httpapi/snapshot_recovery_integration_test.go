@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {

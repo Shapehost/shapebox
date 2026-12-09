@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/metrics/rulecheck"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/metrics/rulecheck"
 )
 
 // OPS-12 O1: the retention table gauges carry exactly the snapshot's

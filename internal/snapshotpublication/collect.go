@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sort"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 )
 
 // Remover deletes exactly one immutable object key. Absence must be reported as

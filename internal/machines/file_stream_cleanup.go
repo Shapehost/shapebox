@@ -2,7 +2,7 @@ package machines
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"time"
 )
 

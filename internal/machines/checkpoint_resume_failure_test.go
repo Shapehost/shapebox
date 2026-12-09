@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // CKP-12: the optional attempt_kind and phase of a resume failure report.

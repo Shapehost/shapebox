@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
 

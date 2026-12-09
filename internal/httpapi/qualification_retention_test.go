@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/enrollment"
 )
 
 // TestQualificationRetentionRefusalsAreTyped (docs/cp-qualification-row-

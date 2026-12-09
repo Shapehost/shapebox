@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/networkprofile"
+	"github.com/shapehost/shapebox/internal/networkprofile"
 	"sync"
 	"time"
 )

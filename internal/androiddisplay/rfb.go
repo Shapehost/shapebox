@@ -8,7 +8,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
 )
 
 var banner = []byte("RFB 003.008\n")

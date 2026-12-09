@@ -5,14 +5,14 @@ package machines
 import (
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/qualificationtest"
+	"github.com/shapehost/shapebox/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func TestCheckpointNetworkCapabilityAndDiscoveryBinding(t *testing.T) {

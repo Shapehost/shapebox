@@ -3,7 +3,7 @@
 package machines
 
 import (
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"strings"
 	"testing"
 )

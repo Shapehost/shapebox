@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
 )
 
 // INS-04: the helper unit bound is an explicit opt-in on top of the

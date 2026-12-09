@@ -7,8 +7,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"time"
 )
 

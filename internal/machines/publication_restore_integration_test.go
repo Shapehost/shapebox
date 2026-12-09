@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func publicationRestoreFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, Snapshot, SnapshotPublication, PublicationBackend) {

@@ -36,10 +36,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 )
 
 // sec90Retirement is an exec manager whose workspace, root/<owner>, is

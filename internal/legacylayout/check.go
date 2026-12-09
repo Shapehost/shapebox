@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/installer"
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
 // ErrProductLayoutChanged: a product name a historical tool depends on no

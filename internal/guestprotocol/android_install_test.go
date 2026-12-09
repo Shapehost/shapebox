@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 
-	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidops"
 )
 
 func apkFixture(t *testing.T, name string) []byte {

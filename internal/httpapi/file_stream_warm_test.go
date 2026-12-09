@@ -1,10 +1,10 @@
 package httpapi
 
 import (
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/filestreamrelay"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/machines"
 	"testing"
 )
 

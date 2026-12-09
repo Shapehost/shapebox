@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/telemetry"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/telemetry"
 )
 
 // commandContext attaches a durable assignment's opaque correlation so CP

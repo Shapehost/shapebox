@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestexec"
 )
 
 func TestSEC90RetirementReadersCheckWorkspaceAncestors(t *testing.T) {

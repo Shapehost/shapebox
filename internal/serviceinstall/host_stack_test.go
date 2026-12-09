@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/hoststack"
 )
 
 func sanctionStack() hoststack.Stack {

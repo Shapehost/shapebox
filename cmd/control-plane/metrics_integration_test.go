@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/metrics"
-	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/metrics"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 func metricsDatabase(t *testing.T) (*sql.DB, context.Context) {

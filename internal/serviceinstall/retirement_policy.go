@@ -5,8 +5,8 @@ import (
 	"errors"
 	"reflect"
 
-	protected "github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	protected "github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // The only resume-retirement policy the split installer writes: version 2,

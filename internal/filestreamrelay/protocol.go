@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/desktoprelay"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/desktoprelay"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"io"
 	"net"
 )

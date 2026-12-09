@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/labnetwork"
+	"github.com/shapehost/shapebox/internal/labnetwork"
 	"golang.org/x/sys/unix"
 )
 

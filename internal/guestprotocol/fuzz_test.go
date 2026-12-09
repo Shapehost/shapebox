@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/guestpty"
 )
 
 // countingReader reports how many bytes a parser consumed from the peer.

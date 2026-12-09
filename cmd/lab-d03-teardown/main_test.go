@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/d03teardown"
+	"github.com/shapehost/shapebox/internal/d03teardown"
 )
 
 func TestArgumentsAreExact(t *testing.T) {

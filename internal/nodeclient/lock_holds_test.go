@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
-	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/terminalrelay"
 )
 
 // These tests pin the lock hierarchy documented on Client: c.mu is held only

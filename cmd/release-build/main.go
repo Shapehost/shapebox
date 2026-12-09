@@ -6,8 +6,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/release"
-	"github.com/ccycv/agents-cloud/internal/releasebuild"
+	"github.com/shapehost/shapebox/internal/release"
+	"github.com/shapehost/shapebox/internal/releasebuild"
 	"os"
 	"time"
 )

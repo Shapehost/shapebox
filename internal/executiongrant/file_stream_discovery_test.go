@@ -1,7 +1,7 @@
 package executiongrant
 
 import (
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"testing"
 	"time"
 )

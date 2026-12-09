@@ -7,7 +7,7 @@ import (
 	"io"
 	"regexp"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 )
 
 // PublicationV2 is explicit opt-in codec output. Existing Publication and all

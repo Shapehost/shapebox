@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // admissionResponseLimit is the user client's response bound plus the newline

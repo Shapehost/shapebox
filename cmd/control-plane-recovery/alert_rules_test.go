@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/cprecovery"
-	"github.com/ccycv/agents-cloud/internal/metrics"
-	"github.com/ccycv/agents-cloud/internal/metrics/rulecheck"
+	"github.com/shapehost/shapebox/internal/cprecovery"
+	"github.com/shapehost/shapebox/internal/metrics"
+	"github.com/shapehost/shapebox/internal/metrics/rulecheck"
 )
 
 // The backup alert rules may reference only the gauges the scheduled job

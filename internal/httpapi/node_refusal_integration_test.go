@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/desktoprelay"
-	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
-	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/desktoprelay"
+	"github.com/shapehost/shapebox/internal/filestreamrelay"
+	"github.com/shapehost/shapebox/internal/noderelay"
 )
 
 // A node's project-share refusal of a desktop or file-stream open reaches the

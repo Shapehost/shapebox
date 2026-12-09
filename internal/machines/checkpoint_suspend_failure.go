@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // SuspendFailureReport is a node's report of the helper's typed cause for a

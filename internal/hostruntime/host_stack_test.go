@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/hoststack"
 )
 
 func TestHostStackOfUsesTheCheckpointBoundFields(t *testing.T) {

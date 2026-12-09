@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // reportPublicationRestoreFailures keeps the per-pass line the A6 runbook

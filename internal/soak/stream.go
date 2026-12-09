@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/streamdriver"
-	"github.com/ccycv/agents-cloud/internal/userclient"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/streamdriver"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // StreamConfig configures the optional "stream" action (BRW-24): a browser

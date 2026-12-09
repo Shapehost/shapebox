@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // CKP-105 S5b: a project writer's refused R4 disposal answers the typed 403;

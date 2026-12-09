@@ -9,7 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
 	"io"
 	"net"
 	"sync"

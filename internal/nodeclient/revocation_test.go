@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 const revokedTestNode = "0123456789abcdef0123456789abcdef"

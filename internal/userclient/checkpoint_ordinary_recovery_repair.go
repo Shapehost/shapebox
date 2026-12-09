@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // RepairOrdinaryResumeRecovery always contacts the authenticated server, including

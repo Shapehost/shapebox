@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"

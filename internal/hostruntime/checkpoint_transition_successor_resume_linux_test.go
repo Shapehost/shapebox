@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 // m5G3Shape is the M5 install tool's SHAPE, the minimal Linux profile

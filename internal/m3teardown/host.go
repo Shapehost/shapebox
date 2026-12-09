@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/ccycv/agents-cloud/internal/idleexit"
+	"github.com/shapehost/shapebox/internal/idleexit"
 )
 
 type HostIdentity struct {

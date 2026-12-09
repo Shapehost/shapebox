@@ -92,12 +92,12 @@ PROFILE = '/etc/agents-cloud-services/smoke-profile.json'
 STATE = '/run/agents-cloud-lab/lw5'
 HELPER = 'agents-cloud-helper.service'
 SYMBOLS = {
-    'contained-launch': 'github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).recordLaunchedOwnership',
-    'capture': 'github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).CaptureCheckpoint',
-    'vmm-exit': 'github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).CheckpointExit',
-    'claim': 'github.com/ccycv/agents-cloud/internal/checkpoint.(*Store).ClaimResume',
-    'snapshot-load': 'github.com/ccycv/agents-cloud/internal/hostruntime.loadCheckpointPausedNetwork',
-    'guest-ready': 'github.com/ccycv/agents-cloud/internal/hostruntime.checkpointClockReady',
+    'contained-launch': 'github.com/shapehost/shapebox/internal/hostruntime.(*persistentSession).recordLaunchedOwnership',
+    'capture': 'github.com/shapehost/shapebox/internal/hostruntime.(*persistentSession).CaptureCheckpoint',
+    'vmm-exit': 'github.com/shapehost/shapebox/internal/hostruntime.(*persistentSession).CheckpointExit',
+    'claim': 'github.com/shapehost/shapebox/internal/checkpoint.(*Store).ClaimResume',
+    'snapshot-load': 'github.com/shapehost/shapebox/internal/hostruntime.loadCheckpointPausedNetwork',
+    'guest-ready': 'github.com/shapehost/shapebox/internal/hostruntime.checkpointClockReady',
 }
 SYMBOL = SYMBOLS[boundary]
 UNIT_PROPS = ('MainPID', 'ExecMainPID', 'ExecMainCode', 'ExecMainStatus', 'ActiveState', 'SubState', 'Result', 'NRestarts',

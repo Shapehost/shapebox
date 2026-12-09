@@ -4,7 +4,7 @@ package hostruntime
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 type PersistentNetwork struct{}

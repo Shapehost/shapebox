@@ -18,7 +18,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 const MaxPEMBytes = 16384

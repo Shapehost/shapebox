@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 func privateDir(t *testing.T) string {

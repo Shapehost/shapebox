@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 // The checkpoint-network journal adapter (CKP-06 N2,

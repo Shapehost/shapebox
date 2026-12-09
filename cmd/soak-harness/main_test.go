@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/soak"
+	"github.com/shapehost/shapebox/internal/soak"
 )
 
 func TestUsageAndConfigCheck(t *testing.T) {

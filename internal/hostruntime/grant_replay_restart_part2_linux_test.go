@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
-	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestpty"
 )
 
 func readFiles(t *testing.T, dir string) map[string][]byte {

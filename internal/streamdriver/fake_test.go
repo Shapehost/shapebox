@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/userclient"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // Secrets the fake hands out; tests assert they never reach a result.

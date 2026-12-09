@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // Publication credential holders (SNP-06 / SNP-13 slices S1 to S3,

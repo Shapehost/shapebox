@@ -4,7 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // VerifyTransitionCleanedCheckpointHistory is read-only terminal evidence for

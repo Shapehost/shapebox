@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/allowretryfixture"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/allowretryfixture"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // T21 and T22: the CP accepts a retried receipt like any other: valid_until

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 // TestScheduledBackupKeyIdentityCheck runs the scheduled job against a real

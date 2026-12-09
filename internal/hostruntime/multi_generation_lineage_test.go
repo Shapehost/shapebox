@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 // Step 1 of docs/design/multi-generation-reboot-contract.md: one constructor

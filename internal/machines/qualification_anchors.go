@@ -11,7 +11,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Historical qualification readers (docs/qualification-anchor-retention.md

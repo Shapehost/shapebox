@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 type scratch []byte

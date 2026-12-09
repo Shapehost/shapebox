@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/guestpty"
 )
 
 func terminalTestPrincipal(t *testing.T, db *sql.DB, ctx context.Context, user string) auth.Principal {

@@ -3,8 +3,8 @@ package httpapi
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"github.com/ccycv/agents-cloud/internal/enrollment"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/machines"
 	"net/http"
 	"net/http/httptest"
 	"strings"

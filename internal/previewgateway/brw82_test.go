@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/previewrelay"
 )
 
 // brw82Want is every security header the gateway sends and its only value.

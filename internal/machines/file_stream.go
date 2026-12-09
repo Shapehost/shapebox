@@ -8,12 +8,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/enrollment"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"time"
 )
 

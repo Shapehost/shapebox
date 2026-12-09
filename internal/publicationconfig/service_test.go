@@ -2,7 +2,7 @@ package publicationconfig
 
 import (
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/servicecredentials"
+	"github.com/shapehost/shapebox/internal/servicecredentials"
 	"strings"
 	"testing"
 )

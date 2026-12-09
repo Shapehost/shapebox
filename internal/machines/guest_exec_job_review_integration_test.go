@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
 )
 
 // The per-project row cap bounds rows still holding private data. Rows past

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"golang.org/x/sys/unix"
 )
 

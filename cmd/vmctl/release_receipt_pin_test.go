@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/release"
+	"github.com/shapehost/shapebox/internal/release"
 )
 
 // Receipt digests measured at the REL-05 A0 commit, before compat.json version 2 and

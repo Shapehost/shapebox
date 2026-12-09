@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 )
 
 // transferWarmCleanup reads immutable, completed checkpoint receipts. It takes

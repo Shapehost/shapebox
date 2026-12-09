@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // OPS-05 K2 (docs/design/authority-key-rotation.md §2.3): every certificate

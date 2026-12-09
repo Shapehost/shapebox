@@ -7,7 +7,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/androidruntime"
 	"image"
 	"image/png"
 	"strings"

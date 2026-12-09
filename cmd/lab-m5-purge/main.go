@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/m5purge"
+	"github.com/shapehost/shapebox/internal/m5purge"
 )
 
 func main() {

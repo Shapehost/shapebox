@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // The class crosses the real helper socket to the node-side lookup client,

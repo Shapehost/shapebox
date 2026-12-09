@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/transitiontest"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/transitiontest"
 )
 
 // CKP-12 remainder: a node's typed transition preparation or launch cause is

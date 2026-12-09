@@ -7,8 +7,8 @@ import (
 	"io"
 	"path/filepath"
 
-	"github.com/ccycv/agents-cloud/internal/cprecovery"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/cprecovery"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 // executionKeyIdentity is the only output of the execution-key commands. It is

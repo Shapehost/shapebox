@@ -11,7 +11,7 @@ package authpolicy
 import (
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 // Claims are the authentication-strength claims of a verified ID token.

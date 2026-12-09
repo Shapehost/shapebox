@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // File uses a private bounded payload envelope; generic lifecycle/event body

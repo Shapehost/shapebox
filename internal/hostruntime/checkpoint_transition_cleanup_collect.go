@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // Collection authority describes a historical edge, never the current machine.

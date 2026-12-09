@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/shapehost/shapebox/internal/auth"
 )
 
 // authzProbeMethods are the methods probed on every matrix and node path that

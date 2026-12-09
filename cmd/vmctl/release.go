@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/release"
+	"github.com/shapehost/shapebox/internal/release"
 )
 
 var decimalEpoch = regexp.MustCompile(`^(0|[1-9][0-9]{0,4})$`)

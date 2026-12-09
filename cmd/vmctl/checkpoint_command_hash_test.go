@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/transitiontest/admissiontest"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/transitiontest/admissiontest"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 func writeAdmission(t *testing.T, dir, name string, raw []byte, mode os.FileMode) string {

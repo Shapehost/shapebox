@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/shapehost/shapebox/internal/metrics"
 )
 
 // Phases of a run, recorded on every sample and event.

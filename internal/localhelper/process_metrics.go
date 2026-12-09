@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/metrics"
 )
 
 // ProcessMetricsPath serves the helper's own process and launch-stage

@@ -3,8 +3,8 @@ package hostruntime_test
 import (
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
 )
 
 // Links the real installer.PreflightPolicyDigest into the in-package tests

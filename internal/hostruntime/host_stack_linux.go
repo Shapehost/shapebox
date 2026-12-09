@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/hoststack"
 	"golang.org/x/sys/unix"
 )
 

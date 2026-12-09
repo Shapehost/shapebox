@@ -17,7 +17,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestexec"
 )
 
 // persistentDeletionFamily is the owner family a completed delete writes.

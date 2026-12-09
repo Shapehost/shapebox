@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/ccycv/agents-cloud/internal/m3teardown"
+	"github.com/shapehost/shapebox/internal/m3teardown"
 )
 
 // The fixture is the 19 November archive shape written out by hand: the four

@@ -7,9 +7,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
-	"github.com/ccycv/agents-cloud/internal/snapshotstore"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotstore"
 )
 
 // MultipartJanitor is implemented by storage adapters that can abort stale,

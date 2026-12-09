@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
 )
 
 // INS-37, owner decision U4 (2026-12-05): every rendered helper unit carries

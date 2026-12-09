@@ -6,7 +6,7 @@ package main
 import (
 	"context"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 func mutate(s *checkpoint.Store) { _, _ = s.Retire(context.Background(), "", "") }

@@ -11,7 +11,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 // Collection plans are handed out in pages so that no node request or response

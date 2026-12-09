@@ -3,8 +3,8 @@ package httpapi
 import (
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/previewrelay"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 // Node relay data connections are taken before they can be attributed to a

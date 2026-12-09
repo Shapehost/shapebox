@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 func guestRequest(ctx context.Context, path string, request guestprotocol.Request) (guestprotocol.Response, error) {

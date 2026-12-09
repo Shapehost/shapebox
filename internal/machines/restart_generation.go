@@ -11,7 +11,7 @@ import (
 	"io"
 	"reflect"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // authorizeRestartGeneration is called with the node admission lock held.

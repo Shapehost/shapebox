@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 // SNP-06/SNP-13 S2: a node sends credential_role only when its backend file

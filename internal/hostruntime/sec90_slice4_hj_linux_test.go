@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestexec"
 )
 
 func hjExecRetirement(t *testing.T) *hjFixture {

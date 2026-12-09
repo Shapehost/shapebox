@@ -8,7 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/shapehost/shapebox/internal/previeworigin"
 	"math/big"
 	"net"
 	"net/http"

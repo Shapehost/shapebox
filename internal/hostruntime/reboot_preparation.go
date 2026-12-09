@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 const RebootReadyLifetime = 30 * time.Second

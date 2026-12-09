@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // suspendRecoveryInspectBound bounds the probe's one Firecracker Inspect. An

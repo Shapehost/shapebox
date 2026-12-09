@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
-	"github.com/ccycv/agents-cloud/internal/userclient"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/filestreamrelay"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 func TestPartialFrameHasNoTerminal(t *testing.T) {

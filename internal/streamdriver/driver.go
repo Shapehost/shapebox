@@ -23,9 +23,9 @@ import (
 	"math"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/userclient"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // Kind is a browser stream type.

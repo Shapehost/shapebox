@@ -11,11 +11,11 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
-	"github.com/ccycv/agents-cloud/internal/guestdesktopbridge"
-	"github.com/ccycv/agents-cloud/internal/guestfilestreambridge"
-	"github.com/ccycv/agents-cloud/internal/guestpreviewbridge"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/guestdesktopbridge"
+	"github.com/shapehost/shapebox/internal/guestfilestreambridge"
+	"github.com/shapehost/shapebox/internal/guestpreviewbridge"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 func main() {

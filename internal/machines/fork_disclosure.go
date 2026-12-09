@@ -1,6 +1,6 @@
 package machines
 
-import "github.com/ccycv/agents-cloud/internal/androidruntime"
+import "github.com/shapehost/shapebox/internal/androidruntime"
 
 // LinuxForkDisclosure returns a fresh copy of the fixed fork disclosure for
 // Linux (non-Android) templates. It has the same shape as the Android

@@ -5,7 +5,7 @@ package httpapi
 import (
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/ratelimit"
 )
 
 // The persistent-state digest of the authorization matrix and oversized-body

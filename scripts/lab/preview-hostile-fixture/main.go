@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/scripts/lab/previewhostile"
+	"github.com/shapehost/shapebox/scripts/lab/previewhostile"
 )
 
 func run(ctx context.Context, marker string) error {

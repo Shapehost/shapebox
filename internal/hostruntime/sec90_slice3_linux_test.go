@@ -30,8 +30,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 // sec90Journal is a workspace whose journal holds r.json with opened bytes.

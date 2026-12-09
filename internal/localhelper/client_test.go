@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/shapehost/shapebox/internal/installer"
 )
 
 func fakeUnixHelper(t *testing.T, h http.Handler) string {

@@ -7,8 +7,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // Disposal has its own queue: it never replaces the running/retryable checkpoint

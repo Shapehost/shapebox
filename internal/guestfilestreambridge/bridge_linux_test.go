@@ -5,8 +5,8 @@ package guestfilestreambridge
 import (
 	"bytes"
 	"context"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 	"net"
 	"os"
 	"strings"

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 // toolDir writes a trusted pg_dump/pg_restore pair. A tool given a version

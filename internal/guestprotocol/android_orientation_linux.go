@@ -7,7 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/ccycv/agents-cloud/internal/androidorientation"
+	"github.com/shapehost/shapebox/internal/androidorientation"
 	"image/png"
 	"time"
 )

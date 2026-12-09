@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestpty"
 )
 
 var streamSpec = guestpty.OpenSpec{Rows: 24, Cols: 80, IdleTimeoutMS: 60000, MaxLifetimeMS: 600000}

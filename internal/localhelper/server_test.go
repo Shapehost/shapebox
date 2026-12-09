@@ -4,7 +4,7 @@ package localhelper
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/shapehost/shapebox/internal/installer"
 	"net"
 	"net/http"
 	"os"

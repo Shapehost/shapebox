@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/idleexit"
+	"github.com/shapehost/shapebox/internal/idleexit"
 )
 
 // ---------- fake host ----------

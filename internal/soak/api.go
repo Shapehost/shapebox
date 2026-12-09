@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // MachineState is the harness view of one machine.

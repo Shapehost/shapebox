@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // vmmExitPruneBatch bounds the stale rows of machine_vmm_exits each accepted

@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/hoststack"
 )
 
 func ObserveHostStack(context.Context, Profile) (hoststack.Stack, error) {

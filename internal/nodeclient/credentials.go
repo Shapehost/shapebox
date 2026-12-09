@@ -1,8 +1,8 @@
 package nodeclient
 
 import (
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/servicecredentials"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/servicecredentials"
 	"strings"
 )
 

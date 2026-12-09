@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 var invalid = errors.New("fault client validation failed")

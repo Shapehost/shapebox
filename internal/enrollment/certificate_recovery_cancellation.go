@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // Typed states of a certificate recovery ticket at the moment it is cancelled.

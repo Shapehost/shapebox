@@ -7,8 +7,8 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/auth"
 	"time"
 )
 

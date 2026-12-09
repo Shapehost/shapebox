@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 // probeHost fakes the two claim tables and the namespace link listing that

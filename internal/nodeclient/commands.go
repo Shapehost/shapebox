@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // ReceiveCommand durably records assignment receipt only. It never executes a

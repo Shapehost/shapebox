@@ -3,8 +3,8 @@ package serviceinstall
 import (
 	"encoding/base64"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 func validateRuntimePlan(p Plan) error {

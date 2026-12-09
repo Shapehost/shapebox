@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/telemetry"
+	"github.com/shapehost/shapebox/internal/telemetry"
 )
 
 func goldenRow() Row {

@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 var resumeFailureDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)

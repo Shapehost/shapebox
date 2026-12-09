@@ -5,7 +5,7 @@ package machines
 import (
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestexec"
 	"strings"
 	"testing"
 	"time"

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func maintenanceMachine(id, observed string, current bool, cp *NodeMaintenanceCheckpoint) NodeMaintenanceMachine {

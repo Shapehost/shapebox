@@ -5,7 +5,7 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"io"
 	"os"
 	"path/filepath"

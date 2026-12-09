@@ -3,9 +3,9 @@ package hostruntime
 import (
 	"context"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
-	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
+	"github.com/shapehost/shapebox/internal/guestbootstrap"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/vmm/firecracker"
 	"os"
 	"path/filepath"
 )

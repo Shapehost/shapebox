@@ -18,11 +18,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ccycv/agents-cloud/internal/androidops"
-	"github.com/ccycv/agents-cloud/internal/androidorientation"
-	"github.com/ccycv/agents-cloud/internal/androidtext"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/guestfilestreamidentity"
+	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidorientation"
+	"github.com/shapehost/shapebox/internal/androidtext"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestfilestreamidentity"
 )
 
 // Action exposes fixed Android operations. Tenant input never selects an

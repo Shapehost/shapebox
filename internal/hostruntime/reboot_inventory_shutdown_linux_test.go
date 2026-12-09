@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 // scriptedShutdown follows one branch of persistentSession.Shutdown

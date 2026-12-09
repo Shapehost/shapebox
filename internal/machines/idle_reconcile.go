@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // ReconcileIdle evaluates a bounded candidate page. Eligibility is rechecked in

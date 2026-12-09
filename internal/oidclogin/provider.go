@@ -17,9 +17,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ccycv/agents-cloud/internal/authpolicy"
-	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/shapehost/shapebox/internal/authpolicy"
+	"github.com/shapehost/shapebox/internal/config"
 	"golang.org/x/oauth2"
 )
 

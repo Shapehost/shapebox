@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
 )
 
 // jobConfig carries the guest job bounds. Production uses defaultJobConfig;

@@ -5,14 +5,14 @@ package machines
 import (
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/qualificationtest"
+	"github.com/shapehost/shapebox/internal/qualificationtest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 func TestCandidateDeliveryObservationStopRestartAndHistoricalCleanup(t *testing.T) {

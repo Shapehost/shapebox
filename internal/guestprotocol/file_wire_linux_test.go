@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/guestfile"
 )
 
 func TestFileWireRejectsMixedAndInvalidRequestsBeforeHandler(t *testing.T) {

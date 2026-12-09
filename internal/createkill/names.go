@@ -21,8 +21,8 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostpath"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Unit names and the helper's delegated cgroup (internal/hostruntime/cgroup.go:3).

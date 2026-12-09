@@ -17,7 +17,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 const Scope = "linux_machine_start"

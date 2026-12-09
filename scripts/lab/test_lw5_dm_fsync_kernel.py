@@ -110,7 +110,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 func main() {
@@ -136,7 +136,7 @@ class GdbKernel(unittest.TestCase):
         cls.build = Path(tempfile.mkdtemp(prefix='lw5go-', dir='/tmp'))
         (cls.build / 'internal/checkpoint').mkdir(parents=True)
         (cls.build / 'cmd/fakehelper').mkdir(parents=True)
-        (cls.build / 'go.mod').write_text('module github.com/ccycv/agents-cloud\n\ngo 1.22\n')
+        (cls.build / 'go.mod').write_text('module github.com/shapehost/shapebox\n\ngo 1.22\n')
         (cls.build / 'internal/checkpoint/store.go').write_text(GO_STORE)
         (cls.build / 'cmd/fakehelper/main.go').write_text(GO_MAIN)
         r = subprocess.run(['go', 'build', '-mod=mod', '-trimpath', '-buildvcs=false', '-ldflags=-buildid=', '-o', 'fakehelper',

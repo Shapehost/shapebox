@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/streamdriver"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/streamdriver"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // streamCluster is the fake cluster plus a scripted stream driver.

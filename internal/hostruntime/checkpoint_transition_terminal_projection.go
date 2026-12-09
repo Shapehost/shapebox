@@ -1,6 +1,6 @@
 package hostruntime
 
-import "github.com/ccycv/agents-cloud/internal/checkpoint"
+import "github.com/shapehost/shapebox/internal/checkpoint"
 
 // Typed transition journals retain their own identity throughout validation.
 // No receipt here alone releases compute, backing or artifact reservations.

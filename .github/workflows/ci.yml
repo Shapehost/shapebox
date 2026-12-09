@@ -156,9 +156,12 @@ jobs:
     timeout-minutes: 60
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
-      options: --tmpfs /tmp:exec,size=4g
+      # Fixtures default to HOME, not TMPDIR. Keep their 128 MiB artifacts
+      # off the lab's throttled disk; the 2 GiB ceiling fits its 8 GiB guest.
+      options: --tmpfs /tmp:exec,size=4g --tmpfs /checkpoint-ci:size=2g,mode=0700,uid=0,gid=0
     env:
       HOME: /root # see the lint job
+      AGENTS_CHECKPOINT_TEST_PARENT: /checkpoint-ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -179,7 +182,16 @@ jobs:
           key: go-checkpoint-${{ hashFiles('go.sum') }}
           restore-keys: go-checkpoint-
       - name: go test ./internal/checkpoint
-        run: go test -count=1 -timeout 50m ./internal/checkpoint
+        run: |
+          test "$(stat -f -c %T "$AGENTS_CHECKPOINT_TEST_PARENT")" = tmpfs
+          test "$(stat -c '%a:%u:%g' "$AGENTS_CHECKPOINT_TEST_PARENT")" = 700:0:0
+          go test -count=1 -timeout 50m ./internal/checkpoint
+      # ext4/overlayfs inode reuse exposed a real crash-model bug. Retain
+      # these focused disk checks as well as running the full suite on tmpfs.
+      - name: Check crash-model inode identity on disk
+        env:
+          AGENTS_CHECKPOINT_TEST_PARENT: ''
+        run: go test -count=1 -timeout 2m -run '^TestDFRecorder(PinsMaterialisedInodes|RefusesUnpinnedIdentity)$' ./internal/checkpoint
 
   # About 29 minutes on the shared 4-CPU lab-host runner (TST-137), 174 s on
   # a hosted runner (run 47680906258): its own job, optional (owner decision
@@ -189,7 +201,11 @@ jobs:
   nodeclient:
     name: unit tests (internal/nodeclient)
     if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
-    runs-on: ubuntu-24.04
+    # Same routing gate as the other jobs, but pinned to the lab host
+    # (`agents-cloud-lab`): a cloud overflow worker shuts down at 85 minutes,
+    # below this job's 120-minute timeout. Other actors and fork PRs keep
+    # GitHub-hosted execution.
+    runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot","agents-cloud-lab"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 120
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e

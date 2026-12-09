@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // CKP-10 slice S1 (docs/design/checkpoint-damaged-recovery.md §2.1): the

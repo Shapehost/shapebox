@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/previewgateway"
-	"github.com/ccycv/agents-cloud/internal/previeworigin"
-	"github.com/ccycv/agents-cloud/internal/previewrelay"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/previewgateway"
+	"github.com/shapehost/shapebox/internal/previeworigin"
+	"github.com/shapehost/shapebox/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 // sec60Route makes a ready preview route on machine and returns its browser

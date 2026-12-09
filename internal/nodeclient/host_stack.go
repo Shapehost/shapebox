@@ -5,8 +5,8 @@ import (
 	"os"
 	"syscall"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hoststack"
 )
 
 // CKP-22 host-stack guard, node side. The baseline is written only by the

@@ -8,7 +8,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/ccycv/agents-cloud/internal/securityepoch"
+	"github.com/shapehost/shapebox/internal/securityepoch"
 )
 
 // Node security floor, slice A2 of docs/design/release-anti-rollback.md (REL-05),

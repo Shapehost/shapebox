@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/revs3frozen"
+	"github.com/shapehost/shapebox/internal/revs3frozen"
 )
 
 // The helper's provenance sidecar embeds the receipt: a retried receipt is

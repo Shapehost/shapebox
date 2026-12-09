@@ -4,8 +4,8 @@ import (
 	"context"
 	"io"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
 // HostFacts are the host observations the plan binds (§3.3 host).

@@ -24,7 +24,7 @@ import threading
 
 from checkpoint_ack_fixture import check, process_identity, publish, read_private
 
-SYMBOL = 'github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).activateCheckpointNetwork'
+SYMBOL = 'github.com/shapehost/shapebox/internal/hostruntime.(*persistentSession).activateCheckpointNetwork'
 HEX32 = re.compile(r'[0-9a-f]{32}')
 HEX64 = re.compile(r'[0-9a-f]{64}')
 

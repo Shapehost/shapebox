@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 func TestOperationCursorExactScopeAndCanonicalRevision(t *testing.T) {

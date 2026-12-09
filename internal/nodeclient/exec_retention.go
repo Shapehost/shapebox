@@ -3,7 +3,7 @@ package nodeclient
 import (
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/execidentity"
+	"github.com/shapehost/shapebox/internal/execidentity"
 	"os"
 	"time"
 )

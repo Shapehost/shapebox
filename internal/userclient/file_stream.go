@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 )
 
 type FileTransferInput struct {

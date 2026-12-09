@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // SEC-07: vmctl audit verify passes a clean chain, refuses a writer role

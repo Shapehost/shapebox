@@ -5,8 +5,8 @@ package machines
 import (
 	"database/sql"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"strings"
 	"testing"
 	"time"

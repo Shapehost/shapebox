@@ -2,7 +2,7 @@ package machines
 
 import (
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 	"strings"
 	"testing"
 )

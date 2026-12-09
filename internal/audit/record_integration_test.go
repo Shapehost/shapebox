@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 func fixture(t *testing.T) (*sql.DB, context.Context) {

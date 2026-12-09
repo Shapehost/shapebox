@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/metrics"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/internal/metrics"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 var day0 = time.Date(2026, 11, 2, 3, 0, 0, 0, time.UTC) // a Monday

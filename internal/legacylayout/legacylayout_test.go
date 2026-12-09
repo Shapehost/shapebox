@@ -16,9 +16,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/d03teardown"
-	"github.com/ccycv/agents-cloud/internal/legacylayout"
-	"github.com/ccycv/agents-cloud/internal/m3teardown"
+	"github.com/shapehost/shapebox/internal/d03teardown"
+	"github.com/shapehost/shapebox/internal/legacylayout"
+	"github.com/shapehost/shapebox/internal/m3teardown"
 )
 
 const repoRoot = "../.."

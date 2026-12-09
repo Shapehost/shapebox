@@ -18,9 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/hoststack"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 var ErrUnauthorized = errors.New("enrollment unauthorized")

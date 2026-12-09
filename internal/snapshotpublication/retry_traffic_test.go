@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 )
 
 // trafficBackend counts the chunk bodies the engine uploads and the bytes it

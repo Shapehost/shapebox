@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/localhelper"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/localhelper"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 func helperReply(started time.Time, fds int64, launch hostruntime.LaunchStageSnapshot) localhelper.ProcessMetrics {

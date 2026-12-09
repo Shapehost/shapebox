@@ -49,7 +49,7 @@ set confirm off
 set debuginfod enabled off
 set auto-load off
 attach {self.helper.pid}
-break 'github.com/ccycv/agents-cloud/internal/hostruntime.(*persistentSession).recordLaunchedOwnership'
+break 'github.com/shapehost/shapebox/internal/hostruntime.(*persistentSession).recordLaunchedOwnership'
 commands
 silent
 python open({str(self.hit)!r}, 'x').write('hit')

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/noderelay"
 )
 
 // A node may type only a refused open, and only as project capacity: Call

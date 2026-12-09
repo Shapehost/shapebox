@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // The ordinary (non-transition) resume chain of the fixture checkpoint: the

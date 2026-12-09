@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/shapehost/shapebox/internal/metrics"
 )
 
 // Rule is one alerting rule from a rule file.

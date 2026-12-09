@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
 )
 
 type jobWire struct {

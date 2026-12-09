@@ -8,7 +8,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Callers hold the node lock before reading capacity and accepted evidence.

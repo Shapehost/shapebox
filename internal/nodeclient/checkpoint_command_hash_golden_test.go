@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/transitiontest/admissiontest"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/transitiontest/admissiontest"
 )
 
 func decodeGoldenAdmission(t *testing.T, c admissiontest.Case, value any) {
