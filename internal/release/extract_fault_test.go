@@ -277,8 +277,10 @@ func TestExtractCrashHelper(t *testing.T) {
 	p := strings.Split(env, "|")
 	pub, _ := hex.DecodeString(p[3])
 	writes := 0
-	extractFault = func(op, _ string) error {
-		if op == "write" {
+	// The second write of bin/node-agent: the licence files and notices before it
+	// in the archive are one write each.
+	extractFault = func(op, name string) error {
+		if op == "write" && strings.HasSuffix(name, "node-agent") {
 			if writes++; writes == 2 {
 				fmt.Println("crash-at-write")
 				os.Exit(3)

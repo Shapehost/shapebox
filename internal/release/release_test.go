@@ -360,7 +360,14 @@ func TestVerifiedArchivePinsOpenedFileAcrossPathReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	var actual bytes.Buffer
-	if err = unpack(context.Background(), opened, m, func(_ Entry, r io.Reader) error { _, e := io.Copy(&actual, r); return e }); err != nil {
+	if err = unpack(context.Background(), opened, m, func(entry Entry, r io.Reader) error {
+		if entry.Path != releaseBinary {
+			_, e := io.Copy(io.Discard, r)
+			return e
+		}
+		_, e := io.Copy(&actual, r)
+		return e
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(actual.Bytes(), f.payload) {
