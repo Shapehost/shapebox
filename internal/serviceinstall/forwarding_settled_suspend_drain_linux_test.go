@@ -13,7 +13,7 @@ import (
 // TestSettledSuspendOwnerDrain (CKP-105 S5a): an installed root whose owner
 // had a suspend fail after its intent and aborted back to running, then was
 // stopped (and possibly deleted) by the production paths. The drain walk,
-// which m3teardown, m5teardown, nodeteardown and vmctl node network-recover
+// which m3teardown, m5teardown, nodeteardown and shapebox node network-recover
 // all call, accepts it as an ordinary owner, and refuses anything beside the
 // settled closure. With AGENTS_CLOUD_SETTLED_DRAIN_CHECKPOINT "-" the owner
 // has no abort (the control).

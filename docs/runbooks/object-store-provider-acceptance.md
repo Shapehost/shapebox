@@ -157,7 +157,7 @@ So P3 qualifies the policies, not a deployment.
 
 On install A, with the node's backend pointed at `PUB`
 ([optional publication credentials](../runtime-installation.md#optional-publication-credentials)).
-Use fresh fixture machines and the `vmctl user` publication commands of
+Use fresh fixture machines and the `shapebox user` publication commands of
 [snapshot publications](../operator/publications.md).
 
 | ID | Row | Steps | Pass |
@@ -189,7 +189,7 @@ tests on a fake tree only; none has run on any host:
 | `lw9-store.sh` `MODE=observe` | lab02, QGA | read-only listing of every object version and delete marker under the project prefix; the target manifest's state, pin check and referenced chunks; with `NODE_STATE`, the pin the node journal holds |
 | `lw9-store.sh` `MODE=tamper` / `repair` | lab02, QGA | A6: overwrite one chunk with one byte inverted, then put the saved original back. Only `PUT`; never a delete |
 | `lw9-upload-kill.sh` | lab02, QGA | A7: one `SIGKILL` of the node agent while one upload is mid-way, judged with the node cgroup frozen |
-| `lw9_restore_race.py` | the Mac | A8: restore, delete, second restore and the tombstone checks, all through `vmctl user` |
+| `lw9_restore_race.py` | the Mac | A8: restore, delete, second restore and the tombstone checks, all through `shapebox user` |
 | `lw9-store-partition.sh` `MODE=drop` / `remove` | lab02, QGA | A8b (F-6): one owned `inet agents_cloud_drill` table that resets the node unit's UID's TCP to the store's addresses and port, until `MODE=remove` or its dead-man timer |
 
 ### What the source predicts
@@ -301,7 +301,7 @@ obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "
 
 ### A6: a tampered chunk is refused before any import
 
-1. In `P6`, publish the fixture snapshot (`vmctl user snapshot-publish
+1. In `P6`, publish the fixture snapshot (`shapebox user snapshot-publish
    --project $P6 --snapshot $S6 --request a6-pub`). Wait for `verified`.
 2. `obs a6-observe-0 $RUN6 $P6 $PUB6`. Read the pin from
    `node_journal.decision_manifest_sha256`. It must equal
@@ -319,13 +319,13 @@ obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "
    Record `tamper.key`, both version IDs and both digests.
 4. `obs a6-observe-1 …` with `PIN6`. Expected: `target.pin` `match`, since
    the manifest is untouched; `chunks.noncurrent_versions` one higher.
-5. Restore: `vmctl user publication-restore --project $P6 --publication $PUB6
+5. Restore: `shapebox user publication-restore --project $P6 --publication $PUB6
    --request a6-r1`. Record the machine `M6`, which is `pending`.
-6. For 10 minutes, every minute: `vmctl user machines --project $P6`. Read
+6. For 10 minutes, every minute: `shapebox user machines --project $P6`. Read
    the node and helper journals once at the end, as the M3 fresh cycle reads
    them. On a node and control plane with SNP-56 (a) the pass is different:
    `M6` is `pending` for about 4 minutes and then `deleted`; the restore
-   operation (`vmctl user operation …`) is `failed` with `failure.class`
+   operation (`shapebox user operation …`) is `failed` with `failure.class`
    `integrity_mismatch` and `failure.attempts` 5; the node journal shows the
    terminal line once; the step 7 release checks hold without step 7, whose
    abort is then refused with `conflict` (record it and go on to step 8).
@@ -342,7 +342,7 @@ obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "
    for `M6`'s operation. Run the LW4 read set
    ([LW4 §B](lw4-create-family-kills.md#b-names-and-reads)): no VMM, no
    namespace and no cgroup leaf exist for it.
-7. Abort: `vmctl user publication-restore-abort --project $P6 --machine $M6
+7. Abort: `shapebox user publication-restore-abort --project $P6 --machine $M6
    --request a6-abort`. Pass: the abort completes. The machine's compute and
    the restore staging are released: `agents_cloud_capacity_reserved` and
    `agents_cloud_storage_holds{kind="restore_staging"}` return to their values
@@ -367,7 +367,7 @@ attributed to the tamper: record it and stop.
 1. `obs a7-observe-0 $RUN7 $P7 00000000000000000000000000000000` (a placeholder
    publication ID; the listing covers the whole project). Expected: no key
    under the project, and `target.manifest` `absent`.
-2. Start the upload: `vmctl user snapshot-publish --project $P7 --snapshot
+2. Start the upload: `shapebox user snapshot-publish --project $P7 --snapshot
    $S7 --request a7-pub`. Record `PUB7`. At once, send the trigger:
 
    ```bash
@@ -382,7 +382,7 @@ attributed to the tamper: record it and stop.
    `missed:passed` means the upload finished first. Use a larger F-2 disk,
    a fresh project and a new `RUN` suffix. Any other `missed:*` changed
    nothing: rerun once with a new `RUN`.
-3. Wait for `PUB7` to be `verified` (`vmctl user publication --project $P7
+3. Wait for `PUB7` to be `verified` (`shapebox user publication --project $P7
    --publication $PUB7`, at most 30 minutes). Pass: the same publication ID
    is verified exactly once, and no new publication appears for the snapshot.
 4. `obs a7-observe-1 $RUN7 $P7 $PUB7 <pin from node_journal>`. Pass: the
@@ -401,10 +401,10 @@ of 13 Nov is the older-source counterpart.
 
 ### A8: a delete during an admitted restore
 
-Mac environment for the driver (no secret; vmctl reads its own session):
+Mac environment for the driver (no secret; shapebox reads its own session):
 
 ```bash
-A8=(VMCTL=<release N vmctl> VMCTL_STATE=<vmctl state dir> EVIDENCE=$E)
+A8=(VMCTL=<release N shapebox> VMCTL_STATE=<shapebox state dir> EVIDENCE=$E)
 ```
 
 **A8a, the restore keeps its authority** (`P8a`, a verified `PUB8a` from F-2):
@@ -457,7 +457,7 @@ removes the partition.
    `already_held` and changes nothing. A refusal changed nothing.
 3. `… VARIANT=held PHASE=start WAIT_S=300 …`. Pass: R1 is admitted and
    stays `pending`. R2 is refused with `conflict`. Record `r1_machine`. Then
-   `vmctl user snapshot-recovery --project $P8b --json`: R1's restore has
+   `shapebox user snapshot-recovery --project $P8b --json`: R1's restore has
    `failure.last_class` one of the three classes above,
    `failure.terminal_failures` 0 and `failure.terminal` false. The node
    journal shows `Publication restore failed: … class=<that class>
@@ -471,7 +471,7 @@ removes the partition.
 5. Release in this order. The abort does not read the store, but
    collection does.
    1. Start `… PHASE=release MACHINE=<r1_machine> WAIT_S=3600 …`.
-   2. From a second shell, wait until `vmctl user machines --project $P8b`
+   2. From a second shell, wait until `shapebox user machines --project $P8b`
       shows R1's machine `deleted`. The abort has then released it.
    3. Remove the partition: `compose "$E/a8b-f6-remove.sh"
       "$X/lw9-store-partition.sh" "${F6[@]}" MODE=remove`, then `send`. Pass:

@@ -19,7 +19,7 @@ restore no member may be the source's CA. **K2b is built**
 ([#725](https://github.com/ccycv/agents-cloud/pull/725)), except `cutover`:
 - Migration 0079 adds a durable rotation row (`steady`, `staged`, `cut_over`, with a
   compare-and-set generation) and an append-only list of retired CAs keyed by SPKI.
-- `vmctl user node-ca-rotation status|stage|retire` drive it.
+- `shapebox user node-ca-rotation status|stage|retire` drive it.
 - Startup refuses an active or verify-only CA whose key is retired, even re-signed.
 - `status` counts usable certificates by `issuer_sha256`.
 - An `agents_cloud_node_ca_rotation_phase` gauge reports the phase.
@@ -53,7 +53,7 @@ exclusions; §8):
 - *Steps* (`nodepki.CheckNodeTrustStep`): `stage`, `demote`, `drop`,
   `unstage` as INS-01 §7.3 defines them, with `installed_issuer_required`,
   `trust_set_full`, `trust_member_reused` and `trust_added_not_valid`.
-- *Node-local delivery* (Q4): `vmctl node trust-stage`, root on the node, plan
+- *Node-local delivery* (Q4): `shapebox node trust-stage`, root on the node, plan
   then `--apply --to-sha256`. It writes a rebind record
   (`node-ca-rebind.json`, public certificates only) and then `node-ca.pem`,
   never `identity.json`. The agent rebinds `node_ca_sha256` at open only
@@ -64,7 +64,7 @@ exclusions; §8):
   `node_ca_trust` version 1. The CP parses a known version strictly (a
   malformed one refuses the heartbeat) and stores any other version, which
   counts as not staged.
-- *Cut-over* (§2.6, §2.7, Q7): `vmctl user node-ca-rotation cutover
+- *Cut-over* (§2.6, §2.7, Q7): `shapebox user node-ca-rotation cutover
   --from-ca-sha256 H1 --to-ca-sha256 H2 [--exclude NODE]…` moves `staged` to
   `cut_over` only on the CP still running the staged configuration, and only
   when every non-revoked node's latest report lists the successor (by
@@ -144,7 +144,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   whose grants the node's root helper requires for every mutating action
   (`docs/security/threat-model.md:24-25`). Node *leaf* rotation exists and is automatic. The
   two authority keys themselves have no rotation path in the product.
-- **A hard deadline nobody alerts on.** `vmctl node-ca-init` created a CA valid for **one
+- **A hard deadline nobody alerts on.** `shapebox node-ca-init` created a CA valid for **one
   year**. (Since the K3 lifetime decision of 2026-12-05 a new CA lasts three years by
   default, `internal/nodepki/pki.go:129`; an existing CA keeps its own date, so the cliff
   below still applies to it, only later for new CAs.) The issuer refuses once the CA cannot cover a
@@ -198,8 +198,8 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 
 | Fact | Evidence |
 |---|---|
-| `vmctl node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/vmctl/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1032-1033` |
-| The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `vmctl node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:111-129`, `cmd/vmctl/nodeca.go:18-28` |
+| `shapebox node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/shapebox/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1032-1033` |
+| The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `shapebox node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:111-129`, `cmd/shapebox/nodeca.go:18-28` |
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:58-66`, `:158` |
 | Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:218-219` |
 | The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:211-213`, `:230-232` |
@@ -238,7 +238,7 @@ is written up, not drilled, as the interim
 
 | Fact | Evidence |
 |---|---|
-| `vmctl execution-key-init` writes an Ed25519 PKCS#8 key and prints `public_key` and `key_id` | `cmd/vmctl/execution_key.go:41-60` |
+| `shapebox execution-key-init` writes an Ed25519 PKCS#8 key and prints `public_key` and `key_id` | `cmd/shapebox/execution_key.go:41-60` |
 | Every grant carries `key_id` = hex SHA-256 of the raw public key, inside the signed payload | `internal/executiongrant/grant.go:51`, `:128-131`, `:199` |
 | Verification refuses a grant whose `key_id` does not match the verifying key | `internal/executiongrant/grant.go:215` |
 | Generic grants live at most 90 s; checkpoint preparation grants up to 10 min | `internal/executiongrant/grant.go:30`; `internal/executiongrant/checkpoint.go:99`, `:107` |
@@ -332,7 +332,7 @@ This bounds the risk honestly, so the proposal is not oversold.
 | Phase | CP issues under | CP `ClientCAs` | Node trust set | Precondition to enter |
 |---|---|---|---|---|
 | R0 steady | C1 | {C1} | {C1} | — |
-| R1 staged | C1 | {C1, C2} | {C1, C2} on each node as it is staged | C2 created under custody (`vmctl node-ca-init`). CP restarted with C2 as verify-only |
+| R1 staged | C1 | {C1, C2} | {C1, C2} on each node as it is staged | C2 created under custody (`shapebox node-ca-init`). CP restarted with C2 as verify-only |
 | R2 cut-over | **C2** | {C1, C2} | {C1, C2} | Every non-revoked node reports C2 in its trust set (§2.4), or the operator names the laggards (§2.6) |
 | R3 drained | C2 | {C1, C2} | {C1, C2} | No **usable** C1 certificate of a non-revoked node remains: none with `not_after > now` that is `active`, or `overlap` with `overlap_until > now` (the authentication predicate of `internal/enrollment/rotation.go:50`). At least 65 min (1 h leaf + 5 min overlap) since R2 |
 | R4 retired | C2 | {C2} | {C2}, C1 kept as *recovery-only* (§2.5) | R3 holds. CP restarted without C1. Bundle re-exported (§4.4). C1 key, and every older bundle that wraps it, destroyed under custody |
@@ -385,7 +385,7 @@ within a deadline is **HUMAN** (Q3).
 - **The state binding.** `identity.json` keeps `node_ca_sha256`, now the hash of the
   canonical trust-set bytes (`internal/nodeclient/client.go:401`). Accidental drift still stops the agent. A
   deliberate change goes through a new root-run local command. *Amended by INS-01 §7.3
-  (2026-11-27):* the command is `vmctl node trust-stage --plan P --plan-sha256 H`, a class
+  (2026-11-27):* the command is `shapebox node trust-stage --plan P --plan-sha256 H`, a class
   (i-T) apply. The node service is not stopped first; the apply restarts the node unit once,
   with the helper kept. The tool never writes `identity.json`. It writes a `node_ca_rebind`
   record into `service-upgrade-pending.json`, and the agent rebinds `node_ca_sha256` at open
@@ -467,19 +467,19 @@ Proposal: (a). (b) is **HUMAN** (Q7) if operators need it.
 
 ### 2.7 Commands
 
-All CP commands are administrator-only, CSRF-protected API routes wrapped by `vmctl user`,
+All CP commands are administrator-only, CSRF-protected API routes wrapped by `shapebox user`,
 like `node-revoke` (`docs/operator/nodes.md:112-118`).
 
-- `vmctl user node-ca-rotation plan`: phase, both CA identities and expiries, and per-node
+- `shapebox user node-ca-rotation plan`: phase, both CA identities and expiries, and per-node
   trust-set reports and issuer of the active certificate. Read-only.
-- `vmctl user node-ca-rotation stage --verify-ca-sha256 H`: R0 → R1. It records C2's
+- `shapebox user node-ca-rotation stage --verify-ca-sha256 H`: R0 → R1. It records C2's
   identity. The CP must already have been restarted with C2 in `node_ca_verify_cert_files`;
   the command refuses otherwise.
-- `vmctl user node-ca-rotation cutover --from-ca H1 --to-ca H2 [--exclude NODE …]`: R1 → R2.
+- `shapebox user node-ca-rotation cutover --from-ca H1 --to-ca H2 [--exclude NODE …]`: R1 → R2.
   This one needs a CP restart with C2 as active and C1 as verify-only. The route only records
   the intent, and the CP refuses to start with a swapped configuration without it. Whether
   the CP should hot-swap issuers instead is an implementation choice for K2.
-- `vmctl user node-ca-rotation retire --ca H1`: R3 → R4, after the CP restart without C1.
+- `shapebox user node-ca-rotation retire --ca H1`: R3 → R4, after the CP restart without C1.
 
 ## 3. Scheduled execution-key rotation
 
@@ -542,8 +542,8 @@ ready.
   The document therefore gets a version number. A REV_S3 or older helper refuses a version 2
   document at start. A node downgraded after a revoke fails closed and does not silently
   forget the denylist.
-- **Command.** `vmctl node runtime-trust-stage --next-public-key K2` and
-  `vmctl node runtime-trust-retire --key K1`. These are root CLIs on the node. They write
+- **Command.** `shapebox node runtime-trust-stage --next-public-key K2` and
+  `shapebox node runtime-trust-retire --key K1`. These are root CLIs on the node. They write
   the new document through an installer journal, keeping the installer pin consistent
   (`internal/serviceinstall/replay.go:284`), and then request the reload. INS-01 classes
   runtime trust as class (ii) (`docs/design/node-service-upgrade.md:311-313`), because
@@ -589,7 +589,7 @@ proposal as §2.6: refuse cut-over by default.
 
 ### 3.6 Commands
 
-`vmctl user execution-key-rotation plan|stage|cutover|retire`, with the same shape and rules
+`shapebox user execution-key-rotation plan|stage|cutover|retire`, with the same shape and rules
 as §2.7. `cutover` needs the CP restart with K2 as `execution_signing_key_file` and K1 in
 `execution_retired_public_keys`. `retire` needs the restart without K1.
 
@@ -889,7 +889,7 @@ Items marked **[security design]** decide security properties.
    The INS-01 amendment (`docs/design/node-service-upgrade.md` §7.3) covers only operator
    delivery. CP delivery would need a class of its own. **Decided 2026-12-05 (K4, batch A of
    `docs/decisions-brief.md`): node-local operator command; nodes never fetch trust roots.**
-   Built as `vmctl node trust-stage` (status section).
+   Built as `shapebox node trust-stage` (status section).
 5. **Fenced restore without the bundle.** Accept that a fenced drill no longer opens the
    bundle on the target, with `verify-key-bundle` run in custody instead (proposed)? Or keep
    opening it without installing it? K1 (#698) adds two **[security design]** parts. (a) The

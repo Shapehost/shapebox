@@ -12,7 +12,7 @@ after one was done without the procedure.
 
 ## What the guard does
 
-- **Baseline.** `vmctl node host-stack-sanction` (root, on the node host)
+- **Baseline.** `shapebox node host-stack-sanction` (root, on the node host)
   records the host stack that the installed qualification profile observes now
   as the sanctioned baseline. The file is
   `$DATA/service-agent/host-stack-baseline.json`, owned by the node agent
@@ -58,7 +58,7 @@ after one was done without the procedure.
   Nothing durable changes: the machine stays `suspended`, and an admitted
   resume stays `resuming`. No refusal observation is recorded, so restoring
   the sanctioned stack makes the checkpoint resumable again.
-- **Visibility.** `vmctl user node-maintenance-plan --node N` shows
+- **Visibility.** `shapebox user node-maintenance-plan --node N` shows
   `host_stack` with the state, the digests, the changed fields,
   `resume_refusal`, the `affected_machines` and the node-level `choices`. Each
   held machine carries the refusal reason.
@@ -74,11 +74,11 @@ and a REV_S3 node does not send it.
 
 ## Arming a node
 
-After `vmctl node service-apply` (or on an existing installation), run once,
+After `shapebox node service-apply` (or on an existing installation), run once,
 as root on the node host:
 
 ```sh
-vmctl node host-stack-sanction --plan /path/to/applied-plan.json
+shapebox node host-stack-sanction --plan /path/to/applied-plan.json
 ```
 
 The command:
@@ -102,9 +102,9 @@ must be unchanged, or nothing is written.
 
 ## Doing a host package upgrade safely
 
-1. Read the plan: `vmctl user node-maintenance-plan --node N`.
+1. Read the plan: `shapebox user node-maintenance-plan --node N`.
 2. Drain the node:
-   - `vmctl user node-maintenance-set --node N --from active --to draining`;
+   - `shapebox user node-maintenance-set --node N --from active --to draining`;
    - resume-then-stop or stop every machine (the plan's choices);
    - then `--from draining --to cordoned`.
 
@@ -115,7 +115,7 @@ must be unchanged, or nothing is written.
 4. Wait for the node to heartbeat. The plan now shows `host_stack.state`
    `changed` (or `unverified` until the helper verifies again) with the
    expected `changed_fields`.
-5. Re-qualify: run `vmctl node host-stack-sanction --plan …` as root. Because
+5. Re-qualify: run `shapebox node host-stack-sanction --plan …` as root. Because
    the baseline changes, it first runs the installer's upgrade preflight on the
    runtime workspace. It refuses (`upgrade refused: …`) while any suspended RAM
    checkpoint or undrained state remains. On success it reports
@@ -147,7 +147,7 @@ held machines. Running machines are not affected. Choose one of these:
   kernel that cannot be booted again). Run, as root on the node host:
 
   ```sh
-  vmctl node host-stack-sanction --plan /path/to/applied-plan.json --disarm
+  shapebox node host-stack-sanction --plan /path/to/applied-plan.json --disarm
   ```
 
   It takes the installer lock, checks the node agent state directory, and
@@ -174,8 +174,8 @@ held machines. Running machines are not affected. Choose one of these:
   - **Same boot** (a late-loaded microcode revision, or another change of
     the CPU identity without a reboot). The order is: disarm; wait until the
     node has requalified on the new generation by itself (until then the
-    resume is refused `409` `no_capacity`, with nothing recorded); `vmctl
-    user resume` the machine; wait for `resume_refused`; then `vmctl user
+    resume is refused `409` `no_capacity`, with nothing recorded); `shapebox
+    user resume` the machine; wait for `resume_refused`; then `shapebox user
     checkpoint-abort` and `checkpoint-cold-recover`. The CP admits that
     resume only for its refusal probe. The attempt still names the
     checkpoint's source generation, so its launch authorization fails the
@@ -194,7 +194,7 @@ held machines. Running machines are not affected. Choose one of these:
     `no_capacity` and nothing is recorded. No cold restart keeps its disks:
     the helper's refusal probe and abort prove the source runtime's exit
     only on the checkpoint's boot. The routes are deletion
-    (`vmctl user checkpoint-delete`) or the reboot retirement and typed
+    (`shapebox user checkpoint-delete`) or the reboot retirement and typed
     collection ([CKP-06](../checkpoint-reboot-retirement.md)), and both
     discard the disks. Once the node has requalified on the new boot, the
     maintenance plan offers such a machine `delete` alone.
@@ -206,7 +206,7 @@ held machines. Running machines are not affected. Choose one of these:
   ordinary admitted resume: if the generation changed, its authorization is
   refused and its refusal probe records `resume_refused`.
 - `requalify_host_stack` applies once the node is drained and
-  `upgrade.allowed` is `true`. Run `vmctl node host-stack-sanction` to accept
+  `upgrade.allowed` is `true`. Run `shapebox node host-stack-sanction` to accept
   the new stack, as in step 5 above. It is refused while a RAM checkpoint
   remains.
 

@@ -39,8 +39,8 @@ question or slice it waits on.
 ## Verifying the chain
 
 ```sh
-vmctl audit verify --database-url-file /etc/agents-cloud/audit-reader.url
-vmctl audit verify --config /etc/agents-cloud/control-plane.json --allow-writer
+shapebox audit verify --database-url-file /etc/agents-cloud/audit-reader.url
+shapebox audit verify --config /etc/agents-cloud/control-plane.json --allow-writer
 ```
 
 A reader role needs only `SELECT` on the two audit tables. For example, as the database
@@ -90,7 +90,7 @@ checkpoints and anchors above are for.
 
 ## Database role split
 
-Source: `migrations/runtime_role.go`, migration `0092`, `cmd/vmctl/db.go`,
+Source: `migrations/runtime_role.go`, migration `0092`, `cmd/shapebox/db.go`,
 `cmd/control-plane/database_role.go`. Design: [audit log §3.5](../design/audit-log.md)
 (question Q12, decided yes by the owner, K8, 2026-12-05).
 
@@ -98,7 +98,7 @@ With the split, two PostgreSQL roles share the control plane's database:
 
 | Role | Logs in from | Owns | May do |
 | --- | --- | --- | --- |
-| owner (migration) role, for example `agents_cloud_owner` | `migration_database_url_file`, read only by `vmctl db migrate` and `control-plane-recovery restore` | the database, its schema, every table, trigger and function | everything; applies the migrations |
+| owner (migration) role, for example `agents_cloud_owner` | `migration_database_url_file`, read only by `shapebox db migrate` and `control-plane-recovery restore` | the database, its schema, every table, trigger and function | everything; applies the migrations |
 | runtime role, for example `agents_cloud_cp` | `database_url_file`, the control plane | nothing | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on every other table and view; `SELECT, INSERT` on `audit_events`; `SELECT, UPDATE` on `audit_chain_head` (its trigger lets the head only move forward); `SELECT` on `schema_migrations` and `release_security_floor`; `USAGE` on the schema |
 
 The runtime role holds no `TRUNCATE`, `REFERENCES` or `TRIGGER` on any table, no `CREATE`
@@ -112,7 +112,7 @@ triggers or their functions, cannot take ownership, and cannot set
 superuser, so it also loses the file-read and program paths of design §3.1. There is no
 separate checkpoint or anchor writer yet: when signed checkpoints are built (design §3.1),
 the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. Until then
-`vmctl db migrate` refuses any `audit_*` table it has no rule for.
+`shapebox db migrate` refuses any `audit_*` table it has no rule for.
 
 ### Set up
 
@@ -133,7 +133,7 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    or later it must not have `SET` on `session_replication_role`. It must not be a member
    (even `WITH INHERIT FALSE`) of a role that holds `TEMPORARY` on the database: a
    temporary table created after `SET ROLE` stays in the session. `CREATE DATABASE` gives
-   `PUBLIC` `TEMPORARY`; `vmctl db migrate` revokes it (step 4), which only the database
+   `PUBLIC` `TEMPORARY`; `shapebox db migrate` revokes it (step 4), which only the database
    owner can do, so the owner role must own the database as above.
 2. Write the two URL files. `database_url_file` holds the runtime role's URL and is owned by
    the control-plane account (`agents-cloud-cp`), mode `0600`, as before.
@@ -151,7 +151,7 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
 4. As the account that owns `migration_database_url_file`, run:
 
    ```sh
-   vmctl db migrate --config /etc/agents-cloud/control-plane.json
+   shapebox db migrate --config /etc/agents-cloud/control-plane.json
    ```
 
    It applies every pending migration and the security-floor check
@@ -180,18 +180,18 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    `CREATE` on the schema (held directly or through `PUBLIC`) refuses the start with
    `database runtime role refused: runtime role … holds …`, `TEMPORARY` on the database
    with `… may create temporary tables …`, and a missing one with
-   `… lacks privileges (…); run vmctl db migrate`. The audit writer then fixes the schema
+   `… lacks privileges (…); run shapebox db migrate`. The audit writer then fixes the schema
    that holds the audit tables to the one the connection selects at start, and names
    `audit_events` and `audit_chain_head` qualified by it in every statement, with or
    without the split, so neither a later `search_path` nor a temporary table in a pooled
    session can redirect its writes. It then requires the schema to be at
-   this release (`database schema is not current for this release; run vmctl db migrate`).
-   `vmctl bootstrap` with the split checks the schema the same way and never migrates.
+   this release (`database schema is not current for this release; run shapebox db migrate`).
+   `shapebox bootstrap` with the split checks the schema the same way and never migrates.
 
-Without the split, nothing changes: the control plane and `vmctl bootstrap` migrate at start
+Without the split, nothing changes: the control plane and `shapebox bootstrap` migrate at start
 as before, and every control-plane start logs one line beginning `audit_role_split: off:`.
 
-`vmctl audit verify --config` uses `database_url_file`. The runtime role can append, so the
+`shapebox audit verify --config` uses `database_url_file`. The runtime role can append, so the
 verifier refuses it without `--allow-writer`; use the read-only role of
 [verifying the chain](#verifying-the-chain). Backups (`control-plane-recovery backup` and the
 scheduled job) read through `database_url_file`, which the runtime role can do. A restore
@@ -220,15 +220,15 @@ Plan a short stop of the control plane. Take a backup first.
    listed in step 1. Otherwise create `agents_cloud_cp` and write its URL into
    `database_url_file`.
 4. Write `migration_database_url_file` and the two configuration keys, run
-   `vmctl db migrate --config …` as its owner, and start the control plane. The run revokes
+   `shapebox db migrate --config …` as its owner, and start the control plane. The run revokes
    `TEMPORARY` on the database from `PUBLIC` (step 4 of [set up](#set-up)); if the owner role
    does not own the database it refuses instead, and step 2's `REASSIGN OWNED` is what makes
    it the owner.
 
 An installation already on the split before
 [SEC-91](../security/findings-register.md#sec-91) needs nothing extra: the upgrade's
-`vmctl db migrate` revokes `TEMPORARY`, and a control plane started before that run is
-refused with `… may create temporary tables …; run vmctl db migrate as the database
+`shapebox db migrate` revokes `TEMPORARY`, and a control plane started before that run is
+refused with `… may create temporary tables …; run shapebox db migrate as the database
 owner`.
 
 An older release refuses the two configuration keys (unknown fields). To roll back, remove

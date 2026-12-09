@@ -202,7 +202,7 @@ revision; PR #94 subsequently supplied the bounded browser proof linked above.
 
 ### CLI implementation in the transport branch
 
-Source now adds `vmctl user file-upload`, `file-download`, `file-transfer` and
+Source now adds `shapebox user file-upload`, `file-download`, `file-transfer` and
 `file-cancel` while preserving file-v1. Upload/download use `--project`,
 `--machine`, `--request` (stable exact retry name) and `--name` (guest basename),
 plus `--input` or `--output`. Status/cancel use `--transfer-id`; cancel maps to

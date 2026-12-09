@@ -377,7 +377,7 @@ separate, typed step; the harness never touches the kept machine again.
 ## Running
 
 `soak-harness` is a test tool, not part of the signed release (the release
-builder ships only control-plane, guest-agent, node-agent and vmctl). Build
+builder ships only control-plane, guest-agent, node-agent and shapebox). Build
 it from the reviewed revision with the pinned toolchain:
 
 ```sh

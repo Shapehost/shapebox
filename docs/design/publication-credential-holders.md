@@ -2,7 +2,7 @@
 
 Status: **Proposed; slices S1 to S5 implemented**. S1 and S2 by
 [#747](https://github.com/ccycv/agents-cloud/pull/747) (migration `0081`, the holder table,
-`vmctl user publication-holder list|grant|revoke`, holder evidence in
+`shapebox user publication-holder list|grant|revoke`, holder evidence in
 `publication-retention`, the optional backend-file `role` sent as `credential_role`, and the
 publisher sweep skip; see [publications](../operator/publications.md#credential-holders)).
 S3 by [#943](https://github.com/ccycv/agents-cloud/pull/943): the opt-in
@@ -17,8 +17,8 @@ placement). With `"off"` selection, reassignment and the initial collector are u
 The installer is not implemented. Decisions that belong to the human owner are in §7, and every section that
 depends on one is marked **HUMAN**.
 
-Implementation notes (#747): the admin commands are under `vmctl user` (like
-`node-revoke`), not `vmctl node`. Withdrawal is `revoke --holder ID`. The `rotated_by` and
+Implementation notes (#747): the admin commands are under `shapebox user` (like
+`node-revoke`), not `shapebox node`. Withdrawal is `revoke --holder ID`. The `rotated_by` and
 `rotated_at` columns exist but S5's `rotated` command does not yet. `source_not_collector` is
 allowed by the CHECK, but nothing writes it before S4. A fenced restore's bulk revocation
 does not withdraw holder rows; `list` shows them as `node_revoked`.
@@ -137,7 +137,7 @@ A **holder** is one row: (node, destination identity triple, role). The roles ar
 Table `snapshot_publication_credential_holders(node_id → nodes, backend_id, backend_config_sha256,
 backend_scope, role, granted_by, granted_at, revoked_by, revoked_at, rotated_by, rotated_at)`. It has one live row per
 (node, identity) and the same CHECKs as `0070`. An admin-only API records and withdraws rows
-(`vmctl node publication-holder grant|revoke|list`), and each change writes an `audit_events`
+(`shapebox node publication-holder grant|revoke|list`), and each change writes an `audit_events`
 row (SEC-07). Revoking a node withdraws its rows in the same transaction.
 
 **How the CP learns the role without a new secret.** The backend file gets an optional
@@ -223,7 +223,7 @@ narrows credentials.
   (`revoked_at IS NOT NULL OR state='Revoked'`, as reassignment checks,
   `internal/machines/publication_collection_reassign.go:132`), so a fenced restore's bulk
   revocation is covered too. An administrator clears a row with
-  `vmctl node publication-holder rotated` (audited). The bucket credential stays
+  `shapebox node publication-holder rotated` (audited). The bucket credential stays
   valid at the provider until someone rotates it (F9). **HUMAN** (Q3): who rotates, and whether
   that gates anything.
 
@@ -231,10 +231,10 @@ narrows credentials.
   see other nodes' revoked credential rows, and `publication-retention` is readable by every
   project member. So, deviating from the placement above, `credential_rotation_due` is **not**
   in `publication-retention`. It is a `rotation_due` flag on every row of
-  `vmctl user publication-holder list` (route `GET /v1/publication-credential-holders`, with a
+  `shapebox user publication-holder list` (route `GET /v1/publication-credential-holders`, with a
   strict `rotation_due=true` filter), and the gauge
   `agents_cloud_publication_credential_rotation_due`. The command is
-  `vmctl user publication-holder rotated --holder ID --confirm ID`
+  `shapebox user publication-holder rotated --holder ID --confirm ID`
   (`POST /v1/publication-credential-holders/rotated`, administrators only, step-up sensitive,
   audited as `publication.holder.rotated`). It refuses a row whose node is not revoked
   (`409 node_not_revoked`), because a mark made while the node is live would hide the row
@@ -294,7 +294,7 @@ administrator grants holders explicitly before switching to `"enforce"`.
 After S3, update `docs/operator/bucket-protection.md` so the narrowed policies are deployable,
 with the order: grant holders, set `"enforce"`, narrow the credentials. Then move SEC-04's last
 step to done. Tests per slice: hand-out and reassignment refusals with mutants, and a lab
-PostgreSQL integration test (vmctl PG tests run with `--network container:<PG>`).
+PostgreSQL integration test (shapebox PG tests run with `--network container:<PG>`).
 
 ## 6. Compatibility
 

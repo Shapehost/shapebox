@@ -14,7 +14,7 @@ import (
 	"github.com/shapehost/shapebox/internal/hoststack"
 )
 
-// CKP-22 host-stack sanction (vmctl node host-stack-sanction). It records the
+// CKP-22 host-stack sanction (shapebox node host-stack-sanction). It records the
 // host stack the installed runtime profile observes now as the sanctioned
 // baseline the node agent compares every heartbeat against. It is the only
 // writer of the baseline.
@@ -214,7 +214,7 @@ func SanctionHostStack(ctx context.Context, p Plan) (HostStackSanction, error) {
 }
 
 // DisarmHostStack removes the installed node's sanctioned baseline
-// (vmctl node host-stack-sanction --disarm). It is a local root operation on
+// (shapebox node host-stack-sanction --disarm). It is a local root operation on
 // the node host. Re-arming afterwards is an ordinary first arming, behind the
 // installer's drain check.
 func DisarmHostStack(p Plan) (HostStackSanction, error) {

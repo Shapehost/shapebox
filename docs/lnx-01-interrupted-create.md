@@ -58,7 +58,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
 inbox. `runtimeLookup` then finds no owned runtime (`internal/nodeclient/runtime.go:69`),
 so the agent asks for a fresh grant and calls `StartProfile` again. That call
 replays the existing route. "Recovery" means explicit operator recovery
-(`vmctl` → `internal/localhelper/operator_recovery.go:109` → `RecoverStopped`,
+(`shapebox` → `internal/localhelper/operator_recovery.go:109` → `RecoverStopped`,
 `persistent_recovery.go:106`), followed by ordinary deletion.
 
 | # | Durable step | Code | Marker / record | Helper crash | Node-agent crash | Host power loss |
@@ -122,7 +122,7 @@ decided set.
 Before N3, recovery refused both windows. The interrupted create's start
 intent has no terminal, so `history` refuses the owner, and through fleet
 resource usage that refuses helper admission for every owner on the host.
-`vmctl` recovery refused and ordinary deletion needs a terminal, so the host
+`shapebox` recovery refused and ordinary deletion needs a terminal, so the host
 stayed fenced with no supported action. Any manual removal of the objects or
 records is still outside the safety rules.
 
@@ -197,12 +197,12 @@ engine with these differences:
 
 #### Operator procedure for LNX-18 (b)
 
-1. Confirm the refusal: `vmctl node runtime-recover` for the exact
+1. Confirm the refusal: `shapebox node runtime-recover` for the exact
    operation, command hash and a stable recovery id refuses, and the
    operation has a start intent and no `prepared.json` or
    `kernel-intent.json` in `persistent-ownership/`.
 2. Draft the record (read-only):
-   `vmctl node runtime-recover-evidence --operation OPERATION --command-sha COMMAND_SHA256 > draft.json`.
+   `shapebox node runtime-recover-evidence --operation OPERATION --command-sha COMMAND_SHA256 > draft.json`.
    The draft carries this host, this boot and the identity of each live
    object of the window, and it is not yet a valid record.
 3. Review. Check each listed object by its derived name
@@ -220,7 +220,7 @@ engine with these differences:
    The record lives under `/run`, so it never outlives the boot. A reboot
    makes the record and the window moot (kernel objects do not survive it;
    cross-boot retirement is [LNX-02](security/findings-register.md#lnx-02)).
-6. Rerun `vmctl node runtime-recover` with the same identity. The receipt
+6. Rerun `shapebox node runtime-recover` with the same identity. The receipt
    names `attribution: lnx18b_operator_evidence` and the record's SHA-256.
    Keep the record, the ticket and the receipt together as the evidence of
    the removal. The control plane then releases only compute, and ordinary
@@ -242,7 +242,7 @@ engine with these differences:
 - It re-checks the same inode before the unlink. The unlink and the
   directory barrier go through the durable seam. The call returns
   `ErrStartIntentDiscarded`; the operator socket answers 409 with a
-  distinct body, which `vmctl` prints. There is no receipt. The operation
+  distinct body, which `shapebox` prints. There is no receipt. The operation
   is back to its route alone, which keeps its capacity reserved, and the
   control plane's retry of the same command completes the create.
 - A zero-length started record (it follows a live VMM) and a zero-length

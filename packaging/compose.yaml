@@ -72,7 +72,7 @@ services:
     image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     profiles: [tools]
     user: "61003:61003"
-    entrypoint: ["/usr/local/bin/vmctl"]
+    entrypoint: ["/usr/local/bin/shapebox"]
     command: ["bootstrap", "--config", "/run/agents-cloud/config.json", "--token-file", "/run/agents-cloud/bootstrap/token"]
     read_only: true
     cap_drop: [ALL]

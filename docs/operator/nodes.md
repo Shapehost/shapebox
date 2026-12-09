@@ -3,11 +3,11 @@
 Status: DRAFT. Source: [node enrollment](../node-enrollment-setup.md),
 [runtime installation](../runtime-installation.md),
 [expired certificate recovery](../node-certificate-recovery.md),
-`internal/enrollment`, `cmd/vmctl/user_onboarding.go`, `cmd/vmctl/user_node_admin.go`,
+`internal/enrollment`, `cmd/shapebox/user_onboarding.go`, `cmd/shapebox/user_node_admin.go`,
 `cmd/node-agent/main.go`, `internal/nodeclient/qualification.go`.
 
 Every command below that takes `--origin --ca-file --state-dir` uses an
-authenticated administrator CLI profile (`vmctl user login`). Most mutations take
+authenticated administrator CLI profile (`shapebox user login`). Most mutations take
 a stable `--request NAME`. Keep it so you can replay the same request exactly.
 `node-revoke`, `enrollment-ticket-cancel`, `certificate-recovery-cancel` and
 `node-ca-rotation` are idempotent on the server and take no `--request`.
@@ -17,7 +17,7 @@ a stable `--request NAME`. Keep it so you can replay the same request exactly.
 1. Issue a pool-scoped, single-use ticket into a new protected file:
 
    ```sh
-   vmctl user enrollment-ticket --origin ORIGIN --ca-file CA --state-dir PROFILE \
+   shapebox user enrollment-ticket --origin ORIGIN --ca-file CA --state-dir PROFILE \
      --pool POOL --request NAME --ttl-seconds 600 --output /ABSOLUTE/PRIVATE/node.ticket
    ```
 
@@ -30,9 +30,9 @@ a stable `--request NAME`. Keep it so you can replay the same request exactly.
    ([install](install.md#trust-bootstrap-for-a-node)). The agent generates its
    own key and CSR. Same-CSR redemption retry returns the same certificate. The
    issuer assigns the node ID and ignores CSR SANs.
-3. Confirm with `vmctl user nodes …`. A heartbeat is inventory evidence. It is
+3. Confirm with `shapebox user nodes …`. A heartbeat is inventory evidence. It is
    not Ready. Qualification and an approved artifact policy
-   (`vmctl user artifact-policy-register`) are separate gates.
+   (`shapebox user artifact-policy-register`) are separate gates.
 
 Never copy a node state directory between hosts, and never re-run enrollment
 against an installed identity.
@@ -40,7 +40,7 @@ against an installed identity.
 ### Cancelling a ticket
 
 ```sh
-vmctl user enrollment-ticket-cancel --origin ORIGIN --ca-file CA --state-dir PROFILE \
+shapebox user enrollment-ticket-cancel --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --ticket TICKET_ID --reason issuance_reply_lost|withdrawn|compromised
 ```
 
@@ -64,7 +64,7 @@ un-cancel. Expired-certificate recovery tickets have their own cancel
 ### Cancelling a certificate recovery ticket
 
 ```sh
-vmctl user certificate-recovery-cancel --origin ORIGIN --ca-file CA --state-dir PROFILE \
+shapebox user certificate-recovery-cancel --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --node NODE_ID --ticket TICKET_ID --reason issuance_reply_lost|withdrawn|compromised
 ```
 
@@ -72,7 +72,7 @@ An outstanding [expired-certificate recovery](../node-certificate-recovery.md)
 ticket can be cancelled by any platform administrator
 (`POST /v1/nodes/{node}/certificate-recoveries/{id}/cancel` with
 `{"reason":…}`, exact Origin and CSRF). Use it when the issuance reply was lost
-(`vmctl user certificate-recovery-ticket` then names the ticket), when the
+(`shapebox user certificate-recovery-ticket` then names the ticket), when the
 recovery is abandoned, or when the ticket file may have leaked. The historical
 recovery server accepts the same call.
 
@@ -97,7 +97,7 @@ recovery server accepts the same call.
 
 ### Inventory
 
-`vmctl user nodes …` prints the whole inventory as `{"nodes":[…]}`. It reads
+`shapebox user nodes …` prints the whole inventory as `{"nodes":[…]}`. It reads
 pages of 100 nodes and follows the cursor, so it works above 1,000 nodes. For
 one page, pass `--limit N` (1–1000) and, after the first page, `--after` with the
 previous page's `next_after`. The API is `GET /v1/nodes?limit=N[&after=ID]`: nodes
@@ -112,7 +112,7 @@ dashboard pages the same way.
 ## Revocation
 
 ```sh
-vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
+shapebox user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --node NODE_ID --confirm NODE_ID [--reason compromised|decommission|other] \
   [--accept-checkpoint-hold-leak]
 ```
@@ -147,7 +147,7 @@ not revoked:
      {"kind":"cold_source",…},{"kind":"resume_copy",…}]}
 ```
 
-`vmctl` prints `checkpoint_holds_remain (N checkpoint holds, M MiB)` and exits
+`shapebox` prints `checkpoint_holds_remain (N checkpoint holds, M MiB)` and exits
 non-zero. Then either:
 
 1. **Settle them (preferred).** Finish the typed workload teardown of the
@@ -167,14 +167,14 @@ accepted leak.
 
 A revoke that leaves holds answers `200` with what it recorded,
 `{"node_id":…,"revoked":true,"checkpoint_hold_leak":{"basis":"accepted"|"compromised","checkpoint_holds":N,"checkpoint_hold_disk_mib":M,"holds":[…]}}`,
-which `vmctl` prints. In the same transaction it writes one immutable row of
+which `shapebox` prints. In the same transaction it writes one immutable row of
 `node_revoke_checkpoint_holds` (administrator, time, basis and the counts by kind,
 taken under the node row lock) and adds `checkpoint_hold_leak`,
 `checkpoint_holds` and `checkpoint_hold_disk_mib` to the `node.revoke` audit
 event. Every other revoke answers `204` as before. The count is exact: every
 admission that creates a checkpoint hold takes the same node row lock and is
 refused once the node is revoked. The dashboard's **Revoke** control has no
-override: it shows the refusal; use `vmctl` to accept a leak.
+override: it shows the refusal; use `shapebox` to accept a leak.
 
 A fenced control-plane restore revokes **every** node, without this gate and
 without a hold record ([backup and restore](backup-restore.md)).
@@ -821,7 +821,7 @@ to stored progress, before it stores anything, so it is never qualified on
 such a reply: its progress keeps the challenge and the receipt without an
 acceptance, no `valid_until` is set in its state and no new smoke runs. The
 control plane's own record is separate. If the control plane itself stored the
-acceptance before it sent the bad reply, `vmctl user nodes …` can show the
+acceptance before it sent the bad reply, `shapebox user nodes …` can show the
 node `Ready` (given an approved artifact policy) until that acceptance's
 `valid_until`, 15 minutes after it was accepted, and the control plane may
 place machines on it in that time. A
@@ -1043,7 +1043,7 @@ When a node was down past expiry, normal mTLS refuses it, and enrollment is
 1. Stop the node service. As the node UID, run
    `node-agent certificate-recovery-prepare --config FILE`. It prints the node
    ID, prior certificate SHA-256 and CSR SHA-256.
-2. Administrator: `vmctl user certificate-recovery-ticket … --node ID --prior-fingerprint SHA --csr-sha256 SHA --request NAME --ttl-seconds 300 --output NEWFILE`
+2. Administrator: `shapebox user certificate-recovery-ticket … --node ID --prior-fingerprint SHA --csr-sha256 SHA --request NAME --ttl-seconds 300 --output NEWFILE`
    (TTL 60–600).
 3. Node UID: `node-agent certificate-recovery-redeem --config FILE --ticket-file FILE`.
 4. Delete the ticket file once you have verified the new identity.
@@ -1057,7 +1057,7 @@ installed same-node evidence exists. Fresh lifecycle acceptance is pending.
 Set `"maintenance": true` in the node capacity spec:
 
 ```sh
-vmctl user node-capacity-set … --node ID --request NAME --spec-stdin < capacity.json
+shapebox user node-capacity-set … --node ID --request NAME --spec-stdin < capacity.json
 ```
 
 New placements skip the node (`internal/machines/admission.go`). Suspend
@@ -1065,14 +1065,14 @@ New placements skip the node (`internal/machines/admission.go`). Suspend
 recovery also refuse a node in maintenance.
 A drain-only mode exists in source since
 [PR #368](https://github.com/ccycv/agents-cloud/pull/368) (migration
-`0061_node_drain_mode`): `vmctl user node-maintenance-set --node N --from X --to Y`
+`0061_node_drain_mode`): `shapebox user node-maintenance-set --node N --from X --to Y`
 moves a node `active→draining`, `active→cordoned`, `draining→cordoned` or
 `cordoned→draining`. While `draining`, machines already on the node can still
 resume on the same host, snapshot and publish; everything else above is refused.
 Leaving maintenance still goes through `node-capacity-set`. The drain drill has
 not run on an installed node
 ([upgrade](upgrade.md#suspended-ram-checkpoints-restrict-host-changes)).
-`vmctl user node-maintenance-plan --node ID` reports whether the node is
+`shapebox user node-maintenance-plan --node ID` reports whether the node is
 cordoned and what still blocks a drain ([maintenance plan](upgrade.md#maintenance-plan)).
 Disks move between nodes only through an explicit snapshot publication and
 restore. RAM checkpoints never move. No live migration exists.
@@ -1090,7 +1090,7 @@ stored or returned.
 
 **Rolling rotation (K3, owner decisions of 2026-12-05, K4).** Nodes hold a
 *trust set* of one or two node CAs, delivered only by the node-local
-[`vmctl node trust-stage`](#node-trust-set) (Q4: never fetched from the
+[`shapebox node trust-stage`](#node-trust-set) (Q4: never fetched from the
 control plane). `cutover` is refused until every non-revoked node reports the
 successor CA as trusted, except nodes the administrator names as exclusions
 (Q7); the exclusions are recorded with the cut-over. Nodes on a `REV_S3` or
@@ -1111,12 +1111,12 @@ All four commands are administrator-only and step-up sensitive
 row. Repeating one that succeeded returns the current state.
 
 ```sh
-vmctl user node-ca-rotation status  --origin ORIGIN --ca-file CA --state-dir PROFILE
-vmctl user node-ca-rotation stage   --origin ORIGIN --ca-file CA --state-dir PROFILE \
+shapebox user node-ca-rotation status  --origin ORIGIN --ca-file CA --state-dir PROFILE
+shapebox user node-ca-rotation stage   --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --verify-ca-sha256 C2_DER_SHA256
-vmctl user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PROFILE \
+shapebox user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --from-ca-sha256 C1_DER_SHA256 --to-ca-sha256 C2_DER_SHA256 [--exclude NODE_ID]...
-vmctl user node-ca-rotation retire  --origin ORIGIN --ca-file CA --state-dir PROFILE \
+shapebox user node-ca-rotation retire  --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --ca-cert OLD_CA.pem --confirm OLD_CA_DER_SHA256
 ```
 
@@ -1154,7 +1154,7 @@ vmctl user node-ca-rotation retire  --origin ORIGIN --ca-file CA --state-dir PRO
   the hour, and comes back by `trust-stage` and
   [expired-certificate recovery](#expired-certificate-recovery), or by
   re-enrollment. It refuses with:
-  `nodes_not_ready` (vmctl names `status`; stage the CA on the laggards or
+  `nodes_not_ready` (shapebox names `status`; stage the CA on the laggards or
   exclude them); `exclusion_unknown_node` (an exclusion is not a non-revoked
   node); `active_ca_not_source` (this control plane does not run the staged
   configuration); `ca_retired`; `rotation_phase_conflict` (another phase,
@@ -1235,9 +1235,9 @@ closed at cut-over.
 Change the set only with the node-local command, as root on the node:
 
 ```sh
-vmctl node trust-stage --node-ca-file /etc/agents-cloud-services/node-ca.pem \
+shapebox node trust-stage --node-ca-file /etc/agents-cloud-services/node-ca.pem \
   --state-dir DATA_DIR/service-agent --step stage --ca-cert C2.pem      # prints the plan
-vmctl node trust-stage … --step stage --ca-cert C2.pem --apply --to-sha256 TO_SHA256
+shapebox node trust-stage … --step stage --ca-cert C2.pem --apply --to-sha256 TO_SHA256
 systemctl restart agents-cloud-node.service
 ```
 
@@ -1293,7 +1293,7 @@ the original file back while the node is revoked. The same holds for a
 
 ## Control-plane trust inputs
 
-- Node issuer: `vmctl node-ca-init --directory NEW_DIR [--validity-years 1|2|3]`
+- Node issuer: `shapebox node-ca-init --directory NEW_DIR [--validity-years 1|2|3]`
   creates `ca.pem` and `ca-key.pem`, valid three years by default. Only `ca.pem`
   goes to nodes.
 - Verify-only node CA (OPS-05 K2, [design](../design/authority-key-rotation.md)

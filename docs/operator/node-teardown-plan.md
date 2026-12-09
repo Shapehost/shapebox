@@ -10,7 +10,7 @@ tells you which objects a teardown acts on and why.
 
 ## What it does
 
-`vmctl node teardown-plan` reads one installation and writes one plan file. For
+`shapebox node teardown-plan` reads one installation and writes one plan file. For
 every object the installer created, the plan names its **attribution**: the
 evidence that the object belongs to this installation (design §3.2):
 
@@ -38,7 +38,7 @@ As root on the node, with the protected install plan the installation was applie
 from:
 
 ```sh
-vmctl node teardown-plan \
+shapebox node teardown-plan \
   --install-plan /root/service-plan.json \
   --output /root/teardown-plan.json
 ```
@@ -86,7 +86,7 @@ observed but not bound.
   the install plan file, `intent.json` and `complete.json`.
 - `cp`: `enrolled` (with `node_id`) needs typed workload teardown first, then a
   decision record. `never_enrolled` (no node identity) needs the unredeemed ticket
-  cancelled: `vmctl user enrollment-ticket-cancel --reason withdrawn`
+  cancelled: `shapebox user enrollment-ticket-cancel --reason withdrawn`
   ([nodes](nodes.md)). `binding` is `unbound` without `--decision`. With a reviewed
   decision record (see [apply](node-teardown-apply.md#1-before-you-start)) it is
   `decision_record` or `ticket_cancellation_record`. The record's SHA-256, the

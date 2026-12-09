@@ -59,7 +59,7 @@ first); the runtime suites below show that the entry points do call it.
 | `internal/nodeclient` | 86 | 51 | 2 | 33 | 0 |
 | `internal/serviceinstall` | 45 | 10 | 0 | 35 | 0 |
 | `internal/releasebuild` | 22 | 12 | 6 | 2 | 2 |
-| `cmd/vmctl` | 20 | 1 | 19 | 0 | 0 |
+| `cmd/shapebox` | 20 | 1 | 19 | 0 | 0 |
 | `internal/m3teardown` | 18 | 3 | 0 | 15 | 0 |
 | `internal/installer` | 16 | 14 | 2 | 0 | 0 |
 | `internal/cprecovery` | 11 | 11 | 0 | 0 | 0 |

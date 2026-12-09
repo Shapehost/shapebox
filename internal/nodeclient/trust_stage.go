@@ -20,7 +20,7 @@ import (
 
 // Node-local trust staging (OPS-05 K3; owner decision 2026-12-05, K4 Q4: a
 // new node CA reaches a node only through a node-local operator command, and
-// nodes never fetch trust roots). vmctl node trust-stage runs these as root
+// nodes never fetch trust roots). shapebox node trust-stage runs these as root
 // on the node. The tool writes node-ca.pem and the rebind record; it never
 // writes identity.json and never reads the node's key. The node agent binds
 // the new file at its next open (rebindNodeTrust).

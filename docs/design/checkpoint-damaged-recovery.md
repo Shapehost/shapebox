@@ -352,7 +352,7 @@ path for typed collection.
 | Actor | Action (proposed name) | Precondition |
 |---|---|---|
 | Node (automatic) | `refusal-probe` failure → `damage-probe` → `damage-observed` | An actual failed helper inspection, as today |
-| Project writer | `checkpoint-damage-fence` (`vmctl checkpoint-damage-fence`) | Accepted diagnosis; machine `resuming` or a stuck D8 operation |
+| Project writer | `checkpoint-damage-fence` (`shapebox checkpoint-damage-fence`) | Accepted diagnosis; machine `resuming` or a stuck D8 operation |
 | Project writer | `checkpoint-cold-recover --source=owner-disks\|checkpoint-disks --acknowledge-process-loss` | Fence complete and not `superseded`; the fenced checkpoint is the machine's current checkpoint; the diagnosis shows the named source is authentic |
 | Project writer | `checkpoint-delete` | Fence complete. Runs the typed damaged collection, or stops at `awaiting_operator_disposal` for D4, D6 and D7 |
 | Project writer | `checkpoint-reset --acknowledge-disk-loss` (**HUMAN**, decided as Q2: not in beta) | `checkpoint_lost` |

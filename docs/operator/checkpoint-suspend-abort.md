@@ -28,12 +28,12 @@ and never a platform administrator who is not a member; owner decision Q1)
 may abort the suspend:
 
 ```sh
-vmctl user checkpoint-suspend-abort --project <project> --machine <machine> --request <name>
+shapebox user checkpoint-suspend-abort --project <project> --machine <machine> --request <name>
 ```
 
 or **Cancel failed suspend and resume** in the web UI (`POST
 /v1/projects/{p}/machines/{m}/checkpoint-suspend-abort` with an idempotency
-`key`). The same key replays the admission; the request name in `vmctl`
+`key`). The same key replays the admission; the request name in `shapebox`
 keeps the key across retries.
 
 The control plane writes the operation `machine.checkpoint.suspend_abort`,

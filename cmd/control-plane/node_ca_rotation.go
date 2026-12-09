@@ -11,7 +11,7 @@ import (
 
 // Startup refusals of the node CA rotation state (OPS-05 K2b,
 // docs/design/authority-key-rotation.md §2.5 "The CP side"). They name the
-// slot only; the operator compares identities with vmctl user
+// slot only; the operator compares identities with shapebox user
 // node-ca-rotation status.
 var (
 	errRetiredActiveNodeCA     = errors.New("node CA configuration names a retired node CA as the active CA (node_ca_cert_file); a retired CA is never loaded again")

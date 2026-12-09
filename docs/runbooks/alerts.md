@@ -93,8 +93,8 @@ the escalation, rather than editing the rule.
   read-only condition `/readyz` also refuses.
 - **Migration drift while running.** The control plane applies migrations at
   start and refuses to start on a schema it cannot reconcile, so drift shows
-  as `AgentsCloudControlPlaneDown`. `vmctl diagnostics --offline` does not
-  check the schema; run `vmctl diagnostics` (it reports `schema:
+  as `AgentsCloudControlPlaneDown`. `shapebox diagnostics --offline` does not
+  check the schema; run `shapebox diagnostics` (it reports `schema:
   current|incomplete|drift|unknown`).
 - **Host disk outside the node volumes.** The control-plane host and any
   path not in `metrics_filesystems` need a host exporter.
@@ -150,7 +150,7 @@ chart these families too):
 ## Before acting on any alert
 
 Follow the [incident basics](../operator/diagnostics.md#incident-basics):
-record the UTC time, take `vmctl diagnostics` and `node-agent diagnostics`
+record the UTC time, take `shapebox diagnostics` and `node-agent diagnostics`
 bundles, and copy the journal ranges before you change anything. A missed
 heartbeat or a missing process is **not** evidence that a runtime stopped.
 
@@ -170,7 +170,7 @@ start, or its metrics listener is unreachable.
    pending migrations ran past their 30-second ceiling and rolled back; for
    migration `0080`, build its indexes beforehand
    ([upgrade](../operator/upgrade.md#control-plane)).
-2. Run `vmctl diagnostics --config …` (without `--offline`) for the `schema`
+2. Run `shapebox diagnostics --config …` (without `--offline`) for the `schema`
    state (`current`, `incomplete`, `drift`, `unknown`) and the database
    category (`credential_unreadable`, `configuration_invalid`, `unavailable`).
 3. For drift after an upgrade, follow [upgrade](../operator/upgrade.md#control-plane)
@@ -364,7 +364,7 @@ enrollment). It is no longer
 `Ready` and gets no new work. Its runtimes, reservations and checkpoints are
 unchanged; absence is not evidence that anything stopped.
 
-1. Find the node: `vmctl user nodes` lists each node's `last_heartbeat` and
+1. Find the node: `shapebox user nodes` lists each node's `last_heartbeat` and
    `certificate_expires_at` ([inventory](../operator/nodes.md#inventory)).
 2. On the host: `systemctl status agents-cloud-node.service` and its journal.
    A `node_revoked` exit (77) means the node was revoked
@@ -416,7 +416,7 @@ slice K0 of the [authority-key rotation design](../design/authority-key-rotation
 The control plane also logs `Warning: node CA … expires in N days` at startup
 when under 60 days remain.
 
-Why it matters: `vmctl node-ca-init` makes the node CA valid for **three
+Why it matters: `shapebox node-ca-init` makes the node CA valid for **three
 years** by default (`--validity-years` 1 to 3; a CA made before the OPS-05 K3
 lifetime change of 2026-12-05 lasts **one year** and keeps that date), and
 nothing renews it. One hour before it expires the issuer refuses every
@@ -458,7 +458,7 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
    1. Per node: drain, evacuate disks by publication or accept their loss,
       do the typed workload teardown, cordon, then revoke
       ([§3](node-ca-replacement.md#3-per-node-before-the-switch)).
-   2. The switch: the new CA from `vmctl node-ca-init` becomes
+   2. The switch: the new CA from `shapebox node-ca-init` becomes
       `node_ca_cert_file` and `node_ca_key_file`, the old `ca.pem` moves to
       `node_ca_verify_cert_files` (OPS-05 K2a), and the control plane
       restarts ([§4](node-ca-replacement.md#4-the-switch)). A node still on
@@ -543,7 +543,7 @@ Nodes heartbeat but have been `Validating` for 30 minutes: their
 qualification is missing, expired, failed or awaiting explicit recovery, or
 their qualified artifacts have no approved policy.
 
-1. `vmctl user nodes` shows `state`, `linux_smoke_current` and
+1. `shapebox user nodes` shows `state`, `linux_smoke_current` and
    `artifact_policy_approved` per node.
 2. In the node journal, find the qualification reason line and follow
    [qualification awaiting explicit recovery](../operator/nodes.md#qualification-awaiting-explicit-recovery);
@@ -615,7 +615,7 @@ While it lasts, RAM-checkpoint resumes and new suspensions on those nodes are
 refused with `host_stack_changed` or `host_stack_unverified`. Nothing deletes
 or alters a checkpoint.
 
-1. `vmctl user node-maintenance-plan --node ID` shows the changed fields, the
+1. `shapebox user node-maintenance-plan --node ID` shows the changed fields, the
    held machines and the choices (restore, drain, cold restart, re-qualify).
 2. Follow [recovering after an unsanctioned upgrade](host-stack-upgrades.md#recovering-after-an-unsanctioned-upgrade).
    For planned upgrades, use [doing a host package upgrade safely](host-stack-upgrades.md#doing-a-host-package-upgrade-safely).
@@ -690,7 +690,7 @@ has no recovery for this yet
 slices S2–S5). Nothing retries it and every hold stays charged.
 
 1. Read the typed failure: `suspend_failure` (stage and class) in
-   `vmctl user checkpoint --checkpoint <id>`; the full cause (errno and
+   `shapebox user checkpoint --checkpoint <id>`; the full cause (errno and
    bounded message) in the control plane's `machine_checkpoints.suspend_failure`
    record; the node journal's `checkpoint_suspend_failure_cause` event; and
    the helper journal's `checkpoint_suspend_failure` event, whose `stage` is
@@ -703,14 +703,14 @@ slices S2–S5). Nothing retries it and every hold stays charged.
    (the guest's RAM is lost) and the case becomes owner-lost.
 3. Since slice S2 a node that advertises `checkpoint_suspend_recovery` asks
    for a read-only probe once the failure is recorded. Its class shows as
-   `suspend_observation` in `vmctl user checkpoint`; the node journal logs
+   `suspend_observation` in `shapebox user checkpoint`; the node journal logs
    `checkpoint_suspend_recovery_probe` with the outcome and class, and the
    helper journal the same event. `running_unpublished` and
    `paused_unpublished` stay `suspending`; every other class moves the
    checkpoint to `suspend_recovery_required` (see below).
 4. `running_unpublished` or `paused_unpublished` (slice S4): a project writer
    can abort the suspend back to running with
-   `vmctl user checkpoint-suspend-abort --project <p> --machine <m>` (or
+   `shapebox user checkpoint-suspend-abort --project <p> --machine <m>` (or
    **Cancel failed suspend and resume** in the web UI) **only where the
    operator enabled `checkpoint_suspend_abort`** in the control-plane config.
    It is off by default until the S0(a) real-Firecracker check has run in a
@@ -736,7 +736,7 @@ observed `recovery_required`; every hold, reservation and the suspend
 operation stay as they were, and the node stops delivering the checkpoint.
 
 1. Read the class: `suspend_observation.class` in
-   `vmctl user checkpoint --checkpoint <id>`. The full observation (residue by
+   `shapebox user checkpoint --checkpoint <id>`. The full observation (residue by
    name, device and inode; store trace; runtime identity) is the control
    plane's `machine_checkpoints.suspend_observation` record.
 2. By class (owner decisions of 2026-12-05, design §8):
@@ -759,7 +759,7 @@ operation stay as they were, and the node stops delivering the checkpoint.
      3. The machine leaves service by delete only (owner decision Q6): no
         start, restart, resume or `persistent-recovery` returns it. On the
         host, retire the dead owner first with
-        `vmctl node runtime-recover --helper-config … --operation <start op> --command-sha <start command sha> --recovery-id <new id>`
+        `shapebox node runtime-recover --helper-config … --operation <start op> --command-sha <start command sha> --recovery-id <new id>`
         (the helper admits it beside the settled failure; start and restart
         stay refused), then the project writer deletes the machine as usual.
         The delete's completion releases the machine and the checkpoint
@@ -802,7 +802,7 @@ paused.
    signed (`suspend_abort_disabled`); turn it back on (lab only) or leave the
    checkpoint held and escalate.
 2. Does the machine's node still heartbeat and advertise the
-   `checkpoint_suspend_abort` capability (`vmctl user nodes`)? An older or
+   `checkpoint_suspend_abort` capability (`shapebox user nodes`)? An older or
    stopped node agent never picks it up.
 3. Is the node revoked, or does it report another node generation than the
    suspend's (a host reboot or helper restart)? Then no abort grant is ever
@@ -948,7 +948,7 @@ remote charge stays held until you act:
 
 - `no_collector_holder`: no node in the project's pool is a collector holder
   for the publication's destination. Grant one
-  (`vmctl user publication-holder grant --node NODE --role collector`) to a
+  (`shapebox user publication-holder grant --node NODE --role collector`) to a
   node that holds the collector credential, then reassign the collection to it.
 - `collector_not_holder`: reassign the collection to a collector holder, or
   grant the current collector one if it holds the collector credential.

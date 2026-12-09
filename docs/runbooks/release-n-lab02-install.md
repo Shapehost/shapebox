@@ -81,14 +81,14 @@ means it must be added by a reviewed PR before the step that needs it.
 | --- | --- | --- |
 | S-1 | `release-build` with `--signing-key-file` ("protected external PKCS8 PEM") | exists: `cmd/release-build/main.go:34` |
 | S-2 | The release ships `control-plane`, `control-plane-recovery`, `guest-agent`, `node-agent`, `vmctl` | exists: `internal/releasebuild/build.go:32` |
-| S-3 | `vmctl release verify\|extract --manifest --signature --archive --trusted-key --version --os --arch [--destination]` | exists: `cmd/vmctl/release.go:23-42` |
+| S-3 | `vmctl release verify\|extract --manifest --signature --archive --trusted-key --version --os --arch [--destination]` | exists: `cmd/shapebox/release.go:23-42` |
 | S-4 | M5 release verify payload, any `v0.0.0-lab+m5.<REL>` version | exists: `scripts/lab/m5_lab02/release-verify.sh:1-6` (pinned in the [M5 pin table](m5-lab02-installed-transition.md#pins-of-the-committed-m5-files)) |
 | S-5 | Candidate payloads taking `AGENT_SHA`: desktop (`scripts/lab/m3_lab02_fresh/desktop-admission.sh:15`) and minimal (`scripts/lab/m5_lab02/minimal-build.sh:17`, `scripts/lab/m5_lab02/minimal-verify.sh:22`) | exists |
 | S-6 | `control-plane-recovery upgrade-check --config SERVER.json [--timeout 30s]`, read-only, "run from the new release" (#755, `78a9fc05`) | exists: `cmd/control-plane-recovery/main.go:31`, `:144-153`; `internal/cprecovery/upgradecheck.go:12-17` |
 | S-7 | `upgrade-check` reads the database URL file only when it is owned by the effective user, so it must run as the CP account | exists: `internal/config/config.go:247-253` |
 | S-8 | The service-install apply result `SplitServicesRunning` | exists: `internal/serviceinstall/replay.go:219` |
 | S-9 | `vmctl user nodes` prints `certificate_expires_at` per node | exists: `internal/enrollment/store.go:110` |
-| S-10 | `vmctl user enrollment-ticket --ttl-seconds` (60..3600) and the onboarding commands of [M3 D.5–D.7](m3-lab02-fresh-cycle.md#d5-enrollment-ticket-and-node-inputs-complete-d5d7-within-the-10-minute-ticket-ttl) | exists: `cmd/vmctl/user_onboarding.go:18`, `:37` |
+| S-10 | `vmctl user enrollment-ticket --ttl-seconds` (60..3600) and the onboarding commands of [M3 D.5–D.7](m3-lab02-fresh-cycle.md#d5-enrollment-ticket-and-node-inputs-complete-d5d7-within-the-10-minute-ticket-ttl) | exists: `cmd/shapebox/user_onboarding.go:18`, `:37` |
 | S-11 | Read-only node journal payload (`SINCE`/`UNTIL`, ≤ 3600 s) | exists: `scripts/lab/m5_lab02/node-journal.sh:1-8` |
 | **G-N1** | **Release-N install tool**: the G3 tool is pinned to release A2 of `REV_S2` (`scripts/lab/m5_lab02_install.py:154-175`) and refuses anything else, and it does not install `control-plane-recovery` (`scripts/lab/m5_lab02_install.py:781-782`) | **gap**: the [C pin PR](#c2-the-release-n-install-tool-pin-pr) |
 | **G-N2** | Its tests and pin rows | **gap**: same PR, then a pins PR (as P-7 and G11b did) |
@@ -393,7 +393,7 @@ What differs:
 **Upgrade-check before the first start (D.3b).** `cp-prepare` creates an empty
 database (`scripts/lab/m5_lab02_install.py:792-793`). In the G3 tool the first
 apply is `vmctl bootstrap` inside `cp-start` (`scripts/lab/m5_lab02_install.py:848`,
-`cmd/vmctl/main.go:130`), before the unit starts; the control plane also
+`cmd/shapebox/main.go:130`), before the unit starts; the control plane also
 applies at its own start (`cmd/control-plane/main.go:102`). So D.3b must run
 after `cp-prepare` and before `cp-start`. Expected JSON on a fresh database:
 

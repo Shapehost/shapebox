@@ -147,7 +147,7 @@ journalctl -k --since "$CASE_START" | grep -iE 'oom|killed process'
 CP side, from the Mac with the fixture account, and from the CP metrics:
 
 ```bash
-vmctl user machines --project "$P"          # observed_state and the optional vmm_exit {class, reported_at}
+shapebox user machines --project "$P"          # observed_state and the optional vmm_exit {class, reported_at}
 # CP metrics: agents_cloud_capacity_reserved{resource=…}, agents_cloud_capacity_reserved_machines,
 #             agents_cloud_capacity_allocatable{resource=…}
 # Node metrics: agents_cloud_node_helper_cgroup_oom_kills_total, agents_cloud_node_host_oom_kills_total
@@ -237,7 +237,7 @@ retried no sooner than every 10 minutes
      `persistent_vmm_exit_report` with `outcome` `recorded`
      (`internal/nodeclient/vmm_exit.go:68`; `not_recorded`, `unsupported`
      or `invalid` is a stop condition);
-   - `vmctl user machines`: `VA` still `running`, with
+   - `shapebox user machines`: `VA` still `running`, with
      `vmm_exit.class = oom_killed_own_limit`;
    - CP metrics equal to **C0**: nothing released
      ([INS-40](../security/findings-register.md#ins-40): "Nothing is
@@ -317,7 +317,7 @@ while D holds the lowered value; do not run a replay in that time.
 
 For every VMM killed in B, C or F:
 
-1. `vmctl user stop --project "$P" --machine <M>`. The session sees the exit,
+1. `shapebox user stop --project "$P" --machine <M>`. The session sees the exit,
    classifies it once more before it removes the leaf
    (`internal/hostruntime/persistent_linux.go:516-519`) and writes an ordinary
    stopped record ([INS-04 map (a) 6](../ins-04-oom-capacity.md#a-a-guests-firecracker-process-is-oom-killed)).
@@ -325,7 +325,7 @@ For every VMM killed in B, C or F:
    (`internal/machines/stop.go:286`). `agents_cloud_capacity_reserved` falls by
    the machine's vCPU and memory only. Disk stays charged.
 3. Expect `$H/persistent/<OP>` to be gone.
-4. `vmctl user start` of the same machine boots from the retained disks.
+4. `shapebox user start` of the same machine boots from the retained disks.
    Nothing restarts on its own: no `start` before step 4 is expected.
 
 ## F. Helper OOM
@@ -363,12 +363,12 @@ Run last, and only with P-3 holding. It kills every VMM on the host.
 5. Recover each owner with the explicit operator recovery, as root on lab02:
 
    ```bash
-   vmctl node runtime-recover --helper-config /etc/agents-cloud-services/helper.json \
+   shapebox node runtime-recover --helper-config /etc/agents-cloud-services/helper.json \
      --operation "$OP" --command-sha "$CMD_SHA" --recovery-id "$REC_ID"
    ```
 
-   The flags and the root check are in `cmd/vmctl/runtime_recovery.go:21-33`,
-   and the dispatch is at `cmd/vmctl/main.go:43-45`. Expect a receipt with
+   The flags and the root check are in `cmd/shapebox/runtime_recovery.go:21-33`,
+   and the dispatch is at `cmd/shapebox/main.go:43-45`. Expect a receipt with
    cause `helper_owner_lost` and retained disks. Then expect compute released
    and the machine `stopped` in the CP. A lost response is retried only with
    the same `--recovery-id`.
@@ -391,7 +391,7 @@ apply. In addition, stop, keep every file and report when:
   (a global OOM);
 - the helper does not come back within 60 s after F, or restarts more than
   once;
-- `vmctl node runtime-recover` refuses an owner (keep it fenced; this moves
+- `shapebox node runtime-recover` refuses an owner (keep it fenced; this moves
   LW14 forward, as in the plan).
 
 ## Evidence to keep
@@ -399,7 +399,7 @@ apply. In addition, stop, keep every file and report when:
 Per case: the UTC start, the read set before and after, every value a payload
 recorded and restored, the kernel OOM lines, the helper `persistent_vmm_exit`
 line, the node `persistent_vmm_exit_observed` and `persistent_vmm_exit_report`
-lines, the `vmctl user machines` JSON, the CP and node metric samples, and
+lines, the `shapebox user machines` JSON, the CP and node metric samples, and
 systemd's unit properties. Once: install A's variant (`helper_memory_limit`,
 effective `OOMPolicy`, `systemctl --version`, kernel), and the measured helper
 memory (`$H/supervisor/memory.peak` if the kernel provides it, otherwise the

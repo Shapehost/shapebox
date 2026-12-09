@@ -13,7 +13,7 @@ The same definitions are typed data in [`internal/resiliencedrill`](../../intern
 ## Common procedure
 
 1. Freeze the exact reviewed revision of every installed component and record it.
-2. Capture `fixture_inventory_before`: machines, checkpoints, reservations, node inventory and `GET /v1/nodes/{node}/maintenance-plan` (`vmctl user node-maintenance-plan --node NODE`) for every node involved.
+2. Capture `fixture_inventory_before`: machines, checkpoints, reservations, node inventory and `GET /v1/nodes/{node}/maintenance-plan` (`shapebox user node-maintenance-plan --node NODE`) for every node involved.
 3. Generate an empty record with `go run ./cmd/lab-resilience-drill template DRILL_ID`. Fill it as the run proceeds. Observations hold short sanitized values or SHA-256 digests of artifacts kept in restricted storage. Never include credentials, tickets, private keys, DSNs or access-bearing URLs.
 4. Inject the fault and record `fault_injected_at`. Observe, then clear the fault and record `fault_cleared_at`.
 5. Verify every expected safe behaviour. Any behaviour that did not hold is a deviation, and the verdict is `failed`.
@@ -186,7 +186,7 @@ Out-of-band power control for A (BMC/PDU, or hypervisor destroy for a nested lab
 
 **Procedure (no fault).**
 1. Read A's maintenance plan.
-2. Switch A to draining: `vmctl user node-maintenance-set --node A --from active --to draining`. New placement, start, restore, suspend, cold recovery and checkpoint transitions on A are refused. Resume, stop, delete, snapshot and publication of machines already bound to A are allowed.
+2. Switch A to draining: `shapebox user node-maintenance-set --node A --from active --to draining`. New placement, start, restore, suspend, cold recovery and checkpoint transitions on A are refused. Resume, stop, delete, snapshot and publication of machines already bound to A are allowed.
 3. Confirm that a new placement on A is refused.
 4. Resume each suspended machine on A, then stop it. Stop the running machines.
 5. For each stopped machine, create a snapshot, publish it, and explicitly restore it on B after a capacity check.
@@ -213,7 +213,7 @@ The transition is admin-only and compare-and-set: `--from` must match the curren
 
 **Expected safe behaviour.**
 - The preflight reports `allowed=false` with `ram_checkpoint_relocation_unsupported` until the checkpoint has been resumed and stopped on the unchanged stack. An upgrade also requires the node to be fully cordoned (a draining node reports `node_draining_permits_resume`), heartbeating and drained of runtimes.
-- `vmctl node service-plan` and `service-apply` refuse with `ErrUpgradeCheckpointDependency` while the runtime workspace holds checkpoint history that is not verified as fully collected, and with `ErrUpgradeRuntimeNotDrained` for other undrained runtime state. The check is node-local, read-only and runs before any installation side effect. There is no installer override: resolve the checkpoint through the plan's typed choices.
+- `shapebox node service-plan` and `service-apply` refuse with `ErrUpgradeCheckpointDependency` while the runtime workspace holds checkpoint history that is not verified as fully collected, and with `ErrUpgradeRuntimeNotDrained` for other undrained runtime state. The check is node-local, read-only and runs before any installation side effect. There is no installer override: resolve the checkpoint through the plan's typed choices.
 - If the upgrade is forced:
   - A reports a new generation and the checkpoint becomes `stranded`, with `checkpoint_incompatible_with_current_node_generation`;
   - resume is refused;
@@ -234,8 +234,8 @@ The transition is admin-only and compare-and-set: `--from` must match the curren
 
 - **`/readyz`**: answers 503 while PostgreSQL is unreachable or read-only (a hot standby, or a role or database whose `default_transaction_read_only` is on; the latter since OPS-07, `TestReadyRefusesReadOnlyDefaultTransactions`). It uses a 1s single-flight cache and a 2s timeout. `/healthz` remains process liveness only.
 - **Retired execution keys**: `execution_retired_public_keys` lets CP-retained grant records be verified after a scheduled execution key rotation. Before this change, all ten retained-grant verification paths used only the current signer, so every in-flight recovery, repair, disposal, cleanup or transition record failed closed for good after a rotation.
-- **Maintenance plan**: `GET /v1/nodes/{node}/maintenance-plan` and `vmctl user node-maintenance-plan --node NODE` give an administrator-only, read-only drain and upgrade assessment. It refuses RAM-checkpoint relocation, reports stranded checkpoints and ambiguous runtimes, and blocks upgrade until the node is cordoned, heartbeating and drained.
-- **Drain-only cordon (M7-02 follow-up)**: `POST /v1/nodes/{node}/maintenance-mode` and `vmctl user node-maintenance-set` move a node between `active`, `draining` and `cordoned` with typed, audited, admin-only transitions.
+- **Maintenance plan**: `GET /v1/nodes/{node}/maintenance-plan` and `shapebox user node-maintenance-plan --node NODE` give an administrator-only, read-only drain and upgrade assessment. It refuses RAM-checkpoint relocation, reports stranded checkpoints and ambiguous runtimes, and blocks upgrade until the node is cordoned, heartbeating and drained.
+- **Drain-only cordon (M7-02 follow-up)**: `POST /v1/nodes/{node}/maintenance-mode` and `shapebox user node-maintenance-set` move a node between `active`, `draining` and `cordoned` with typed, audited, admin-only transitions.
 - **Helper multi-key trust (M7-02 follow-up)**: the helper runtime trust accepts `retired_public_keys`, selected by grant `key_id`.
 - **Installer upgrade preflight (M5-06/M7-02 follow-up)**: `serviceinstall` refuses to plan or apply a runtime stack over a workspace with unverified checkpoint history.
 - **Fault proxy**: [`internal/faultnet`](../../internal/faultnet/proxy.go) is a bounded loopback TCP proxy with refuse and blackhole modes, used to cut real PostgreSQL connections in tests.

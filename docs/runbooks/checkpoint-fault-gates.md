@@ -58,8 +58,8 @@ do not repeat them.
 
 | Need | Status |
 | --- | --- |
-| Suspend, resume, cold recovery, collect and delete | exist: `vmctl user suspend`, `resume`, `checkpoint-*` (`cmd/vmctl/user.go:68`) |
-| Sustained two-disk writer, probe and continuity check | the reviewed texts exist: `WRITER_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:20-40`), started in the guest as a transient unit (`scripts/lab/checkpoint_io_reliability_fixture.py:119`), `PROBE_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:42-58`), `expected_digest` (`scripts/lab/checkpoint_io_reliability_fixture.py:66`) and `continuity` (`scripts/lab/checkpoint_io_reliability_fixture.py:88`). The adapter exists, not run on any host: [`lw5_io_writer.py`](../../scripts/lab/lw5_lab02/README.md#lw5_io_writerpy-g1) imports these and sends them through `vmctl user exec` for an installed host (pinned). Never hand-copy the texts |
+| Suspend, resume, cold recovery, collect and delete | exist: `shapebox user suspend`, `resume`, `checkpoint-*` (`cmd/shapebox/user.go:68`) |
+| Sustained two-disk writer, probe and continuity check | the reviewed texts exist: `WRITER_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:20-40`), started in the guest as a transient unit (`scripts/lab/checkpoint_io_reliability_fixture.py:119`), `PROBE_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:42-58`), `expected_digest` (`scripts/lab/checkpoint_io_reliability_fixture.py:66`) and `continuity` (`scripts/lab/checkpoint_io_reliability_fixture.py:88`). The adapter exists, not run on any host: [`lw5_io_writer.py`](../../scripts/lab/lw5_lab02/README.md#lw5_io_writerpy-g1) imports these and sends them through `shapebox user exec` for an installed host (pinned). Never hand-copy the texts |
 | Node-agent restart with a live VMM | exists: `scripts/lab/m3_lab02_qga/m1-restart-node.sh:10-12` restarts only the node unit when a VMM runs. Re-pin for release N |
 | Holds and ownership observation | exist for the M5 install: `scripts/lab/m5_lab02/observe-holds.sh`, `observe-ownership.sh`. Re-pin for release N's paths and database |
 | Helper death at a chosen boundary, default unit | exists, not run: [`lw5-helper-kill.sh`](../../scripts/lab/lw5_lab02/README.md#lw5-helper-killsh-k1-k5) (no drop-in; one gdb boundary per run; refuses without gdb on the host); needs CF-H1 |
@@ -100,7 +100,7 @@ Expected safe behaviour, which is the pass rule:
   **without** a typed receipt. If the default restart killed the VMM, the
   attempt stays held (source checkpoint and logical-machine holds retained)
   and the next action is the operator's
-  `vmctl user checkpoint-cold-recover-contained`;
+  `shapebox user checkpoint-cold-recover-contained`;
 - that command either completes with a typed receipt (kill, drain, removal
   times) followed by source collection, or refuses with a typed reason and
   leaves the holds in place.
@@ -130,11 +130,11 @@ Inject: an upload whose Commit reply is lost (`scripts/lab/file-stream-fault-cli
 which uploads, sends Commit and never reads the reply, with `--origin`,
 `--ca-file`, `--state-dir`, `--project`, `--machine`, `--request`, `--input`,
 `--name`; close its stdin after `commit_sent`). Then suspend and resume, and
-replay once with `vmctl user file-upload` and the same `--state-dir`,
+replay once with `shapebox user file-upload` and the same `--state-dir`,
 `--request`, `--input` and `--name`. Read the exact transfer with
-`vmctl user file-transfer --transfer-id <ID>`, as in
+`shapebox user file-transfer --transfer-id <ID>`, as in
 [fault matrix L2](m3-installed-fault-matrix.md#crash-lost-response-and-unknown).
-(`vmctl user file-result` is the `file-put`/`file-get` path and does not apply.)
+(`shapebox user file-result` is the `file-put`/`file-get` path and does not apply.)
 The genuinely partial upload across suspend (stopped before Commit) has no
 installed driver: **MISSING**.
 
@@ -162,7 +162,7 @@ the acknowledged count.
 
 ### K6 (CKP-33): node-agent loss during resume, under the I/O writer
 
-Inject: `vmctl user resume`, then at once `m1-restart-node.sh` (node unit only,
+Inject: `shapebox user resume`, then at once `m1-restart-node.sh` (node unit only,
 because a VMM runs).
 
 Expected: one resume. The lost acknowledgement is replayed after the node
@@ -238,7 +238,7 @@ On a failure:
 3. Check that `events.jsonl` has no event for that label after the
    `failure` event, and that `observe-holds.sh` still shows its holds.
 4. Hand the machine to typed recovery (CKP-02). Do not delete it through
-   `vmctl user delete` until the recovery step has finished with it.
+   `shapebox user delete` until the recovery step has finished with it.
 5. The report records the failure, the `preserved.json` contents with the
    label in place of the platform ID, and the hold observation.
 
@@ -263,7 +263,7 @@ The general M3 stop conditions, and:
 ## Teardown
 
 Stop each writer through exec (`systemctl stop agents-cloud-checkpoint-io` in
-the guest), then delete each passed gate's machine through `vmctl user
+the guest), then delete each passed gate's machine through `shapebox user
 delete`. Failed gates keep their machines. `observe-settled.sh` and
 `observe-holds.sh` show what remains, and the report lists it. Parent
 comparison.

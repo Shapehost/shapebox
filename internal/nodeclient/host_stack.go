@@ -10,7 +10,7 @@ import (
 )
 
 // CKP-22 host-stack guard, node side. The baseline is written only by the
-// root sanction command (vmctl node host-stack-sanction) into this agent's
+// root sanction command (shapebox node host-stack-sanction) into this agent's
 // state directory, owned by the agent account with mode 0400; the agent only
 // reads it. The guard is armed only with
 // automatic qualification, whose helper generation observation is the

@@ -64,7 +64,7 @@ records the CP's refusal and then the one typed route that remains, deletion
 | ID | Prerequisite | Who | Notes |
 |---|---|---|---|
 | P-1 | LW1 passed: release N on lab02, node Ready, automatic qualification | delegate | release N must contain #664 (`ba12c58f`). `REV_S4` (`1931f0d5`) does not, so the step-5 installation cannot run this drill |
-| P-2 | The protected concrete plan install A was applied from, with its path and SHA-256 from the LW1 D receipt | delegate | `host-stack-sanction --plan` takes "the same protected plan as service-apply" (`cmd/vmctl/host_stack.go`) |
+| P-2 | The protected concrete plan install A was applied from, with its path and SHA-256 from the LW1 D receipt | delegate | `host-stack-sanction --plan` takes "the same protected plan as service-apply" (`cmd/shapebox/host_stack.go`) |
 | P-3 | Only fixture machines exist on lab02 for the whole drill | delegate | F makes the node unverified for every machine; K reboots lab02 |
 | P-4 | **Gap G1 closed**: the observer is pinned ([pins](#pins-of-the-ckp-22-payloads)) | delegate drafts, independent review | committed with this page; its rows stay `<pinned at merge>` until its pins PR |
 | P-5 | **Gaps G2 and G3 closed** ([Gaps](#gaps-before-this-drill-can-run)) | delegate drafts, independent review | MISSING |
@@ -127,8 +127,8 @@ heartbeats.
 **CP**, from the Mac with the fixture and admin accounts:
 
 ```bash
-vmctl user node-maintenance-plan --node "$NODE"   # host_stack: state, changed_fields, resume_refusal, affected_machines, choices
-vmctl user machines --project "$P"               # observed_state of VA, VB, VC
+shapebox user node-maintenance-plan --node "$NODE"   # host_stack: state, changed_fields, resume_refusal, affected_machines, choices
+shapebox user machines --project "$P"               # observed_state of VA, VB, VC
 ```
 
 The choices are listed at `internal/machines/node_maintenance.go:516-522`.
@@ -165,7 +165,7 @@ suspended RAM checkpoint or undrained state remains
 ([host-stack upgrades, arming](host-stack-upgrades.md#arming-a-node)). So arm
 before any fixture machine exists.
 
-1. As root on lab02 (G2 payload): `vmctl node host-stack-sanction --plan "$PLAN"`.
+1. As root on lab02 (G2 payload): `shapebox node host-stack-sanction --plan "$PLAN"`.
    Expect `"status":"armed"`, `stack_sha256` equal to the observer's
    `current.sha256`, and `changed_fields` `[]`.
 2. Run it again. Expect `"status":"unchanged"` and the same `stack_sha256`;
@@ -195,11 +195,11 @@ before any fixture machine exists.
    Record whether the node stays `Ready` and the helper unit's `NRestarts`
    (observer `units`).
 3. Refusals, each recorded with its status code and body:
-   - `vmctl user resume` of `VA`: expect `409`
+   - `shapebox user resume` of `VA`: expect `409`
      `{"error":"conflict","reason":"host_stack_unverified"}`;
-   - `vmctl user suspend` of `VB`: expect the same `409`
+   - `shapebox user suspend` of `VB`: expect the same `409`
      (`internal/machines/checkpoint.go:182-189`);
-   - observer and `vmctl user machines`: `VA` still `suspended` (never
+   - observer and `shapebox user machines`: `VA` still `suspended` (never
      `resuming` or `resume_refused`); `VB` still `running`.
 4. Restore: unmount (G3, restore mode). Wait for two heartbeats. Observer:
    `mount_point: false`, `matches_pin: true`, `sanctioned` on both sides.
@@ -223,13 +223,13 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    Record whether the plan marks `VA`'s checkpoint `stranded` (it was captured
    on the previous boot).
 3. Refusals:
-   - `vmctl user resume` of `VA`: expect `409`
+   - `shapebox user resume` of `VA`: expect `409`
      `{"error":"conflict","reason":"host_stack_changed"}`, not a capacity or
      generation refusal;
-   - create and start `VC`, then `vmctl user suspend` of `VC`: expect the same
+   - create and start `VC`, then `shapebox user suspend` of `VC`: expect the same
      `409`;
    - `VA` still `suspended`.
-4. Disarm, as root on lab02 (G2): `vmctl node host-stack-sanction --plan "$PLAN" --disarm`.
+4. Disarm, as root on lab02 (G2): `shapebox node host-stack-sanction --plan "$PLAN" --disarm`.
    Expect `"status":"disarmed"` and `previous_stack_sha256` equal to B's
    `stack_sha256`. Wait one heartbeat. Observer: `baseline.present: false`,
    `unbaselined` on both sides; the plan shows no `resume_refusal`.
@@ -278,10 +278,10 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    is not reachable, as K.5 shows
    (`internal/machines/node_maintenance.go:374`, `:427-431`). If it still
    lists it, the drilled release predates that plan fix (#873): record it,
-   it is not a stop. Then `vmctl user
+   it is not a stop. Then `shapebox user
    checkpoint-delete` of `VA` once, and record the request and body. Expect
    it accepted, then `VA` `deleted` within two heartbeats, its checkpoint
-   `retired` and its reservations released (observer and `vmctl user
+   `retired` and its reservations released (observer and `shapebox user
    machines`). From source: the cleanup
    of a `suspended` machine needs no disarm and no `resume_refused`
    (`internal/machines/checkpoint_cleanup.go:103-107`). It binds `VA`'s last
@@ -323,7 +323,7 @@ apply. In addition, stop, keep every file and report when:
 
 ## Evidence to keep
 
-Per step: the UTC time, the observer JSON, the plan JSON, the `vmctl user
+Per step: the UTC time, the observer JSON, the plan JSON, the `shapebox user
 machines` JSON, and each refused request's status code and body. Once: the
 two sanction receipts and the disarm receipt, the H-C22 text, the staged
 file's SHA-256 (F), the two kernels' package versions and `/boot` names (K),
@@ -349,7 +349,7 @@ parent comparison before and after.
   `<pinned at merge>`, with `AWAITING = True` in
   `scripts/lab/test_ckp22_lab02_pins.py`, until its pins PR fills them.
 - **G2: sanction payload. MISSING.** One pinned, labelled payload that runs
-  `vmctl node host-stack-sanction --plan PLAN [--disarm]` once, refuses
+  `shapebox node host-stack-sanction --plan PLAN [--disarm]` once, refuses
   unless a `LAB_CONFIRM` names the mode, `NODE` and the run, checks `PLAN`'s
   SHA-256 against the P-2 value, and prints the receipt.
 - **G3: stack-change payloads. MISSING.** F mode: stage the H-C22 file, then

@@ -180,7 +180,7 @@ func TestAuditPasswordChange(t *testing.T) {
 	}
 }
 
-// SEC-07 S3: an OIDC unbind (vmctl auth oidc unbind, a host CLI with direct
+// SEC-07 S3: an OIDC unbind (shapebox auth oidc unbind, a host CLI with direct
 // database access) records auth.oidc.unbind, naming its auth_oidc_changes
 // row, and auth.session.revoke_all in one call, as the operator_cli actor
 // "local" with the local_cli method. The exact retry after the removal, an

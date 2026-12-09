@@ -21,7 +21,7 @@ No steps below seed machine records or manipulate PostgreSQL directly.
 
 Verify the intended signed release and expected version using
 [release archive verification](../signed-release-archives.md). Retain its source,
-archive and binary hashes. Install the verified control-plane and vmctl binaries
+archive and binary hashes. Install the verified control-plane and shapebox binaries
 at explicit protected paths; source builds are development inputs, not published
 signed releases. Follow [control-plane setup](../control-plane-local-setup.md) for
 private PostgreSQL/TLS configuration and single-use browser administrator setup.
@@ -52,8 +52,8 @@ mechanism, never a password in an argument or environment variable.
 
 ```bash
 connection=(--origin "$ORIGIN" --ca-file "$SERVER_CA_FILE" --state-dir "$ADMIN_STATE")
-vmctl user login "${connection[@]}" --email "$ADMIN_EMAIL" --password-stdin < "$PASSWORD_FILE"
-vmctl user projects "${connection[@]}"
+shapebox user login "${connection[@]}" --email "$ADMIN_EMAIL" --password-stdin < "$PASSWORD_FILE"
+shapebox user projects "${connection[@]}"
 ```
 
 Select `PROJECT_ID` from the returned accessible projects. Do not invent IDs.
@@ -64,7 +64,7 @@ Issue a short-lived pool-scoped ticket to a new file in a separate private outpu
 directory (not the CLI state directory):
 
 ```bash
-vmctl user enrollment-ticket "${connection[@]}" --pool lab --request enroll-node-1 \
+shapebox user enrollment-ticket "${connection[@]}" --pool lab --request enroll-node-1 \
   --ttl-seconds 600 --output "$TICKET_DIRECTORY/node-1.ticket"
 ```
 
@@ -84,16 +84,16 @@ devices. These are documented prerequisites, not implicit formatting or adoption
 Plan and apply the reviewed configuration:
 
 ```sh
-vmctl node service-plan --config /etc/agents-cloud-input/services.json \
+shapebox node service-plan --config /etc/agents-cloud-input/services.json \
   --output /etc/agents-cloud-input/service-plan.json
-vmctl node service-apply --plan /etc/agents-cloud-input/service-plan.json
+shapebox node service-apply --plan /etc/agents-cloud-input/service-plan.json
 ```
 
 Retain the installed node identity and journals. Do not run a second enrollment
 process against the service-owned state or delete an interrupted-install journal.
 
 ```bash
-vmctl user nodes "${connection[@]}"
+shapebox user nodes "${connection[@]}"
 ```
 
 Select the actual enrolled `NODE_ID`. A live heartbeat is inventory evidence; it
@@ -120,10 +120,10 @@ snapshot budget and 256 VMM tasks. Qualification and host/system headroom are
 separate resource reservations and must fit the observed host.
 
 ```bash
-vmctl user artifact-policy-register "${connection[@]}" --request desktop-policy-v1 \
+shapebox user artifact-policy-register "${connection[@]}" --request desktop-policy-v1 \
   --spec-stdin < artifact-policy.json
-vmctl user artifact-policies "${connection[@]}"
-vmctl user nodes "${connection[@]}"
+shapebox user artifact-policies "${connection[@]}"
+shapebox user nodes "${connection[@]}"
 ```
 
 Use the returned policy ID in `desktop-template.json`. Verify the node's accepted
@@ -132,13 +132,13 @@ Approval alone never promotes a node. Configure the node budget and project quot
 from observed available capacity; the examples permit one desktop machine:
 
 ```bash
-vmctl user node-capacity-set "${connection[@]}" --node "$NODE_ID" \
+shapebox user node-capacity-set "${connection[@]}" --node "$NODE_ID" \
   --request node-budget-v1 --spec-stdin < node-capacity.json
-vmctl user project-quota-set "${connection[@]}" --project "$PROJECT_ID" \
+shapebox user project-quota-set "${connection[@]}" --project "$PROJECT_ID" \
   --request project-budget-v1 --spec-stdin < project-quota.json
-vmctl user template-register "${connection[@]}" --request desktop-template-v1 \
+shapebox user template-register "${connection[@]}" --request desktop-template-v1 \
   --spec-stdin < desktop-template.json
-vmctl user templates "${connection[@]}" --project "$PROJECT_ID"
+shapebox user templates "${connection[@]}" --project "$PROJECT_ID"
 ```
 
 All configuration commands call the existing authenticated administrator API.
@@ -163,13 +163,13 @@ for actual distinct accounts using the provisioning API. Discover the project/te
 
 ```bash
 user_connection=(--origin "$ORIGIN" --ca-file "$SERVER_CA_FILE" --state-dir "$USER_STATE")
-vmctl user login "${user_connection[@]}" --email "$USER_EMAIL" --password-stdin < "$USER_PASSWORD_FILE"
-vmctl user templates "${user_connection[@]}" --project "$PROJECT_ID"
-vmctl user create "${user_connection[@]}" --project "$PROJECT_ID" \
+shapebox user login "${user_connection[@]}" --email "$USER_EMAIL" --password-stdin < "$USER_PASSWORD_FILE"
+shapebox user templates "${user_connection[@]}" --project "$PROJECT_ID"
+shapebox user create "${user_connection[@]}" --project "$PROJECT_ID" \
   --template "$TEMPLATE_ID" --request first-desktop
-vmctl user watch "${user_connection[@]}" --project "$PROJECT_ID" \
+shapebox user watch "${user_connection[@]}" --project "$PROJECT_ID" \
   --operation "$CREATE_OPERATION_ID" --timeout 5m
-vmctl user machines "${user_connection[@]}" --project "$PROJECT_ID"
+shapebox user machines "${user_connection[@]}" --project "$PROJECT_ID"
 ```
 
 Use IDs returned by the actual responses. A successful HTTP admission or completed
@@ -186,13 +186,13 @@ operations. Recheck the installed package and `/data` file through terminal and
 desktop. RAM/process persistence is not expected across this cold restart.
 
 ```bash
-vmctl user stop "${user_connection[@]}" --project "$PROJECT_ID" \
+shapebox user stop "${user_connection[@]}" --project "$PROJECT_ID" \
   --machine "$MACHINE_ID" --request stop-first-desktop
 # Watch the returned stop operation before requesting start.
-vmctl user start "${user_connection[@]}" --project "$PROJECT_ID" \
+shapebox user start "${user_connection[@]}" --project "$PROJECT_ID" \
   --machine "$MACHINE_ID" --request cold-start-first-desktop
 # Watch and verify current observed Running; then check package/data persistence.
-vmctl user delete "${user_connection[@]}" --project "$PROJECT_ID" \
+shapebox user delete "${user_connection[@]}" --project "$PROJECT_ID" \
   --machine "$MACHINE_ID" --request delete-first-desktop
 ```
 
@@ -219,9 +219,9 @@ snapshot recovery and all remaining M0–M7 gates remain open until their actual
 acceptance evidence is recorded.
 
 Source validation for this integration: `go test -race ./internal/userclient
-./cmd/vmctl` passed (9.628s / 1.435s); the final affected onboarding/example tests
-passed under race detection in 1.323s. `go vet ./internal/userclient ./cmd/vmctl`,
-Linux/amd64 static vmctl compilation and `git diff --check` passed. Tests cover
+./cmd/shapebox` passed (9.628s / 1.435s); the final affected onboarding/example tests
+passed under race detection in 1.323s. `go vet ./internal/userclient ./cmd/shapebox`,
+Linux/amd64 static shapebox compilation and `git diff --check` passed. Tests cover
 retained key/spec replay across client restart, changed-input refusal, fresh
 server denial after prior success, exact normal endpoint/CSRF routing, protected
 raw ticket output, no-overwrite/symlink refusal, metadata-only lost-ticket
@@ -245,7 +245,7 @@ source-delivered runner, not an installed acceptance result. It neither provisio
 users nor installs/restarts/revokes services. First provision three distinct local
 users through [normal project membership APIs](project-membership.md): a `operator`
 and `viewer` in the selected project, and a non-administrator in another project
-with no access to the selected project. Log in each through `vmctl user login`
+with no access to the selected project. Log in each through `shapebox user login`
 using separate private state directories. Bootstrap administrators and project
 owners are deliberately refused for this acceptance path; exact operator/viewer
 roles and current session identities are checked through the server.
@@ -253,7 +253,7 @@ roles and current session identities are checked through the server.
 Supply an owner-only mode0600 JSON configuration, with all paths absolute and
 without symlink components. The three state directories must be mode0700 and their
 `session.json` files mode0600. The CA copy is also required to be mode0600. Pin the
-reviewed `vmctl` and browser-executor contents by SHA256; both executables must be
+reviewed `shapebox` and browser-executor contents by SHA256; both executables must be
 root/operator owned and not writable by group/others. Replace every placeholder:
 
 ```json
@@ -291,7 +291,7 @@ duration support.
 stays 30 s (it is enforced in `guestexec` validation, the guest-agent protocol
 and the host runtime). The supported product path for longer commands is
 the versioned [long-running guest exec job](../operator/guest-exec-jobs.md)
-(`vmctl user exec-job-*`). It needs a rootfs rebuilt with the job-capable guest
+(`shapebox user exec-job-*`). It needs a rootfs rebuilt with the job-capable guest
 agent. The current desktop image refuses it (`unsupported_by_guest`), so this
 runner keeps the workaround below until a rebuilt image is qualified. A single exec no longer has to cover the whole install,
 which took 29.8 s in M3 step-3 run 3. The runner:

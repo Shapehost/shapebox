@@ -7,15 +7,15 @@ reset an account password, or modify OIDC identity linking. Existing users chang
 their own passwords through the account flow. No database row seeding is needed
 for separate users and projects.
 
-Use the administrator's existing `vmctl user login` profile and the same origin,
+Use the administrator's existing `shapebox user login` profile and the same origin,
 CA and private state directory flags as [Linux onboarding](linux-user-workflow.md).
 All examples below omit those shared connection flags. IDs come from receipts or
 inventory; names are display metadata, not identifiers.
 
 ```sh
-vmctl user admin-users
-vmctl user admin-projects
-vmctl user user-create --request ordinary-user-v1 --spec-stdin < /private/new-user.json
+shapebox user admin-users
+shapebox user admin-projects
+shapebox user user-create --request ordinary-user-v1 --spec-stdin < /private/new-user.json
 ```
 
 The redirected user input is a bounded JSON object with `email` and `password`.
@@ -38,10 +38,10 @@ salted account password hash is stored in `auth_users`.
 Create a project owned by the ordinary user's returned ID:
 
 ```sh
-vmctl user project-create --request ordinary-project-v1 --spec-stdin < /private/new-project.json
-vmctl user project-members --project PROJECT_ID
-vmctl user member-set --request project-viewer-v1 --project PROJECT_ID --user USER_ID --spec-stdin < /private/member-role.json
-vmctl user member-remove --request remove-project-viewer-v1 --project PROJECT_ID --user USER_ID --spec-stdin < /private/empty-object.json
+shapebox user project-create --request ordinary-project-v1 --spec-stdin < /private/new-project.json
+shapebox user project-members --project PROJECT_ID
+shapebox user member-set --request project-viewer-v1 --project PROJECT_ID --user USER_ID --spec-stdin < /private/member-role.json
+shapebox user member-remove --request remove-project-viewer-v1 --project PROJECT_ID --user USER_ID --spec-stdin < /private/empty-object.json
 ```
 
 Project input: `{"name":"Research","owner_id":"32-lowercase-hex-user-id"}`.
@@ -60,7 +60,7 @@ disable](../operator/authentication-policy.md#account-disable). There is no
 reactivation command.
 
 ```sh
-vmctl user user-disable --request disable-user-v1 --user USER_ID --spec-stdin < /private/empty-object.json
+shapebox user user-disable --request disable-user-v1 --user USER_ID --spec-stdin < /private/empty-object.json
 ```
 
 Project/member mutations retain stable keys across client restart. Changed

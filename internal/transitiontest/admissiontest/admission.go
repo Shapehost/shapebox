@@ -1,5 +1,5 @@
 // Package admissiontest supplies deterministic CP admission responses with
-// golden command hashes. The operator's `vmctl checkpoint command-hash` tests
+// golden command hashes. The operator's `shapebox checkpoint command-hash` tests
 // and the node-agent delivery tests both assert the same literals, so a change
 // to either side's hash semantics fails both. It holds no runtime or authority.
 package admissiontest

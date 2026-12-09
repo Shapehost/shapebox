@@ -27,7 +27,7 @@ node-agent certificate-recovery-prepare --config /ABSOLUTE/PRIVATE/node.json
 An authenticated administrator uses the returned nonsecret bindings to issue a ticket into a new file in an existing private directory:
 
 ```sh
-vmctl user certificate-recovery-ticket --origin https://CONTROL-PLANE \
+shapebox user certificate-recovery-ticket --origin https://CONTROL-PLANE \
   --ca-file /ABSOLUTE/PRIVATE/server-ca.pem --state-dir /ABSOLUTE/PRIVATE/admin-profile \
   --node NODE_ID --prior-fingerprint PRIOR_DER_SHA256 --csr-sha256 CSR_DER_SHA256 \
   --request UNIQUE_REQUEST --ttl-seconds 300 --output /ABSOLUTE/PRIVATE/recovery-ticket.json

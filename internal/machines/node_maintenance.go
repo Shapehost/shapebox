@@ -29,7 +29,7 @@ const (
 	ChoiceDelete                 = "delete"
 	ChoiceExplicitRecovery       = "explicit_checkpoint_recovery"
 	ChoiceVerifiedFencing        = "operator_verified_fencing"
-	// Helper-transition lifecycle routes (vmctl user
+	// Helper-transition lifecycle routes (shapebox user
 	// checkpoint-transition-collect, -ownership-observation, -cleanup). The
 	// plan offers each only when the durable state it reads satisfies that
 	// route's own precondition; admission rechecks everything.
@@ -64,7 +64,7 @@ const (
 	// A machine is in an explicit recovery/fenced state.
 	RefuseRecoveryPending = "explicit_recovery_pending"
 	// Full cordon also refuses resume, suspend and cold recovery. Switch the
-	// node to draining (vmctl user node-maintenance-set) to resume and stop
+	// node to draining (shapebox user node-maintenance-set) to resume and stop
 	// suspended machines on this host while new placement stays refused.
 	RefuseResumeWhileCordoned = "resume_refused_while_cordoned"
 	// A helper transition launched from a checkpoint on this node and its
@@ -93,7 +93,7 @@ const (
 	// the hold on the checkpoint's boot, so it follows HostStackChoiceDisarm;
 	// after a reboot only deletion remains. Deletion needs no disarm.
 	HostStackChoiceColdRestart = "cold_restart_affected_machines"
-	// Remove the baseline (vmctl node host-stack-sanction --disarm, root, on
+	// Remove the baseline (shapebox node host-stack-sanction --disarm, root, on
 	// the host) when the sanctioned stack cannot be restored. The node then
 	// reports unbaselined and every resume, including a held admitted one, is
 	// decided by the generation binding and the helper's exact check alone,
@@ -101,7 +101,7 @@ const (
 	// resume_refused. It blesses no stack and needs no drain; re-arming does.
 	HostStackChoiceDisarm = "disarm_host_stack_guard"
 	// After the node is drained (upgrade preflight allowed), record the new
-	// stack as sanctioned: vmctl node host-stack-sanction (root, on the host).
+	// stack as sanctioned: shapebox node host-stack-sanction (root, on the host).
 	HostStackChoiceRequalify = "requalify_host_stack"
 )
 

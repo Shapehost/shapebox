@@ -102,7 +102,7 @@ func TestTransitionRecoveryHTTPAuthorityAndReplay(t *testing.T) {
 	}
 	authorizePath := "/v1/nodes/checkpoints/transition-terminal-prepare-authorize"
 	// The operator's delivery selection comes from the saved admission bytes
-	// alone (`vmctl checkpoint command-hash`); the node's authorize must accept it.
+	// alone (`shapebox checkpoint command-hash`); the node's authorize must accept it.
 	printed, e := userclient.CheckpointCommandHash("transition-terminal", admissionBody)
 	if e != nil || printed.OperationID != q.OperationID || printed.CheckpointID != admittedTerminal.Checkpoint.CheckpointID || printed.Phase != "transition-terminal" {
 		t.Fatal("printed terminal selection", printed, e)

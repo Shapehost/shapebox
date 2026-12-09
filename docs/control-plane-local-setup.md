@@ -8,7 +8,7 @@ Build with the repository's pinned Go 1.27.3 toolchain and reviewed dependencies
 
 ```sh
 GOTOOLCHAIN=local go build -o ./bin/control-plane ./cmd/control-plane
-GOTOOLCHAIN=local go build -o ./bin/vmctl ./cmd/vmctl
+GOTOOLCHAIN=local go build -o ./bin/shapebox ./cmd/shapebox
 ```
 
 Use an explicitly selected disposable development PostgreSQL database for qualification. The process applies embedded checksum-verified migrations during startup; the local bootstrap command also applies them. The database role must have the required permissions in the intended trusted schema. Do not point a test deployment at another application's database.
@@ -48,7 +48,7 @@ The certificate must be appropriate for the configured name and trusted by the b
 Issue the initial administrator bootstrap locally:
 
 ```sh
-./bin/vmctl bootstrap \
+./bin/shapebox bootstrap \
   --config /ABSOLUTE/PRIVATE/control-plane.json \
   --token-file /ABSOLUTE/PRIVATE/bootstrap-token \
   --ttl 15m
@@ -62,7 +62,7 @@ Open the configured origin, retrieve the token locally from the protected file a
 If the bootstrap expires before any administrator exists, a local operator can explicitly renew the **same existing protected token**:
 
 ```sh
-./bin/vmctl bootstrap \
+./bin/shapebox bootstrap \
   --config /ABSOLUTE/PRIVATE/control-plane.json \
   --token-file /ABSOLUTE/PRIVATE/bootstrap-token \
   --ttl 15m --renew-expired

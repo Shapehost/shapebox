@@ -251,7 +251,7 @@ any check fails:
   same set of authority keys as the backup; for fenced, the retired execution
   keys follow the source-key disposition (below);
 - **fenced:** a fresh node CA (`nodepki.CreateCA`, three years, the same as
-  the `vmctl node-ca-init` default; the source CA's date does not carry over) and a fresh execution signing key are generated in
+  the `shapebox node-ca-init` default; the source CA's date does not carry over) and a fresh execution signing key are generated in
   memory, one for each key the backup records, and each must differ from the
   source's. The source's private keys are never read, decrypted or written;
 - **takeover:** the key bundle decrypts with the wrapping key, its
@@ -338,7 +338,7 @@ To make a fenced installation primary after the original is decommissioned,
 database credentials revoked, then use a fresh one-use enrollment ticket from
 the restored installation (new node identity). The fresh install writes the
 restored installation's `node-ca.pem` and runtime trust (its execution public
-key: `vmctl execution-key-public` on the target key). Workloads that were running on
+key: `shapebox execution-key-public` on the target key). Workloads that were running on
 the original's nodes are not adopted; treat them as ambiguous runtimes and
 follow the fencing rule in plan §13 (no relaunch elsewhere without trusted
 evidence of power-off/termination). Remote publications listed in the backup
@@ -478,15 +478,15 @@ file), and every privilege check below applies to the owner role. Create the
 target's runtime role beside it, as in the audit-log set-up (it owns nothing
 and is not a member of the owner). The archive carries no grant
 (`--no-privileges`), so the restored runtime role can do nothing yet: after
-the restore, run `vmctl db migrate --config <target server.json>` as the same
+the restore, run `shapebox db migrate --config <target server.json>` as the same
 account, then start the control plane. Until then its start is refused with
-`database runtime role refused: … lacks …; run vmctl db migrate`. The archive
+`database runtime role refused: … lacks …; run shapebox db migrate`. The archive
 carries no database-level privilege either, so that run also revokes
 `TEMPORARY` on the restored database from `PUBLIC`
 ([SEC-91](../security/findings-register.md#sec-91)); the owner role must own
 the target database for that. Key files
 the restore writes belong to the account that ran it; `chown` them to the
-control-plane account before the start, as for `vmctl execution-key-init`.
+control-plane account before the start, as for `shapebox execution-key-init`.
 A backup reads through `database_url_file`, so with the split it runs as the
 runtime role, which may read every table. The restore check
 (`verify-restore`) is unchanged.

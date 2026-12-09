@@ -17,7 +17,7 @@ func decodeGoldenAdmission(t *testing.T, c admissiontest.Case, value any) {
 }
 
 // The node-agent's own selection must reproduce the golden hashes that
-// `vmctl checkpoint command-hash` prints (internal/userclient tests assert the
+// `shapebox checkpoint command-hash` prints (internal/userclient tests assert the
 // same literals). Each state is built from the CP's command exactly as the
 // matching delivery path journals it, then bound with binding(), the identity
 // every delivery compares against --operation and --command-sha256.

@@ -429,7 +429,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 			return nil, errors.New("node state trust mismatch")
 		}
 		// OPS-05 K3: a changed node CA file is accepted only through the
-		// rebind record of vmctl node trust-stage (node_trust.go).
+		// rebind record of shapebox node trust-stage (node_trust.go).
 		if client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) && client.rebindNodeTrust(root, nodeHash) != nil {
 			return nil, errors.New("node state trust mismatch")
 		}

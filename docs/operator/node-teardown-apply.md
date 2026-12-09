@@ -11,7 +11,7 @@ reports `cp_unverified`. The command cannot tell a lab host from a production ho
 for a production node is a misuse, not a supported path. On a production node, follow
 [uninstall and teardown](uninstall.md) instead.
 
-`vmctl node teardown-apply` applies one reviewed [teardown plan](node-teardown-plan.md)
+`shapebox node teardown-apply` applies one reviewed [teardown plan](node-teardown-plan.md)
 to a **drained** failed installation:
 
 - it stops the node and helper units (and the network oneshot) through systemd and
@@ -23,7 +23,7 @@ to a **drained** failed installation:
 - it **archives** every attributed object and deletes nothing;
 - it writes a receipt.
 
-`vmctl node teardown-verify` repeats the receipt's checks and writes nothing.
+`shapebox node teardown-verify` repeats the receipt's checks and writes nothing.
 
 What T3 does not do: purge archived bytes (T6), remove kernel objects (T4 and T7),
 remove the `agents-cloud` account (Q3, retained), touch the runtime workspace (retained
@@ -34,7 +34,7 @@ under Q1), or call the control plane (T5).
 1. Do the typed workload teardown and cordon the node, as in
    [uninstall](uninstall.md#order-typed-workload-teardown-first). For an install that
    never redeemed its ticket (`"enrollment": "never_enrolled"` in the plan), cancel
-   the ticket instead: `vmctl user enrollment-ticket-cancel --reason withdrawn`
+   the ticket instead: `shapebox user enrollment-ticket-cancel --reason withdrawn`
    ([nodes](nodes.md)).
 2. Write the decision record as a root-owned file, not group- or world-writable,
    with no symlink on its path:
@@ -57,7 +57,7 @@ under Q1), or call the control plane (T5).
 3. Build the plan with the record. Its file SHA-256 is then bound into `cp`:
 
 ```sh
-vmctl node teardown-plan --install-plan /root/service-plan.json \
+shapebox node teardown-plan --install-plan /root/service-plan.json \
   --decision /root/teardown-decision.json --output /root/teardown-plan.json
 ```
 
@@ -67,7 +67,7 @@ vmctl node teardown-plan --install-plan /root/service-plan.json \
 ## 2. Check, then apply
 
 ```sh
-vmctl node teardown-apply --check \
+shapebox node teardown-apply --check \
   --plan /root/teardown-plan.json --plan-sha256 <plan_sha256> --confirm <hostname> \
   --install-plan /root/service-plan.json --decision /root/teardown-decision.json
 ```
@@ -163,7 +163,7 @@ is not blocked. `DATA/service-teardown` and the anchors stay until a later purge
 ## 3. Verify
 
 ```sh
-vmctl node teardown-verify --receipt DATA/service-teardown/<plan_sha256>/receipt.json
+shapebox node teardown-verify --receipt DATA/service-teardown/<plan_sha256>/receipt.json
 ```
 
 It checks:

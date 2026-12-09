@@ -162,7 +162,7 @@ func TestG4ClaimedNeverLaunchedResumeCPStateThroughTransitionAdmission(t *testin
 		t.Fatalf("perturbations not restored: %+v != %+v", after, rows)
 	}
 
-	// F.4: admission (vmctl user checkpoint-resume-retire). The CP issues a
+	// F.4: admission (shapebox user checkpoint-resume-retire). The CP issues a
 	// version 1 command whatever the helper's policy version is; under G2's v2
 	// policy the helper resolves historical_provenance_sha256 to its protected
 	// current capture. The CP binds both digests verbatim.
@@ -176,7 +176,7 @@ func TestG4ClaimedNeverLaunchedResumeCPStateThroughTransitionAdmission(t *testin
 	}
 	// Delivery (checkpoint_transition_delivery.py PHASE=resume-retirement)
 	// requires /v1/nodes/checkpoints/next to return this checkpoint retiring
-	// with the command hash vmctl checkpoint command-hash printed.
+	// with the command hash shapebox checkpoint command-hash printed.
 	next, e = s.NextCheckpoint(ctx, cert)
 	if e != nil || next == nil || next.ID != cp.ID || next.State != "resume_retiring" || next.ResumeRetirementCommand == nil || next.ResumeRetirementCommand.SHA256() != command.SHA256() {
 		t.Fatal("F.4 retirement delivery", e)

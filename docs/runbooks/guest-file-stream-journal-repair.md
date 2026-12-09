@@ -38,7 +38,7 @@ still move it with this procedure, as a whole transfer, to clean the journal.
   operator socket (`recovery.sock`, beside the helper socket, mode 0600).
   There is no grant and no network route.
 - The machine is running. Find its start operation and command hash as for
-  `vmctl node runtime-recover`: `OP` is the running start operation of the
+  `shapebox node runtime-recover`: `OP` is the running start operation of the
   machine, and the command hash is in the helper's fleet journal (`$WS` is
   the helper's workspace):
 
@@ -53,7 +53,7 @@ still move it with this procedure, as a whole transfer, to clean the journal.
 ## 1. Diagnose (read-only)
 
 ```bash
-vmctl node file-stream-repair --helper-config "$CFG" --operation "$OP" --command-sha "$CMD_SHA"
+shapebox node file-stream-repair --helper-config "$CFG" --operation "$OP" --command-sha "$CMD_SHA"
 ```
 
 The output is one JSON report. `faults` lists every fault in the journal
@@ -81,7 +81,7 @@ this when the fault has no `entry`, for `inconsistent` with entry
 `commit.json`, and when several entries of the transfer are bad):
 
 ```bash
-vmctl node file-stream-repair --helper-config "$CFG" --operation "$OP" --command-sha "$CMD_SHA" \
+shapebox node file-stream-repair --helper-config "$CFG" --operation "$OP" --command-sha "$CMD_SHA" \
   --transfer "$TRANSFER" --entry "$ENTRY" --kind "$KIND" --repair-id "$REPAIR_ID" --dry-run
 ```
 
@@ -167,4 +167,4 @@ pruned with its quarantine.
 - Wire: `internal/guestfilestreambridge/wire.go` (operation `repair`).
 - Host: `internal/hostruntime/file_stream_repair.go`,
   `internal/localhelper/operator_file_stream_repair.go`,
-  `cmd/vmctl/file_stream_repair.go`.
+  `cmd/shapebox/file_stream_repair.go`.

@@ -1,7 +1,7 @@
 # Uninstall and teardown
 
 Status: DRAFT. **The product has no uninstall command.** Neither installer front
-end (`vmctl node service-apply`, `vmctl node install --apply-plan`) removes
+end (`shapebox node service-apply`, `shapebox node install --apply-plan`) removes
 anything, on success or on failure. This page states what exists so an operator
 can take a node out of service without stranding tenant state.
 The read-only [node teardown plan](node-teardown-plan.md) lists what a teardown
@@ -16,11 +16,11 @@ snapshot and publication on a node. Removing services or files under live record
 strands those holds, and a later recovery cannot reconcile them. Before you touch
 an installation:
 
-1. Stop and delete machines through the typed API (`vmctl user stop`,
-   `vmctl user delete`). Delete or explicitly dispose of checkpoints
-   (`vmctl user checkpoint-delete`, or the cold/ordinary disposal commands for a
-   checkpoint in recovery). Delete snapshots (`vmctl user snapshot-delete`).
-   Cancel pending publications (`vmctl user publication-cancel`).
+1. Stop and delete machines through the typed API (`shapebox user stop`,
+   `shapebox user delete`). Delete or explicitly dispose of checkpoints
+   (`shapebox user checkpoint-delete`, or the cold/ordinary disposal commands for a
+   checkpoint in recovery). Delete snapshots (`shapebox user snapshot-delete`).
+   Cancel pending publications (`shapebox user publication-cancel`).
 2. Confirm that no runtime processes remain and that the control plane reports
    no reservations for the node. If a runtime is ambiguous, do **not** treat
    absence on the host as proof that it stopped. Use the typed recovery runbooks
@@ -61,7 +61,7 @@ paths is not the installer's.
 The one reversible installer change has an explicit command:
 
 ```sh
-vmctl node network-recover --config /etc/agents-cloud-services/network.json
+shapebox node network-recover --config /etc/agents-cloud-services/network.json
 ```
 
 It requires the node and helper services to be inactive, and the **same boot**

@@ -23,7 +23,7 @@ From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:176` (LW11).
 | Tool | Facts that bound its use |
 | --- | --- |
 | `cmd/soak-harness` (`run`, `report`, `combine`, `inventory`, `inventory-compare`, `check-config`; [soak runbook](soak.md)) | One harness process drives **one** user, project and template. Weighted actions are `create`, `stop_start`, `delete`, `snapshot`, `checkpoint_cycle`, `storage_pressure` and the optional `snapshot_restore` and `stream` (`internal/soak/config.go:50-63`, picked at `internal/soak/runner.go:473`). Limits: `workers` 1–64, `max_machines` 1–1024, `session_workers` 0–256 (`internal/soak/config.go:240-241`); `mix.create` must be positive (`internal/soak/config.go:249-250`). Each action is one event, `success` or `failure` with a category (`internal/soak/runner.go:359`, `:361`). It reads only the user API and the metrics listeners |
-| `vmctl user user-create`, `project-create`, `member-set`, `project-quota-set`, `template-register` (`cmd/vmctl/user.go:68`) | create the tenants, as in [M3 fresh cycle D.4](m3-lab02-fresh-cycle.md#d4-users-projects-and-sessions) |
+| `shapebox user user-create`, `project-create`, `member-set`, `project-quota-set`, `template-register` (`cmd/shapebox/user.go:68`) | create the tenants, as in [M3 fresh cycle D.4](m3-lab02-fresh-cycle.md#d4-users-projects-and-sessions) |
 | Metrics listeners | CP `"metrics": {"listen": "127.0.0.1:9464"}`, node `"metrics_listen": "127.0.0.1:9465"` and `"metrics_filesystems"` ([soak runbook, what it needs](soak.md#what-it-needs)) |
 | Alert rules and dashboards (#676, #695, #734) | `packaging/prometheus/*-alerts.yml` and `packaging/grafana/{control-plane,node-agent,backup}.json`; their drift tests prove every panel names an exported family ([observability, dashboards](../observability.md#dashboards)). No installed Grafana has rendered them. They are **not** evidence here; the harness samples are |
 
@@ -111,7 +111,7 @@ so the report gets per-stage quantiles. Validate each config with
 
 ## Load ladder
 
-Read the node's allocatable capacity first (`vmctl user nodes` as admin, and
+Read the node's allocatable capacity first (`shapebox user nodes` as admin, and
 `agents_cloud_capacity_allocatable` in one baseline scrape). Let `M` be the
 largest machine count of the fixture shape that fits. Steps, each a separate
 run with new output directories:

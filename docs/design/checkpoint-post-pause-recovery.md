@@ -344,7 +344,7 @@ see it (gated by a capability) or refuse it, which fails closed.
 **Reboot and teardown.** See §5.
 
 **Observability.** The abort operation and its events, audit records, the checkpoint states in
-metrics, `vmctl user checkpoint`.
+metrics, `shapebox user checkpoint`.
 
 **Tests.** PostgreSQL state machine and authorization matrix, skew, lost response. See §6.
 
@@ -473,7 +473,7 @@ suspending ──(node reports a typed failure: suspend_failure)──► suspen
 ### 4.3 Abort
 
 **Admission.** `POST /v1/projects/{p}/machines/{m}/checkpoint/suspend-abort` with an idempotency
-key, and `vmctl user checkpoint abort-suspend`. It requires:
+key, and `shapebox user checkpoint abort-suspend`. It requires:
 
 - a recorded R0/R1 observation, still within its probe window or re-probed;
 - the historical authority checks of §3.2.
@@ -674,7 +674,7 @@ none of it, and the decision is to tear the install down with the abandon mode
   after `intent_retained`. That ends the 2 s `Checkpoint reconciliation incomplete` loop of W3″.
   Each phase logs one `helper_call` line with an outcome.
 - **CP.** `suspend_failure`, the observation class and the abort receipt are visible in
-  `vmctl user checkpoint` and the diagnostics. The checkpoint state gauges cover the new states.
+  `shapebox user checkpoint` and the diagnostics. The checkpoint state gauges cover the new states.
   A new alert, `CheckpointSuspendUnsettled`, fires when a checkpoint stays `suspending` more than
   5 minutes, or `suspend_recovery_required` at all. It goes in `docs/runbooks/alerts.md`, with a
   runbook entry that names the class.
@@ -699,10 +699,10 @@ exists, and their slices record that gap instead of using the fault build.
 | Slice | Content | Tests | Lab evidence |
 | --- | --- | --- | --- |
 | **S0** facts, test only | `classifySuspendResidue` and its DTOs, unused. A table of **every** return after `persistent_checkpoint_manager.go:204` and `checkpoint_backend_linux.go:170`, each mapped to its expected class. Fake backends extend `TestCheckpointPauseAndSnapshotFailureIsFinalAndNamed` (`internal/hostruntime/checkpoint_backend_linux_test.go:274`). The publication boundaries come from the store's `boundaryFault` points (`internal/checkpoint/store.go:609`, `:633`, `:637`, `:649`, `:654`) → R2 | Each return point gets its class. Mutants: drop the stage check, drop the provenance check, accept `nlink > 1`, treat a readable pidfd as alive, accept a residue name outside the fixed set; each is killed by a named test | Real-Firecracker v1.16.0 pins (lab window, Q3): (a) `Inspect` after a cut `CreateFullSnapshot` answers only after the snapshot finishes; (b) `Paused` → `Resumed` after a completed and after a cut snapshot leaves the same PID and start ticks with the guest `Running`; (c) the `io.max` limit (lab-only `io` delegation override) makes the snapshot outlast the 30 s grant. Only if it cannot, the `-tags ckp105fault` build cuts the create after `Pause`; that evidence counts for S0 alone |
-| **S1** typed failure, no state change | helper stages and `intent_retained`; the cause header on suspend 409; the node stops retrying and reports `suspend-failure`; CP column `suspend_failure` (migration part 1), `vmctl` field, alert; typed lifecycle-lookup answer | Unit tests: stage mapping and the header bound. Node tests: no `suspend` call after `intent_retained`; a 404 is dropped. PG tests: the report is recorded once, a second differing one is refused, a different node or project is refused. Skew: old CP, old node | A fault window on lab02 with the `io.max` method on a frozen release (not the fault build): the typed stage `snapshot_create`, one report, no 2 s loop, the alert fires, `helper probe rejected` is replaced by the typed answer |
+| **S1** typed failure, no state change | helper stages and `intent_retained`; the cause header on suspend 409; the node stops retrying and reports `suspend-failure`; CP column `suspend_failure` (migration part 1), `shapebox` field, alert; typed lifecycle-lookup answer | Unit tests: stage mapping and the header bound. Node tests: no `suspend` call after `intent_retained`; a 404 is dropped. PG tests: the report is recorded once, a second differing one is refused, a different node or project is refused. Skew: old CP, old node | A fault window on lab02 with the `io.max` method on a frozen release (not the fault build): the typed stage `snapshot_create`, one report, no 2 s loop, the alert fires, `helper probe rejected` is replaced by the typed answer |
 | **S2** read-only probe (built, §10.2) | helper probe route; node delivery behind the capability; CP probe and observed, the `suspend_recovery_required` transition for R2–R4 and unclassifiable (migration part 2) | Every class from S0 driven through real root records. Stale-challenge, wrong-scope and wrong-node grants refused. Authorization matrix: node B cannot probe node A's checkpoint, and project Y cannot read project X (`internal/httpapi/authz_node_matrix_integration_test.go`). An old helper's 404 is logged and changes nothing | The window from S1 (same `io.max` method), continued: the observation is R1 and its residue lists the two jail outputs. Nothing changes |
 | **S3** host abort (built, §10.3) | helper `suspend-abort` and lookup; projection, `Suspend` and `Publish` rules (§4.4); clock sync; the receipt | The crash matrix of §4.5 at every step, with a fake Firecracker for the API and a real root store and journal. Replay returns the receipt. An expired grant is refused before the journal. A stale observation is refused. Residue identity substituted (inode swap, a hard link, a symlink) is refused. A publication trace that appears between probe and abort is refused. A second suspend of the same source is admitted only after the receipt. Stop, delete, restart and helper shutdown of a settled-abort owner, both a create-operation owner and a resumed one, through the settled predicate (§4.4). An old projection refuses the new suffixes. Mutants: resume before removal; removal before the store-trace check; the replay exception applied without an abort intent; removal outside the fixed set; a missing object accepted without the intent; settled intent still counted in `sourceSeen` | — (a host-only slice; its lab evidence comes with S4) |
-| **S4** CP abort, end to end | migration states and columns; admission API and `vmctl`, admitted by a project writer only (Q1); authorize with historical authority; complete with exactly-once release, the suspend operation `failed` with its tenant-visible reason (Q2); node flush with the lost-response lookup. No automatic re-suspend: the tenant re-issues it (Q5) | PG state machine. A viewer and a platform operator without project membership are refused admission; the reason on the failed operation carries no host detail. Idempotency (same key, different body → conflict). Concurrent admission and delete or stop. The reservation released once. Machine desired and observed states. Operation statuses. The authorization matrix for every route through real records (the #590 lesson). Skew: no capability → no delivery | lab02 window with the S0 fault: suspend → `suspend_failure` → probe R1 → `abort-suspend` → `suspend_aborted`. The continuity tool (E.2 nonce) shows the **same guest boot ID, PID, start ticks and marker**, and its counter advanced: no resurrection. The jail outputs are absent and the store has no entry. The checkpoint reservation is released. Then a **tenant-issued** ordinary **suspend and resume of the same machine succeeds** (E.4/F.3) |
+| **S4** CP abort, end to end | migration states and columns; admission API and `shapebox`, admitted by a project writer only (Q1); authorize with historical authority; complete with exactly-once release, the suspend operation `failed` with its tenant-visible reason (Q2); node flush with the lost-response lookup. No automatic re-suspend: the tenant re-issues it (Q5) | PG state machine. A viewer and a platform operator without project membership are refused admission; the reason on the failed operation carries no host detail. Idempotency (same key, different body → conflict). Concurrent admission and delete or stop. The reservation released once. Machine desired and observed states. Operation statuses. The authorization matrix for every route through real records (the #590 lesson). Skew: no capability → no delivery | lab02 window with the S0 fault: suspend → `suspend_failure` → probe R1 → `abort-suspend` → `suspend_aborted`. The continuity tool (E.2 nonce) shows the **same guest boot ID, PID, start ticks and marker**, and its counter advanced: no resurrection. The jail outputs are absent and the store has no entry. The checkpoint reservation is released. Then a **tenant-issued** ordinary **suspend and resume of the same machine succeeds** (E.4/F.3) |
 | **S5** D fallback and reboot | `suspend-residue-dispose` for R4 and `.suspend-failed.json`, admitted by the **platform operator only** (Q6), never by a project member; operator read of R2/R3, with R2 routed to the CKP-10 operator disposal (Q4); after the disposal the `recovery_required` machine leaves service **by delete only** (Q6): delete must accept a disposed R4 checkpoint, and no restart, start or `persistent-recovery` path may return it to service; inventory acceptance of settled triples and failures, and the typed refusal (§5) | Inventory golden tests for each settled shape. The typed refusal for each unsettled shape. Disposal crash between unlinks. Helper restart during an abort → R4 → disposal → dead owner. A project writer is refused the disposal; after it, start and restart are refused and delete succeeds | lab02: an abort window followed by a reboot. Reboot registration accepts the owner. A helper restart during a paused R1 → R4 → operator disposal receipt → the machine is `recovery_required`, its holds are kept until the delete, and the delete settles it |
 | **S6** | R3 roll-forward: the helper rebuilds the receipt from the store's ownership proof (Q4, allowed); R2 routed into the CKP-10 operator disposal (Q4). Automatic abort admission is not adopted (Q1) | The rebuilt receipt equals what the lost write would have written, bound to the ownership proof; a missing or foreign proof refuses. R2 reaches CKP-10's disposal and nothing else | R3 needs a receipt-write fault; it has no frozen-release fault method yet (Q3 counts the fault build for S0 only) |
 
@@ -793,7 +793,7 @@ The questions as they were asked:
 - The node stops after a retained cause and reports `suspend-failure` once.
 - Migration 0087, the `suspend_failure` column. It was proposed as 0086 and renumbered after
   #821 (CKP-06 D1) took 0086.
-- The `vmctl user checkpoint` field. It shows only the stage and class.
+- The `shapebox user checkpoint` field. It shows only the stage and class.
 - The alert `AgentsCloudCheckpointSuspendUnsettled`.
 
 **Differences from the text above:**
@@ -984,7 +984,7 @@ writer: it only teaches three read-only consumers the records S3 writes.
   `deleted_owner_history`.
 - **Drain** (`VerifySettledSuspendHistory`, `checkpoint_suspend_settled_drain.go`). The drain walk
   that `m3teardown`, the M5 teardown, `nodeteardown` (through `VerifyRuntimeWorkspaceDrained`) and
-  `vmctl node network-recover` all call refused any owner with `persistent-checkpoints/` but no
+  `shapebox node network-recover` all call refused any owner with `persistent-checkpoints/` but no
   checkpoint cleanup. For an owner with no cleanup of any kind it now runs the new read-only
   verifier: the journal is whole settled triples (the projection reads them, `present` false), each
   bound to this owner, every removed jail output absent, the capture and store roots empty, and no
@@ -1068,7 +1068,7 @@ only.
   `checkpointLifecycleFence` keeps refusing an owner with a settled failure (start, restart, stop,
   cold paths, shutdown classification); the new `checkpointRetirementFence` admits it for the two
   paths that take a dead owner out of service, the operator's dead-owner retirement
-  (`RecoverStopped`, `vmctl node runtime-recover`) and `Delete`.
+  (`RecoverStopped`, `shapebox node runtime-recover`) and `Delete`.
 - **Reboot inventory, deleted owner, drain.** `inspectSuspendAborts` binds each settled failure to
   its exact retained intent, its receipt, this owner's source route and a store and capture staging
   without any entry for its checkpoint (typed `suspend_disposal_record`, `suspend_disposal_binding`;
@@ -1112,7 +1112,7 @@ only.
   platform operator outside the project gets the unknown answer.
 - **The dead owner is retired by the existing operator path.** The disposal does not stop or retire
   the owner. The host delete needs a stopped record, which a lost owner gets from
-  `vmctl node runtime-recover`; the retirement fence admits it beside a settled failure. The control
+  `shapebox node runtime-recover`; the retirement fence admits it beside a settled failure. The control
   plane ignores the stopped observation (a `recovery_required` machine is sticky), so the retirement
   does not return the machine to service.
 - **No completion audit event.** Like the other operator families, only the admission is audited;
@@ -1160,7 +1160,7 @@ if it is turned off; a receipt or refusal the node already holds is still accept
   write-once, keeps a settled abort settled, admits the abort only from `suspending` and lets
   `suspend_aborting` leave only by its receipt or refusal. `CheckpointStates` gains both states.
 - **Admission** `POST /v1/projects/{p}/machines/{m}/checkpoint-suspend-abort` with a key
-  (`AbortCheckpointSuspend`, `internal/machines/checkpoint_suspend_abort.go`); `vmctl user
+  (`AbortCheckpointSuspend`, `internal/machines/checkpoint_suspend_abort.go`); `shapebox user
   checkpoint-suspend-abort` (the flat verb style of `checkpoint-abort`, not §4.3's `checkpoint
   abort-suspend`); the web UI's **Cancel failed suspend and resume**, offered when the machine list's
   derived `suspend_abortable` is true. Order: project writer (`member(..., true)`), the machine in

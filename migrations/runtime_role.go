@@ -50,7 +50,7 @@ var AuditRuntimePrivileges = map[string][]string{
 }
 
 // readOnlyRuntimeTables are tables the runtime role reads but never writes:
-// the migration ledger, and the release security floor, which `vmctl db
+// the migration ledger, and the release security floor, which `shapebox db
 // migrate` raises in the migration transaction.
 var readOnlyRuntimeTables = map[string]bool{"schema_migrations": true, "release_security_floor": true}
 
@@ -211,7 +211,7 @@ func checkTemporary(ctx context.Context, q interface {
 	case err != nil:
 		return err
 	case reach == role:
-		return refuseRole("runtime role %s may create temporary tables (TEMPORARY on the database, held directly or through PUBLIC); run vmctl db migrate as the database owner", role)
+		return refuseRole("runtime role %s may create temporary tables (TEMPORARY on the database, held directly or through PUBLIC); run shapebox db migrate as the database owner", role)
 	default:
 		return refuseRole("runtime role %s is a member of %s, which may create temporary tables (TEMPORARY on the database)", role, reach)
 	}
@@ -349,7 +349,7 @@ func checkRelations(ctx context.Context, q interface {
 	err = q.QueryRowContext(ctx, `SELECT p.proname FROM pg_trigger g JOIN pg_class c ON c.oid=g.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=g.tgfoid WHERE n.nspname=$1::name AND starts_with(c.relname,'audit_') AND NOT g.tgisinternal AND NOT EXISTS (SELECT 1 FROM unnest(p.proconfig) s WHERE s LIKE 'search\_path=%, pg\_temp' AND s NOT LIKE 'search\_path=pg\_temp%' AND s NOT LIKE 'search\_path="pg\_temp%') ORDER BY p.proname COLLATE "C" LIMIT 1`, schema).Scan(&unpinned)
 	switch {
 	case err == nil:
-		return refuseRole("audit trigger function %s has no pinned search_path; run vmctl db migrate", unpinned)
+		return refuseRole("audit trigger function %s has no pinned search_path; run shapebox db migrate", unpinned)
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
@@ -373,7 +373,7 @@ func checkRelations(ctx context.Context, q interface {
 // AuditRuntimePrivileges (no table-level or column-level UPDATE on
 // audit_events, no INSERT or DELETE on audit_chain_head, no TRUNCATE,
 // REFERENCES or TRIGGER anywhere); and it holds the privileges the control
-// plane needs, which `vmctl db migrate` grants.
+// plane needs, which `shapebox db migrate` grants.
 func CheckRuntimeRole(ctx context.Context, db *sql.DB, role string) error {
 	if !RuntimeRoleName.MatchString(role) {
 		return refuseRole("runtime role name must be a lower-case unquoted identifier")
@@ -393,7 +393,7 @@ func CheckRuntimeRole(ctx context.Context, db *sql.DB, role string) error {
 	}
 	// PostgreSQL leaves a schema without USAGE out of the search path.
 	if !selected.Valid {
-		return refuseRole("runtime role %s lacks USAGE on every schema of its search_path; run vmctl db migrate", role)
+		return refuseRole("runtime role %s lacks USAGE on every schema of its search_path; run shapebox db migrate", role)
 	}
 	schema := selected.String
 	if err = roleAttributes(ctx, tx, role); err != nil {
@@ -410,9 +410,9 @@ func CheckRuntimeRole(ctx context.Context, db *sql.DB, role string) error {
 	case schemaOwned:
 		return refuseRole("runtime role %s is a member of the owner of schema %s", role, schema)
 	case create:
-		return refuseRole("runtime role %s has CREATE on schema %s; run vmctl db migrate to reconcile its privileges", role, schema)
+		return refuseRole("runtime role %s has CREATE on schema %s; run shapebox db migrate to reconcile its privileges", role, schema)
 	case !usage:
-		return refuseRole("runtime role %s lacks USAGE on schema %s; run vmctl db migrate", role, schema)
+		return refuseRole("runtime role %s lacks USAGE on schema %s; run shapebox db migrate", role, schema)
 	}
 	rels, err := schemaRelations(ctx, tx, role, schema)
 	if err != nil {
@@ -450,7 +450,7 @@ func CheckRuntimeRole(ctx context.Context, db *sql.DB, role string) error {
 		}
 		if kind == "S" {
 			if seqUpdate {
-				return refuseRole("runtime role %s has UPDATE on sequence %s; run vmctl db migrate to reconcile its privileges", role, name)
+				return refuseRole("runtime role %s has UPDATE on sequence %s; run shapebox db migrate to reconcile its privileges", role, name)
 			}
 			if !seqUsage {
 				missing = append(missing, name+" USAGE")
@@ -473,7 +473,7 @@ func CheckRuntimeRole(ctx context.Context, db *sql.DB, role string) error {
 			case wanted[p] && !table[i]:
 				missing = append(missing, name+" "+p)
 			case !wanted[p] && held:
-				return refuseRole("runtime role %s holds %s on %s; run vmctl db migrate to reconcile its privileges", role, p, name)
+				return refuseRole("runtime role %s holds %s on %s; run shapebox db migrate to reconcile its privileges", role, p, name)
 			}
 		}
 	}
@@ -483,7 +483,7 @@ func CheckRuntimeRole(ctx context.Context, db *sql.DB, role string) error {
 	rows.Close()
 	for name := range AuditRuntimePrivileges {
 		if !seen[name] {
-			return refuseRole("audit table %s is missing from schema %s; run vmctl db migrate", name, schema)
+			return refuseRole("audit table %s is missing from schema %s; run shapebox db migrate", name, schema)
 		}
 	}
 	if len(missing) != 0 {
@@ -491,7 +491,7 @@ func CheckRuntimeRole(ctx context.Context, db *sql.DB, role string) error {
 		if len(missing) > 5 {
 			missing = append(missing[:5], fmt.Sprintf("and %d more", len(missing)-5))
 		}
-		return refuseRole("runtime role %s lacks privileges (%s); run vmctl db migrate", role, strings.Join(missing, ", "))
+		return refuseRole("runtime role %s lacks privileges (%s); run shapebox db migrate", role, strings.Join(missing, ", "))
 	}
 	return tx.Commit()
 }

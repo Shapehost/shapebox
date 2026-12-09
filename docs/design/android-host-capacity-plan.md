@@ -202,7 +202,7 @@ template, placement or admission.
   - A new administrator-only, idempotent CP action:
     `POST /v1/android-acceptances`, with `manifest_sha256`, `shape_sha256`, the two
     report SHA-256s, the evidence index SHA-256 and the review merge commit.
-  - Its `vmctl user android-acceptance-record` command, plus a Mac pre-check in the
+  - Its `shapebox user android-acceptance-record` command, plus a Mac pre-check in the
     style of `release_n_android.py`. The pre-check re-hashes the bundle against the
     index and the manifest before the call.
   - The rule is the one `ApproveArtifacts` follows: an explicit administrator

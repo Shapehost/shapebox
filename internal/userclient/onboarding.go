@@ -244,7 +244,7 @@ func (c *Client) IssueEnrollment(ctx context.Context, name, pool string, ttl int
 		if recoveryNode.MatchString(response.ID) && !response.Available {
 			// The ticket ID is not a credential. Naming it lets the operator cancel
 			// the ticket whose one-time token reply was lost.
-			return zero, errors.New("enrollment ticket " + response.ID + " token unavailable (first reply lost?); cancel it with `vmctl user enrollment-ticket-cancel --ticket " + response.ID + " --reason issuance_reply_lost`, then issue a fresh request")
+			return zero, errors.New("enrollment ticket " + response.ID + " token unavailable (first reply lost?); cancel it with `shapebox user enrollment-ticket-cancel --ticket " + response.ID + " --reason issuance_reply_lost`, then issue a fresh request")
 		}
 		return zero, errors.New("enrollment ticket unavailable; preserve state and explicitly issue a fresh request if the first reply was lost")
 	}

@@ -108,7 +108,7 @@ func run() error {
 	}
 	// REL-05 A3: the floor check runs in the migration transaction. A start
 	// below the floor is logged, not refused (report only). With the SEC-07
-	// role split the control plane does not migrate (vmctl db migrate does)
+	// role split the control plane does not migrate (shapebox db migrate does)
 	// and checks its runtime role instead.
 	floor, err := prepareDatabase(ctx, cfg, db, securityepoch.Current, os.Stderr)
 	var recorder audit.Recorder

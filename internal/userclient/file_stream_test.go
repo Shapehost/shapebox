@@ -224,7 +224,7 @@ func TestFileTransferReleaseDescriptorAndLateCommitBinding(t *testing.T) {
 	}
 }
 
-// vmctl and the user client repeat only idempotent transfer requests, and only
+// shapebox and the user client repeat only idempotent transfer requests, and only
 // when the control plane answers 503 node_relay_reconnecting, at most twice.
 func TestFileTransferRetriesOnlyIdempotentRelayReconnects(t *testing.T) {
 	previous := relayBackoff

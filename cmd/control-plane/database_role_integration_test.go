@@ -19,7 +19,7 @@ import (
 
 // TestPrepareDatabaseRoleSplit pins the control plane's start under the
 // SEC-07 role split (Q12, K8): it never migrates; it refuses an owner URL
-// file it can open, a schema `vmctl db migrate` has not brought current, and
+// file it can open, a schema `shapebox db migrate` has not brought current, and
 // a runtime role that could change audit records; and it starts once the
 // owner has migrated and granted. Without the split it migrates as before
 // and says that the split is off.
@@ -39,7 +39,7 @@ func TestPrepareDatabaseRoleSplit(t *testing.T) {
 		return databaseStartError(raw)
 	}
 	// Nothing granted, nothing migrated.
-	if err := start(); !errors.Is(err, migrations.ErrRuntimeRole) || !strings.Contains(err.Error(), "run vmctl db migrate") {
+	if err := start(); !errors.Is(err, migrations.ErrRuntimeRole) || !strings.Contains(err.Error(), "run shapebox db migrate") {
 		t.Fatal("unmigrated start", err)
 	}
 	var tables int
@@ -65,7 +65,7 @@ func TestPrepareDatabaseRoleSplit(t *testing.T) {
 	log.Reset()
 	floor, err := prepareDatabase(ctx, cfg, f.Runtime, 1, &log)
 	if err != nil || floor.Floor != o.Floor || floor.Epoch != 1 || !floor.WouldRefuse() || log.Len() != 0 {
-		t.Fatal("start after vmctl db migrate", floor, err, log.String())
+		t.Fatal("start after shapebox db migrate", floor, err, log.String())
 	}
 	// The owner credential must be out of the control plane's reach. (The
 	// test may run as root, which opens any file: a present file is refused.)

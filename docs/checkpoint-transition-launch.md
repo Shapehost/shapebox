@@ -205,7 +205,7 @@ every other superseded capture; see
 The same rule applies to `historical_provenance_sha256` for resume retirement
 and ordinary recovery.
 
-`vmctl user` now exposes typed `checkpoint-transition-resume`, `-terminal`,
+`shapebox user` now exposes typed `checkpoint-transition-resume`, `-terminal`,
 `-repair`, `-no-delivery`, `-ambiguous`, `-disposal`, `-ambiguous-disposal`,
 `-predecessor-disposal`, `-cleanup`, `-collect`, and `-ownership-observation`
 admissions. These use the existing authenticated API and CSRF protection.
@@ -322,7 +322,7 @@ installed proof must use that exact reviewed composition.
 Toolkit validation on the final source revision:
 
 - Focused native host/helper/node/CLI/user-client tests passed (0.317s / 0.396s /
-  0.607s / 0.323s / 0.340s). The final vmctl lifecycle target tests and user-client
+  0.607s / 0.323s / 0.340s). The final shapebox lifecycle target tests and user-client
   replay tests passed in 0.249s / 0.162s.
 - A fresh Linux ARM64 hostruntime test binary passed protected evidence assembly
   in 1.85s, including valid assembly and eight refusals: missing acceptance,

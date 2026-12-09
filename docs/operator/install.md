@@ -8,19 +8,19 @@ needs its own authorization.
 ## 1. Verify the signed release
 
 Source: [signed release archives](../signed-release-archives.md),
-`scripts/release/verify-bootstrap-v3.py`, `cmd/vmctl/release.go`, `internal/release`.
+`scripts/release/verify-bootstrap-v3.py`, `cmd/shapebox/release.go`, `internal/release`.
 
 1. Get the publisher's Ed25519 public key (PEM) through a separate authenticated
    channel. A key downloaded next to the archive cannot establish its own trust.
    **The only signing key used so far is a disposable test key.** Production key
    custody and distribution are open (D-03/D-04).
-2. Authenticate the standalone `vmctl` companion **before you run it**. Use
+2. Authenticate the standalone `shapebox` companion **before you run it**. Use
    `verify-bootstrap-v3.py` from an independently trusted checkout and a trusted
    OpenSSL that supports Ed25519 `pkeyutl -rawin`. The helper checks the signature
    over the domain-prefixed manifest (formats 1, 2 and 3), then checks the size and hash of
    `bin/vmctl` against the companion. It never runs the companion. The older `verify-bootstrap.py` accepts only format 1 and refuses current default (format 3) releases.
 3. Run the authenticated companion:
-   `vmctl release verify` and then `vmctl release extract … --destination NEW_DIRECTORY`.
+   `shapebox release verify` and then `shapebox release extract … --destination NEW_DIRECTORY`.
    Both require `--manifest --signature --archive --trusted-key --version --os linux --arch amd64`.
    The destination must not exist.
 4. Review `THIRD_PARTY_NOTICES` and `sbom/*.spdx.json`. Both are signed-manifest
@@ -31,6 +31,12 @@ The archive holds five binaries (`bin/control-plane`, `bin/control-plane-recover
 `bin/guest-agent`, `bin/node-agent`, `bin/vmctl`), one SBOM per binary, the
 notices, and two reviewed text files under `share/`: the control-plane unit and
 its optional `sysusers.d` account file. Extraction installs nothing.
+
+The `shapebox` command is the archive's `bin/vmctl` (SBOM `sbom/vmctl.spdx.json`,
+companion `<base>.vmctl`). Those archive names are part of the signed layout that
+`verify-bootstrap-v3.py` selects by path; they become `shapebox` only with release
+format 4 ([rename plan](../design/rename-shapebox.md) §4.3.2, slice R5). The binary
+does not depend on its file name; this guide calls it `shapebox`.
 
 The verifier has no freshness or automatic anti-rollback check. It accepts any
 validly signed version that you name explicitly. If you know the security epoch
@@ -44,8 +50,8 @@ manifest and verification output as provenance.
 
 Source: [control-plane setup](../control-plane-local-setup.md),
 [node issuer setup](../node-enrollment-setup.md),
-`cmd/control-plane/main.go`, `cmd/vmctl/main.go`, `cmd/vmctl/nodeca.go`,
-`cmd/vmctl/execution_key.go`, `packaging/systemd/`, `packaging/sysusers.d/`.
+`cmd/control-plane/main.go`, `cmd/shapebox/main.go`, `cmd/shapebox/nodeca.go`,
+`cmd/shapebox/execution_key.go`, `packaging/systemd/`, `packaging/sysusers.d/`.
 
 - Write a strict JSON configuration. Unknown fields are rejected. Put the
   PostgreSQL URL in a separate owner-only `database_url_file`. TLS mode needs
@@ -53,15 +59,15 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   Request rate limits apply by default. Behind a reverse proxy, list it in
   `trusted_proxies`, otherwise forwarded requests are refused
   ([request limits](request-limits.md)).
-- Create the node issuer with `vmctl node-ca-init --directory NEW_PRIVATE_DIR`.
+- Create the node issuer with `shapebox node-ca-init --directory NEW_PRIVATE_DIR`.
   The CA is valid three years (`--validity-years 1|2|3` to choose); record its
   `NotAfter` and watch the [expiry alerts](../runbooks/alerts.md#agentscloudnodecaexpiring).
   Configure `node_ca_cert_file` and `node_ca_key_file`. Runtime-enabled
   installations also need `execution_signing_key_file`: a distinct Ed25519 PKCS8
   PEM private key ([M3 preparation](../runbooks/m3-persistent-workflow-preparation.md)).
-  Create it with `vmctl execution-key-init` ([below](#execution-signing-key)).
+  Create it with `shapebox execution-key-init` ([below](#execution-signing-key)).
 - Issue the single-use administrator bootstrap token with
-  `vmctl bootstrap --config FILE --token-file NEW_FILE [--ttl 15m]`. This command
+  `shapebox bootstrap --config FILE --token-file NEW_FILE [--ttl 15m]`. This command
   applies the embedded migrations. Start `control-plane --config FILE`. The
   persistent workflow also passes `--terminal-relay --desktop-relay --file-stream-relay`.
 - The control plane applies the embedded, checksum-verified migrations at startup
@@ -69,12 +75,12 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   means for later releases.
 - Recommended: the **database role split** (SEC-07,
   [audit log](audit.md#database-role-split)). An owner role owns the database
-  and applies the migrations with `vmctl db migrate --config FILE`, run as
+  and applies the migrations with `shapebox db migrate --config FILE`, run as
   `root` (or another account the control plane is not) with the owner's URL in
   a root-owned `migration_database_url_file`. The control plane logs in as a
   separate runtime role (`database_runtime_role`) that can only append audit
-  events; with the split it does not migrate at start, and `vmctl bootstrap`
-  does not either, so run `vmctl db migrate` before both. The run also revokes
+  events; with the split it does not migrate at start, and `shapebox bootstrap`
+  does not either, so run `shapebox db migrate` before both. The run also revokes
   `TEMPORARY` on the database from `PUBLIC`
   ([SEC-91](../security/findings-register.md#sec-91)), which needs the owner
   role to own the database. Without the split
@@ -83,8 +89,8 @@ Source: [control-plane setup](../control-plane-local-setup.md),
 ### Execution signing key
 
 ```sh
-vmctl execution-key-init --key-file /ABSOLUTE/PRIVATE/execution.key
-vmctl execution-key-public --key-file /ABSOLUTE/PRIVATE/execution.key
+shapebox execution-key-init --key-file /ABSOLUTE/PRIVATE/execution.key
+shapebox execution-key-public --key-file /ABSOLUTE/PRIVATE/execution.key
 ```
 
 `execution-key-init` writes a new Ed25519 PKCS#8 PEM private key, the exact
@@ -100,7 +106,7 @@ raw public key, the `key_id` every grant signed by this key carries.
 
 The control plane reads the key with `config.ReadSecret`, which requires the
 **effective user to own the file**. Run `execution-key-init` as the service
-account (for example `sudo -u agents-cloud-cp vmctl execution-key-init …` into a
+account (for example `sudo -u agents-cloud-cp shapebox execution-key-init …` into a
 directory that account owns), or run it as root and `chown` the file to the
 service account afterwards. `execution-key-public` re-derives the identity of an
 existing key under the same ownership and permission checks. Never reuse the TLS
@@ -173,15 +179,15 @@ non-empty volumes, so it cannot rotate keys or renew certificates.
 Source: [preflight](../node-installer-preflight.md),
 [split-service installation](../runbooks/service-install.md),
 [runtime installation](../runtime-installation.md), `internal/installer`,
-`internal/serviceinstall`, `cmd/vmctl/install.go`, `cmd/vmctl/services.go`.
+`internal/serviceinstall`, `cmd/shapebox/install.go`, `cmd/shapebox/services.go`.
 
 There are two installer front ends. Both run as root, write a new owner-only plan
 file that never overwrites an existing one, and apply only a reviewed plan:
 
 | Path | Commands | Installs |
 | --- | --- | --- |
-| Split services (current) | `vmctl node service-plan --config FILE --output NEWFILE`, then `vmctl node service-apply --plan FILE` | `agents-cloud-helper.service` (root) and `agents-cloud-node.service` (UID/GID 61002), plus `agents-cloud-network.service` when managed forwarding is configured |
-| Inventory agent only (earlier) | `vmctl node install --preflight`, `--plan` (informational v1), `--plan-for-apply --output NEWFILE`, then `--apply-plan FILE` | `agents-cloud-node.service` running the inventory agent with no capabilities |
+| Split services (current) | `shapebox node service-plan --config FILE --output NEWFILE`, then `shapebox node service-apply --plan FILE` | `agents-cloud-helper.service` (root) and `agents-cloud-node.service` (UID/GID 61002), plus `agents-cloud-network.service` when managed forwarding is configured |
+| Inventory agent only (earlier) | `shapebox node install --preflight`, `--plan` (informational v1), `--plan-for-apply --output NEWFILE`, then `--apply-plan FILE` | `agents-cloud-node.service` running the inventory agent with no capabilities |
 
 ### Preflight statuses
 
@@ -197,7 +203,7 @@ file that never overwrites an existing one, and apply only a reviewed plan:
 - `NeedsReboot`: `/var/run/reboot-required` exists. The tool **never reboots**.
   Reboot the host through your own change process, then plan again.
 
-Only the informational `vmctl node install --plan` (version 1) records a
+Only the informational `shapebox node install --plan` (version 1) records a
 `Blocked` or `NeedsReboot` observation. Applicable plans refuse to be written
 unless preflight passed (`installer.BuildApplyPlan`): that covers `service-plan`
 and `--plan-for-apply`. Apply observes the host again. It refuses unless that
@@ -224,7 +230,7 @@ product checks the account but does not create or delete it.
   `reserved_node_id`. Supply a root `0600` runtime trust document with the same
   `node_id`. Its `public_key` is the control plane's execution-signing public key
   as canonical unpadded base64url: the `public_key` printed by
-  `vmctl execution-key-init` or `vmctl execution-key-public`. The installer refuses a missing or mismatched
+  `shapebox execution-key-init` or `shapebox execution-key-public`. The installer refuses a missing or mismatched
   expected ID ([runtime installation](../runtime-installation.md)).
 
 ### What apply does

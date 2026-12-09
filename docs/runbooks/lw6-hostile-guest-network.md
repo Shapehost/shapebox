@@ -56,8 +56,8 @@ This window records evidence for that decision. It does not make it.
 | ID | Prerequisite | Who | Notes |
 |---|---|---|---|
 | P-1 | LW1 passed: release N installed on lab02, node Ready | delegate | release N contains #705 (ARP guard) and #410 (limits) |
-| P-2 | The release-N Linux candidate's guest agent supports exec jobs | delegate | `vmctl user exec` stops a command after 30 s; long probes use exec jobs, which need the rebuilt rootfs ([guest exec jobs](../operator/guest-exec-jobs.md)) |
-| P-3 | Two ordinary accounts in two projects, `P1` (hostile) and `P2` (victim), each with write membership | delegate | created with `vmctl user user-create`, `project-create` and `member-set` as in LW3 |
+| P-2 | The release-N Linux candidate's guest agent supports exec jobs | delegate | `shapebox user exec` stops a command after 30 s; long probes use exec jobs, which need the rebuilt rootfs ([guest exec jobs](../operator/guest-exec-jobs.md)) |
+| P-3 | Two ordinary accounts in two projects, `P1` (hostile) and `P2` (victim), each with write membership | delegate | created with `shapebox user user-create`, `project-create` and `member-set` as in LW3 |
 | P-4 | A machine template with `restricted_ipv4_egress` and the default limits, registered for the node's qualified shape | delegate | the template returns `effective_network_limits` ([guest network limits](../operator/guest-network-limits.md#where-the-effective-limits-are-shown)) |
 | P-5 | **Gap G1 closed** for the cases marked *G1* below: the probe source reviewed, built twice with equal SHA-256, and that binary hash recorded | delegate drafts, independent review | drafted: `cmd/lab-guest-probe`; see [Gaps](#gaps-before-this-window-can-run) and [§G1 probe](#g1-probe-build-upload-and-case-argv) |
 | P-6 | **Gap G2 closed** for the reads: [`lw6-net-observe.sh`](../../scripts/lab/lw_lab02/README.md) committed and pinned ([pins](#pins-of-the-lw6-payloads)); B11's host probe is still missing | delegate drafts, independent review | read-only nft, `ip` and `/proc` reads; the payload is unreviewed in a lab until this window runs |
@@ -75,7 +75,7 @@ from iputils or `ping -R`. So the guest cannot build some hostile frames with
 the tools it has.
 
 - **G1: a reviewed guest-side probe binary** (a static Go program, uploaded
-  with `vmctl user file-put` and run as guest root through exec). It must send
+  with `shapebox user file-put` and run as guest root through exec). It must send
   the raw frames the kernel test sends through `sendARPFrom`
   (`internal/hostruntime/network_arp_kernel_linux_test.go:95`): an ARP frame
   with any operation and any sender fields, an Ethernet source that differs
@@ -129,12 +129,12 @@ Guest commands go through the bounded exec as guest root (uid 0;
 
 ```bash
 # exec.json: {"argv":["/bin/busybox","sh","-c","<probe>"],"timeout_ms":25000,"max_output_bytes":16384}
-vmctl user exec --project "$P1" --machine "$M1" --request "lw6-<case>" --command-stdin < exec.json
+shapebox user exec --project "$P1" --machine "$M1" --request "lw6-<case>" --command-stdin < exec.json
 ```
 
 The argv form, `--command-stdin` and the 30 s default come from
-`cmd/vmctl/user.go:185-203` and `internal/machines/guest_exec.go:22-28`.
-Use exec jobs (`vmctl user exec-job-start … --wait`) for any probe longer
+`cmd/shapebox/user.go:185-203` and `internal/machines/guest_exec.go:22-28`.
+Use exec jobs (`shapebox user exec-job-start … --wait`) for any probe longer
 than 25 s. Use a fresh `--request` name per case. Reuse a name only to replay
 exactly the same start.
 
@@ -161,7 +161,7 @@ sha256sum /out/lab-guest-probe   # both builds must print the same digest; recor
 Upload once into `M1` through the streaming file path, since the binary
 (about 3.4 MB) exceeds `file-put`'s 32 KiB
 ([file streaming](../file-streaming-implementation.md#cli-implementation-in-the-transport-branch)):
-`vmctl user file-upload --project $P1 --machine $M1 --name lab-guest-probe
+`shapebox user file-upload --project $P1 --machine $M1 --name lab-guest-probe
 --input <binary> --request lw6-probe-upload`. It lands in the guest
 workspace `/data/workspace/`: the streaming engine is rooted at `/data`
 (`internal/guestfilestreambridge/service_linux.go:33`) and renames each upload
@@ -500,8 +500,8 @@ before and after. The report states, per case, pass, fail or *G1, not run*.
 
 1. Restore `M1`'s network with `poolGuestConfiguration` and disable guest
    IPv6. Run A.4 once more.
-2. Stop and delete `M1` and `M2` through the CP (`vmctl user stop`,
-   `vmctl user delete`).
+2. Stop and delete `M1` and `M2` through the CP (`shapebox user stop`,
+   `shapebox user delete`).
 3. Check that `ac-persistent-$ID1`, `ac-persistent-$ID2` and the host tables
    `$T1`, `$T2` are gone, and that each claim reached `.released.json`.
 4. Run the parent comparison. It must be equal.

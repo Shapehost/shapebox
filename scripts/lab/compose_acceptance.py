@@ -127,7 +127,7 @@ class Acceptance:
                                 "agents-cloud.acceptance=" + self.project, image).stdout.decode().strip()
         try:
             result = {}
-            for name in ("control-plane", "vmctl", "dev-compose-init"):
+            for name in ("control-plane", "shapebox", "dev-compose-init"):
                 path = self.state / (name + ".elf")
                 self.docker("cp", container + ":/usr/local/bin/" + name, str(path))
                 data = path.read_bytes()

@@ -17,7 +17,7 @@ import (
 //   - the drain walk (drainedWorkspace);
 //   - the r4 teardown plan's VerifyForwardingWorkspaceDrained
 //     (forwardingWorkspaceDrained over the installed profile);
-//   - vmctl `node network-recover` (RecoverIPv4Forwarding), whose drain is
+//   - shapebox `node network-recover` (RecoverIPv4Forwarding), whose drain is
 //     forwardingRuntimeDrained over the installed profile.
 //
 // The typed pin's publication record is still checked by every consumer.

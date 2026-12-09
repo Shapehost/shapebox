@@ -5,10 +5,10 @@ This increment installs the inventory agent only. It uses existing mounted stora
 Start with the protected [installer configuration](node-installer-preflight.md). Supply `node_config_file` pointing to a protected [node enrollment configuration](node-enrollment-setup.md), a pinned `node-agent` artifact, existing data mount and workload-specific memory/disk thresholds. Set `enable_service` explicitly according to the desired boot policy; false leaves enablement unchanged and does not enable the service.
 
 ```sh
-./bin/vmctl node install --plan-for-apply \
+./bin/shapebox node install --plan-for-apply \
   --config /ABSOLUTE/PRIVATE/installer.json \
   --output /ABSOLUTE/PRIVATE/new-apply-plan.json
-./bin/vmctl node install --apply-plan /ABSOLUTE/PRIVATE/new-apply-plan.json
+./bin/shapebox node install --apply-plan /ABSOLUTE/PRIVATE/new-apply-plan.json
 ```
 
 Review the version-2 concrete plan before applying. The earlier `--plan` produces an informational version-1 plan and cannot be used as an apply plan. Apply accepts only `--apply-plan`, revalidates host/config/storage/artifact identity and refuses foreign or mismatching files/journals rather than adopting them. A plan is not a signed release or permission to mutate another host.

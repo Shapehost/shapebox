@@ -287,7 +287,7 @@ before any failure:
 2. **Two views of one machine.** Record the SMBIOS UUID that the host itself
    reports (§1.2), and the UUID that the hypervisor, BMC or provider shows for
    the target. They must match, as the binding in M5-06 §4.2 requires. Until
-   the `vmctl node fence-target` command and the heartbeat field of that
+   the `shapebox node fence-target` command and the heartbeat field of that
    design exist, keep the binding as a reviewed evidence file:
    `fence-targets.json`, with each host's node ID, kind, target ID, both UUID
    views, and who recorded it and when.

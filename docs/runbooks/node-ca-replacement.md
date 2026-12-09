@@ -15,14 +15,14 @@
 > as a reviewed plan, and stop at the first result that differs from what this
 > page says.
 
-The node CA that `vmctl node-ca-init` creates is valid for three years by
+The node CA that `shapebox node-ca-init` creates is valid for three years by
 default (one year for a CA created before the OPS-05 K3 lifetime decision of
 2026-12-05; an existing CA keeps its own date), and nothing renews it ([OPS-36](../security/findings-register.md#ops-36)). A
 rotation that keeps nodes enrolled is built for nodes that run a K3 node agent
 ([OPS-05](../security/findings-register.md#ops-05),
 [design](../design/authority-key-rotation.md) §2): the node-local
-`vmctl node trust-stage` gives each node a second CA, and
-`vmctl user node-ca-rotation cutover` waits until every node reports it
+`shapebox node trust-stage` gives each node a second CA, and
+`shapebox user node-ca-rotation cutover` waits until every node reports it
 ([nodes](../operator/nodes.md#node-ca-rotation)). Use that rotation when every
 node runs a K3 agent. **This page stays the path** for `REV_S3` and other
 pre-K3 nodes, which pin exactly one CA and report nothing, and for an
@@ -171,14 +171,14 @@ cp -p CONFIG CONFIG.pre-ops36
 ### 2.4 Create the new CA
 
 ```sh
-vmctl node-ca-init --directory NEW_DIR
+shapebox node-ca-init --directory NEW_DIR
 chown -R agents-cloud-cp:agents-cloud-cp NEW_DIR
 ```
 
 `node-ca-init` takes `--directory`, an absolute path that must not exist, and
 optionally `--validity-years 1|2|3` (default 3; any other value refuses before
 the directory is created). It writes `ca.pem` and `ca-key.pem` (mode `0600`)
-into a new `0700` directory (`cmd/vmctl/nodeca.go:17-35`). The control plane reads the key with
+into a new `0700` directory (`cmd/shapebox/nodeca.go:17-35`). The control plane reads the key with
 `config.ReadSecret`, which requires the file to be owned by its effective user
 (`internal/config/config.go:272-275`), hence the `chown`. The new CA is valid
 three years (or `--validity-years`) **from now** (`internal/nodepki/pki.go:129`),
@@ -245,13 +245,13 @@ parallel is fine once the first has passed every check.
 Read the node's current mode first. `--from` must be exactly that mode:
 
 ```sh
-vmctl user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE   # "maintenance_mode"
-vmctl user node-maintenance-set --origin ORIGIN --ca-file CA --state-dir PROFILE \
+shapebox user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE   # "maintenance_mode"
+shapebox user node-maintenance-set --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --node NODE --from active --to draining
 ```
 
 It takes only `--node`, `--from`, `--to` and connection flags
-(`cmd/vmctl/user_onboarding.go:60-66`). Any other current mode answers
+(`cmd/shapebox/user_onboarding.go:60-66`). Any other current mode answers
 `API request rejected: conflict`. So does a node with **no capacity
 specification** (it never had `node-capacity-set`, for example because it
 never qualified). Such a node cannot receive work, and the plan already reports
@@ -267,7 +267,7 @@ refuses snapshot capture (`internal/machines/snapshot.go:198-202`).
 Read the plan, and keep it in the change record:
 
 ```sh
-vmctl user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE
+shapebox user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE
 ```
 
 It lists each machine, its checkpoint or transition, its choices and its
@@ -283,17 +283,17 @@ Choose per machine. Both choices end in the same typed teardown
 | **Evacuate**: stop, snapshot, publish to the remote destination, delete; after [§5](#5-per-host-after-the-switch), restore from the publication | The machine's **disks**, as a verified remote publication | Running processes and RAM. A **new** machine ID, OS identity and SSH identity on restore ([managed restore](../publication-managed-restore.md)). Publication time and remote storage for every disk. Needs a publication destination on the node and on the target, and a Ready node: capture requires the machine `stopped` and the node at its qualified generation (`internal/machines/snapshot.go:207-223`) |
 | **Accept the loss**: stop, delete, delete its checkpoints and snapshots | Nothing | All of the machine's data on that node. Fastest |
 
-Evacuate, per machine (`cmd/vmctl/user.go:84` lists the commands; each
+Evacuate, per machine (`cmd/shapebox/user.go:84` lists the commands; each
 mutation takes a stable `--request`):
 
 ```sh
 # A suspended machine: its RAM checkpoint cannot move. Resume it on this host
 # (allowed while draining), then stop it. Its RAM state is lost.
-vmctl user resume   … --project P --machine M --request R1
-vmctl user stop     … --project P --machine M --request R2
-vmctl user snapshot-create  … --project P --machine M --request R3    # prints the snapshot ID
-vmctl user snapshot-publish … --project P --snapshot S --request R4   # prints the publication ID
-vmctl user publication      … --project P --publication PUB           # wait for an accepted completion
+shapebox user resume   … --project P --machine M --request R1
+shapebox user stop     … --project P --machine M --request R2
+shapebox user snapshot-create  … --project P --machine M --request R3    # prints the snapshot ID
+shapebox user snapshot-publish … --project P --snapshot S --request R4   # prints the publication ID
+shapebox user publication      … --project P --publication PUB           # wait for an accepted completion
 ```
 
 Go on only when the publication has an accepted completion and no
@@ -304,11 +304,11 @@ deletes below.
 Accept the loss, or finish an evacuation:
 
 ```sh
-vmctl user stop              … --project P --machine M --request R5
-vmctl user checkpoint-delete … --project P --machine M --request R6
-vmctl user snapshot-delete   … --project P --snapshot S --request R7
-vmctl user publication-cancel … --project P --publication PUB --request R8   # only for a publication still pending
-vmctl user delete            … --project P --machine M --request R9
+shapebox user stop              … --project P --machine M --request R5
+shapebox user checkpoint-delete … --project P --machine M --request R6
+shapebox user snapshot-delete   … --project P --snapshot S --request R7
+shapebox user publication-cancel … --project P --publication PUB --request R8   # only for a publication still pending
+shapebox user delete            … --project P --machine M --request R9
 ```
 
 Do **not** cancel or delete the publications you evacuated to. A
@@ -326,13 +326,13 @@ No surviving node exists until [§5](#5-per-host-after-the-switch), so do it the
 ### 3.3 Cordon and verify the node is empty
 
 ```sh
-vmctl user node-maintenance-set … --node NODE --from draining --to cordoned
-vmctl user node-maintenance-plan … --node NODE
+shapebox user node-maintenance-set … --node NODE --from draining --to cordoned
+shapebox user node-maintenance-plan … --node NODE
 ```
 
 **Check before you revoke:** `machines` is empty, `runtime_drained` is
 `true`, and `retained_disks` is `0` (`internal/machines/node_maintenance.go:232-253`).
-For every project that used the node, `vmctl user snapshots --project P` lists
+For every project that used the node, `shapebox user snapshots --project P` lists
 no snapshot on it whose `state` is not `deleted`. The list returns every row of
 the project, whatever its state (`internal/machines/snapshot.go:90`), and a
 typed snapshot delete keeps the row with `state='deleted'` and its node ID
@@ -346,11 +346,11 @@ released ([AgentsCloudRevokedNodeHoldsCharged](alerts.md#agentscloudrevokednodeh
 ### 3.4 Revoke
 
 ```sh
-vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
+shapebox user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --node NODE --confirm NODE
 ```
 
-`--confirm` must repeat the node ID (`cmd/vmctl/user_node_admin.go:48-49`).
+`--confirm` must repeat the node ID (`cmd/shapebox/user_node_admin.go:48-49`).
 **There is no un-revoke** ([revocation](../operator/nodes.md#revocation)).
 
 If the revoke answers `checkpoint_holds_remain (N checkpoint holds, M MiB)`,
@@ -453,7 +453,7 @@ recorded, for each one that has not, that you accept what happens to it below.
    certificate. So this query, `node-ca-rotation status` and its `by_issuer`
    counts show such a node as moved to the new CA when it has in fact dropped
    off. Before you trust them, check each listed node's `last_heartbeat` in
-   `vmctl user nodes`.
+   `shapebox user nodes`.
 
 4. **Back up after the switch (B1).** The key custodian exports a new key
    bundle. It now wraps the new CA key and the unchanged execution key
@@ -492,13 +492,13 @@ With managed IPv4 forwarding, roll it back while the services are inactive and
 ([managed forwarding](../operator/uninstall.md#managed-ipv4-forwarding)):
 
 ```sh
-vmctl node network-recover --config /etc/agents-cloud-services/network.json
+shapebox node network-recover --config /etc/agents-cloud-services/network.json
 # {"status":"rolled_back","scope":"owned_same_boot_forwarding"}
 systemctl stop agents-cloud-network.service
 systemctl is-active agents-cloud-network.service    # must print: inactive
 ```
 
-`network-recover` takes only `--config` (`cmd/vmctl/services.go:28-35`). After a
+`network-recover` takes only `--config` (`cmd/shapebox/services.go:28-35`). After a
 reboot, the rollback is outside its contract. Stop and escalate. This page does
 not cover that case.
 
@@ -583,12 +583,12 @@ workspace. This is read from the source and not yet observed on a host (the
 ### 5.2 New ticket, new inputs with the new `ca.pem`
 
 ```sh
-vmctl user enrollment-ticket --origin ORIGIN --ca-file CA --state-dir PROFILE \
+shapebox user enrollment-ticket --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --pool POOL --request NAME --ttl-seconds 600 --output /ABSOLUTE/PRIVATE/node.ticket
 ```
 
 The output carries `reserved_node_id` ([enrollment](../operator/nodes.md#enrollment);
-flags at `cmd/vmctl/user_onboarding.go:36-38`). Then, in the host's installer
+flags at `cmd/shapebox/user_onboarding.go:36-38`). Then, in the host's installer
 inputs:
 
 - copy the **new** `ca.pem` to the file the node configuration names as
@@ -605,13 +605,13 @@ it, not with the node CA ([design](../design/authority-key-rotation.md) §1.2).
 ### 5.3 Plan, check the plan, apply
 
 ```sh
-vmctl node service-plan --config /etc/agents-cloud-input/services.json --output /etc/agents-cloud-input/service-plan-ops36.json
+shapebox node service-plan --config /etc/agents-cloud-input/services.json --output /etc/agents-cloud-input/service-plan-ops36.json
 jq -r .node_ca.sha256 /etc/agents-cloud-input/service-plan-ops36.json   # must equal: sha256sum NEW_DIR/ca.pem
-vmctl node service-apply --plan /etc/agents-cloud-input/service-plan-ops36.json
+shapebox node service-apply --plan /etc/agents-cloud-input/service-plan-ops36.json
 ```
 
 `service-plan` takes `--config` and a new `--output`, and `service-apply`
-takes only `--plan` (`cmd/vmctl/services.go:38-61`). The plan pins the node CA
+takes only `--plan` (`cmd/shapebox/services.go:38-61`). The plan pins the node CA
 file by the SHA-256 of its bytes (`internal/serviceinstall/plan.go:75`,
 `internal/installer/applyplan.go:74`). **Check that hash before you apply.** A
 plan that still carries the old CA enrolls a node that pins the old CA. Its
@@ -630,7 +630,7 @@ Review the rest of the plan as for a first install
 
 ### 5.4 Verify the host
 
-- `vmctl user nodes …` lists the new node ID with a current heartbeat. The old
+- `shapebox user nodes …` lists the new node ID with a current heartbeat. The old
   ID is `Revoked`.
 - On the host, the node's pin is the new CA. `identity.json` also holds the
   node's private key, so print only this field:
@@ -654,7 +654,7 @@ Once a qualified node with the original pinned artifacts and a publication
 destination is Ready, restore each evacuated publication:
 
 ```sh
-vmctl user publication-restore … --project P --publication PUB --request NAME
+shapebox user publication-restore … --project P --publication PUB --request NAME
 ```
 
 Admission picks a qualified target and creates a fresh machine
@@ -663,12 +663,12 @@ collection of tombstones that a revoked node was assigned to, now that a
 surviving node exists:
 
 ```sh
-vmctl user publication-collection-reassign … --project P --publication PUB \
+shapebox user publication-collection-reassign … --project P --publication PUB \
   --to-node NEW_NODE_ID --source-disposition source_revoked --request NAME
 ```
 
 ([collector lost](../operator/publications.md#collection-when-the-collector-node-is-lost);
-flags at `cmd/vmctl/user.go:105-106`.)
+flags at `cmd/shapebox/user.go:105-106`.)
 
 ## 6. After the last host
 
@@ -691,7 +691,7 @@ flags at `cmd/vmctl/user.go:105-106`.)
    ([nodes](../operator/nodes.md#node-ca-rotation)):
 
    ```sh
-   vmctl user node-ca-rotation retire --origin ORIGIN --ca-file CA --state-dir PROFILE \
+   shapebox user node-ca-rotation retire --origin ORIGIN --ca-file CA --state-dir PROFILE \
      --ca-cert OLD_CA.pem --confirm OLD_CA_DER_SHA256
    ```
 

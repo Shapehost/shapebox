@@ -30,7 +30,7 @@ const CertificateLifetime = time.Hour
 // Node CA validity in calendar years from creation (OPS-05 K3, OPS-36; owner
 // decision 2026-12-05). The default applies only to CAs created from now on:
 // an existing CA keeps the NotAfter in its certificate file, which nothing
-// rewrites. The bounds are what vmctl node-ca-init --validity-years accepts.
+// rewrites. The bounds are what shapebox node-ca-init --validity-years accepts.
 const (
 	DefaultCAValidityYears = 3
 	MinCAValidityYears     = 1

@@ -19,7 +19,7 @@ import (
 // delete machines, dispose of checkpoints, snapshots and publications) is
 // done or its loss accepted, and that the node is cordoned. Never enrolled:
 // the operator attests that the unredeemed ticket was cancelled with
-// `vmctl user enrollment-ticket-cancel --reason withdrawn`, and names the
+// `shapebox user enrollment-ticket-cancel --reason withdrawn`, and names the
 // ticket and its reserved node ID.
 type Decision struct {
 	Version            int    `json:"version"`

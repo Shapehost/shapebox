@@ -3,7 +3,7 @@
 package nodeclient
 
 // SEC-90 slice 4. The node agent reads its host-stack baseline below the
-// state directory it pinned (readHostStackBaseline), and the root vmctl
+// state directory it pinned (readHostStackBaseline), and the root shapebox
 // node trust-stage tool pins the agent's state directory and the directory
 // of node-ca.pem once per run and reads identity.json, the rebind record
 // and node-ca.pem, and writes the rebind record and node-ca.pem

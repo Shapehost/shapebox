@@ -67,7 +67,7 @@ copy leak or the cause of resume 13's failure. The private receipt remains in
 
 ## Delivery, repair and size limits
 
-Operator admission uses `vmctl user checkpoint-ordinary-resume-cleanup` with a
+Operator admission uses `shapebox user checkpoint-ordinary-resume-cleanup` with a
 protected input containing `disposal_operation_id` and `helper_sha256`.
 `checkpoint-ordinary-resume-cleanup-repair` additionally selects an actually issued
 prior execution through `cleanup_operation_id` and `prior_execution_sha256`.

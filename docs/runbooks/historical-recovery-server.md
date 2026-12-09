@@ -80,7 +80,7 @@ failure flag; this is not fresh process/listener absence proof. Before startup:
    procedure if required.
 5. Start only the reviewed `control-plane --historical-recovery --config` with that
    protected configuration and original loopback origin. Verify health and normal
-   authenticated `vmctl user session` using the retained state directory and CA.
+   authenticated `shapebox user session` using the retained state directory and CA.
    Run explicit selected commands through the stopped-node delivery wrapper; retain
    `/etc/agents-cloud-services/node.json` and its `LoadCredential` inputs. The
    installer binds `/var/lib/agents-cloud/service-agent` to

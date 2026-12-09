@@ -3,7 +3,7 @@
 #
 # Runs inside ONE disposable golang:1.27.3 container (the lab runner,
 # labci-run.sh with LABCI_PG=1), against the runner's own throwaway PostgreSQL
-# 16. It builds control-plane, vmctl, node-agent and control-plane-recovery
+# 16. It builds control-plane, shapebox, node-agent and control-plane-recovery
 # from this checkout, starts a real control plane over TLS on 127.0.0.1, and
 # enrolls real node-agent processes (heartbeat/rotation identity only: no
 # helper, no runtime, no systemd, no VMs). Then it walks the runbook's steps
@@ -79,7 +79,7 @@ stop_cp() { [ -n "$CPPID" ] && kill -TERM "$CPPID" 2>/dev/null && wait "$CPPID" 
 refused_cp() { timeout 20 "$B/control-plane" --config "$2"; local rc=$?; [ $rc -eq 124 ] && echo "control plane kept running (started)"; [ $rc -ne 124 ] && [ $rc -ne 0 ]; }
 # starts_cp FILE: the control plane must still run after 15 s (timeout's 124)
 starts_cp() { timeout 15 "$B/control-plane" --config "$1"; local rc=$?; echo "exit $rc"; [ $rc -eq 124 ]; }
-vm() { "$B/vmctl" user "$@" --origin "$ORIGIN" --ca-file "$D/tls/server-ca.pem" --state-dir "$D/admin"; }
+vm() { "$B/shapebox" user "$@" --origin "$ORIGIN" --ca-file "$D/tls/server-ca.pem" --state-dir "$D/admin"; }
 cfg() { # FILE ACTIVE_DIR [VERIFY_ONLY...]
   local file=$1 active=$2; shift 2
   local verify="" sep=""
@@ -143,13 +143,13 @@ note "postgres-bin=${PGBIN:-none} openssl=$(command -v openssl || echo none)"
 check p0-tools "PostgreSQL 16 client tools and openssl are present" "/usr/lib/postgresql/16/bin yes yes" "${PGBIN:-none} $([ -x "$PGBIN/psql" ] && echo yes || echo no) $(command -v openssl >/dev/null && echo yes || echo no)"
 (cd "$SRC" && export CGO_ENABLED=0 GOTOOLCHAIN=local &&
   go build -trimpath -o "$B/control-plane" ./cmd/control-plane &&
-  go build -trimpath -o "$B/vmctl" ./cmd/vmctl &&
+  go build -trimpath -o "$B/shapebox" ./cmd/shapebox &&
   go build -trimpath -o "$B/node-agent" ./cmd/node-agent &&
   go build -trimpath -o "$B/control-plane-recovery" ./cmd/control-plane-recovery &&
   go build -trimpath -o "$B/drill-tool" scripts/lab/ops36_node_ca_drill_tool.go) || { echo "build failed"; exit 1; }
 "$B/drill-tool" tls "$D/tls"
 printf '%s\n' "$DSN" >"$D/etc/db-url"; chmod 600 "$D/etc/db-url"
-step p0-exec-key ok "execution key (vmctl execution-key-init)" -- "$B/vmctl" execution-key-init --key-file "$D/etc/exec.key"
+step p0-exec-key ok "execution key (shapebox execution-key-init)" -- "$B/shapebox" execution-key-init --key-file "$D/etc/exec.key"
 # The product's node-ca-init makes CAs of whole years (three by default since
 # OPS-05 K3; --validity-years 1 to 3). The drill's "old" CA is
 # the same shape with a 3-hour lifetime, so the alert path is visible.
@@ -158,7 +158,7 @@ step p0-exec-key ok "execution key (vmctl execution-key-init)" -- "$B/vmctl" exe
 read -r OLD_PEM OLD_DER OLD_NOTAFTER < <("$B/drill-tool" hash "$D/old-ca/ca.pem")
 note "old CA pem=$OLD_PEM der=$OLD_DER not_after=$OLD_NOTAFTER"
 cfg "$CONFIG" "$D/old-ca"
-step p0-bootstrap ok "vmctl bootstrap (applies migrations)" -- "$B/vmctl" bootstrap --config "$CONFIG" --token-file "$D/admin-bootstrap-token" --ttl 15m
+step p0-bootstrap ok "shapebox bootstrap (applies migrations)" -- "$B/shapebox" bootstrap --config "$CONFIG" --token-file "$D/admin-bootstrap-token" --ttl 15m
 PW=$(od -An -N18 -tx1 /dev/urandom | tr -d ' \n')
 printf '%s\n' "$PW" >"$D/admin-password"
 printf '{"token":"%s","email":"ops36-admin@example.test","password":"%s","project":"ops36"}' "$(tr -d '\n' <"$D/admin-bootstrap-token")" "$PW" >"$D/admin-bootstrap.json"
@@ -172,7 +172,7 @@ if [ "${OPS36_SKIP_CLIFF:-0}" != 1 ]; then
   check s1-cliff-can-issue-before "can_issue gauge before the cliff" 1 "$(metric agents_cloud_node_ca_can_issue_node_certificate)"
   # Admin session while the CP is up (it is reused for the whole drill).
   step p0-admin-redeem ok "redeem the bootstrap (POST /v1/bootstrap)" -- curl -sf --cacert "$D/tls/server-ca.pem" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' --data-binary @"$D/admin-bootstrap.json" -o /dev/null "$ORIGIN/v1/bootstrap"
-  step p0-admin-login ok "vmctl user login" -- "$B/vmctl" user login --origin "$ORIGIN" --ca-file "$D/tls/server-ca.pem" --state-dir "$D/admin" --email ops36-admin@example.test --password-stdin <"$D/admin-password"
+  step p0-admin-login ok "shapebox user login" -- "$B/shapebox" user login --origin "$ORIGIN" --ca-file "$D/tls/server-ca.pem" --state-dir "$D/admin" --email ops36-admin@example.test --password-stdin <"$D/admin-password"
   for _ in $(seq 240); do [ "$(metric agents_cloud_node_ca_can_issue_node_certificate)" = 0 ] && break; sleep 1; done
   check s1-cliff-can-issue-after "can_issue gauge at NotAfter - 1h" 0 "$(metric agents_cloud_node_ca_can_issue_node_certificate)"
   note "remaining_seconds at the cliff: $(metric agents_cloud_node_ca_remaining_seconds)"
@@ -192,7 +192,7 @@ cfg "$CONFIG" "$D/old-ca"
 step p0-start-old ok "control plane on the old CA" -- start_cp old
 if [ "${OPS36_SKIP_CLIFF:-0}" = 1 ]; then
   step p0-admin-redeem ok "redeem the bootstrap" -- curl -sf --cacert "$D/tls/server-ca.pem" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' --data-binary @"$D/admin-bootstrap.json" -o /dev/null "$ORIGIN/v1/bootstrap"
-  step p0-admin-login ok "vmctl user login" -- "$B/vmctl" user login --origin "$ORIGIN" --ca-file "$D/tls/server-ca.pem" --state-dir "$D/admin" --email ops36-admin@example.test --password-stdin <"$D/admin-password"
+  step p0-admin-login ok "shapebox user login" -- "$B/shapebox" user login --origin "$ORIGIN" --ca-file "$D/tls/server-ca.pem" --state-dir "$D/admin" --email ops36-admin@example.test --password-stdin <"$D/admin-password"
 fi
 check s1-prefix-old "authority_key_info names the old CA (PEM-file hash prefix)" "${OLD_PEM:0:12}" "$(nodeca_prefix)"
 contains s1-warning-old "startup warning for a CA under 60 days" "$O/cp-old.log" "Warning: node CA ${OLD_PEM:0:12} expires in 0 days"
@@ -226,8 +226,8 @@ fi
 cp -p "$CONFIG" "$CONFIG.pre-ops36"
 
 #### §2.4 new CA ###############################################################
-step s24-node-ca-init ok "§2.4 vmctl node-ca-init --directory NEW_DIR" -- "$B/vmctl" node-ca-init --directory "$D/new-ca"
-step s24-node-ca-init-exists fail "node-ca-init refuses an existing directory" -- "$B/vmctl" node-ca-init --directory "$D/new-ca"
+step s24-node-ca-init ok "§2.4 shapebox node-ca-init --directory NEW_DIR" -- "$B/shapebox" node-ca-init --directory "$D/new-ca"
+step s24-node-ca-init-exists fail "node-ca-init refuses an existing directory" -- "$B/shapebox" node-ca-init --directory "$D/new-ca"
 refusal s24-node-ca-init-exists "issuer directory must not already exist"
 read -r NEW_PEM NEW_DER NEW_NOTAFTER < <("$B/drill-tool" hash "$D/new-ca/ca.pem")
 note "new CA pem=$NEW_PEM der=$NEW_DER not_after=$NEW_NOTAFTER; modes $(stat -c '%a %n' "$D/new-ca" "$D/new-ca"/* | tr '\n' ' ')"
@@ -346,7 +346,7 @@ check s54-issuer "§5.4 node_certificates.issuer_sha256 = new DER hash" "$NEW_DE
 step s54-rotate ok "§5.4 the re-enrolled node rotates under the new CA" -- agent rotate A2
 T0=$(ts); start_agent A2
 step s54-heartbeat ok "§5.4 the re-enrolled node heartbeats" -- wait_heartbeat "$NEWA" "$T0"
-step s54-nodes ok "§5.4 vmctl user nodes" -- vm nodes
+step s54-nodes ok "§5.4 shapebox user nodes" -- vm nodes
 # Negative: a plan that still carries the old CA after the switch.
 WRONG=$(ticket D ops36-node-D)
 node_cfg D "$D/old-ca/ca.pem" "$WRONG"
@@ -424,7 +424,7 @@ if [ -n "$PGBIN" ] && [ -x "$PGBIN/psql" ]; then
   tcfg "$T/etc/target.json" "$T/keys/ca.pem" "$T/keys/ca-key.pem"
   step s7-restore ok "fenced restore of B2" -- "$B/control-plane-recovery" restore --backup "$D/backups/B2" --target-config "$T/etc/target.json" --postgres-bin "$PGBIN" --mode fenced --source-execution-key retained
   step s7-target-start ok "the restored target starts" -- starts_cp "$T/etc/target.json"
-  step s7-node-ca-init ok "§7 new CA for the target" -- "$B/vmctl" node-ca-init --directory "$T/n2"
+  step s7-node-ca-init ok "§7 new CA for the target" -- "$B/shapebox" node-ca-init --directory "$T/n2"
   tcfg "$T/etc/t-ops36.json" "$T/n2/ca.pem" "$T/n2/ca-key.pem" "$T/keys/ca.pem"
   step s7-switch ok "§7 switch with the receipt's CA verify-only starts" -- starts_cp "$T/etc/t-ops36.json"
   tcfg "$T/etc/t-drop.json" "$T/n2/ca.pem" "$T/n2/ca-key.pem"
@@ -443,8 +443,8 @@ fi
 # here, never staged) is the named exclusion, and A2 moves to the successor at
 # its next rotation with no revocation or re-enrollment.
 A2N=$D/nodes/A2
-tstage() { "$B/vmctl" node trust-stage --node-ca-file "$A2N/node-ca.pem" --state-dir "$A2N/state" "$@"; }
-step k3-node-ca-init ok "K3 successor CA (node-ca-init)" -- "$B/vmctl" node-ca-init --directory "$D/k3-ca"
+tstage() { "$B/shapebox" node trust-stage --node-ca-file "$A2N/node-ca.pem" --state-dir "$A2N/state" "$@"; }
+step k3-node-ca-init ok "K3 successor CA (node-ca-init)" -- "$B/shapebox" node-ca-init --directory "$D/k3-ca"
 read -r K3_PEM K3_DER K3_NOTAFTER < <("$B/drill-tool" hash "$D/k3-ca/ca.pem")
 note "K3 successor pem=$K3_PEM der=$K3_DER not_after=$K3_NOTAFTER"
 cfg "$D/etc/k3-staged.json" "$D/new-ca" "$D/k3-ca/ca.pem"

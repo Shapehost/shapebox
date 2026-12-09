@@ -666,7 +666,7 @@ func (s *Store) CutOverNodeCA(ctx context.Context, actor, fromCASHA256, toCASHA2
 // ErrNodeCACutoverNotRecorded and ErrNodeCASourceNotActive are the startup
 // refusals of CheckNodeCARotationConfiguration.
 var (
-	ErrNodeCACutoverNotRecorded = errors.New("node CA configuration has the staged successor as the active CA, but no cut-over is recorded; run vmctl user node-ca-rotation cutover with the staged configuration first")
+	ErrNodeCACutoverNotRecorded = errors.New("node CA configuration has the staged successor as the active CA, but no cut-over is recorded; run shapebox user node-ca-rotation cutover with the staged configuration first")
 	ErrNodeCANotInRotation      = errors.New("node CA configuration has an active CA that is neither the rotation's source nor, after cut-over, its successor; restart with the rotation's configuration or retire the staged CA to abandon it")
 )
 

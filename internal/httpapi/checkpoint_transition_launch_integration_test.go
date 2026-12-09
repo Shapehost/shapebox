@@ -81,7 +81,7 @@ func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
 	c := admitted.Checkpoint.Command
 	q := *c.CheckpointTransition
 	// The operator selects the launch from the saved admission bytes alone
-	// (`vmctl checkpoint command-hash`); the node's selection must accept it.
+	// (`shapebox checkpoint command-hash`); the node's selection must accept it.
 	printed, e := userclient.CheckpointCommandHash("transition-resume", body)
 	if e != nil || printed.CheckpointID != admitted.Checkpoint.CheckpointID || printed.OperationID != c.OperationID || printed.NodeID != evidence.NodeID || printed.NodeCommand != "checkpoint-transition-resume" {
 		t.Fatal("printed transition selection", printed, e)
