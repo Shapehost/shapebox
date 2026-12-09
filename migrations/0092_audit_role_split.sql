@@ -6,7 +6,7 @@
 -- can switch them off for its session. While the control plane logs in as
 -- the owner, the triggers therefore stop only application bugs. With the
 -- split, a separate owner (migration) role owns every table, trigger and
--- function and applies the migrations (`shapebox db migrate`), and the control
+-- function and applies the migrations (`vmctl db migrate`), and the control
 -- plane logs in as a runtime role that may only append audit events and
 -- advance the chain head.
 --
@@ -19,7 +19,7 @@
 -- only forward); schema_migrations and release_security_floor SELECT only;
 -- no TRUNCATE, REFERENCES or TRIGGER on any table and no CREATE on the
 -- schema. A restore (pg_restore --no-privileges) drops every grant, and the
--- next `shapebox db migrate` writes them again.
+-- next `vmctl db migrate` writes them again.
 --
 -- What this migration does: no role but the owner may hold a privilege on
 -- the audit tables through PUBLIC. PostgreSQL grants PUBLIC nothing on a new
