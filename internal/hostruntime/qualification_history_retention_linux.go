@@ -84,6 +84,13 @@ func openQualificationHistoryPool(network string) (*os.File, error) {
 	return qualificationHistoryDir(d)
 }
 
+// qualificationHistoryLockedHook is test-only: when set, the qualification
+// history prune calls it after it locked the lane workspace and before it
+// pins the workspace it locked, so a test can move the locked workspace away
+// inside the call (TestSEC90Slice5PruneActsBelowLockedWorkspace). It is nil
+// in production and never configured from the environment.
+var qualificationHistoryLockedHook func()
+
 // pruneQualificationHistory removes the settled, unreferenced lane operations
 // (qualificationHistoryVictims) from the lane journal and their released
 // qualification allocations from the shared network pool.
@@ -124,6 +131,9 @@ func pruneQualificationHistory(ctx context.Context, lane Profile, root *qualific
 	defer unix.Flock(fd, unix.LOCK_UN)
 	if err = recoveryAdmissionFence(lane); err != nil {
 		return 0, err
+	}
+	if qualificationHistoryLockedHook != nil {
+		qualificationHistoryLockedHook()
 	}
 	// SEC-90: the lane journal is read and edited, and the pool read and
 	// edited, below the directories this prune opened once

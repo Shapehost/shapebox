@@ -801,6 +801,65 @@ func TestSEC90Slice5RunActsBelowLockedWorkspace(t *testing.T) {
 	sec90Holds(t, filepath.Join(moved, operationsJournalName), []string{testID + ".intent.json", testID + ".receipt.json", sec90SmokeFenced + ".fence.json", id + ".intent.json", id + ".receipt.json"})
 }
 
+// SEC-90 slice 5a: the qualification history prune acts below the lane
+// workspace it locked, not one it opens again by path. The locked workspace
+// is moved away between the lock and the pin (qualificationHistoryLockedHook)
+// and a copy takes its path: the prune must remove its victim from the
+// moved journal, leave the copy as it was and make no barrier on it.
+func TestSEC90Slice5PruneActsBelowLockedWorkspace(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	p := newSEC90Prune(t)
+	id, err := p.plant()
+	if err != nil {
+		t.Fatal(err)
+	}
+	victims := []string{id + ".intent.json", id + ".receipt.json"}
+	var want []string
+	for _, name := range sec90DirNames(t, p.h.journal) {
+		if !slices.Contains(victims, name) {
+			want = append(want, name)
+		}
+	}
+	lane := p.h.lane
+	moved := lane + "-locked"
+	var copied map[string]string
+	qualificationHistoryLockedHook = func() {
+		if err := os.Rename(lane, moved); err != nil {
+			t.Error(err)
+			return
+		}
+		sec90CopyTree(t, moved, lane)
+		copied = sec90Tree(t, lane)
+	}
+	defer func() { qualificationHistoryLockedHook = nil }()
+	var n int
+	prune := func() error {
+		var err error
+		n, err = p.prune()
+		return err
+	}
+	if err := sec90NoBarrierAt(t, lane, prune); err != nil {
+		t.Fatal(err)
+	}
+	if n != len(victims) {
+		t.Errorf("pruned %d records, want %d", n, len(victims))
+	}
+	if copied == nil {
+		t.Fatal("the prune did not reach the seam between its lock and its pin")
+	}
+	if got := sec90Tree(t, lane); !maps.Equal(got, copied) {
+		t.Errorf("the copy at the path changed:\n  was %v\n  now %v", copied, got)
+	}
+	sec90Holds(t, filepath.Join(moved, operationsJournalName), want, victims...)
+}
+
+// SEC-90 slice 5a: the prune's lock-to-pin seam is test-only.
+func TestSEC90QualificationHistoryLockedHookSeamIsOnlyInstalledByTests(t *testing.T) {
+	sec90HookSeamOnlyInTests(t, "qualificationHistoryLockedHook")
+}
+
 // SEC-90 slice 5a: every operation closes the descriptors it opens. The
 // garbage collector is off while descriptors are counted, so an *os.File
 // left to its finalizer counts as a leak.
