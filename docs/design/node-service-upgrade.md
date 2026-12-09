@@ -1170,7 +1170,7 @@ at `52e1c54b` (after #757). The citations above §7 keep their own base.
 
 Why now. K2a and K2b ([#700](https://github.com/ccycv/agents-cloud/pull/700),
 [#725](https://github.com/ccycv/agents-cloud/pull/725)) built the CP half of a CA rotation.
-`cutover` stays refused (`internal/enrollment/node_ca_rotation.go:67`) because no node can
+`cutover` stays refused (`internal/enrollment/node_ca_rotation.go:67` at `c6fdae096`) because no node can
 hold two CAs. The interim procedure ([#720](https://github.com/ccycv/agents-cloud/pull/720),
 `docs/runbooks/node-ca-replacement.md`) is the only path. It takes every node out of service
 at the switch. With this amendment, a trust change on an installed node needs neither a drain

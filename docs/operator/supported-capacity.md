@@ -6,8 +6,7 @@ what each limit means and how each will be measured, so that the LW7 numbers
 and the owner's D-06 answers can go straight in. Until they do, **this release
 documents no supported capacity.** Do not size a deployment from this page.
 OPS-02 (a proposed beta blocker) stays open
-([register](../security/findings-register.md#ops-02),
-`docs/security/findings-register.md:1039`).
+([register](../security/findings-register.md#ops-02)).
 
 It answers the M7 exit-gate clause "documented supported capacity"
 (`docs/implementation-tracker.md:558`) once it is filled in. The
@@ -40,7 +39,7 @@ it as G7.3 gap (b) and slice M7-S4.
 | Question | Answer today |
 | --- | --- |
 | Which release? | pending LW7 measurement (LW7 measures release N, installed in LW1) |
-| Which host? | pending LW7 measurement. LW7 measures one **nested-VM** host (lab02) with a test signing key. That is not reference hardware. Reference hardware is LW18 and needs H-HOST (`docs/lab-evidence-plan.md:117`). Whether nested numbers are enough for a *beta* statement is an open owner question (audit, G7.3 gap (d)) |
+| Which host? | pending LW7 measurement. LW7 measures one **nested-VM** host (lab02) with a test signing key. That is not reference hardware. Reference hardware is LW18 and needs H-HOST (`docs/lab-evidence-plan.md:194`). Whether nested numbers are enough for a *beta* statement is an open owner question (audit, G7.3 gap (d)) |
 | Which workload? | pending LW7 measurement. The fixture template, with the soak mix `create 3, stop_start 3, delete 2, snapshot 1, checkpoint_cycle 2, storage_pressure 2` (`docs/runbooks/lab-load-test.md:127`) |
 | How many control-plane processes? | One. Two processes on one database is not a documented layout (`docs/runbooks/lab-load-test.md:52-58`) |
 | How many nodes? | One. Placement and quota across nodes are covered separately in [scheduling capacity evidence](../scheduling-capacity-evidence.md) |

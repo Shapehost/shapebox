@@ -56,7 +56,7 @@ Legend for the **Record** column:
 
 **Actor** says whether the record names the authenticated user or node. A durable
 row is still not tamper-evident: the CP database role owns every table. The CP applies its
-own migrations at startup (`docs/operator/install.md:63`), and the Compose database user is
+own migrations at startup (`docs/operator/install.md:73`), and the Compose database user is
 the PostgreSQL superuser (`packaging/compose.yaml:28`). Insert-only triggers such as
 `checkpoint_transition_policy_immutable` (`migrations/0050_checkpoint_transition_preparation.sql:12`)
 stop application bugs, not the role that owns the table.
