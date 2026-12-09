@@ -332,15 +332,32 @@ func stripRequest(h http.Header) {
 	cookies := req.Cookies()
 	h.Del("Cookie")
 	for _, c := range cookies {
-		if !strings.HasPrefix(strings.ToLower(c.Name), "__host-shapebox") && !strings.HasPrefix(strings.ToLower(c.Name), "shapebox") {
+		if !platformCookie(c.Name) {
 			req.AddCookie(c)
 		}
 	}
 }
+// platformCookies are the cookie name prefixes the gateway reserves, matched
+// in any case: a guest can neither set a cookie so named nor receive one.
+// They cover the platform's cookies (__Host-shapebox, __Host-shapebox-oidc,
+// __Host-shapebox-preview, shapebox-dev) and, still reserved after the
+// rename (R6), the pre-rename prefixes, so a browser that kept a cookie of
+// an earlier install never hands it to a guest.
+var platformCookies = [...]string{"__host-shapebox", "shapebox", "__host-agents-", "agents-cloud"}
+
+func platformCookie(name string) bool {
+	lower := strings.ToLower(name)
+	for _, p := range platformCookies {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	return false
+}
 func sanitizeResponse(r *http.Response) error {
 	for _, raw := range r.Header.Values("Set-Cookie") {
 		c, e := http.ParseSetCookie(raw)
-		if e != nil || c.Domain != "" || setCookieDomain(raw) || strings.HasPrefix(strings.ToLower(c.Name), "__host-shapebox") || strings.HasPrefix(strings.ToLower(c.Name), "shapebox") {
+		if e != nil || c.Domain != "" || setCookieDomain(raw) || platformCookie(c.Name) {
 			return errUnavailable
 		}
 	}

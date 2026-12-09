@@ -11,7 +11,7 @@ import (
 
 func reservedCookie(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	return strings.HasPrefix(lower, "__host-shapebox") || strings.HasPrefix(lower, "shapebox")
+	return strings.HasPrefix(lower, "__host-shapebox") || strings.HasPrefix(lower, "shapebox") || strings.HasPrefix(lower, "__host-agents-") || strings.HasPrefix(lower, "agents-cloud")
 }
 
 // FuzzSanitizeResponse feeds a guest's HTTP response head, as the preview

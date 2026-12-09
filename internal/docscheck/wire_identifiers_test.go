@@ -58,6 +58,9 @@ var wireIdentifierAllowed = map[string]map[string]bool{
 	// COMPOSE_PROJECT_NAME=agents-cloud-dev, a compose project, not the cookie
 	// (the compose defaults are rename slice R8, §4.4).
 	"docs/control-plane-compose.md": {"dev cookie": true},
+	// The preview gateway still reserves the pre-rename cookie names; this
+	// test has a guest try to set them and a browser send them.
+	"internal/previewgateway/platform_cookies_test.go": {"cookie": true, "dev cookie": true},
 	// Pinned lab tools speak the names of the builds they were pinned for.
 	// The LW5 fault tools: SHA-256 rows of docs/runbooks/checkpoint-fault-gates.md,
 	// checked by scripts/lab/test_lw5_lab02_pins.py.
