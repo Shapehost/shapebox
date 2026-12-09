@@ -147,7 +147,7 @@ pinned binaries are built from their pinned commits, which this does not change.
   `packaging/control-plane/Dockerfile` (title and source URL). The `Description=` lines and the
   GECOS field moved to R8 (coordinator, 9 Dec 2026): the LW1 release-N install pins
   (`scripts/lab/test_release_n_install_pins.py`) hold the shipped control-plane unit and sysusers
-  file at their M5 digests, and R8 renames those files anyway. The source URL moves with R11.
+  file at their M5/G3 digests, and R8 renames those files anyway. The source URL moves with R11.
 - `LICENSE` has no project name. Nothing to do.
 
 **Proposal: rename now** (R4). No format impact.
@@ -310,7 +310,7 @@ images branded from day one.
 | Repository | `github.com/ccycv/agents-cloud`, private | Owner creates the Shape.host org and transfers the repository with its name set to the slug from Q1. GitHub keeps issues, PRs and history and redirects the old URL while no new repository takes the old path |
 | PR and blob links | 3,010 `…/agents-cloud/pull/N` links, most in historical reports | Keep in historical docs (the redirect serves them). Rewrite in live docs after the transfer (R11), mechanical |
 | Go module | see §4.1 | No redirect needed |
-| Container images | built locally; compose takes the image from `AGENTS_CONTROL_PLANE_IMAGE` | When images are published: `ghcr.io/<org>/shapebox-control-plane`. The Dockerfile source label changes in R4 |
+| Container images | built locally; compose takes the image from `AGENTS_CONTROL_PLANE_IMAGE` | When images are published: `ghcr.io/<org>/shapebox-control-plane`. The Dockerfile source label changes with the repository URL in R11 |
 | Domains | none owned for the product; the preview domain (N4) is still open | Owner checks the domains in §9; N4 may now take a Shape.host name |
 | `SECURITY.md` reporting URL | names the repository | R11, after the transfer |
 
