@@ -204,6 +204,9 @@ class MockedOpenSSL(unittest.TestCase):
                     self.run_verify(self.encode(manifest(**overrides)))
         with self.assertRaisesRegex(ValueError, 'mismatch'):
             self.run_verify(self.encode(manifest()), companion=b'changed')
+        # An empty companion matching an empty entry is refused by the bound itself.
+        with self.assertRaisesRegex(ValueError, 'verifier bounds'):
+            self.run_verify(self.encode(manifest(files=[entry(size=0, sha256=hashlib.sha256(b'').hexdigest())])), companion=b'')
         # The bounds are inclusive: 64 entries.
         bound = [entry(path='share/f%d' % i) for i in range(63)] + [entry()]
         self.run_verify(self.encode(manifest(files=bound)))

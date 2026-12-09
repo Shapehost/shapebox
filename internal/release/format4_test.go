@@ -157,3 +157,27 @@ func TestFormat4CannotBeLoweredUnderItsSignature(t *testing.T) {
 		}
 	}
 }
+
+// The compatibility record is read only at share/shapebox/compat.json. A format-4
+// release carrying a valid record at the pre-rename path has no record: the file is
+// an ordinary signed entry, the receipt omits compat, and extraction publishes it
+// verbatim.
+func TestFormat4IgnoresThePreRenameCompatPath(t *testing.T) {
+	const oldPath = "share/" + preRenameProduct + "/compat.json"
+	f := multiFileFixture(t, []releaseFile{{"bin/node-agent", 0755, []byte("node agent\n")}, {oldPath, 0644, []byte(compatGolden)}})
+	want := Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
+	if _, record, e := VerifyWithCompat(context.Background(), f.mp, f.sp, f.ap, f.pub, want); e != nil || record != nil {
+		t.Fatal("pre-rename compat path read as the record", record, e)
+	}
+	dest := filepath.Join(protectedTestParent(t), "release")
+	_, record, e := ExtractWithCompat(context.Background(), f.mp, f.sp, f.ap, f.pub, want, dest)
+	if e != nil || record != nil {
+		t.Fatal("extract read the pre-rename compat path", record, e)
+	}
+	if b, e := os.ReadFile(filepath.Join(dest, oldPath)); e != nil || string(b) != compatGolden {
+		t.Fatal("ordinary entry not published", e)
+	}
+	if _, e := os.Lstat(filepath.Join(dest, CompatPath)); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("record appeared at the format-4 path", e)
+	}
+}
