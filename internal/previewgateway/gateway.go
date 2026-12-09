@@ -337,6 +337,7 @@ func stripRequest(h http.Header) {
 		}
 	}
 }
+
 // platformCookies are the cookie name prefixes the gateway reserves, matched
 // in any case: a guest can neither set a cookie so named nor receive one.
 // They cover the platform's cookies (__Host-shapebox, __Host-shapebox-oidc,
