@@ -136,7 +136,10 @@ func fixture(t *testing.T) (Options, runner) {
 			}
 			for i, a := range args {
 				if a == "-o" {
-					return nil, os.WriteFile(args[i+1], []byte("ELF-fixture-"+args[len(args)-1]), 0700)
+					// The bytes name the archive binary (as before R3, so the pre-U1
+					// golden archive stays byte-identical); the package built is recorded.
+					fixtureBuilt[args[i+1]] = args[len(args)-1]
+					return nil, os.WriteFile(args[i+1], []byte("ELF-fixture-./cmd/"+filepath.Base(args[i+1])), 0700)
 				}
 			}
 		}
@@ -144,13 +147,13 @@ func fixture(t *testing.T) (Options, runner) {
 		return nil, nil
 	}
 	fixtureBuildInfo = func(path string) (*debug.BuildInfo, error) {
-		// The fake build writes "ELF-fixture-./cmd/<dir>", so the build info names the
-		// package that was really built, not the archive name (bin/vmctl is cmd/shapebox).
-		built, e := os.ReadFile(path)
-		if e != nil || !bytes.HasPrefix(built, []byte("ELF-fixture-./cmd/")) {
+		// The build info names the package that was really built, not the archive
+		// name (bin/vmctl is built from cmd/shapebox, rename slice R3).
+		pkg, ok := fixtureBuilt[path]
+		if !ok {
 			return nil, errors.New("fixture binary not built by the fake go build")
 		}
-		return &debug.BuildInfo{GoVersion: GoVersion, Path: fixtureMain + "/" + strings.TrimPrefix(string(built), "ELF-fixture-./"), Main: debug.Module{Path: fixtureMain, Version: "(devel)"}, Deps: []*debug.Module{sf.dep}}, nil
+		return &debug.BuildInfo{GoVersion: GoVersion, Path: fixtureMain + "/" + strings.TrimPrefix(pkg, "./"), Main: debug.Module{Path: fixtureMain, Version: "(devel)"}, Deps: []*debug.Module{sf.dep}}, nil
 	}
 	old := readBuildInfo
 	readBuildInfo = fixtureBuildInfo
@@ -159,6 +162,9 @@ func fixture(t *testing.T) (Options, runner) {
 }
 
 var fixtureBuildInfo func(string) (*debug.BuildInfo, error)
+
+// fixtureBuilt maps each fake go build output path to the package it was asked to build.
+var fixtureBuilt = map[string]string{}
 
 func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 	o, run := fixture(t)
@@ -215,8 +221,16 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 		}
 		if entry == "bin/vmctl" {
 			// R3: the CLI is built from cmd/shapebox; its archive name stays until format 4 (R5).
-			if string(data) != "ELF-fixture-./cmd/shapebox" {
-				t.Fatalf("bin/vmctl built from %q, want ./cmd/shapebox", data)
+			n := 0
+			for out, pkg := range fixtureBuilt {
+				if strings.HasSuffix(out, "/bin/vmctl") {
+					if n++; pkg != "./cmd/shapebox" {
+						t.Fatalf("bin/vmctl built from %q, want ./cmd/shapebox", pkg)
+					}
+				}
+			}
+			if n == 0 {
+				t.Fatal("bin/vmctl was not built")
 			}
 			comp, _ := os.ReadFile(a.Companion)
 			if !bytes.Equal(data, comp) {
