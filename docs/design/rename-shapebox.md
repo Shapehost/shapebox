@@ -62,7 +62,7 @@ Two facts shape the whole plan:
 - **Nothing deployed must carry over.** No production install exists. lab02 is torn down and
   lab01 is off; both were M5 lab installs whose records are historical. The
   [node service upgrade design](node-service-upgrade.md) already states that a rename release is a
-  reinstall, not an upgrade (`docs/design/node-service-upgrade.md:1154`, INS-01 Q7). This plan
+  reinstall, not an upgrade (`docs/design/node-service-upgrade.md:1155`, INS-01 Q7). This plan
   asks the owner to confirm that for the control plane as well (Q3). If it holds, no class needs
   a compatibility shim, dual-accept code or a data migration.
 - **The name is part of signed and hashed formats.** 122 distinct `agents-cloud/<name>/vN`
@@ -156,9 +156,9 @@ pinned binaries are built from their pinned commits, which this does not change.
 
 | Item | Where | Signed? |
 |---|---|---|
-| Archive name `agents-cloud-<v>-linux-amd64.tar.gz` and the manifest and signature file names | `internal/releasebuild/build.go:303` | names only |
-| Manifest `product: "agents-cloud"` | `internal/releasebuild/build.go:318`, checked at `internal/release/manifest.go:114` | **yes**, a signed field |
-| Manifest domain `agents-cloud/release-manifest/v1` | `internal/release/manifest.go:21` | **yes**, the signature domain separator |
+| Archive name `agents-cloud-<v>-linux-amd64.tar.gz` and the manifest and signature file names | `internal/releasebuild/build.go:303-304` | names only |
+| Manifest `product: "agents-cloud"` | `internal/releasebuild/build.go:319`, checked at `internal/release/manifest.go:152` | **yes**, a signed field |
+| Manifest domain `agents-cloud/release-manifest/v1` | `internal/release/manifest.go:41` | **yes**, the signature domain separator |
 | `share/agents-cloud/compat.json` | `internal/release/compat.go:20` | a signed manifest entry path |
 | `share/systemd/agents-cloud-*.service`, `share/sysusers.d/agents-cloud-control-plane.conf` | `internal/releasebuild/build.go:41` | signed manifest entry paths |
 | SBOM document name, namespace and creator | `internal/releasebuild/sbom.go:195` | covered by the manifest |

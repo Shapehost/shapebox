@@ -27,9 +27,9 @@ import (
 
 const GoVersion = "go1.27.3"
 
-// names lists every shipped binary, in archive order. control-plane-recovery is the
-// operator backup/restore tool for a whole control-plane installation.
-var names = []string{"control-plane", "control-plane-recovery", "guest-agent", "node-agent", "vmctl"}
+// names lists every shipped binary, in archive order, each built from cmd/<name>.
+// control-plane-recovery is the operator backup/restore tool for a whole control plane.
+var names = []string{"control-plane", "control-plane-recovery", "guest-agent", "node-agent", "shapebox"}
 
 // packagedFile is a reviewed, tracked non-executable file shipped verbatim in the
 // archive. Source paths are relative to the clean repository root.
@@ -48,14 +48,14 @@ var packaged = []packagedFile{
 const maxPackagedBytes = 64 << 10
 
 // Options.Compat names a tracked, repository-relative compatibility declaration
-// (compat.go). Empty ships no share/agents-cloud/compat.json, as before slice U1.
-// Options.ManifestFormat selects the signed manifest format: 0 (the default) is
-// release.FormatLicense, which makes the verifier require the per-binary SBOMs and
-// LICENSE, NOTICE and THIRD_PARTY_NOTICES (owner decision 2026-12-06, after the M5
-// track closed); release.FormatSBOM requires only the SBOMs and 1 neither. Every
-// format ships all of them, so the archive bytes do not depend on the format. A
-// format-2 or format-3 release needs scripts/release/verify-bootstrap-v3.py: the
-// pinned verify-bootstrap.py accepts only format 1.
+// (compat.go). Empty ships no share/shapebox/compat.json.
+// Options.ManifestFormat selects the signed manifest format. The only one is
+// release.Format (4, rename slice R5): product shapebox, domain
+// shapebox/release-manifest/v1, with the per-binary SBOMs and LICENSE, NOTICE and
+// THIRD_PARTY_NOTICES required. 0 means release.Format. Formats 1-3 (agents-cloud
+// releases) are refused: build them with release-build at a pre-rename commit. A
+// format-4 release needs scripts/release/verify-bootstrap-v4.py; the pinned
+// verify-bootstrap.py and verify-bootstrap-v3.py accept only formats 1-3.
 type Options struct {
 	Repository, OutputDir, Version, SigningKeyFile, GoBinary, Compat string
 	ManifestFormat                                                   int
@@ -156,11 +156,11 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if len(o.Version) > 128 || !regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`).MatchString(o.Version) {
 		return fail("invalid release version")
 	}
-	format := release.FormatLicense
+	// 0 is the default. Formats 1-3 are pre-rename releases: build one with
+	// release-build at a pre-rename commit. Every manifest is signed as
+	// release.Format.
 	switch o.ManifestFormat {
-	case 0:
-	case 1, release.FormatSBOM, release.FormatLicense:
-		format = o.ManifestFormat
+	case 0, release.Format:
 	default:
 		return fail("unsupported manifest format")
 	}
@@ -250,7 +250,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	infos := make([]binaryInfo, 0, len(names))
 	for _, name := range names {
 		path := filepath.Join(stage, "bin", name)
-		if _, e = run(ctx, goBinary, []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", path, "./cmd/" + sourceDir(name)}, env, repo); e != nil {
+		if _, e = run(ctx, goBinary, []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", path, "./cmd/" + name}, env, repo); e != nil {
 			return fail("release binary build failed")
 		}
 		st, e := os.Lstat(path)
@@ -300,7 +300,8 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e != nil || after != head {
 		return fail("source changed during release build")
 	}
-	archiveName := "agents-cloud-" + o.Version + "-linux-amd64.tar.gz"
+	base := archiveBase(o.Version)
+	archiveName := base + ".tar.gz"
 	archivePath := filepath.Join(output, archiveName)
 	if e = writeArchive(archivePath, stage, entries); e != nil {
 		return fail("release archive failed")
@@ -315,7 +316,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e != nil {
 		return fail("release archive hash failed")
 	}
-	m := release.Manifest{Format: format, Product: "agents-cloud", Version: o.Version, SourceCommit: head, GoVersion: GoVersion, OS: "linux", Arch: "amd64", KeyID: keyID, Archive: release.Archive{Name: archiveName, Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}, Files: entries}
+	m := release.Manifest{Format: release.Format, Product: release.Product, Version: o.Version, SourceCommit: head, GoVersion: GoVersion, OS: "linux", Arch: "amd64", KeyID: keyID, Archive: release.Archive{Name: archiveName, Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}, Files: entries}
 	if ctx.Err() != nil {
 		return fail("release build canceled")
 	}
@@ -323,15 +324,14 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e != nil {
 		return fail("release manifest signing failed")
 	}
-	base := "agents-cloud-" + o.Version + "-linux-amd64"
-	result = Result{Archive: archivePath, Manifest: filepath.Join(output, base+".manifest.json"), Signature: filepath.Join(output, base+".manifest.sig"), Companion: filepath.Join(output, base+".vmctl")}
+	result = Result{Archive: archivePath, Manifest: filepath.Join(output, base+".manifest.json"), Signature: filepath.Join(output, base+".manifest.sig"), Companion: filepath.Join(output, base+"."+companion)}
 	if e = exclusive(result.Manifest, raw, 0600); e != nil {
 		return fail("manifest output failed")
 	}
 	if e = exclusive(result.Signature, sig, 0600); e != nil {
 		return fail("signature output failed")
 	}
-	src, e := os.Open(filepath.Join(stage, "bin", "vmctl"))
+	src, e := os.Open(filepath.Join(stage, "bin", companion))
 	if e != nil {
 		return fail("companion unavailable")
 	}
@@ -419,12 +419,12 @@ func writeArchive(path, stage string, entries []release.Entry) error {
 // links the HTTP package that embeds the vendored browser libraries.
 func inspectBinary(ctx context.Context, run runner, goBinary string, env []string, repo, path, name string, size int64, sum string) (binaryInfo, error) {
 	bi, e := readBuildInfo(path)
-	if e != nil || bi == nil || bi.GoVersion != GoVersion || bi.Main.Path == "" || bi.Path != bi.Main.Path+"/cmd/"+sourceDir(name) {
+	if e != nil || bi == nil || bi.GoVersion != GoVersion || bi.Main.Path == "" || bi.Path != bi.Main.Path+"/cmd/"+name {
 		return binaryInfo{}, scFail("embedded build info of %s is unreadable or unexpected", name)
 	}
 	info := binaryInfo{Name: name, Size: size, SHA256: sum, GoVersion: bi.GoVersion, MainPath: bi.Main.Path, Deps: append([]*debug.Module(nil), bi.Deps...)}
 	sort.Slice(info.Deps, func(i, j int) bool { return info.Deps[i].Path < info.Deps[j].Path })
-	out, e := run(ctx, goBinary, []string{"list", "-mod=readonly", "-deps", "-f", "{{.ImportPath}}", "./cmd/" + sourceDir(name)}, env, repo)
+	out, e := run(ctx, goBinary, []string{"list", "-mod=readonly", "-deps", "-f", "{{.ImportPath}}", "./cmd/" + name}, env, repo)
 	if e != nil {
 		return binaryInfo{}, scFail("package list of %s unavailable", name)
 	}
@@ -552,14 +552,14 @@ func readPackaged(repo, source string) ([]byte, error) {
 	return data, nil
 }
 
-// sourceDir names the cmd/ directory a shipped binary is built from. The user CLI is the
-// shapebox command (cmd/shapebox, rename slice R3) but keeps its archive name: bin/vmctl,
-// sbom/vmctl.spdx.json and the <base>.vmctl companion are part of the signed archive
-// layout that scripts/release/verify-bootstrap-v3.py selects by path, so they change only
-// with release format 4 (rename slice R5, docs/design/rename-shapebox.md §4.3.2).
-func sourceDir(name string) string {
-	if name == "vmctl" {
-		return "shapebox"
-	}
-	return name
-}
+// companion is the shipped binary that build also publishes beside the manifest as
+// <base>.<companion>: the verifier that scripts/release/verify-bootstrap-v4.py
+// authenticates (bin/shapebox in the signed manifest) without executing it.
+const companion = "shapebox"
+
+// product is the signed product name, also used in the SBOMs and notices.
+const product = release.Product
+
+// archiveBase is the name of a release's archive, manifest, signature and companion
+// without their suffixes.
+func archiveBase(version string) string { return product + "-" + version + "-linux-amd64" }

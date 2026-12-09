@@ -189,13 +189,13 @@ func buildSBOM(version, commit, licenseID string, b binaryInfo, inv *inventory) 
 	rootID := "SPDXRef-Package-" + idUnsafe.ReplaceAllString(b.Name, "-")
 	doc := spdxDocument{
 		SPDXVersion: "SPDX-2.3", DataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT",
-		Name: "agents-cloud-" + version + "-linux-amd64-" + b.Name,
+		Name: archiveBase(version) + "-" + b.Name,
 		// A reserved .invalid host keeps the namespace unique per binary digest without
 		// inventing a project domain; this is not a resolvable URL.
-		DocumentNamespace: "https://spdx.invalid/agents-cloud/" + version + "/" + b.Name + "/" + b.SHA256,
+		DocumentNamespace: "https://spdx.invalid/" + product + "/" + version + "/" + b.Name + "/" + b.SHA256,
 		CreationInfo: spdxCreationInfo{
 			Created:  sbomCreated,
-			Creators: []string{"Tool: agents-cloud-release-build"},
+			Creators: []string{"Tool: " + product + "-release-build"},
 			Comment:  "Generated from the Go build info embedded in the binary and from vendored-library provenance files in the clean source checkout at " + commit + ". The timestamp is a fixed epoch for reproducibility, not the build time. Licenses are not legal conclusions.",
 		},
 		Relationships: []spdxRelationship{{"SPDXRef-DOCUMENT", "DESCRIBES", rootID}},

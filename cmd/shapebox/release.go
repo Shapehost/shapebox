@@ -77,7 +77,7 @@ func releaseCommand(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("release %s failed: %w", args[0], err)
 	}
-	// compat is omitted for a release without share/agents-cloud/compat.json, so
+	// compat is omitted for a release without share/shapebox/compat.json, so
 	// that receipt is byte-identical to the one before slice U1. Such a release still
 	// verifies, but it can never be a node-service upgrade target
 	// (docs/design/node-service-upgrade.md §3.2).

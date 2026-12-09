@@ -220,13 +220,6 @@ var frozenBackupFormats = map[string]string{
 	"agents-cloud-control-plane-backup-sealed-v1":       "internal/cprecovery/seal.go",
 }
 
-// renamedFormatIDs are agents-cloud identifiers that a later rename slice
-// replaces (not frozen): the release manifest domain changes with the
-// product in manifest format 4 (Q6, slice R5).
-var renamedFormatIDs = map[string]bool{
-	"agents-cloud/release-manifest/v1\x00": true,
-}
-
 // frozenFormatSHA256 is the SHA-256 of frozenFormatLines. It never changes.
 const frozenFormatSHA256 = "2831a9ae4dd4aa921cc11f49ee347be3a99848035edf8cd0917c66b3e276dc0f"
 
@@ -478,7 +471,6 @@ func checkFormatLiterals(lits []formatLiteral, frozen map[string]bool) []string 
 		switch {
 		case frozen[l.value]:
 			seen[l.value] = true
-		case renamedFormatIDs[l.value]:
 		case strings.HasPrefix(l.value, frozenPrefix) && !formatIDRE.MatchString(l.value):
 			if file, ok := fragments[l.value]; ok && file == l.file {
 				seen["fragment\x1f"+l.value] = true
@@ -611,7 +603,7 @@ func TestFrozenFormatGuardRefuses(t *testing.T) {
 		}
 		return append(lits, extra...)
 	}
-	if p := checkFormatLiterals(all(formatLiteral{"shapebox/new-format/v1\x00", "x.go", 2}, formatLiteral{"math/rand/v2x", "x.go", 3}, formatLiteral{"agents-cloud/release-manifest/v1\x00", "x.go", 4}), frozen); len(p) != 0 {
+	if p := checkFormatLiterals(all(formatLiteral{"shapebox/new-format/v1\x00", "x.go", 2}, formatLiteral{"math/rand/v2x", "x.go", 3}, formatLiteral{"shapebox/release-manifest/v1\x00", "x.go", 4}), frozen); len(p) != 0 {
 		t.Fatalf("a shapebox/ identifier was refused: %v", p)
 	}
 	renamed := all()
@@ -638,6 +630,9 @@ func TestFrozenFormatGuardRefuses(t *testing.T) {
 		"new fragment":      {all(formatLiteral{"agents-cloud/new-", "x.go", 2}), "builds a new agents-cloud"},
 		"moved fragment":    {all(formatLiteral{"agents-cloud/reboot/", "x.go", 2}), "builds a new agents-cloud"},
 		"changed version":   {all(formatLiteral{"agents-cloud/csrf/v2", "x.go", 2}), "frozen; new formats use shapebox"},
+		// The release manifest domain was renamed with format 4 (Q6, slice R5); the old
+		// one may not come back.
+		"old release domain": {all(formatLiteral{"agents-cloud/release-manifest/v1\x00", "x.go", 2}), "frozen; new formats use shapebox"},
 	} {
 		p := checkFormatLiterals(c.lits, frozen)
 		if len(p) == 0 || !strings.Contains(strings.Join(p, "\n"), c.want) {

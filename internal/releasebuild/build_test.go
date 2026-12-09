@@ -136,8 +136,7 @@ func fixture(t *testing.T) (Options, runner) {
 			}
 			for i, a := range args {
 				if a == "-o" {
-					// The bytes name the archive binary (as before R3, so the pre-U1
-					// golden archive stays byte-identical); the package built is recorded.
+					// The bytes name the package built, which is also the archive name.
 					fixtureBuilt[args[i+1]] = args[len(args)-1]
 					return nil, os.WriteFile(args[i+1], []byte("ELF-fixture-./cmd/"+filepath.Base(args[i+1])), 0700)
 				}
@@ -147,8 +146,7 @@ func fixture(t *testing.T) (Options, runner) {
 		return nil, nil
 	}
 	fixtureBuildInfo = func(path string) (*debug.BuildInfo, error) {
-		// The build info names the package that was really built, not the archive
-		// name (bin/vmctl is built from cmd/shapebox, rename slice R3).
+		// The build info names the package that was really built.
 		pkg, ok := fixtureBuilt[path]
 		if !ok {
 			return nil, errors.New("fixture binary not built by the fake go build")
@@ -199,7 +197,7 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
-	want := []string{"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES", "bin/control-plane", "bin/control-plane-recovery", "bin/guest-agent", "bin/node-agent", "bin/vmctl", "sbom/control-plane-recovery.spdx.json", "sbom/control-plane.spdx.json", "sbom/guest-agent.spdx.json", "sbom/node-agent.spdx.json", "sbom/vmctl.spdx.json", "share/systemd/agents-cloud-control-plane-backup.service", "share/systemd/agents-cloud-control-plane-backup.timer", "share/systemd/agents-cloud-control-plane.service", "share/sysusers.d/agents-cloud-control-plane.conf"}
+	want := []string{"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES", "bin/control-plane", "bin/control-plane-recovery", "bin/guest-agent", "bin/node-agent", "bin/shapebox", "sbom/control-plane-recovery.spdx.json", "sbom/control-plane.spdx.json", "sbom/guest-agent.spdx.json", "sbom/node-agent.spdx.json", "sbom/shapebox.spdx.json", "share/systemd/agents-cloud-control-plane-backup.service", "share/systemd/agents-cloud-control-plane-backup.timer", "share/systemd/agents-cloud-control-plane.service", "share/sysusers.d/agents-cloud-control-plane.conf"}
 	for _, entry := range want {
 		h, e := tr.Next()
 		if e != nil {
@@ -219,18 +217,18 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 		if entry == "LICENSE" && string(data) != fixtureProjectLicense || entry == "NOTICE" && string(data) != fixtureProjectNotice {
 			t.Fatal("project licence file content mismatch")
 		}
-		if entry == "bin/vmctl" {
-			// R3: the CLI is built from cmd/shapebox; its archive name stays until format 4 (R5).
+		if entry == "bin/shapebox" {
+			// The CLI is built from cmd/shapebox and ships as bin/shapebox (format 4, R5).
 			n := 0
 			for out, pkg := range fixtureBuilt {
-				if strings.HasSuffix(out, "/bin/vmctl") {
+				if strings.HasSuffix(out, "/bin/shapebox") {
 					if n++; pkg != "./cmd/shapebox" {
-						t.Fatalf("bin/vmctl built from %q, want ./cmd/shapebox", pkg)
+						t.Fatalf("bin/shapebox built from %q, want ./cmd/shapebox", pkg)
 					}
 				}
 			}
 			if n == 0 {
-				t.Fatal("bin/vmctl was not built")
+				t.Fatal("bin/shapebox was not built")
 			}
 			comp, _ := os.ReadFile(a.Companion)
 			if !bytes.Equal(data, comp) {

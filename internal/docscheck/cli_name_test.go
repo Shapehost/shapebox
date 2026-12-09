@@ -19,9 +19,6 @@ var cliNameAllowed = map[string]map[string]bool{
 	"cmd/shapebox/user_android_actions.go": {"vmctl-android-install-v1\n": true, "vmctl-android-install-": true},
 	// The host stack's recorded baseline source, a persisted identifier.
 	"internal/hoststack/hoststack.go": {"vmctl-node-host-stack-sanction": true},
-	// bin/vmctl, sbom/vmctl.spdx.json and the <base>.vmctl companion are signed
-	// archive names until release format 4 (rename slice R5, §4.3.2).
-	"internal/releasebuild/build.go": {"vmctl": true, ".vmctl": true},
 }
 
 var cliNameSkipped = []string{

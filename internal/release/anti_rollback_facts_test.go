@@ -61,9 +61,7 @@ func TestVerifyRefusesAnotherExpectedVersionOSOrArch(t *testing.T) {
 // two versions that SemVer orders as equal are still different releases, so a
 // manifest for v1.2.3+a does not verify as v1.2.3+b.
 func TestBuildMetadataVariantIsAnotherRelease(t *testing.T) {
-	f := releaseFixture(t, nil)
-	f.m.Version = "v1.2.3+a"
-	f.sign(t)
+	f := releaseFixtureAt(t, "v1.2.3+a", nil)
 	if order, e := CompareVersions("v1.2.3+a", "v1.2.3+b"); e != nil || order != 0 {
 		t.Fatal("fixture assumption", order, e)
 	}
@@ -80,10 +78,9 @@ func TestBuildMetadataVariantIsAnotherRelease(t *testing.T) {
 // when the operator names it.
 func TestOlderReleaseNamedExplicitlyVerifies(t *testing.T) {
 	newer := releaseFixture(t, nil)
-	older := releaseFixture(t, nil)
+	older := releaseFixtureAt(t, "v0.9.0", nil)
 	older.pub, older.key = newer.pub, newer.key
 	older.m.KeyID = newer.m.KeyID
-	older.m.Version = "v0.9.0"
 	older.sign(t)
 	if e := newer.verify(); e != nil {
 		t.Fatal(e)
@@ -97,7 +94,7 @@ func TestOlderReleaseNamedExplicitlyVerifies(t *testing.T) {
 	if _, _, e = ExtractWithCompat(context.Background(), older.mp, older.sp, older.ap, older.pub, want, dest); e != nil {
 		t.Fatal("older release extract", e)
 	}
-	if b, e := os.ReadFile(filepath.Join(dest, "bin/vmctl")); e != nil || string(b) != string(older.payload) {
+	if b, e := os.ReadFile(filepath.Join(dest, releaseBinary)); e != nil || string(b) != string(older.payload) {
 		t.Fatal("older release not extracted", e)
 	}
 }

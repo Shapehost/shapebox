@@ -44,14 +44,14 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | # | Fact | Where |
 | --- | --- | --- |
 | F1 | The signature authenticates bytes to a pinned key. It does not establish that a release is current. | `docs/signed-release-archives.md:7` |
-| F2 | The verifier requires the operator's expected version, OS and arch, and refuses a manifest that names another. A mirror cannot swap v1.2 in for a requested v1.4. It also cannot relabel a format-2 manifest as format 1 under the same signature. | `internal/release/manifest.go:61`, `internal/release/archive.go:52`, `internal/release/sbom_test.go:295` |
+| F2 | The verifier requires the operator's expected version, OS and arch, and refuses a manifest that names another. A mirror cannot swap v1.2 in for a requested v1.4. It also cannot relabel a manifest as an older format under the same signature. | `internal/release/manifest.go:96`, `internal/release/archive.go:52`, `internal/release/format4_test.go:140` |
 | F3 | An older signed release verifies when it is named explicitly. There is no freshness or anti-rollback guarantee. | `docs/signed-release-archives.md:19`, `docs/supported-versions.md:27` |
 | F4 | `compat.json` version 1 is a signed manifest entry with no epoch field. The strict reader accepts only version 1 and the canonical bytes, and refuses any unknown field. | `internal/release/compat.go:43-57`, `:54`, `:126-140` |
-| F5 | `node_rollback_floor` is a data-compatibility floor ("reads every byte this release writes"). It may not be newer than the release itself. | `internal/release/compat.go:91-95`, `docs/design/node-service-upgrade.md:703-708` |
+| F5 | `node_rollback_floor` is a data-compatibility floor ("reads every byte this release writes"). It may not be newer than the release itself. | `internal/release/compat.go:91-95`, `docs/design/node-service-upgrade.md:704-709` |
 | F6 | The INS-01 floor rule: a downgrade target must be at or above the floor of every release that has run since the target last ran. The floors come from the installed chain's receipts, never from the target. Only the node enforces it. | `docs/design/node-service-upgrade.md:422-428`, `:704-709` |
-| F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:720-725` |
-| F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/shapebox/release.go:80-88`, `docs/design/node-service-upgrade.md:716-717` |
-| F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:769-775` |
+| F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:721-726` |
+| F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/shapebox/release.go:80-88`, `docs/design/node-service-upgrade.md:717-718` |
+| F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:770-776` |
 | F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:109` |
 | F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:488-492`, `docs/operator/upgrade.md:214-219` |
 | F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:251-256` |
@@ -105,7 +105,7 @@ interlock against mistakes and misdirection, not a boundary against root.
   canonical bytes of version 1 or 2. A version 1 record and a release without a record both mean
   epoch 0. An older verifier refuses a version 2 record (F4). That does no harm, because each
   release is verified with its own authenticated `shapebox` companion
-  (`docs/signed-release-archives.md:74-76`).
+  (`docs/signed-release-archives.md:80-82`).
 - **Why an integer and not a version.** A fix backported to an older line (v1.3.5 and v1.4.1)
   carries the same epoch. A version floor would wrongly refuse v1.3.5.
 - **Meaning.** Epoch 0 until the first security bump, so introducing the mechanism changes
@@ -140,7 +140,7 @@ The floor is the highest epoch that has run.
 - The node agent and helper are one executable, but only the node agent reads the file. The
   helper still starts. A helper without a running node agent gets no grants.
 - The upgrade tools also derive the floor from the chain: the highest `security_epoch` over
-  every receipt with outcome `completed` (`docs/design/node-service-upgrade.md:870`). That
+  every receipt with outcome `completed` (`docs/design/node-service-upgrade.md:871`). That
   differs from the INS-01 data floor on purpose. The data floor counts every release whose
   helper ran, because that helper may have written bytes. The security floor counts only a
   release that passed health stage 2. An override record (§3.3) is part of the chain: the
@@ -194,7 +194,7 @@ Nothing lowers the floor implicitly. The proposed override:
 - The node floor rises only once the apply reaches `completed` (stage 14), that is, after
   the new node agent ran and passed health stage 2 (§3.2). An automatic rollback happens
   before stage 11, so it never meets a raised floor. That stays true if INS-01 Q2 adds an
-  automatic rollback on a failed stage 2 (`docs/design/node-service-upgrade.md:861-863`),
+  automatic rollback on a failed stage 2 (`docs/design/node-service-upgrade.md:862-864`),
   because a failed stage 2 never reaches `completed`. Receipts that end `rolled_back`,
   `node_unverified` or `rollback_failed` do not count.
 - After stage 11, a way back needs an operator downgrade plan (INS-01). The plan must pass
@@ -256,7 +256,7 @@ Every floor is an interlock against mistakes (§2), not a boundary against any o
 | `upgrade-plan`, apply stage 1 (U3) | effective floor (§3.2) against the target's epoch, beside the INS-01 data floor | already refused as a target (`release_compat_missing`) |
 | node-agent start | compiled epoch against `security-floor.json`, then raise | a REV_S3 agent has no check and reports no epoch |
 | CP start | compiled epoch against the floor row, then raise | an older CP refuses the database through F11 |
-| CP fleet (**HUMAN**, Q3) | The node reports its epoch as an optional heartbeat capability (a REV_S3-era CP stores unknown capabilities unread, `docs/design/node-service-upgrade.md:883`). The CP shows it in the node listing and counts nodes below the CP's floor in a gauge. Enforcing more is Q3. Artifact-policy revocation (F15) already works today | reported as `unknown` and counted below any floor ≥ 1. Refuse or exempt is Q4 |
+| CP fleet (**HUMAN**, Q3) | The node reports its epoch as an optional heartbeat capability (a REV_S3-era CP stores unknown capabilities unread, `docs/design/node-service-upgrade.md:884`). The CP shows it in the node listing and counts nodes below the CP's floor in a gauge. Enforcing more is Q3. Artifact-policy revocation (F15) already works today | reported as `unknown` and counted below any floor ≥ 1. Refuse or exempt is Q4 |
 
 **Refuse vs warn.** A check that a person or tool asked to assert a floor refuses when the
 epoch is unknown, because epoch 0 is below every positive floor. A check that only reports
@@ -269,7 +269,7 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
 
 | Slice | Content | Tests |
 | --- | --- | --- |
-| **A0** facts | Test-only. Pin F2 and F3: a wrong expected version, OS or arch refuses (the version case exists, `internal/release/release_test.go:116-121`), an older release named explicitly verifies | each refusal fails on a mutation of its comparison at `internal/release/archive.go:52` |
+| **A0** facts | Test-only. Pin F2 and F3: a wrong expected version, OS or arch refuses (the version case exists, `internal/release/release_test.go:104-109`), an older release named explicitly verifies | each refusal fails on a mutation of its comparison at `internal/release/archive.go:52` |
 | **A1** record and constant | compat version 2, compiled constant, epoch history and its test, build check, `--min-security-epoch` on verify and extract | golden bytes for both versions; version 1 and absent records give byte-identical receipts; an epoch mismatch refuses the build; fuzz the reader |
 | **A2** node floor, report only | node agent writes and raises `security-floor.json` with the §3.2 pending-record rule, logs a refusal it would make, sends the heartbeat capability; CP stores and shows it. The gauge needs the CP floor, so it lands with A3 | crash between check and raise; no raise while a pending record lacks `completed`; capability skew both ways |
 | **A3** CP floor, report only | migration, raise at start, status read, `shapebox diagnostics` shows both epochs | PG: monotonic trigger; concurrent starts under the advisory lock |
@@ -285,7 +285,7 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
 - **REV_S3 (`internal/revs3frozen`).** No change. A REV_S3 node reports no epoch, and a
   REV_S3 CP ignores the new capability.
 - **Older verifiers.** They refuse a version 2 record, which is acceptable (§3.1). The pinned
-  `scripts/release/verify-bootstrap.py` and its successor `verify-bootstrap-v3.py` do not parse `compat.json`, so they are unaffected.
+  `scripts/release/verify-bootstrap.py` and its successors `verify-bootstrap-v3.py` and `verify-bootstrap-v4.py` do not parse `compat.json`, so they are unaffected.
 - **Fresh install.** Byte-identical without the new pin (F13).
 - **Migrations.** Next free number at implementation time. Nothing is reserved here.
 

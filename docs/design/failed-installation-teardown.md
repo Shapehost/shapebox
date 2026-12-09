@@ -23,7 +23,7 @@ Finding: [CKP-02](../security/findings-register.md#ckp-02), "No reviewed teardow
 installations; bespoke per-run tools" (high). The register's next action is "generic typed
 teardown/decommission for failed node installations". This is also the follow-up that the
 INS-01 design proposes as "r5 teardown or product uninstall"
-(`docs/design/node-service-upgrade.md:1081-1082`). Sources read: the CKP-02 row and its three
+(`docs/design/node-service-upgrade.md:1082-1083`). Sources read: the CKP-02 row and its three
 reports, `docs/operator/uninstall.md`, `docs/operator/nodes.md` (revocation, re-use),
 `docs/runbooks/node-ca-replacement.md` §3.4 and §5.1 (#720), `docs/lnx-01-interrupted-create.md`,
 the reboot-inventory documents, the INS-01 design, the LNX-18, SEC-16 and SEC-65 rows, and
@@ -139,7 +139,7 @@ So there are three shapes:
 |---|---|---|
 | **complete** | `intent.json` + `complete.json` | Device, inode, owner, mode and hash per file (`internal/serviceinstall/apply.go:41-49`) |
 | **intent-only** (the CKP-02 case) | `intent.json` | Only that, under the lock, every planned path was absent and this plan's apply began. A path present now was created by this apply *or* by another root actor since |
-| **upgraded** (after INS-01 U3) | plus `service-upgrade/` | Not defined yet; the frozen r4 refuses it (`docs/design/node-service-upgrade.md:899`) |
+| **upgraded** (after INS-01 U3) | plus `service-upgrade/` | Not defined yet; the frozen r4 refuses it (`docs/design/node-service-upgrade.md:900`) |
 
 The intent holds only a digest, so a teardown of an intent-only shape needs the plan file
 itself, and the plan's digest must equal the intent's. `ValidatePlan` recomputes that digest
@@ -343,7 +343,7 @@ A step with a result is skipped after its postcondition is re-checked. A step wi
 intent is re-checked. If the observed state equals the post-state, apply writes the result.
 If it equals the pre-state, apply acts. In any other state it stops with
 `teardown_recovery_required` and changes nothing. That is the same rule as the INS-01
-journal (`docs/design/node-service-upgrade.md:825-863`). A different digest while a journal
+journal (`docs/design/node-service-upgrade.md:826-864`). A different digest while a journal
 without a receipt exists is refused. **Dry run** is `teardown-plan` itself, plus
 `teardown-apply --check`, which runs every identity check under the lock and stops before
 step 2.

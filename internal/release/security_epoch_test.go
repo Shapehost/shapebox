@@ -184,13 +184,11 @@ func TestMinSecurityEpochNeverMasksInvalid(t *testing.T) {
 // backport at the same epoch, still verify.
 func TestDowngradeAttemptsAcrossReleases(t *testing.T) {
 	signed := func(version string, record []byte) fixture {
-		f := multiFileFixture(t, []releaseFile{{"bin/node-agent", 0755, []byte("node agent\n")}})
+		files := []releaseFile{{"bin/node-agent", 0755, []byte("node agent\n")}}
 		if record != nil {
-			f = compatRelease(t, record, 0644)
+			files = append(files, releaseFile{CompatPath, 0644, record})
 		}
-		f.m.Version = version
-		f.sign(t)
-		return f
+		return releaseAt(t, version, files)
 	}
 	v2 := func(version string, epoch int) []byte {
 		c := compatV2Fixture(epoch)

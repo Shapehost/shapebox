@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -18,9 +19,43 @@ const MaxManifestBytes = 64 << 10
 const MaxArchiveBytes = 256 << 20
 const MaxFileBytes = 128 << 20
 const MaxTotalBytes = 512 << 20
-const domain = "agents-cloud/release-manifest/v1\x00"
+
+// Format is the only signed manifest format this verifier and the release builder
+// accept (rename slice R5, docs/design/rename-shapebox.md §4.3.2, owner answer Q6).
+// It names the product Product, signs under domain, and keeps every rule of the
+// formats before it: one SBOM per shipped binary (sbom.go, REL-11) and the licence
+// files (license.go, REL-04). Formats 1-3 are agents-cloud releases, signed under the
+// frozen agents-cloud/release-manifest/v1 domain; they are refused here with a
+// *FormatError and stay verifiable only by their own tools at their own commits
+// (scripts/release/verify-bootstrap.py, verify-bootstrap-v3.py and the companion
+// verifier each such release ships). The format number is signed, so it cannot be
+// changed without breaking the signature.
+const Format = 4
+
+// Product is the signed product name of a Format manifest.
+const Product = "shapebox"
+
+// domain separates release-manifest signatures from every other Ed25519 use of the
+// release key. It is new with Format (formats added after the rename use
+// shapebox/<name>/vN; internal/docscheck/frozen_format_ids_test.go).
+const domain = "shapebox/release-manifest/v1\x00"
 
 var ErrInvalid = errors.New("invalid release artifact")
+
+// ErrUnsupportedFormat is the class of a *FormatError.
+var ErrUnsupportedFormat = errors.New("release_manifest_format_unsupported")
+
+// FormatError refuses a manifest of any format other than Format, naming the
+// format it found. It is also ErrInvalid: this verifier cannot authenticate it.
+type FormatError struct{ Format int }
+
+func (e *FormatError) Error() string {
+	return fmt.Sprintf("release_manifest_format_unsupported: manifest format %d is not supported; this verifier accepts only format %d (formats 1-3 are pre-rename releases: verify one with scripts/release/verify-bootstrap-v3.py and the companion verifier it ships)", e.Format, Format)
+}
+func (e *FormatError) Is(target error) bool {
+	return target == ErrUnsupportedFormat || target == ErrInvalid
+}
+
 var versionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -111,7 +146,10 @@ func validVersion(v string) bool {
 	return true
 }
 func Canonical(m Manifest) ([]byte, error) {
-	if (m.Format != 1 && m.Format != FormatSBOM && m.Format != FormatLicense) || m.Product != "agents-cloud" || !validVersion(m.Version) || !commitPattern.MatchString(m.SourceCommit) || m.GoVersion != "go1.27.3" || m.OS != "linux" || m.Arch != "amd64" || !digestPattern.MatchString(m.KeyID) || !validPath(m.Archive.Name) || strings.Contains(m.Archive.Name, "/") || !strings.HasSuffix(m.Archive.Name, ".tar.gz") || m.Archive.Size <= 0 || m.Archive.Size > MaxArchiveBytes || !digestPattern.MatchString(m.Archive.SHA256) || len(m.Files) == 0 || len(m.Files) > 64 {
+	if m.Format != Format {
+		return nil, &FormatError{Format: m.Format}
+	}
+	if m.Product != Product || !validVersion(m.Version) || !commitPattern.MatchString(m.SourceCommit) || m.GoVersion != "go1.27.3" || m.OS != "linux" || m.Arch != "amd64" || !digestPattern.MatchString(m.KeyID) || !validPath(m.Archive.Name) || strings.Contains(m.Archive.Name, "/") || !strings.HasSuffix(m.Archive.Name, ".tar.gz") || m.Archive.Size <= 0 || m.Archive.Size > MaxArchiveBytes || !digestPattern.MatchString(m.Archive.SHA256) || len(m.Files) == 0 || len(m.Files) > 64 {
 		return nil, ErrInvalid
 	}
 	var total int64
@@ -131,12 +169,7 @@ func Canonical(m Manifest) ([]byte, error) {
 		}
 		prior = f.Path
 	}
-	if requiresSBOM(m) {
-		if _, ok := sbomEntries(m); !ok {
-			return nil, ErrInvalid
-		}
-	}
-	if requiresLicense(m) && !licenseEntries(m) {
+	if _, ok := sbomEntries(m); !ok || !licenseEntries(m) {
 		return nil, ErrInvalid
 	}
 	b, e := json.Marshal(m)
@@ -155,6 +188,12 @@ func decodeCanonical(b []byte) (Manifest, error) {
 	d.DisallowUnknownFields()
 	if d.Decode(&m) != nil {
 		return m, ErrInvalid
+	}
+	// The format is checked before the signature. A pre-rename manifest is signed
+	// under the old domain and would otherwise fail only as a bad signature; it is
+	// refused by its format instead, so the operator learns which verifier to use.
+	if m.Format != Format {
+		return Manifest{}, &FormatError{Format: m.Format}
 	}
 	canonical, e := Canonical(m)
 	if e != nil || !bytes.Equal(canonical, b) {
