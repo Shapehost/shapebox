@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/shapehost/shapebox/internal/hoststack"
 )
 
 // commandDirectorySafe checks a journal directory, a direct child of the
@@ -101,4 +103,11 @@ func syncQualificationDir(path string) error {
 	}
 	defer f.Close()
 	return f.Sync()
+}
+
+// hostStackBaselinePath is the baseline's path in the state directory, for
+// the fixtures that plant it. The agent reads it below the pinned state
+// directory (readHostStackBaseline, SEC-90 slice 4).
+func (c *Client) hostStackBaselinePath() string {
+	return filepath.Join(c.cfg.StateDirectory, hoststack.BaselineFileName)
 }

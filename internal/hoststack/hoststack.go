@@ -193,7 +193,15 @@ func ReadBaseline(path string, owner int) (*Baseline, error) {
 	if opened, e := f.Stat(); e != nil || !os.SameFile(info, opened) {
 		return nil, ErrUnsafeBaseline
 	}
-	raw, e := io.ReadAll(io.LimitReader(f, maxBaselineBytes+1))
+	return DecodeBaseline(f)
+}
+
+// DecodeBaseline reads an opened, checked baseline file (bounded), decodes
+// it strictly and validates it: ReadBaseline's steps after the open. The
+// node agent opens the file below its pinned state directory (SEC-90
+// slice 4) and decodes it here.
+func DecodeBaseline(r io.Reader) (*Baseline, error) {
+	raw, e := io.ReadAll(io.LimitReader(r, maxBaselineBytes+1))
 	if e != nil {
 		return nil, e
 	}

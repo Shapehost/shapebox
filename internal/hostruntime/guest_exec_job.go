@@ -2,10 +2,7 @@ package hostruntime
 
 import (
 	"context"
-	"errors"
-	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"time"
@@ -50,55 +47,40 @@ type guestJobIntent struct {
 var guestJobFile = regexp.MustCompile(`^([0-9a-f]{32})\.json$`)
 var guestEpochPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-func guestJobDirectory(workspace string) (string, error) {
-	if e := trusted(workspace, true); e != nil {
-		return "", e
-	}
-	dir := filepath.Join(workspace, "guest-exec-jobs")
-	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
-		return "", e
-	}
-	if e := trusted(dir, true); e != nil {
-		return "", e
-	}
-	st, e := os.Lstat(dir)
-	if e != nil || st.Mode().Perm() != 0700 {
-		return "", ErrRecoveryRequired
-	}
-	return dir, syncDir(workspace)
-}
+// guestJobFamily is the helper's per-machine job start journal.
+const guestJobFamily = "guest-exec-jobs"
 
-// guestJobInventory reads every intent and removes those past RetainUntil.
-// A removed intent can never be restarted: its command expired long before.
-func guestJobInventory(dir string, now time.Time) (map[string]guestJobIntent, error) {
-	file, e := os.Open(dir)
+// guestJobInventoryAt reads every intent and removes those past RetainUntil,
+// below the journal directory descriptor (SEC-90 slice 4): the journal is
+// created and checked below the pinned workspace (createTrustedJournalAt:
+// root-owned, not group- or other-writable, mode 0700, the workspace entry
+// made durable), and its listing, reads, removals and barrier act below
+// that descriptor. A removed intent can never be restarted: its command
+// expired long before.
+func guestJobInventoryAt(journal *os.File, now time.Time) (map[string]guestJobIntent, error) {
+	names, e := listJournalAt(journal, guestJobLimit*2+1)
 	if e != nil {
 		return nil, e
 	}
-	entries, e := file.ReadDir(guestJobLimit*2 + 1)
-	file.Close()
-	if e != nil && !errors.Is(e, io.EOF) {
-		return nil, e
-	}
-	if len(entries) > guestJobLimit*2 {
+	if len(names) > guestJobLimit*2 {
 		return nil, ErrRecoveryRequired
 	}
 	out := map[string]guestJobIntent{}
 	removed := false
-	for _, entry := range entries {
-		match := guestJobFile.FindStringSubmatch(entry.Name())
+	for _, name := range names {
+		match := guestJobFile.FindStringSubmatch(name)
 		if match == nil {
 			return nil, ErrRecoveryRequired
 		}
 		var in guestJobIntent
-		if e = execRead(filepath.Join(dir, entry.Name()), &in); e != nil {
+		if e = execReadAt(journal, name, &in); e != nil {
 			return nil, e
 		}
 		if in.Version != 1 || in.JobID != match[1] || !digestPattern.MatchString(in.CommandSHA256) || !operationPattern.MatchString(in.StartOperationID) || !guestEpochPattern.MatchString(in.AgentEpoch) || in.StartedAt.IsZero() || !in.RetainUntil.After(in.StartedAt) {
 			return nil, ErrRecoveryRequired
 		}
 		if !now.Before(in.RetainUntil) {
-			if e = os.Remove(filepath.Join(dir, entry.Name())); e != nil {
+			if e = unlinkJournalAt(journal, name); e != nil {
 				return nil, e
 			}
 			removed = true
@@ -107,7 +89,7 @@ func guestJobInventory(dir string, now time.Time) (map[string]guestJobIntent, er
 		out[in.JobID] = in
 	}
 	if removed {
-		if e = syncDir(dir); e != nil {
+		if e = syncJournalDir(journal); e != nil {
 			return nil, e
 		}
 	}
@@ -147,13 +129,20 @@ func (m *PersistentManager) ExecJob(ctx context.Context, action string, c gueste
 		m.mu.Unlock()
 		return empty, ErrProfileConflict
 	}
-	dir, e := guestJobDirectory(m.p.Workspace)
+	// The journal is created and opened once, beneath the pinned workspace;
+	// the inventory and the start intent act below that descriptor (SEC-90
+	// slice 4).
+	journal, e := createTrustedJournalAt(m.p.Workspace, guestJobFamily)
 	if e != nil {
 		m.mu.Unlock()
 		return empty, e
 	}
+	defer journal.Close()
+	if execRetirementOpenedHook != nil {
+		execRetirementOpenedHook(journal)
+	}
 	now := time.Now().UTC()
-	intents, e := guestJobInventory(dir, now)
+	intents, e := guestJobInventoryAt(journal, now)
 	if e != nil {
 		m.mu.Unlock()
 		return empty, e
@@ -265,7 +254,7 @@ func (m *PersistentManager) ExecJob(ctx context.Context, action string, c gueste
 		request.ExecJob = guestJobStart(c, epoch)
 		in = guestJobIntent{Version: 1, JobID: c.JobID, CommandSHA256: hash, StartOperationID: c.StartOperationID, AgentEpoch: epoch, StartedAt: time.Now().UTC(), RetainUntil: c.PrivateUntil().UTC()}
 		m.mu.Lock()
-		e = writeExclusive(dir, c.JobID+".json", in)
+		e = writeExclusiveAt(journal, c.JobID+".json", in)
 		m.mu.Unlock()
 		if e != nil {
 			// A concurrent start won; the next attempt observes it.
