@@ -1,4 +1,4 @@
-# gitleaks configuration for agents-cloud.
+# gitleaks configuration for Shapebox.
 #
 # Added by the G2 secrets scan (docs/reports/g2-secrets-scan-2026-12-06.md). It keeps every
 # default gitleaks rule and only allowlists findings that were triaged as NOT secrets:

@@ -4,7 +4,7 @@
 // paths, payloads, tickets or credentials.
 //
 // The operation ID (OperationHeader, opaque 32-hex only) and the optional W3C
-// traceparent (trace.go, authenticated agents-cloud callers only) cross process
+// traceparent (trace.go, authenticated Shapebox callers only) cross process
 // boundaries. Anything else is ignored, never echoed.
 package telemetry
 
@@ -163,7 +163,7 @@ func SetHeader(ctx context.Context, h http.Header) {
 }
 
 // FromRequest returns r's context carrying a valid inbound operation header.
-// Call it only for an authenticated agents-cloud caller (Middleware's
+// Call it only for an authenticated Shapebox caller (Middleware's
 // trustCaller, the helper's UID-checked socket): any other caller would choose
 // the operation_id of its own log events.
 func FromRequest(r *http.Request) context.Context {

@@ -34,7 +34,7 @@ RUN go build -p 2 -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid= -o 
 
 FROM scratch
 ARG REVISION
-LABEL org.opencontainers.image.title="Agents Cloud control plane" \
+LABEL org.opencontainers.image.title="Shapebox control plane" \
       org.opencontainers.image.description="Unprivileged control plane, operator CLI and explicit development initializer; no node helper or KVM runtime" \
       org.opencontainers.image.source="https://github.com/ccycv/agents-cloud" \
       org.opencontainers.image.revision="${REVISION}"

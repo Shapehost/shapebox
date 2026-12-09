@@ -16,7 +16,7 @@ import (
 func goodLicenseFiles(t *testing.T) map[string][]byte {
 	return merge(goodSBOMFiles(t), map[string][]byte{
 		LicensePath:           []byte("Apache License\nVersion 2.0, January 2004\n"),
-		NoticePath:            []byte("agents-cloud\nCopyright 2026 The agents-cloud Authors\n"),
+		NoticePath:            []byte("Shapebox\nCopyright 2026 The Shapebox Authors\n"),
 		ThirdPartyNoticesPath: []byte("THIRD-PARTY NOTICES\n"),
 	})
 }
