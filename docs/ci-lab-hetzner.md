@@ -14,24 +14,29 @@ Set `AGENTS_CLOUD_CI_PILOT_ENABLED=true` only after acceptance. Jobs authored an
 triggered by `ccycv`, with same-repository code, use `agents-cloud-cpu-pilot`.
 Other actors and fork PRs retain GitHub-hosted execution. Removing the variable
 returns new jobs to `ubuntu-24.04`; already queued jobs need cancellation and a
-fresh run. Keep `nodeclient` hosted: its 120-minute timeout exceeds the cloud
-worker's 85-minute shutdown and 90-minute deletion deadlines.
+fresh run. `nodeclient` also requires the `agents-cloud-lab` label, so it runs
+only on the lab runner and never on a cloud worker: its 120-minute timeout
+exceeds the cloud worker's 85-minute shutdown and 90-minute deletion deadlines.
+Other actors and fork PRs still run it GitHub-hosted.
 
 The existing controller on the CrowdArc host checks this repository with a
 separate scoped credential. No new controller VM is needed. It gives the lab
 120 seconds to claim jobs, then provisions a CPX42 worker in the existing
 isolated Hetzner CI project. All projects share a two-worker ceiling and a
-12-launch rolling 24-hour allowance, including failed boots. Exhausted budget
-leaves work queued for the lab; it does not silently increase spending or move
-queued jobs to GitHub. One complete CI run has eleven eligible jobs, so an
-offline lab can consume most of the shared daily allowance.
+48-launch rolling 24-hour allowance, including failed boots (increased from 12
+with owner approval on 2026-12-09). Exhausted budget leaves work queued for the lab; it does not silently increase spending or move
+queued jobs to GitHub. One complete CI run has eleven eligible jobs and can
+consume eleven starts if the lab is offline. Two-worker concurrency
+still bounds simultaneous cloud capacity; the allowance is not a monetary cap.
 
 Each cloud VM runs one GitHub JIT job. Success, failure or cancellation exits
 the runner and powers off the VM. An independent janitor deletes powered-off
 workers and workers aged 90 minutes, even if GitHub is unavailable or the
 runner cannot shut down. Its primary IPv4 is automatically deleted with the
-server. The worker receives only short-lived JIT registration, never the
-Hetzner key or repository PAT. Docker administration is limited to that VM.
+server, normally on the janitor's next minute tick after shutdown. The
+90-minute limit is an emergency deadline, not idle retention: no VM is kept
+warm for another job. The worker receives only short-lived JIT registration,
+never the Hetzner key or repository PAT. Docker administration is limited to that VM.
 Controller source and safety tests are in `ccycv/crowdarc/deploy/ci-pilot`.
 
 ## Lab isolation and installation
@@ -71,6 +76,24 @@ replace an existing runner, verifies the runner archive SHA256 and registers
 only `agents-cloud-cpu-pilot` and `agents-cloud-lab`. Never copy a long-lived PAT
 or the shared SSH private key into the guest. Runner updates are deliberate:
 drain first and install the reviewed version before GitHub's update deadline.
+
+## Checkpoint test I/O
+
+The checkpoint job runs the full package with
+`AGENTS_CHECKPOINT_TEST_PARENT=/checkpoint-ci`, a root-owned, mode-0700 tmpfs
+capped at 2 GiB. These fixtures default to `HOME`, so the existing `/tmp` tmpfs
+alone did not move their 128 MiB artifacts off the lab's throttled disk. The job
+checks the mount and permissions before testing. The guest still has the same
+4-CPU / 8-GiB / no-swap bounds; this mount does not reserve additional host RAM.
+
+The crash-state model uses explicit durability hooks; these source tests are
+not physical disk/power-loss acceptance. Run every checkpoint test on tmpfs,
+then run both `TestDFRecorderPinsMaterialisedInodes` and
+`TestDFRecorderRefusesUnpinnedIdentity` again with the parent override cleared,
+so the default disk filesystem still exercises the inode-reuse regression.
+No test is excluded and the full-suite timeout is unchanged. For rollback,
+remove the fixture mount/override and return the full suite to its default
+parent; retain the lab resource limits.
 
 ## Acceptance and rollback
 
