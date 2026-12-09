@@ -12,7 +12,7 @@ to validate this read model and its UI.
 From the exact source checkout:
 
 ```sh
-go test ./cmd/vmctl ./internal/userclient ./internal/httpapi ./internal/machines
+go test ./cmd/shapebox ./internal/userclient ./internal/httpapi ./internal/machines
 node --test internal/httpapi/assets_test.mjs internal/httpapi/recovery_ui_test.mjs
 ```
 
@@ -118,8 +118,8 @@ screenshots and browser console results without credentials or access-bearing UR
   completion. Cleanup must remove any newly queued fixture operations with the schema.
 - Simulate a lost mutation response after the server accepts it. Retry must send the
   same route and idempotency key, with the current CSRF token, and yield one operation.
-- Read the same project with `vmctl user snapshot-recovery --project PROJECT` and
-  `vmctl user snapshot-recovery --project PROJECT --json` using a private CLI config.
+- Read the same project with `shapebox user snapshot-recovery --project PROJECT` and
+  `shapebox user snapshot-recovery --project PROJECT --json` using a private CLI config.
   Human output must use current projection amounts; JSON must preserve the response.
 
 ## Server-side stale-action checks

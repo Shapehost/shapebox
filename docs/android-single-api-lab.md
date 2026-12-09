@@ -2,7 +2,7 @@
 
 This fixture prepares one genuinely qualified and publicly admitted Android machine for ordinary APK and viewer acceptance. It is separate from the existing managed two/100-cycle fixture, whose six-vCPU and 20.5-GiB available-memory gates remain unchanged. It does not run checkpoints, a peer VM, raw exec installation or host ADB product operations.
 
-Invoke the existing service-split harness with the exclusive `--android-api-config /absolute/private/config.json` option. The configuration contains exactly `candidate`, `apk`, `apk_sha256`, `kernel`, `source_commit`, and `binary_sha256` (control-plane, node-agent, guest-agent and vmctl). Paths must be canonical absolute paths; all binaries and the APK are verified against explicit hashes. There is no `cycles` or snapshot-initrd field. The harness source revision and binary source revision must be recorded separately if unchanged product binaries are reused with a newer Python fixture.
+Invoke the existing service-split harness with the exclusive `--android-api-config /absolute/private/config.json` option. The configuration contains exactly `candidate`, `apk`, `apk_sha256`, `kernel`, `source_commit`, and `binary_sha256` (control-plane, node-agent, guest-agent and shapebox). Paths must be canonical absolute paths; all binaries and the APK are verified against explicit hashes. There is no `cycles` or snapshot-initrd field. The harness source revision and binary source revision must be recorded separately if unchanged product binaries are reused with a newer Python fixture.
 
 ## Resource admission
 
@@ -14,7 +14,7 @@ The installer enables the existing resource envelope. Before machine creation, t
 
 ## Identity and provisioning evidence
 
-The service-split harness initializes the isolated administrator and first project through `vmctl bootstrap` and `POST /v1/bootstrap`. The single Android path then creates an ordinary operator, viewer and foreign owner through the composed administrator APIs, grants the first two their exact project roles, and creates a separate project for the foreign owner. No authentication or membership SQL seeding is used in this path. Runtime qualification, artifact policy approval, template creation, machine admission, capacity and quota changes use existing product APIs; no assignment or qualification rows are forged. The browser's primary login is the ordinary operator, not the bootstrap administrator. These are implemented paths awaiting execution, not a claim of completed normal onboarding.
+The service-split harness initializes the isolated administrator and first project through `shapebox bootstrap` and `POST /v1/bootstrap`. The single Android path then creates an ordinary operator, viewer and foreign owner through the composed administrator APIs, grants the first two their exact project roles, and creates a separate project for the foreign owner. No authentication or membership SQL seeding is used in this path. Runtime qualification, artifact policy approval, template creation, machine admission, capacity and quota changes use existing product APIs; no assignment or qualification rows are forged. The browser's primary login is the ordinary operator, not the bootstrap administrator. These are implemented paths awaiting execution, not a claim of completed normal onboarding.
 
 ## Ordinary browser handoff
 

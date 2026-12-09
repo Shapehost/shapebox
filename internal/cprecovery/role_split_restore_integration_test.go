@@ -46,7 +46,7 @@ func recordEvents(t *testing.T, ctx context.Context, db *sql.DB, from, n int) {
 // runtime role, restored by a fenced restore that logs in as the target's
 // owner role from migration_database_url_file (the target's runtime role
 // could not restore: it owns nothing), and the restored installation starts
-// as its runtime role once ApplyForRuntime (`vmctl db migrate`) has written
+// as its runtime role once ApplyForRuntime (`shapebox db migrate`) has written
 // the grants the archive does not carry. The audit chain verifies across
 // the restore, the restored runtime role appends to it and cannot change
 // it, and the restore check still runs as a CREATEDB non-superuser.
@@ -115,7 +115,7 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	}
 	tgtOwnerDB := s.open(s.url(tgtDB, tgtOwner, tgtOwnerPW, "public"))
 	if _, err = migrations.ApplyForRuntime(ctx, tgtOwnerDB, tgtRuntime, 0); err != nil {
-		t.Fatal("vmctl db migrate after restore", err)
+		t.Fatal("shapebox db migrate after restore", err)
 	}
 	if err = migrations.CheckRuntimeRole(ctx, tgtRuntimeDB, tgtRuntime); err != nil {
 		t.Fatal(err)

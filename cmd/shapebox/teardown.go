@@ -37,7 +37,7 @@ type teardownPlanReport struct {
 
 var sha256Text = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// nodeTeardownPlan is `vmctl node teardown-plan` (CKP-02 T1/T2). It is
+// nodeTeardownPlan is `shapebox node teardown-plan` (CKP-02 T1/T2). It is
 // read-only: it writes only --output, exclusively, and nothing on a refusal.
 func nodeTeardownPlan(args []string, out io.Writer) error {
 	report := teardownPlanReport{Status: "refused", Scope: nodeteardown.PlanScope}
@@ -178,7 +178,7 @@ type teardownApplyReport struct {
 	Scope      string `json:"scope"`
 }
 
-// nodeTeardownApply is `vmctl node teardown-apply` (CKP-02 T3). LAB ONLY
+// nodeTeardownApply is `shapebox node teardown-apply` (CKP-02 T3). LAB ONLY
 // until human question Q4: the plan must bind a reviewed decision record
 // with use "lab_drill", and the receipt reports cp_unverified.
 func nodeTeardownApply(args []string, out io.Writer) error {
@@ -239,7 +239,7 @@ func runTeardownApply(args []string, report *teardownApplyReport, env nodeteardo
 	return nil
 }
 
-// nodeTeardownVerify is `vmctl node teardown-verify --receipt FILE`. It
+// nodeTeardownVerify is `shapebox node teardown-verify --receipt FILE`. It
 // writes nothing.
 func nodeTeardownVerify(args []string, out io.Writer) error {
 	report := nodeteardown.VerifyReport{Status: "refused", Problems: []string{}}

@@ -25,11 +25,11 @@ var (
 // Administrators only. The records are the authority for which node holds
 // which bucket credential; in this slice they change no collector selection.
 //
-//	vmctl user publication-holder list [--node ID] [--rotation-due]
-//	vmctl user publication-holder grant --node ID --role publisher|collector
+//	shapebox user publication-holder list [--node ID] [--rotation-due]
+//	shapebox user publication-holder grant --node ID --role publisher|collector
 //	    [--backend-id ID --backend-config-sha256 H --backend-scope local|independent_unqualified]
-//	vmctl user publication-holder revoke --holder ID --confirm ID
-//	vmctl user publication-holder rotated --holder ID --confirm ID
+//	shapebox user publication-holder revoke --holder ID --confirm ID
+//	shapebox user publication-holder rotated --holder ID --confirm ID
 //
 // grant, revoke and rotated repeat safely: a repeat reports "replayed": true.
 // rotated (S5) records that the bucket credential behind a revoked node's row
@@ -37,14 +37,14 @@ var (
 // (409 node_not_revoked). list --rotation-due shows the rows still due.
 func userPublicationHolderCommand(args []string, out io.Writer) error {
 	if len(args) < 2 {
-		return errors.New("usage: vmctl user publication-holder list|grant|revoke|rotated [flags]")
+		return errors.New("usage: shapebox user publication-holder list|grant|revoke|rotated [flags]")
 	}
 	action := args[1]
 	f := flag.NewFlagSet("user publication-holder "+action, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	origin := f.String("origin", "", "control plane HTTPS origin")
 	home, _ := os.UserHomeDir()
-	state := f.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private authenticated user profile")
+	state := f.String("state-dir", filepath.Join(home, ".shapebox"), "private authenticated user profile")
 	ca := f.String("ca-file", "", "custom TLS CA PEM")
 	dev := f.Bool("dev-loopback", false, "allow explicit literal loopback HTTP for development")
 	node := f.String("node", "", "node ID (grant; optional filter for list)")

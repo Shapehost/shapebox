@@ -89,7 +89,7 @@ and then meets the tombstone; it never takes the host as the route goes.
 
 - **Audit (SEC-07).** `terminal.attach` and `preview.attach` events name the
   terminal session or preview route in their details, without a foreign key.
-  `vmctl audit verify` hashes `audit_events` only, so pruning changes no
+  `shapebox audit verify` hashes `audit_events` only, so pruning changes no
   audited byte and never breaks the chain. The tombstone keeps the ID, owner,
   machine and times, so an event can still be joined to its record.
 - **Billing.** These records carry no usage or billing data.

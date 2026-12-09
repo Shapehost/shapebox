@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"github.com/shapehost/shapebox/internal/release"
 	"io"
 	"os"
@@ -143,7 +144,13 @@ func fixture(t *testing.T) (Options, runner) {
 		return nil, nil
 	}
 	fixtureBuildInfo = func(path string) (*debug.BuildInfo, error) {
-		return &debug.BuildInfo{GoVersion: GoVersion, Path: fixtureMain + "/cmd/" + filepath.Base(path), Main: debug.Module{Path: fixtureMain, Version: "(devel)"}, Deps: []*debug.Module{sf.dep}}, nil
+		// The fake build writes "ELF-fixture-./cmd/<dir>", so the build info names the
+		// package that was really built, not the archive name (bin/vmctl is cmd/shapebox).
+		built, e := os.ReadFile(path)
+		if e != nil || !bytes.HasPrefix(built, []byte("ELF-fixture-./cmd/")) {
+			return nil, errors.New("fixture binary not built by the fake go build")
+		}
+		return &debug.BuildInfo{GoVersion: GoVersion, Path: fixtureMain + "/" + strings.TrimPrefix(string(built), "ELF-fixture-./"), Main: debug.Module{Path: fixtureMain, Version: "(devel)"}, Deps: []*debug.Module{sf.dep}}, nil
 	}
 	old := readBuildInfo
 	readBuildInfo = fixtureBuildInfo
@@ -207,6 +214,10 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 			t.Fatal("project licence file content mismatch")
 		}
 		if entry == "bin/vmctl" {
+			// R3: the CLI is built from cmd/shapebox; its archive name stays until format 4 (R5).
+			if string(data) != "ELF-fixture-./cmd/shapebox" {
+				t.Fatalf("bin/vmctl built from %q, want ./cmd/shapebox", data)
+			}
 			comp, _ := os.ReadFile(a.Companion)
 			if !bytes.Equal(data, comp) {
 				t.Fatal("companion mismatch")

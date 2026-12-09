@@ -17,9 +17,9 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
-const dbMigrateUsage = "usage: vmctl db migrate --config FILE [--timeout D]"
+const dbMigrateUsage = "usage: shapebox db migrate --config FILE [--timeout D]"
 
-// dbCommand runs `vmctl db migrate`, the migration runner of the SEC-07
+// dbCommand runs `shapebox db migrate`, the migration runner of the SEC-07
 // database role split (docs/operator/audit.md#database-role-split). It reads
 // the owner role's URL from migration_database_url_file, which must belong to
 // the account running the command, applies every pending migration and

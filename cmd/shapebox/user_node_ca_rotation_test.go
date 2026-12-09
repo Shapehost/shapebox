@@ -21,7 +21,7 @@ import (
 	"github.com/shapehost/shapebox/internal/userclient"
 )
 
-// OPS-05 K2b: vmctl user node-ca-rotation validates its flags before any
+// OPS-05 K2b: shapebox user node-ca-rotation validates its flags before any
 // request, and retire needs --confirm with the certificate's DER SHA-256.
 func TestNodeCARotationCommandFlags(t *testing.T) {
 	dir := t.TempDir()
@@ -45,7 +45,7 @@ func TestNodeCARotationCommandFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"node-ca-rotation"}, "usage: vmctl user node-ca-rotation"},
+		{[]string{"node-ca-rotation"}, "usage: shapebox user node-ca-rotation"},
 		{[]string{"node-ca-rotation", "plan"}, "unsupported node-ca-rotation command"},
 		{[]string{"node-ca-rotation", "status", "--verify-ca-sha256", hash}, "takes no rotation flags"},
 		{[]string{"node-ca-rotation", "cutover", "--confirm", hash}, "takes only --from-ca-sha256"},

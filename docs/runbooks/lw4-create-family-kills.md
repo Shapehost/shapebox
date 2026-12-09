@@ -222,7 +222,7 @@ which is LNX-02). None runs here.
 ### Per kill: procedure
 
 1. Read set before (G2). Start the create:
-   `vmctl user create …` / `vmctl user start …`, with a fresh `--request`.
+   `shapebox user create …` / `shapebox user start …`, with a fresh `--request`.
 2. Send `create-kill-at` (G1) with the row's target and marker. Keep its
    output: trigger time, frozen record set, decision (`killed` or
    `missed:<W1|W2>`), systemd kill proof, step reached.
@@ -241,13 +241,13 @@ which is LNX-02). None runs here.
    root on lab02:
 
    ```bash
-   vmctl node runtime-recover --helper-config /etc/agents-cloud-services/helper.json \
+   shapebox node runtime-recover --helper-config /etc/agents-cloud-services/helper.json \
      --operation "$OP" --command-sha "$(jq -r .command_sha256 "$WS/fleet/$OP.json")" \
      --recovery-id "$REC_ID"
    ```
 
-   (`cmd/vmctl/runtime_recovery.go:21-33`; the dispatch is at
-   `cmd/vmctl/main.go:43-45`; the request shape is
+   (`cmd/shapebox/runtime_recovery.go:21-33`; the dispatch is at
+   `cmd/shapebox/main.go:43-45`; the request shape is
    `internal/hostruntime/persistent_recovery.go:25-27`.) Expected receipt:
    `scope` `persistent_linux_recovery`, `cause` `create_interrupted`
    (K5–K9, `internal/hostruntime/persistent_recovery.go:52`) or
@@ -360,7 +360,7 @@ reviewed node configuration change before the window.
 | O.2 launch stages | before and after §A.3's first uninterrupted create | `agents_cloud_node_helper_launches_total{path="start",outcome="success"}` +1. Each `…_launch_stage_seconds_count{path="start",stage=…}` the start path entered +1 (record which stages moved). No `…_launch_stage_failures_total` series moved |
 | O.3 refusal is not a launch | before and after L.3 | no launch, stage or failure series moved: fleet admission refuses before the launch is timed |
 | O.4 helper restart | within 60 s after the helper is `active` again after the first §C helper kill | `all_match` true for the new helper process; no `launches_total` series went down (the node adds the new helper's counts, [helper-side metrics](../observability.md#helper-side-metrics)) |
-| O.5 relay | before and after one `vmctl user file-upload` of a 1 MiB file to a running fixture machine | the `agents_cloud_node_relay_bytes_total{relay="file_stream",…}` series together rose by at least 1,048,576; `agents_cloud_node_relay_connections{relay="file_stream"}` is back at its O.5-before value |
+| O.5 relay | before and after one `shapebox user file-upload` of a 1 MiB file to a running fixture machine | the `agents_cloud_node_relay_bytes_total{relay="file_stream",…}` series together rose by at least 1,048,576; `agents_cloud_node_relay_connections{relay="file_stream"}` is back at its O.5-before value |
 | O.6 end | after teardown | `all_match` true |
 
 A `differs`, `nan` or `missing` row is an OPS-10 finding. Record it with both
@@ -402,7 +402,7 @@ apply. In addition, stop, keep every file and report when:
 Per row and mode: the trigger output (frozen record set, decision, kill
 proof, step reached), the read set before and after, the helper and node
 journals from the kill to the end of the row, the recovery receipt when there
-is one, `vmctl user machines` before and after, CP reservations, and the
+is one, `shapebox user machines` before and after, CP reservations, and the
 admission check. Once: A.3's reference sets and timings, both units'
 properties, and the parent comparison before and after. The report gives one
 line per row: step reached, outcome (`full create`, `full cleanup`, `missed`,

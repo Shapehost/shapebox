@@ -42,8 +42,8 @@ func rebootV3Request(t *testing.T, workspace string) hostruntime.RecoveryInvento
 	}
 }
 
-// strictRequest round-trips a request through the exact decoding vmctl
-// teardown applies to the operator's request file (cmd/vmctl/teardown.go:
+// strictRequest round-trips a request through the exact decoding shapebox
+// teardown applies to the operator's request file (cmd/shapebox/teardown.go:
 // DisallowUnknownFields and a single value), so the planner sees what a
 // request file from another tool version decodes to.
 func strictRequest(t *testing.T, q hostruntime.RecoveryInventoryRequest) hostruntime.RecoveryInventoryRequest {
@@ -67,7 +67,7 @@ func strictRequest(t *testing.T, q hostruntime.RecoveryInventoryRequest) hostrun
 // after the step 2 gates landed. It runs the real reader, so the refusal
 // is the reader's own gate, and the planner must keep its typed reason
 // instead of the generic inventory_refused. Version skew: the request is a
-// file another tool may have written, so it goes through vmctl's strict
+// file another tool may have written, so it goes through shapebox's strict
 // decoding first. A version 2 request on the same fixture never reaches
 // the version 3 reason.
 func TestPlanRefusesVersion3InventoryRequestTyped(t *testing.T) {

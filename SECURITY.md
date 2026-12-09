@@ -24,7 +24,7 @@ Affected component and version (release tag and source commit from the signed ma
 
 ## Scope
 
-In scope are the control plane, node agent, guest agent, `vmctl`, the release/verification tooling and the packaging in this repository, when run on a [supported version combination](docs/supported-versions.md). Issues in upstream components (Firecracker, the Linux kernel, Go, PostgreSQL, Go modules and the vendored browser libraries) should also be reported upstream; the per-binary SBOMs and `THIRD_PARTY_NOTICES` in each release archive identify the exact versions shipped.
+In scope are the control plane, node agent, guest agent, `shapebox`, the release/verification tooling and the packaging in this repository, when run on a [supported version combination](docs/supported-versions.md). Issues in upstream components (Firecracker, the Linux kernel, Go, PostgreSQL, Go modules and the vendored browser libraries) should also be reported upstream; the per-binary SBOMs and `THIRD_PARTY_NOTICES` in each release archive identify the exact versions shipped.
 
 Tenant-visible limitations that are accepted for the beta are listed in [limitations for tenants](docs/tenant-limitations.md). Reports that one of them is worse than described are in scope.
 

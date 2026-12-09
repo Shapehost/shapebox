@@ -190,8 +190,8 @@ This design keeps that order:
   (`internal/machines/node_maintenance.go:259`), so that a `transferred` K does not count as an
   active checkpoint on S.
 - Two admission forms are proposed:
-  - `vmctl user suspend --durable`, which admits the upload as the suspend's follow-up;
-  - `vmctl user checkpoint make-durable`, for an existing suspended checkpoint.
+  - `shapebox user suspend --durable`, which admits the upload as the suspend's follow-up;
+  - `shapebox user checkpoint make-durable`, for an existing suspended checkpoint.
 
   Whether durable is the default is **HUMAN** (Q6).
 - A local resume admitted while an upload runs cancels the upload. The checkpoint is about to be
@@ -333,7 +333,7 @@ Memory holds whatever the guest held: keys, tokens, session secrets, and the pla
 the guest keeps encrypted on disk. Collection does not shorten this: on the versioned bucket
 that §4.6 requires, a collected chunk stays readable as a noncurrent version until the bucket
 default retention and the lifecycle rule expire it, and the statement names that period. The acknowledgement that durable admission requires quotes
-the bold sentence verbatim, and `vmctl user suspend --durable` and `make-durable` print it.
+the bold sentence verbatim, and `shapebox user suspend --durable` and `make-durable` print it.
 This stays the owner's decision (D-05, Q3). Before durable can be a default (Q6), read
 credentials should at least be split by project prefix, so that one node's credential is not a
 read key for every tenant.
@@ -471,7 +471,7 @@ admission transaction **and again by T's helper** against its own observation:
    (`internal/hostruntime/checkpoint_backend_linux.go:416-419`).
 2. **Class qualified for cross-host.** An administrator has recorded a **class qualification** for
    the class digest: a passing canary cross-host restore between two named nodes of the pool, with
-   its receipts (§8 S7b). The command is `vmctl node checkpoint-class qualify --class … --evidence
+   its receipts (§8 S7b). The command is `shapebox node checkpoint-class qualify --class … --evidence
    …`, audited and append-only. A class can be revoked. Without a live qualification the CP
    refuses with `class_unqualified`. This is the plan's "explicitly tested matching pools".
 
@@ -510,7 +510,7 @@ admission transaction **and again by T's helper** against its own observation:
      an accepted receipt, so S's store no longer holds K;
    - K is not consumed, and no transfer attempt for K is live (§5.1);
    - an administrator has re-qualified S after that collection
-     (`vmctl node checkpoint-target requalify --node S --checkpoint K`, audited). The command
+     (`shapebox node checkpoint-target requalify --node S --checkpoint K`, audited). The command
      records a fresh helper observation and rechecks rules 1, 3, 4 and 6.
 
    Rule 2 is waived for a return. The class qualification proves that a checkpoint loads on
@@ -522,7 +522,7 @@ admission transaction **and again by T's helper** against its own observation:
 6. **Capability.** T advertises `checkpoint_import: 1` in its heartbeat capabilities (the map at
    `internal/nodeclient/client.go:803-842`).
 
-The CP shows the eligible targets per suspended durable checkpoint in `vmctl user checkpoint` and
+The CP shows the eligible targets per suspended durable checkpoint in `shapebox user checkpoint` and
 the node maintenance plan. This is the "suspend and move to a compatible host" choice of plan §13
 (`firecracker-orchestrator-implementation-plan.md:433`).
 
@@ -579,7 +579,7 @@ E1 is only as good as the link between "this domain or server is off" and "node 
 operator who powers off the wrong machine and attests must be caught. So:
 
 - When a node is enrolled or later, an administrator records a **fence target** for it:
-  `vmctl node fence-target set --node S --kind libvirt|bmc|provider --target <opaque id>`. This
+  `shapebox node fence-target set --node S --kind libvirt|bmc|provider --target <opaque id>`. This
   is audited and append-only. Changing it supersedes the old binding with a new audit event.
 - The binding is checked against a **hardware identity** that the node itself reports: the SMBIOS
   system UUID (`/sys/class/dmi/id/product_uuid`), hashed, sent as a new optional heartbeat
@@ -944,7 +944,7 @@ the same reason:
 The cross-host command, grants and results name M′ and T only, through new routes. No row that
 any S-side path reads ever names T or M′.
 
-**R1 Fence intent and evidence.** The administrator's command is `vmctl admin checkpoint-fence
+**R1 Fence intent and evidence.** The administrator's command is `shapebox admin checkpoint-fence
 --machine M --case planned|failover [--evidence FILE]`, with session step-up. It is one
 transaction, with the existing lock order: S's `nodes` row `FOR UPDATE` (only in C2, which
 revokes, as revocation does at `internal/enrollment/store.go:468`), then M `FOR UPDATE`, then K
@@ -969,12 +969,12 @@ allowlists. The CP delivers the relinquish command to S (scope `linux_checkpoint
 validates the E3 receipt in its own completion transaction, and completes the fence row. If S
 answers that a resume claim exists, the row closes as `refused: source_claim_present`. The
 operator then investigates, and M stays fenced. Lifting a refused fence is an explicit
-administrator action (`vmctl admin checkpoint-fence cancel`). It is allowed only when the fence
+administrator action (`shapebox admin checkpoint-fence cancel`). It is allowed only when the fence
 never completed and no attempt exists. It removes the transfer-fence row and restores M's and
 K's prior states in one transaction, and it is audited.
 
 **R2 Restore admission** (one attempt). `POST /v1/projects/{p}/machines/{m}/cross-host-resume`
-(`vmctl user resume --target-node T`). The idempotency key is scoped as for resume
+(`shapebox user resume --target-node T`). The idempotency key is scoped as for resume
 (`internal/machines/checkpoint_resume.go:97-101`). Who may admit is **HUMAN** Q2. The default is an
 administrator for failover and a project writer for a planned move. One transaction, in the
 lock order of local resume (`internal/machines/checkpoint_resume.go:142-167`) with T as the
@@ -1025,7 +1025,7 @@ consumption marker (§4.6) and the claim (R4) all bind its ID.
   tombstoned (§2.6) only once the CP holds T's **claim result**. A marker report alone
   consumes K but keeps the durable copy: if T is then lost before the claim
   (`transfer_marker_stranded`, §7.1), the copy is the only one left, and Q5 decides it.
-- **Aborted (before the claim).** `vmctl user resume-abort --attempt …` follows the M4
+- **Aborted (before the claim).** `shapebox user resume-abort --attempt …` follows the M4
   import-abort pattern (`docs/publication-managed-restore.md:29-31`): the attempt moves to
   `aborting`, and the CP stops issuing its grants. Then one of these:
   - **T reachable**: T's helper returns an import-abort or sealed-import disposal receipt (§5.4).
@@ -1336,7 +1336,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
   `/v1/nodes/checkpoints/*` response with unknown fields refused
   (`internal/nodeclient/checkpoint_io.go:140`, `internal/nodeclient/commands.go:118-120`), and
   those responses embed `machines.CheckpointOperation` (for example
-  `internal/nodeclient/checkpoint.go:1051`). `vmctl user checkpoint-command-hash` decodes the same
+  `internal/nodeclient/checkpoint.go:1051`). `shapebox user checkpoint-command-hash` decodes the same
   type strictly too (`internal/userclient/checkpoint_command_hash.go:176-177`). A `durability`
   field on `CheckpointOperation` would make every old node refuse every ordinary checkpoint
   completion during a rolling upgrade, and `omitempty` does not help, because the default
@@ -1403,7 +1403,7 @@ earn no credit. Container runs are source evidence only and close no row
 | **S0** facts, test only | Golden tests that pin today's refusals, which the later slices must keep: exact-compatibility refusal of a foreign host ID or boot ID (`internal/hostruntime/checkpoint_backend_linux.go:416-419`, `internal/checkpoint/ownership.go:280`), `durability != local-only` refused by `DecodeManifest`, resume admission bound to `machines.node_id`, revocation leaving the bucket credential (documented) | Each pinned refusal has a named test. Mutants: drop `HostBootID` from the comparison; accept `durable` in the local manifest; select the node from the request. Each is killed | none | none |
 | **S1** DCM format and engine | `internal/checkpointpublication`: DCM type, strict decoder, key patterns, `PublishCheckpoint` (manifest last) and `RestoreCheckpointPinned` over the `Backend` interface; `protection: none` only | Fuzz the decoder; refuse unknown fields, duplicates and versions; manifest-last ordering under an injected backend; ambiguous PUT resolution; chunk position swap refused; DCM pin mismatch refused before any write; S3 contract suite on MinIO in the lab-host container (`snapshotstore` integration) | none (container MinIO) | none |
 | **S2** source export, upload and consumption marker | helper export scopes and reference; the `checkpoint_export` hold (collection, integrity recovery and disposal refuse while it exists); the node upload worker; CP `durability` column, admission (`--durable`, `make-durable`), completion, `upload_failed`, cancel on local resume; trust-statement acknowledgement gate with the §2.5 text; the KVM platform observation and `kvm_platform_sha256` (§3.1); the mandatory consumption marker for a **local** resume of a durable checkpoint, and the bucket preconditions (§4.6) | The §2.6 crash matrix at each boundary; a collection race with an export reference; a local resume during upload writes the marker first; marker refusal on another consumer, on an unreadable version list and on an unprotected bucket; the oldest-version rule against a delete marker plus a second PUT (versioned fake, as `TestBucketWriterRollbackRetainsCollection`); KVM platform mutants (drop a module parameter; drop `tsc_khz`); quota and staging accounting exactly once; authorization matrix (node B cannot export node A's checkpoint) | **one host**: a lab02 window with H-OBJ (MinIO VM, versioning and object lock on): suspend, then `make-durable`; DCM present; every object verified by an independent `verify`; the local resume writes the marker and still works, and tombstones the remote copy | 1 |
-| **S3** class and qualification records | class digest (§3.1), KVM platform included, in the helper and the CP; `checkpoint_class_qualifications`; eligibility (§3.2) shown in `vmctl` and the maintenance plan; the `requalify` command for a return | One test per tuple field: changing it changes the digest, and changing `HostID`/`HostBootID` does not; an excluded halt-polling parameter does not; CKP-22 `changed` refuses; a revoked qualification refuses | none | none |
+| **S3** class and qualification records | class digest (§3.1), KVM platform included, in the helper and the CP; `checkpoint_class_qualifications`; eligibility (§3.2) shown in `shapebox` and the maintenance plan; the `requalify` command for a return | One test per tuple field: changing it changes the digest, and changing `HostID`/`HostBootID` does not; an excluded halt-polling parameter does not; CKP-22 `changed` refuses; a revoked qualification refuses | none | none |
 | **S4** fence evidence model | `node_fence_targets`, the `system_uuid_sha256` capability, `machine_source_fences`; Part A closure; E1/E2/E3 validation; §4.3 tripwires; typed refusals; audit | A PG matrix for every case of §4.4 and every tripwire of §4.3; an E1 timestamp before Part A closure refused; an old-boot heartbeat after the fence turns it `contradicted`; Q2 admission roles | **one host**: a lab02 window with H-PWR: bind the fence target (libvirt domain UUID equals the node's `product_uuid` digest); `virsh destroy`; capture the domain state and libvirt log digests; record E1; power on; E2 is reported; then a deliberately stale old-boot report is shown refused. **No restore is run** | 1 |
 | **S5** relinquish (E3) | the `relinquished` phase in ownership; helper route and lookup; CP R2a; typed collection of a relinquished copy | Crash between the phase write and the receipt; claim after relinquish refused; relinquish refused when a resume claim exists; the collection receipt | **one host**: on lab02, relinquish a durable fixture, then show the local resume refused | 1 |
 | **S6** import mechanism (helper only) | helper import scopes, import intent, seal, `import.json`, ownership version 3, `ClaimImported`, the import abort, the sealed-import disposal; `CrossHostResumeCommand` | The §7.1 crash matrix for R3/R4; class mismatch at seal and at claim; manifest pin mismatch; an existing checkpoint ID refused, and the two exceptions of §5.2; reboot after seal refused at claim, then the disposal, then a re-import admitted; disposal refused for a claimed import; a crash between the disposal's unlinks; ownership v3 validity mutants (accept the source boot ID; accept the source node generation; accept an assignment other than M′'s). Linux-root helper tests with a fixture store | none. The lab evidence for the import is S7a's, through the CP. No lab-only flag exists, so every lab window runs a release-candidate build | none |

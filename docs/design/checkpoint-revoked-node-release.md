@@ -139,7 +139,7 @@ node row taken first, the two deadlock.
 reboot path already uses for storage that can never be proven (`AdmitRebootCollection` with
 `--acknowledge-storage-loss`, [checkpoint-reboot-retirement.md](../checkpoint-reboot-retirement.md)).
 1. **Admission.** A platform administrator, with a bounded reason, runs
-   a new administrator command (for example `vmctl user node-storage-loss --node <id> --acknowledge-storage-loss`). Preconditions:
+   a new administrator command (for example `shapebox user node-storage-loss --node <id> --acknowledge-storage-loss`). Preconditions:
    - the node is `Revoked` with `revoked_at` set;
    - every certificate the CP issued for it has expired, the check the dead-node form already makes;
    - there is no unconsumed certificate recovery ticket.
@@ -170,7 +170,7 @@ tenant sees. The benefit is that the third row of §2 gets a path, and the quota
 
 **Option B: accept and document.** Keep the third row of §2 with no path. State in
 [nodes.md](../operator/nodes.md) and the operator runbooks that revoking a node with checkpoint holds
-leaks them until the control plane is torn down. Make `vmctl user node-revoke` (`POST /v1/nodes/{id}/revoke`) refuse while
+leaks them until the control plane is torn down. Make `shapebox user node-revoke` (`POST /v1/nodes/{id}/revoke`) refuse while
 checkpoint holds remain, unless the administrator passes an explicit
 `--accept-checkpoint-hold-leak`. That refusal is a CP-only change and needs no migration.
 
@@ -225,7 +225,7 @@ Built:
    node changes nothing, as before.
 3. **Route and CLI.** `POST /v1/nodes/{id}/revoke` takes `"accept_checkpoint_hold_leak": true` and
    answers the refusal with `409 {"error":"checkpoint_holds_remain","node_id",
-   "checkpoint_holds","checkpoint_hold_disk_mib","holds":[…]}`. `vmctl user node-revoke` has
+   "checkpoint_holds","checkpoint_hold_disk_mib","holds":[…]}`. `shapebox user node-revoke` has
    `--accept-checkpoint-hold-leak` and prints the count and both ways forward. The dashboard's
    Revoke control has no override: it shows the refusal.
 4. **Record.** A revoke that leaves holds (accepted, or `compromised`) writes, in its transaction,

@@ -60,7 +60,7 @@ func (c *Client) IssueCertificateRecovery(ctx context.Context, key, node, prior,
 	}
 	if json.Unmarshal(response, &result) != nil || result.NodeID != node || result.ID == "" || !result.ExpiresAt.After(time.Now()) || !result.Available || len(result.Token) < 16 || len(result.Token) > 4096 {
 		if result.NodeID == node && recoveryNode.MatchString(result.ID) && !result.Available {
-			return z, errors.New("recovery ticket " + result.ID + " token unavailable (first reply lost?); cancel it with `vmctl user certificate-recovery-cancel --node " + node + " --ticket " + result.ID + " --reason issuance_reply_lost`, then use an explicit fresh request")
+			return z, errors.New("recovery ticket " + result.ID + " token unavailable (first reply lost?); cancel it with `shapebox user certificate-recovery-cancel --node " + node + " --ticket " + result.ID + " --reason issuance_reply_lost`, then use an explicit fresh request")
 		}
 		return z, errors.New("recovery ticket unavailable; use an explicit fresh request if its reply was lost")
 	}

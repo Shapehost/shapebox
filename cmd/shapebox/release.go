@@ -21,7 +21,7 @@ var decimalEpoch = regexp.MustCompile(`^(0|[1-9][0-9]{0,4})$`)
 
 func releaseCommand(args []string, out io.Writer) error {
 	if len(args) == 0 || (args[0] != "verify" && args[0] != "extract") {
-		return errors.New("usage: vmctl release verify|extract --manifest FILE --signature FILE --archive FILE --trusted-key FILE --version VERSION --os linux --arch amd64 [--min-security-epoch N] [--destination NEW_DIRECTORY]")
+		return errors.New("usage: shapebox release verify|extract --manifest FILE --signature FILE --archive FILE --trusted-key FILE --version VERSION --os linux --arch amd64 [--min-security-epoch N] [--destination NEW_DIRECTORY]")
 	}
 	flags := flag.NewFlagSet("release "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)

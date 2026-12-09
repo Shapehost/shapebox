@@ -250,7 +250,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	infos := make([]binaryInfo, 0, len(names))
 	for _, name := range names {
 		path := filepath.Join(stage, "bin", name)
-		if _, e = run(ctx, goBinary, []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", path, "./cmd/" + name}, env, repo); e != nil {
+		if _, e = run(ctx, goBinary, []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", path, "./cmd/" + sourceDir(name)}, env, repo); e != nil {
 			return fail("release binary build failed")
 		}
 		st, e := os.Lstat(path)
@@ -419,12 +419,12 @@ func writeArchive(path, stage string, entries []release.Entry) error {
 // links the HTTP package that embeds the vendored browser libraries.
 func inspectBinary(ctx context.Context, run runner, goBinary string, env []string, repo, path, name string, size int64, sum string) (binaryInfo, error) {
 	bi, e := readBuildInfo(path)
-	if e != nil || bi == nil || bi.GoVersion != GoVersion || bi.Main.Path == "" || bi.Path != bi.Main.Path+"/cmd/"+name {
+	if e != nil || bi == nil || bi.GoVersion != GoVersion || bi.Main.Path == "" || bi.Path != bi.Main.Path+"/cmd/"+sourceDir(name) {
 		return binaryInfo{}, scFail("embedded build info of %s is unreadable or unexpected", name)
 	}
 	info := binaryInfo{Name: name, Size: size, SHA256: sum, GoVersion: bi.GoVersion, MainPath: bi.Main.Path, Deps: append([]*debug.Module(nil), bi.Deps...)}
 	sort.Slice(info.Deps, func(i, j int) bool { return info.Deps[i].Path < info.Deps[j].Path })
-	out, e := run(ctx, goBinary, []string{"list", "-mod=readonly", "-deps", "-f", "{{.ImportPath}}", "./cmd/" + name}, env, repo)
+	out, e := run(ctx, goBinary, []string{"list", "-mod=readonly", "-deps", "-f", "{{.ImportPath}}", "./cmd/" + sourceDir(name)}, env, repo)
 	if e != nil {
 		return binaryInfo{}, scFail("package list of %s unavailable", name)
 	}
@@ -550,4 +550,16 @@ func readPackaged(repo, source string) ([]byte, error) {
 		return nil, errors.New("packaged file changed while reading")
 	}
 	return data, nil
+}
+
+// sourceDir names the cmd/ directory a shipped binary is built from. The user CLI is the
+// shapebox command (cmd/shapebox, rename slice R3) but keeps its archive name: bin/vmctl,
+// sbom/vmctl.spdx.json and the <base>.vmctl companion are part of the signed archive
+// layout that scripts/release/verify-bootstrap-v3.py selects by path, so they change only
+// with release format 4 (rename slice R5, docs/design/rename-shapebox.md §4.3.2).
+func sourceDir(name string) string {
+	if name == "vmctl" {
+		return "shapebox"
+	}
+	return name
 }

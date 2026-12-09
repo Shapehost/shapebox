@@ -11,7 +11,7 @@ import (
 	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
-// OPS-05 K3: vmctl node trust-stage checks its flags before it reads the
+// OPS-05 K3: shapebox node trust-stage checks its flags before it reads the
 // node, and refuses a node without an installed identity.
 func TestNodeTrustStageFlags(t *testing.T) {
 	dir := t.TempDir()
@@ -29,7 +29,7 @@ func TestNodeTrustStageFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"extra"}, "usage: vmctl node trust-stage"},
+		{[]string{"extra"}, "usage: shapebox node trust-stage"},
 		{[]string{"--step", "stage", "--ca-cert", caFile}, "requires --node-ca-file and --state-dir"},
 		{append([]string{"--step", "rewrite"}, base...), "--step must be stage, demote, drop or unstage"},
 		{append([]string{"--step", "stage"}, base...), "--step stage requires --ca-cert"},

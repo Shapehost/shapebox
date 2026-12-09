@@ -4,7 +4,7 @@ This path creates a new managed Linux machine from an immutable verified publica
 
 ## Admission and execution
 
-`POST /v1/projects/{project}/publications/{publication}/restore` accepts a durable `key` and returns the new machine and replay flag. The CLI exposes `vmctl user publication-restore` with `--publication`. Project mutation authorization and normal session CSRF rules apply.
+`POST /v1/projects/{project}/publications/{publication}/restore` accepts a durable `key` and returns the new machine and replay flag. The CLI exposes `shapebox user publication-restore` with `--publication`. Project mutation authorization and normal session CSRF rules apply.
 
 Admission selects a currently qualified target for the original pinned artifacts, runtime profile and identity-reset initrd. It creates a fresh machine, assignment, operation and restore identity, reserves machine resources plus 40 MiB staging, and retains a publication reference. Repeating the key returns the same machine. Source-node readiness is not an admission dependency.
 
@@ -28,7 +28,7 @@ Source tests cover target selection with source-node unavailability and deleted 
 
 ## Abort protocol
 
-Use `vmctl user publication-restore-abort --machine ... --request ...` or the project machine abort endpoint while an initial publication restore has not started. The durable request fences new grants; node drainage and an exact helper receipt precede reservation/reference release. The publication remains intact. A superseded result means runtime execution won and the normal machine lifecycle/deletion path applies.
+Use `shapebox user publication-restore-abort --machine ... --request ...` or the project machine abort endpoint while an initial publication restore has not started. The durable request fences new grants; node drainage and an exact helper receipt precede reservation/reference release. The publication remains intact. A superseded result means runtime execution won and the normal machine lifecycle/deletion path applies.
 
 A restore whose publication can never be restored ends on its own ([SNP-56](security/findings-register.md#snp-56) (a)). The node reports every failed import with its closed class; at the fifth consecutive `integrity_mismatch` or `store_missing` failure (failures of other classes neither count nor reset the count) the control plane requests this same abort under the key `publication-restore-terminal:<restore operation>`. Drainage, the helper receipt and the release follow as above; the restore operation ends `failed` with `failure.class` and `failure.attempts` instead of `canceled`. An abort already requested by a user owns the restore, and a terminal restore refuses a user abort with 409.
 

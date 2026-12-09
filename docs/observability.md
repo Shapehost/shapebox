@@ -109,7 +109,7 @@ read-only.
 | `agents_cloud_node_ca_not_after_timestamp_seconds` | gauge | —: Unix time at which the loaded node CA expires; NaN when no node CA is configured (OPS-05 K0) |
 | `agents_cloud_node_ca_remaining_seconds` | gauge | —: seconds until the loaded node CA expires, computed at scrape time, negative once expired; NaN without a node CA. Node certificate issuance stops one hour (one node-certificate lifetime) before 0 |
 | `agents_cloud_node_ca_can_issue_node_certificate` | gauge | —: 1 when the loaded node CA can cover a full one-hour node certificate issued now (the issuer's own rule, `nodepki.Issuer.CanCover`), else 0; NaN without a node CA. At 0 enrollment, certificate rotation and expired-certificate recovery all fail |
-| `agents_cloud_node_ca_rotation_phase` | gauge | `phase` (`steady`, `staged`, `cut_over`): 1 for the control plane's current node CA rotation phase, 0 for the others; no series without a node CA. Read at startup and after every `vmctl user node-ca-rotation` command or status read (OPS-05 K2b, [nodes](operator/nodes.md#node-ca-rotation)). No alert yet: the stall threshold is open (Q3) |
+| `agents_cloud_node_ca_rotation_phase` | gauge | `phase` (`steady`, `staged`, `cut_over`): 1 for the control plane's current node CA rotation phase, 0 for the others; no series without a node CA. Read at startup and after every `shapebox user node-ca-rotation` command or status read (OPS-05 K2b, [nodes](operator/nodes.md#node-ca-rotation)). No alert yet: the stall threshold is open (Q3) |
 | `agents_cloud_authority_key_info` | gauge | `authority` (node_ca, execution_signing), `sha256_prefix` (first 12 hex characters of a public SHA-256: the node CA PEM file hash nodes pin as `node_ca_sha256` in `identity.json`, and the execution `key_id`): 1 per loaded authority. The execution signing key is a bare Ed25519 key with no validity period, so it has no expiry gauge. Read once at startup: authority material has no in-process reload (only the preview certificate reloads, SEC-74) |
 | `agents_cloud_preview_certificate_not_after_timestamp_seconds` | gauge | —: Unix time at which the preview gateway's served TLS certificate expires; NaN when the preview gateway is disabled (SEC-74) |
 | `agents_cloud_preview_certificate_remaining_seconds` | gauge | —: seconds until the served preview certificate expires, computed at scrape time, negative once expired; NaN without the preview gateway |
@@ -455,12 +455,12 @@ that still carry their attributes.
 ## Diagnostics bundles
 
 ```sh
-vmctl diagnostics --config /etc/agents-cloud/control-plane.json [--operations 50] [--offline]
+shapebox diagnostics --config /etc/agents-cloud/control-plane.json [--operations 50] [--offline]
 node-agent diagnostics --config /etc/agents-cloud/node.json
 ```
 
 Both commands print one JSON document (`format: agents-cloud-diagnostics/v1`)
-to stdout. Both are read-only. `vmctl` never runs migrations. It checks the
+to stdout. Both are read-only. `shapebox` never runs migrations. It checks the
 schema with `migrations.Verify`. `node-agent diagnostics` does not open the
 node identity, does not take the node lock and does not contact the control
 plane.
@@ -496,7 +496,7 @@ never printed.
 Tests seed sentinel values into every secret-bearing configuration field, the
 DSN, operation payloads, project and admin identifiers, and inbox record
 contents. They then assert that no sentinel appears in any bundle or metrics
-output. See `internal/diagnostics`, `cmd/vmctl/diagnostics*_test.go`,
+output. See `internal/diagnostics`, `cmd/shapebox/diagnostics*_test.go`,
 `cmd/node-agent/diagnostics_test.go`, `cmd/control-plane/metrics*_test.go` and
 `internal/machines/observability_integration_test.go`.
 

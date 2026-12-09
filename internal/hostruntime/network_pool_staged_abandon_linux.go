@@ -17,7 +17,7 @@ package hostruntime
 // helper holds no session for it after the 409, so nothing in the product
 // will ever release the allocation: neither the drain verifier
 // (VerifyReleasedPersistentNetworkHistory refuses an unreleased entry) nor
-// vmctl node network-recover (forwardingRuntimeResidue refuses any
+// shapebox node network-recover (forwardingRuntimeResidue refuses any
 // /run/netns/ac-* namespace, then the same drain verifier) accepts it, and
 // neither releases anything.
 //

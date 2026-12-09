@@ -247,7 +247,7 @@ func TestCheckpointCommandHashGoldenIndependentPreimage(t *testing.T) {
 }
 
 // The offline bound is the user client's 2 MiB response bound plus the newline
-// `vmctl user` prints; it is written as a literal, not the constant under test.
+// `shapebox user` prints; it is written as a literal, not the constant under test.
 func TestCheckpointCommandHashInputBound(t *testing.T) {
 	c := admissiontest.Cases()[0]
 	pad := func(n int) []byte { return append(bytes.Repeat([]byte(" "), n-len(c.Body)), c.Body...) }

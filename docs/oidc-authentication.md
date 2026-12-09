@@ -37,8 +37,8 @@ Add the optional configuration block to the existing protected control-plane con
 The registered callback is the exact dashboard origin plus `/v1/oidc/callback`. The secret file must satisfy the current-user private regular-file reader and contain the exact client-secret bytes with no trailing newline: bytes are used verbatim. Keep the CLI configuration owned by the current user with mode0600; never put the secret in arguments or environment. Bind targets must already exist; OIDC does not provision initial/new users. The command uses the same protected configuration and already-migrated schema:
 
 ```text
-vmctl auth oidc bind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer https://identity.example.test --subject EXACT_PROVIDER_SUBJECT --email existing-user@example.test
-vmctl auth oidc unbind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer https://identity.example.test --subject EXACT_PROVIDER_SUBJECT
+shapebox auth oidc bind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer https://identity.example.test --subject EXACT_PROVIDER_SUBJECT --email existing-user@example.test
+shapebox auth oidc unbind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer https://identity.example.test --subject EXACT_PROVIDER_SUBJECT
 ```
 
 Optional MFA claim requirements (`acr`/`amr`), a stricter platform-administrator requirement, local password-session refusal and `max_auth_age` step-up are configured separately; see [authentication policy](operator/authentication-policy.md). Without that block, OIDC behaves as described here.

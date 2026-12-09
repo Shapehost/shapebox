@@ -19,9 +19,9 @@ import (
 
 var caSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// errNodesNotReady is what vmctl prints for the server's typed
+// errNodesNotReady is what shapebox prints for the server's typed
 // nodes_not_ready refusal.
-var errNodesNotReady = errors.New("node-ca-rotation cutover refused: a non-revoked node does not report the successor CA as trusted; vmctl user node-ca-rotation status lists the laggards; stage the CA on them (vmctl node trust-stage) or name them with --exclude; see docs/operator/nodes.md#node-ca-rotation")
+var errNodesNotReady = errors.New("node-ca-rotation cutover refused: a non-revoked node does not report the successor CA as trusted; shapebox user node-ca-rotation status lists the laggards; stage the CA on them (shapebox node trust-stage) or name them with --exclude; see docs/operator/nodes.md#node-ca-rotation")
 
 // nodeIDPattern is a node ID: 32 lowercase hex characters.
 var nodeIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -35,23 +35,23 @@ func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 // userNodeCARotationCommand wraps the node CA rotation API (OPS-05 K2b,
 // docs/design/authority-key-rotation.md §2.7). Administrators only.
 //
-//	vmctl user node-ca-rotation status
-//	vmctl user node-ca-rotation stage --verify-ca-sha256 H
-//	vmctl user node-ca-rotation retire --ca-cert FILE --confirm H
-//	vmctl user node-ca-rotation cutover --from-ca-sha256 H1 --to-ca-sha256 H2 [--exclude NODE]...
+//	shapebox user node-ca-rotation status
+//	shapebox user node-ca-rotation stage --verify-ca-sha256 H
+//	shapebox user node-ca-rotation retire --ca-cert FILE --confirm H
+//	shapebox user node-ca-rotation cutover --from-ca-sha256 H1 --to-ca-sha256 H2 [--exclude NODE]...
 //
 // stage, cutover and retire are compare-and-set on the server and repeat
 // safely.
 func userNodeCARotationCommand(args []string, out io.Writer) error {
 	if len(args) < 2 {
-		return errors.New("usage: vmctl user node-ca-rotation status|stage|retire|cutover [flags]")
+		return errors.New("usage: shapebox user node-ca-rotation status|stage|retire|cutover [flags]")
 	}
 	action := args[1]
 	f := flag.NewFlagSet("user node-ca-rotation "+action, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	origin := f.String("origin", "", "control plane HTTPS origin")
 	home, _ := os.UserHomeDir()
-	state := f.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private authenticated user profile")
+	state := f.String("state-dir", filepath.Join(home, ".shapebox"), "private authenticated user profile")
 	ca := f.String("ca-file", "", "custom TLS CA PEM")
 	dev := f.Bool("dev-loopback", false, "allow explicit literal loopback HTTP for development")
 	verify := f.String("verify-ca-sha256", "", "SHA-256 of the DER of the loaded verify-only node CA certificate")

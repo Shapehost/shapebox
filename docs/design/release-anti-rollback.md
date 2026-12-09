@@ -50,7 +50,7 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F5 | `node_rollback_floor` is a data-compatibility floor ("reads every byte this release writes"). It may not be newer than the release itself. | `internal/release/compat.go:91-95`, `docs/design/node-service-upgrade.md:703-708` |
 | F6 | The INS-01 floor rule: a downgrade target must be at or above the floor of every release that has run since the target last ran. The floors come from the installed chain's receipts, never from the target. Only the node enforces it. | `docs/design/node-service-upgrade.md:422-428`, `:704-709` |
 | F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:720-725` |
-| F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/vmctl/release.go:80-88`, `docs/design/node-service-upgrade.md:716-717` |
+| F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/shapebox/release.go:80-88`, `docs/design/node-service-upgrade.md:716-717` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:769-775` |
 | F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:109` |
 | F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:488-492`, `docs/operator/upgrade.md:214-219` |
@@ -104,7 +104,7 @@ interlock against mistakes and misdirection, not a boundary against root.
   carries the field, even at 0, and a version 1 record never does. The reader accepts the
   canonical bytes of version 1 or 2. A version 1 record and a release without a record both mean
   epoch 0. An older verifier refuses a version 2 record (F4). That does no harm, because each
-  release is verified with its own authenticated `vmctl` companion
+  release is verified with its own authenticated `shapebox` companion
   (`docs/signed-release-archives.md:74-76`).
 - **Why an integer and not a version.** A fix backported to an older line (v1.3.5 and v1.4.1)
   carries the same epoch. A version floor would wrongly refuse v1.3.5.
@@ -161,7 +161,7 @@ The floor is the highest epoch that has run.
   lowering function (§3.3).
 - In the `migrations.Apply` transaction, after the schema check, the CP refuses to start if
   its compiled epoch is below the row (`below_security_floor`). If its epoch is higher, it
-  raises the row. `vmctl bootstrap` applies migrations too (`cmd/vmctl/main.go:130`), so it
+  raises the row. `shapebox bootstrap` applies migrations too (`cmd/shapebox/main.go:130`), so it
   makes the same check.
 - Every CP binary older than this migration already refuses the database by F11. That covers
   C4 for pre-mechanism releases.
@@ -173,7 +173,7 @@ Nothing lowers the floor implicitly. The proposed override:
 - **Node.** A downgrade plan (`--downgrade`, INS-01) whose target is below the security
   floor also needs `--lower-security-floor`. The operator must type the exact confirmation
   `lower security floor <E> to <e> for <version>`. The new floor `e` is the target's epoch. A
-  host-local `vmctl node security-floor-lower` takes the same confirmation for a binary that
+  host-local `shapebox node security-floor-lower` takes the same confirmation for a binary that
   was swapped by hand.
   - Both write an override record (old and new epoch, target, time) under the installer data
     directory and keep it forever, like the INS-01 journals. They write that record first,
@@ -272,7 +272,7 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
 | **A0** facts | Test-only. Pin F2 and F3: a wrong expected version, OS or arch refuses (the version case exists, `internal/release/release_test.go:116-121`), an older release named explicitly verifies | each refusal fails on a mutation of its comparison at `internal/release/archive.go:52` |
 | **A1** record and constant | compat version 2, compiled constant, epoch history and its test, build check, `--min-security-epoch` on verify and extract | golden bytes for both versions; version 1 and absent records give byte-identical receipts; an epoch mismatch refuses the build; fuzz the reader |
 | **A2** node floor, report only | node agent writes and raises `security-floor.json` with the §3.2 pending-record rule, logs a refusal it would make, sends the heartbeat capability; CP stores and shows it. The gauge needs the CP floor, so it lands with A3 | crash between check and raise; no raise while a pending record lacks `completed`; capability skew both ways |
-| **A3** CP floor, report only | migration, raise at start, status read, `vmctl diagnostics` shows both epochs | PG: monotonic trigger; concurrent starts under the advisory lock |
+| **A3** CP floor, report only | migration, raise at start, status read, `shapebox diagnostics` shows both epochs | PG: monotonic trigger; concurrent starts under the advisory lock |
 | **A4** enforcing start | turns the A2 and A3 refusals on, with the §3.3 override and its audit events | needs Q2 |
 | **A5** upgrade tools | §3.6 rows for `upgrade-plan` and apply stage 1, receipt epoch | lands with U3; INS-01's R1 → R2 → R3 example extended with epochs; an override resets the chain security floor and leaves the data floor unchanged |
 | **A6** fresh install pin | optional `release` pin and `--min-security-epoch` on `service-apply` | plan without the pin is byte-identical |

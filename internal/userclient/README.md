@@ -6,18 +6,18 @@ configuration, connect to PostgreSQL, or call the privileged runtime helper.
 Example commands (run from a shell with the control-plane origin configured):
 
 ```sh
-vmctl user login --origin https://cloud.example.test --email user@example.test --password-stdin < /path/to/private-password-input
-vmctl user session --origin https://cloud.example.test
-vmctl user projects --origin https://cloud.example.test
-vmctl user templates --origin https://cloud.example.test --project PROJECT_ID
-vmctl user machines --origin https://cloud.example.test --project PROJECT_ID
-vmctl user create --origin https://cloud.example.test --project PROJECT_ID --template TEMPLATE_ID --request first-machine
-vmctl user stop --origin https://cloud.example.test --project PROJECT_ID --machine MACHINE_ID --request stop-first-machine
-vmctl user start --origin https://cloud.example.test --project PROJECT_ID --machine MACHINE_ID --request restart-first-machine
-vmctl user delete --origin https://cloud.example.test --project PROJECT_ID --machine MACHINE_ID --request delete-first-machine
-vmctl user operation --origin https://cloud.example.test --project PROJECT_ID --operation OPERATION_ID
-vmctl user watch --origin https://cloud.example.test --project PROJECT_ID --operation OPERATION_ID --timeout 5m
-vmctl user logout --origin https://cloud.example.test
+shapebox user login --origin https://cloud.example.test --email user@example.test --password-stdin < /path/to/private-password-input
+shapebox user session --origin https://cloud.example.test
+shapebox user projects --origin https://cloud.example.test
+shapebox user templates --origin https://cloud.example.test --project PROJECT_ID
+shapebox user machines --origin https://cloud.example.test --project PROJECT_ID
+shapebox user create --origin https://cloud.example.test --project PROJECT_ID --template TEMPLATE_ID --request first-machine
+shapebox user stop --origin https://cloud.example.test --project PROJECT_ID --machine MACHINE_ID --request stop-first-machine
+shapebox user start --origin https://cloud.example.test --project PROJECT_ID --machine MACHINE_ID --request restart-first-machine
+shapebox user delete --origin https://cloud.example.test --project PROJECT_ID --machine MACHINE_ID --request delete-first-machine
+shapebox user operation --origin https://cloud.example.test --project PROJECT_ID --operation OPERATION_ID
+shapebox user watch --origin https://cloud.example.test --project PROJECT_ID --operation OPERATION_ID --timeout 5m
+shapebox user logout --origin https://cloud.example.test
 ```
 
 Passwords are accepted only through redirected standard input, never arguments,
@@ -27,7 +27,7 @@ for a private CA; this pins trust to that PEM bundle while preserving certificat
 and hostname verification. Development HTTP requires both `--dev-loopback` and a
 literal loopback origin, such as `http://127.0.0.1:8080`.
 
-State defaults to `~/.agents-cloud-user` (0700), with 0600 session and request
+State defaults to `~/.shapebox` (0700), with 0600 session and request
 files. Use a separate `--state-dir` for a different origin. Symlinks, unexpected
 file types, public files, and concurrent writers are rejected. Do not copy this
 directory into a repository: the session file contains a bearer credential.
@@ -54,19 +54,19 @@ stop/delete operation instead of historical create success.
 Focused validation:
 
 ```sh
-go test -race ./internal/userclient ./cmd/vmctl
-go vet ./internal/userclient ./cmd/vmctl
+go test -race ./internal/userclient ./cmd/shapebox
+go vet ./internal/userclient ./cmd/shapebox
 ```
 
 ## Local paired disk snapshots
 
-Use `vmctl user snapshot-create --project PROJECT --machine MACHINE --request NAME`
-to capture a cleanly stopped machine. `vmctl user snapshots --project PROJECT`
-lists snapshots, and `vmctl user snapshot --project PROJECT --snapshot SNAPSHOT`
+Use `shapebox user snapshot-create --project PROJECT --machine MACHINE --request NAME`
+to capture a cleanly stopped machine. `shapebox user snapshots --project PROJECT`
+lists snapshots, and `shapebox user snapshot --project PROJECT --snapshot SNAPSHOT`
 reads the current state and immutable manifest. These commands use the same
 origin, CA, and private session flags as other user commands.
 
-`vmctl user snapshot-restore --project PROJECT --snapshot SNAPSHOT --request NAME`
+`shapebox user snapshot-restore --project PROJECT --snapshot SNAPSHOT --request NAME`
 creates a new machine on the snapshot's node. It copies both root and data disks,
 including application credentials saved there. The immutable bootstrap resets
 platform instance metadata, OS machine ID, hostname, and the documented SSH host
@@ -78,7 +78,7 @@ standard output and one `Fork disclosure: …` line on standard error, taken fro
 the answer's `fork_disclosure` (or a fixed fallback when an older server sends
 none). See [What a fork copies and what it resets](../../docs/fork-semantics.md).
 
-Use `vmctl user snapshot-delete --project PROJECT --snapshot SNAPSHOT --request NAME`
+Use `shapebox user snapshot-delete --project PROJECT --snapshot SNAPSHOT --request NAME`
 to delete a snapshot after outstanding restore references have cleared. Snapshot
 storage remains charged independently after the source machine is deleted. Reuse
 the same request name and arguments after a lost reply; changing its target or
@@ -109,7 +109,7 @@ semantics are separate from the project mutation response cache described above.
 
 ### Claimed resume retirement
 
-`vmctl user checkpoint-resume-retire` is a dedicated administrator recovery
+`shapebox user checkpoint-resume-retire` is a dedicated administrator recovery
 command. It requires current project write membership as well as platform
 administrator authority. Supply `--origin`, `--project`, `--machine`, a stable
 `--request`, and `--input-file /absolute/path/retirement-constraints.json`.
@@ -137,10 +137,10 @@ checkpoint operation. The separate `resume` action remains explicit.
 Use the dedicated commands after obtaining the completed retirement operation ID:
 
 ```sh
-vmctl user checkpoint-resume-dispose --origin https://control.example \
+shapebox user checkpoint-resume-dispose --origin https://control.example \
   --project PROJECT_ID --machine MACHINE_ID --request dispose-attempt-one \
   --retirement-operation RETIREMENT_OPERATION_ID
-vmctl user checkpoint-resume-disposal --origin https://control.example \
+shapebox user checkpoint-resume-disposal --origin https://control.example \
   --project PROJECT_ID --machine MACHINE_ID --operation DISPOSAL_OPERATION_ID
 ```
 

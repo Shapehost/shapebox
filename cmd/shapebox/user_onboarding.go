@@ -27,7 +27,7 @@ func userOnboardingCommand(args []string, input io.Reader, out io.Writer) error 
 	f.SetOutput(io.Discard)
 	origin := f.String("origin", "", "control plane HTTPS origin")
 	home, _ := os.UserHomeDir()
-	state := f.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private authenticated user profile")
+	state := f.String("state-dir", filepath.Join(home, ".shapebox"), "private authenticated user profile")
 	ca := f.String("ca-file", "", "custom TLS CA PEM")
 	dev := f.Bool("dev-loopback", false, "allow explicit literal loopback HTTP for development")
 	name := f.String("request", "", "stable request name; retain for exact replay")

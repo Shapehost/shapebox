@@ -25,7 +25,7 @@ func userProvisioningCommand(args []string, input io.Reader, out io.Writer) erro
 	f.SetOutput(io.Discard)
 	origin := f.String("origin", "", "control plane HTTPS origin")
 	home, _ := os.UserHomeDir()
-	state := f.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private session profile")
+	state := f.String("state-dir", filepath.Join(home, ".shapebox"), "private session profile")
 	ca := f.String("ca-file", "", "custom TLS CA")
 	dev := f.Bool("dev-loopback", false, "explicit loopback development HTTP")
 	name := f.String("request", "", "stable request name")

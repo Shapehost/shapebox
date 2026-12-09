@@ -22,7 +22,7 @@ and after this change (`internal/oidclogin/provider.go`):
 - `azp` equals the client ID when present, and is present when there is more than
   one audience;
 - `sub` is 1–255 bytes of valid UTF-8 with no control characters, and is mapped
-  to an enabled local account by `vmctl auth oidc bind` (email claims are never
+  to an enabled local account by `shapebox auth oidc bind` (email claims are never
   used).
 
 Strength claims (`acr`, `amr`, `auth_time`) are read and passed to the policy. They
@@ -99,11 +99,11 @@ start. Values are compared exactly (case-sensitive, no prefix match).
 - `refuse`: every local password login answers `403 password_session_refused`
   before any account lookup.
 
-`vmctl user` signs in only with a local password (there is no CLI OIDC or
+`shapebox user` signs in only with a local password (there is no CLI OIDC or
 device login). With `refuse_platform_admin`, platform administrators therefore
-cannot run `vmctl user` administration commands (account, membership, node and
+cannot run `shapebox user` administration commands (account, membership, node and
 policy administration, including `user-disable`); only the dashboard, signed in
-through OIDC, remains. With `refuse`, nobody can use `vmctl user`. Decide this
+through OIDC, remains. With `refuse`, nobody can use `shapebox user`. Decide this
 before enabling a refusal mode.
 
 Both refusal modes also block **local administrator recovery** login
@@ -138,9 +138,9 @@ matrix by `TestSensitiveRoutesMatchAuthzMatrix`):
 - password change.
 
 No browser route exports key material; local key operations
-(`vmctl` control-plane recovery and signing commands) need host authority and are
-outside this gate. The `vmctl user` CLI receives the same 401; sign in again with
-`vmctl user login` and retry the same `--request`.
+(`shapebox` control-plane recovery and signing commands) need host authority and are
+outside this gate. The `shapebox user` CLI receives the same 401; sign in again with
+`shapebox user login` and retry the same `--request`.
 
 ## Example settings per IdP family (verify, do not copy)
 
@@ -166,7 +166,7 @@ authenticated provisioning API (see
 [project-membership.md](../runbooks/project-membership.md)):
 
 ```sh
-vmctl user user-disable --request disable-USER-v1 --user USER_ID --spec-stdin < /private/empty-object.json
+shapebox user user-disable --request disable-USER-v1 --user USER_ID --spec-stdin < /private/empty-object.json
 ```
 
 Input is `{}`. The request name is bound to the target account, so it cannot be
@@ -221,7 +221,7 @@ The browser still sees only `/login#oidc-error` for a refused OIDC login.
   (each revokes that user's sessions).
 - Requirements apply at login. A session that met them keeps them for its
   lifetime; promotion to platform administrator is not possible through the API.
-- Not done here (INS-02 remainder): a CLI OIDC/device login for `vmctl user`,
+- Not done here (INS-02 remainder): a CLI OIDC/device login for `shapebox user`,
   IdP selection, client registration and
   secret provisioning on a real provider, real-provider MFA and `max_age`
   qualification, provider back-channel logout, reactivation, invitations and

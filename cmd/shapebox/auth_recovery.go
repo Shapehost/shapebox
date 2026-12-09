@@ -23,7 +23,7 @@ type localRecoveryFunc func(context.Context, config.Config, string, string) (aut
 // It never provisions a database, migrates it, or creates an account.
 func localAuthCommandInput(args []string, input io.Reader, out io.Writer, recover localRecoveryFunc) error {
 	if len(args) == 0 || args[0] != "recover" {
-		return errors.New("usage: vmctl auth recover --config FILE --email EMAIL --password-stdin")
+		return errors.New("usage: shapebox auth recover --config FILE --email EMAIL --password-stdin")
 	}
 	flags := flag.NewFlagSet("auth recover", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)

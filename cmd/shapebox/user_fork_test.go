@@ -17,7 +17,7 @@ import (
 	"github.com/shapehost/shapebox/internal/userclient"
 )
 
-// A restore (fork) through vmctl prints the server's JSON answer unchanged on
+// A restore (fork) through shapebox prints the server's JSON answer unchanged on
 // standard output and the fork disclosure as one line on the notice stream.
 // Older servers that send no disclosure still get the fixed fallback notice.
 func TestUserRestorePrintsForkDisclosure(t *testing.T) {

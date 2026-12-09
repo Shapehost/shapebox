@@ -104,7 +104,7 @@ groups:
           description: "Smallest remaining node certificate lifetime is {{ $value | humanizeDuration }}. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
           runbook_url: docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring
 
-      # OPS-05 K0: vmctl node-ca-init makes a 3-year node CA (1 year before K3) and
+      # OPS-05 K0: shapebox node-ca-init makes a 3-year node CA (1 year before K3) and
       # nothing rotates it yet. 60 days leaves time to plan the re-enrollment
       # (docs/runbooks/alerts.md#agentscloudnodecaexpiring).
       - alert: AgentsCloudNodeCAExpiring

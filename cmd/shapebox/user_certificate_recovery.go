@@ -17,7 +17,7 @@ func userCertificateRecoveryCommand(args []string, out io.Writer) error {
 	f.SetOutput(io.Discard)
 	origin := f.String("origin", "", "HTTPS control plane origin")
 	home, _ := os.UserHomeDir()
-	state := f.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private user profile")
+	state := f.String("state-dir", filepath.Join(home, ".shapebox"), "private user profile")
 	ca := f.String("ca-file", "", "pinned CA")
 	node := f.String("node", "", "existing node ID")
 	prior := f.String("prior-fingerprint", "", "expired leaf DER SHA256")

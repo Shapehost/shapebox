@@ -21,7 +21,7 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
-// SEC-07: vmctl audit verify passes a clean chain, refuses a writer role
+// SEC-07: shapebox audit verify passes a clean chain, refuses a writer role
 // without --allow-writer, and exits 4 with a typed failure on a tampered row.
 func TestAuditVerifyCommandPostgreSQL(t *testing.T) {
 	raw := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")

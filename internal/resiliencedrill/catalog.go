@@ -342,7 +342,7 @@ func Catalog() []Drill {
 			},
 			ExpectedSafe: []string{
 				"Preflight reports upgrade.allowed=false with ram_checkpoint_relocation_unsupported until the checkpoint is resumed and stopped on the unchanged stack; a draining node also reports node_draining_permits_resume until fully cordoned.",
-				"vmctl node service-plan and service-apply refuse with ErrUpgradeCheckpointDependency while the runtime workspace holds unverified checkpoint history; there is no installer override.",
+				"shapebox node service-plan and service-apply refuse with ErrUpgradeCheckpointDependency while the runtime workspace holds unverified checkpoint history; there is no installer override.",
 				"If the upgrade is forced, A reports a new generation; the checkpoint is stranded; resume is refused; recovery is an explicit cold-boot or deletion that acknowledges process loss.",
 				"Helper-only changes use the separate checkpoint transition path, not this upgrade path.",
 			},

@@ -25,7 +25,7 @@ func executionKeyFlags(name string, args []string) (string, error) {
 	flags.SetOutput(io.Discard)
 	path := flags.String("key-file", "", "absolute execution signing key path")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
-		return "", errors.New("usage: vmctl " + name + " --key-file ABSOLUTE_PATH")
+		return "", errors.New("usage: shapebox " + name + " --key-file ABSOLUTE_PATH")
 	}
 	if !filepath.IsAbs(*path) || filepath.Clean(*path) != *path {
 		return "", errors.New("clean absolute --key-file required")

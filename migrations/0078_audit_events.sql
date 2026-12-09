@@ -70,7 +70,7 @@ CREATE TRIGGER audit_chain_head_no_truncate BEFORE TRUNCATE ON audit_chain_head 
 -- A new event must extend the chain: seq 1 links to the zero hash, and every
 -- later seq links to the row_hash of seq-1. With the primary key this keeps
 -- seq contiguous and every prev_hash pointing at its predecessor. It does not
--- check the hash itself; the verifier does (vmctl audit verify).
+-- check the hash itself; the verifier does (shapebox audit verify).
 CREATE FUNCTION check_audit_event_link() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF NEW.seq = 1 THEN

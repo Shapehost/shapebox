@@ -251,7 +251,7 @@ complete it for a resume it never saw (no fleet entry, no
 `transition-resume-intent` record), and repair or no-delivery need an issued,
 expired grant. Such an admission is closed by the control plane alone:
 
-`vmctl user checkpoint-transition-cancel --project P --machine M --request NAME
+`shapebox user checkpoint-transition-cancel --project P --machine M --request NAME
 --input-file PATH`, with the input
 `{"checkpoint_id": "...", "command_sha256": "...", "acknowledge_closed_unrun": true}`
 (HTTP `POST /v1/projects/{project}/machines/{machine}/checkpoint-transition-cancel`,

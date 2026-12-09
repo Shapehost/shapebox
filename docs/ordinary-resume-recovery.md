@@ -114,7 +114,7 @@ replay remain possible after issuer revocation, while new grants are denied.
 Only the distinct recovery operation succeeds. The original resume, checkpoint
 state fence, machine assignment and every reservation remain unchanged.
 
-`vmctl user checkpoint-ordinary-resume-recover` accepts the same authenticated
+`shapebox user checkpoint-ordinary-resume-recover` accepts the same authenticated
 profile options as other operator commands and requires `--request`, `--project`,
 `--machine`, and an absolute protected `--input-file`. The input contains
 `OrdinaryResumeRecoveryAdmission` comparison fields; it is not protected exit
@@ -130,11 +130,11 @@ unchanged original holds, schema upgrade and HTTP authentication/CSRF boundaries
 The six top-level tests had no skips: machines 39.116s, migrations 1.972s, HTTP
 1.441s. Private log: `ordinary-resume-recovery-cp/transport-pg.log`.
 Native userclient durable-key/lost-response/revocation checks passed in 0.249s;
-existing protected vmctl input checks passed in 0.247s. Commands:
+existing protected shapebox input checks passed in 0.247s. Commands:
 
 ```sh
 go test -tags=integration ./internal/machines ./migrations ./internal/httpapi -run 'TestOrdinaryResumeRecovery|TestMigration' -count=1 -v
-go test ./internal/userclient ./cmd/vmctl -run 'OrdinaryRecovery|RetirementInput' -count=1
+go test ./internal/userclient ./cmd/shapebox -run 'OrdinaryRecovery|RetirementInput' -count=1
 ```
 
 No lab operation, helper installation, physical recovery or reservation release
@@ -266,7 +266,7 @@ required before merge. Explicit repair and final cleanup/accounting remain open.
 ## Explicit interrupted-execution repair
 
 Migration 55 adds immutable administrator/project-authorized repair generations
-and issued execution grants. `vmctl user checkpoint-ordinary-resume-recovery-repair`
+and issued execution grants. `shapebox user checkpoint-ordinary-resume-recovery-repair`
 uses the existing authenticated profile and requires `--request`, `--project`,
 `--machine` and a protected `--input-file` containing:
 
@@ -345,13 +345,13 @@ Commands used (with cached Go and CGO disabled):
 
 ```sh
 go test -tags=integration ./internal/machines ./internal/httpapi -run '^TestOrdinary(RepairExplicitAuthorityAndTerminalReplay|ResumeRecoveryRepairHTTPAuthority)$' -count=1 -v
-go test ./internal/executiongrant ./internal/nodeclient ./internal/localhelper ./cmd/node-agent ./cmd/vmctl ./internal/httpapi ./internal/userclient -run 'Test(Ordinary|CheckpointGrant)' -count=1
+go test ./internal/executiongrant ./internal/nodeclient ./internal/localhelper ./cmd/node-agent ./cmd/shapebox ./internal/httpapi ./internal/userclient -run 'Test(Ordinary|CheckpointGrant)' -count=1
 go test -c ./internal/hostruntime -o repair-hostruntime.test
 # Linux protected runner, no network, root filesystem read-only, /run private:
 # -test.run 'TestOrdinary(Repair|RecoveryProtectedDrain|RecoveryCrashRepairAndReplay)' -test.v
 ```
 
-The vmctl package invocation compiled but selected no tests; durable operator
+The shapebox package invocation compiled but selected no tests; durable operator
 request behavior is tested in userclient and existing protected-input handling
 remains shared. One PostgreSQL fixture attempt failed because Mac time preceded
 the database-issued request and produced an invalid synthetic preparation; the
@@ -378,7 +378,7 @@ The combined Linux log includes those two initial fixture failures;
 
 The final additive composition includes reviewed disposal delivery at `6556db3a`.
 Both node phase records, CLI/API dispatches and migration 56 are preserved.
-Focused native node/helper/HTTP/userclient/CLI/grant checks passed; vmctl compiled
+Focused native node/helper/HTTP/userclient/CLI/grant checks passed; shapebox compiled
 with no tests selected. Raw `repair-final-seams.log` SHA-256: `e55ddeca59b8a6037ded48c9d5be80f4daf1394fd94229b88664160fbc82bffb`.
 No functional recovery logic changed, so the three-drain PostgreSQL test was not
 repeated for these additive registrations.

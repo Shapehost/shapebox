@@ -22,16 +22,16 @@ maintenance effects are appropriate for the selected installation.
 
 ## Administrator commands
 
-`vmctl user checkpoint-transition-policy-approve --request NAME --input-file PATH`
+`shapebox user checkpoint-transition-policy-approve --request NAME --input-file PATH`
 submits a JSON object containing `pool` and the complete typed `policy` from the
 [transition contract](checkpoint-transition-contract.md). Policy IDs and helper
 pair/audit references must already be selected and reviewed. The caller must be a
 current platform administrator.
 
-`vmctl user checkpoint-transition-policy-revoke --policy POLICY_ID` permanently
+`shapebox user checkpoint-transition-policy-revoke --policy POLICY_ID` permanently
 records revocation. Repeating it is idempotent; it cannot reactivate a policy.
 
-`vmctl user checkpoint-transition-prepare --request NAME --project PROJECT
+`shapebox user checkpoint-transition-prepare --request NAME --project PROJECT
 --machine MACHINE --input-file PATH` submits `policy_id`, `artifact_policy_id`
 and complete typed `evidence`. It requires current platform administrator and
 project write authority. Resolve historical provenance and root/lane references
@@ -39,7 +39,7 @@ from protected evidence before approving them; the CLI does not authenticate a
 hash-shaped assertion. Source checkpoint/history, target qualification and policy
 freshness are checked by the existing store transaction.
 
-`vmctl user checkpoint-transition-cancel --request NAME --project PROJECT
+`shapebox user checkpoint-transition-cancel --request NAME --project PROJECT
 --machine MACHINE --input-file PATH` closes an admitted transition that never
 obtained a launch grant (gap G18). The input is exactly
 `{"checkpoint_id","command_sha256","acknowledge_closed_unrun":true}`; the
@@ -93,7 +93,7 @@ with the fixture's authenticated node certificate. This is local transport/store
 validation, not installed transition execution or independent positive TLS
 acknowledgement acceptance.
 
-Recorded validation: `go test ./internal/userclient ./cmd/vmctl -run
+Recorded validation: `go test ./internal/userclient ./cmd/shapebox -run
 '^TestTransition' -count=1` passed (0.132s/0.272s). The PostgreSQL HTTP policy,
 preparation and TLS-route selection passed in 1.983s; preparation rerun with the
 actual typed userclient submission/replay passed in 1.049s. The initial TLS test
@@ -101,7 +101,7 @@ fixture lacked a machine store and returned404 for malformed input; configuring
 that existing test handler's store corrected the fixture without changing product
 authorization. No production or retained-lab database was used.
 
-Final validation: full `go test ./internal/userclient ./cmd/vmctl -count=1`
+Final validation: full `go test ./internal/userclient ./cmd/shapebox -count=1`
 passed (8.409s/0.583s); actual PostgreSQL HTTP transition, TLS-node and legacy
 retirement-authority regression selection passed in2.440s. `git diff --check`
 passed. Existing production grant scopes and historical-recovery allowlists were

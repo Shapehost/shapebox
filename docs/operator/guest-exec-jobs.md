@@ -5,7 +5,7 @@ a rootfs rebuilt with the new guest agent (see [Compatibility](#compatibility-an
 Until then every job on an existing machine ends `rejected`
 (`unsupported_by_guest`).
 
-The bounded guest exec (`vmctl user exec`, `POST …/exec`) still stops a command
+The bounded guest exec (`shapebox user exec`, `POST …/exec`) still stops a command
 after 30 seconds. A long-running job is a separate, versioned mode for commands
 that need longer, such as a package install. You start a job, get its ID, poll
 its status and output tail, and can cancel it. The 30-second exec is unchanged.
@@ -18,13 +18,13 @@ and `--dev-loopback`, plus `--project` and `--machine`.
 ```sh
 # Start. Pass the private JSON on stdin (never as arguments). --request names
 # the local request; reuse it to retry exactly the same start.
-vmctl user exec-job-start --project P --machine M --request install-hello \
+shapebox user exec-job-start --project P --machine M --request install-hello \
   --command-stdin < job.json
-vmctl user exec-job-start … --command-stdin --wait --timeout 45m < job.json
+shapebox user exec-job-start … --command-stdin --wait --timeout 45m < job.json
 
-vmctl user exec-job-status --project P --machine M --job JOB_ID
-vmctl user exec-job-wait   --project P --machine M --job JOB_ID --timeout 2h
-vmctl user exec-job-cancel --project P --machine M --job JOB_ID
+shapebox user exec-job-status --project P --machine M --job JOB_ID
+shapebox user exec-job-wait   --project P --machine M --job JOB_ID --timeout 2h
+shapebox user exec-job-cancel --project P --machine M --job JOB_ID
 ```
 
 `job.json` is a strict JSON object. Unknown fields are refused.
@@ -185,7 +185,7 @@ To enable jobs, rebuild in this order. **Not done in this change.**
    reviewed update.
 6. **Host side**: upgrade `control-plane` (it applies migration 0066,
    `guest_exec_jobs`), `node-agent` (job worker and the helper's
-   `/v1/linux-runtime/exec-job` route) and `vmctl`. The node worker runs when
+   `/v1/linux-runtime/exec-job` route) and `shapebox`. The node worker runs when
    `exec_reconciliation` is enabled, the same switch as the bounded exec.
 
 ## Not provided

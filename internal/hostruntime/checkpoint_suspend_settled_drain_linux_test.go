@@ -56,7 +56,7 @@ func settledDrainFixture(t *testing.T, settled, deleted bool) (RecoveryInventory
 // an owner without checkpoint history, stopped or deleted; its graceful
 // shutdown verifies as an ordinary one. With AGENTS_CLOUD_DRAIN_TEST_BINARY
 // (a `go test -c` binary of internal/serviceinstall) the installed consumer,
-// the drain walk under m3teardown, m5teardown, nodeteardown and vmctl node
+// the drain walk under m3teardown, m5teardown, nodeteardown and shapebox node
 // network-recover, runs over the root (TestSettledSuspendDrainFixture).
 func TestSettledSuspendOwnerDrain(t *testing.T) {
 	requireRootOwnedNamespace(t)
@@ -242,7 +242,7 @@ func TestSettledSuspendBesideCollectedHistory(t *testing.T) {
 // unit's gid, with a settled abort of its ordinary suspend's source beside
 // it. The transition verifier, its shutdown dispatch and, with
 // AGENTS_CLOUD_DRAIN_TEST_BINARY, the installed drain walk, the r4 plan's
-// workspace drain and vmctl node network-recover accept it, and the typed
+// workspace drain and shapebox node network-recover accept it, and the typed
 // pin's publication record is still checked (TestPublishedTransitionDrainFixture).
 // The settled abort's checkpoint must have no store entry.
 func TestPublishedTransitionDrainBesideSettledAbort(t *testing.T) {

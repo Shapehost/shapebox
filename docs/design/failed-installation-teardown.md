@@ -4,7 +4,7 @@ Status: **Proposed; slices T0–T2 implemented** ([#746](https://github.com/ccyc
 **slice T3 code and local tests implemented ([#760](https://github.com/ccycv/agents-cloud/pull/760)), lab drill pending.**
 The design was merged as Proposed in #741 and the text below is unchanged. #746 adds the
 T0 fact tests, the read-only planner `internal/nodeteardown` and
-`vmctl node teardown-plan` (J, P, D and R attribution). #760 adds `teardown-apply` and
+`shapebox node teardown-plan` (J, P, D and R attribution). #760 adds `teardown-apply` and
 `teardown-verify` (§3.4). They stop, `reset-failed` and check the helper cgroup, roll back
 forwarding, archive by `renameat2(RENAME_NOREPLACE)` into one anchor per root (`/etc`,
 `/opt`, `/var/lib`, `DATA`), keep a step journal that resumes, and write a receipt. The CP
@@ -58,7 +58,7 @@ the code cited below.
   workspace has a typed read-only reader, the reboot inventory
   (`internal/hostruntime/reboot_inventory.go:272`), but it still refuses many families. Kernel
   objects made before a create's prepared record have no pinned identity (LNX-18).
-- **Proposal.** Add `vmctl node teardown-plan` → `teardown-apply --plan-sha256` → receipt,
+- **Proposal.** Add `shapebox node teardown-plan` → `teardown-apply --plan-sha256` → receipt,
   plus `teardown-verify` and a later `teardown-purge`. It is one typed model, in the shape of
   the INS-01 upgrade plan and apply. Every object it touches has a typed **attribution**
   (§3.2): a journal record, the reviewed plan, an accepted reboot-inventory graph, or a pinned
@@ -102,7 +102,7 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | `/opt/agents-cloud-services/releases/<sha256>/node-agent` | Installer (`internal/serviceinstall/plan.go:27`, `internal/serviceinstall/units.go:11`) | Same, plus the agent pin in the plan | d03, m3, r4, e604, OPS-36 |
 | `DATA/service-install/` (`intent.json`, `complete.json`) | Installer (`internal/serviceinstall/apply.go:148`, `:210`, `:281`) | Is itself the ownership proof; replay accepts exactly two files (`internal/serviceinstall/replay.go:68-76`) | d03, m3, r4, e604, OPS-36 |
 | `DATA/service-agent/` (identity and private key, certificate, sequence, command inbox, journals, `revoked.json`) | Installer creates the directory (`internal/serviceinstall/apply.go:149`, `:221-240`); node agent fills it | Directory record in `complete.json` (`internal/serviceinstall/apply.go:239`); contents are node-agent records | d03, m3, r4 (archive), purge (secrets); OPS-36 |
-| `DATA/service-network/` and the forwarding sysctls | Installer forwarding transaction (`internal/serviceinstall/forwarding.go:173`) | Journal per boot; rollback is a product command (`internal/serviceinstall/forwarding.go:138`, `cmd/vmctl/services.go:28-35`), same boot only | d03, m3, r4 run `network-recover`, then archive; OPS-36 runs it by hand |
+| `DATA/service-network/` and the forwarding sysctls | Installer forwarding transaction (`internal/serviceinstall/forwarding.go:173`) | Journal per boot; rollback is a product command (`internal/serviceinstall/forwarding.go:138`, `cmd/shapebox/services.go:28-35`), same boot only | d03, m3, r4 run `network-recover`, then archive; OPS-36 runs it by hand |
 | `/var/lib/agents-cloud-node` bind target | Installer (`internal/serviceinstall/apply.go:315`, `:243`) | Record in `complete.json` | d03 (optional entry), OPS-36 (`rmdir`) |
 | `/run/agents-cloud-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:74`) | Removed by systemd at stop | none needed; d03 checks absence |
 | Account `agents-cloud` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:21-30`, `docs/operator/uninstall.md:54`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1803`) |
@@ -184,7 +184,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 ### 1.4 Control-plane side
 
 - `node-revoke` requires `--confirm` with the same node ID and takes an optional reason
-  (`cmd/vmctl/user_node_admin.go:48-49`). `RevokeWithReason` sets `Revoked` and records
+  (`cmd/shapebox/user_node_admin.go:48-49`). `RevokeWithReason` sets `Revoked` and records
   `node.revoke` with the reason in the same transaction
   (`internal/enrollment/store.go:417-445`, `internal/audit/actions.go:56`, `:245-246`).
 - Revocation does not stop runtimes and does not release reservations
@@ -251,17 +251,17 @@ while those sources still exist with their pinned hashes. Enablement links are m
 ### 3.1 Commands
 
 ```text
-vmctl node teardown-plan   --install-plan FILE [--decision FILE] --output PLAN
-vmctl node teardown-apply  --plan PLAN --plan-sha256 SHA --confirm HOSTNAME
-vmctl node teardown-verify --receipt RECEIPT
-vmctl node teardown-purge-plan / teardown-purge-apply   (slice T6, after the retention decision)
-vmctl user node-decommission-status --node ID           (CP side, slice T5)
+shapebox node teardown-plan   --install-plan FILE [--decision FILE] --output PLAN
+shapebox node teardown-apply  --plan PLAN --plan-sha256 SHA --confirm HOSTNAME
+shapebox node teardown-verify --receipt RECEIPT
+shapebox node teardown-purge-plan / teardown-purge-apply   (slice T6, after the retention decision)
+shapebox user node-decommission-status --node ID           (CP side, slice T5)
 ```
 
 - `teardown-plan` is read-only. It writes only `--output`, exclusively.
 - `teardown-apply` refuses unless the plan file hashes to `--plan-sha256` and `--confirm`
   repeats the hostname in the plan, the same idea as `node-revoke --confirm`
-  (`cmd/vmctl/user_node_admin.go:48-49`). The confirmation UX is **HUMAN** (Q5).
+  (`cmd/shapebox/user_node_admin.go:48-49`). The confirmation UX is **HUMAN** (Q5).
 - `teardown-verify` repeats every absence and archive check from the receipt. It writes
   nothing, so an independent observer can run it.
 
@@ -373,7 +373,7 @@ the node agent redeemed (for example before `start`, `internal/serviceinstall/ap
 there is no node to drain, cordon or revoke, but the ticket on disk is still a live,
 single-use secret. The planner tells the two shapes apart by the node identity in
 `DATA/service-agent/`. For the **never-enrolled** shape, steps a, b and d become one step:
-cancel the unredeemed ticket with `vmctl user enrollment-ticket-cancel --reason withdrawn`
+cancel the unredeemed ticket with `shapebox user enrollment-ticket-cancel --reason withdrawn`
 (`docs/operator/nodes.md:43-49`), and bind the cancellation (ticket ID and its
 `reserved_node_id`) into the plan's `cp` block instead of a readiness statement. A ticket the
 CP reports as redeemed while the host has no node identity is refused as unattributed.
@@ -382,7 +382,7 @@ a. **Typed workload teardown** through the CP (`docs/operator/uninstall.md:19-28
    delete machines, delete or dispose of checkpoints, delete snapshots, cancel publications.
    Then cordon.
 
-b. **Readiness.** `vmctl user node-decommission-status --node ID` (T5) returns a signed,
+b. **Readiness.** `shapebox user node-decommission-status --node ID` (T5) returns a signed,
    short-lived statement. It says the node is cordoned and has no non-terminal machine,
    checkpoint, snapshot or publication, and zero unreleased holds of every kind in
    `RevokedNodeHoldKinds` and its siblings. `teardown-plan --decision` binds its digest.
@@ -502,7 +502,7 @@ at its implementation time. This design reserves none.
 - An installation upgraded by INS-01 U3 has `service-upgrade/`. Until U3 defines that
   journal, the planner refuses it, as r4 does. U3 then adds a J-attribution adapter for it.
 - `revs3frozen` is not changed. The CP half adds a table and an audit action. A REV_S3 CP
-  never sees them, because only the new `vmctl` writes them.
+  never sees them, because only the new `shapebox` writes them.
 - Lab hosts keep their lab installers. Their extra objects stay unattributed, so the lab
   either keeps using its one-off teardown or installs through `service-apply`.
 
@@ -524,7 +524,7 @@ Items marked **[security design]** decide security properties. The others are op
    rule in [#865](https://github.com/ccycv/agents-cloud/pull/865)
    ([LNX-01 doc](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3)): the
    record is `UnpinnedCreateEvidence`, drafted read-only by
-   `vmctl node runtime-recover-evidence`. T7 can bind the same record into a plan.
+   `shapebox node runtime-recover-evidence`. T7 can bind the same record into a plan.
 3. **The account.** The installer never creates `agents-cloud` 61002, yet d03 and m3 removed
    it. Should teardown retain it (proposed), remove it behind a flag, or never touch it?
 4. **[security design] CP reachability.** Must `teardown-plan` bind a CP readiness statement

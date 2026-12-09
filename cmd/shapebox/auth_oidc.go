@@ -22,7 +22,7 @@ type localOIDCFunc func(context.Context, config.Config, string, string, string, 
 // never used to link accounts, and this command never creates users or roles.
 func localOIDCCommand(args []string, out io.Writer, execute localOIDCFunc) error {
 	if len(args) == 0 || (args[0] != "bind" && args[0] != "unbind") {
-		return errors.New("usage: vmctl auth oidc bind|unbind --config FILE --issuer URL --subject SUBJECT [--email EXISTING_ACCOUNT]")
+		return errors.New("usage: shapebox auth oidc bind|unbind --config FILE --issuer URL --subject SUBJECT [--email EXISTING_ACCOUNT]")
 	}
 	action := args[0]
 	f := flag.NewFlagSet("auth oidc", flag.ContinueOnError)

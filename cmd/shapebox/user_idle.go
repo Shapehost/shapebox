@@ -17,7 +17,7 @@ func userIdleCommand(args []string, out io.Writer) error {
 	f.SetOutput(io.Discard)
 	origin := f.String("origin", "", "control-plane HTTPS origin")
 	home, _ := os.UserHomeDir()
-	state := f.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private user client state")
+	state := f.String("state-dir", filepath.Join(home, ".shapebox"), "private user client state")
 	ca := f.String("ca-file", "", "CA PEM")
 	dev := f.Bool("dev-loopback", false, "literal loopback HTTP only")
 	project := f.String("project", "", "project ID")

@@ -13,9 +13,9 @@ A project member with write access (owner, admin or operator) can delete a
 publication. Deletion records a **tombstone**; it does not remove objects at once.
 
 ```sh
-vmctl user publication-delete --project <project> --publication <id> --request <name>
-vmctl user publication-retention --project <project> --publication <id>
-vmctl user publication-delete-revoke --project <project> --publication <id> --request <name>
+shapebox user publication-delete --project <project> --publication <id> --request <name>
+shapebox user publication-retention --project <project> --publication <id>
+shapebox user publication-delete-revoke --project <project> --publication <id> --request <name>
 ```
 
 `--request` names a locally persisted request. Reuse the same name to retry
@@ -107,7 +107,7 @@ that node is gone, a platform administrator who also has write membership of the
 project can move collection to another node:
 
 ```sh
-vmctl user publication-collection-reassign --project <project> --publication <id> \
+shapebox user publication-collection-reassign --project <project> --publication <id> \
   --to-node <node> --source-disposition source_revoked|source_declared_lost --request <name>
 ```
 
@@ -205,10 +205,10 @@ is described under [enforcement](#enforcement). Whether `"enforce"` should
 become the default is an open human question (design §7 Q6).
 
 ```sh
-vmctl user publication-holder list [--node NODE]
-vmctl user publication-holder grant --node NODE --role publisher|collector \
+shapebox user publication-holder list [--node NODE]
+shapebox user publication-holder grant --node NODE --role publisher|collector \
     [--backend-id ID --backend-config-sha256 HEX --backend-scope local|independent_unqualified]
-vmctl user publication-holder revoke --holder HOLDER_ID --confirm HOLDER_ID
+shapebox user publication-holder revoke --holder HOLDER_ID --confirm HOLDER_ID
 ```
 
 - `grant` names this control plane's configured destination unless all three
@@ -221,7 +221,7 @@ vmctl user publication-holder revoke --holder HOLDER_ID --confirm HOLDER_ID
 - `revoke` withdraws one row (`409 holder_not_found` for an unknown ID). A
   repeat answers `"replayed": true`. Withdrawing a row does not touch the
   bucket credential, which stays valid at the provider until it is rotated.
-- Revoking a node (`vmctl user node-revoke`) withdraws its live rows in the
+- Revoking a node (`shapebox user node-revoke`) withdraws its live rows in the
   same transaction. A fenced restore's bulk revocation does not, so restored
   nodes' rows stay live and `list` shows them as `node_revoked`.
 - Each grant and withdrawal records `publication.holder.grant` or `.revoke`
@@ -326,7 +326,7 @@ With `"enforce"`:
 
 **Order.** Before `"enforce"`: upgrade the control plane, `control-plane-recovery`
 and the nodes meant to collect; set `"role"` in their backend files; grant
-their holder rows; and check `vmctl user publication-holder list` shows them
+their holder rows; and check `shapebox user publication-holder list` shows them
 `consistent`. Then switch to `"enforce"` and watch the stranded gauge: a
 tombstone stranded with a holder reason names what to fix. Tombstones that
 exist when you switch are not re-picked: reassign them. A fenced restore
@@ -349,8 +349,8 @@ row of a revoked node whose credential is not recorded as rotated is
 without withdrawing their rows) or was withdrawn with the node.
 
 ```sh
-vmctl user publication-holder list --rotation-due [--node NODE]
-vmctl user publication-holder rotated --holder HOLDER_ID --confirm HOLDER_ID
+shapebox user publication-holder list --rotation-due [--node NODE]
+shapebox user publication-holder rotated --holder HOLDER_ID --confirm HOLDER_ID
 ```
 
 - Every row of `list` carries `rotation_due`; `--rotation-due`
@@ -421,7 +421,7 @@ typed refusal (`POST /v1/nodes/publications/cancellation-refused`, reason
 `node_journal_full`, with its record count):
 
 - The publication stays `canceling` with its holds. `GET` of the publication
-  (`vmctl user publication`) shows `cancellation_refusal` with the reason,
+  (`shapebox user publication`) shows `cancellation_refusal` with the reason,
   the node's record count, the number of refusals and the first and last
   refusal times, until the node drains the cancellation.
 - `agents_cloud_publication_cancellations_refused{reason="node_journal_full"}`

@@ -68,7 +68,7 @@ lasts a few seconds becomes an operator page and a readiness outage.
 | Guest exec bound: 3,000 ms per command inside the guest (`TimeoutMS`). The host side caps each request at **5 s** (`guestRequest`'s own `context.WithTimeout`), so a command result (not a transport error) can arrive up to 5 s after the request, not 3.0–3.5 s. The probe exec distinguishes a transport failure (`guestRequest` error) from a command result (`ExitCode`, `TimedOut`, `Canceled`, `Truncated`) | `network_pool_linux.go:1425-1447`, `guestclient.go:15-17,55-66` |
 | **A claim has two nft tables with the same name** `acpn_<id12>`: the VM-namespace table (input and forward chains `policy drop`, every drop rule counted) and the host-namespace table (`policy accept`, with its own counted `private_drops`, `host_drops` and `other_drops` rules and the NAT chain). `smokeNetwork.counters` reads **only the namespace table**, and returns every named counter in it: `private_drops`, `host_drops`, `other_drops`, `ip_spoof_drops`, `mac_spoof_drops`, `mac_spoof_ipv4_drops`, `ipv6_drops`, and the five limit counters (`egress_rate_drops`, `egress_packet_drops`, `conn_rate_drops`, `conn_limit_drops`, `ingress_rate_drops`). `inter_vm_drops` is not an nft counter: `Probe` sets it to the constant 1 | `network_pool_linux.go:83,571-573,997,1006,1499,1522`; `internal/hostruntime/network_linux.go:269-310`; `network_policy.go:58-122`; `network_pool.go:73-82` |
 | In the VM-namespace guest egress chain, any guest packet that is not DNS to 1.1.1.1 or TCP 80/443 hits `counter name other_drops drop`. That includes the ICMP port-unreachable a guest sends when a **late UDP reply** arrives for a socket that has already closed | `network_policy.go:116-122` |
-| **The node agent and the helper are one executable.** Both units run `/opt/agents-cloud-services/releases/<sha256>/node-agent` (`run` and `helper`). `vmctl node service-apply` installs both from one artifact and installs the smoke profile from a pinned plan file. The checkpoint-transition handoff replaces **both** unit files with the same target executable (it stops the node unit first, then the helper, then starts the target helper and node), and it pins `smoke-profile.json` unchanged | `serviceinstall/units.go:23,73`, `serviceinstall/apply.go:424-425,518-519`; `scripts/lab/checkpoint_transition_handoff.py:156-181,545-555` |
+| **The node agent and the helper are one executable.** Both units run `/opt/agents-cloud-services/releases/<sha256>/node-agent` (`run` and `helper`). `shapebox node service-apply` installs both from one artifact and installs the smoke profile from a pinned plan file. The checkpoint-transition handoff replaces **both** unit files with the same target executable (it stops the node unit first, then the helper, then starts the target helper and node), and it pins `smoke-profile.json` unchanged | `serviceinstall/units.go:23,73`, `serviceinstall/apply.go:424-425,518-519`; `scripts/lab/checkpoint_transition_handoff.py:156-181,545-555` |
 | Time bounds: the runner and journal contexts are 90 s, the helper handler 120 s, the node's helper client 125 s and `qualify` 150 s | `runner_linux.go:23`, `internal/hostruntime/journal.go:102`, `localhelper/smoke.go:51,70`, `nodeclient/qualification.go:594` |
 | **One operation, one receipt.** The intent is written before the run, and the receipt with `writeExclusive` after it. A replay of the same operation ID returns the stored receipt. An intent without a receipt blocks the lane (`scanJournal`) | `internal/hostruntime/journal.go:84-121`, `:358-362` |
 | The CP binds the receipt to the challenge: `operation_id` is the challenge ID; the challenge expires 5 min after issue; `completed_at − started_at ≤ 2 min`; the digest is `sha256(json.Marshal(receipt))`; the same digest is idempotent, a different one is `conflict` | `enrollment/qualification.go:136-196` |
@@ -326,7 +326,7 @@ REV_S3's A3/B3 helpers are frozen. Any helper change ships in the next release.
   helper-only checkpoint transition puts a new helper behind an unchanged
   node agent. The code says otherwise (section 2):
   - the node agent and the helper are the same executable, and every
-    installer (`vmctl node service-apply`, the lab install tools) installs
+    installer (`shapebox node service-apply`, the lab install tools) installs
     one artifact for both units;
   - the checkpoint-transition handoff replaces **both** unit files with the
     same target executable, stops the node unit before the helper, and starts
@@ -518,7 +518,7 @@ change is visible in the receipt, as the #596 review asked, not silent.
      a fresh qualification.
    - The install tooling sets the field only in a release-R install, which
      always installs the helper and the node agent together, because they are
-     one executable (section 2). This covers `vmctl node service-apply` (the
+     one executable (section 2). This covers `shapebox node service-apply` (the
      profile is a pinned plan file, `serviceinstall/apply.go:424`) and the lab
      install tools.
    - The enabling also changes the profile digest, and with it the host
@@ -588,7 +588,7 @@ explicit recovery.
 | 6 | helper event sink | the `qualification_probe_retry` event |
 | 7 | `internal/nodeclient/qualification.go`, `cmd/node-agent/main.go`, `cmd/node-agent/metrics.go` | the accept log line and the counter. No change to the deferral classes or the persisted format: the field rides inside `Receipt` |
 | 8 | `internal/enrollment`, `internal/httpapi`, `internal/machines` | none beyond the shared type; tests only (acceptance, provenance authorization, restart-path re-read) |
-| 9 | install tooling: the lab install tool (`scripts/lab/m5_lab02_install.py`, `smoke_profile()`, or its successor) and the documented plan input of `vmctl node service-apply` | writes `qualification_allow_probe_retry: true` in the smoke profile only for a release-R install |
+| 9 | install tooling: the lab install tool (`scripts/lab/m5_lab02_install.py`, `smoke_profile()`, or its successor) and the documented plan input of `shapebox node service-apply` | writes `qualification_allow_probe_retry: true` in the smoke profile only for a release-R install |
 | 10 | docs | `docs/operator/nodes.md` (what a retried acceptance looks like; that a single blip no longer needs recovery; that before recovering an allow-stage failure the operator reads the helper's `qualification_probe_retry` event, and a `counters_changed` refusal means inspect the host first); `docs/operator/upgrade.md` (CP first; profile opt-in; rollback notes, section 4.5); `docs/security/threat-model.md` (the stray-drop residual, section 4.1); a pointer in `m5-node-renewal-crash.md` |
 | 11 | release | helper, node-agent and CP rebuild, plus the G3/G16 re-pin rows, in the next release, not REV_S3 |
 
@@ -805,7 +805,7 @@ it:
 - **Install tooling.** The REV_S3 lab install tool
   (`scripts/lab/m5_lab02_install.py`) is byte-pinned (G3, G11b) and is not
   changed; it never sets the opt-in. The opt-in is set in the
-  `smoke_profile_file` the `vmctl node service-apply` plan pins, for an
+  `smoke_profile_file` the `shapebox node service-apply` plan pins, for an
   install of this release or later
   ([upgrade](operator/upgrade.md#node-services)); the release's successor
   lab tool sets it there.

@@ -22,7 +22,7 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
 
 ## Summary
 
-- **Today.** Only a fresh install of a node exists. `vmctl node service-apply` refuses a host
+- **Today.** Only a fresh install of a node exists. `shapebox node service-apply` refuses a host
   that has any installation path (`internal/serviceinstall/apply.go:181-185`). Replay
   accepts only the same plan digest (`internal/serviceinstall/replay.go:86`, `:94`). No
   command moves an installation to a new release. Every security fix needs a fresh
@@ -55,7 +55,7 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
      is refused restart (`ErrNoCapacity`).
   5. Node certificates last one hour (`docs/operator/nodes.md:267`). A node agent that is
      down for longer needs expired-certificate recovery (#605).
-- **Proposal.** Add a node-side `vmctl node upgrade-plan` → `upgrade-apply --plan-sha256` →
+- **Proposal.** Add a node-side `shapebox node upgrade-plan` → `upgrade-apply --plan-sha256` →
   receipt, separate from `service-apply`. It:
   - verifies the signed release;
   - takes the installer lock;
@@ -65,7 +65,7 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
   - checks health in two stages.
 
   It rolls back automatically only **before node admission reopens**, the same boundary
-  the handoff tool uses. A control-plane half, `vmctl user node-upgrade-authorize`, gives a
+  the handoff tool uses. A control-plane half, `shapebox user node-upgrade-authorize`, gives a
   short-lived signed authorization that binds the maintenance plan's verdict, the node and
   the target artifacts. This closes the known gap that "the installer still does not
   consult the control-plane maintenance plan" (`docs/operator/known-gaps.md:43`).
@@ -77,15 +77,15 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
   Carrying suspended machines (class iii) needs a new transition predecessor. That is a
   security-design decision (Q4), so it is a later slice.
 - **Not in scope.** Control-plane upgrade and rollback, uninstall, the inventory-agent front
-  end (`vmctl node install --apply-plan`), cross-host moves of RAM checkpoints and a
+  end (`shapebox node install --apply-plan`), cross-host moves of RAM checkpoints and a
   product rename (D-03 changes install paths, so a rename is a reinstall).
 
 ## 1. Today
 
 ### 1.1 What `service-apply` does and why it refuses existing paths
 
-`vmctl node service-plan --config C --output P` builds a plan, and `vmctl node service-apply
---plan P` applies it (`cmd/vmctl/main.go:58`, `cmd/vmctl/services.go:38-70`). `BuildPlan`
+`shapebox node service-plan --config C --output P` builds a plan, and `shapebox node service-apply
+--plan P` applies it (`cmd/shapebox/main.go:58`, `cmd/shapebox/services.go:38-70`). `BuildPlan`
 pins every input by SHA-256, observes the host and runs the upgrade preflight
 (`internal/serviceinstall/plan.go:121-231`). The digest covers the whole plan
 (`internal/serviceinstall/plan.go:228`). The single executable is installed content-addressed at
@@ -178,13 +178,13 @@ one same-boot transition on installed lab02 services:
 
 | Piece | Where | What it gives an upgrade |
 |---|---|---|
-| Release verification | `vmctl release verify\|extract` (`cmd/vmctl/release.go:22-89`); `internal/release/archive.go:80`, `:223` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
-| Trust bootstrap | `scripts/release/verify-bootstrap-v3.py` (formats 1–3; `verify-bootstrap.py`, format 1 only, is kept for the historical M5 runbook); `docs/signed-release-archives.md:99` | Authenticates the `vmctl` companion before it runs |
+| Release verification | `shapebox release verify\|extract` (`cmd/shapebox/release.go:22-89`); `internal/release/archive.go:80`, `:223` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
+| Trust bootstrap | `scripts/release/verify-bootstrap-v3.py` (formats 1–3; `verify-bootstrap.py`, format 1 only, is kept for the historical M5 runbook); `docs/signed-release-archives.md:99` | Authenticates the `shapebox` companion before it runs |
 | Installer lock | `internal/serviceinstall/platform_linux.go:53-64` | Excludes a concurrent install, sanction or disarm |
 | Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:100-120` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
 | Maintenance plan | `GET /v1/nodes/{node}/maintenance-plan`; `internal/machines/node_maintenance.go:527` | `upgrade.allowed` is true only when the node is cordoned, its heartbeat is current and no machine blocks. Advisory only: no installer reads it (`docs/operator/upgrade.md`, "Maintenance plan") |
-| Drain-only mode | `vmctl user node-maintenance-set` (#368) | `draining` still allows same-host resume, snapshot and publication |
-| Host-stack sanction | `vmctl node host-stack-sanction [--disarm]` (`cmd/vmctl/host_stack.go:18-40`; `internal/serviceinstall/host_stack.go:81-128`, `:139-154`, `:191`, `:220`) | A drained, re-observed baseline write under the installer lock. `--disarm` is the escape hatch. Every heartbeat compares the stack, and the CP holds resumes and suspensions while it is `changed` or `unverified` (`docs/runbooks/host-stack-upgrades.md`) |
+| Drain-only mode | `shapebox user node-maintenance-set` (#368) | `draining` still allows same-host resume, snapshot and publication |
+| Host-stack sanction | `shapebox node host-stack-sanction [--disarm]` (`cmd/shapebox/host_stack.go:18-40`; `internal/serviceinstall/host_stack.go:81-128`, `:139-154`, `:191`, `:220`) | A drained, re-observed baseline write under the installer lock. `--disarm` is the escape hatch. Every heartbeat compares the stack, and the CP holds resumes and suspensions while it is `changed` or `unverified` (`docs/runbooks/host-stack-upgrades.md`) |
 | Health check | `internal/serviceinstall/replay.go:127-218` | Units active under owned fragments, no drop-ins, UID and GID of both main processes, node memory |
 
 ### 1.4 Facts that constrain every upgrade
@@ -276,7 +276,7 @@ one same-boot transition on installed lab02 services:
   one-run lab payloads, byte-pinned to lab02 and its boot.
 - The node unit, its restart and the stack check have never run on a production-shaped
   host under a product command.
-- Re-pointing templates and policies to a new helper is hand-run `vmctl user` input that the
+- Re-pointing templates and policies to a new helper is hand-run `shapebox user` input that the
   M5 runbook derives from a previous response (H.4).
 - Deciding the release order (CP first or node first) exists only as prose in
   `docs/operator/upgrade.md`.
@@ -606,11 +606,11 @@ New commands, all local root on the node unless marked CP:
 
 | Command | Side | Effect |
 |---|---|---|
-| `vmctl user node-upgrade-authorize --node N --class C --target-artifacts FILE --request KEY` | CP, platform administrator | Re-runs the maintenance plan in the same transaction and checks the class predicate (§2). Checks an unrevoked pool policy equal to the target. Records a row and returns a signed authorization (execution key, its own signing domain `linux_node_service_upgrade`, not an execution-grant scope; expiry ≤ 30 min; binding rules below). Idempotent on `KEY`: a replay returns the same authorization, never a second one. Writes nothing on the node |
-| `vmctl node upgrade-plan --installed-plan P --config C --release DIR --authorization A --output NEW` | node | Read-only. Verifies the release, the installed chain, the authorization against the installed `runtime-trust.json`, and the drain and stack. Writes a new plan file and prints its digest |
-| `vmctl node upgrade-apply --plan NEW --plan-sha256 HEX` | node | Mutating. Refuses unless `HEX` equals the plan's digest. That digest is the value the operator reviewed, so a plan rewritten after review is refused (the G6 command-hash pattern) |
-| `vmctl node upgrade-apply --recover --plan NEW --plan-sha256 HEX` | node | Mutating. Journal-driven recovery of an interrupted apply (§3.6) |
-| `vmctl node upgrade-verify --plan CURRENT` | node | Read-only. Verifies the whole chain and the live health. This is the replay equivalent for an upgraded installation |
+| `shapebox user node-upgrade-authorize --node N --class C --target-artifacts FILE --request KEY` | CP, platform administrator | Re-runs the maintenance plan in the same transaction and checks the class predicate (§2). Checks an unrevoked pool policy equal to the target. Records a row and returns a signed authorization (execution key, its own signing domain `linux_node_service_upgrade`, not an execution-grant scope; expiry ≤ 30 min; binding rules below). Idempotent on `KEY`: a replay returns the same authorization, never a second one. Writes nothing on the node |
+| `shapebox node upgrade-plan --installed-plan P --config C --release DIR --authorization A --output NEW` | node | Read-only. Verifies the release, the installed chain, the authorization against the installed `runtime-trust.json`, and the drain and stack. Writes a new plan file and prints its digest |
+| `shapebox node upgrade-apply --plan NEW --plan-sha256 HEX` | node | Mutating. Refuses unless `HEX` equals the plan's digest. That digest is the value the operator reviewed, so a plan rewritten after review is refused (the G6 command-hash pattern) |
+| `shapebox node upgrade-apply --recover --plan NEW --plan-sha256 HEX` | node | Mutating. Journal-driven recovery of an interrupted apply (§3.6) |
+| `shapebox node upgrade-verify --plan CURRENT` | node | Read-only. Verifies the whole chain and the live health. This is the replay equivalent for an upgraded installation |
 
 **Why separate commands and not a `service-apply` mode.**
 
@@ -1106,7 +1106,7 @@ Items marked **[security design]** decide security properties. The others are op
      - voiding on a maintenance-mode change, a placement or another generation;
      - a completion that arrives after voiding is recorded, not refused.
    - Is a re-check of the CP verdict at the moment of apply needed? It would mean an
-     online node → CP call from root `vmctl` before stage 4, so an apply could not run
+     online node → CP call from root `shapebox` before stage 4, so an apply could not run
      without the CP. Proposed: no. The stage-5 local drain check is the binding guard.
 2. **[security design] Automatic vs operator-confirmed rollback.**
    - Proposed: automatic only before node admission reopens (stages 8–10).
@@ -1283,7 +1283,7 @@ agent state:
   the next start. Until the drop, the node still trusts the old CA, but only for its own
   leaf, which the CP also checks by fingerprint (OPS-05 §1.6).
 
-**Node-side validation and atomic replace.** `vmctl node trust-stage --plan P --plan-sha256 H`
+**Node-side validation and atomic replace.** `shapebox node trust-stage --plan P --plan-sha256 H`
 runs as root. `trust-stage` has the plan-then-apply shape of §3.1, and the plan names the step.
 
 | # | Stage record | Action |
@@ -1410,7 +1410,7 @@ policy hold copies (`internal/localhelper/server.go:130`, `:137`, `:141`), and h
 `ServeHistoricalRecovery` keeps its read at start (`internal/localhelper/historical_recovery.go:51`)
 and gets the new trust by its own restart, because it runs only in recovery mode.
 
-**Apply.** `vmctl node runtime-trust-stage|retire|revoke|unstage --plan P --plan-sha256 H`:
+**Apply.** `shapebox node runtime-trust-stage|retire|revoke|unstage --plan P --plan-sha256 H`:
 
 | # | Stage record | Action |
 |---|---|---|

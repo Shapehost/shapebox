@@ -15,9 +15,9 @@ import (
 // 2026-12-05 K4 Q4: a new node CA reaches a node only through a node-local
 // operator command). Run it as root on the node:
 //
-//	vmctl node trust-stage --node-ca-file F --state-dir S --step stage --ca-cert NEW.pem
-//	vmctl node trust-stage --node-ca-file F --state-dir S --step demote|drop --spki-sha256 H
-//	vmctl node trust-stage --node-ca-file F --state-dir S --step unstage
+//	shapebox node trust-stage --node-ca-file F --state-dir S --step stage --ca-cert NEW.pem
+//	shapebox node trust-stage --node-ca-file F --state-dir S --step demote|drop --spki-sha256 H
+//	shapebox node trust-stage --node-ca-file F --state-dir S --step unstage
 //
 // Without --apply it prints the plan, including to_sha256, and writes
 // nothing. With --apply --to-sha256 H it writes the plan whose to_sha256 is
@@ -33,7 +33,7 @@ func nodeTrustStage(args []string, out io.Writer) error {
 	apply := f.Bool("apply", false, "write the plan")
 	toSHA := f.String("to-sha256", "", "with --apply: the plan's to_sha256")
 	if f.Parse(args) != nil || f.NArg() != 0 {
-		return errors.New("usage: vmctl node trust-stage --node-ca-file FILE --state-dir DIR --step stage|demote|drop|unstage [--ca-cert FILE | --spki-sha256 H] [--apply --to-sha256 H]")
+		return errors.New("usage: shapebox node trust-stage --node-ca-file FILE --state-dir DIR --step stage|demote|drop|unstage [--ca-cert FILE | --spki-sha256 H] [--apply --to-sha256 H]")
 	}
 	if *file == "" || *stateDir == "" {
 		return errors.New("node trust-stage requires --node-ca-file and --state-dir")

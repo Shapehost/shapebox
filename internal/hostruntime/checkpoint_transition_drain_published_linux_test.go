@@ -93,7 +93,7 @@ func TestPublishedTransitionDrainWriter(t *testing.T) {
 		}
 		writeTransitionDrainStarted(t, c.m, s)
 	}
-	// The installed consumer (vmctl node network-recover) loads the helper's
+	// The installed consumer (shapebox node network-recover) loads the helper's
 	// installed profile to find the workspace: the drain root the parent lays
 	// out. Installed profiles are version 1 with absolute artifact paths; the
 	// fixture's are relative (inspection does not open them).
@@ -233,7 +233,7 @@ func publishedTransitionWorkspace(t *testing.T, gid int) (root, workspace, profi
 // every store file 0:61002 (the helper unit) and 0:0, is terminal drain
 // evidence for VerifyTransitionCleanedCheckpointHistory at either egid, and,
 // with AGENTS_CLOUD_DRAIN_TEST_BINARY (a `go test -c` binary of
-// internal/serviceinstall), for the service drain walk and for vmctl `node
+// internal/serviceinstall), for the service drain walk and for shapebox `node
 // network-recover`'s forwardingRuntimeDrained (TestPublishedTransitionDrainFixture).
 // The earlier fixtures' unpublished lineage is no control any more: since
 // the CKP-110 follow-up (owner decision 2026-12-04) a capture without its

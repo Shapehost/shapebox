@@ -7,7 +7,7 @@ Status: bounded local recovery and authenticated password change accepted; see t
 Two explicit paths use the same transactional password-change boundary:
 
 - A signed-in local user changes their own password through `POST /v1/account/password`, presenting the current and new passwords. The endpoint requires the current live session, exact dashboard Origin and CSRF validation.
-- A trusted local operator runs `vmctl auth recover --config FILE --email EMAIL --password-stdin`. The command reads configuration and database credentials through protected files owned by the current effective user. It targets only an existing, enabled platform administrator. Possession of the correctly protected database configuration is privileged recovery authority; this is not an independently authenticated remote administrator endpoint.
+- A trusted local operator runs `shapebox auth recover --config FILE --email EMAIL --password-stdin`. The command reads configuration and database credentials through protected files owned by the current effective user. It targets only an existing, enabled platform administrator. Possession of the correctly protected database configuration is privileged recovery authority; this is not an independently authenticated remote administrator endpoint.
 
 Neither path creates accounts, reactivates disabled users, changes roles/project membership, rotates node credentials or grants access to another project. There is no public forgotten-password route. The recovery CLI does not apply migrations automatically: the intended schema must already contain the reviewed migration supplied by the normal deployment process.
 
@@ -21,7 +21,7 @@ Existing session-bound API and streaming authorization must observe revocation t
 2. Run the command below with the replacement password supplied privately through stdin. Do not put passwords in arguments, shell history, environment variables, repository files or logs. Do not pipe from a command that prints or logs the secret.
 
    ```text
-   vmctl auth recover --config /ABSOLUTE/PRIVATE/control-plane.json --email administrator@example.test --password-stdin < /ABSOLUTE/PRIVATE/new-password
+   shapebox auth recover --config /ABSOLUTE/PRIVATE/control-plane.json --email administrator@example.test --password-stdin < /ABSOLUTE/PRIVATE/new-password
    ```
 
 The redirected password file must already exist, be privately provisioned with mode 0600, and be removed using the operator's secret-handling procedure afterward. Interactive terminal input is refused to avoid echoed passwords.

@@ -6,10 +6,10 @@ code does today. It does not describe a planned or promised behaviour.
 A **fork** is a new machine booted from a snapshot. You make one in two ways:
 
 - **Snapshot restore:** `POST /v1/projects/{project}/snapshots/{id}/restore`, or
-  `vmctl user snapshot-restore`, or **Restore** on a snapshot row in the
+  `shapebox user snapshot-restore`, or **Restore** on a snapshot row in the
   dashboard's recovery view.
 - **Publication restore:** `POST /v1/projects/{project}/publications/{id}/restore`,
-  or `vmctl user publication-restore`, or **Restore** on a publication row.
+  or `shapebox user publication-restore`, or **Restore** on a publication row.
 
 Both paths boot a new machine from the same two disk images. The rules below
 apply to both, for Linux and Android templates alike. Android forks copy more
@@ -98,7 +98,7 @@ Every place you start a fork states what it copies:
   carries `fork_disclosure` on each template. Both fields are additive; older
   clients ignore them. A replayed restore (same idempotency key) returns the
   same disclosure.
-- **CLI:** `vmctl user snapshot-restore` and `publication-restore` print the
+- **CLI:** `shapebox user snapshot-restore` and `publication-restore` print the
   server's JSON answer unchanged on standard output and one
   `Fork disclosure: …` line on standard error.
 - **Dashboard:** each snapshot and publication row in the recovery view shows

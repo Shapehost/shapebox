@@ -37,7 +37,7 @@ Replace the artifact digest and paths with verified inputs. The helper preflight
 Run as root with a new output path:
 
 ```sh
-vmctl node service-plan --config /etc/agents-cloud-input/services.json --output /etc/agents-cloud-input/service-plan.json
+shapebox node service-plan --config /etc/agents-cloud-input/services.json --output /etc/agents-cloud-input/service-plan.json
 ```
 
 Review the complete plan before applying: observed host and data directory, fixed account, source hashes, both unit texts, proposed paths, credential references and boot enablement. The plan is private mode 0600, exclusive and cannot overwrite an existing file. It contains no ticket contents or ticket hash. Protect the separate ticket source; do not paste it into a plan or report.
@@ -45,7 +45,7 @@ Review the complete plan before applying: observed host and data directory, fixe
 After the operator has reviewed the concrete plan, apply that exact file:
 
 ```sh
-vmctl node service-apply --plan /etc/agents-cloud-input/service-plan.json
+shapebox node service-apply --plan /etc/agents-cloud-input/service-plan.json
 ```
 
 The installer uses `/opt/agents-cloud-services` for pinned releases and `/etc/agents-cloud-services` for protected configuration. It installs `agents-cloud-node.service` and `agents-cloud-helper.service`, starts helper then agent, and applies the explicit boot-enable policy. `enable_service: false` does not mean “do not start”; it leaves boot enablement disabled.

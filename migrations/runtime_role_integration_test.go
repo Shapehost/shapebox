@@ -220,9 +220,9 @@ func TestApplyForRuntimeReconcilesPrivileges(t *testing.T) {
 		{"GRANT INSERT ON release_security_floor TO " + rt, "holds INSERT on release_security_floor"},
 		{"GRANT CREATE ON SCHEMA " + f.Schema + " TO " + rt, "has CREATE on schema"},
 		{"GRANT CREATE ON SCHEMA " + f.Schema + " TO PUBLIC", "has CREATE on schema"},
-		{"REVOKE INSERT ON projects FROM " + rt, "lacks privileges (projects INSERT); run vmctl db migrate"},
-		{"REVOKE INSERT ON audit_events FROM " + rt, "lacks privileges (audit_events INSERT); run vmctl db migrate"},
-		{"REVOKE UPDATE ON audit_chain_head FROM " + rt, "lacks privileges (audit_chain_head UPDATE); run vmctl db migrate"},
+		{"REVOKE INSERT ON projects FROM " + rt, "lacks privileges (projects INSERT); run shapebox db migrate"},
+		{"REVOKE INSERT ON audit_events FROM " + rt, "lacks privileges (audit_events INSERT); run shapebox db migrate"},
+		{"REVOKE UPDATE ON audit_chain_head FROM " + rt, "lacks privileges (audit_chain_head UPDATE); run shapebox db migrate"},
 		{"REVOKE USAGE ON SCHEMA " + f.Schema + " FROM " + rt, "lacks USAGE on every schema of its search_path"},
 		// SEC-91: TEMPORARY on the database, which CREATE DATABASE gives
 		// PUBLIC, is revoked by the run and refused by the start.
@@ -450,7 +450,7 @@ func TestApplyForRuntimeMigratesAndRaisesTheFloor(t *testing.T) {
 
 // TestAuditTriggersIgnoreTemporaryTables: a temporary table named
 // audit_events does not answer the audit triggers' link and head checks,
-// because 0092 pins their search_path with pg_temp last. `vmctl db migrate`
+// because 0092 pins their search_path with pg_temp last. `shapebox db migrate`
 // takes TEMPORARY away from the runtime role (SEC-91); the test grants it
 // back by hand so that the pin is shown on its own.
 func TestAuditTriggersIgnoreTemporaryTables(t *testing.T) {

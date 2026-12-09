@@ -18,9 +18,9 @@ import (
 // enrollment and certificate-recovery ticket cancellation APIs. All are
 // naturally idempotent on the server, so no local request record is kept.
 //
-//	vmctl user node-revoke --node ID --confirm ID [--reason compromised|decommission|other] [--accept-checkpoint-hold-leak]
-//	vmctl user enrollment-ticket-cancel --ticket ID --reason issuance_reply_lost|withdrawn|compromised
-//	vmctl user certificate-recovery-cancel --node ID --ticket ID --reason issuance_reply_lost|withdrawn|compromised
+//	shapebox user node-revoke --node ID --confirm ID [--reason compromised|decommission|other] [--accept-checkpoint-hold-leak]
+//	shapebox user enrollment-ticket-cancel --ticket ID --reason issuance_reply_lost|withdrawn|compromised
+//	shapebox user certificate-recovery-cancel --node ID --ticket ID --reason issuance_reply_lost|withdrawn|compromised
 //
 // node-revoke is refused (checkpoint_holds_remain) while the node still holds
 // checkpoint storage that only its receipts can release (CKP-104), unless
@@ -32,7 +32,7 @@ func userNodeAdminCommand(args []string, out io.Writer) error {
 	f.SetOutput(io.Discard)
 	origin := f.String("origin", "", "control plane HTTPS origin")
 	home, _ := os.UserHomeDir()
-	state := f.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private authenticated user profile")
+	state := f.String("state-dir", filepath.Join(home, ".shapebox"), "private authenticated user profile")
 	ca := f.String("ca-file", "", "custom TLS CA PEM")
 	dev := f.Bool("dev-loopback", false, "allow explicit literal loopback HTTP for development")
 	node := f.String("node", "", "node ID to revoke, or the node of the recovery ticket")

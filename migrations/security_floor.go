@@ -64,7 +64,7 @@ func ApplyAndObserveSecurityFloor(ctx context.Context, db *sql.DB, epoch int) (S
 func observeSecurityFloor(ctx context.Context, tx *sql.Tx, epoch int) (SecurityFloorObservation, error) {
 	o := SecurityFloorObservation{Epoch: epoch}
 	// FOR UPDATE keeps the read and the raise one step even without the advisory
-	// lock (vmctl bootstrap and the control plane share it anyway).
+	// lock (shapebox bootstrap and the control plane share it anyway).
 	if err := tx.QueryRowContext(ctx, `SELECT security_floor FROM release_security_floor WHERE id=1 FOR UPDATE`).Scan(&o.Floor); err != nil {
 		return o, fmt.Errorf("read security floor: %w", err)
 	}

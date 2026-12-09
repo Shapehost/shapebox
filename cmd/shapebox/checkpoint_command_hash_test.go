@@ -102,7 +102,7 @@ func TestCheckpointCommandHashCLIRefusesUnsafeInput(t *testing.T) {
 	}
 }
 
-// The runbook saves `vmctl user ...` output and feeds that file to
+// The runbook saves `shapebox user ...` output and feeds that file to
 // command-hash. Those admission and status commands must print the CP bytes
 // verbatim (the generic printer re-encodes through `any`, which reorders keys
 // and rounds integers above 2^53), and the saved output must hash to the
@@ -155,7 +155,7 @@ func TestCheckpointCommandHashFromSavedUserOutput(t *testing.T) {
 			t.Fatal(c.Kind, e)
 		}
 		if !bytes.Equal(out.Bytes(), serve) {
-			t.Fatalf("%s: vmctl user re-encoded the CP response", c.Kind)
+			t.Fatalf("%s: shapebox user re-encoded the CP response", c.Kind)
 		}
 		saved := writeAdmission(t, dir, c.Kind+"-saved.json", out.Bytes(), 0600)
 		out.Reset()

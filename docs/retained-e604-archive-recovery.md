@@ -5,7 +5,7 @@ This is a one-run recovery tool for `service-split-e604b665fb5a` on
 schema, remove runtime data, or turn the failed run into a passing result.
 The earlier retained 442 installation is outside its path allowlist.
 
-The coordinator reported the corrected `vmctl network-recover` completed with
+The coordinator reported the corrected `shapebox network-recover` completed with
 exit 0 at 21:38:08 UTC on 2026-11-15, restoring the exact original forwarding
 snapshot with `ip_forward=0` and retaining all four network journal files.
 The original network oneshot remained active. The coordinator compared its

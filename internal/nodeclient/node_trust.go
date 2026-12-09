@@ -26,7 +26,7 @@ import (
 //
 // identity.json still binds the SHA-256 of the exact file bytes. A changed
 // file is accepted at open only through a rebind record that the root-run
-// node-local command (vmctl node trust-stage) wrote beside the state: it names
+// node-local command (shapebox node trust-stage) wrote beside the state: it names
 // exactly the bound hash and the file's hash, carries the old set, and the new
 // set must be the record's step applied to the old set, with the installed
 // certificate's issuer still active. The agent then rewrites identity.json
@@ -41,7 +41,7 @@ const NodeCARebindFile = "node-ca-rebind.json"
 // NodeCARebindVersion is the record version.
 const NodeCARebindVersion = 1
 
-// NodeCARebind is the record vmctl node trust-stage writes. It holds public
+// NodeCARebind is the record shapebox node trust-stage writes. It holds public
 // certificates only. The agent keeps it after a rebind: the tool reads it
 // back for unstage and for the list of CAs that left the active role.
 type NodeCARebind struct {

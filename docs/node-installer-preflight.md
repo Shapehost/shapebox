@@ -1,6 +1,6 @@
 # Node installer preflight and plan
 
-`vmctl node install` currently supports observation and a durable proposed plan only. These observation/plan modes do not install packages, create services, format storage, modify networking or make a node Ready. The separate [inventory-agent apply workflow](node-installer-apply.md) uses a concrete version-2 plan. Use the [isolated lab report](reports/m1-installer-preflight-2026-11-06.md) for actual evidence.
+`shapebox node install` currently supports observation and a durable proposed plan only. These observation/plan modes do not install packages, create services, format storage, modify networking or make a node Ready. The separate [inventory-agent apply workflow](node-installer-apply.md) uses a concrete version-2 plan. Use the [isolated lab report](reports/m1-installer-preflight-2026-11-06.md) for actual evidence.
 
 Prepare an effective-user-owned regular config file with no group/other access. It rejects symlinks, unknown fields, trailing JSON and invalid paths/digests. For example, replace every placeholder with an existing owned path and independently verified lowercase SHA-256:
 
@@ -20,8 +20,8 @@ Prepare an effective-user-owned regular config file with no group/other access. 
 The example thresholds mirror one lab policy, not supported production minima. Select positive memory/disk requirements for the actual planned workload, host reserve and checkpoint headroom. `node_config_file` is optional and, when provided, must be an absolute clean path. `data_dir` must already be the intended mounted storage; an empty or unmounted disk is never inferred disposable.
 
 ```sh
-./bin/vmctl node install --preflight --config /ABSOLUTE/PRIVATE/installer.json
-./bin/vmctl node install --plan --config /ABSOLUTE/PRIVATE/installer.json \
+./bin/shapebox node install --preflight --config /ABSOLUTE/PRIVATE/installer.json
+./bin/shapebox node install --plan --config /ABSOLUTE/PRIVATE/installer.json \
   --output /ABSOLUTE/PRIVATE/new-plan.json
 ```
 

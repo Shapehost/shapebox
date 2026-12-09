@@ -153,8 +153,8 @@ nodes recorded as holding the collector credential once
    every other node's `"role": "publisher"`. A publisher then skips the stale
    multipart sweep, so its credential may omit the multipart permissions.
 3. Grant the holder rows
-   (`vmctl user publication-holder grant --node NODE --role collector|publisher`)
-   and wait until `vmctl user publication-holder list` shows each live row
+   (`shapebox user publication-holder grant --node NODE --role collector|publisher`)
+   and wait until `shapebox user publication-holder list` shows each live row
    `consistent`.
 4. Set `"publication_collector_holders": "enforce"` and restart the control
    plane. Check `agents_cloud_publication_tombstones_stranded`: a holder reason

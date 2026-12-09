@@ -40,7 +40,7 @@ reservation release in this increment.
 
 ## Operator and node interfaces
 
-`vmctl user checkpoint-ordinary-resume-dispose` uses an authenticated operator
+`shapebox user checkpoint-ordinary-resume-dispose` uses an authenticated operator
 profile and requires `--request`, `--project`, `--machine`, and a protected
 absolute `--input-file`. Its JSON contains `recovery_operation_id` and
 `helper_sha256`. The request key survives lost responses; changed inputs cannot
@@ -82,14 +82,14 @@ run passed and both logs remain retained as `disposal-pg.log` and
 
 Pure disposal contracts and scope matrix passed (0.576s/0.229s); additive repair
 and progress contracts passed in 0.841s. Native userclient replay/revocation checks
-passed in 0.645s; protected vmctl input checks passed in 0.639s. Native HTTP
+passed in 0.645s; protected shapebox input checks passed in 0.639s. Native HTTP
 compiled but selected no tests; only its actual PostgreSQL run receives HTTP
 integration credit.
 
 ```sh
 go test -tags=integration ./internal/machines ./migrations ./internal/httpapi -run 'TestOrdinaryResumeDisposal|TestOrdinaryRecoveryAccounting|TestOrdinaryResumeRecoveryUpgrade' -count=1 -v
 go test ./internal/hostruntime ./internal/executiongrant -run 'TestOrdinaryResumeDisposal|TestCheckpointGrantsFence' -count=1
-go test ./internal/userclient ./cmd/vmctl -run 'OrdinaryDisposal|RetirementInput' -count=1
+go test ./internal/userclient ./cmd/shapebox -run 'OrdinaryDisposal|RetirementInput' -count=1
 ```
 
 No helper deployment, lab disposal or live accounting release is credited.
@@ -182,7 +182,7 @@ control-plane acknowledgment. Uncertain ordinary delivery refuses new mutation.
 The original resume and recovery journals remain retained.
 
 An operator explicitly admits repair through
-`vmctl user checkpoint-ordinary-resume-disposal-repair`, with the disposal operation
+`shapebox user checkpoint-ordinary-resume-disposal-repair`, with the disposal operation
 and an actually issued prior execution hash in its protected input. The progress
 command suggests the latest protected helper execution when present; otherwise it
 reports the latest issued execution as a possible admission anchor. Issuance is

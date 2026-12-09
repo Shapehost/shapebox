@@ -452,7 +452,7 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	// With the SEC-07 role split the restore runs as the owner (migration)
 	// role: pg_restore --no-owner makes the restoring role the owner of
 	// every object, and the runtime role must own nothing. Its grants are
-	// written by the next `vmctl db migrate`.
+	// written by the next `shapebox db migrate`.
 	urlFile := cfg.DatabaseURLFile
 	if cfg.RoleSplit() {
 		urlFile = cfg.MigrationDatabaseURLFile

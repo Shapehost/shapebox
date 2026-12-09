@@ -1,6 +1,6 @@
 # Tamper-evident audit log (design, SEC-07)
 
-Status: **Proposed; partly implemented.** Slice S1 (without partitions), a hash-only `vmctl audit verify`, the S3/S4 producers of every platform-administrator path and the database role split (Q12) are built (§8). The owner decided K8 on 2026-12-05: implement S1–S4, fail closed, with the database role split (§7, §8).
+Status: **Proposed; partly implemented.** Slice S1 (without partitions), a hash-only `shapebox audit verify`, the S3/S4 producers of every platform-administrator path and the database role split (Q12) are built (§8). The owner decided K8 on 2026-12-05: implement S1–S4, fail closed, with the database role split (§7, §8).
 Everything else is still design only. Several decisions belong to the human owner. §7 lists them, and every
 section that depends on one marks it **HUMAN**.
 
@@ -70,9 +70,9 @@ stop application bugs, not the role that owns the table.
 | OIDC login | `internal/auth/oidc.go:130` | `auth_sessions` via `newSession` (`internal/auth/oidc.go:162`) | user | **pruned**, as for password login. The issuer and subject are not on the session row |
 | Logout | `internal/httpapi/server.go:400`, `internal/auth/auth.go:422` | `auth_sessions.revoked_at` (`auth.go:436`) | user | **state, then pruned** at the next login (`auth.go:238`) |
 | Password change (self-service) | `internal/httpapi/server.go:377`, `internal/auth/password.go:23` | `auth_password_changes` (`password.go:151`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
-| Local administrator recovery | `cmd/vmctl/auth_recovery.go:112`, `password.go:92` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
-| OIDC bind and unbind | `cmd/vmctl/auth_oidc.go:84`, `:87`; `internal/auth/oidc.go:40`, `:80` | `auth_oidc_changes` (`internal/auth/oidc.go:206`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
-| Bootstrap token issue and renew | `cmd/vmctl/main.go:155`, `:153`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
+| Local administrator recovery | `cmd/shapebox/auth_recovery.go:112`, `password.go:92` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
+| OIDC bind and unbind | `cmd/shapebox/auth_oidc.go:84`, `:87`; `internal/auth/oidc.go:40`, `:80` | `auth_oidc_changes` (`internal/auth/oidc.go:206`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
+| Bootstrap token issue and renew | `cmd/shapebox/main.go:155`, `:153`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
 | Bootstrap redeem (first admin) | `internal/httpapi/server.go:296`, `auth.go:252` | `auth_bootstrap.consumed_at` (`auth.go:288`), plus a new user, project and membership | new user | state; no separate event |
 | Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:121`, `desktop_ticket.go:83`, `preview_session.go:124` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:54`, `desktop_ticket.go:63`, `preview_session.go:106`) |
 | API keys | plan §5 lists `api_keys` (`firecracker-orchestrator-implementation-plan.md:140`) | not implemented: no `api_keys` table exists | — | n/a until API keys ship; the event model reserves `authn_method=api_key` |
@@ -81,7 +81,7 @@ stop application bugs, not the role that owns the table.
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| `user.create`, `project.create`, `member.set`, `member.remove` | `internal/httpapi/provisioning.go:73`, `internal/auth/provisioning.go:104`; CLI `cmd/vmctl/user_provisioning.go:65` | `operations` receipt with `project_id='admin:<actor>'`, `action='admin.<action>'`, `status='succeeded'` (`internal/auth/provisioning.go:246`). The membership row itself is upserted or deleted in place (`:234`, `:236`) | admin (encoded in `project_id`) | Best record today, but not designed as an audit trail: no previous role, no session, source or request ID. The `operations` table is mutable (`migrations/0002_operation_transitions.sql:3`) |
+| `user.create`, `project.create`, `member.set`, `member.remove` | `internal/httpapi/provisioning.go:73`, `internal/auth/provisioning.go:104`; CLI `cmd/shapebox/user_provisioning.go:65` | `operations` receipt with `project_id='admin:<actor>'`, `action='admin.<action>'`, `status='succeeded'` (`internal/auth/provisioning.go:246`). The membership row itself is upserted or deleted in place (`:234`, `:236`) | admin (encoded in `project_id`) | Best record today, but not designed as an audit trail: no previous role, no session, source or request ID. The `operations` table is mutable (`migrations/0002_operation_transitions.sql:3`) |
 | Admin inventory read | `internal/httpapi/provisioning.go:41`, `auth/provisioning.go:344` | none | — | **none**: reads are not recorded (the plan does not require it; §2.5) |
 | User disable | — | not implemented: `auth_users.disabled_at` is read but never written by product code | — | n/a; reserve `user.disable` |
 | Publication quota change | `internal/machines/publication.go:127` | upsert in place (`:159`) | — | **none**: no actor, previous value lost |
@@ -132,8 +132,8 @@ stop application bugs, not the role that owns the table.
 |---|---|---|---|---|
 | Checkpoint disposal, repair, retirement, cold recovery (CP routes) | for example `internal/machines/checkpoint_ordinary_disposal_repair.go:72` (admin check `:86`, insert `:193`), `internal/machines/checkpoint_cold_disposal.go:17`, `internal/machines/checkpoint_resume_retirement.go:21` | per-family tables with `issuer_id` and preserve or immutable triggers (`migrations/0049_checkpoint_resume_disposal.sql:26-27`, `0054_checkpoint_ordinary_resume_disposal.sql:25-26`) | admin | durable per family, but in about 20 differently shaped tables, so there is no single timeline. Transition cancel (`checkpoint_transition_cancel.go:154`, admin) is in this group |
 | Resume retirement refusal settle (CKP-103, node receipt) | `POST /v1/nodes/checkpoints/resume-retirement-refuse` (`internal/httpapi/checkpoint_resume_retirement.go:77`); `internal/machines/checkpoint_resume_retirement_refusal.go:33` | `checkpoint_resume_retirements.refusal`, immutable once set (`migrations/0075_checkpoint_resume_retirement_refusal.sql:12`, preserve function `:31`); the checkpoint returns to `resuming` | node | durable, not chained. A node-actor completion event (§4.1) |
-| Host-stack sanction | root `vmctl node host-stack-sanction` on the host; `internal/hoststack/hoststack.go:214` | host-local baseline file with `source` and `sanctioned_at` (`hoststack.go:143`, `:147`) | **none** | CP-invisible; the baseline is overwritten on the next sanction |
-| Host-stack disarm | `vmctl node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:96-102`) |
+| Host-stack sanction | root `shapebox node host-stack-sanction` on the host; `internal/hoststack/hoststack.go:214` | host-local baseline file with `source` and `sanctioned_at` (`hoststack.go:143`, `:147`) | **none** | CP-invisible; the baseline is overwritten on the next sanction |
+| Host-stack disarm | `shapebox node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:96-102`) |
 | r4 / M-x teardown abandon | lab tool `internal/m3teardown/m5_abandon.go` | plan, receipt and journal files written by the tool | operator, out of band | lab tooling, not a product path; out of scope except as an import (§2.5) |
 | Helper and node journals | `internal/hostruntime` journals | host-local journals | node | node evidence, not an audit trail; out of scope (§2.5) |
 
@@ -424,7 +424,7 @@ path on a separate mount; or none.
 
 With no anchor target configured, the CP still chains and signs, and both the verifier and
 `/readyz`-adjacent status report `anchor: none`. Every exported anchor is also printed by
-`vmctl audit checkpoint --print`, so an operator can store it by hand. **HUMAN** (Q2): which
+`shapebox audit checkpoint --print`, so an operator can store it by hand. **HUMAN** (Q2): which
 anchor target.
 
 ### 3.4 What the recommendation still cannot detect
@@ -494,7 +494,7 @@ anchor target.
 - **Database role.** The CP role is the PostgreSQL superuser in Compose and owns every
   table (§1). The split is built (Q12 decided yes, K8; §8 "Database role split"). A
   separate owner (migration) role owns every table, trigger and function and applies the
-  migrations (`vmctl db migrate`). The CP runtime role gets only `INSERT` and `SELECT` on
+  migrations (`shapebox db migrate`). The CP runtime role gets only `INSERT` and `SELECT` on
   `audit_events`, `SELECT` and `UPDATE` on `audit_chain_head`, and, when §3.1's
   checkpoints are built, `INSERT` and `SELECT` on `audit_checkpoints`; no `TRUNCATE`,
   `REFERENCES` or `TRIGGER` anywhere and no `CREATE` on the schema. There is no separate
@@ -517,7 +517,7 @@ anchor target.
 
 ### 3.6 Verifier tool and operator procedure
 
-`vmctl audit verify --database-url-file F --public-key K [--mac-key-file M]
+`shapebox audit verify --database-url-file F --public-key K [--mac-key-file M]
 [--anchors DIR|--anchor-url U] [--from-seq S] [--export FILE.ndjson]`
 
 The verifier:
@@ -539,7 +539,7 @@ The verifier:
 - exits `0` on pass (including `pass_unanchored_tail`, which the receipt distinguishes), `4`
   on verification failure and `1` on usage or I/O error.
 
-**Reconciliation**, a separate subcommand, `vmctl audit reconcile`, checks presence rather
+**Reconciliation**, a separate subcommand, `shapebox audit reconcile`, checks presence rather
 than integrity. For a sample of source rows that carry an actor (for example
 `project_memberships`, `node_maintenance_transitions`, `machines`), it checks that a
 matching event exists. This catches a code path that forgot its event (§3.4 item 2, partly).
@@ -596,7 +596,7 @@ adds these rules:
 - **Autocommit actions get a transaction.** A few actions are one autocommit statement
   today, for example logout (`internal/auth/auth.go:436`) and preview detach
   (`internal/machines/preview_session.go:389`). S3 and S4 wrap each one in a transaction.
-- **CLI writers need the MAC secret.** `vmctl` paths that write directly to the database
+- **CLI writers need the MAC secret.** `shapebox` paths that write directly to the database
   (bootstrap, OIDC bind and unbind, local recovery, user provisioning) call the same
   `RecordAndCommit`. They therefore need `audit_mac_key_file`, and they run where that file
   is readable. When the secret is missing, a CLI refuses the action. It never writes an
@@ -737,7 +737,7 @@ them.
   browser-only, so the node-route matrix does not apply, but the browser authorization matrix
   gains rows: viewer, member, owner and admin of another project are refused.
 - **Export:**
-  - `vmctl audit export --from-seq --to-seq` writes NDJSON plus every checkpoint in range and
+  - `shapebox audit export --from-seq --to-seq` writes NDJSON plus every checkpoint in range and
     records `audit.export`. The file verifies offline (§3.6);
   - the export is the hand-off format for an auditor and for the (b) sink;
   - side-table values are included only with `--include-subjects`, which is recorded as
@@ -765,7 +765,7 @@ in a later release.
 | Slice | Content | Tests |
 |---|---|---|
 | **S1** schema and library | Migration `00NN` (next free number): `audit_events` (partitioned), `audit_chain_head`, `audit_checkpoints`, `audit_event_subjects`; `BEFORE UPDATE OR DELETE` row triggers and a `BEFORE TRUNCATE` statement trigger that refuse on `audit_events` and `audit_checkpoints` (for application bugs; §1 explains why this is not the tamper control). `internal/audit`: registry, canonical encoder, `RecordAndCommit`. No producers yet. Registry guard test (§2.2), initially allowlisting every existing site as "pending S3/S4" | Unit: golden canonical vectors; JCS edge cases; unknown key and over-length refusals; hash domain separation. Fuzz: the canonical decoder. PG: concurrent `RecordAndCommit` from 50 goroutines gives a contiguous `seq` and a valid chain; rollback leaves no row and no head advance; triggers refuse UPDATE, DELETE and TRUNCATE; latency budget measured on local SSD and on the lab02 database volume (§4.1); `RecordAndCommit` refuses a REPEATABLE READ or SERIALIZABLE transaction and a second head acquisition; a held head makes a waiting action fail with `503` after the lock timeout and roll back; a refusal event under contention is dropped and counted; guard test fails on a call site that commits after appending |
-| **S2** checkpoints, anchors, verifier | Checkpoint job, Ed25519 signing, key rotation checkpoint, anchor exporter (file and S3-compatible put-only), `vmctl audit verify`, `checkpoint`, `export`; runbook | **Tamper-detection test** (PG): build a chain of 1,000 events with checkpoints and anchors, then as the database owner (a) edit one `details` byte, (b) delete a middle row, (c) swap two rows' `seq`, (d) truncate the tail below the last anchor, (e) truncate the tail above the last anchor, (f) rewrite and re-hash the whole chain without the keys, (g) rewrite, re-MAC and re-sign it with both keys, (h) edit and re-hash one row after the newest checkpoint without the MAC secret. Expect `fail` with the right `kind` for (a) through (d), (f) and (h, `mac_mismatch`); for (e), `pass_unanchored_tail` showing the shortened range; for (g), `fail` `anchor_mismatch` for anchored rows and nothing for the unanchored tail (the documented A2 window). Unit: receipt golden output; exit codes; refusal of a read-write role. PG: (i) A1 deletes the unanchored tail and resets `audit_chain_head`; the CP refuses to append and alerts; (j) a MAC-secret rotation checkpoint, then verify with both secrets passes and with only the new one fails `mac_mismatch` on the old range; (k) a database writer replaces `next_public_key` on a rotation checkpoint and signs later checkpoints with its own key: `fail` `signature_invalid`. Start-up refuses a key file readable by the database server's account |
+| **S2** checkpoints, anchors, verifier | Checkpoint job, Ed25519 signing, key rotation checkpoint, anchor exporter (file and S3-compatible put-only), `shapebox audit verify`, `checkpoint`, `export`; runbook | **Tamper-detection test** (PG): build a chain of 1,000 events with checkpoints and anchors, then as the database owner (a) edit one `details` byte, (b) delete a middle row, (c) swap two rows' `seq`, (d) truncate the tail below the last anchor, (e) truncate the tail above the last anchor, (f) rewrite and re-hash the whole chain without the keys, (g) rewrite, re-MAC and re-sign it with both keys, (h) edit and re-hash one row after the newest checkpoint without the MAC secret. Expect `fail` with the right `kind` for (a) through (d), (f) and (h, `mac_mismatch`); for (e), `pass_unanchored_tail` showing the shortened range; for (g), `fail` `anchor_mismatch` for anchored rows and nothing for the unanchored tail (the documented A2 window). Unit: receipt golden output; exit codes; refusal of a read-write role. PG: (i) A1 deletes the unanchored tail and resets `audit_chain_head`; the CP refuses to append and alerts; (j) a MAC-secret rotation checkpoint, then verify with both secrets passes and with only the new one fails `mac_mismatch` on the old range; (k) a database writer replaces `next_public_key` on a rotation checkpoint and signs later checkpoints with its own key: `fail` `signature_invalid`. Start-up refuses a key file readable by the database server's account |
 | **S3** authn, authz, admin and node producers | Events for §1.1, §1.2 and §1.6 (login success and refusal, logout, password, OIDC, bootstrap, provisioning with `previous_role`, quota, artifact and transition policy, maintenance, enrollment, **node revoke with actor and optional reason code**, rotation, recovery, qualification). CLI paths record `operator_cli` and refuse the action without the MAC secret | PG per producer: the event is present with exact fields iff the action committed; replay writes none; refusal throttling. **Cross-node authorization matrix:** node-route handlers that now write events (enrollment redeem, rotation, recovery redeem, qualification) are re-run under `TestAuthorizationMatrixCrossNode`, which gains an assertion that a refused cross-node call writes no `succeeded` event naming the victim; `TestAuthzNodeMatrixCoversEveryNodeRoute` is unchanged because no route is added |
 | **S4** lifecycle, guest-access, snapshot and checkpoint producers | Events for §1.3 to §1.5, including actor for machine create, stop, start, delete, the user cancels and aborts, and snapshot create, delete, restore (closes the "no actor" gap without altering `operations`); node-actor completion events for completion-audited actions (§4.1); `node.host_stack.changed` observation | PG per producer as in S3. Redaction tests: an exec with a known secret in argv and environment, and a file write with a known path, produce events in which no byte of the secret or path appears (searched across the row and side table). Browser authorization matrix unchanged (no new tenant route) |
 | **S5** read API and export | `POST /v1/admin/audit-events/query`; optional tenant route (if Q5 = yes); `audit.read` and `audit.export` events | Browser authorization matrix rows for both routes (viewer, member, foreign owner, revoked session, non-admin); pagination stability under concurrent appends; export round-trip verifies offline |
@@ -859,7 +859,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   as `503 temporarily_unavailable`. Failing closed is the only mode built. It keeps "no
   action without its event", and it is how any database error in the action's transaction
   behaves today. A fail-open mode would need Q11 answered "open".
-- **Verifier.** `vmctl audit verify (--config F | --database-url-file F) [--from-seq N]
+- **Verifier.** `shapebox audit verify (--config F | --database-url-file F) [--from-seq N]
   [--allow-writer]` recomputes every hash. It also checks that `seq` is contiguous, that
   each `prev_hash` names the row before it, and that the head names the last row, all in one
   read-only `REPEATABLE READ` snapshot. Its typed receipt carries its SHA-256 and states the
@@ -872,7 +872,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   repeats record nothing:
   - `node.revoke` names the administrator and the node's previous state, with an optional
     reason (`compromised`, `decommission` or `other`). It comes from the revoke route's
-    optional `reason` and from `vmctl user node-revoke --reason`;
+    optional `reason` and from `shapebox user node-revoke --reason`;
   - `artifact_policy.revoke`;
   - `quota.machine.set`, `quota.publication.set` and `node.capacity.set`, with the previous
     values. The pool name is free text, so only `pool_changed` is kept;
@@ -971,11 +971,11 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     (`internal/auth/password.go`): a repeat is refused, because the session is revoked
     and the old password no longer matches, so it records nothing.
   - `auth.oidc.unbind`: the first `operator_cli` producer. The actor is the literal
-    `local` with the `local_cli` method, because `vmctl auth oidc unbind` writes to the
+    `local` with the `local_cli` method, because `shapebox auth oidc unbind` writes to the
     database directly and the host operator is not known to it. The event names the
     `auth_oidc_changes` row; the issuer and subject stay in that table and wait for the
     side table (§2.3 rule 3). The exact retry after a completed removal records nothing.
-    `vmctl` applies the configured `audit_head_lock_timeout_ms`. A held head fails the
+    `shapebox` applies the configured `audit_head_lock_timeout_ms`. A held head fails the
     command with nothing committed, and the command already says that exact retries are
     safe. The command reads the database secret, so it has the same access as the other
     CLI writers. It does not yet read a MAC secret, because the MAC does not exist yet (S2,
@@ -997,9 +997,9 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     the CLI MAC secret (Q1).
 
   No wire, route or migration change. Every path answers a held head as before: the
-  browser and `vmctl user` routes give `503 temporarily_unavailable`, and `vmctl auth oidc
+  browser and `shapebox user` routes give `503 temporarily_unavailable`, and `shapebox auth oidc
   unbind` gives its "outcome unknown; exact retries are safe" error. Retrying is safe on
-  every path. Template registration and policy approval are keyed, and the `vmctl user`
+  every path. Template registration and policy approval are keyed, and the `shapebox user`
   client keeps the key. A policy revocation is idempotent. A 503 password change commits
   nothing, so the browser's "try the new password, then the previous one" message still
   holds, and the change can be repeated.
@@ -1134,12 +1134,12 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   asserted) and the flag guard narrowed back to `platform_admin AND`.
 
 - **Database role split** (Q12, K8), built by [#980](https://github.com/ccycv/agents-cloud/pull/980) (migration `0092`,
-  `migrations/runtime_role.go`, `vmctl db migrate`, `cmd/control-plane/database_role.go`;
+  `migrations/runtime_role.go`, `shapebox db migrate`, `cmd/control-plane/database_role.go`;
   operator page [audit log](../operator/audit.md#database-role-split)).
   - **Roles.** The owner (migration) role owns the schema and every object in it and
     applies the migrations. The CP logs in as the runtime role, named by
     `database_runtime_role`. `migration_database_url_file` holds the owner's URL for
-    `vmctl db migrate` and `control-plane-recovery restore`; it belongs to another OS
+    `shapebox db migrate` and `control-plane-recovery restore`; it belongs to another OS
     account, and the CP refuses to start if it can open it, so code running as the CP
     account cannot reach the owner credential either.
   - **Grants.** `migrations.ApplyForRuntime` runs the migrations and the REL-05 floor check
@@ -1167,14 +1167,14 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     view over an audit table (DML through a view runs as its owner); and a `SECURITY
     DEFINER` function. The run also refuses a relation the owner cannot grant on, instead
     of letting PostgreSQL skip it with a warning, and the whole transaction rolls back.
-  - **Start.** With the split the CP and `vmctl bootstrap` never migrate. The CP checks, in
+  - **Start.** With the split the CP and `shapebox bootstrap` never migrate. The CP checks, in
     one read-only transaction, that `database_url_file` logs in as the configured role and
     that its privileges equal the grants above (an extra one, at table or column level, held
-    directly or through `PUBLIC`, refuses; a missing one refuses with "run vmctl db
+    directly or through `PUBLIC`, refuses; a missing one refuses with "run shapebox db
     migrate"), then that the schema is current, then reads the floor. Without the split
     nothing changes except one start-up line, `audit_role_split: off: …`.
   - **Restore.** With the split the restore logs in as the owner, so every restored object
-    belongs to it. The archive holds no grant; `vmctl db migrate` writes them before the
+    belongs to it. The archive holds no grant; `shapebox db migrate` writes them before the
     restored CP starts. Backups run as the runtime role, which reads every table.
   - **Tests** (lab PostgreSQL 16.16): the runtime role appends and advances the head, and
     PostgreSQL refuses it (SQLSTATE 42501, not the triggers) every `UPDATE`, `DELETE` and
@@ -1186,7 +1186,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     matrix, the node revoke route and five machines audit producer tests run as the runtime
     role; a backup through the runtime role restores as the target's owner role, the
     restored chain verifies, and after `ApplyForRuntime` the restored runtime role appends
-    and cannot change it; `vmctl db migrate` and the CP start are tested end to end.
+    and cannot change it; `shapebox db migrate` and the CP start are tested end to end.
     A mutation pass killed 20 of 20 mutants, each by a test failure (one first failed to
     compile and was rewritten; one first survived, because other checks also refuse a
     one-key configuration, and is killed now that the test pins the "set together" message).

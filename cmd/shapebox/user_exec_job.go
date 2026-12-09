@@ -33,7 +33,7 @@ func userExecJobCommand(args []string, input io.Reader, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	home, _ := os.UserHomeDir()
 	origin := flags.String("origin", "", "control plane HTTPS origin")
-	state := flags.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private user client state directory")
+	state := flags.String("state-dir", filepath.Join(home, ".shapebox"), "private user client state directory")
 	ca := flags.String("ca-file", "", "custom CA PEM")
 	dev := flags.Bool("dev-loopback", false, "allow literal loopback HTTP only")
 	project := flags.String("project", "", "project ID")

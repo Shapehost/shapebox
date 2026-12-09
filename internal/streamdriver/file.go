@@ -60,7 +60,7 @@ type fileSession struct {
 }
 
 // transfer runs one upload (get=false) or download (get=true) through its
-// whole lifecycle, as vmctl user file-upload and file-download do.
+// whole lifecycle, as shapebox user file-upload and file-download do.
 func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, f.spec.StepTimeout)
 	defer cancel()

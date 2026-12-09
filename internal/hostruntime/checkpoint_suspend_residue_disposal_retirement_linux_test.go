@@ -33,7 +33,7 @@ func settledFailureRetirementFixture(t *testing.T) (*PersistentManager, Recovery
 	return m, r, dir, s, receipt
 }
 
-// The runbook's first delete step (alerts.md: `vmctl node runtime-recover`)
+// The runbook's first delete step (alerts.md: `shapebox node runtime-recover`)
 // retires the dead R4 owner beside its settled failure: the dead-owner
 // retirement passes the retirement fence and completes, while the lifecycle
 // fence (start, restart) stays shut (owner decision Q6).

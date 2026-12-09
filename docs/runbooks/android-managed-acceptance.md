@@ -156,7 +156,7 @@ Known limits of the M6-04 evidence:
    shapes, and the free disk and available memory it prints. `admit()` refuses
    anything smaller.
 4. **Template.** One Android template with the pinned runtime shape and an approved
-   artifact policy is registered in the project. Note its ID (`vmctl user templates`).
+   artifact policy is registered in the project. Note its ID (`shapebox user templates`).
 5. **Identities.** An *operator* account with owner/admin/operator role in the
    project (control-mode desktop and Android actions need it). A *foreign* account
    that is **not** a member of that project. Each password is in its own private
@@ -304,9 +304,9 @@ single host, and the report must say so.
   removed), otherwise `delete`. It waits for `deleted` and then runs the observer's
   `leaks` check over every operation the run saw. A failed teardown assertion means
   something is left over. Read `report.json` → `teardown` and the failed
-  `teardown.*` observation. Clean up with `vmctl user stop|delete|checkpoint-delete
+  `teardown.*` observation. Clean up with `shapebox user stop|delete|checkpoint-delete
   --project PROJECT --machine MACHINE --request NEW_NAME` as the operator, and the
-  snapshot with `vmctl user snapshot-delete`. Do not remove host paths, cgroups,
+  snapshot with `shapebox user snapshot-delete`. Do not remove host paths, cgroups,
   namespaces or processes by hand. If the leak check still reports leftovers after
   typed cleanup, escalate through the relevant retained-cleanup runbook.
 - `--keep-on-failure` skips teardown after a failed step, so the machine stays

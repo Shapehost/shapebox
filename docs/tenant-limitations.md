@@ -51,8 +51,8 @@ contents, start a new download. To get a consistent copy of a file that
 changes, stop the program that writes it first.
 
 **A failed command-line download leaves a partial file** ([BRW-36](security/findings-register.md#brw-36)).
-`vmctl` writes a download to a new file and never overwrites an existing one.
-If writing fails part way, the partial file stays where it is and `vmctl`
+`shapebox` writes a download to a new file and never overwrites an existing one.
+If writing fails part way, the partial file stays where it is and `shapebox`
 reports the failure. Check or delete that file, and retry to a new
 destination. Cancelling may not interrupt a disk read or sync that is already
 blocked in the kernel, so a cancel can take a while to finish.
@@ -79,7 +79,7 @@ may have to recreate the machine to clear it.
 
 **A control-plane restart can lose replies in flight** ([BRW-33](security/findings-register.md#brw-33)).
 If the control plane restarts while a terminal input or command is on its way,
-you may see its result as unknown. The dashboard and `vmctl` do not resend it
+you may see its result as unknown. The dashboard and `shapebox` do not resend it
 for you, because it may already have run. Reconnecting gets the same shell
 back only while the machine's guest agent has not restarted.
 

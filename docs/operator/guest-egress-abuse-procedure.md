@@ -102,18 +102,18 @@ machine then needs operator recovery.
    namespace, which ends its egress.
    - A platform administrator is not a project member, so the stop API refuses
      them. Either ask a project owner to stop it, or add yourself to the
-     project as `operator` (`vmctl user member-set`,
+     project as `operator` (`shapebox user member-set`,
      [project membership](../runbooks/project-membership.md)), then
-     `vmctl user stop`. Both are recorded in the audit log. Remove your
+     `shapebox user stop`. Both are recorded in the audit log. Remove your
      membership afterwards.
    - If the account is compromised or the tenant is the abuser, disable it
-     with `vmctl user user-disable` ([account disable](authentication-policy.md#account-disable)).
+     with `shapebox user user-disable` ([account disable](authentication-policy.md#account-disable)).
      This revokes its sessions; it does not stop machines, and other members
      of the project can still start them. Remove or disable them too if needed.
    - There is no per-guest network quarantine command and no way to cut one
      guest's egress while it keeps running. Stopping is the only supported
      containment. To keep new machines off a node during an incident,
-     `vmctl user node-maintenance-set` can cordon it; that does not stop
+     `shapebox user node-maintenance-set` can cordon it; that does not stop
      running guests.
 4. **Notify.** Tell the project owner what was stopped and why. Answer the
    reporter or the hosting provider's abuse desk within the provider's

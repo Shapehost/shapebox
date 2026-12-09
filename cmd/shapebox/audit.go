@@ -15,13 +15,13 @@ import (
 	"github.com/shapehost/shapebox/internal/config"
 )
 
-const auditVerifyUsage = "usage: vmctl audit verify (--config FILE | --database-url-file FILE) [--from-seq N] [--allow-writer] [--timeout D]"
+const auditVerifyUsage = "usage: shapebox audit verify (--config FILE | --database-url-file FILE) [--from-seq N] [--allow-writer] [--timeout D]"
 
 // errAuditVerifyFailed is a verification that ran and found the chain
-// broken. vmctl exits 4 for it (design §3.6); usage and I/O errors exit 1.
+// broken. shapebox exits 4 for it (design §3.6); usage and I/O errors exit 1.
 var errAuditVerifyFailed = errors.New("audit chain verification failed")
 
-// auditCommand runs `vmctl audit verify`: a hash-only check of the audit
+// auditCommand runs `shapebox audit verify`: a hash-only check of the audit
 // chain in the database (SEC-07). It prints a JSON receipt with its SHA-256.
 // There is no MAC, checkpoint, signature or anchor check yet (design Q1, Q2,
 // Q4), and the receipt says so.

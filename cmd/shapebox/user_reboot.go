@@ -24,7 +24,7 @@ func userRebootCommand(args []string, out io.Writer) error {
 	f.SetOutput(io.Discard)
 	origin := f.String("origin", "", "HTTPS control plane origin")
 	home, _ := os.UserHomeDir()
-	state := f.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private user state")
+	state := f.String("state-dir", filepath.Join(home, ".shapebox"), "private user state")
 	ca := f.String("ca-file", "", "pinned CA")
 	name := f.String("request", "", "durable request identity")
 	input := f.String("input", "", "protected registration envelope and graph JSON")

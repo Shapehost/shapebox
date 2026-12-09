@@ -90,7 +90,7 @@ type Config struct {
 	// DatabaseRuntimeRole, which may only append audit events; the control
 	// plane does not migrate, and refuses to start unless the schema is
 	// current and the role is safe. MigrationDatabaseURLFile holds the owner
-	// (migration) role's URL for `vmctl db migrate` and
+	// (migration) role's URL for `shapebox db migrate` and
 	// `control-plane-recovery restore`; it must be owned by another account,
 	// and the control plane refuses to start if it can read it.
 	DatabaseRuntimeRole      string `json:"database_runtime_role,omitempty"`

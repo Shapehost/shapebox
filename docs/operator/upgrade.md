@@ -11,7 +11,7 @@ by fresh installation.
 Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
 [split-service installation](../runbooks/service-install.md).
 
-- **Not supported.** `vmctl node service-apply` refuses a host that has any
+- **Not supported.** `shapebox node service-apply` refuses a host that has any
   existing installation path, with
   `existing installation path requires explicit reconciliation`. If a journal
   already exists, apply replays it only when the plan digest is the same. A new
@@ -19,7 +19,7 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   `ErrRecoveryRequired`. Releases install under
   `/opt/agents-cloud-services/releases/<sha256>/`, but no command switches an
   installation to a new release directory.
-- The inventory-agent front end (`vmctl node install --apply-plan`) behaves the
+- The inventory-agent front end (`shapebox node install --apply-plan`) behaves the
   same way. Its doc states that upgrade needs a separate workflow
   ([apply workflow](../node-installer-apply.md)).
 - **Journal replay is not an upgrade.** Replaying the same plan re-verifies the
@@ -36,11 +36,11 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   machine is stopped or deleted, as before.
   - **Earlier plans no longer validate.** The unit bytes are part of the plan,
     so this is the same as any unit template change. A plan written by an
-    earlier `vmctl node service-plan` without `helper_memory_limit` is refused
-    by this release's `vmctl` with `unit template mismatch`. That covers
+    earlier `shapebox node service-plan` without `helper_memory_limit` is refused
+    by this release's `shapebox` with `unit template mismatch`. That covers
     `service-apply --plan` (fresh and replay) and `node teardown-plan` /
     `teardown-apply --install-plan` (refusal `invalid_install_plan`). Replay,
-    verify and tear down such an installation with the `vmctl` of the release
+    verify and tear down such an installation with the `shapebox` of the release
     that wrote its plan. Plans with `helper_memory_limit: true` already
     rendered the line and keep their bytes and digest.
   - **Existing installations are not changed in place.** There is no
@@ -52,11 +52,11 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
 - Helper-only changes on the same host and boot have a separate, explicit
   **checkpoint transition** protocol
   ([design](../checkpoint-helper-upgrade-compatibility-design.md),
-  [API](../checkpoint-transition-api.md), `vmctl user checkpoint-transition-*`).
+  [API](../checkpoint-transition-api.md), `shapebox user checkpoint-transition-*`).
   The [handoff runbook](../runbooks/checkpoint-transition-handoff.md) is a lab
   tool. It records `runtime_acceptance: false` and is not an installer upgrade.
   An admitted transition whose launch never obtained a grant is closed with
-  `vmctl user checkpoint-transition-cancel` (explicit `acknowledge_closed_unrun`;
+  `shapebox user checkpoint-transition-cancel` (explicit `acknowledge_closed_unrun`;
   [execution](../checkpoint-transition-execution.md#cancelling-an-admission-that-was-never-launched)),
   never with a `never_launched` terminal request.
 - **Qualification history retention ships as one release on both sides.** The
@@ -85,7 +85,7 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
      defers it, not Ready); its provenance authorization and restart path
      would refuse the record too.
   2. **Then set the opt-in at install time.** Set the field in the smoke
-     profile file that the `vmctl node service-apply` plan pins
+     profile file that the `shapebox node service-apply` plan pins
      (`smoke_profile_file`), and only for an install whose `node-agent`
      artifact is this release or later; the node agent and the helper are one
      executable, so they always move together. It needs
@@ -115,10 +115,10 @@ relocates a RAM checkpoint to another host.
 So, before any host-level change, including the reboot that clears `NeedsReboot`:
 
 1. Read the node's maintenance plan (below) to find the machines and
-   checkpoints placed on it. `vmctl user checkpoint --checkpoint ID` shows one
+   checkpoints placed on it. `shapebox user checkpoint --checkpoint ID` shows one
    checkpoint in detail.
 2. Resume each suspended machine on the unchanged stack, then stop it. Or
-   explicitly delete the checkpoint (`vmctl user checkpoint-delete`) after
+   explicitly delete the checkpoint (`shapebox user checkpoint-delete`) after
    accepting that process state is lost.
 3. Only then cordon the node (see [nodes](nodes.md#cordon)). Cordon also refuses
    resume, because the resume admission query requires `NOT maintenance`. So
@@ -127,11 +127,11 @@ So, before any host-level change, including the reboot that clears `NeedsReboot`
 ### Maintenance plan
 
 Source: `internal/machines/node_maintenance.go`,
-`internal/httpapi/node_maintenance.go`, `cmd/vmctl/user_onboarding.go`,
+`internal/httpapi/node_maintenance.go`, `cmd/shapebox/user_onboarding.go`,
 [resilience drills](../runbooks/resilience-drills.md).
 
 ```sh
-vmctl user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE
+shapebox user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE
 ```
 
 This is `GET /v1/nodes/{node}/maintenance-plan`: a platform-administrator-only,
@@ -163,9 +163,9 @@ non-terminal checkpoint, the explicit choices that exist (for example
   | `transition` facts | Choices | Next step |
   |---|---|---|
   | No `exit_proof`, `current`, machine running with a current observation | `suspend_same_host`, `stop`, `wait` | Suspend on the same host to record the exit in a successor checkpoint, then collect. A stop needs the ownership observation, then cleanup, which deletes the machine. Suspend is refused while the node is draining or cordoned, so suspend before you cordon. |
-  | No `exit_proof`, `current`, machine stopped | `transition_ownership_observation`, `wait` | `vmctl user checkpoint-transition-ownership-observation`. It is a read-only host observation. An accepted one is the exit record cleanup needs. |
-  | `exit_proof` set and `collectable: true` (collection admission's check, which itself requires the successor receipt naming the transitioned runtime; an accepted ownership observation can follow it) | `transition_collect`, `wait` | `vmctl user checkpoint-transition-collect`. It is the only release that keeps the machine. Collect **before** you stop the machine, because collection is refused once it is stopped. |
-  | `exit_proof` set, not collectable, machine stopped, suspended or still on the transition's operation | `transition_cleanup`, `wait` | `vmctl user checkpoint-transition-cleanup`. It **deletes the machine** and releases everything the transition held. |
+  | No `exit_proof`, `current`, machine stopped | `transition_ownership_observation`, `wait` | `shapebox user checkpoint-transition-ownership-observation`. It is a read-only host observation. An accepted one is the exit record cleanup needs. |
+  | `exit_proof` set and `collectable: true` (collection admission's check, which itself requires the successor receipt naming the transitioned runtime; an accepted ownership observation can follow it) | `transition_collect`, `wait` | `shapebox user checkpoint-transition-collect`. It is the only release that keeps the machine. Collect **before** you stop the machine, because collection is refused once it is stopped. |
+  | `exit_proof` set, not collectable, machine stopped, suspended or still on the transition's operation | `transition_cleanup`, `wait` | `shapebox user checkpoint-transition-cleanup`. It **deletes the machine** and releases everything the transition held. |
   | `exit_proof` set, a later runtime running | `stop`, `wait` | Stop it, then clean up. |
   | Anything else: no exit record for a transition the machine no longer runs, more than one transition (`count` > 1), a later checkpoint operation in flight, an explicit recovery state, or an ambiguous runtime | `explicit_checkpoint_recovery` or `operator_verified_fencing`, `wait` | The plan fails closed. Resolve it with the typed recovery routes ([transition launch](../checkpoint-transition-launch.md)). |
 
@@ -207,9 +207,9 @@ run.
 
 ## Control plane
 
-Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go`.
+Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/shapebox/main.go`.
 
-- At startup, `control-plane` (and `vmctl bootstrap`) apply every pending
+- At startup, `control-plane` (and `shapebox bootstrap`) apply every pending
   embedded migration. They run in one transaction under a PostgreSQL advisory
   lock. Migrations are forward-only. The repository has no down migrations.
 - A binary refuses a database that contains a migration version it does not
@@ -224,12 +224,12 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
   own epoch and never lowers it. A start below the floor is not refused yet: it
   logs one line beginning `below_security_floor:` and continues. Restoring a
   backup brings back the floor as of the backup.
-- `vmctl diagnostics` and `vmctl auth recover` only verify the schema
+- `shapebox diagnostics` and `shapebox auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
 - With the SEC-07 **database role split** (`database_runtime_role` and
   `migration_database_url_file`, [audit log](audit.md#database-role-split)),
-  neither `control-plane` nor `vmctl bootstrap` migrates. Upgrade with the new
-  release's `vmctl db migrate --config FILE`, run as the account that owns
+  neither `control-plane` nor `shapebox bootstrap` migrates. Upgrade with the new
+  release's `shapebox db migrate --config FILE`, run as the account that owns
   `migration_database_url_file`, **before** you start the new control plane.
   It applies the pending migrations and the floor check as the owner role and
   reconciles the runtime role's privileges in the same transaction. The new
@@ -793,7 +793,7 @@ commands changed. No migration and no wire change.
   ([pins](../runbooks/control-plane-dr-drill.md#pins-of-the-lw12a-payloads))
   and passes `retained` too since it was re-pinned (gap G-DR4, closed). The
   pinned M5 records are historical and are not run again.
-- `vmctl node-ca-init` makes a node CA valid **three years** (it was one).
+- `shapebox node-ca-init` makes a node CA valid **three years** (it was one).
   `--validity-years 1|2|3` chooses another length; any other value refuses
   before the directory is created. A fenced restore's fresh node CA and the
   Compose initializer's CA are three years too. **An existing CA keeps its own
@@ -813,7 +813,7 @@ commands changed. No migration and no wire change.
 - Node services: no rollback or uninstall command. A failed apply keeps its
   intent and every owned file ([install](install.md#what-apply-does)).
 - Managed IPv4 forwarding is the only installer change with an explicit
-  rollback: `vmctl node network-recover`, same boot only
+  rollback: `shapebox node network-recover`, same boot only
   ([uninstall](uninstall.md#managed-ipv4-forwarding)).
 - Helpers with qualification history retention
   ([design](../qualification-history-retention.md#compatibility)): a prune

@@ -103,7 +103,7 @@ func userFileCommand(args []string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	home, _ := os.UserHomeDir()
 	origin := flags.String("origin", "", "HTTPS origin")
-	state := flags.String("state-dir", filepath.Join(home, ".agents-cloud-user"), "private state")
+	state := flags.String("state-dir", filepath.Join(home, ".shapebox"), "private state")
 	ca := flags.String("ca-file", "", "CA PEM")
 	dev := flags.Bool("dev-loopback", false, "literal loopback HTTP")
 	project := flags.String("project", "", "project ID")

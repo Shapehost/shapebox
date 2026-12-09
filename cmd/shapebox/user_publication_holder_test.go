@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// SNP-06/SNP-13 S1 and S5: vmctl user publication-holder validates its flags before
+// SNP-06/SNP-13 S1 and S5: shapebox user publication-holder validates its flags before
 // opening a profile, so no request is sent for an invalid command.
 func TestUserPublicationHolderFlags(t *testing.T) {
 	hash := strings.Repeat("a", 64)
@@ -16,7 +16,7 @@ func TestUserPublicationHolderFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"publication-holder"}, "usage: vmctl user publication-holder"},
+		{[]string{"publication-holder"}, "usage: shapebox user publication-holder"},
 		{[]string{"publication-holder", "rotate"}, "unsupported publication-holder command"},
 		{[]string{"publication-holder", "list", "--role", "collector"}, "takes only --node"},
 		{[]string{"publication-holder", "grant", "--node", "n", "--role", "collector", "--rotation-due"}, "requires --node ID and --role"},
@@ -62,8 +62,8 @@ func TestUserPublicationHolderFlags(t *testing.T) {
 			t.Errorf("%v: %v, want a profile error", args, e)
 		}
 	}
-	// The command is dispatched from vmctl user.
-	if e := userCommandInput([]string{"publication-holder"}, strings.NewReader(""), io.Discard); e == nil || !strings.Contains(e.Error(), "usage: vmctl user publication-holder") {
+	// The command is dispatched from shapebox user.
+	if e := userCommandInput([]string{"publication-holder"}, strings.NewReader(""), io.Discard); e == nil || !strings.Contains(e.Error(), "usage: shapebox user publication-holder") {
 		t.Fatal("not dispatched", e)
 	}
 }

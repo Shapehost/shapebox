@@ -125,7 +125,7 @@ condition = "AND"
 regexTarget = "secret"
 regexes = ['''^(?:[A-Za-z0-9+/=]{0,56}[^A-Za-z0-9+/=])*[A-Za-z0-9+/=]{0,56}[(){}](?:[A-Za-z0-9+/=]{0,56}[^A-Za-z0-9+/=])*[A-Za-z0-9+/=]{0,56}$''']
 paths = [
-  '''(?:^|/)cmd/vmctl/execution_key_test\.go$''',
+  '''(?:^|/)cmd/shapebox/execution_key_test\.go$''',
   '''(?:^|/)scripts/lab/test_release_n_build\.py$''',
 ]
 

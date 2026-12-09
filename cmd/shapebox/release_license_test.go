@@ -13,7 +13,7 @@ import (
 	"github.com/shapehost/shapebox/internal/release"
 )
 
-// REL-04, the release-build default since 2026-12-06: `vmctl release verify` accepts a
+// REL-04, the release-build default since 2026-12-06: `shapebox release verify` accepts a
 // format-3 release only with LICENSE, NOTICE and THIRD_PARTY_NOTICES at the archive
 // root. A manifest validly signed as format 3 without one of them is refused by verify
 // and extract alike, and extract publishes nothing.

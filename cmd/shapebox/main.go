@@ -1,4 +1,4 @@
-// vmctl provides local operator tools and a separate authenticated user API client.
+// shapebox provides local operator tools and a separate authenticated user API client.
 package main
 
 import (
@@ -86,7 +86,7 @@ func run(args []string, out io.Writer) error {
 		return executionKeyPublic(args[1:], out)
 	}
 	if len(args) == 0 || args[0] != "bootstrap" {
-		return fmt.Errorf("usage: vmctl bootstrap --config FILE --token-file FILE [--ttl 15m]")
+		return fmt.Errorf("usage: shapebox bootstrap --config FILE --token-file FILE [--ttl 15m]")
 	}
 	flags := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -120,9 +120,9 @@ func run(args []string, out io.Writer) error {
 	}
 	if c.RoleSplit() {
 		// SEC-07 role split: database_url_file is the runtime role, which
-		// cannot migrate. `vmctl db migrate` must have run first.
+		// cannot migrate. `shapebox db migrate` must have run first.
 		if err = migrations.Verify(ctx, db); err != nil {
-			return fmt.Errorf("database schema is not current for this release or not readable by database_runtime_role; run `vmctl db migrate --config FILE` as the migration account first")
+			return fmt.Errorf("database schema is not current for this release or not readable by database_runtime_role; run `shapebox db migrate --config FILE` as the migration account first")
 		}
 	} else {
 		// REL-05 A3: bootstrap applies migrations too, so it makes the same floor check

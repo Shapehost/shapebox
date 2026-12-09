@@ -131,7 +131,7 @@ pinned binaries are built from their pinned commits, which this does not change.
 
 | Command | Shipped? | Proposal |
 |---|---|---|
-| `cmd/vmctl` | yes, user and operator CLI | **Rename to `cmd/shapebox`** (R3): usage strings (157 lines in 58 Go files), the default state directory `~/.agents-cloud-user` (`cmd/vmctl/user.go:98` and 19 others) → `~/.shapebox`, and 2,231 doc lines in 378 files that say `vmctl`. No `vmctl` alias: there are no users to keep. |
+| `cmd/vmctl` | yes, user and operator CLI | **Rename to `cmd/shapebox`** (R3): usage strings (157 lines in 58 Go files), the default state directory `~/.agents-cloud-user` (`cmd/shapebox/user.go:98` and 19 others) → `~/.shapebox`, and 2,231 doc lines in 378 files that say `vmctl`. No `vmctl` alias: there are no users to keep. |
 | `cmd/control-plane`, `cmd/control-plane-recovery`, `cmd/node-agent`, `cmd/guest-agent` | yes (`internal/releasebuild/build.go:32`) | **Keep.** They run from `/opt/<prefix>/…/bin` under named units and never sit on `PATH`. A `shapebox-` prefix costs churn in units, the Dockerfile and guard tables for little gain (Q7). |
 | `cmd/release-build`, `cmd/dev-compose-init`, `cmd/reboot-inventory-inspect`, `cmd/soak-harness`, `cmd/android-acceptance`, `cmd/guest-bootstrap` | no (developer, lab or image build) | Keep. |
 | `cmd/lab-*` | no (lab) | Keep. The M5 and M3 ones are historical. |

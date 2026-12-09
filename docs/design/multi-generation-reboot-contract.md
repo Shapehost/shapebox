@@ -960,7 +960,7 @@ named test fail. **Steps 3 to 7 require the human security review (§9) first.**
    > graph, request or command is listed with its gate and test in the
    > [re-check report](../reports/multi-generation-reboot-steps-1-2-recheck-2026-11-30.md).
    > One entry point was added after #464: the teardown planner (CKP-02 T2,
-   > `vmctl node teardown-plan --inventory-request`). It was gated by the reader, but it reported the
+   > `shapebox node teardown-plan --inventory-request`). It was gated by the reader, but it reported the
    > refusal as `inventory_refused`. It now keeps `reboot_registration_v3_unsupported`
    > (`TestPlanRefusesVersion3InventoryRequestTyped`). A new entry point must be added to
    > that list and to a gate test.

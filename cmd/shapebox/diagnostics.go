@@ -17,7 +17,7 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
-const diagnosticsUsage = "usage: vmctl diagnostics --config FILE [--operations 0..200] [--offline]"
+const diagnosticsUsage = "usage: shapebox diagnostics --config FILE [--operations 0..200] [--offline]"
 
 // controlPlaneBundle never holds raw errors, DSNs, request payloads, project
 // or user identifiers; database problems are reported as fixed categories.
@@ -39,7 +39,7 @@ type databaseDiagnostics struct {
 }
 
 // releaseDiagnostics shows both REL-05 epochs (A3): the security epoch compiled
-// into this vmctl, and the control plane's floor, null when the database is not
+// into this shapebox, and the control plane's floor, null when the database is not
 // read or its schema is not current.
 type releaseDiagnostics struct {
 	SecurityEpoch int  `json:"security_epoch"`

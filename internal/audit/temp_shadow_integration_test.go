@@ -137,7 +137,7 @@ func TestRecordIgnoresTemporaryAuditTables(t *testing.T) {
 	}
 }
 
-// TestRuntimeRoleCannotCreateTemporaryAuditTable (SEC-91): after `vmctl db
+// TestRuntimeRoleCannotCreateTemporaryAuditTable (SEC-91): after `shapebox db
 // migrate` (ApplyForRuntime) the runtime role cannot create a temporary
 // table at all, so no temporary audit_events can exist in a control-plane
 // session, whatever its search_path.

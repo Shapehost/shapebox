@@ -210,7 +210,7 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 }
 
 // committedAndroidUpload drives one file-stream upload on the Android machine
-// to committed, as `vmctl user file-upload` does before android-install.
+// to committed, as `shapebox user file-upload` does before android-install.
 func committedAndroidUpload(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, p auth.Principal, machine, bootID string) FileTransfer {
 	t.Helper()
 	r, _, e := s.CreateFileTransfer(ctx, p, execProject, machine, "apk-upload", FileTransferInput{Action: "put", Name: "app.apk", Size: 4096, ContentSHA256: strings.Repeat("a", 64)})
@@ -265,7 +265,7 @@ func committedAndroidUpload(t *testing.T, s *Store, ctx context.Context, cert *x
 
 // The operation read (GetAndroid) presents android_refusal only once the
 // node has recorded the guest's typed refusal for this exact install, which
-// needs a committed upload; the stable vmctl install key replays the one
+// needs a committed upload; the stable shapebox install key replays the one
 // admission and a changed incarnation under it is a conflict (#852 review).
 func TestAndroidInstallRefusalOnOperationRead(t *testing.T) {
 	s, db, ctx, cert, m, _, _ := androidMachineFixture(t)

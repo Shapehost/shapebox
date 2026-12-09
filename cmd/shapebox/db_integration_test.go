@@ -47,10 +47,10 @@ func splitConfig(t *testing.T, f rolesplittest.Fixture, split bool, ownerMode os
 	return path
 }
 
-// TestDBMigrateCommand: `vmctl db migrate` migrates as the owner role and
+// TestDBMigrateCommand: `shapebox db migrate` migrates as the owner role and
 // grants the runtime role (SEC-07 Q12), prints no URL or password, is
 // idempotent, and refuses a configuration without the split and an owner URL
-// file that is not private. `vmctl bootstrap` with the split never migrates:
+// file that is not private. `shapebox bootstrap` with the split never migrates:
 // it refuses an unmigrated schema and issues the token as the runtime role
 // once the schema is current.
 func TestDBMigrateCommand(t *testing.T) {
@@ -67,13 +67,13 @@ func TestDBMigrateCommand(t *testing.T) {
 		t.Fatal("readable owner URL file", err)
 	}
 	for _, args := range [][]string{{"db"}, {"db", "migrate"}, {"db", "upgrade", "--config", "x"}, {"db", "migrate", "--config", "x", "extra"}} {
-		if err := run(args, &out); err == nil || !strings.Contains(err.Error(), "usage: vmctl db migrate") {
+		if err := run(args, &out); err == nil || !strings.Contains(err.Error(), "usage: shapebox db migrate") {
 			t.Fatal(args, err)
 		}
 	}
 	cfg := splitConfig(t, f, true, 0o600)
 	token := filepath.Join(t.TempDir(), "bootstrap-token")
-	if err := run([]string{"bootstrap", "--config", cfg, "--token-file", token}, &out); err == nil || !strings.Contains(err.Error(), "vmctl db migrate") {
+	if err := run([]string{"bootstrap", "--config", cfg, "--token-file", token}, &out); err == nil || !strings.Contains(err.Error(), "shapebox db migrate") {
 		t.Fatal("bootstrap before migrate", err)
 	}
 	var tables int

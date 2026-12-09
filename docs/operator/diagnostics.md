@@ -55,12 +55,12 @@ Source: `internal/httpapi/readiness.go`, `internal/auth/readiness.go`.
 ## Redacted diagnostics bundles
 
 ```sh
-vmctl diagnostics --config /etc/agents-cloud/control-plane.json [--operations 0..200] [--offline]
+shapebox diagnostics --config /etc/agents-cloud/control-plane.json [--operations 0..200] [--offline]
 node-agent diagnostics --config /PATH/node.json
 ```
 
 Both commands are read-only and print one JSON document
-(`agents-cloud-diagnostics/v1`). `vmctl diagnostics` never migrates. It only
+(`agents-cloud-diagnostics/v1`). `shapebox diagnostics` never migrates. It only
 verifies the schema. `--offline` skips PostgreSQL. `node-agent diagnostics`
 does not open the node identity, does not take the node lock, and does not
 contact the control plane. Configuration strings are redacted by allow-list:
@@ -68,7 +68,7 @@ paths, origins, issuers, server URLs and any unknown field become `[redacted]`.
 Operation summaries carry only the ID, type, status, revision and creation time.
 Database errors are reported as fixed categories, never raw text or DSNs.
 The control-plane bundle's `release` object shows both REL-05 epochs:
-`security_epoch`, compiled into this `vmctl`, and `security_floor`, the
+`security_epoch`, compiled into this `shapebox`, and `security_floor`, the
 control plane's floor (null offline or when the schema is not current).
 
 The bundles are designed to be shareable. **Still review a bundle before you
