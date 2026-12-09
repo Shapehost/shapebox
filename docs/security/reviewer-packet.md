@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:543`). The threat model
+  model not done" ([register row](findings-register.md#sec-01)). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: the owner. On 2026-12-05 the owner answered G3 with "I review it
@@ -216,7 +216,7 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 (one CP process in beta; revisit with HA), so the register counts 51
 `accepted-risk` rows. The history of the count before that: the register summary
 (`docs/security/findings-register.md:92`), its human-decision table
-(`docs/security/findings-register.md:206`) and the decisions brief
+(`docs/security/findings-register.md:207`) and the decisions brief
 (`docs/decisions-brief.md:499`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
@@ -248,7 +248,7 @@ lab plan starts every LW window after M5 W6 ([lab evidence plan](../lab-evidence
 
 | Window | Rows | What it shows | Procedure | Prerequisites and blockers |
 | --- | --- | --- | --- | --- |
-| **LW6** Hostile guest network (`docs/lab-evidence-plan.md:100`) | [SEC-25](findings-register.md#sec-25), [SEC-02](findings-register.md#sec-02) part, LNX-03 part | A real Firecracker guest on lab02 tries ARP, IP and MAC spoofing, fragments, IPv4 options, IPv6 and neighbour discovery, metadata, inter-tenant and host access, and pushes the per-guest limits. Each attempt has an expected drop and counter, and a second tenant must be unaffected. Threat model §5 items 1–3 | [LW6 runbook](../runbooks/lw6-hostile-guest-network.md): **NOT DRILLED** (`docs/runbooks/lw6-hostile-guest-network.md:3`). It needs a reviewed guest probe binary for the raw-frame cases (gap G1) and a pinned host-side probe payload for B11, inbound from the host (`docs/runbooks/lw6-hostile-guest-network.md:238-241`) | LW1 (release N installed). The N1 egress decision comes **after** this run (brief N1). 5–7 h on lab02 |
+| **LW6** Hostile guest network (`docs/lab-evidence-plan.md:171`) | [SEC-25](findings-register.md#sec-25), [SEC-02](findings-register.md#sec-02) part, LNX-03 part | A real Firecracker guest on lab02 tries ARP, IP and MAC spoofing, fragments, IPv4 options, IPv6 and neighbour discovery, metadata, inter-tenant and host access, and pushes the per-guest limits. Each attempt has an expected drop and counter, and a second tenant must be unaffected. Threat model §5 items 1–3 | [LW6 runbook](../runbooks/lw6-hostile-guest-network.md): **NOT DRILLED** (`docs/runbooks/lw6-hostile-guest-network.md:3`). It needs a reviewed guest probe binary for the raw-frame cases (gap G1) and a pinned host-side probe payload for B11, inbound from the host (`docs/runbooks/lw6-hostile-guest-network.md:238-241`) | LW1 (release N installed). The N1 egress decision comes **after** this run (brief N1). 5–7 h on lab02 |
 | **LW10** Resilience drills, no reboot (`docs/lab-evidence-plan.md:175`) | [SEC-27](findings-register.md#sec-27), OPS-21, OPS-20 part | Execution-key rotation and node certificate rotation on an installed node, plus partition, database outage, object-store outage and node drain, with the original signer preserved across key replacement. Threat model §5 item 4 | [Resilience drills](../runbooks/resilience-drills.md) with `cmd/lab-resilience-drill`: specification ready, no drill run on an installed host (`docs/runbooks/resilience-drills.md:5`) | LW9; **H-KEY** (key custody for the drills, `docs/lab-evidence-plan.md:116`) and **H-OBJ** (a lab object store, `:112`); **H-VM2** for the drain (`:59`). 1–1.5 days |
 
 Other lab windows touch security rows but are not prerequisites for the
