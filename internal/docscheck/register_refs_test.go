@@ -274,8 +274,11 @@ func TestDocRegisterCitations(t *testing.T) {
 		t.Fatalf("cannot read %s", registerPath)
 	}
 	problems, n := checkRegisterRefs(register, scannedDocs(t))
-	// A floor that catches a change of citation format, not an exact count.
-	if n < 10 {
+	// A floor that catches a change of citation format, not an exact count:
+	// a format this parser no longer reads drops it to about zero. Anchor
+	// links (`findings-register.md#sec-01`) are the preferred form for a
+	// finding row, so few line citations remain.
+	if n < 5 {
 		t.Fatalf("found only %d register citations in docs/; has the citation format changed?", n)
 	}
 	for _, p := range problems {
