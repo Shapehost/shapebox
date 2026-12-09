@@ -221,7 +221,7 @@ func TestAccountRecoveryBrowserFixture(t *testing.T) {
 	server.StartTLS()
 	// Check the same authenticated dashboard request before releasing the browser handoff.
 	req, _ := http.NewRequestWithContext(ctx, "GET", origin+"/v1/nodes", nil)
-	req.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: login.SessionToken})
+	req.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: login.SessionToken})
 	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal("dashboard node inventory preflight failed")

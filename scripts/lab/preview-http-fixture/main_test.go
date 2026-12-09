@@ -68,7 +68,7 @@ func TestHeaderProbeReportsPresenceWithoutEchoingValues(t *testing.T) {
 	r := httptest.NewRequest("GET", "/headers", nil)
 	r.Header.Set("Authorization", "synthetic-sensitive-value")
 	r.Header.Set("Forwarded", "for=synthetic-address")
-	r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud-preview", Value: "synthetic-cookie-value"})
+	r.AddCookie(&http.Cookie{Name: "__Host-shapebox-preview", Value: "synthetic-cookie-value"})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	var result map[string]any

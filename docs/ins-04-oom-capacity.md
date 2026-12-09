@@ -65,7 +65,7 @@ Line references are to this branch. Quantities follow [resource envelope](resour
    - **Inspect** returns `VMMExitError`, which unwraps to `ErrRecoveryRequired`, so every caller still fails closed.
    - **Stop** classifies the exit once the process is reaped, before it removes the leaf (`internal/hostruntime/persistent_linux.go:512-515`).
    - The helper journals one `persistent_vmm_exit` event per new class, with the counters (`internal/localhelper/vmm_exit.go:36-52`).
-   - A runtime 409 whose error carries a class adds the optional `X-Agents-Cloud-VMM-Exit` header. That covers lookup and inspect, and also, for example, a start whose admission inspected the same owner's exited VMM. The node-side `HelperRejection` decodes it (`internal/localhelper/rejection.go:44-51`).
+   - A runtime 409 whose error carries a class adds the optional `X-Shapebox-VMM-Exit` header. That covers lookup and inspect, and also, for example, a start whose admission inspected the same owner's exited VMM. The node-side `HelperRejection` decodes it (`internal/localhelper/rejection.go:44-51`).
 
    Status, body, error text and every wire struct are unchanged. REV_S3 nodes ignore the header, and REV_S3 helpers never send it. A class never authorizes a restart, an adoption or a release.
 3. **Opt-in helper unit bound** `helper_memory_limit` (requires `resource_envelope`). It renders `MemoryMax = H + R` on the helper unit, next to the `OOMPolicy=continue` every helper unit now has (`internal/serviceinstall/units.go:90-94`, `internal/serviceinstall/units.go:106-120`). Replay reads back both systemd properties and the kernel `memory.max` (`internal/serviceinstall/memory.go:249-297`).

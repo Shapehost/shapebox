@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const CookieName = "__Host-agents-cloud-preview"
+const CookieName = "__Host-shapebox-preview"
 const BootstrapPath = "/_agents/bootstrap"
 const maxBody = 8 << 20
 
@@ -324,7 +324,7 @@ func dropSecurityHeaders(h http.Header) {
 func stripRequest(h http.Header) {
 	for k := range h {
 		lower := strings.ToLower(k)
-		if lower == "authorization" || lower == "proxy-authorization" || lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-agents-") {
+		if lower == "authorization" || lower == "proxy-authorization" || lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-agents-") || strings.HasPrefix(lower, "x-shapebox-") {
 			h.Del(k)
 		}
 	}
@@ -332,7 +332,7 @@ func stripRequest(h http.Header) {
 	cookies := req.Cookies()
 	h.Del("Cookie")
 	for _, c := range cookies {
-		if !strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") && !strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
+		if !strings.HasPrefix(strings.ToLower(c.Name), "__host-shapebox") && !strings.HasPrefix(strings.ToLower(c.Name), "shapebox") {
 			req.AddCookie(c)
 		}
 	}
@@ -340,7 +340,7 @@ func stripRequest(h http.Header) {
 func sanitizeResponse(r *http.Response) error {
 	for _, raw := range r.Header.Values("Set-Cookie") {
 		c, e := http.ParseSetCookie(raw)
-		if e != nil || c.Domain != "" || setCookieDomain(raw) || strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") || strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
+		if e != nil || c.Domain != "" || setCookieDomain(raw) || strings.HasPrefix(strings.ToLower(c.Name), "__host-shapebox") || strings.HasPrefix(strings.ToLower(c.Name), "shapebox") {
 			return errUnavailable
 		}
 	}

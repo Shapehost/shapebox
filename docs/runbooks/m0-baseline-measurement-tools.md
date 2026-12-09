@@ -174,7 +174,7 @@ these keys are accepted. The origin must be `https://host[:port]`, and TLS
 1.3 is verified against the given CA.
 
 **Terminal.** The client creates a terminal session (24×80) and takes a
-control ticket. It attaches with `agents-cloud-terminal-v1`, clears the line
+control ticket. It attaches with `shapebox-terminal-v1`, clears the line
 (Ctrl-U), and then for each sample sends one printable byte (`a`–`z`, in
 turn) as an `input` frame. It then polls `read` frames back to back until
 that byte comes back. Fields:
@@ -190,7 +190,7 @@ The client clears the line every 40 samples and closes the session at the
 end. The shell must echo input.
 
 **Desktop.** The client creates a `control` desktop session, takes a ticket
-and attaches with `agents-cloud-desktop-v1`. It completes RFB 3.8 (None
+and attaches with `shapebox-desktop-v1`. It completes RFB 3.8 (None
 security inside the authenticated stream, shared ClientInit, Raw encoding
 only) without client-side pacing. Each sample moves the pointer between two
 points 240 px apart on the centre line. One incremental update request is

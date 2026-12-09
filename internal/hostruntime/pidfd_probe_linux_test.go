@@ -289,7 +289,7 @@ func TestPersistentSessionOwnerProbeEINTRIsNotExit(t *testing.T) {
 
 // LNX-23 (review): Inspect fails closed on a failed probe, but never as a
 // VMM exit: a typed exit class would be reported upward (the helper's
-// X-Agents-Cloud-VMM-Exit header) for an owner that may be live.
+// X-Shapebox-VMM-Exit header) for an owner that may be live.
 func TestPersistentSessionInspectProbeFailureIsNoExit(t *testing.T) {
 	same := func(v uint64) uint64 { return v }
 	for name, poll := range map[string]pidfdPoller{

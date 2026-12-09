@@ -126,7 +126,7 @@ func CreateCAValidFor(now time.Time, years int) (certPEM, keyPEM []byte, err err
 	if err != nil {
 		return nil, nil, err
 	}
-	cert := &x509.Certificate{SerialNumber: id, Subject: pkix.Name{CommonName: "Agents Cloud node CA"}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(years, 0, 0), IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+	cert := &x509.Certificate{SerialNumber: id, Subject: pkix.Name{CommonName: "Shapebox node CA"}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(years, 0, 0), IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, public, key)
 	if err != nil {
 		return nil, nil, err
@@ -215,7 +215,7 @@ func (i *Issuer) issueAt(csr *x509.CertificateRequest, nodeID, pool string, now 
 	if err != nil {
 		return nil, nil, err
 	}
-	identity := &url.URL{Scheme: "spiffe", Host: "agents-cloud", Path: "/nodes/" + nodeID}
+	identity := &url.URL{Scheme: "spiffe", Host: "shapebox", Path: "/nodes/" + nodeID}
 	cert := &x509.Certificate{SerialNumber: id, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(CertificateLifetime), URIs: []*url.URL{identity}, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, cert, i.certificate, checked.PublicKey, i.key)
 	if err != nil {

@@ -218,7 +218,7 @@ func (b *Barrier) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	leaf := r.TLS.PeerCertificates[0]
-	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+a.NodeID {
+	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+a.NodeID {
 		b.next.ServeHTTP(w, r)
 		return
 	}

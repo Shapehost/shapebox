@@ -38,7 +38,7 @@ func TestCorrelateLogsAdmittedOperationOnly(t *testing.T) {
 	}))
 	rec := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/projects/tenant-acme/machines/m1/start?secret=QUERY", strings.NewReader(`{"key":"BODY"}`))
-	r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: "SESSION-TOKEN"})
+	r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: "SESSION-TOKEN"})
 	h.ServeHTTP(rec, r)
 	if len(rec.Header().Get(telemetry.RequestHeader)) != 16 {
 		t.Fatal("request correlation header missing")

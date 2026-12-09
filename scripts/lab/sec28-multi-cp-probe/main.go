@@ -334,7 +334,7 @@ func viaProxy(src, method, path string, body any, s *session, pin int) result {
 		hdr["Origin"] = origin
 	}
 	if s != nil {
-		hdr["Cookie"] = "__Host-agents-cloud=" + s.cookie
+		hdr["Cookie"] = "__Host-shapebox=" + s.cookie
 		if method == http.MethodPost {
 			hdr["X-CSRF-Token"] = s.csrf
 		}
@@ -466,7 +466,7 @@ func rawProxy(src, method, path string, body any, s *session) (int, []byte) {
 		req.Header.Set("Origin", origin)
 	}
 	if s != nil {
-		req.Header.Set("Cookie", "__Host-agents-cloud="+s.cookie)
+		req.Header.Set("Cookie", "__Host-shapebox="+s.cookie)
 		req.Header.Set("X-CSRF-Token", s.csrf)
 	}
 	resp, err := (&http.Client{Transport: transportFor(src), Timeout: 30 * time.Second}).Do(req)
@@ -498,7 +498,7 @@ func loginLike(src, path string, body map[string]string) (result, session) {
 	json.Unmarshal(raw, &parsed)
 	var s session
 	for _, c := range resp.Cookies() {
-		if c.Name == "__Host-agents-cloud" {
+		if c.Name == "__Host-shapebox" {
 			s.cookie = c.Value
 		}
 	}

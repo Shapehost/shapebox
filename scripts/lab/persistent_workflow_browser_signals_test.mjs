@@ -80,7 +80,7 @@ test('file panel success signal is the fresh-transfer completion text',()=>{
 test('desktop transport paths and protocol match the dashboard and gateway',()=>{
  assert(desktopUI.includes("this.base+'/'+encodeURIComponent(this.id)+'/attach'")&&desktopUI.includes("'/desktops'"));
  assert(code.includes("x.url.includes('/desktops/')"));
- assert(desktopUI.includes("'agents-cloud-desktop-v1'")&&code.includes("'agents-cloud-desktop-v1'"));
+ assert(desktopUI.includes("'shapebox-desktop-v1'")&&code.includes("'shapebox-desktop-v1'"));
  assert(existsSync(new URL('../../internal/httpapi/vendor/novnc/core/rfb.js',import.meta.url))&&code.includes("import('/vendor/novnc/core/rfb.js')"));
 });
 

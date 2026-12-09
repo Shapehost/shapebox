@@ -188,7 +188,7 @@ func TestHistoricalRecoveryComposesRealAuthentication(t *testing.T) {
 					want = 403
 				}
 				if mode == "browser-cookie-on-node" {
-					r.Header.Set("Cookie", "__Host-agents-cloud=irrelevant")
+					r.Header.Set("Cookie", "__Host-shapebox=irrelevant")
 					want = 403
 				}
 				w := httptest.NewRecorder()

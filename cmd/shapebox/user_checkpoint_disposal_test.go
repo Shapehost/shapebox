@@ -34,12 +34,12 @@ func TestDisposalCLIAuthenticatedSubmitAndRead(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/login" {
-			http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: "session", Path: "/", HttpOnly: true})
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "session", Path: "/", HttpOnly: true})
 			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "admin"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
 			return
 		}
 		calls++
-		if _, e := r.Cookie("agents-cloud-dev"); e != nil {
+		if _, e := r.Cookie("shapebox-dev"); e != nil {
 			t.Error("missing authentication")
 		}
 		base := "/v1/projects/project/machines/" + machine

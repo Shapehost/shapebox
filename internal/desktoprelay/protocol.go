@@ -17,9 +17,9 @@ import (
 	"time"
 )
 
-const ControlProtocol = "agents-cloud-node-desktop-v1"
-const DataProtocol = "agents-cloud-node-desktop-data-v1"
-const BrowserProtocol = "agents-cloud-desktop-v1"
+const ControlProtocol = "shapebox-node-desktop-v1"
+const DataProtocol = "shapebox-node-desktop-data-v1"
+const BrowserProtocol = "shapebox-desktop-v1"
 const MaxControl = 32 << 10
 const MaxChunk = 32 << 10
 

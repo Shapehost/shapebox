@@ -111,7 +111,7 @@ func (c *closeFixture) streamClosedAfter(t *testing.T, path, protocol, token str
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	headers := http.Header{"Origin": []string{c.server.URL}, "Cookie": []string{"agents-cloud-dev=" + token}}
+	headers := http.Header{"Origin": []string{c.server.URL}, "Cookie": []string{"shapebox-dev=" + token}}
 	conn, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(c.server.URL, "http")+path, &websocket.DialOptions{HTTPHeader: headers, Subprotocols: []string{protocol}})
 	if e != nil {
 		t.Fatal("dial", path, e)
@@ -142,7 +142,7 @@ func (c *closeFixture) refused(t *testing.T, path, protocol, token string) (int,
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	headers := http.Header{"Origin": []string{c.server.URL}, "Cookie": []string{"agents-cloud-dev=" + token}}
+	headers := http.Header{"Origin": []string{c.server.URL}, "Cookie": []string{"shapebox-dev=" + token}}
 	conn, resp, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(c.server.URL, "http")+path, &websocket.DialOptions{HTTPHeader: headers, Subprotocols: []string{protocol}})
 	if e == nil {
 		conn.CloseNow()

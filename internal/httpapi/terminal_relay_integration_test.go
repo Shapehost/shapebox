@@ -157,7 +157,7 @@ func terminalPOST(t *testing.T, f *eventFixture, path, token, body string, want 
 	r.Header.Set("Origin", f.server.URL)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-CSRF-Token", auth.CSRF(token))
-	r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: token})
+	r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: token})
 	resp, e := http.DefaultClient.Do(r)
 	if e != nil {
 		t.Fatal(e)
@@ -176,7 +176,7 @@ func terminalBrowser(t *testing.T, f *eventFixture, path, token, ticket string) 
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	headers := http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"agents-cloud-dev=" + token}}
+	headers := http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"shapebox-dev=" + token}}
 	c, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/attach", &websocket.DialOptions{HTTPHeader: headers, Subprotocols: []string{terminalProtocol}})
 	if e != nil {
 		t.Fatal(e)

@@ -8,7 +8,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const desktopProtocol = "agents-cloud-desktop-v1"
+const desktopProtocol = "shapebox-desktop-v1"
 
 // attempt outcomes
 const (

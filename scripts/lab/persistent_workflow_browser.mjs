@@ -47,7 +47,7 @@ async function tlsSession(q,role){
  assert(s.version===1&&s.origin===q.origin&&s.user_id===p.user_id&&typeof s.cookie==='string'&&s.cookie.length<4096&&Date.parse(s.expires_at)>Date.now(),'invalid current CLI session');
  await privateFile(q.ca_file);const ca=await readFile(q.ca_file);
  const data=await new Promise((done,fail)=>{
-  const req=https.request(q.origin+'/v1/session',{ca,rejectUnauthorized:true,headers:{Cookie:'__Host-agents-cloud='+s.cookie},timeout:15000},res=>{const chunks=[];let size=0;res.on('data',b=>{size+=b.length;if(size>65536){req.destroy(Error('session response exceeds bound'));return;}chunks.push(b);});res.on('end',()=>{try{assert.equal(res.statusCode,200);done(JSON.parse(Buffer.concat(chunks)));}catch(e){fail(e);}});});
+  const req=https.request(q.origin+'/v1/session',{ca,rejectUnauthorized:true,headers:{Cookie:'__Host-shapebox='+s.cookie},timeout:15000},res=>{const chunks=[];let size=0;res.on('data',b=>{size+=b.length;if(size>65536){req.destroy(Error('session response exceeds bound'));return;}chunks.push(b);});res.on('end',()=>{try{assert.equal(res.statusCode,200);done(JSON.parse(Buffer.concat(chunks)));}catch(e){fail(e);}});});
   req.on('timeout',()=>req.destroy(Error('TLS session timeout')));req.on('error',fail);req.end();
  });
  assert(data.user.id===p.user_id&&data.user.platform_admin===false,'unexpected administrator or identity');
@@ -102,7 +102,7 @@ async function replacePrivate(path,value){
 export async function upgradeStatus(q,cookie,path){
  await privateFile(q.ca_file);const ca=await readFile(q.ca_file);
  return new Promise((done,fail)=>{
-  const req=https.request(q.origin+path,{ca,rejectUnauthorized:true,agent:false,timeout:15000,headers:{Cookie:'__Host-agents-cloud='+cookie,Origin:q.origin,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':randomBytes(16).toString('base64'),'Sec-WebSocket-Version':'13','Sec-WebSocket-Protocol':'agents-cloud-desktop-v1'}},res=>{res.resume();done(res.statusCode);});
+  const req=https.request(q.origin+path,{ca,rejectUnauthorized:true,agent:false,timeout:15000,headers:{Cookie:'__Host-shapebox='+cookie,Origin:q.origin,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':randomBytes(16).toString('base64'),'Sec-WebSocket-Version':'13','Sec-WebSocket-Protocol':'shapebox-desktop-v1'}},res=>{res.resume();done(res.statusCode);});
   req.on('upgrade',(res,socket)=>{socket.destroy();done(res.statusCode);});req.on('timeout',()=>req.destroy(Error('upgrade probe timeout')));req.on('error',fail);req.end();
  });
 }
@@ -255,7 +255,7 @@ export class BrowserAdapter{
  // fixture tests alone supply ignoreHTTPSErrors for their throwaway certificate.
  async openRole(q,role,cookie,testOnly={}){
   const context=await this.browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true,ignoreHTTPSErrors:false,...testOnly});this.contexts[role]=context;
-  await context.addCookies([{name:'__Host-agents-cloud',value:cookie,url:q.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
+  await context.addCookies([{name:'__Host-shapebox',value:cookie,url:q.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await context.addInitScript(socketObserver);await context.addInitScript(keyObserver);const page=await context.newPage();page.setDefaultTimeout(20000);this.pages[role]=page;this.watch(page);
   page.on('pageerror',()=>{if(!this.negative)this.failures++;});page.on('console',m=>{if(m.type()==='error'&&!this.negative)this.failures++;});
   await page.goto(q.origin);await page.locator('#workspace').waitFor({state:'visible'});
@@ -474,7 +474,7 @@ export class BrowserAdapter{
   this.negative=true;try{
    const denied=await this.api(foreign,path);assert.equal(denied.status,403);
    const foreignSession=await tlsSession(q,'foreign');assert.equal(await upgradeStatus(q,foreignSession.cookie,path+'/attach'),403);checks.cross_project_attach_denied=true;
-   const attempt=await foreign.evaluate(({path,ticket})=>new Promise((done,fail)=>{let opened=false;const socket=new WebSocket('wss://'+location.host+path+'/attach','agents-cloud-desktop-v1');const timer=setTimeout(()=>{socket.close();fail(Error('foreign socket timeout'));},5000);socket.onopen=()=>{opened=true;socket.send(JSON.stringify({ticket}));};socket.onmessage=()=>{clearTimeout(timer);socket.close();fail(Error('foreign stream admitted'));};socket.onerror=()=>{};socket.onclose=()=>{clearTimeout(timer);done({closed:true,opened});};}),{path,ticket:issued.data.ticket});assert(attempt.closed);checks.cross_project_ticket_denied=true;
+   const attempt=await foreign.evaluate(({path,ticket})=>new Promise((done,fail)=>{let opened=false;const socket=new WebSocket('wss://'+location.host+path+'/attach','shapebox-desktop-v1');const timer=setTimeout(()=>{socket.close();fail(Error('foreign socket timeout'));},5000);socket.onopen=()=>{opened=true;socket.send(JSON.stringify({ticket}));};socket.onmessage=()=>{clearTimeout(timer);socket.close();fail(Error('foreign stream admitted'));};socket.onerror=()=>{};socket.onclose=()=>{clearTimeout(timer);done({closed:true,opened});};}),{path,ticket:issued.data.ticket});assert(attempt.closed);checks.cross_project_ticket_denied=true;
   }finally{this.negative=false;await this.api(op,path,'DELETE',{});}
  }
  async startProbe(q){
@@ -482,7 +482,7 @@ export class BrowserAdapter{
   // the VM. Unlike a dashboard panel, it cannot self-close on inventory polling.
   const page=await this.contexts.operator.newPage();page.setDefaultTimeout(20000);this.watch(page);await page.goto(q.origin);
   const base='/v1/projects/'+q.project_id+'/machines/'+q.machine_id+'/desktops';const c=await this.api(page,base,'POST',{key:randomBytes(16).toString('hex'),mode:'control'});assert.equal(c.status,202);const path=base+'/'+c.data.desktop.id;const t=await this.api(page,path+'/tickets','POST',{});assert.equal(t.status,201);
-  await page.evaluate(async({path,ticket})=>{const {default:RFB}=await import('/vendor/novnc/core/rfb.js');const target=document.createElement('div');document.body.append(target);const socket=new WebSocket('wss://'+location.host+path+'/attach','agents-cloud-desktop-v1');socket.binaryType='arraybuffer';await new Promise((done,fail)=>{socket.onopen=()=>{socket.send(JSON.stringify({ticket}));const rfb=new RFB(target,socket,{shared:true});window.__workflowProbe=rfb;rfb.addEventListener('connect',done);rfb.addEventListener('securityfailure',()=>fail(Error('RFB refused')));};socket.onerror=()=>fail(Error('RFB socket failed'));setTimeout(()=>fail(Error('RFB deadline')),15000);});},{path,ticket:t.data.ticket});
+  await page.evaluate(async({path,ticket})=>{const {default:RFB}=await import('/vendor/novnc/core/rfb.js');const target=document.createElement('div');document.body.append(target);const socket=new WebSocket('wss://'+location.host+path+'/attach','shapebox-desktop-v1');socket.binaryType='arraybuffer';await new Promise((done,fail)=>{socket.onopen=()=>{socket.send(JSON.stringify({ticket}));const rfb=new RFB(target,socket,{shared:true});window.__workflowProbe=rfb;rfb.addEventListener('connect',done);rfb.addEventListener('securityfailure',()=>fail(Error('RFB refused')));};socket.onerror=()=>fail(Error('RFB socket failed'));setTimeout(()=>fail(Error('RFB deadline')),15000);});},{path,ticket:t.data.ticket});
   const socket=await this.currentDesktop(page);assert(socket);this.probe={page,path,index:socket.index,generation:q.generation};
   this.keepalive=setInterval(()=>{page.evaluate(index=>{const r=window.__workflowSockets[index];if(r&&!r.closed)r.socket.send(new Uint8Array([3,1,0,0,0,0,0,1,0,1]));},socket.index).catch(()=>{});},10000);
  }

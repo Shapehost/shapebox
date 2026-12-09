@@ -268,7 +268,7 @@ func TestRecordAndCommitRefusesIsolationAndSecondAcquisition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = tx.ExecContext(ctx, `SELECT set_config('agents_cloud.audit_head','held',true)`); err != nil {
+	if _, err = tx.ExecContext(ctx, `SELECT set_config('shapebox.audit_head','held',true)`); err != nil {
 		t.Fatal(err)
 	}
 	if err = RecordAndCommit(ctx, tx, revokeEvent(3)); !errors.Is(err, ErrHeadHeld) {

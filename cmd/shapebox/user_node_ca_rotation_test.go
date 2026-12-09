@@ -89,7 +89,7 @@ func TestRunUserNodeCARotationDispatch(t *testing.T) {
 	seen := map[string]string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/login" {
-			http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: "cookie", Path: "/", HttpOnly: true})
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "cookie", Path: "/", HttpOnly: true})
 			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "user"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
 			return
 		}

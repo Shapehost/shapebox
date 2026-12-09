@@ -18,8 +18,8 @@ import (
 	"time"
 )
 
-const ControlProtocol = "agents-cloud-node-preview-v1"
-const DataProtocol = "agents-cloud-node-preview-data-v1"
+const ControlProtocol = "shapebox-node-preview-v1"
+const DataProtocol = "shapebox-node-preview-data-v1"
 const MaxControl = 16 << 10
 const MaxChunk = 32 << 10
 

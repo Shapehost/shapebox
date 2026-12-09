@@ -156,7 +156,7 @@ type api struct {
 }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if c, e := r.Cookie("__Host-agents-cloud"); e != nil || c.Value != "dash-cookie" || r.Header.Get("X-CSRF-Token") != "csrf" {
+	if c, e := r.Cookie("__Host-shapebox"); e != nil || c.Value != "dash-cookie" || r.Header.Get("X-CSRF-Token") != "csrf" {
 		http.Error(w, "unauthorized", 401)
 		return
 	}

@@ -26,7 +26,7 @@ import (
 	"github.com/shapehost/shapebox/scripts/lab/faultclient"
 )
 
-const protocol = "agents-cloud-terminal-v1"
+const protocol = "shapebox-terminal-v1"
 
 type options struct {
 	origin, ca, receipt                       string

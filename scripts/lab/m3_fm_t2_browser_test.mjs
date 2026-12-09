@@ -65,7 +65,7 @@ test('configuration refuses every malformed value',()=>{
 const expires='2026-12-01T11:00:00.000Z',created='2026-12-01T10:00:00.000Z',T=Date.parse(expires);
 const facts=(o={})=>({generation:2,terminal_id:'d'.repeat(32),offset_ms:0,after_close_ms:60000,tickets:[{at:T-3600000}],
  record:{id:'d'.repeat(32),machine_generation:2,open_spec:{...DASHBOARD_SPEC},created_at:created,expires_at:expires},
- sockets:[],final:{sockets:[{path:'/v1/projects/'+'a'.repeat(32)+'/machines/'+'b'.repeat(32)+'/terminals/'+'d'.repeat(32)+'/attach',protocol:'agents-cloud-terminal-v1',closed_at:T+400,code:4000,reason:'session_ended',client_close:false}],status:SESSION_ENDED_TEXT,new_shell_enabled:true,reconnect_disabled:true,now:T+400+60000},...o});
+ sockets:[],final:{sockets:[{path:'/v1/projects/'+'a'.repeat(32)+'/machines/'+'b'.repeat(32)+'/terminals/'+'d'.repeat(32)+'/attach',protocol:'shapebox-terminal-v1',closed_at:T+400,code:4000,reason:'session_ended',client_close:false}],status:SESSION_ENDED_TEXT,new_shell_enabled:true,reconnect_disabled:true,now:T+400+60000},...o});
 const withFinal=(f,o)=>{f.final={...f.final,...o};f.sockets=f.final.sockets;return f;};
 const sock=(o)=>[{...facts().final.sockets[0],...o}];
 test('evaluate passes only the documented T2 answer',()=>{
@@ -88,7 +88,7 @@ test('evaluate passes only the documented T2 answer',()=>{
   'other spec':withFinal(facts({record:{...facts().record,open_spec:{...DASHBOARD_SPEC,max_lifetime_ms:60000}}}),{}),
   'other generation':withFinal(facts({record:{...facts().record,machine_generation:3}}),{}),
   'other lifetime':withFinal(facts({record:{...facts().record,created_at:'2026-12-01T10:30:00.000Z'}}),{}),
-  'other protocol':withFinal(facts(),{sockets:sock({protocol:'agents-cloud-desktop-v1'})}),
+  'other protocol':withFinal(facts(),{sockets:sock({protocol:'shapebox-desktop-v1'})}),
  };
  for(const [name,f] of Object.entries(variants))assert(!evaluate(f).passed,name);
  // The server clock offset moves the close relative to expires_at.
@@ -132,7 +132,7 @@ function fakeControlPlane(dir,{lifetimeMs=3000,closeWith=[4000,'session_ended']}
  const types={'.js':'text/javascript; charset=utf-8','.css':'text/css'};
  const terminals=new Map(),seen={tickets:0,attaches:0,idle:0};
  const json=(res,s,v)=>{res.statusCode=s;res.setHeader('content-type','application/json');res.end(JSON.stringify(v));};
- const authed=req=>/(^|; )__Host-agents-cloud=operator-cookie(;|$)/.test(req.headers.cookie||'');
+ const authed=req=>/(^|; )__Host-shapebox=operator-cookie(;|$)/.test(req.headers.cookie||'');
  const server=https.createServer({key:readFileSync(join(dir,'good-leaf.key')),cert:readFileSync(join(dir,'good-leaf.pem'))},async(req,res)=>{
   const path=new URL(req.url,'https://x').pathname;
   if(req.method==='GET'&&!path.startsWith('/v1/')){
@@ -167,8 +167,8 @@ function fakeControlPlane(dir,{lifetimeMs=3000,closeWith=[4000,'session_ended']}
  server.on('upgrade',(req,socket)=>{
   const m=new RegExp('^/v1/projects/'+P+'/machines/'+M+'/terminals/([0-9a-f]{32})/attach$').exec(new URL(req.url,'https://x').pathname);
   const t=m&&terminals.get(m[1]);
-  if(!t||!authed(req)||req.headers.origin!==origin()||req.headers['sec-websocket-protocol']!=='agents-cloud-terminal-v1'){socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');return;}
-  seen.attaches++;const ws=wsAccept(req,socket,'agents-cloud-terminal-v1');let first=true;
+  if(!t||!authed(req)||req.headers.origin!==origin()||req.headers['sec-websocket-protocol']!=='shapebox-terminal-v1'){socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');return;}
+  seen.attaches++;const ws=wsAccept(req,socket,'shapebox-terminal-v1');let first=true;
   const answer=(q,extra={})=>ws.send(JSON.stringify({version:1,session_id:t.id,agent_epoch:t.epoch,request_sha256:createHash('sha256').update(q).digest('hex'),status:'running',next_sequence:t.sequence,first_offset:0,next_offset:0,...extra}));
   const timer=setTimeout(()=>ws.close(...closeWith),Math.max(0,t.expires-Date.now()));
   socket.on('close',()=>clearTimeout(timer));

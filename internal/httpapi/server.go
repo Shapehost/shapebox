@@ -97,7 +97,7 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 	if err := limits.Validate(); err != nil {
 		return nil, err
 	}
-	h := &Handler{limits: newRequestLimiter(limits), forwarding: forwarding{trusted: proxies}, oidc: oidc, policy: authpolicy.New(cfg.AuthenticationPolicy), service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), shared: sharedlimit.New(service.Database()), sharedClasses: newSharedClasses(limits.Shared), readiness: &readinessState{}}
+	h := &Handler{limits: newRequestLimiter(limits), forwarding: forwarding{trusted: proxies}, oidc: oidc, policy: authpolicy.New(cfg.AuthenticationPolicy), service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-shapebox", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), shared: sharedlimit.New(service.Database()), sharedClasses: newSharedClasses(limits.Shared), readiness: &readinessState{}}
 	if len(nodes) > 1 {
 		return nil, errors.New("at most one enrollment store")
 	}
@@ -108,7 +108,7 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 		h.enrollment = nodes[0]
 	}
 	if cfg.DevLoopback {
-		h.cookie = "agents-cloud-dev"
+		h.cookie = "shapebox-dev"
 	}
 	return h, nil
 }

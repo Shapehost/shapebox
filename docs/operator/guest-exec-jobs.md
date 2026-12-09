@@ -79,7 +79,7 @@ and `elapsed_ms`.
   (`replayed: true`). The same key with different input gets `409 conflict`.
 * **Log correlation**: the request log annotates each request with the job ID
   as `operation_id` and the machine. The node agent's `exec_job` helper call
-  carries the same ID to the helper (`X-Agents-Cloud-Operation`).
+  carries the same ID to the helper (`X-Shapebox-Operation`).
 
 ## States
 

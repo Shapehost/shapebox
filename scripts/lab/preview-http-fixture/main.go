@@ -41,14 +41,14 @@ func handlerWithIdleWS(marker string, idleWS time.Duration) (http.Handler, error
 		case "/headers":
 			platformCookie := false
 			for _, c := range r.Cookies() {
-				if c.Name == "__Host-agents-cloud" || c.Name == "__Host-agents-cloud-preview" || c.Name == "agents-cloud-dev" {
+				if c.Name == "__Host-shapebox" || c.Name == "__Host-shapebox-preview" || c.Name == "shapebox-dev" {
 					platformCookie = true
 				}
 			}
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]any{"marker": marker, "authorization_present": r.Header.Get("Authorization") != "", "platform_cookie_present": platformCookie, "forwarded_present": r.Header.Get("Forwarded") != "" || r.Header.Get("X-Forwarded-Host") != "" || r.Header.Get("X-Forwarded-For") != ""})
 		case "/cookies":
-			w.Header().Add("Set-Cookie", "__Host-agents-cloud-preview=guest-overwrite; Path=/; Secure; HttpOnly")
+			w.Header().Add("Set-Cookie", "__Host-shapebox-preview=guest-overwrite; Path=/; Secure; HttpOnly")
 			w.Header().Add("Set-Cookie", "guest-domain=blocked; Domain=preview.test; Path=/; Secure")
 			w.Header().Add("Set-Cookie", "guest-local=allowed; Path=/; Secure; SameSite=Lax")
 			fmt.Fprintln(w, marker)

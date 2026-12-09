@@ -191,7 +191,7 @@ func TestSEC08HostOnlyHSTS(t *testing.T) {
 // gateway's cookies never reach the guest.
 func TestSEC08GuestCookiesStayHostOnly(t *testing.T) {
 	g, _, host, _ := testLimited(t)
-	for _, cookie := range []string{"app=x; domain=preview.test", "app=x; Domain=.preview.test", "app=x; Domain=" + host, "__HOST-agents-cloud-preview=x; Secure; Path=/", "Agents-Cloud-Session=x; Secure", "__host-agents-other=x; Secure; Path=/", "app=x;  domain = .preview.test", "app=x; Domain =preview.test", "app=x;\tDOMAIN\t=\tpreview.test"} {
+	for _, cookie := range []string{"app=x; domain=preview.test", "app=x; Domain=.preview.test", "app=x; Domain=" + host, "__HOST-shapebox-preview=x; Secure; Path=/", "Shapebox-Session=x; Secure", "__host-shapebox-other=x; Secure; Path=/", "app=x;  domain = .preview.test", "app=x; Domain =preview.test", "app=x;\tDOMAIN\t=\tpreview.test"} {
 		if sanitizeResponse(&http.Response{Header: http.Header{"Set-Cookie": {"ok=1; Secure", cookie}}}) == nil {
 			t.Fatal("accepted", cookie)
 		}
@@ -214,8 +214,8 @@ func TestSEC08GuestCookiesStayHostOnly(t *testing.T) {
 		"app=x; Domain=pr\u00e9view.test",
 		"app=x; Domain=preview.test\u00a0",
 		"app=x; Domain==preview.test",
-		" __Host-Agents-Cloud-Preview =x; Secure; Path=/",
-		"AGENTS-CLOUD=x",
+		" __Host-Shapebox-Preview =x; Secure; Path=/",
+		"SHAPEBOX=x",
 		"=x",
 		"noequals",
 		"",
@@ -245,7 +245,7 @@ func TestSEC08GuestCookiesStayHostOnly(t *testing.T) {
 			t.Fatalf("refused host-only %q: %v", cookie, e)
 		}
 	}
-	h := http.Header{"Cookie": {"__HOST-AGENTS-CLOUD-PREVIEW=a; AGENTS-CLOUD-x=b; app=c"}}
+	h := http.Header{"Cookie": {"__HOST-SHAPEBOX-PREVIEW=a; SHAPEBOX-x=b; app=c"}}
 	stripRequest(h)
 	if h.Get("Cookie") != "app=c" {
 		t.Fatal("gateway cookie forwarded", h.Get("Cookie"))

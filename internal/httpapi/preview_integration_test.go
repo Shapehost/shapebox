@@ -41,7 +41,7 @@ func TestPreviewHTTPOriginSessionCSRFAndNodeBoundary(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", tc.origin)
 		r.Header.Set("X-CSRF-Token", tc.csrf)
-		r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: tc.cookie})
+		r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: tc.cookie})
 		resp, e := http.DefaultClient.Do(r)
 		if e != nil {
 			t.Fatal(e)

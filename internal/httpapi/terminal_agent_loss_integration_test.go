@@ -127,7 +127,7 @@ func TestTerminalOldSessionDeniedAfterAgentLossWithTypedReason(t *testing.T) {
 		r.Header.Set("Origin", f.server.URL)
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-CSRF-Token", auth.CSRF(f.token))
-		r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+		r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 		resp, e := http.DefaultClient.Do(r)
 		if e != nil {
 			t.Fatal(e)

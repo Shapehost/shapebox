@@ -201,7 +201,7 @@ func negative(ctx context.Context, w envelope) (map[string]any, error) {
 	r, _ := http.NewRequest("POST", "http://helper/v1/linux-runtime/preview/open", bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Connection", "Upgrade")
-	r.Header.Set("Upgrade", "agents-cloud-preview-v1")
+	r.Header.Set("Upgrade", "shapebox-preview-v1")
 	if r.Write(c) != nil {
 		return nil, invalid
 	}

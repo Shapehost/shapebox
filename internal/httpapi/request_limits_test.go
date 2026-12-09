@@ -65,7 +65,7 @@ func browserRequest(method, path, remote, cookie string) *http.Request {
 	r.Host = "127.0.0.1:8080"
 	r.RemoteAddr = remote
 	if cookie != "" {
-		r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: cookie})
+		r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: cookie})
 	}
 	return r
 }
@@ -204,7 +204,7 @@ func TestForgetUserDropsEveryHintOfTheUser(t *testing.T) {
 	if l.users.Tokens("victim", h.limits.now()) != smallLimits().User.Burst {
 		t.Fatal("revoked cookie charged the user bucket")
 	}
-	if a, _, _, _ := l.admitBrowser(browserRequest("GET", "/app.js", "192.0.2.1:1", "other"), "agents-cloud-dev"); requestAdmission(a).user != "other" {
+	if a, _, _, _ := l.admitBrowser(browserRequest("GET", "/app.js", "192.0.2.1:1", "other"), "shapebox-dev"); requestAdmission(a).user != "other" {
 		t.Fatal("another user's hint was forgotten")
 	}
 }
@@ -256,14 +256,14 @@ func TestAdmitPrincipalChargesAnonymousOnceAndLearns(t *testing.T) {
 	l := newRequestLimiter(smallLimits())
 	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
 	l.now = clock.now
-	anon, _, _, ok := l.admitBrowser(browserRequest("GET", "/v1/session", "192.0.2.1:1", "tok"), "agents-cloud-dev")
+	anon, _, _, ok := l.admitBrowser(browserRequest("GET", "/v1/session", "192.0.2.1:1", "tok"), "shapebox-dev")
 	if !ok || requestAdmission(anon).user != "" {
 		t.Fatal("unknown cookie recognized")
 	}
 	if _, ok := l.admitPrincipal(anon, "tok", "u1"); !ok || l.users.Tokens("u1", clock.now()) != 7 {
 		t.Fatal("anonymous admission must charge the user once")
 	}
-	recognized, _, _, ok := l.admitBrowser(browserRequest("GET", "/v1/session", "192.0.2.1:1", "tok"), "agents-cloud-dev")
+	recognized, _, _, ok := l.admitBrowser(browserRequest("GET", "/v1/session", "192.0.2.1:1", "tok"), "shapebox-dev")
 	if !ok || requestAdmission(recognized).user != "u1" || l.users.Tokens("u1", clock.now()) != 6 {
 		t.Fatal("learned session not recognized")
 	}
@@ -271,7 +271,7 @@ func TestAdmitPrincipalChargesAnonymousOnceAndLearns(t *testing.T) {
 		t.Fatal("recognized admission charged twice")
 	}
 	clock.advance(hintTTL)
-	if again, _, _, _ := l.admitBrowser(browserRequest("GET", "/v1/session", "192.0.2.1:1", "tok"), "agents-cloud-dev"); requestAdmission(again).user != "" {
+	if again, _, _, _ := l.admitBrowser(browserRequest("GET", "/v1/session", "192.0.2.1:1", "tok"), "shapebox-dev"); requestAdmission(again).user != "" {
 		t.Fatal("hint outlived its TTL")
 	}
 	for i := 0; i < 3*hintKeys; i++ {
@@ -282,8 +282,8 @@ func TestAdmitPrincipalChargesAnonymousOnceAndLearns(t *testing.T) {
 	}
 	// Two cookies are never recognized.
 	r := browserRequest("GET", "/v1/session", "192.0.2.1:1", strconv.Itoa(3*hintKeys-1))
-	r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: "x"})
-	if two, _, _, _ := l.admitBrowser(r, "agents-cloud-dev"); requestAdmission(two).user != "" || requestAdmission(two).cookie {
+	r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: "x"})
+	if two, _, _, _ := l.admitBrowser(r, "shapebox-dev"); requestAdmission(two).user != "" || requestAdmission(two).cookie {
 		t.Fatal("duplicate cookies recognized")
 	}
 }
@@ -380,7 +380,7 @@ func TestLoginThrottleKeysForwardedClient(t *testing.T) {
 }
 
 func nodeLeaf(id string) *x509.Certificate {
-	u, _ := url.Parse("spiffe://agents-cloud/nodes/" + id)
+	u, _ := url.Parse("spiffe://shapebox/nodes/" + id)
 	return &x509.Certificate{URIs: []*url.URL{u}, Raw: []byte("leaf-" + id)}
 }
 
@@ -427,7 +427,7 @@ func TestNodeRoutesLimitedPerNodeIdentity(t *testing.T) {
 		r := nodeRequest("/v1/nodes/terminal-relay", a)
 		r.Method, r.Body = "GET", http.NoBody
 		r.Header.Del("Content-Type")
-		r.Header.Set("Sec-WebSocket-Protocol", "agents-cloud-node-terminal-v1")
+		r.Header.Set("Sec-WebSocket-Protocol", "shapebox-node-terminal-v1")
 		return serve(h, r)
 	}
 	for i := 0; i < 4; i++ {

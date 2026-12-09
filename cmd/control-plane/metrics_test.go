@@ -217,7 +217,7 @@ func TestControlPlaneHTTPMetricsNeverRecordPathsOrCookies(t *testing.T) {
 	secretID := "feedfacefeedfacefeedfacefeedface"
 	for _, p := range []string{"/v1/session", "/v1/projects/tenant-acme/machines/" + secretID, "/v1/nodes/heartbeat"} {
 		r := httptest.NewRequest(http.MethodGet, p, nil)
-		r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: "SESSION-TOKEN-VALUE"})
+		r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: "SESSION-TOKEN-VALUE"})
 		h.ServeHTTP(httptest.NewRecorder(), r)
 	}
 	out := scrape(t, m)

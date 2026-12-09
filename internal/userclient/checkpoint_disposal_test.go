@@ -98,7 +98,7 @@ func TestDisposalStatusRequiresCurrentAuthentication(t *testing.T) {
 		if r.Method != "GET" || r.URL.Path != "/v1/projects/project/machines/"+strings.Repeat("a", 32)+"/checkpoint-resume-disposals/"+strings.Repeat("b", 32) {
 			t.Error("wrong status target")
 		}
-		if _, e := r.Cookie("agents-cloud-dev"); e != nil {
+		if _, e := r.Cookie("shapebox-dev"); e != nil {
 			t.Error("unauthenticated status")
 		}
 		if revoked {

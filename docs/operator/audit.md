@@ -27,7 +27,7 @@ no event.
 | `authority.node_ca.cutover_exclusion` | administrator | one per node excluded from a cut-over: the node ID (target), the generation, the successor CA's SHA-256 and the node's report class (`no_report`, `unknown_report`, `not_trusted`, or `ready`) |
 | `publication.holder.grant`, `publication.holder.revoke`, `publication.holder.rotated` | administrator | the holder ID, node, public destination identity (ID, config SHA-256, scope) and role; never a credential, and never the node's reported role ([publications](publications.md#credential-holders)) |
 
-An HTTP event also carries the request's `X-Agents-Cloud-Request` ID and, for the user's own
+An HTTP event also carries the request's `X-Shapebox-Request` ID and, for the user's own
 actions, the auth session that authorized it. Actions taken before migration 0078 are
 pre-chain: they stay in their own tables, and no event is backfilled for them.
 

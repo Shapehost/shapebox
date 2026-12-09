@@ -99,7 +99,7 @@ export async function loadSession(cfg,now=Date.now(),holdMs=DASHBOARD_SPEC.max_l
 // and the SHA-256 (base64) of the verified leaf's SubjectPublicKeyInfo.
 export async function verifiedGet(cfg,ca,cookie,path){
  return new Promise((done,fail)=>{
-  const req=https.request(cfg.origin+path,{ca,rejectUnauthorized:true,agent:false,timeout:15000,headers:{Cookie:'__Host-agents-cloud='+cookie,Origin:cfg.origin}},res=>{
+  const req=https.request(cfg.origin+path,{ca,rejectUnauthorized:true,agent:false,timeout:15000,headers:{Cookie:'__Host-shapebox='+cookie,Origin:cfg.origin}},res=>{
    const chunks=[];let size=0,spki=null;
    try{const raw=res.socket.getPeerCertificate(false)?.raw;assert(raw&&res.socket.authorized===true,'peer certificate not verified');spki=createHash('sha256').update(new X509Certificate(raw).publicKey.export({type:'spki',format:'der'})).digest('base64');}catch(e){req.destroy(e);return;}
    res.on('data',b=>{size+=b.length;if(size>65536){req.destroy(Error('response exceeds bound'));return;}chunks.push(b);});
@@ -148,7 +148,7 @@ export function evaluate(f){
  const checks={};
  const terminals=f.sockets.filter(s=>attachPath.test(s.path));
  const closed=terminals[0];
- checks.one_terminal_socket=terminals.length===1&&closed?.protocol==='agents-cloud-terminal-v1';
+ checks.one_terminal_socket=terminals.length===1&&closed?.protocol==='shapebox-terminal-v1';
  checks.dashboard_spec=JSON.stringify(f.record?.open_spec)===JSON.stringify(DASHBOARD_SPEC);
  checks.record_bound=f.record?.machine_generation===f.generation&&f.record?.id===f.terminal_id&&Date.parse(f.record?.expires_at)-Date.parse(f.record?.created_at)===DASHBOARD_SPEC.max_lifetime_ms;
  const close=closed&&closed.closed_at!==null?classifyClose(closed.code,closed.reason):null;
@@ -178,7 +178,7 @@ export async function runT2(cfg,session,trust,{chromium,timing=TIMING,sleep=ms=>
  let crashed=false;
  try{
   const context=await browser.newContext({viewport:{width:1280,height:900},ignoreHTTPSErrors:false});
-  await context.addCookies([{name:'__Host-agents-cloud',value:session.cookie,url:cfg.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
+  await context.addCookies([{name:'__Host-shapebox',value:session.cookie,url:cfg.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await context.addInitScript(socketObserver);
   const page=await context.newPage();page.setDefaultTimeout(30000);
   page.on('crash',()=>{crashed=true;});

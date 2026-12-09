@@ -124,7 +124,7 @@
         if (typeof issued.ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(issued.ticket)) throw Error("Invalid ticket");
         const path = `/v1/projects/${this.project}/machines/${this.machine}/terminals/${this.terminalID}/attach`;
         const url = this.socketURL ? this.socketURL(this.project, this.machine, this.terminalID) : this.api.socketURL ? this.api.socketURL(this.project, this.machine, this.terminalID) : `${root.location.protocol === "https:" ? "wss:" : "ws:"}//${root.location.host}${path}`;
-        const ws = this.socketFactory(url, "agents-cloud-terminal-v1"); this.ws = ws;
+        const ws = this.socketFactory(url, "shapebox-terminal-v1"); this.ws = ws;
         this.outstanding = {op:"open", initial:true};
         const alive = () => generation === this.generation && this.ws === ws && !this.disposed;
         let opened = false;

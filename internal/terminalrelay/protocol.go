@@ -15,7 +15,7 @@ import (
 )
 
 const MaxMessageBytes = 64 << 10
-const Subprotocol = "agents-cloud-node-terminal-v1"
+const Subprotocol = "shapebox-node-terminal-v1"
 
 var ErrInvalid = errors.New("invalid terminal relay message")
 var ErrUnavailable = errors.New("terminal relay unavailable")

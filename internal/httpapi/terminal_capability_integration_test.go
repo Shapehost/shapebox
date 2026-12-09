@@ -23,7 +23,7 @@ func TestSessionExposesActualTerminalCapability(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			request.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+			request.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 			response, err := http.DefaultClient.Do(request)
 			if err != nil {
 				t.Fatal(err)

@@ -25,7 +25,7 @@ func TestCommitWritesAuthenticatedRequestWithoutReadingReply(t *testing.T) {
 	if r.Method != "POST" || r.URL.Path != "/v1/projects/owned/commit" || string(body) != "{}" || r.Header.Get("X-CSRF-Token") != s.CSRF || r.Header.Get("Origin") != "https://127.0.0.1:8443" {
 		t.Fatal("request binding differs")
 	}
-	c, e := r.Cookie("__Host-agents-cloud")
+	c, e := r.Cookie("__Host-shapebox")
 	if e != nil || c.Value != s.Cookie {
 		t.Fatal("cookie binding differs")
 	}

@@ -126,9 +126,9 @@ func (c *Client) Close() {
 }
 func (c *Client) cookieName() string {
 	if c.cfg.DevLoopback {
-		return "agents-cloud-dev"
+		return "shapebox-dev"
 	}
-	return "__Host-agents-cloud"
+	return "__Host-shapebox"
 }
 func (c *Client) authenticated() error {
 	if c.session.Cookie == "" || c.session.CSRF == "" || c.session.UserID == "" || !time.Now().Before(c.session.ExpiresAt) {

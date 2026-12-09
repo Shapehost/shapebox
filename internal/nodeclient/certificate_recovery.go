@@ -73,7 +73,7 @@ func (c *Client) verifyRecoveryPredecessor(raw []byte) error {
 		return e
 	}
 	now := time.Now()
-	if now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) || leaf.IsCA || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+c.state.NodeID {
+	if now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) || leaf.IsCA || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+c.state.NodeID {
 		return errors.New("recovery requires exact expired node identity")
 	}
 	// OPS-05 K3: the predecessor's issuer is the member of the trust set
@@ -189,7 +189,7 @@ func (c *Client) archiveCompletedRecovery() error {
 	// The archived replacement must still be a signed identity for this node and
 	// its recorded key, even if ordinary rotation has since superseded it.
 	leaf, err := parseRecoveryCertificate([]byte(p.Replacement.CertificatePEM))
-	if err != nil || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+c.state.NodeID {
+	if err != nil || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+c.state.NodeID {
 		return errors.New("invalid completed recovery")
 	}
 	// The replacement's CA must still be a member of the trust set (a

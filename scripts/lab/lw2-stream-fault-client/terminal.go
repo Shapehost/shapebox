@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const terminalProtocol = "agents-cloud-terminal-v1"
+const terminalProtocol = "shapebox-terminal-v1"
 
 // Fill frames for U1: at most maxFill frames of fillBytes each (the guest's
 // MaxInputBytes, internal/guestpty/contract.go:18). A raw-mode tty whose only

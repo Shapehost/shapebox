@@ -307,7 +307,7 @@ def main():
         code, session, headers = request('/v1/bootstrap', {'token': (work / 'bootstrap.token').read_text().strip(), 'email': 'events-lab@example.test', 'password': password, 'project': 'Events lab'})
         require(code == 200, 'SSE fixture bootstrap failed')
         cookies = [value.split(';', 1)[0] for name, value in headers if name.lower() == 'set-cookie']
-        require(len(cookies) == 1 and cookies[0].startswith('__Host-agents-cloud='), 'Missing secure session cookie')
+        require(len(cookies) == 1 and cookies[0].startswith('__Host-shapebox='), 'Missing secure session cookie')
         cookie, csrf = cookies[0], session['csrf']
         code, projects, _ = request('/v1/projects')
         require(code == 200 and len(projects['projects']) == 1, 'Scoped SSE project unavailable')

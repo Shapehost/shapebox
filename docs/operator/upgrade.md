@@ -389,7 +389,7 @@ incarnation: the helper's fixed VMM exit class (`oom_killed_own_limit`,
 `oom_killed_ancestor`, `requested_stop`, `signaled`, `exited`, `unknown`).
 Only the machine's own node writes it, through
 `/v1/nodes/commands/vmm-exit`, after the helper answers that incarnation's
-lookup with `409` and the `X-Agents-Cloud-VMM-Exit` header
+lookup with `409` and the `X-Shapebox-VMM-Exit` header
 ([INS-04 map](../ins-04-oom-capacity.md)). The machine list then shows an
 optional `vmm_exit` object (`class`, `reported_at`) while that incarnation is
 current. The migration changes no row. A report changes no machine, operation,

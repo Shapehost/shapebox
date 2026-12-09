@@ -22,7 +22,7 @@ func TestAndroidActionAndDesktopRoutesCarrySessionAndTypedBody(t *testing.T) {
 			loginResponse(w)
 			return
 		}
-		if cookie, e := r.Cookie("agents-cloud-dev"); e != nil || cookie.Value != "secret-cookie" {
+		if cookie, e := r.Cookie("shapebox-dev"); e != nil || cookie.Value != "secret-cookie" {
 			t.Error("missing session cookie")
 		}
 		if r.Method != "GET" && (r.Header.Get("X-CSRF-Token") != "secret-csrf" || r.Header.Get("Origin") != origin) {

@@ -48,7 +48,7 @@ func relayPair(t *testing.T, helper terminalRelayHelper, current func() bool) (*
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	done := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"agents-cloud-node-terminal-v1"}})
+		conn, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"shapebox-node-terminal-v1"}})
 		if e != nil {
 			done <- e
 			return
@@ -56,7 +56,7 @@ func relayPair(t *testing.T, helper terminalRelayHelper, current func() bool) (*
 		done <- terminalRelaySession(ctx, conn, "node-test", helper, current)
 	}))
 	t.Cleanup(func() { cancel(); server.Close() })
-	conn, _, e := websocket.Dial(ctx, server.URL, &websocket.DialOptions{Subprotocols: []string{"agents-cloud-node-terminal-v1"}})
+	conn, _, e := websocket.Dial(ctx, server.URL, &websocket.DialOptions{Subprotocols: []string{"shapebox-node-terminal-v1"}})
 	if e != nil {
 		t.Fatal(e)
 	}

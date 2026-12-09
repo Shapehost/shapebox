@@ -80,7 +80,7 @@ func TestRevokedNodeCertificateRefusedBeforeRelaySlots(t *testing.T) {
 		{"/v1/nodes/file-stream-data", filestreamrelay.DataProtocol, h.fileStreamSocket},
 		{"/v1/nodes/preview-relay", previewrelay.ControlProtocol, h.previewSocket},
 		{"/v1/nodes/preview-data", previewrelay.DataProtocol, h.previewSocket},
-		{"/v1/nodes/terminal-relay", "agents-cloud-node-terminal-v1", h.terminalSocket},
+		{"/v1/nodes/terminal-relay", "shapebox-node-terminal-v1", h.terminalSocket},
 	} {
 		t.Run(c.path, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "https://control.example"+c.path, nil)

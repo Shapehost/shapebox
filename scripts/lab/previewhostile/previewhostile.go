@@ -24,7 +24,7 @@ import (
 )
 
 // PreviewCookie is the gateway's session cookie (internal/previewgateway).
-const PreviewCookie = "__Host-agents-cloud-preview"
+const PreviewCookie = "__Host-shapebox-preview"
 
 // HSTS is the gateway's fixed value; a guest cannot widen it.
 const HSTS = "max-age=31536000"
@@ -103,7 +103,7 @@ func Handler(marker string) (http.Handler, error) {
 			// SEC-77: a Domain attribute with spaces that http.ParseSetCookie leaves unparsed.
 			h.Add("Set-Cookie", "hostile=1; Path=/; Secure; Domain = preview.test")
 		case "/h/cookie-reserved":
-			h.Add("Set-Cookie", "__Host-agents-cloud-preview=guest-overwrite; Path=/; Secure; HttpOnly")
+			h.Add("Set-Cookie", "__Host-shapebox-preview=guest-overwrite; Path=/; Secure; HttpOnly")
 		case "/h/cookie-reserved-case":
 			h.Add("Set-Cookie", "AGENTS-CLOUD-session=guest; Path=/; Secure")
 		case "/h/early-hints":

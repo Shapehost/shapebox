@@ -152,12 +152,12 @@ func (c *Client) terminalRelayOnce(parent context.Context, link relayLink) error
 	// certificate expiry remains a hard upper bound.
 	ctx, cancel := context.WithDeadline(parent, leaf.NotAfter)
 	defer cancel()
-	conn, _, e := websocket.Dial(ctx, origin+"/v1/nodes/terminal-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{"agents-cloud-node-terminal-v1"}, CompressionMode: websocket.CompressionDisabled})
+	conn, _, e := websocket.Dial(ctx, origin+"/v1/nodes/terminal-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{"shapebox-node-terminal-v1"}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
 		return errors.New("terminal relay connection unavailable")
 	}
 	defer conn.CloseNow()
-	if conn.Subprotocol() != "agents-cloud-node-terminal-v1" {
+	if conn.Subprotocol() != "shapebox-node-terminal-v1" {
 		return errors.New("terminal relay protocol unavailable")
 	}
 	defer relayConnected(RelayTerminal)()

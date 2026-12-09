@@ -221,7 +221,7 @@ func TestBrowserBootstrapSessionAndScope(t *testing.T) {
 		t.Fatal("missing session cookie")
 	}
 	cookie := cookies[0]
-	if cookie.Name != "__Host-agents-cloud" || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" || cookie.SameSite != http.SameSiteLaxMode {
+	if cookie.Name != "__Host-shapebox" || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" || cookie.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("insecure cookie: %+v", cookie)
 	}
 	if _, leak := session["session_token"]; leak {

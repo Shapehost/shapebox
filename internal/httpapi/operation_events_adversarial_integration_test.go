@@ -52,7 +52,7 @@ func TestOperationSSEUnauthenticatedRequestsNeverHoldStreamSlots(t *testing.T) {
 				statuses <- -1
 				return
 			}
-			request.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: token})
+			request.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: token})
 			response, e := http.DefaultClient.Do(request)
 			if e != nil {
 				statuses <- -1

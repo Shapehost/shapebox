@@ -92,7 +92,7 @@ func TestFileTransferBinaryStreamsAndReceiptBinding(t *testing.T) {
 						json.NewEncoder(w).Encode(map[string]any{"ticket": "secret-ticket", "expires_at": time.Now().Add(time.Minute)})
 						return
 					}
-					ws, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"agents-cloud-file-stream-v2"}})
+					ws, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"shapebox-file-stream-v2"}})
 					if e != nil {
 						done <- e
 						return

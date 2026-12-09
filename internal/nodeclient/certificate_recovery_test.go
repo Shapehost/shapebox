@@ -37,7 +37,7 @@ func recoveryTestLeaf(t *testing.T, ca, key, csrPEM []byte, node string, expired
 	if e != nil {
 		t.Fatal(e)
 	}
-	uri, _ := url.Parse("spiffe://agents-cloud/nodes/" + node)
+	uri, _ := url.Parse("spiffe://shapebox/nodes/" + node)
 	now := time.Now()
 	start, end := now.Add(-time.Minute), now.Add(time.Hour)
 	if expired {

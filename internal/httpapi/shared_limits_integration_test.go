@@ -111,7 +111,7 @@ func sharedPost(h *Handler, token, path, body string) *httptest.ResponseRecorder
 	r.Header.Set("Origin", sharedOrigin)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-CSRF-Token", auth.CSRF(token))
-	r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: token})
+	r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: token})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
