@@ -64,6 +64,9 @@ func lookup(ctx context.Context, p Profile, id string) (Receipt, error) {
 		return Receipt{}, ErrBusy
 	}
 	defer syscall.Flock(fd, syscall.LOCK_UN)
+	if operationsWorkspaceLockedHook != nil {
+		operationsWorkspaceLockedHook()
+	}
 	// SEC-90: the journal is read below the workspace this call pinned and
 	// locked (operations_journal.go).
 	root, e := pinOperationsWorkspace(fd, p.Workspace)

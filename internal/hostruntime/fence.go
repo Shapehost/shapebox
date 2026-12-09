@@ -56,6 +56,9 @@ func fence(ctx context.Context, p Profile, id string, residue func(Profile) erro
 	if e := recoveryAdmissionFence(p); e != nil {
 		return empty, e
 	}
+	if operationsWorkspaceLockedHook != nil {
+		operationsWorkspaceLockedHook()
+	}
 	// SEC-90: the journal is checked, read, created and written below the
 	// workspace this call pinned and locked (operations_journal.go).
 	root, e := pinOperationsWorkspace(fd, p.Workspace)

@@ -803,7 +803,7 @@ func TestSEC90Slice5RunActsBelowLockedWorkspace(t *testing.T) {
 
 // SEC-90 slice 5a: the qualification history prune acts below the lane
 // workspace it locked, not one it opens again by path. The locked workspace
-// is moved away between the lock and the pin (qualificationHistoryLockedHook)
+// is moved away between the lock and the pin (operationsWorkspaceLockedHook)
 // and a copy takes its path: the prune must remove its victim from the
 // moved journal, leave the copy as it was and make no barrier on it.
 func TestSEC90Slice5PruneActsBelowLockedWorkspace(t *testing.T) {
@@ -825,7 +825,7 @@ func TestSEC90Slice5PruneActsBelowLockedWorkspace(t *testing.T) {
 	lane := p.h.lane
 	moved := lane + "-locked"
 	var copied map[string]string
-	qualificationHistoryLockedHook = func() {
+	operationsWorkspaceLockedHook = func() {
 		if err := os.Rename(lane, moved); err != nil {
 			t.Error(err)
 			return
@@ -833,7 +833,7 @@ func TestSEC90Slice5PruneActsBelowLockedWorkspace(t *testing.T) {
 		sec90CopyTree(t, moved, lane)
 		copied = sec90Tree(t, lane)
 	}
-	defer func() { qualificationHistoryLockedHook = nil }()
+	defer func() { operationsWorkspaceLockedHook = nil }()
 	var n int
 	prune := func() error {
 		var err error
@@ -855,9 +855,145 @@ func TestSEC90Slice5PruneActsBelowLockedWorkspace(t *testing.T) {
 	sec90Holds(t, filepath.Join(moved, operationsJournalName), want, victims...)
 }
 
-// SEC-90 slice 5a: the prune's lock-to-pin seam is test-only.
-func TestSEC90QualificationHistoryLockedHookSeamIsOnlyInstalledByTests(t *testing.T) {
-	sec90HookSeamOnlyInTests(t, "qualificationHistoryLockedHook")
+// SEC-90 slice 5a: the lock-to-pin seam is test-only.
+func TestSEC90OperationsWorkspaceLockedHookSeamIsOnlyInstalledByTests(t *testing.T) {
+	sec90HookSeamOnlyInTests(t, "operationsWorkspaceLockedHook")
+}
+
+// SEC-90 slice 5a: fence and lookup act below the workspace they locked,
+// not one they open again by path. The locked workspace is moved away
+// between the lock and the pin (operationsWorkspaceLockedHook) and a copy
+// with a record that is not one takes its path: the call must succeed
+// below the moved journal, leave the copy as it was and make no barrier on
+// it.
+func TestSEC90Slice5FenceAndLookupActBelowLockedWorkspace(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	fresh := sec90ID(9200002)
+	for _, c := range []struct {
+		name  string
+		call  func(s *sec90Smoke) error
+		added []string
+	}{
+		{"fence", func(s *sec90Smoke) error { _, err := s.fence(fresh); return err }, []string{fresh + ".fence.json"}},
+		{"fence-replay", (*sec90Smoke).fenceReplay, nil},
+		{"lookup", (*sec90Smoke).lookup, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSEC90Smoke(t)
+			ws := s.p.Workspace
+			moved := ws + "-locked"
+			want := append(sec90DirNames(t, s.dir()), c.added...)
+			var copied map[string]string
+			operationsWorkspaceLockedHook = func() {
+				if err := os.Rename(ws, moved); err != nil {
+					t.Error(err)
+					return
+				}
+				sec90CopyTree(t, moved, ws, filepath.Join(operationsJournalName, "garbage"))
+				copied = sec90Tree(t, ws)
+			}
+			defer func() { operationsWorkspaceLockedHook = nil }()
+			if err := sec90NoBarrierAt(t, ws, func() error { return c.call(s) }); err != nil {
+				t.Fatal(err)
+			}
+			if copied == nil {
+				t.Fatal("the call did not reach the seam between its lock and its pin")
+			}
+			if got := sec90Tree(t, ws); !maps.Equal(got, copied) {
+				t.Errorf("the copy at the path changed:\n  was %v\n  now %v", copied, got)
+			}
+			sec90Holds(t, filepath.Join(moved, operationsJournalName), want)
+		})
+	}
+}
+
+// SEC-90 slice 5a: the readers keep their answers at the edges. A missing
+// workspace has no journal; an operations journal that is a symlink or a
+// file, or a workspace that is a symlink (which profile validation refuses
+// anyway), is ErrRecoveryRequired, not the kernel's error; a cancelled scan
+// returns the context's error; and the prune of a root without a pool
+// directory still prunes its journal.
+func TestSEC90Slice5ReaderEdges(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	legacy := func(s *sec90Smoke) (*Receipt, error) {
+		return (&PersistentFleet{p: s.p, ctx: context.Background()}).legacyQualification(testID)
+	}
+	t.Run("missing-workspace", func(t *testing.T) {
+		s := newSEC90SmokeEmpty(t)
+		s.p.Workspace = filepath.Join(s.p.Workspace, "absent")
+		if err := s.laneClean(); err != nil {
+			t.Errorf("lane check: %v, want a clean lane", err)
+		}
+		if r, err := legacy(s); r != nil || err != nil {
+			t.Errorf("legacy lookup: %v, %v, want no receipt", r, err)
+		}
+	})
+	for _, c := range []struct {
+		name  string
+		plant func(t *testing.T, s *sec90Smoke)
+	}{
+		{"journal-symlink", func(t *testing.T, s *sec90Smoke) {
+			target := filepath.Join(s.p.Workspace, "journal-real")
+			if err := os.Rename(s.dir(), target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("journal-real", s.dir()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"journal-file", func(t *testing.T, s *sec90Smoke) {
+			if err := os.RemoveAll(s.dir()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(s.dir(), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"workspace-symlink", func(t *testing.T, s *sec90Smoke) {
+			link := s.p.Workspace + "-link"
+			if err := os.Symlink(s.p.Workspace, link); err != nil {
+				t.Fatal(err)
+			}
+			s.p.Workspace = link
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSEC90Smoke(t)
+			c.plant(t, s)
+			if err := s.laneClean(); !errors.Is(err, ErrRecoveryRequired) {
+				t.Errorf("lane check: %v, want ErrRecoveryRequired", err)
+			}
+			if _, err := legacy(s); !errors.Is(err, ErrRecoveryRequired) {
+				t.Errorf("legacy lookup: %v, want ErrRecoveryRequired", err)
+			}
+		})
+	}
+	t.Run("cancelled-scan", func(t *testing.T) {
+		s := newSEC90Smoke(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := scanJournal(ctx, s.dir(), false, false, smokeJournal); !errors.Is(err, context.Canceled) {
+			t.Errorf("scan: %v, want context.Canceled", err)
+		}
+	})
+	t.Run("prune-without-pool", func(t *testing.T) {
+		p := newSEC90Prune(t)
+		id, err := p.plant()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(p.h.pool); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := p.prune(); err != nil || n != 2 {
+			t.Errorf("prune: %d, %v, want 2 records removed", n, err)
+		}
+		sec90Holds(t, p.h.journal, nil, id+".intent.json", id+".receipt.json")
+	})
 }
 
 // SEC-90 slice 5a: every operation closes the descriptors it opens. The
@@ -1016,6 +1152,15 @@ func TestSEC90Slice5BarriersMatchPathForms(t *testing.T) {
 		}},
 		{"fence-replay", func(t *testing.T, path bool) (string, func() error) {
 			s := newSEC90Smoke(t)
+			return s.p.Workspace, func() error { return fenceWith(s, sec90SmokeFenced, path) }
+		}},
+		// A journal that holds one record (a sole fence) is still fsynced as
+		// a directory after its scan.
+		{"fence-replay-sole", func(t *testing.T, path bool) (string, func() error) {
+			s := newSEC90SmokeEmpty(t)
+			if _, err := s.fence(sec90SmokeFenced); err != nil {
+				t.Fatal(err)
+			}
 			return s.p.Workspace, func() error { return fenceWith(s, sec90SmokeFenced, path) }
 		}},
 		{"lane-journal-clean", func(t *testing.T, path bool) (string, func() error) {

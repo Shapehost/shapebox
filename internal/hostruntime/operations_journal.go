@@ -45,6 +45,13 @@ const operationsJournalEntries = 2048
 // the environment.
 var operationsJournalOpenedHook func(*os.File)
 
+// operationsWorkspaceLockedHook is test-only: when set, fence, lookup and
+// the qualification history prune call it after they locked the workspace
+// and before they pin the descriptor they locked (pinOperationsWorkspace),
+// so a test can move the locked workspace away inside the call. It is nil in
+// production and never configured from the environment.
+var operationsWorkspaceLockedHook func()
+
 // pinOperationsWorkspace returns a descriptor of the workspace the caller
 // pinned and locked (fd), checked on that descriptor.
 func pinOperationsWorkspace(fd int, workspace string) (*os.File, error) {
