@@ -329,7 +329,7 @@ admission, authorize, helper action, complete.
   the abort, the abort refuses and needs a new probe. A replay inside the window returns the
   receipt, or an `intent_without_result` answer (the SEC-15 journal rule: the tombstone as in
   `internal/hostruntime/guest_exec.go:265`, durable by `writeExclusive`,
-  `internal/hostruntime/journal.go:215`).
+  `internal/hostruntime/journal.go:225`).
 - *Exactly once.* Admission takes an advisory lock on the idempotency key, as
   `internal/machines/checkpoint_prelaunch.go:167` does. The CP accepts exactly one receipt; a different one is a
   conflict. The checkpoint reservation is released once, in the completing transaction.
@@ -547,7 +547,7 @@ lookup after a lost response.
 - `checkpointOpenLocked` and `currentSuspendedCapture` (`checkpoint_projection.go:1116-1170`) ignore
   settled intents.
 - **The lifecycle fence cannot stay as it is.** `checkpointLifecycleFence`
-  (`checkpoint_lifecycle_fence.go:24-67`) refuses whenever `persistent-checkpoints/` holds any
+  (`checkpoint_lifecycle_fence.go:24-74`) refuses whenever `persistent-checkpoints/` holds any
   entry. No path at the base gives a fenced owner "ordinary rules" unless it is a resumed checkpoint
   owner:
   - `StopAuthorized` falls back to `stopCheckpointAuthorizedLocked` when fenced

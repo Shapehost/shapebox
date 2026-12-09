@@ -329,17 +329,25 @@ func readPoolRecords(workspace string) (map[string]poolEntry, map[string][]strin
 // exact bytes by ID and record name (the tenant prune compares and copies
 // them; readPoolRecords compares decoded claims only).
 func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]string, map[string]map[string][]byte, error) {
-	out := map[string]poolEntry{}
-	present := map[string][]string{}
-	raws := map[string]map[string][]byte{}
 	dir, e := openPoolJournal(workspace)
 	if os.IsNotExist(e) {
-		return out, present, raws, nil
+		return map[string]poolEntry{}, map[string][]string{}, map[string]map[string][]byte{}, nil
 	}
 	if e != nil {
 		return nil, nil, nil, e
 	}
 	defer dir.Close()
+	return readPoolRecordBytesAt(dir)
+}
+
+// readPoolRecordBytesAt is readPoolRecordBytes below the pool directory
+// descriptor dir, opened and checked by the caller (SEC-90: the
+// qualification history prune reads and edits the pool below one
+// descriptor).
+func readPoolRecordBytesAt(dir *os.File) (map[string]poolEntry, map[string][]string, map[string]map[string][]byte, error) {
+	out := map[string]poolEntry{}
+	present := map[string][]string{}
+	raws := map[string]map[string][]byte{}
 	entries, e := dir.ReadDir(persistentNetworkRecords*5 + 1)
 	if e != nil && e != io.EOF {
 		return nil, nil, nil, e

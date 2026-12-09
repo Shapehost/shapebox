@@ -32,7 +32,7 @@ second reboot before retirement completes.
 
 | Must survive the power loss | Source of the expectation |
 | --- | --- |
-| every fsynced helper journal record (exclusive create, data fsync, directory fsync; a failed write never decodes) | `internal/hostruntime/journal.go:215-250` |
+| every fsynced helper journal record (exclusive create, data fsync, directory fsync; a failed write never decodes) | `internal/hostruntime/journal.go:225-260` |
 | one-shot exec and file records on the workspace (not tmpfs), so an identical request returns the recorded result or an `intent_without_result` tombstone | [SEC-15 report §1](../reports/sec-15-grant-replay-restart-2026-11-27.md#1-how-a-helper-refuses-reuse-of-a-signed-grant) |
 | the node identity, the CP database, every machine, checkpoint and reservation row; nothing marked stopped or deleted | `docs/runbooks/resilience-drills.md:72-78` |
 | the stopped machine's disks; the suspended checkpoint's artifacts (held, not usable) | same |

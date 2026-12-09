@@ -54,7 +54,7 @@ A refusal ends install A early and moves LW14 forward:
 
 The second matters for timing. `writeExclusive` creates the record's final
 name with `O_EXCL` first, then writes, fsyncs and closes it
-(`internal/hostruntime/journal.go:215-250`). Ownership records do the same
+(`internal/hostruntime/journal.go:225-260`). Ownership records do the same
 (`internal/hostruntime/persistent_ownership.go:226-250`). So a record exists
 **empty** for a moment. A kill timed to the record's appearance would often
 open W2. The trigger below therefore waits for the record to be closed after
@@ -159,7 +159,7 @@ the same ID:
 | disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:144`, `internal/hostruntime/persistent_linux.go:231-232` |
 | ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{prepared,launched,receipt}.json` | `internal/hostruntime/persistent_linux.go:191` |
 | network namespace | `ac-persistent-<OP>` (`/run/netns/…`) | `internal/hostruntime/persistent_linux.go:142-143` |
-| network claim | `$WS/persistent-network/<OP>.{intent,staged,activation-intent,active,released}.json` | `internal/hostruntime/network_pool_linux.go:354` |
+| network claim | `$WS/persistent-network/<OP>.{intent,staged,activation-intent,active,released}.json` | `internal/hostruntime/network_pool_linux.go:362` |
 | host veth and nft tables | `acpo<OP[:10]>` (host), `acpi<OP[:10]>` (namespace); `inet acpn_<OP[:12]>` in the host, and `inet` + `arp` `acpn_<OP[:12]>` in the namespace; `tap0` in the namespace | `internal/hostruntime/network_pool_linux.go:83` |
 | cgroup leaf | `$H/persistent/<OP>` | `internal/hostruntime/persistent_linux.go:142` |
 | node inbox | `<state>/command-inbox/<id>.command.json`, `.receipt.json` | `internal/nodeclient/commands.go:29` |
@@ -271,10 +271,10 @@ at `internal/hostruntime/fleet.go:450-502`) sums the memory budget
 (`memory_mib + overhead_mib`) of every active runtime, adds the new one and the
 qualification reserve, checks the ancestor cgroups, and refuses with `ErrBusy`
 when `MemAvailable` is below that sum plus 256 MiB
-(`internal/hostruntime/qualification_lane.go:136-166`,
+(`internal/hostruntime/qualification_lane.go:139-169`,
 `internal/hostruntime/fleet_linux.go:15-41`). This happens before the route
 record is written (`internal/hostruntime/fleet.go:601`). `ErrBusy`'s text is
-`smoke busy` (`internal/hostruntime/journal.go:17`). If fleet admission
+`smoke busy` (`internal/hostruntime/journal.go:16`). If fleet admission
 passes, `persistentAdmission` checks the one runtime again before the start
 intent (`internal/hostruntime/persistent_linux.go:34-75`, called at
 `internal/hostruntime/persistent.go:181`). No real node has exercised either

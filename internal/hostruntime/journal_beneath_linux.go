@@ -346,7 +346,16 @@ func lstatJournalAt(dir *os.File, name string) (unix.Stat_t, error) {
 // (os.IsNotExist); a symlink, another object or a failing directory is
 // ErrRecoveryRequired.
 func openCheckpointJournalBeneath(root *os.File) (*os.File, error) {
-	d, e := openJournalBeneath(root, checkpointJournalName)
+	return openPrivateJournalBeneath(root, checkpointJournalName)
+}
+
+// openPrivateJournalBeneath opens the journal directory name below the
+// pinned root and checks it on its descriptor as a private journal: a
+// directory of the current user, mode 0700. A missing journal is returned
+// as is (os.IsNotExist); a symlink, another object or a failing directory
+// is ErrRecoveryRequired.
+func openPrivateJournalBeneath(root *os.File, name string) (*os.File, error) {
+	d, e := openJournalBeneath(root, name)
 	if journalLinkRefused(e) {
 		return nil, ErrRecoveryRequired
 	}

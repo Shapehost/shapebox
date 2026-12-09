@@ -64,13 +64,21 @@ func lookup(ctx context.Context, p Profile, id string) (Receipt, error) {
 		return Receipt{}, ErrBusy
 	}
 	defer syscall.Flock(fd, syscall.LOCK_UN)
-	dir := filepath.Join(p.Workspace, "operations")
-	if _, e = os.Lstat(dir); os.IsNotExist(e) {
+	// SEC-90: the journal is read below the workspace this call pinned and
+	// locked (operations_journal.go).
+	root, e := pinOperationsWorkspace(fd, p.Workspace)
+	if e != nil {
+		return Receipt{}, e
+	}
+	defer root.Close()
+	dir, e := openOperationsJournal(root)
+	if os.IsNotExist(e) {
 		return Receipt{}, ErrNotFound
 	} else if e != nil {
 		return Receipt{}, ErrRecoveryRequired
 	}
-	journal, e := scanJournal(ctx, dir, false, false, journalScopeOf(p))
+	defer dir.Close()
+	journal, e := scanJournalAt(ctx, dir, false, false, journalScopeOf(p))
 	if e != nil {
 		return Receipt{}, e
 	}

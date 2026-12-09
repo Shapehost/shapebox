@@ -37,6 +37,53 @@ func sameQualificationHistoryDir(fd int, path string) error {
 	return nil
 }
 
+// qualificationHistoryDir requires an opened journal or pool directory to
+// have exactly mode 0700 (no setuid, setgid or sticky bit), beyond the
+// private journal checks it was opened with, as the prune always did. It
+// closes d when it refuses.
+func qualificationHistoryDir(d *os.File) (*os.File, error) {
+	st, err := journalStat(d)
+	if err != nil || st.Mode&07777 != 0700 {
+		d.Close()
+		return nil, ErrRecoveryRequired
+	}
+	return d, nil
+}
+
+// openQualificationHistoryPool pins the network workspace and opens its pool
+// directory below it, both checked on their descriptors as readPoolRecords
+// checks them (openPoolJournal), and the pool also as qualificationHistoryDir
+// does. A missing
+// pool directory is returned as is (os.IsNotExist).
+func openQualificationHistoryPool(network string) (*os.File, error) {
+	root, err := openJournalRoot(network)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer root.Close()
+	if operationsJournalOpenedHook != nil {
+		operationsJournalOpenedHook(root)
+	}
+	if st, err := journalStat(root); err != nil || !journalPrivateDirectory(st) {
+		return nil, ErrRecoveryRequired
+	}
+	d, err := openJournalBeneath(root, "persistent-network")
+	if journalLinkRefused(err) {
+		return nil, ErrRecoveryRequired
+	}
+	if err != nil {
+		return nil, err
+	}
+	if operationsJournalOpenedHook != nil {
+		operationsJournalOpenedHook(d)
+	}
+	if st, err := journalStat(d); err != nil || !journalPrivateDirectory(st) {
+		d.Close()
+		return nil, ErrRecoveryRequired
+	}
+	return qualificationHistoryDir(d)
+}
+
 // pruneQualificationHistory removes the settled, unreferenced lane operations
 // (qualificationHistoryVictims) from the lane journal and their released
 // qualification allocations from the shared network pool.
@@ -78,20 +125,27 @@ func pruneQualificationHistory(ctx context.Context, lane Profile, root *qualific
 	if err = recoveryAdmissionFence(lane); err != nil {
 		return 0, err
 	}
-	journalDir := filepath.Join(lane.Workspace, "operations")
-	jfd, err := openQualificationHistoryDir(journalDir)
-	if err == unix.ENOENT {
+	// SEC-90: the lane journal is read and edited, and the pool read and
+	// edited, below the directories this prune opened once
+	// (operations_journal.go).
+	lroot, err := pinOperationsWorkspace(fd, lane.Workspace)
+	if err != nil {
+		return 0, err
+	}
+	defer lroot.Close()
+	journalDir, err := openOperationsJournal(lroot)
+	if os.IsNotExist(err) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	defer unix.Close(jfd)
-	journal, err := scanJournal(ctx, journalDir, false, true, laneJournal)
-	if err != nil {
+	if journalDir, err = qualificationHistoryDir(journalDir); err != nil {
 		return 0, err
 	}
-	if err = sameQualificationHistoryDir(jfd, journalDir); err != nil {
+	defer journalDir.Close()
+	journal, err := scanJournalAt(ctx, journalDir, false, true, laneJournal)
+	if err != nil {
 		return 0, err
 	}
 	captured := map[string]bool{}
@@ -117,24 +171,17 @@ func pruneQualificationHistory(ctx context.Context, lane Profile, root *qualific
 		return 0, err
 	}
 	defer lock.Close()
-	poolDir := filepath.Join(network, "persistent-network")
-	pfd, err := openQualificationHistoryDir(poolDir)
-	if err != nil && err != unix.ENOENT {
+	poolDir, err := openQualificationHistoryPool(network)
+	if err != nil && !os.IsNotExist(err) {
 		return 0, err
 	}
-	if pfd >= 0 {
-		defer unix.Close(pfd)
-	}
-	entries, present, err := readPoolRecords(network)
-	if err != nil {
-		return 0, err
-	}
-	if pfd >= 0 {
-		if err = sameQualificationHistoryDir(pfd, poolDir); err != nil {
+	entries := map[string]poolEntry{}
+	present := map[string][]string{}
+	if poolDir != nil {
+		defer poolDir.Close()
+		if entries, present, _, err = readPoolRecordBytesAt(poolDir); err != nil {
 			return 0, err
 		}
-	} else if len(entries) != 0 {
-		return 0, ErrRecoveryRequired
 	}
 	pool := map[string]qualificationHistoryPool{}
 	for id, e := range entries {
@@ -155,17 +202,17 @@ func pruneQualificationHistory(ctx context.Context, lane Profile, root *qualific
 		return 0, err
 	}
 	removed := 0
-	step := func(dir int, label string, names []string) error {
+	step := func(dir *os.File, label string, names []string) error {
 		if len(names) == 0 {
 			return nil
 		}
 		for _, name := range names {
-			if err := durableNamespace("unlink", label+":"+name, func() error { return unix.Unlinkat(dir, name, 0) }); err != nil {
+			if err := durableNamespace("unlink", label+":"+name, func() error { return unix.Unlinkat(int(dir.Fd()), name, 0) }); err != nil {
 				return err
 			}
 			removed++
 		}
-		return durableSyncDir(dir, label)
+		return durableSyncDir(int(dir.Fd()), label)
 	}
 	var intents, poolEarly, poolReleased, receipts []string
 	for _, id := range victims {
@@ -181,16 +228,16 @@ func pruneQualificationHistory(ctx context.Context, lane Profile, root *qualific
 		}
 		receipts = append(receipts, id+".receipt.json")
 	}
-	if err = step(jfd, "qualification-history-intent", intents); err != nil {
+	if err = step(journalDir, "qualification-history-intent", intents); err != nil {
 		return removed, err
 	}
-	if err = step(pfd, "qualification-history-pool", poolEarly); err != nil {
+	if err = step(poolDir, "qualification-history-pool", poolEarly); err != nil {
 		return removed, err
 	}
-	if err = step(pfd, "qualification-history-released", poolReleased); err != nil {
+	if err = step(poolDir, "qualification-history-released", poolReleased); err != nil {
 		return removed, err
 	}
-	if err = step(jfd, "qualification-history-receipt", receipts); err != nil {
+	if err = step(journalDir, "qualification-history-receipt", receipts); err != nil {
 		return removed, err
 	}
 	return removed, nil

@@ -115,7 +115,7 @@ Order, with every durable step through the seam (`durable_persistent_delete_seam
    `H.receipt.json` with `writeExclusive` (`:166-178`).
 
 `writeExclusive` writes `json.Marshal(R)`, fsyncs the file, then fsyncs the directory
-before returning (`internal/hostruntime/journal.go:215-250`). A failed write or data fsync truncates or
+before returning (`internal/hostruntime/journal.go:225-260`). A failed write or data fsync truncates or
 unlinks the record (#453 D4). So when the CP sees a receipt, its bytes are
 durable on the host. `CompleteDelete` hashes `json.Marshal(r)` of the same struct
 (`internal/machines/deletion.go:255-256`). `DeleteReceipt` has not changed since

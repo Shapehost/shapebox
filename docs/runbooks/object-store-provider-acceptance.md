@@ -257,7 +257,7 @@ tests on a fake tree only; none has run on any host:
 - **A7.** Chunks are created with `If-None-Match: *`
   (`internal/snapshotstore/s3.go:262`). The publication journal is written by
   temp file and rename, and a leftover `.pending-*` file is removed on read
-  (`internal/nodeclient/publication_journal.go:95-154`). A restarted agent
+  (`internal/nodeclient/publication_journal.go:105-164`). A restarted agent
   resumes the same publication ID. The command inbox is the one record family
   that is created empty first (`internal/nodeclient/journal_write.go:139-175`), so
   the kill is judged with the node cgroup frozen, as in the

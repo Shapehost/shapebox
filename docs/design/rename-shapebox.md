@@ -257,7 +257,7 @@ on-host names), all of them change in one release, R8, with no shims.
 | DB defaults | compose `POSTGRES_USER`/`POSTGRES_DB` `agents_cloud` | `shapebox` | `packaging/compose.yaml` | The DSN is configuration, so only the defaults change; an existing volume keeps its names |
 | Restore scratch DB prefix | `ac_backup_verify_` | keep | `internal/cprecovery/restorecheck.go:113` | Already neutral |
 | Network namespaces and links | `ac-persistent-<id>`, `ac-qualification-<id>`, `ac-smoke-*`, veth `acpo…` | **keep** | `internal/hostruntime/network_pool.go:41` | `ac` is an opaque abbreviation, short for the 15-byte interface name limit, and the reboot inventory and fences match on it |
-| Host link alias | `agents-cloud:<claim id>` on each pool veth | `shapebox:<claim id>` | `internal/hostruntime/network_pool_linux.go:804` | Seen in `ip link`; the claim checks match on it, so it changes with the rest of R8 |
+| Host link alias | `agents-cloud:<claim id>` on each pool veth | `shapebox:<claim id>` | `internal/hostruntime/network_pool_linux.go:812` | Seen in `ip link`; the claim checks match on it, so it changes with the rest of R8 |
 | CP backup and recovery file formats | `agents-cloud-control-plane-backup-v1`, `-keys-v1`, `-backup-sealed-v1`, `-restore-receipt-v1`/`-v2`, `-custody-identity-v1`, `-backup-verification-v1`, `-backup-status-v1` | **keep** | `internal/cprecovery/backup.go:19`, `internal/cprecovery/keys.go:57` | Version tags inside JSON files, checked on restore; like the §4.3.3 separators they are format identifiers, not names users read. Freeze them with the R1 guard |
 | nft tables | no product table carries the name | — | | Nothing to do |
 
