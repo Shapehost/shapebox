@@ -12,15 +12,18 @@ import (
 )
 
 // The product is Shapebox (docs/design/rename-shapebox.md §4.3.1, rename slice
-// R4). The old product name in its prose form (two words with a space, any
-// case) is refused in every repository text file outside the historical
+// R4). The old product name in its prose form (two words in any case, apart
+// by spaces or tabs or wrapped onto the next line, a comment marker allowed
+// there) is refused in every repository text file outside the historical
 // records, except the phrases listed in productNameAllowed. Each allowed entry
 // is the text that follows the old name up to the end of its phrase, so the
-// list names no old-name text itself. The hyphenated and underscored forms are
-// identifiers (headers, cookies, units, paths, metrics, env vars): their own
-// slices rename them. README.md, SECURITY.md and NOTICE carry no form of the
-// old name at all except the GitHub repository URL (moved by R11), and NOTICE
-// no longer names bothy.
+// list names no old-name text itself; each must occur exactly once in its
+// file, so neither a lost nor an added occurrence passes. The hyphenated,
+// underscored and run-together forms are identifiers (headers, cookies, units,
+// paths, metrics, alert names, env vars): their own slices rename them.
+// README.md, SECURITY.md and NOTICE carry no form of the old name at all
+// except the GitHub repository URL (moved by R11), and NOTICE no longer names
+// bothy.
 var productNameAllowed = map[string]map[string]bool{
 	// Unit Description= and sysusers GECOS text moved from R4 to R8 (rename
 	// slice R4, coordinator decision of 2026-12-09): the LW1 release-N install
@@ -32,9 +35,9 @@ var productNameAllowed = map[string]map[string]bool{
 	"packaging/systemd/agents-cloud-control-plane-backup.timer":   {"control-plane backup": true},
 	"packaging/sysusers.d/agents-cloud-control-plane.conf":        {"control plane": true},
 	"internal/releasebuild/packaging_test.go":                     {"control plane": true},
-	// Node unit descriptions: the M5 delivery unit goldens
-	// (internal/serviceinstall/m5_delivery_units_test.go) are the installer's
-	// bytes; they change with the unit names in R8.
+	// Node unit descriptions change with the node unit names in R8 (§4.4);
+	// the serviceinstall ones are also the M5 delivery unit goldens
+	// (internal/serviceinstall/m5_delivery_units_test.go).
 	"internal/serviceinstall/units.go":      {"unprivileged inventory agent": true, "privileged local helper": true},
 	"internal/serviceinstall/forwarding.go": {"owned IPv4 forwarding preparation": true},
 	"internal/installer/service.go":         {"inventory node agent": true},
@@ -61,10 +64,10 @@ var productNameSkipped = []string{
 }
 
 var (
-	productNameRE = regexp.MustCompile("(?i)\\bagents[ ]cloud\\b([^\"`\\n\\\\<|]*)")
+	productNameRE = regexp.MustCompile("(?i)\\bagents(?:[ \\t]+|[ \\t]*\\r?\\n[ \\t]*(?:(?://|#|\\*|--|;|>)[ \\t]*)?)cloud\\b([^\"`\\r\\n\\\\<|]*)")
 	// productHeadlineRE is every form of the old name, for the three
 	// top-level files.
-	productHeadlineRE = regexp.MustCompile(`(?i)agents[-_ ]?cloud`)
+	productHeadlineRE = regexp.MustCompile(`(?i)agents[-_\s]*cloud`)
 	bothyRE           = regexp.MustCompile(`(?i)\bbothy\b`)
 )
 
@@ -91,15 +94,14 @@ func checkProductName(files map[string]string) []string {
 		if productNameSkip(file) {
 			continue
 		}
-		for i, line := range strings.Split(text, "\n") {
-			for _, m := range productNameRE.FindAllStringSubmatch(line, -1) {
-				phrase := strings.TrimSpace(m[1])
-				if productNameAllowed[file][phrase] {
-					seen[file+"\x00"+phrase] = true
-					continue
-				}
-				out = append(out, file+":"+strconv.Itoa(i+1)+": "+strings.TrimSpace(m[0])+": the product name is Shapebox (only the R6/R8-owned and lab phrases in productNameAllowed keep the old name)")
+		for _, m := range productNameRE.FindAllStringSubmatchIndex(text, -1) {
+			phrase := strings.TrimSpace(text[m[2]:m[3]])
+			if key := file + "\x00" + phrase; productNameAllowed[file][phrase] && !seen[key] {
+				seen[key] = true
+				continue
 			}
+			line := strconv.Itoa(strings.Count(text[:m[0]], "\n") + 1)
+			out = append(out, file+":"+line+": "+strings.Join(strings.Fields(text[m[0]:m[1]]), " ")+": the product name is Shapebox (only the R6/R8-owned and lab phrases in productNameAllowed keep the old name, once each)")
 		}
 	}
 	for _, file := range productHeadlineFiles {
@@ -191,6 +193,18 @@ func TestProductNameGuardRefuses(t *testing.T) {
 	}{
 		"ui title":          {base(map[string]string{"internal/httpapi/assets.go": "<title>" + old + "</title>\n"}), "the product name is Shapebox"},
 		"lower case":        {base(map[string]string{"docs/operator/x.md": "the " + strings.ToLower(old) + " node\n"}), "the product name is Shapebox"},
+		"upper case":        {base(map[string]string{"docs/operator/x.md": "THE " + strings.ToUpper(old) + " NODE\n"}), "the product name is Shapebox"},
+		"double space":      {base(map[string]string{"docs/operator/x.md": "the Agents  Cloud node\n"}), "docs/operator/x.md:1: " + old + " node: the product"},
+		"tab":               {base(map[string]string{"docs/operator/x.md": "the Agents\tCloud node\n"}), "the product name is Shapebox"},
+		"wrapped prose":     {base(map[string]string{"docs/operator/x.md": "intro\nrun the Agents\nCloud control plane\n"}), "docs/operator/x.md:2: " + old + " control plane: the product"},
+		"wrapped comment":   {base(map[string]string{"internal/x/x.go": "// the Agents\n// Cloud node\n"}), "the product name is Shapebox"},
+		"wrapped quote":     {base(map[string]string{"docs/operator/x.md": "> the agents\r\n> cloud node\r\n"}), "the product name is Shapebox"},
+		"allowed twice":     {base(map[string]string{"internal/nodepki/pki.go": `CommonName: "` + old + ` node CA"` + "\n"}), "internal/nodepki/pki.go:2: " + old + " node CA: the product"},
+		"exception gone": {func() map[string]string {
+			f := base(nil)
+			delete(f, "internal/nodepki/pki.go")
+			return f
+		}(), `internal/nodepki/pki.go: allowed phrase "node CA" is gone`},
 		"allowed elsewhere": {base(map[string]string{"packaging/systemd/x.service": "Description=" + old + " control plane\n"}), "the product name is Shapebox"},
 		"new phrase":        {base(map[string]string{"internal/nodepki/pki.go": `CommonName: "` + old + ` root CA"` + "\n"}), "the product name is Shapebox"},
 		"readme title":      {base(map[string]string{"README.md": "# " + old + "\n"}), "the product name is Shapebox"},
