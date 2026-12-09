@@ -175,8 +175,8 @@ func TestProductNameGuardRefuses(t *testing.T) {
 		return files
 	}
 	if p := checkProductName(base(map[string]string{
-		"docs/reports/x-2026-12-01.md":     old + " was here\n",
-		"docs/runbooks/m5-lab02-x.md":      old + " was here\n",
+		"docs/reports/x-2026-12-01.md":      old + " was here\n",
+		"docs/runbooks/m5-lab02-x.md":       old + " was here\n",
 		"scripts/lab/build-linux-rootfs.sh": "echo " + old + " guest\n",
 		"fixtures/android-x/Manifest.xml":   `label="` + old + ` X"` + "\n",
 		"internal/m3teardown/spec.go":       `"` + old + ` control plane"` + "\n",
