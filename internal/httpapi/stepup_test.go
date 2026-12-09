@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/shapehost/shapebox/internal/auth"
 )
 
 // TestSensitiveRoutesMatchAuthzMatrix pins the step-up classification to the

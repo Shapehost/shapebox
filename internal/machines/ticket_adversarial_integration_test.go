@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 )
 
 // M7-03 adversarial ticket coverage for terminal, desktop, file-transfer and

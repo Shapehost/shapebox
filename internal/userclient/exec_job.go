@@ -11,8 +11,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 type ExecJobInput = machines.ExecJobInput

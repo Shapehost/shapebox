@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func disposalRetireAttempt(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, current Command, key string) CheckpointOperation {

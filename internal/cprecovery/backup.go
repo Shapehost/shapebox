@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 const backupFormat = "agents-cloud-control-plane-backup-v1"

@@ -3,8 +3,8 @@ package localhelper
 import (
 	"context"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
 )
 
 // preflightPolicy is the helper's qualification policy digest (preimage

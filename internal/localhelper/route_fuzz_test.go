@@ -15,11 +15,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/transitiontest"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/transitiontest"
 )
 
 // helperRoute is one helper socket route whose JSON body the node agent

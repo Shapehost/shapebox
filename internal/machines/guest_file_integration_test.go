@@ -4,8 +4,8 @@ package machines
 
 import (
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestfile"
 	"reflect"
 	"testing"
 	"time"

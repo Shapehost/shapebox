@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 func trustCA(t *testing.T) (*nodepki.Issuer, []byte) {

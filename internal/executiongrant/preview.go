@@ -3,7 +3,7 @@ package executiongrant
 import (
 	"crypto/ed25519"
 	"encoding/base64"
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/guestpreview"
 	"time"
 )
 

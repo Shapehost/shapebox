@@ -10,14 +10,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/qualificationtest"
+	"github.com/shapehost/shapebox/internal/qualificationtest"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func rebootTestHash(v any) string {

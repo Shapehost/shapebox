@@ -3,8 +3,8 @@ package machines
 import (
 	"context"
 	"database/sql"
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
 	"time"
 )
 

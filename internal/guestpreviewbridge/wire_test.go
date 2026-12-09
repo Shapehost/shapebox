@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/guestpreview"
 	"io"
 	"net"
 	"testing"

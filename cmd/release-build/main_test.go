@@ -5,7 +5,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/release"
+	"github.com/shapehost/shapebox/internal/release"
 )
 
 // The producer default is manifest format 3 (owner decision 2026-12-06, after the M5

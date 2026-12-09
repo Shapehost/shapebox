@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 // TestManagedRolePublicSchemaVariants (OPS-38, OPS-09 review): a public

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 func userCheckpointOrdinaryCleanupRepairCommand(args []string, out io.Writer) error {

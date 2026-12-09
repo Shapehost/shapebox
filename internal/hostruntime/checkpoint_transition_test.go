@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 func transitionFixture() (CheckpointTransitionPolicy, CheckpointTransitionEvidence) {

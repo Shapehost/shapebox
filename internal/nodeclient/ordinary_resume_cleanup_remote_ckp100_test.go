@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // The #654 review left the RemoteResultSHA256 check in the ordinary cleanup

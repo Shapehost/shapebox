@@ -2,7 +2,7 @@ package hostruntime
 
 import (
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"strings"
 	"testing"
 )

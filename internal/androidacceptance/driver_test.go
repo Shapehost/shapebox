@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/androidops"
-	"github.com/ccycv/agents-cloud/internal/androidorientation"
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidorientation"
+	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // world is one fake control plane, node observer and Android device set. By

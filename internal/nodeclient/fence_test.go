@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 func fenceRecoveryFixture(t *testing.T, accepted bool) (func() *Client, qualificationChallenge, func() int) {

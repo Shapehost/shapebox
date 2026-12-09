@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shapehost/shapebox/internal/auth"
 )
 
 // Session record retention (BRW-05): the project bound counts live records

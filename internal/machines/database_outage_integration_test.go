@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
-	"github.com/ccycv/agents-cloud/internal/faultnet"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/faultnet"
 )
 
 // proxiedDB opens a second pool on the fixture's schema whose every byte

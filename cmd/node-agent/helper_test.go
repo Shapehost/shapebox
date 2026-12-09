@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/localhelper"
+	"github.com/shapehost/shapebox/internal/localhelper"
 )
 
 func TestHelperCLIRejectsMixedCredentialModes(t *testing.T) {

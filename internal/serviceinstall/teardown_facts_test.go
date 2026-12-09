@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/installer"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // CKP-02 slice T0 (docs/design/failed-installation-teardown.md §6): the facts

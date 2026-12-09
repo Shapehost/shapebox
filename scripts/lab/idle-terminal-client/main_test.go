@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/guestpty"
 	"strings"
 	"testing"
 )

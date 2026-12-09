@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 )
 
 // The artifacts.json read bound is derived from the write-side bounds, so the

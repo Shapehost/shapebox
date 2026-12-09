@@ -4,7 +4,7 @@ package enrollment
 
 import (
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/qualificationtest"
+	"github.com/shapehost/shapebox/internal/qualificationtest"
 	"strings"
 	"sync"
 	"testing"

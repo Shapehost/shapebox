@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	protected "github.com/ccycv/agents-cloud/internal/config"
+	protected "github.com/shapehost/shapebox/internal/config"
 )
 
 const PlanVersion = 1

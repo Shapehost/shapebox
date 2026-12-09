@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // nodeMaintenanceRequest serves the read-only drain/upgrade assessment and the

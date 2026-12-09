@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 	"net/netip"
 	"os"
 	"regexp"

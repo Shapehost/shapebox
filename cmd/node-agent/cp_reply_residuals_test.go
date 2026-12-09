@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // runUntil starts `node-agent run` and waits for ready, failing if run

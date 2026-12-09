@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/androidruntime"
 	"strings"
 	"testing"
 )

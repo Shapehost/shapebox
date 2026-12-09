@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // RefuseCheckpointResumeRetirement settles an admitted resume retirement that

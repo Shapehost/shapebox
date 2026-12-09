@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/transitiontest"
-	"github.com/ccycv/agents-cloud/internal/transitiontest/admissiontest"
+	"github.com/shapehost/shapebox/internal/transitiontest"
+	"github.com/shapehost/shapebox/internal/transitiontest/admissiontest"
 )
 
 func TestCheckpointCommandHashGoldenPerKind(t *testing.T) {

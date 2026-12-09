@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // FailureCauseHeader carries the typed hostruntime.FailureCause of a refused

@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // Typed terminal failure of a publication restore (register SNP-56 (a), owner

@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotexport"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
 	"github.com/jackc/pgx/v5"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
 // ArtifactReference is one remotely durable publication that the restored

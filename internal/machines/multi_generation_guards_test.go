@@ -598,7 +598,7 @@ func TestTransitionGrantSigningRequiresLedgerRow(t *testing.T) {
 		{"sign method value", "func (s *Store) seeded() {\n\tsign := s.signer.SignCheckpoint\n\tsign(executiongrant.CheckpointTransitionResumeScope, \"h\", \"n\", \"g\", \"o\", now, now)\n}\n"},
 		{"package-level signing closure", "var seeded = func(s *Store) {\n\ts.signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, \"h\", \"n\", \"g\", \"o\", now, now)\n}\n"},
 		{"lifecycle helper method value", "func (s *Store) seeded(ctx context.Context, tx *sql.Tx) {\n\tsign := s.signTransitionLifecycle\n\tsign(ctx, tx, executiongrant.CheckpointTransitionCollectScope, \"n\", \"g\", \"o\", \"h\", nil, now, now)\n}\n"},
-		{"renamed executiongrant import", "import eg \"github.com/ccycv/agents-cloud/internal/executiongrant\"\n\nvar _ = eg.CheckpointTransitionResumeScope\n"},
+		{"renamed executiongrant import", "import eg \"github.com/shapehost/shapebox/internal/executiongrant\"\n\nvar _ = eg.CheckpointTransitionResumeScope\n"},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			mutated := map[string]string{}

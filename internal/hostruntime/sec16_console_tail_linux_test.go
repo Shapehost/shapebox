@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 	"golang.org/x/sys/unix"
 )
 

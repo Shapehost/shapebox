@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/m3teardown"
+	"github.com/shapehost/shapebox/internal/m3teardown"
 )
 
 func TestPlanApplyRemovesExactlyTheRecordedSecrets(t *testing.T) {

@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 )
 
 func TestFileTransferLostReplyMetadataOnlyIdentity(t *testing.T) {

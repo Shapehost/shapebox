@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // CKP-117: the damage probe through the real fleet route. The fixture is a

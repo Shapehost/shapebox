@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 // Add gives r's passing network a consistent record of one retried allow

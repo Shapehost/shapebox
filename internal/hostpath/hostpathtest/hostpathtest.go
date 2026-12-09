@@ -360,7 +360,7 @@ func deep(v reflect.Value) reflect.Value {
 // TypeKey is a named type's inventory key: its package path relative to the
 // module (and to internal/) and its name, for example "checkpoint.Manifest".
 func TypeKey(t reflect.Type) string {
-	p := strings.TrimPrefix(t.PkgPath(), "github.com/ccycv/agents-cloud/")
+	p := strings.TrimPrefix(t.PkgPath(), "github.com/shapehost/shapebox/")
 	p = strings.TrimPrefix(p, "internal/")
 	return p + "." + t.Name()
 }

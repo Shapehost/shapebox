@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 // Interrupted-create evidence for M2-03. Create commits the operation, machine,

@@ -7,8 +7,8 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/rolesplittest"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/internal/rolesplittest"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // httpRuntimeDatabase is httpDatabase under the SEC-07 role split: the

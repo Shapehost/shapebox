@@ -7,8 +7,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // nodeTrustStage is the node-local trust command (OPS-05 K3, owner decision

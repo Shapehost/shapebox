@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/metrics"
-	"github.com/ccycv/agents-cloud/internal/metrics/rulecheck"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/metrics"
+	"github.com/shapehost/shapebox/internal/metrics/rulecheck"
 )
 
 // The checked-in alert rules may reference only metrics and labels the

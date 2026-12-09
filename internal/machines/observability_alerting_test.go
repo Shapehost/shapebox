@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // ResumeFailureClasses must be exactly the classes hostruntime.FailureCause

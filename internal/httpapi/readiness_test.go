@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/config"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 func closedPort(t *testing.T) string {

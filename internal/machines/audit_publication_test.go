@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // The collection reassignment records its disposition as the audit reason

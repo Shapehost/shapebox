@@ -38,7 +38,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/ratelimit"
 )
 
 // Class is one shared budget. ID is stored in the database and must stay

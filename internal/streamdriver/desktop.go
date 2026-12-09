@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/userclient"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // The gateway's fixed RFB grammar (internal/desktoprfb): version 3.8,

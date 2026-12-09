@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func (s *Store) PrepareOrdinaryResumeCleanup(ctx context.Context, leaf *x509.Certificate, operation, hash string) (hostruntime.OrdinaryResumeCleanupPreparationRequest, executiongrant.Grant, error) {

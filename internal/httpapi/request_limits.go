@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 // General request rate limiting (M7-03).

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/androidorientation"
-	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/androidorientation"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 )
 
 func allocatedBytes(run func()) uint64 {

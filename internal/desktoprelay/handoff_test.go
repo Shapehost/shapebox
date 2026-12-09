@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
-	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/noderelay"
 )
 
 type handoffNode struct {

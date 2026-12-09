@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 // Receipt formats. A v1 receipt (takeover, or a fenced restore by an older

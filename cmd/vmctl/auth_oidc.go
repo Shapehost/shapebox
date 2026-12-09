@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 type localOIDCFunc func(context.Context, config.Config, string, string, string, string) error

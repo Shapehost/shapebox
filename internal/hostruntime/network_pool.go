@@ -2,7 +2,7 @@ package hostruntime
 
 import (
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 	"path/filepath"
 	"strings"
 )

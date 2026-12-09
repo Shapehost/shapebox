@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/ratelimit"
 )
 
 // Every process maps a key to the same cell, and the cell depends on the

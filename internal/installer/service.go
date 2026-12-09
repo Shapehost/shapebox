@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 const NodeServiceName = "agents-cloud-node.service"

@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/release"
+	"github.com/shapehost/shapebox/internal/release"
 )
 
 // REL-11: -manifest-format 2 signs the same archive under a format-2 manifest, which

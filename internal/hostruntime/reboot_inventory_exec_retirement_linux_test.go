@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 // execRetentionFixture builds an inventory root whose owner holds the exact

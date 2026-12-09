@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/m3teardown"
+	"github.com/shapehost/shapebox/internal/m3teardown"
 )
 
 // The M-C shape (InstallM5W3ppColdAbandon, r4's accept-loss route) with its

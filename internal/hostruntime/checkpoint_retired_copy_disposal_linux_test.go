@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // treeDigest maps every entry under dir to its type, mode, owner, inode and

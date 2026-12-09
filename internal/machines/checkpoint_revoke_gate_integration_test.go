@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/enrollment"
 )
 
 // revokeGateState is what a node revoke writes: the node's revocation, the

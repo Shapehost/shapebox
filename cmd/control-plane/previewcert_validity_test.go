@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/previewgateway"
+	"github.com/shapehost/shapebox/internal/previewgateway"
 )
 
 // SEC-74 follow-up (#708 review): a reload refuses a pair whose leaf is

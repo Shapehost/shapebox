@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/telemetry"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/telemetry"
 )
 
 // Long-running guest exec jobs:

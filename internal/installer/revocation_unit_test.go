@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 func TestInstallerNodeUnitStopsCleanlyOnRevocation(t *testing.T) {

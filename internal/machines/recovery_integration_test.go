@@ -33,16 +33,16 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/cprecovery"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
-	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
-	"github.com/ccycv/agents-cloud/internal/snapshotstore"
-	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/cprecovery"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotstore"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // recoveryMemoryBackend is used when no local S3 fixture is configured and to

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // TestAssembleTransitionEvidenceRefusesPreflightDigestDrift runs the helper's

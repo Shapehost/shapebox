@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // TestAbandonQueryW5pppShape: over the W5‴ rows exactly as holds-i5stop and

@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/metrics"
 )
 
 // Scheduled backups (OPS-03). One run takes a consistent backup into a new

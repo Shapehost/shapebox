@@ -11,11 +11,11 @@ import (
 	"net"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/androidops"
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // ClientAPI implements API over the authenticated browser-facing client. Each

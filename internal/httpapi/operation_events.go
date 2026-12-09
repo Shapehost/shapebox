@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 const operationStreamLifetime = 60 * time.Second

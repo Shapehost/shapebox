@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/snapshotstore"
+	"github.com/shapehost/shapebox/internal/snapshotstore"
 )
 
 func TestProtectedDestinationBindingAndCredentialRotation(t *testing.T) {

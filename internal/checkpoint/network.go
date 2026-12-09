@@ -1,6 +1,6 @@
 package checkpoint
 
-import "github.com/ccycv/agents-cloud/internal/networkprofile"
+import "github.com/shapehost/shapebox/internal/networkprofile"
 
 // NetworkSnapshot binds guest RAM-owned rebind state to an immutable snapshot.
 // RebindSequence is independent of machine generation; a cold guest starts at 0.

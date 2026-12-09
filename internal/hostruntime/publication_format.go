@@ -1,6 +1,6 @@
 package hostruntime
 
-import "github.com/ccycv/agents-cloud/internal/snapshotexport"
+import "github.com/shapehost/shapebox/internal/snapshotexport"
 
 // PublicationFormat is immutable operation identity. Nil selectors retain the
 // original v1 JSON/hash. Recognizing a tuple is not permission or capability to

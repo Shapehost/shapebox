@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/ratelimit"
 )
 
 func TestRequestLimitsDefaultOverrideAndValidate(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	protected "github.com/ccycv/agents-cloud/internal/config"
+	protected "github.com/shapehost/shapebox/internal/config"
 )
 
 type Artifact struct {

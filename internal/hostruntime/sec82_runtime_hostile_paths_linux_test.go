@@ -22,7 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 )
 
 // sec82CleanupShardTreeReader walks one checkpoint shard of an ordinary

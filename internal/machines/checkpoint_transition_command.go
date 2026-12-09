@@ -2,7 +2,7 @@ package machines
 
 import (
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func (c Command) validCheckpointTransition() bool {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // ordinaryCleanupChain reconstructs historical receipts without inventing an

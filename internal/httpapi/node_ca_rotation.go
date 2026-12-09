@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/enrollment"
 )
 
 // Node CA rotation routes (OPS-05 K2b and the K3 cut-over, docs/design/authority-key-rotation.md

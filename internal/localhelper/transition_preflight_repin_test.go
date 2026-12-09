@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/installer"
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 // M5 W5 I.2 (docs/m5-transition-preflight-digest.md): the same-boot handoff

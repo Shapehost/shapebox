@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/shapehost/shapebox/internal/auth"
 )
 
 // SEC-10: the gateway's capacity and rate refusals are decided inside the

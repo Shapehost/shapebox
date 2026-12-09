@@ -14,7 +14,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/idleexit"
+	"github.com/shapehost/shapebox/internal/idleexit"
 )
 
 // Env binds the teardown to a filesystem root and host adapter. Production is

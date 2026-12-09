@@ -4,10 +4,10 @@ package machines
 import (
 	"database/sql"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 	"time"
 )
 

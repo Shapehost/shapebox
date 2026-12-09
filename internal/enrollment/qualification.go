@@ -11,8 +11,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 var generationPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)

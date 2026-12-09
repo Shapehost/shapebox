@@ -3,7 +3,7 @@
 package httpapi
 
 import (
-	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/shapehost/shapebox/internal/auth"
 	"net/http"
 	"strings"
 	"testing"

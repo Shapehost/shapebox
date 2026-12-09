@@ -5,7 +5,7 @@ package hostruntime
 import (
 	"context"
 
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
 // observeDamageSourcePair needs the Linux retained-disk layout.

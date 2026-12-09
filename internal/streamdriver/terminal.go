@@ -7,9 +7,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpty"
-	"github.com/ccycv/agents-cloud/internal/userclient"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // terminalFrame is the browser frame grammar (internal/httpapi/terminal.go).

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/authpolicy"
-	"github.com/ccycv/agents-cloud/internal/config"
 	jose "github.com/go-jose/go-jose/v4"
+	"github.com/shapehost/shapebox/internal/authpolicy"
+	"github.com/shapehost/shapebox/internal/config"
 )
 
 func TestProviderTLSCodeAndClaims(t *testing.T) {

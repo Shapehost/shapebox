@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // REL-05 A3: the CP floor and node epoch gauges (report only).

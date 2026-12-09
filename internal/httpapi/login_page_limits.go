@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/ratelimit"
 )
 
 // Login page budget (M7-03).

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 // CKP-13: the helper returns the collection receipt only after deleting the

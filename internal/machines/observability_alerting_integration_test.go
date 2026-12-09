@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/enrollment"
 )
 
 func stateCounts(counts []StateCount) map[string]int64 {

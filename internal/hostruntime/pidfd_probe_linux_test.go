@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
+	"github.com/shapehost/shapebox/internal/vmm/firecracker"
 	"golang.org/x/sys/unix"
 )
 

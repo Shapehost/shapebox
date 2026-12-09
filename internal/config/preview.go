@@ -2,7 +2,7 @@ package config
 
 import (
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/shapehost/shapebox/internal/previeworigin"
 	"net"
 	"path/filepath"
 	"strconv"

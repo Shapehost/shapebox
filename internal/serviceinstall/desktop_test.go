@@ -2,7 +2,7 @@ package serviceinstall
 
 import (
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 	"strings"
 	"testing"
 )

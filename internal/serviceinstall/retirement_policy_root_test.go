@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/installer"
-	"github.com/ccycv/agents-cloud/internal/localhelper"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
+	"github.com/shapehost/shapebox/internal/localhelper"
 )
 
 // These tests write the installation's fixed host paths (/etc/agents-cloud-

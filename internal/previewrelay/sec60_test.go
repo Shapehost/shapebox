@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/noderelay"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/noderelay"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 	"net/http"
 	"net/http/httptest"
 )

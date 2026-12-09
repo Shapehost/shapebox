@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 func TestNodeDiagnosticsRedactsSecretsAndReadsNoRecords(t *testing.T) {

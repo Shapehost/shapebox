@@ -18,7 +18,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/ccycv/agents-cloud/internal/soak"
+	"github.com/shapehost/shapebox/internal/soak"
 )
 
 func main() {

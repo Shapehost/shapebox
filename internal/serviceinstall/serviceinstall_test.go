@@ -2,7 +2,7 @@ package serviceinstall
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/shapehost/shapebox/internal/installer"
 	"os"
 	"path/filepath"
 	"strings"

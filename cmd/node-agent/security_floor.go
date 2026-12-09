@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // logSecurityFloor is the start check of docs/design/release-anti-rollback.md §3.2,

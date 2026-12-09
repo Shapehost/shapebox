@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Host qualification evidence and generation observations of the fixture

@@ -3,7 +3,7 @@ package nodeclient
 import (
 	"context"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 	"os"
 	"path/filepath"
 	"testing"

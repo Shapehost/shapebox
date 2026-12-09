@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/m3purge"
+	"github.com/shapehost/shapebox/internal/m3purge"
 )
 
 func main() {

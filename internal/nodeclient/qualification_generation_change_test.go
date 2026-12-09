@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // generationChangeFixture drives one node through a host generation change in

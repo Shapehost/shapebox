@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/androiddisplay"
-	"github.com/ccycv/agents-cloud/internal/androidorientation"
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
-	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/shapehost/shapebox/internal/androiddisplay"
+	"github.com/shapehost/shapebox/internal/androidorientation"
+	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/guestdesktop"
 )
 
 type androidDisplayIdentity struct {

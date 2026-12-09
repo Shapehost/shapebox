@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func TestOrdinaryRecoveryAccountingRequiresIndependentSourceChain(t *testing.T) {

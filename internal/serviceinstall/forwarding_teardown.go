@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"regexp"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Read-only teardown verifiers. None of these create files, take the

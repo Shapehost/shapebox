@@ -3,9 +3,9 @@ package nodeclient
 import (
 	"context"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/transitiontest"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/transitiontest"
 	"net/http"
 	"strings"
 	"testing"

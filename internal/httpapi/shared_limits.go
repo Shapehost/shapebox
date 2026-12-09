@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
-	"github.com/ccycv/agents-cloud/internal/sharedlimit"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/sharedlimit"
 )
 
 // Shared budgets (M7-03 cross-process limits, migration 0065).

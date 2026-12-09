@@ -2,7 +2,7 @@ package hostruntime
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
+	"github.com/shapehost/shapebox/internal/guestbootstrap"
 	"os"
 	"path/filepath"
 	"strings"

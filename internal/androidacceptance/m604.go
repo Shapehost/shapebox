@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // M6-04 representative applications, graphics profile and concurrent viewers.

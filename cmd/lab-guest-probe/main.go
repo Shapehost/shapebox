@@ -16,7 +16,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/ccycv/agents-cloud/internal/guestprobe"
+	"github.com/shapehost/shapebox/internal/guestprobe"
 )
 
 type report struct {

@@ -13,8 +13,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath"
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/hostpath"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
 

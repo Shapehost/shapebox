@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/resiliencedrill"
+	"github.com/shapehost/shapebox/internal/resiliencedrill"
 )
 
 func TestCatalogTemplateAndValidate(t *testing.T) {

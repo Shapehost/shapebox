@@ -1,6 +1,6 @@
 package localhelper
 
-import "github.com/ccycv/agents-cloud/internal/installer"
+import "github.com/shapehost/shapebox/internal/installer"
 
 const ProtocolVersion = 1
 const ProbeScope = "observation_only"

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestpty"
 )
 
 // Browser stream subprotocols (docs/operator/stream-close-reasons.md).

@@ -3,7 +3,7 @@ package machines
 import (
 	"context"
 	"database/sql"
-	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/shapehost/shapebox/internal/auth"
 )
 
 const leaseColumns = `id,machine_id,generation,expires_at,released_at`

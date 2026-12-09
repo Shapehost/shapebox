@@ -12,8 +12,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/guestexecjob"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestexecjob"
 )
 
 // ErrExecJobLimit refuses admission over the per-machine or per-node active

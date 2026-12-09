@@ -3,7 +3,7 @@ package hostruntime
 import (
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 	"net/netip"
 	"strings"
 )

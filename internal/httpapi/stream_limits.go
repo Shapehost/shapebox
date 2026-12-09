@@ -3,7 +3,7 @@ package httpapi
 import (
 	"net/http"
 
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 // scopeSession refuses a third operation-event stream on one auth session.

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/enrollment"
-	"github.com/ccycv/agents-cloud/internal/hoststack"
-	"github.com/ccycv/agents-cloud/internal/securityepoch"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/hoststack"
+	"github.com/shapehost/shapebox/internal/securityepoch"
 )
 
 // Observability exposes only aggregate, tenant-free values: no project, user,

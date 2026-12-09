@@ -13,7 +13,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 const certificateRecoveryFile = "certificate-recovery.json"

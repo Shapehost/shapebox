@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/noderelay"
 )
 
 func currentPeer(t *testing.T, b *Broker) *peer {

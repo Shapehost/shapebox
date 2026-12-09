@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	protected "github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	protected "github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 	"io"
 	"time"
 )

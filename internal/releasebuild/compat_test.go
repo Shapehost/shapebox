@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/release"
+	"github.com/shapehost/shapebox/internal/release"
 )
 
 const fixtureDeclaration = `{"version":1,"release":"v1.2.3","cp_min_schema_version":75,"node_rollback_floor":"v1.2.0","helper_start_writes_state":false,"preflight_digest_version":2,"snapshot_format":"fc-1.16","transition_from":[]}`

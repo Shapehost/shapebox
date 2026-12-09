@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/telemetry"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/telemetry"
 )
 
 var errGenerationValidationPanicked = errors.New("generation validation did not return")

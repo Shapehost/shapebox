@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/execidentity"
+	"github.com/shapehost/shapebox/internal/execidentity"
 	"os"
 	"sort"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestexec"
-	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/shapehost/shapebox/internal/guestexec"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 type ExecInput = machines.ExecInput

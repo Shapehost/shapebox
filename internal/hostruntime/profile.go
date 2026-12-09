@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	protected "github.com/ccycv/agents-cloud/internal/config"
+	protected "github.com/shapehost/shapebox/internal/config"
 	"io"
 	"os"
 	"path/filepath"

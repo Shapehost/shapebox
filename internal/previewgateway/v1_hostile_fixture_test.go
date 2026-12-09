@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/previewrelay"
-	"github.com/ccycv/agents-cloud/scripts/lab/previewhostile"
 	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/previewrelay"
+	"github.com/shapehost/shapebox/scripts/lab/previewhostile"
 )
 
 // TestV1HostileFixtureAnswersMatchTheGateway runs fault matrix V1's cases

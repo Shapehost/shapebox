@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/labnetwork"
+	"github.com/shapehost/shapebox/internal/labnetwork"
 	"net/http/httptest"
 	"os"
 	"path/filepath"

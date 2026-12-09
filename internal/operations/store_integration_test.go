@@ -6,7 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/ccycv/agents-cloud/migrations"
+	"github.com/shapehost/shapebox/migrations"
 	"os"
 	"sync"
 	"testing"

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/guestpreview"
 )
 
 // An Open response read just before its connection ended must not record the

@@ -8,8 +8,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/localhelper"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/localhelper"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 func rebootRecoveryCommand(args []string, out io.Writer) error {

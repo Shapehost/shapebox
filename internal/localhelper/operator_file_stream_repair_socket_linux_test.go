@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 )
 
 // This test needs the Linux-only operator socket fixtures (refusingRecovery,

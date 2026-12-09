@@ -2,7 +2,7 @@ package serviceinstall
 
 import (
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
 	"strings"
 	"testing"
 )

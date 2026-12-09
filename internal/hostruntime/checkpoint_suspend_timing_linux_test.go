@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
+	"github.com/shapehost/shapebox/internal/vmm/firecracker"
 )
 
 // timedPauser advances the test clock inside each Firecracker call, so the

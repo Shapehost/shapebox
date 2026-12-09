@@ -6,8 +6,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
-	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 	"os"
 	"strings"
 )

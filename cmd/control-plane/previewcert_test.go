@@ -25,10 +25,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/metrics/rulecheck"
-	"github.com/ccycv/agents-cloud/internal/previewgateway"
-	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/metrics/rulecheck"
+	"github.com/shapehost/shapebox/internal/previewgateway"
+	"github.com/shapehost/shapebox/internal/previeworigin"
 )
 
 // previewPair is one certificate and key as PEM files would hold them.

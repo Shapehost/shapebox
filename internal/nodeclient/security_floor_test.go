@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/securityepoch"
+	"github.com/shapehost/shapebox/internal/securityepoch"
 )
 
 // Slice A2 of docs/design/release-anti-rollback.md: the node floor, report only.

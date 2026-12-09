@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/m5purge"
+	"github.com/shapehost/shapebox/internal/m5purge"
 )
 
 func nowhere(t *m5purge.Teardown) *m5purge.Env {

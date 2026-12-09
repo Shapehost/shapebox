@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/netip"
 
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
-	"github.com/ccycv/agents-cloud/internal/sharedlimit"
+	"github.com/shapehost/shapebox/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/sharedlimit"
 )
 
 // RateConfig is one token bucket: burst requests, refilled at per_second.

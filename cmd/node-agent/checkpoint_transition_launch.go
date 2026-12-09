@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"github.com/ccycv/agents-cloud/internal/localhelper"
-	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/localhelper"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 	"io"
 	"time"
 )

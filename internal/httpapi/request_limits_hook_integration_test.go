@@ -3,8 +3,8 @@
 package httpapi
 
 import (
-	"github.com/ccycv/agents-cloud/internal/config"
-	"github.com/ccycv/agents-cloud/internal/ratelimit"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/ratelimit"
 )
 
 // Existing integration suites drive thousands of requests from one loopback

@@ -2,7 +2,7 @@ package guestprotocol
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidops"
 	"strings"
 	"testing"
 )

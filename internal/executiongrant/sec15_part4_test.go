@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 )
 
 // sec15AllScopes lists every scope constant in the package. The test parses

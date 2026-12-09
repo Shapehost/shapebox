@@ -6,8 +6,8 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/executiongrant"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"time"
 )
 

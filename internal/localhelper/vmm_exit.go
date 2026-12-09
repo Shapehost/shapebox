@@ -5,8 +5,8 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
 )
 
 // VMMExitHeader carries the fixed hostruntime VMM exit class (INS-04) on a

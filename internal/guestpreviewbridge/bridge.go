@@ -7,7 +7,7 @@ package guestpreviewbridge
 import (
 	"context"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/guestpreview"
 	"io"
 	"net"
 	"strconv"

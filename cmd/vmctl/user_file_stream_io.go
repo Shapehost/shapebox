@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 	"golang.org/x/sys/unix"
 )
 

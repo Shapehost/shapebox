@@ -3,8 +3,8 @@ package previewgateway
 import (
 	"context"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/guestpreview"
-	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/previewrelay"
 	"net"
 	"sync"
 	"time"

@@ -4,10 +4,10 @@ package httpapi
 
 import (
 	"context"
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/machines"
-	"github.com/ccycv/agents-cloud/internal/streamlimit"
-	"github.com/ccycv/agents-cloud/internal/terminalrelay"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/streamlimit"
+	"github.com/shapehost/shapebox/internal/terminalrelay"
 	"io"
 	"net/http"
 	"strings"

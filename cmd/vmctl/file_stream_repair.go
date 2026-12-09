@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/localhelper"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/localhelper"
 )
 
 const fileStreamRepairUsage = "file-stream-repair requires helper-config, operation and command-sha; a repair also needs transfer, kind and repair-id (entry optional, dry-run optional)"

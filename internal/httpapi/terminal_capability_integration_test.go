@@ -5,7 +5,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"github.com/ccycv/agents-cloud/internal/terminalrelay"
+	"github.com/shapehost/shapebox/internal/terminalrelay"
 	"net/http"
 	"testing"
 )

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/release"
+	"github.com/shapehost/shapebox/internal/release"
 )
 
 // REL-04 (owner decision G4, 2026-12-05: Apache-2.0). Every build ships the project's

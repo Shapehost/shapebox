@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 func caPEMAndHash(t *testing.T) ([]byte, string) {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/androidruntime"
 )
 
 // userNotices receives human-readable notices that must not mix with the JSON

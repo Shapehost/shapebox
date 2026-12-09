@@ -2,8 +2,8 @@ package httpapi
 
 import (
 	"database/sql"
-	"github.com/ccycv/agents-cloud/internal/auth"
-	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"strings"

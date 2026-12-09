@@ -12,7 +12,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 func text(s string, n int) bool { return len(s) > 0 && len(s) <= n && !strings.ContainsRune(s, 0) }

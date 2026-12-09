@@ -5,7 +5,7 @@ import (
 	"log"
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // A retention prune that did not complete is one JSON line in the service

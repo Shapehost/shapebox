@@ -11,7 +11,7 @@ package nodeclient
 import (
 	"testing"
 
-	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
+	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 )
 
 // No node journal is a known loser (SEC-86): each is opened by descriptor

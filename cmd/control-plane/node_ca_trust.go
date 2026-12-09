@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/ccycv/agents-cloud/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // loadNodeCATrust builds the control plane's node CA trust set (OPS-05 K2,

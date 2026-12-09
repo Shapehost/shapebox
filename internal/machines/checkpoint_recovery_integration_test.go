@@ -5,7 +5,7 @@ package machines
 import (
 	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"strings"
 	"testing"
 	"time"

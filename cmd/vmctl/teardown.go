@@ -11,9 +11,9 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"github.com/ccycv/agents-cloud/internal/nodeteardown"
-	"github.com/ccycv/agents-cloud/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodeteardown"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
 // teardownPlanReport is the command's only stdout output. It carries digests

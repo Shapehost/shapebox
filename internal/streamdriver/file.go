@@ -6,9 +6,9 @@ import (
 	"crypto/rand"
 	"time"
 
-	"github.com/ccycv/agents-cloud/internal/guestfile"
-	"github.com/ccycv/agents-cloud/internal/guestfilestream"
-	"github.com/ccycv/agents-cloud/internal/userclient"
+	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // runFile uploads one random payload under a fresh name, then downloads it
