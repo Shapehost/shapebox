@@ -29,8 +29,11 @@ import (
 //   - the metric prefix "agents_cloud" as a Go string literal, outside the
 //     files that use it as a database name (metricPrefixLiteralFiles);
 //   - an AgentsCloud alert name and an #agentscloud… runbook anchor;
-//   - the old scrape job names in a job matcher, a scrape config or a
-//     rulecheck option, and an agents-cloud- dashboard uid.
+//   - the old scrape job names in a job matcher, a scrape config, a
+//     rulecheck option or as a code span (a docs table cell), and an
+//     agents-cloud- dashboard uid;
+//   - the old product name anywhere in the shipped rules, their promtool
+//     tests and the dashboards (a dashboard or panel title, a description).
 
 // metricResidueTokens are the agents_cloud_ tokens that are not metrics: the
 // guarded test databases (R10), the operator database names and roles and
@@ -79,6 +82,11 @@ var (
 	oldDashboardTagRE  = regexp.MustCompile(`"tags":\s*\[[^\]]*"agents-cloud"`)
 	oldRulecheckUIDRE  = regexp.MustCompile("`\\^agents-cloud-")
 	oldRulecheckNameRE = regexp.MustCompile("`\\^AgentsCloud")
+	oldJobCodeRE       = regexp.MustCompile("`agents-cloud-(?:control-plane|node-agent)`")
+	// The shipped rules and dashboards name no unit, path or account, so
+	// the old product name has no business there in any spelling.
+	oldPackagingNameRE = regexp.MustCompile(`(?i)agents[ _-]?cloud`)
+	oldPackagingFiles  = regexp.MustCompile(`^packaging/(grafana|prometheus)/`)
 )
 
 type repoText struct{ path, text string }
@@ -156,12 +164,18 @@ func checkMetricNames(files []repoText) []string {
 				{oldAlertRE, "an old alert name; alerts are Shapebox*"},
 				{oldAnchorRE, "an old alert runbook anchor; anchors are #shapebox…"},
 				{oldJobRE, "an old scrape job name; the jobs are shapebox-control-plane and shapebox-node-agent"},
+				{oldJobCodeRE, "an old scrape job name; the jobs are shapebox-control-plane and shapebox-node-agent"},
 				{oldDashboardUIDRE, "an old dashboard uid; dashboard uids are shapebox-*"},
 				{oldRulecheckUIDRE, "an old dashboard uid pattern; rulecheck requires shapebox-*"},
 				{oldRulecheckNameRE, "an old alert name pattern; rulecheck requires Shapebox*"},
 			} {
 				if m := c.re.FindString(line); m != "" {
 					out = append(out, at+strconv.Quote(m)+" is "+c.why)
+				}
+			}
+			if oldPackagingFiles.MatchString(f.path) {
+				if m := oldPackagingNameRE.FindString(line); m != "" {
+					out = append(out, at+strconv.Quote(m)+" is the old product name in shipped rules or dashboards; they say Shapebox")
 				}
 			}
 		}
@@ -264,6 +278,9 @@ func TestMetricNameGuardRefuses(t *testing.T) {
 		"job config":        {only(repoText{"docs/runbooks/alerts.md", `  - job_name: agents-cloud-control-plane`}), "old scrape job"},
 		"job option":        {only(repoText{"cmd/node-agent/alert_rules_test.go", `rulecheck.DashboardOptions{Job: "agents-cloud-node-agent"}`}), "old scrape job"},
 		"job prose":         {only(repoText{"docs/observability.md", "(scrape job `agents-cloud-control-plane`) and"}), "old scrape job"},
+		"job table cell":    {only(repoText{"docs/observability.md", "| [`node-agent.json`](../packaging/grafana/node-agent.json) | `agents-cloud-node-agent` | agent |"}), "old scrape job"},
+		"dashboard title":   {only(repoText{"packaging/grafana/x.json", `  "title": "Agents Cloud control plane",`}), "old product name in shipped rules or dashboards"},
+		"rule description":  {only(repoText{"packaging/prometheus/tests/x.test.yml", `              summary: "agents-cloud node agent is down"`}), "old product name in shipped rules or dashboards"},
 		"dashboard uid":     {only(repoText{"packaging/grafana/x.json", `  "uid": "agents-cloud-backup",`}), "old dashboard uid"},
 		"dashboard tag":     {only(repoText{"packaging/grafana/x.json", "  \"tags\": [\n    \"agents-cloud\"\n  ],"}), "old dashboard tag"},
 		"rulecheck uid":     {only(repoText{"internal/metrics/rulecheck/dashboard.go", "regexp.MustCompile(`^agents-cloud-[a-z0-9-]{1,26}$`)"}), "old dashboard uid pattern"},
