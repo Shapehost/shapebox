@@ -209,7 +209,7 @@ func TestWireIdentifierGuardRefuses(t *testing.T) {
 		"file data":           {base(wireFile{"internal/filestreamrelay/protocol.go", []byte(`"agents-cloud-node-file-data-v2"`)}), "old subprotocol"},
 		"helper upgrade":      {base(wireFile{"internal/localhelper/preview.go", []byte(`const previewUpgrade = "agents-cloud-preview-v1"`)}), "old subprotocol"},
 		"request header":      {base(wireFile{"internal/telemetry/correlation.go", []byte(`const RequestHeader = "X-Agents-Cloud-Request"`)}), "old header"},
-		"lower-case header":   {base(wireFile{"scripts/lab/lw5_lab02/lw5-stale-grant.sh", []byte(`CAUSE = 'x-agents-cloud-failure-cause'`)}), "old header"},
+		"lower-case header":   {base(wireFile{"scripts/lab/checkpoint_resume_probe.py", []byte(`CAUSE = 'x-agents-cloud-failure-cause'`)}), "old header"},
 		"refusals header":     {base(wireFile{"internal/noderelay/noderelay.go", []byte(`"Agents-Cloud-Relay-Refusals"`)}), "old header"},
 		"session cookie":      {base(wireFile{"internal/userclient/client.go", []byte(`return "__Host-agents-cloud"`)}), "old cookie"},
 		"preview cookie":      {base(wireFile{"internal/previewgateway/sec08_test.go", []byte(`"__HOST-AGENTS-CLOUD-PREVIEW=a"`)}), "old cookie"},
