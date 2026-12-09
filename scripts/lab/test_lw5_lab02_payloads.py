@@ -786,7 +786,7 @@ class FakeHelper(threading.Thread):
             if self.on_request:
                 self.on_request()
             text_ = b'checkpoint unavailable; inspect owned journal\n'
-            c.sendall(b'HTTP/1.1 %d X\r\nContent-Type: text/plain\r\nX-Shapebox-Failure-Cause: %s\r\nContent-Length: %d\r\n\r\n'
+            c.sendall(b'HTTP/1.1 %d X\r\nContent-Type: text/plain\r\nX-Agents-Cloud-Failure-Cause: %s\r\nContent-Length: %d\r\n\r\n'
                       % (self.status, self.cause.encode(), len(text_)) + text_)
             c.close()
 

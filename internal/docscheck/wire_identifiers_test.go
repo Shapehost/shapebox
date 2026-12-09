@@ -26,8 +26,9 @@ import (
 // pinned M5 lab scripts and verify-bootstrap.py, the historical lab
 // teardown and purge packages of §5) and the frozen hashed separators of
 // §4.3.3, which no pattern below matches (agents-cloud-preview-origin-v1,
-// agents-cloud/preview-<purpose>/v1). wireIdentifierAllowed lists the few
-// live files that still name an old identifier, by file and pattern.
+// agents-cloud/preview-<purpose>/v1). wireIdentifierAllowed lists, by file
+// and pattern, the few live documents that still quote an old identifier and
+// the pinned lab tools that keep the names of the builds they were pinned for.
 var wireIdentifierPatterns = []struct{ name, pattern, now string }{
 	{"subprotocol", `agents-cloud-(node-)?(terminal|desktop|desktop-data|file-stream|file-data|preview|preview-data)-v[0-9]`, "shapebox-…-vN"},
 	{"header", `x-agents-cloud-(request|operation|vmm-exit|failure-cause)\b|agents-cloud-relay-refusals`, "X-Shapebox-… or Shapebox-Relay-Refusals"},
@@ -57,6 +58,20 @@ var wireIdentifierAllowed = map[string]map[string]bool{
 	// COMPOSE_PROJECT_NAME=agents-cloud-dev, a compose project, not the cookie
 	// (the compose defaults are rename slice R8, §4.4).
 	"docs/control-plane-compose.md": {"dev cookie": true},
+	// Pinned lab tools speak the names of the builds they were pinned for.
+	// The LW5 fault tools: SHA-256 rows of docs/runbooks/checkpoint-fault-gates.md,
+	// checked by scripts/lab/test_lw5_lab02_pins.py.
+	"scripts/lab/lw5_lab02/lw5-stale-grant.sh": {"header": true},
+	"scripts/lab/test_lw5_lab02_payloads.py":   {"header": true},
+	// The M3 browser adapter (SHA-256 row of docs/runbooks/m3-loopback-origin.md),
+	// its tests and the executor's fake dashboard it runs against.
+	"scripts/lab/persistent_workflow_browser.mjs":                  {"subprotocol": true, "cookie": true},
+	"scripts/lab/persistent_workflow_browser_desktop_test.mjs":     {"cookie": true},
+	"scripts/lab/persistent_workflow_browser_files_test.mjs":       {"subprotocol": true},
+	"scripts/lab/persistent_workflow_browser_integration_test.mjs": {"subprotocol": true},
+	"scripts/lab/persistent_workflow_browser_memory_test.mjs":      {"subprotocol": true, "cookie": true},
+	"scripts/lab/persistent_workflow_browser_signals_test.mjs":     {"subprotocol": true},
+	"scripts/lab/m3_browser_executor/memory_probe_fake.mjs":        {"subprotocol": true, "cookie": true},
 }
 
 var wireIdentifierSkipped = []string{

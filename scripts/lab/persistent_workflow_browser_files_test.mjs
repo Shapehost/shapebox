@@ -33,7 +33,7 @@ function server(stored,fault){
  }
  function webSocket(url){
   const id=new URL(url).pathname.split('/').at(-2),r=records.get(id);const meta=v=>{const b=new TextEncoder().encode(JSON.stringify(v)),m=new Uint8Array(b.length+4);new DataView(m.buffer).setUint32(0,b.length);m.set(b,4);return m;};
-  const ws={protocol:'shapebox-file-stream-v2',readyState:1,bufferedAmount:0,sent:[],close(){this.readyState=3;},
+  const ws={protocol:'agents-cloud-file-stream-v2',readyState:1,bufferedAmount:0,sent:[],close(){this.readyState=3;},
    deliver(bytes){setTimeout(()=>ws.onmessage?.({data:bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}),0);},
    send(data){
     if(typeof data==='string'){assert.equal(JSON.parse(data).ticket,'ticket-'+id);if(r.input.action==='get'){for(let p=0;p<r.content.length;p+=65536){const f=frame(p,r.content.subarray(p,p+65536));ws.deliver(f.subarray(0,12));ws.deliver(f.subarray(12));}ws.deliver(frame(r.content.length));ws.deliver(meta({state:'streamed',descriptor:r.descriptor,command:r.command,receipt:receipt(r,'streamed')}));}return;}

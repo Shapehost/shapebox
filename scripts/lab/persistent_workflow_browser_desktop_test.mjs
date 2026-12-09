@@ -41,7 +41,7 @@ test('framebuffer readiness finds the largest new region and ignores idle noise'
 
 test('failure error text is bounded and never carries a credential',()=>{
  const ticket=randomBytes(32).toString('base64url'),id=hex();
- const text=sanitizeError(Object.assign(Error(`page.evaluate: Cookie: __Host-shapebox=${ticket}; {"ticket":"${ticket}","csrf":"csrf-operator"} password=hunter2 receipt ${id} digest ${'a'.repeat(64)}\n\u001b[31mline2\u001b[0m\n3\n4\n5\n6\n7\n8\n9`),{name:'TimeoutError'}));
+ const text=sanitizeError(Object.assign(Error(`page.evaluate: Cookie: __Host-agents-cloud=${ticket}; {"ticket":"${ticket}","csrf":"csrf-operator"} password=hunter2 receipt ${id} digest ${'a'.repeat(64)}\n\u001b[31mline2\u001b[0m\n3\n4\n5\n6\n7\n8\n9`),{name:'TimeoutError'}));
  assert(!text.includes(ticket)&&!text.includes('hunter2')&&!text.includes('csrf-operator'),text);
  assert(text.startsWith('TimeoutError: page.evaluate: Cookie: [redacted];')&&text.includes(id)&&text.includes('a'.repeat(64))&&text.includes('line2')&&!text.includes('\u001b'));
  assert.equal(text.split('\n').length,8);assert(sanitizeError(Error('x'.repeat(5000)+' y')).length<=603);
@@ -184,7 +184,7 @@ test('terminal never appears: phase fails closed with stage, error and captures'
    assert.equal(record[kind].file,file);const png=await readFile(join(dir,file));assert.equal(sha(png),record[kind].sha256);assert.equal(png.subarray(1,4).toString(),'PNG');
   }
   assert.deepEqual([record.framebuffer.width,record.framebuffer.height],[1280,800]);assert.deepEqual(record.capture_errors,[]);
-  const raw=JSON.stringify(record);assert(!/__Host-shapebox=(?!\[redacted\])/.test(raw)&&!raw.includes('csrf-'),'credential in record');
+  const raw=JSON.stringify(record);assert(!/__Host-agents-cloud=(?!\[redacted\])/.test(raw)&&!raw.includes('csrf-'),'credential in record');
   await assert.rejects(readFile(q.receipt_path),{code:'ENOENT'});
   assert.deepEqual((await readdir(dir)).filter(n=>n.startsWith('initial-')).sort(),['initial-browser-failure.json','initial-browser-failure.png','initial-browser-progress.json','initial-desktop-framebuffer.png']);
   assert.equal((await json(join(dir,'initial-browser-progress.json'))).stage,'failed');
