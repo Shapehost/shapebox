@@ -214,7 +214,7 @@ The row had no definition before this page. This is the definition.
 Each expected status is the gateway's source rule:
 
 - a refused guest cookie, oversized headers and the 10 s header timeout give
-  502 (`internal/previewgateway/gateway.go:236`, `:340`);
+  502 (`internal/previewgateway/gateway.go:236`, `:358`);
 - service workers give 403 (`:161`);
 - `/_agents/` paths give 405 (`:165`).
 
