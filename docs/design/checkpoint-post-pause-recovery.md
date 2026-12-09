@@ -547,7 +547,7 @@ lookup after a lost response.
 - `checkpointOpenLocked` and `currentSuspendedCapture` (`checkpoint_projection.go:1116-1170`) ignore
   settled intents.
 - **The lifecycle fence cannot stay as it is.** `checkpointLifecycleFence`
-  (`checkpoint_lifecycle_fence.go:24-74`) refuses whenever `persistent-checkpoints/` holds any
+  (`checkpoint_lifecycle_fence.go:24-67`) refuses whenever `persistent-checkpoints/` holds any
   entry. No path at the base gives a fenced owner "ordinary rules" unless it is a resumed checkpoint
   owner:
   - `StopAuthorized` falls back to `stopCheckpointAuthorizedLocked` when fenced

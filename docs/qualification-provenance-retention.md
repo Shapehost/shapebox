@@ -163,7 +163,7 @@ after this change):
 | `checkpoint_transition_provenance.go:81` at `e0def576` (target `valid_until` check) | runbook line 1846 | `checkpoint_transition_provenance.go:84` at `ee08b836` |
 | `hostruntime/checkpoint_transition_evidence.go:129` at `e0def576` (evidence `revalidate`) | runbook line 1848 | `hostruntime/checkpoint_transition_evidence.go:134` at `ee08b836` |
 
-These cited lines are unchanged: `qualification_lane.go:66`, `:119`, `:136`
+These cited lines are unchanged: `qualification_lane.go:66`, `:122`, `:139`
 and `:153`; `checkpoint_transition_provenance.go:71`;
 `hostruntime/checkpoint_transition_evidence.go:26`;
 `checkpoint_resume_retirement_current_linux.go:127`; and
