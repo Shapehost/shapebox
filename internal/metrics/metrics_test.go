@@ -375,18 +375,18 @@ func TestFamiliesListsEveryRegisteredFamily(t *testing.T) {
 	got := r.Families()
 	want := []FamilyInfo{
 		{Name: "a", Kind: "gauge"},
-		{Name: "shapebox_metrics_series", Kind: "gauge"},
-		{Name: "shapebox_metrics_series_refused_total", Kind: "counter"},
 		{Name: "b_total", Kind: "counter", Labels: []string{"x"}},
 		{Name: "c_seconds", Kind: "histogram", Labels: []string{"y", "z"}},
 		{Name: "d", Kind: "gauge"},
+		{Name: "shapebox_metrics_series", Kind: "gauge"},
+		{Name: "shapebox_metrics_series_refused_total", Kind: "counter"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("families %+v", got)
 	}
 	// The returned labels are copies.
-	got[3].Labels[0] = "mutated"
-	if r.Families()[3].Labels[0] != "x" {
+	got[1].Labels[0] = "mutated"
+	if r.Families()[1].Labels[0] != "x" {
 		t.Fatal("Families exposed internal label storage")
 	}
 }

@@ -118,7 +118,7 @@ func TestClientMajorPreflight(t *testing.T) {
 	if st.Retention.Verified != 0 {
 		t.Fatal("refused scheduled run left a verified entry", st.Retention)
 	}
-	if text, e := BackupTextfile(st); e != nil || !bytes.Contains(text, []byte("\nagents_cloud_backup_last_run_success 0\n")) {
+	if text, e := BackupTextfile(st); e != nil || !bytes.Contains(text, []byte("\nshapebox_backup_last_run_success 0\n")) {
 		t.Fatalf("failure gauge not 0: %v\n%s", e, text)
 	}
 	if scratchDatabases(t, admin) != before {

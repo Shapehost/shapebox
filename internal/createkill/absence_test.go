@@ -14,8 +14,8 @@ const (
 	noTables  = `{"nftables":[{"metainfo":{"version":"1.0.9"}}]}`
 	tableJSON = `{"nftables":[{"metainfo":{}},{"table":{"family":"inet","name":"acpn_0123456789ab","handle":1}},{"table":{"family":"arp","name":"acpn_0123456789ab","handle":2}}]}`
 	hostTable = `{"nftables":[{"metainfo":{}},{"table":{"family":"inet","name":"acpn_0123456789ab","handle":1}}]}`
-	c0Text    = "shapebox_capacity_reserved{resource=\"vcpu\"} 0\nagents_cloud_capacity_reserved{resource=\"memory_mib\"} 0\n"
-	busyText  = "# TYPE x gauge\nagents_cloud_capacity_reserved{resource=\"vcpu\"} 2\nagents_cloud_capacity_reserved{resource=\"memory_mib\"} 1024\n"
+	c0Text    = "shapebox_capacity_reserved{resource=\"vcpu\"} 0\nshapebox_capacity_reserved{resource=\"memory_mib\"} 0\n"
+	busyText  = "# TYPE x gauge\nshapebox_capacity_reserved{resource=\"vcpu\"} 2\nshapebox_capacity_reserved{resource=\"memory_mib\"} 1024\n"
 )
 
 func absenceRequest(mode string) AbsenceRequest {
