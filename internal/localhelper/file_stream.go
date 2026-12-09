@@ -19,7 +19,7 @@ import (
 )
 
 const fileStreamPrefix = "/v1/linux-runtime/file-stream/"
-const fileStreamUpgrade = "agents-cloud-file-stream-v2"
+const fileStreamUpgrade = "shapebox-file-stream-v2"
 
 type fileStreamRequest struct {
 	Operation  string                      `json:"operation,omitempty"`

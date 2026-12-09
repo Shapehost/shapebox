@@ -75,7 +75,7 @@ func TestAdminTicketCancellationAndNodePagination(t *testing.T) {
 			r.Header.Set("X-CSRF-Token", login.CSRFToken)
 		}
 		if session {
-			r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: login.SessionToken})
+			r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: login.SessionToken})
 		}
 		resp, e := client.Do(r)
 		if e != nil {

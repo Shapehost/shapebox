@@ -157,7 +157,7 @@ for (const corrupt of [null, "streamed", "released"]) {
       },
       webSocket: () => {
         const ws = {
-          protocol: "agents-cloud-file-stream-v2",
+          protocol: "shapebox-file-stream-v2",
           readyState: 1,
           bufferedAmount: 0,
           close() {
@@ -246,7 +246,7 @@ test("upload waits for bounded send queue and commits only verified prepared rep
     },
     webSocket: () => {
       ws = {
-        protocol: "agents-cloud-file-stream-v2",
+        protocol: "shapebox-file-stream-v2",
         readyState: 1,
         bufferedAmount: 3 * 65536,
         close() {

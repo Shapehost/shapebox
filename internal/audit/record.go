@@ -93,7 +93,7 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 		rows[i] = Row{EventID: hex.EncodeToString(id[:]), Schema: Schema, ActorKind: string(e.ActorKind), ActorID: e.ActorID, AuthnMethod: string(e.AuthnMethod), AuthSessionID: e.AuthSessionID, NodeCertFingerprint: fp, PlatformAdmin: e.PlatformAdmin, Action: e.Action, Outcome: string(e.Outcome), ReasonCode: e.ReasonCode, ProjectID: e.ProjectID, TargetKind: spec.TargetKind, TargetID: e.TargetID, OperationID: e.OperationID, RequestID: e.RequestID, Details: details}
 	}
 	var isolation, held string
-	if err = tx.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('transaction_isolation'),coalesce(pg_catalog.current_setting('agents_cloud.audit_head',true),'')`).Scan(&isolation, &held); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('transaction_isolation'),coalesce(pg_catalog.current_setting('shapebox.audit_head',true),'')`).Scan(&isolation, &held); err != nil {
 		return err
 	}
 	if isolation != "read committed" {
@@ -121,9 +121,9 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 		return err
 	}
 	if r.LockTimeout > 0 {
-		_, err = tx.ExecContext(ctx, `SELECT pg_catalog.set_config('agents_cloud.audit_head','held',true),pg_catalog.set_config('lock_timeout',$1,true)`, strconv.FormatInt(max(r.LockTimeout.Milliseconds(), 1), 10)+"ms")
+		_, err = tx.ExecContext(ctx, `SELECT pg_catalog.set_config('shapebox.audit_head','held',true),pg_catalog.set_config('lock_timeout',$1,true)`, strconv.FormatInt(max(r.LockTimeout.Milliseconds(), 1), 10)+"ms")
 	} else {
-		_, err = tx.ExecContext(ctx, `SELECT pg_catalog.set_config('agents_cloud.audit_head','held',true)`)
+		_, err = tx.ExecContext(ctx, `SELECT pg_catalog.set_config('shapebox.audit_head','held',true)`)
 	}
 	if err != nil {
 		return err

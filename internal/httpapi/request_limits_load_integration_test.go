@@ -51,7 +51,7 @@ func TestRequestLimitsLoadFairnessAndBoundedMemory(t *testing.T) {
 	legit := func(path string) (int, time.Duration) {
 		start := time.Now()
 		r, _ := http.NewRequestWithContext(f.ctx, "GET", origin+path, nil)
-		r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+		r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 		response, e := http.DefaultClient.Do(r)
 		if e != nil {
 			t.Error(e)
@@ -74,7 +74,7 @@ func TestRequestLimitsLoadFairnessAndBoundedMemory(t *testing.T) {
 		r := httptest.NewRequest(method, origin+path, bytes.NewReader(body))
 		r.RemoteAddr = remote
 		if cookie != "" {
-			r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: cookie})
+			r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: cookie})
 		}
 		if method == "POST" {
 			r.Header.Set("Origin", origin)
@@ -378,7 +378,7 @@ func loginPageLoadPhase(t *testing.T, h *Handler, limits config.RequestLimits, i
 		if w.Code == 200 {
 			var cookie string
 			for _, c := range w.Result().Cookies() {
-				if c.Name == "agents-cloud-dev" {
+				if c.Name == "shapebox-dev" {
 					cookie = c.Value
 				}
 			}
@@ -408,7 +408,7 @@ func TestLogoutForgetsSessionHint(t *testing.T) {
 	f.handler.limits = newRequestLimiter(config.DefaultRequestLimits())
 	call := func(method, path string, body string) int {
 		r, _ := http.NewRequestWithContext(context.Background(), method, f.server.URL+path, bytes.NewReader([]byte(body)))
-		r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+		r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 		if method == "POST" {
 			r.Header.Set("Origin", f.server.URL)
 			r.Header.Set("Content-Type", "application/json")

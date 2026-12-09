@@ -192,9 +192,9 @@ func TestIngressRejectsBeforeAttachment(t *testing.T) {
 	}
 }
 func TestHeadersAndHostileCookiePolicy(t *testing.T) {
-	h := http.Header{"Authorization": {"secret"}, "Forwarded": {"secret"}, "X-Forwarded-Host": {"secret"}, "Cookie": {CookieName + "=secret; app=value; agents-cloud-session=secret"}}
+	h := http.Header{"Authorization": {"secret"}, "Forwarded": {"secret"}, "X-Forwarded-Host": {"secret"}, "X-Shapebox-Operation": {"secret"}, "Cookie": {CookieName + "=secret; app=value; shapebox-session=secret"}}
 	stripRequest(h)
-	if h.Get("Authorization") != "" || h.Get("Forwarded") != "" || h.Get("X-Forwarded-Host") != "" || h.Get("Cookie") != "app=value" {
+	if h.Get("Authorization") != "" || h.Get("Forwarded") != "" || h.Get("X-Forwarded-Host") != "" || h.Get("X-Shapebox-Operation") != "" || h.Get("Cookie") != "app=value" {
 		t.Fatal(h)
 	}
 	for _, cookie := range []string{"app=x; Domain=preview.test", CookieName + "=stolen; Secure; Path=/", "broken"} {

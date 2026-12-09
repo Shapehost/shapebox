@@ -34,7 +34,7 @@ var (
 )
 
 // CookieName is the dashboard session cookie (internal/httpapi).
-const CookieName = "__Host-agents-cloud"
+const CookieName = "__Host-shapebox"
 
 // ID reports whether v is a 32-hex lowercase identifier.
 func ID(v string) bool { return identifier.MatchString(v) }

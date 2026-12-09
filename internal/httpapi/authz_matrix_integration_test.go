@@ -43,7 +43,7 @@ import (
 const (
 	authzOrigin      = "https://console.control.test"
 	authzPreviewBase = "https://apps.preview.test"
-	authzCookie      = "__Host-agents-cloud"
+	authzCookie      = "__Host-shapebox"
 	authzPassword    = "long matrix password"
 )
 

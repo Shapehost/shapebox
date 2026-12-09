@@ -52,7 +52,7 @@ func gatewayLike(t *testing.T, flaw string) http.Handler {
 			cookies := pr.In.Cookies()
 			pr.Out.Header.Del("Cookie")
 			for _, c := range cookies {
-				if !strings.HasPrefix(c.Name, "__Host-agents") {
+				if !strings.HasPrefix(c.Name, "__Host-shapebox") {
 					pr.Out.AddCookie(c)
 				}
 			}
@@ -61,7 +61,7 @@ func gatewayLike(t *testing.T, flaw string) http.Handler {
 		Transport: &http.Transport{MaxResponseHeaderBytes: 16 << 10, ResponseHeaderTimeout: 2 * time.Second},
 		ModifyResponse: func(r *http.Response) error {
 			for _, raw := range r.Header.Values("Set-Cookie") {
-				if flaw != "cookies" && (strings.Contains(strings.ToLower(raw), "domain") || strings.HasPrefix(strings.ToLower(raw), "__host-agents") || strings.HasPrefix(strings.ToLower(raw), "agents-cloud")) {
+				if flaw != "cookies" && (strings.Contains(strings.ToLower(raw), "domain") || strings.HasPrefix(strings.ToLower(raw), "__host-shapebox") || strings.HasPrefix(strings.ToLower(raw), "shapebox")) {
 					return http.ErrAbortHandler
 				}
 			}
@@ -156,7 +156,7 @@ type api struct {
 }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if c, e := r.Cookie("__Host-agents-cloud"); e != nil || c.Value != "dash-cookie" || r.Header.Get("X-CSRF-Token") != "csrf" {
+	if c, e := r.Cookie("__Host-shapebox"); e != nil || c.Value != "dash-cookie" || r.Header.Get("X-CSRF-Token") != "csrf" {
 		http.Error(w, "unauthorized", 401)
 		return
 	}

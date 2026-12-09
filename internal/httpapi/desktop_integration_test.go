@@ -40,7 +40,7 @@ func TestDesktopHTTPOriginSessionCSRFAndNodeBoundary(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", tc.origin)
 		r.Header.Set("X-CSRF-Token", tc.csrf)
-		r.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: tc.cookie})
+		r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: tc.cookie})
 		resp, e := http.DefaultClient.Do(r)
 		if e != nil {
 			t.Fatal(e)
@@ -202,7 +202,7 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 			terminalPOST(t, f, base, f.token, `{"key":"desktop","mode":"`+mode+`"}`, 202, &created)
 			path := base + "/" + created.Desktop.ID
 			get, _ := http.NewRequest(http.MethodGet, f.server.URL+path, nil)
-			get.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+			get.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 			response, err := http.DefaultClient.Do(get)
 			if err != nil {
 				t.Fatal(err)
@@ -217,7 +217,7 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 				Ticket string `json:"ticket"`
 			}
 			terminalPOST(t, f, path+"/tickets", f.token, `{}`, 201, &ticket)
-			headers := http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"agents-cloud-dev=" + f.token}}
+			headers := http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"shapebox-dev=" + f.token}}
 			browser, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/attach", &websocket.DialOptions{HTTPHeader: headers, Subprotocols: []string{desktoprelay.BrowserProtocol}})
 			if e != nil {
 				t.Fatal(e)
@@ -255,7 +255,7 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 						req.Header.Set("Origin", tc.origin)
 						req.Header.Set("X-CSRF-Token", tc.csrf)
 						req.Header.Set("Content-Type", tc.media)
-						req.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: f.token})
+						req.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
 						resp, err := http.DefaultClient.Do(req)
 						if err != nil {
 							t.Fatal(err)

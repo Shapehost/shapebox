@@ -753,7 +753,7 @@ func (c *Client) enroll(ctx context.Context) error {
 	if verifyUnder(member, leaf) != nil {
 		return errors.New("issued certificate is not trusted")
 	}
-	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+result.NodeID || len(result.NodeID) != 32 || leaf.IsCA {
+	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+result.NodeID || len(result.NodeID) != 32 || leaf.IsCA {
 		return errors.New("issued node identity mismatch")
 	}
 	if _, err = tls.X509KeyPair([]byte(result.CertificatePEM), keyPEM); err != nil {

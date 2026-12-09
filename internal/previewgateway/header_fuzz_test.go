@@ -11,7 +11,7 @@ import (
 
 func reservedCookie(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	return strings.HasPrefix(lower, "__host-agents-") || strings.HasPrefix(lower, "agents-cloud")
+	return strings.HasPrefix(lower, "__host-shapebox") || strings.HasPrefix(lower, "shapebox") || strings.HasPrefix(lower, "__host-agents-") || strings.HasPrefix(lower, "agents-cloud")
 }
 
 // FuzzSanitizeResponse feeds a guest's HTTP response head, as the preview
@@ -23,7 +23,7 @@ func FuzzSanitizeResponse(f *testing.F) {
 	for _, s := range []string{
 		"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nSet-Cookie: a=b; Path=/; Secure\r\n\r\n",
 		"HTTP/1.1 200 OK\r\nSet-Cookie: a=b; Domain=preview.test\r\n\r\n",
-		"HTTP/1.1 200 OK\r\nSet-Cookie: __Host-agents-session=x\r\nSet-Cookie: Agents-Cloud=1\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nSet-Cookie: __Host-shapebox-session=x\r\nSet-Cookie: Shapebox=1\r\n\r\n",
 		"HTTP/1.1 200 OK\r\nClear-Site-Data: \"*\"\r\nalt-svc: h3=\":443\"\r\nWWW-Authenticate: Basic\r\nService-Worker-Allowed: /\r\n\r\n",
 		"HTTP/1.1 302 Found\r\nLocation: https://evil.test/\r\nSet-Cookie: a=b;  domain = .test\r\n\r\n",
 	} {
@@ -76,15 +76,15 @@ func httptest200Request() *http.Request {
 // FuzzStripRequest feeds a browser's request head to stripRequest, which
 // removes the platform's credentials and forwarding headers before the
 // request reaches the guest. Properties: no panic; no authorization,
-// forwarding or X-Agents- header survives under any casing; and no cookie
+// forwarding, X-Agents- or X-Shapebox- header survives under any casing; and no cookie
 // with a reserved name reaches the guest, however the guest splits the
 // Cookie header.
 func FuzzStripRequest(f *testing.F) {
 	for _, s := range []string{
-		"GET / HTTP/1.1\r\nHost: a\r\nCookie: a=b; __Host-agents-session=x; agents-cloud-csrf=y\r\n\r\n",
-		"GET / HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer x\r\nX-Forwarded-For: 1.2.3.4\r\nx-agents-node: n\r\nForwarded: for=1\r\n\r\n",
-		"GET / HTTP/1.1\r\nHost: a\r\nCookie: a=b\r\nCookie: __HOST-AGENTS-x=1\r\n\r\n",
-		"GET / HTTP/1.1\r\nHost: a\r\nCookie: a=\"b; __Host-agents-s=1\"\r\n\r\n",
+		"GET / HTTP/1.1\r\nHost: a\r\nCookie: a=b; __Host-shapebox-session=x; shapebox-csrf=y\r\n\r\n",
+		"GET / HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer x\r\nX-Forwarded-For: 1.2.3.4\r\nx-agents-node: n\r\nx-shapebox-operation: o\r\nForwarded: for=1\r\n\r\n",
+		"GET / HTTP/1.1\r\nHost: a\r\nCookie: a=b\r\nCookie: __HOST-SHAPEBOX-x=1\r\n\r\n",
+		"GET / HTTP/1.1\r\nHost: a\r\nCookie: a=\"b; __Host-shapebox-s=1\"\r\n\r\n",
 	} {
 		f.Add([]byte(s))
 	}
@@ -100,7 +100,7 @@ func FuzzStripRequest(f *testing.F) {
 		stripRequest(r.Header)
 		for k := range r.Header {
 			lower := strings.ToLower(k)
-			if lower == "authorization" || lower == "proxy-authorization" || lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-agents-") {
+			if lower == "authorization" || lower == "proxy-authorization" || lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-agents-") || strings.HasPrefix(lower, "x-shapebox-") {
 				t.Fatalf("forwarded %q", k)
 			}
 		}

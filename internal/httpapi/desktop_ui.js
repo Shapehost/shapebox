@@ -79,7 +79,7 @@ export class DesktopUI {
    const issued=await issueTicket(()=>this.api(this.base+'/'+encodeURIComponent(this.id)+'/tickets','POST',{}),()=>!this.dead&&serial===this.serial,undefined,()=>this.state('Host connection is renewing. Retrying the same desktop…'));
    if(this.dead||serial!==this.serial)return;
    const url=(location.protocol==='https:'?'wss://':'ws://')+location.host+this.base+'/'+encodeURIComponent(this.id)+'/attach';
-   const socket=new WebSocket(url,'agents-cloud-desktop-v1');this.socket=socket;socket.binaryType='arraybuffer';
+   const socket=new WebSocket(url,'shapebox-desktop-v1');this.socket=socket;socket.binaryType='arraybuffer';
    // Registered before the onerror/onclose assignments below, so they run
    // before those handlers (and before noVNC's, which replace them once RFB
    // attaches). They note the close event and whether this panel's own handler

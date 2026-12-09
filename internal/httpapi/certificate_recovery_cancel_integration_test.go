@@ -72,7 +72,7 @@ func TestCertificateRecoveryCancelRouteAnswersUnknownAndForeignAlike(t *testing.
 		if !strings.HasSuffix(path, "/redeem") {
 			r.Header.Set("Origin", origin)
 			r.Header.Set("X-CSRF-Token", login.CSRFToken)
-			r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: login.SessionToken})
+			r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: login.SessionToken})
 		}
 		resp, e := server.Client().Do(r)
 		if e != nil {

@@ -170,7 +170,7 @@ is computed from the victim leaf's `memory.events` and the reaped status:
 The helper journals one `persistent_vmm_exit` JSON line per new class, with
 `oom`, `oom_kill` and `oom_group_kill`
 (`internal/localhelper/vmm_exit.go:35-51`). Lookup and inspect answer 409
-`runtime ownership uncertain` with the header `X-Agents-Cloud-VMM-Exit`
+`runtime ownership uncertain` with the header `X-Shapebox-VMM-Exit`
 (`internal/localhelper/vmm_exit.go:17`, `internal/localhelper/runtime.go:353-356`).
 The node journals `persistent_vmm_exit_observed` once per operation and
 class, posts `/v1/nodes/commands/vmm-exit`, and logs

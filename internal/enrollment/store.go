@@ -295,7 +295,7 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return Identity{}, ErrInvalid
 	}
-	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+newID {
+	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+newID {
 		return Identity{}, ErrInvalid
 	}
 	issuer, err := s.issuedBy(leaf, caPEM)

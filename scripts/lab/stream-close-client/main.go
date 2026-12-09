@@ -308,7 +308,7 @@ func (c *client) call(ctx context.Context, method, path string, body any) (answe
 	if method != http.MethodGet {
 		r.Header.Set("X-CSRF-Token", c.s.CSRF)
 	}
-	r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: c.s.Cookie})
+	r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: c.s.Cookie})
 	resp, e := c.http.Do(r)
 	if e != nil {
 		return answer{}, fail(c.stage, "transport")
@@ -348,7 +348,7 @@ func (c *client) socket(ctx context.Context, path, protocol string) (*websocket.
 	dial, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	header := http.Header{"Origin": []string{c.cfg.Origin}}
-	header.Set("Cookie", (&http.Cookie{Name: "__Host-agents-cloud", Value: c.s.Cookie}).String())
+	header.Set("Cookie", (&http.Cookie{Name: "__Host-shapebox", Value: c.s.Cookie}).String())
 	w, resp, e := websocket.Dial(dial, "wss"+strings.TrimPrefix(c.cfg.Origin, "https")+path, &websocket.DialOptions{HTTPClient: &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: c.tls, Proxy: nil}}, HTTPHeader: header, Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
 		status := 0
@@ -465,8 +465,8 @@ func parseTime(v any) (time.Time, bool) {
 }
 
 const (
-	terminalProtocol = "agents-cloud-terminal-v1"
-	desktopProtocol  = "agents-cloud-desktop-v1"
+	terminalProtocol = "shapebox-terminal-v1"
+	desktopProtocol  = "shapebox-desktop-v1"
 )
 
 // createTerminal creates this run's own terminal under key and refuses a

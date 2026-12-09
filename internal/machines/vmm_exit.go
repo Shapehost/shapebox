@@ -17,7 +17,7 @@ const vmmExitPruneBatch = 64
 // VMMExitReport is a node's report that the helper found the owned
 // Firecracker process of one of its machines' current incarnation gone
 // (INS-40). Class is the helper's fixed hostruntime VMM exit class
-// (INS-04/INS-39), decoded from the optional X-Agents-Cloud-VMM-Exit header
+// (INS-04/INS-39), decoded from the optional X-Shapebox-VMM-Exit header
 // of the helper's 409 lookup answer; nothing else from the host or the guest
 // is carried.
 //

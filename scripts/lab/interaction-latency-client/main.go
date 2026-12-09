@@ -32,8 +32,8 @@ import (
 
 const (
 	Schema           = "m0-interaction-latency/v1"
-	TerminalProtocol = "agents-cloud-terminal-v1"
-	DesktopProtocol  = "agents-cloud-desktop-v1"
+	TerminalProtocol = "shapebox-terminal-v1"
+	DesktopProtocol  = "shapebox-desktop-v1"
 	maxSamples       = 2000
 	maxWarmup        = 100
 	clearEvery       = 40

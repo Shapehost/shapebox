@@ -47,7 +47,7 @@ func (f *eventFixture) openAs(t *testing.T, token string) (*http.Response, conte
 	if e != nil {
 		t.Fatal(e)
 	}
-	request.AddCookie(&http.Cookie{Name: "agents-cloud-dev", Value: token})
+	request.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: token})
 	response, e := http.DefaultClient.Do(request)
 	if e != nil {
 		cancel()

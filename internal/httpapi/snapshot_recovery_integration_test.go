@@ -60,7 +60,7 @@ func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {
 			t.Fatal(e)
 		}
 		if test.session != "" {
-			r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: test.session})
+			r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: test.session})
 		}
 		response, e := server.Client().Do(r)
 		if e != nil {

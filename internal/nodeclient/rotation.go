@@ -124,7 +124,7 @@ func (c *Client) validateIssued(result issuedIdentity, key []byte) error {
 	if err = verifyUnder(member, cert); err != nil {
 		return errors.New("untrusted issued certificate")
 	}
-	if result.NodeID != c.state.NodeID || len(cert.URIs) != 1 || cert.URIs[0].String() != "spiffe://agents-cloud/nodes/"+c.state.NodeID || cert.IsCA {
+	if result.NodeID != c.state.NodeID || len(cert.URIs) != 1 || cert.URIs[0].String() != "spiffe://shapebox/nodes/"+c.state.NodeID || cert.IsCA {
 		return errors.New("rotation identity mismatch")
 	}
 	_, err = tls.X509KeyPair([]byte(result.CertificatePEM), key)

@@ -37,7 +37,7 @@ type vmmExitAttempt struct {
 // report pass (ReconcileRuntimes) and lifecycle reconciliation
 // (reconcileOwnedAssignment), sharing one deduplication record.
 // lookupErr is the helper's lookup refusal; only a valid class from the
-// optional X-Agents-Cloud-VMM-Exit header is used, so a REV_S3 helper (no
+// optional X-Shapebox-VMM-Exit header is used, so a REV_S3 helper (no
 // header) reports nothing. It never changes what the report pass does: the
 // caller keeps the lookup error, and nothing here restarts, stops, recovers
 // or releases anything.

@@ -18,9 +18,9 @@ import (
 
 // Browser stream subprotocols (docs/operator/stream-close-reasons.md).
 const (
-	TerminalProtocol   = "agents-cloud-terminal-v1"
-	DesktopProtocol    = "agents-cloud-desktop-v1"
-	FileStreamProtocol = "agents-cloud-file-stream-v2"
+	TerminalProtocol   = "shapebox-terminal-v1"
+	DesktopProtocol    = "shapebox-desktop-v1"
+	FileStreamProtocol = "shapebox-file-stream-v2"
 )
 
 // StreamRefusedError is an HTTP answer to a stream upgrade: the gateway

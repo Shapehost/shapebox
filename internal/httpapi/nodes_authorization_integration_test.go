@@ -80,7 +80,7 @@ func TestNodeAdminAuthorizationAndUntrustedInventory(t *testing.T) {
 		}
 		if session != "" {
 			r.Header.Set("Origin", origin)
-			r.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: session})
+			r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: session})
 			if csrf != "" {
 				r.Header.Set("X-CSRF-Token", csrf)
 			}

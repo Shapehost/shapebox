@@ -53,7 +53,7 @@ func TestIssueIgnoresRequestedIdentityAndVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cert.Subject.CommonName != "" || len(cert.DNSNames) != 0 || len(cert.URIs) != 1 || cert.URIs[0].String() != "spiffe://agents-cloud/nodes/node-123" || cert.IsCA {
+	if cert.Subject.CommonName != "" || len(cert.DNSNames) != 0 || len(cert.URIs) != 1 || cert.URIs[0].String() != "spiffe://shapebox/nodes/node-123" || cert.IsCA {
 		t.Fatal("CSR requested identity accepted")
 	}
 	if !cert.NotAfter.Equal(now.Add(time.Hour)) {

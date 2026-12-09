@@ -122,7 +122,7 @@ func openStream(ctx context.Context, origin, ca, state, project, machine string,
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-CSRF-Token", s.CSRF)
-	req.AddCookie(&http.Cookie{Name: "__Host-agents-cloud", Value: s.Cookie})
+	req.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: s.Cookie})
 	response, e := client.Do(req)
 	if e != nil {
 		return nil, time.Time{}, invalid
@@ -139,13 +139,13 @@ func openStream(ctx context.Context, origin, ca, state, project, machine string,
 	headers := http.Header{}
 	headers.Set("Origin", origin)
 	headers.Set("Cookie", req.Header.Get("Cookie"))
-	ws, _, e := websocket.Dial(ctx, "wss://"+u.Host+path+"/stream", &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers, Subprotocols: []string{"agents-cloud-file-stream-v2"}, CompressionMode: websocket.CompressionDisabled})
+	ws, _, e := websocket.Dial(ctx, "wss://"+u.Host+path+"/stream", &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers, Subprotocols: []string{"shapebox-file-stream-v2"}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
 		return nil, time.Time{}, invalid
 	}
 
 	opened := time.Now()
-	if ws.Subprotocol() != "agents-cloud-file-stream-v2" {
+	if ws.Subprotocol() != "shapebox-file-stream-v2" {
 		ws.CloseNow()
 		return nil, time.Time{}, invalid
 	}

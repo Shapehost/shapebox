@@ -164,7 +164,7 @@ func TestLoginPageClassNeverReachesTheDatabase(t *testing.T) {
 // Only the database-free login probes and assets are in the class: every
 // other matrix route, a cookie on /v1/session, a query or another method is not.
 func TestLoginPageClassExcludesDatabaseRoutes(t *testing.T) {
-	cookie := "agents-cloud-dev"
+	cookie := "shapebox-dev"
 	for _, route := range authzRoutes {
 		p := strings.NewReplacer("{project}", "p", "{machine}", "m", "{id}", "i", "{op}", "o", "{user}", "u", "{node}", "n", "{policy}", "x").Replace(route.Path)
 		in := loginPageRoute(browserRequest(route.Method, p, "192.0.2.1:1", ""), cookie)

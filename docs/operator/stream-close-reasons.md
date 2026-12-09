@@ -7,9 +7,9 @@ browser WebSocket gateways:
 
 | Gateway | Route | Subprotocol | Source |
 | --- | --- | --- | --- |
-| Desktop (noVNC) | `/v1/projects/{p}/machines/{m}/desktops/{id}/attach` | `agents-cloud-desktop-v1` | `internal/httpapi/desktop.go` |
-| Terminal | `/v1/projects/{p}/machines/{m}/terminals/{id}/attach` | `agents-cloud-terminal-v1` | `internal/httpapi/terminal.go` |
-| File stream | `/v1/projects/{p}/machines/{m}/file-transfers/{id}/stream` | `agents-cloud-file-stream-v2` | `internal/httpapi/file_stream.go` |
+| Desktop (noVNC) | `/v1/projects/{p}/machines/{m}/desktops/{id}/attach` | `shapebox-desktop-v1` | `internal/httpapi/desktop.go` |
+| Terminal | `/v1/projects/{p}/machines/{m}/terminals/{id}/attach` | `shapebox-terminal-v1` | `internal/httpapi/terminal.go` |
+| File stream | `/v1/projects/{p}/machines/{m}/file-transfers/{id}/stream` | `shapebox-file-stream-v2` | `internal/httpapi/file_stream.go` |
 
 Preview is not one of them. The preview gateway (`internal/previewgateway`) is a
 reverse proxy: a guest application's own WebSocket passes through it, and the

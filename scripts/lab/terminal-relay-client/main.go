@@ -86,7 +86,7 @@ func login(cfg config, ctx context.Context) *client {
 func (c *client) attach(path, ticket string) *websocket.Conn {
 	ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
 	defer cancel()
-	w, _, e := websocket.Dial(ctx, "wss"+strings.TrimPrefix(c.cfg.Origin, "https")+path+"/attach", &websocket.DialOptions{HTTPClient: c.http, HTTPHeader: http.Header{"Origin": []string{c.cfg.Origin}}, Subprotocols: []string{"agents-cloud-terminal-v1"}})
+	w, _, e := websocket.Dial(ctx, "wss"+strings.TrimPrefix(c.cfg.Origin, "https")+path+"/attach", &websocket.DialOptions{HTTPClient: c.http, HTTPHeader: http.Header{"Origin": []string{c.cfg.Origin}}, Subprotocols: []string{"shapebox-terminal-v1"}})
 	must(e)
 	w.SetReadLimit(32768)
 	send(ctx, w, map[string]string{"ticket": ticket})

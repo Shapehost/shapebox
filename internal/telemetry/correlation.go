@@ -19,10 +19,10 @@ import (
 )
 
 // OperationHeader propagates the operation ID across CP, node and helper hops.
-const OperationHeader = "X-Agents-Cloud-Operation"
+const OperationHeader = "X-Shapebox-Operation"
 
 // RequestHeader carries a control-plane request correlation ID in responses.
-const RequestHeader = "X-Agents-Cloud-Request"
+const RequestHeader = "X-Shapebox-Request"
 
 var (
 	opaqueOperation = regexp.MustCompile(`^[0-9a-f]{32}$`)

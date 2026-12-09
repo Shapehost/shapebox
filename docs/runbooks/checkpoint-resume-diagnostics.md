@@ -11,7 +11,7 @@ their meaning.
 
 The HTTP failure response remains `409 checkpoint unavailable; inspect owned
 journal`, byte for byte. Since CKP-12 it also carries the optional header
-`X-Agents-Cloud-Failure-Cause` with the same typed cause (below), so the node
+`X-Shapebox-Failure-Cause` with the same typed cause (below), so the node
 agent can journal it and report it to the control plane. Authentication and
 authorization refusals and successful resumes emit neither the event nor the
 header. Emission does not retry a launch, alter a gate, create an ownership
@@ -87,7 +87,7 @@ The status and body of every refusal are unchanged, byte for byte:
 `409 transition preparation unavailable`, `409 transition execution
 unavailable; use exact lookup`, `403 invalid transition authority`,
 `403 transition generation changed` and `409 preparation deadline
-unavailable`. Each now carries the optional `X-Agents-Cloud-Failure-Cause`
+unavailable`. Each now carries the optional `X-Shapebox-Failure-Cause`
 header, and the node client's error text stays `helper probe rejected`.
 
 The helper logs a separate version-1 event, so the ordinary event and the lab

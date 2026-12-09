@@ -212,7 +212,7 @@ def profile_request(directory, origin, ca_file):
         urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(ca_file))))
     def call(path, body=None):
         check(path.startswith('/v1/projects/'), 'Unexpected transfer request path')
-        headers = {'Cookie':'__Host-agents-cloud='+session['cookie']}
+        headers = {'Cookie':'__Host-shapebox='+session['cookie']}
         if body is not None:
             headers.update({'Origin':origin,'Content-Type':'application/json','X-CSRF-Token':session['csrf']})
         req = urllib.request.Request(origin+path, headers=headers, data=None if body is None else json.dumps(body).encode())

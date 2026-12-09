@@ -20,7 +20,7 @@ import (
 )
 
 const previewPrefix = "/v1/linux-runtime/preview/"
-const previewUpgrade = "agents-cloud-preview-v1"
+const previewUpgrade = "shapebox-preview-v1"
 
 type previewRequest struct {
 	Discovery *guestpreview.Discovery `json:"discovery,omitempty"`

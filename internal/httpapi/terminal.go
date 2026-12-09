@@ -21,7 +21,7 @@ import (
 	"github.com/shapehost/shapebox/internal/terminalrelay"
 )
 
-const terminalProtocol = "agents-cloud-terminal-v1"
+const terminalProtocol = "shapebox-terminal-v1"
 
 func NewWithTerminalRelay(service *auth.Service, cfg config.Config, nodes *enrollment.Store, store *machines.Store, broker *terminalrelay.Broker, ctx context.Context) (http.Handler, error) {
 	h, e := NewWithMachines(service, cfg, nodes, store)
@@ -235,7 +235,7 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
 	}
 	protocol := terminalProtocol
 	if node {
-		protocol = "agents-cloud-node-terminal-v1"
+		protocol = "shapebox-node-terminal-v1"
 	}
 	protocols := []string{}
 	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {

@@ -64,7 +64,7 @@ func writeJSON(t *testing.T, d, n string, v any) {
 func request(r hostruntime.ResumeResult) *http.Request {
 	raw, _ := json.Marshal(r)
 	q := httptest.NewRequest("POST", route, bytes.NewReader(raw))
-	u, _ := url.Parse("spiffe://agents-cloud/nodes/" + r.Command.Manifest.Source.NodeID)
+	u, _ := url.Parse("spiffe://shapebox/nodes/" + r.Command.Manifest.Source.NodeID)
 	cert := &x509.Certificate{URIs: []*url.URL{u}}
 	q.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}}
 	return q

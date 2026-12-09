@@ -226,7 +226,7 @@ func TestFillFromContext(t *testing.T) {
 	if other.AuthSessionID != "" || other.AuthnMethod != AuthnNone {
 		t.Fatal("session applied to another actor", other)
 	}
-	// The request ID is the response's X-Agents-Cloud-Request value.
+	// The request ID is the response's X-Shapebox-Request value.
 	rctx, req := telemetry.NewRequest(ctx)
 	if got := validEvent().fill(rctx).RequestID; got != req.ID() || len(got) != 16 {
 		t.Fatal("request id", got)

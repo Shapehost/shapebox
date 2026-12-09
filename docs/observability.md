@@ -376,7 +376,7 @@ paths, payloads, tickets and credentials are never added. The package is
   attaches each assignment's correlation (`operation_id`, `machine_id`,
   `node_id`, `generation`) to the request context.
 - **node → CP:** node API requests made on behalf of an assignment send the
-  `X-Agents-Cloud-Operation` header. The control plane accepts it only on a
+  `X-Shapebox-Operation` header. The control plane accepts it only on a
   request whose client certificate verified against the node CA (the same
   check as for `traceparent` below). On browser, tenant API and enrollment
   requests it is ignored, so their events carry only the operation a handler
@@ -384,7 +384,7 @@ paths, payloads, tickets and credentials are never added. The package is
 - **node → helper:** helper requests send the same header. The helper accepts
   it only when it is a valid 32-hex ID; anything else is ignored and never
   echoed. Helper runtime failure lines append ` operation_id=<id>`.
-- **Control plane:** every response carries `X-Agents-Cloud-Request` (a random
+- **Control plane:** every response carries `X-Shapebox-Request` (a random
   per-request ID). The CP logs one `api_request` event when a handler admits
   a lifecycle, snapshot or checkpoint operation, when a verified node call
   carrying an operation header is refused (4xx), and on every 5xx. The event carries the
@@ -419,12 +419,12 @@ control-plane, node-agent and helper logs (journal) alone.
   assignment takes the CP-issued operation ID as its trace ID. When a request
   that started its own trace admits an operation, its `api_request` event is
   re-rooted on the operation ID the handler named (its own `span_id` is kept;
-  an inbound `X-Agents-Cloud-Operation` is never used). So the admission event
+  an inbound `X-Shapebox-Operation` is never used). So the admission event
   and every node and helper record of the operation log the operation ID as
   `trace_id` (`TestAdmissionToAssignmentShareTrace`). Earlier handler events
   keep the first trace ID. A trace continued from a node is never re-rooted.
 - **node → CP, node → helper.** Requests made inside an assignment send
-  `traceparent` next to `X-Agents-Cloud-Operation`. Each timed helper call
+  `traceparent` next to `X-Shapebox-Operation`. Each timed helper call
   has its own span: the `helper_call` event's `span_id` is the
   `parent_span_id` of the helper's records. Node requests outside an
   assignment (heartbeats, polling) carry no trace context.

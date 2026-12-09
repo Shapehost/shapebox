@@ -47,7 +47,7 @@ type fakeCP struct {
 }
 
 func (f *fakeCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	c, e := r.Cookie("__Host-agents-cloud")
+	c, e := r.Cookie("__Host-shapebox")
 	if e != nil || !f.cookies[c.Value] || r.Header.Get("Origin") == "" {
 		http.Error(w, "unauthorized", 401)
 		return

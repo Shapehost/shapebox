@@ -17,7 +17,7 @@ import (
 	"github.com/shapehost/shapebox/internal/oidclogin"
 )
 
-const oidcBrowserCookie = "__Host-agents-cloud-oidc"
+const oidcBrowserCookie = "__Host-shapebox-oidc"
 
 type oidcProvider interface {
 	AuthURL(state, nonce, verifier string) string
