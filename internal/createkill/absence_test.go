@@ -14,7 +14,7 @@ const (
 	noTables  = `{"nftables":[{"metainfo":{"version":"1.0.9"}}]}`
 	tableJSON = `{"nftables":[{"metainfo":{}},{"table":{"family":"inet","name":"acpn_0123456789ab","handle":1}},{"table":{"family":"arp","name":"acpn_0123456789ab","handle":2}}]}`
 	hostTable = `{"nftables":[{"metainfo":{}},{"table":{"family":"inet","name":"acpn_0123456789ab","handle":1}}]}`
-	c0Text    = "agents_cloud_capacity_reserved{resource=\"vcpu\"} 0\nagents_cloud_capacity_reserved{resource=\"memory_mib\"} 0\n"
+	c0Text    = "shapebox_capacity_reserved{resource=\"vcpu\"} 0\nagents_cloud_capacity_reserved{resource=\"memory_mib\"} 0\n"
 	busyText  = "# TYPE x gauge\nagents_cloud_capacity_reserved{resource=\"vcpu\"} 2\nagents_cloud_capacity_reserved{resource=\"memory_mib\"} 1024\n"
 )
 
@@ -215,7 +215,7 @@ func TestReservedCapacity(t *testing.T) {
 	if e != nil || m["vcpu"] != 2 || m["memory_mib"] != 1024 || len(m) != 2 {
 		t.Fatalf("%v %v", m, e)
 	}
-	for _, bad := range []string{"", "agents_cloud_capacity_reserved{resource=\"vcpu\"} x\n", "agents_cloud_capacity_reserved{resource=\"\"} 1\n"} {
+	for _, bad := range []string{"", "shapebox_capacity_reserved{resource=\"vcpu\"} x\n", "shapebox_capacity_reserved{resource=\"\"} 1\n"} {
 		if _, e := ReservedCapacity(bad); e == nil {
 			t.Errorf("accepted %q", bad)
 		}

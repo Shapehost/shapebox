@@ -9,7 +9,7 @@ import (
 
 const sampleDashboard = `{
   "title": "Example",
-  "uid": "agents-cloud-example",
+  "uid": "shapebox-example",
   "templating": {"list": [
     {"name": "datasource", "type": "datasource", "query": "prometheus"},
     {"name": "instance", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"},
@@ -75,7 +75,7 @@ func TestCheckDashboardRefusals(t *testing.T) {
 		{"duplicate refId", `{"refId": "B"`, `{"refId": "A"`, "refId must be one unique capital letter"},
 		{"panel type", `"type": "stat"`, `"type": "graph"`, `unsupported panel type "graph"`},
 		{"empty query", `"expr": "up{job=\"example\", instance=~\"$instance\"}"`, `"expr": ""`, "empty query"},
-		{"uid", `"agents-cloud-example"`, `"Example-1"`, "uid must match"},
+		{"uid", `"shapebox-example"`, `"Example-1"`, "uid must match"},
 		{"no datasource variable", `{"name": "datasource", "type": "datasource", "query": "prometheus"},`, ``, "needs exactly one datasource variable"},
 		{"up with extra label", `up{job=\"example\", instance=~\"$instance\"}`, `up{job=\"example\", status_class=\"2xx\"}`, "up has no label status_class"},
 	}

@@ -1,9 +1,9 @@
 {
-  "title": "agents-cloud control-plane backups",
-  "uid": "agents-cloud-backup",
+  "title": "Shapebox control-plane backups",
+  "uid": "shapebox-backup",
   "description": "Scheduled control-plane backup status from the backup job's Prometheus textfile, scraped through any node_exporter job (TestBackupDashboard).",
   "tags": [
-    "agents-cloud"
+    "shapebox"
   ],
   "editable": true,
   "graphTooltip": 1,
@@ -38,10 +38,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(agents_cloud_backup_last_run_timestamp_seconds, instance)",
+          "query": "label_values(shapebox_backup_last_run_timestamp_seconds, instance)",
           "refId": "instance"
         },
-        "definition": "label_values(agents_cloud_backup_last_run_timestamp_seconds, instance)",
+        "definition": "label_values(shapebox_backup_last_run_timestamp_seconds, instance)",
         "includeAll": true,
         "multi": true,
         "allValue": ".*",
@@ -93,11 +93,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_last_run_success{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_last_run_success{instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudBackupFailed",
+      "description": "ShapeboxBackupFailed",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -138,11 +138,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - agents_cloud_backup_last_run_timestamp_seconds{instance=~\"$instance\"}",
+          "expr": "time() - shapebox_backup_last_run_timestamp_seconds{instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudBackupNotRunning",
+      "description": "ShapeboxBackupNotRunning",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -183,11 +183,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - agents_cloud_backup_last_verified_snapshot_timestamp_seconds{instance=~\"$instance\"}",
+          "expr": "time() - shapebox_backup_last_verified_snapshot_timestamp_seconds{instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudBackupStale; a value near the Unix epoch means no verified backup exists.",
+      "description": "ShapeboxBackupStale; a value near the Unix epoch means no verified backup exists.",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -228,7 +228,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_last_run_duration_seconds{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_last_run_duration_seconds{instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -285,7 +285,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_stored_bytes{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_stored_bytes{instance=~\"$instance\"}",
           "legendFormat": "stored {{instance}}"
         },
         {
@@ -294,11 +294,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_max_stored_bytes{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_max_stored_bytes{instance=~\"$instance\"}",
           "legendFormat": "limit {{instance}}"
         }
       ],
-      "description": "AgentsCloudBackupRetentionIncomplete",
+      "description": "ShapeboxBackupRetentionIncomplete",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -338,7 +338,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_verified_backups{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_verified_backups{instance=~\"$instance\"}",
           "legendFormat": "verified {{instance}}"
         },
         {
@@ -347,7 +347,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_incomplete_backups{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_incomplete_backups{instance=~\"$instance\"}",
           "legendFormat": "incomplete {{instance}}"
         },
         {
@@ -356,7 +356,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_last_run_deleted_backups{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_last_run_deleted_backups{instance=~\"$instance\"}",
           "legendFormat": "deleted by last run {{instance}}"
         }
       ],
@@ -399,11 +399,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_retention_incomplete{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_retention_incomplete{instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudBackupRetentionIncomplete",
+      "description": "ShapeboxBackupRetentionIncomplete",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -457,7 +457,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_offsite_configured{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_offsite_configured{instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -501,11 +501,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - agents_cloud_backup_offsite_last_success_timestamp_seconds{instance=~\"$instance\"}",
+          "expr": "time() - shapebox_backup_offsite_last_success_timestamp_seconds{instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudBackupOffsiteStale",
+      "description": "ShapeboxBackupOffsiteStale",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -559,7 +559,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_key_identity_check_configured{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_key_identity_check_configured{instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -603,7 +603,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_backup_key_identity_unexported{instance=~\"$instance\"}",
+          "expr": "shapebox_backup_key_identity_unexported{instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -619,7 +619,7 @@
         "graphMode": "none",
         "textMode": "auto"
       },
-      "description": "AgentsCloudBackupKeyIdentityUnexported (OPS-05 K6); 1 when the last verified backup records keys the bundle named by custody_identity_file does not hold, or that file could not be read."
+      "description": "ShapeboxBackupKeyIdentityUnexported (OPS-05 K6); 1 when the last verified backup records keys the bundle named by custody_identity_file does not hold, or that file could not be read."
     }
   ]
 }

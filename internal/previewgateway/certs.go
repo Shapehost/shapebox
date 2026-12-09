@@ -266,7 +266,7 @@ func (c *Certificates) refuse(key string, err error) {
 	if c.refused != key {
 		c.refused = key
 		c.setStatus(func(s *CertificateStatus) { s.LastFailure, s.Failing = now, true })
-		fmt.Fprintf(c.log, "Warning: preview TLS reload refused, still serving %s: %v; see docs/runbooks/alerts.md#agentscloudpreviewcertificatereloadfailing\n", ShortID(c.Current()), err)
+		fmt.Fprintf(c.log, "Warning: preview TLS reload refused, still serving %s: %v; see docs/runbooks/alerts.md#shapeboxpreviewcertificatereloadfailing\n", ShortID(c.Current()), err)
 	}
 }
 

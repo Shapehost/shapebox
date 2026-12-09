@@ -148,9 +148,9 @@ CP side, from the Mac with the fixture account, and from the CP metrics:
 
 ```bash
 shapebox user machines --project "$P"          # observed_state and the optional vmm_exit {class, reported_at}
-# CP metrics: agents_cloud_capacity_reserved{resource=…}, agents_cloud_capacity_reserved_machines,
-#             agents_cloud_capacity_allocatable{resource=…}
-# Node metrics: agents_cloud_node_helper_cgroup_oom_kills_total, agents_cloud_node_host_oom_kills_total
+# CP metrics: shapebox_capacity_reserved{resource=…}, shapebox_capacity_reserved_machines,
+#             shapebox_capacity_allocatable{resource=…}
+# Node metrics: shapebox_node_helper_cgroup_oom_kills_total, shapebox_node_host_oom_kills_total
 ```
 
 The metric names are in `docs/observability.md:80-82` and
@@ -322,7 +322,7 @@ For every VMM killed in B, C or F:
    (`internal/hostruntime/persistent_linux.go:516-519`) and writes an ordinary
    stopped record ([INS-04 map (a) 6](../ins-04-oom-capacity.md#a-a-guests-firecracker-process-is-oom-killed)).
 2. Expect the CP to release compute on the stop proof
-   (`internal/machines/stop.go:286`). `agents_cloud_capacity_reserved` falls by
+   (`internal/machines/stop.go:286`). `shapebox_capacity_reserved` falls by
    the machine's vCPU and memory only. Disk stays charged.
 3. Expect `$H/persistent/<OP>` to be gone.
 4. `shapebox user start` of the same machine boots from the retained disks.

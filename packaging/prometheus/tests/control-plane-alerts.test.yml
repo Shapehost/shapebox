@@ -10,714 +10,714 @@ tests:
   # certificate lifetime is NaN, which never compares below the threshold.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_nodes_certificate_min_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_nodes_certificate_min_remaining_seconds{job="shapebox-control-plane",instance="cp"}'
         values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
     alert_rule_test:
       - eval_time: 5m
-        alertname: AgentsCloudFleetNodeCertificateExpiring
+        alertname: ShapeboxFleetNodeCertificateExpiring
         exp_alerts: []
 
   # A certificate running down in real time: quiet at 10 minutes left, firing
   # two minutes after it crossed 600 s, and still firing once expired.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_nodes_certificate_min_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_nodes_certificate_min_remaining_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '900-30x60'
     alert_rule_test:
       - eval_time: 5m
-        alertname: AgentsCloudFleetNodeCertificateExpiring
+        alertname: ShapeboxFleetNodeCertificateExpiring
         exp_alerts: []
       - eval_time: 8m
-        alertname: AgentsCloudFleetNodeCertificateExpiring
+        alertname: ShapeboxFleetNodeCertificateExpiring
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "A node certificate expires in under 10 minutes (or has expired)"
               description: "Smallest remaining node certificate lifetime is 7m 0s. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxfleetnodecertificateexpiring"
       - eval_time: 25m
-        alertname: AgentsCloudFleetNodeCertificateExpiring
+        alertname: ShapeboxFleetNodeCertificateExpiring
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "A node certificate expires in under 10 minutes (or has expired)"
               description: "Smallest remaining node certificate lifetime is -10m 0s. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxfleetnodecertificateexpiring"
 
   # A healthy fleet renews at 15 minutes left and never gets near 600 s.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_nodes_certificate_min_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_nodes_certificate_min_remaining_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '3600-30x90 3600-30x90'
     alert_rule_test:
       - eval_time: 90m
-        alertname: AgentsCloudFleetNodeCertificateExpiring
+        alertname: ShapeboxFleetNodeCertificateExpiring
         exp_alerts: []
 
   # A node goes silent at 1.5 minutes and pages after five more; a short
   # restart (stale for under five minutes) does not page.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_nodes_heartbeat_stale{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_nodes_heartbeat_stale{job="shapebox-control-plane",instance="cp"}'
         values: '0 0 0 1x30'
     alert_rule_test:
       - eval_time: 5m
-        alertname: AgentsCloudFleetNodeHeartbeatStale
+        alertname: ShapeboxFleetNodeHeartbeatStale
         exp_alerts: []
       - eval_time: 7m
-        alertname: AgentsCloudFleetNodeHeartbeatStale
+        alertname: ShapeboxFleetNodeHeartbeatStale
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "1 non-revoked node(s) have not heartbeated for 2 minutes"
               description: "A node agent is down, crash-looping, partitioned from the control plane or refused (for example with an expired certificate). The node is no longer Ready."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnodeheartbeatstale"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxfleetnodeheartbeatstale"
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_nodes_heartbeat_stale{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_nodes_heartbeat_stale{job="shapebox-control-plane",instance="cp"}'
         values: '0 1x7 0x20'
     alert_rule_test:
       - eval_time: 10m
-        alertname: AgentsCloudFleetNodeHeartbeatStale
+        alertname: ShapeboxFleetNodeHeartbeatStale
         exp_alerts: []
 
   # The oldest pending retirement ages past an hour at 6.5 minutes and fires
   # five minutes later; none pending (0) never fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_checkpoint_resume_retirement_oldest_pending_age_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '0x4 3400+30x40'
     alert_rule_test:
       - eval_time: 10m
-        alertname: AgentsCloudCheckpointRetirementStuck
+        alertname: ShapeboxCheckpointRetirementStuck
         exp_alerts: []
       - eval_time: 12m
-        alertname: AgentsCloudCheckpointRetirementStuck
+        alertname: ShapeboxCheckpointRetirementStuck
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "A checkpoint resume retirement has been unsettled for over an hour"
               description: "The oldest admitted retirement that is neither completed nor refused is 1h 6m 10s old. It holds its copy budget and blocks the machine's checkpoint lifecycle (CKP-103)."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointretirementstuck"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxcheckpointretirementstuck"
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_checkpoint_resume_retirement_oldest_pending_age_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '0x60'
     alert_rule_test:
       - eval_time: 30m
-        alertname: AgentsCloudCheckpointRetirementStuck
+        alertname: ShapeboxCheckpointRetirementStuck
         exp_alerts: []
 
   # A suspend stuck past five minutes fires (CKP-105); a short one or none
   # (0) never fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_checkpoint_suspending_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_checkpoint_suspending_oldest_age_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '0x4 30+30x40'
     alert_rule_test:
       - eval_time: 4m
-        alertname: AgentsCloudCheckpointSuspendUnsettled
+        alertname: ShapeboxCheckpointSuspendUnsettled
         exp_alerts: []
       - eval_time: 12m
-        alertname: AgentsCloudCheckpointSuspendUnsettled
+        alertname: ShapeboxCheckpointSuspendUnsettled
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "A checkpoint has been suspending for over five minutes"
               description: "The oldest suspending checkpoint is 10m 0s old; a suspend grant lasts 30 s. Its suspend failed after the helper's intent, so the guest may be paused and every hold stays charged (CKP-105)."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointsuspendunsettled"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxcheckpointsuspendunsettled"
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_checkpoint_suspending_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_checkpoint_suspending_oldest_age_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '0x60'
     alert_rule_test:
       - eval_time: 30m
-        alertname: AgentsCloudCheckpointSuspendUnsettled
+        alertname: ShapeboxCheckpointSuspendUnsettled
         exp_alerts: []
 
   # A held suspend recovery fires while one exists (CKP-105 S2); none (0)
   # never fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspend_recovery_required"}'
+      - series: 'shapebox_checkpoints{job="shapebox-control-plane",instance="cp",state="suspend_recovery_required"}'
         values: '0x4 1x20 0x20'
-      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspending"}'
+      - series: 'shapebox_checkpoints{job="shapebox-control-plane",instance="cp",state="suspending"}'
         values: '1x44'
     alert_rule_test:
       - eval_time: 1m
-        alertname: AgentsCloudCheckpointSuspendRecoveryRequired
+        alertname: ShapeboxCheckpointSuspendRecoveryRequired
         exp_alerts: []
       - eval_time: 5m
-        alertname: AgentsCloudCheckpointSuspendRecoveryRequired
+        alertname: ShapeboxCheckpointSuspendRecoveryRequired
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "A failed checkpoint suspend is held for recovery"
               description: "1 checkpoint(s) are suspend_recovery_required: the helper's probe found a residue class that cannot be aborted back to running. Every hold stays charged until an operator settles it (CKP-105)."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxcheckpointsuspendrecoveryrequired"
       - eval_time: 20m
-        alertname: AgentsCloudCheckpointSuspendRecoveryRequired
+        alertname: ShapeboxCheckpointSuspendRecoveryRequired
         exp_alerts: []
 
   # An admitted suspend abort that does not settle fires after ten minutes
   # (CKP-105 S4, review of #990); one that settles within them never fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspend_aborting"}'
+      - series: 'shapebox_checkpoints{job="shapebox-control-plane",instance="cp",state="suspend_aborting"}'
         values: '0x4 1x40 0x20'
-      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspend_aborted"}'
+      - series: 'shapebox_checkpoints{job="shapebox-control-plane",instance="cp",state="suspend_aborted"}'
         values: '1x64'
     alert_rule_test:
       - eval_time: 10m
-        alertname: AgentsCloudCheckpointSuspendAbortStuck
+        alertname: ShapeboxCheckpointSuspendAbortStuck
         exp_alerts: []
       - eval_time: 15m
-        alertname: AgentsCloudCheckpointSuspendAbortStuck
+        alertname: ShapeboxCheckpointSuspendAbortStuck
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "An admitted checkpoint suspend abort has not settled"
-              description: "1 checkpoint(s) have been suspend_aborting for over ten minutes. The abort moved them out of suspending, so AgentsCloudCheckpointSuspendUnsettled no longer covers them; every hold stays charged until the node reports the helper's receipt or refusal (CKP-105 S4)."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointsuspendabortstuck"
+              description: "1 checkpoint(s) have been suspend_aborting for over ten minutes. The abort moved them out of suspending, so ShapeboxCheckpointSuspendUnsettled no longer covers them; every hold stays charged until the node reports the helper's receipt or refusal (CKP-105 S4)."
+              runbook_url: "docs/runbooks/alerts.md#shapeboxcheckpointsuspendabortstuck"
       - eval_time: 31m
-        alertname: AgentsCloudCheckpointSuspendAbortStuck
+        alertname: ShapeboxCheckpointSuspendAbortStuck
         exp_alerts: []
 
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspend_aborting"}'
+      - series: 'shapebox_checkpoints{job="shapebox-control-plane",instance="cp",state="suspend_aborting"}'
         values: '0x4 1x10 0x40'
     alert_rule_test:
       - eval_time: 10m
-        alertname: AgentsCloudCheckpointSuspendAbortStuck
+        alertname: ShapeboxCheckpointSuspendAbortStuck
         exp_alerts: []
 
   # A restore turns terminal (SNP-56): the hour-window gauge fires after one
   # minute and resolves once the window passes; zero never fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_publication_restore_failures_terminal_recent{job="agents-cloud-control-plane",instance="cp",class="integrity_mismatch"}'
+      - series: 'shapebox_publication_restore_failures_terminal_recent{job="shapebox-control-plane",instance="cp",class="integrity_mismatch"}'
         values: '0x4 1x20 0x20'
-      - series: 'agents_cloud_publication_restore_failures_terminal_recent{job="agents-cloud-control-plane",instance="cp",class="store_missing"}'
+      - series: 'shapebox_publication_restore_failures_terminal_recent{job="shapebox-control-plane",instance="cp",class="store_missing"}'
         values: '0x45'
     alert_rule_test:
       - eval_time: 2m
-        alertname: AgentsCloudPublicationRestoreFailedTerminally
+        alertname: ShapeboxPublicationRestoreFailedTerminally
         exp_alerts: []
       - eval_time: 5m
-        alertname: AgentsCloudPublicationRestoreFailedTerminally
+        alertname: ShapeboxPublicationRestoreFailedTerminally
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "1 publication restore(s) failed terminally in the last hour"
               description: "A publication's bytes failed their digest or pin, or its objects are missing, on 5 imports (SNP-56). The restore is released through the abort path and its operation fails with the class; the publication itself needs an operator's look."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudpublicationrestorefailedterminally"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxpublicationrestorefailedterminally"
       - eval_time: 20m
-        alertname: AgentsCloudPublicationRestoreFailedTerminally
+        alertname: ShapeboxPublicationRestoreFailedTerminally
         exp_alerts: []
 
   # The automatic release waits on the node: quiet while it is under 30
   # minutes old, firing five minutes after; a prompt release never fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_publication_restore_terminal_unreleased_oldest_age_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '0x4 30+30x80'
     alert_rule_test:
       - eval_time: 30m
-        alertname: AgentsCloudPublicationRestoreReleaseStuck
+        alertname: ShapeboxPublicationRestoreReleaseStuck
         exp_alerts: []
       - eval_time: 38m
-        alertname: AgentsCloudPublicationRestoreReleaseStuck
+        alertname: ShapeboxPublicationRestoreReleaseStuck
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "A terminally failed publication restore has waited over 30 minutes for its release"
               description: "The oldest terminal restore's automatic abort is 36m 0s old and not released; its node has not drained and removed the import, so its reservation, staging and publication reference stay held (SNP-56)."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudpublicationrestorereleasestuck"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxpublicationrestorereleasestuck"
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_publication_restore_terminal_unreleased_oldest_age_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '0x4 30+30x10 0x60'
     alert_rule_test:
       - eval_time: 40m
-        alertname: AgentsCloudPublicationRestoreReleaseStuck
+        alertname: ShapeboxPublicationRestoreReleaseStuck
         exp_alerts: []
 
   # A revocation fires once and resolves by itself: a node revoked on purpose
   # does not page forever.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_nodes{job="agents-cloud-control-plane",instance="cp",state="Revoked"}'
+      - series: 'shapebox_nodes{job="shapebox-control-plane",instance="cp",state="Revoked"}'
         values: '0x10 1x80'
     alert_rule_test:
       - eval_time: 7m
-        alertname: AgentsCloudFleetNodeRevoked
+        alertname: ShapeboxFleetNodeRevoked
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
               state: Revoked
             exp_annotations:
               summary: "A node was revoked in the last 15 minutes"
               description: "Confirm the revocation was intended. Its agent stops (exit 77) and its checkpoint holds cannot be released by the node any more."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnoderevoked"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxfleetnoderevoked"
       - eval_time: 30m
-        alertname: AgentsCloudFleetNodeRevoked
+        alertname: ShapeboxFleetNodeRevoked
         exp_alerts: []
 
   # Background loops: one transient failure and a counter reset at a restart
   # stay quiet; a loop failing on every 30 s run fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_background_loop_failures_total{job="agents-cloud-control-plane",instance="cp",loop="metrics_snapshot"}'
+      - series: 'shapebox_background_loop_failures_total{job="shapebox-control-plane",instance="cp",loop="metrics_snapshot"}'
         values: '0x10 1x30'
-      - series: 'agents_cloud_background_loop_failures_total{job="agents-cloud-control-plane",instance="cp",loop="idle_reconcile"}'
+      - series: 'shapebox_background_loop_failures_total{job="shapebox-control-plane",instance="cp",loop="idle_reconcile"}'
         values: '7x10 0x30'
-      - series: 'agents_cloud_background_loop_failures_total{job="agents-cloud-control-plane",instance="cp",loop="file_private_purge"}'
+      - series: 'shapebox_background_loop_failures_total{job="shapebox-control-plane",instance="cp",loop="file_private_purge"}'
         values: '0+1x40'
     alert_rule_test:
       - eval_time: 15m
-        alertname: AgentsCloudBackgroundLoopFailing
+        alertname: ShapeboxBackgroundLoopFailing
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
               loop: file_private_purge
             exp_annotations:
               summary: "Control-plane background loop file_private_purge is failing"
               description: "file_private_purge failed 30 times in 15 minutes (every loop runs every 30 s; one transient failure does not fire)."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudbackgroundloopfailing"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxbackgroundloopfailing"
 
   # The control plane is down (up == 0), or not scraped at all (absent).
   - interval: 30s
     input_series:
-      - series: 'up{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'up{job="shapebox-control-plane",instance="cp"}'
         values: '1x4 0x20'
     alert_rule_test:
       - eval_time: 2m
-        alertname: AgentsCloudControlPlaneDown
+        alertname: ShapeboxControlPlaneDown
         exp_alerts: []
       - eval_time: 6m
-        alertname: AgentsCloudControlPlaneDown
+        alertname: ShapeboxControlPlaneDown
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "Control-plane metrics are not being scraped"
               description: "The control plane is down, not started (for example refused on schema drift or an unreachable database at startup), or its metrics listener is unreachable."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudcontrolplanedown"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxcontrolplanedown"
   - interval: 30s
     input_series:
       - series: 'up{job="other",instance="x"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 5m
-        alertname: AgentsCloudControlPlaneDown
+        alertname: ShapeboxControlPlaneDown
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
             exp_annotations:
               summary: "Control-plane metrics are not being scraped"
               description: "The control plane is down, not started (for example refused on schema drift or an unreachable database at startup), or its metrics listener is unreachable."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudcontrolplanedown"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxcontrolplanedown"
 
   # The snapshot timestamp follows time() while healthy and freezes at 300 s;
   # it is stale after 480 s and fires two minutes later.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_observability_snapshot_timestamp_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_observability_snapshot_timestamp_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '0+30x10 300x30'
     alert_rule_test:
       - eval_time: 9m
-        alertname: AgentsCloudDatabaseSnapshotStale
+        alertname: ShapeboxDatabaseSnapshotStale
         exp_alerts: []
       - eval_time: 11m
-        alertname: AgentsCloudDatabaseSnapshotStale
+        alertname: ShapeboxDatabaseSnapshotStale
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "The control plane has not read PostgreSQL for over 3 minutes"
               description: "The 30 s read-only aggregate snapshot has not succeeded for 6m 0s. PostgreSQL is unreachable or too slow; every other database-derived gauge is frozen."
-              runbook_url: "docs/runbooks/alerts.md#agentsclouddatabasesnapshotstale"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxdatabasesnapshotstale"
 
   # Read-only PostgreSQL: the snapshot keeps succeeding, so only the
   # writability gauge shows it. 0 before the first snapshot never fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_database_read_only{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_database_read_only{job="shapebox-control-plane",instance="cp"}'
         values: '0x4 1x20'
     alert_rule_test:
       - eval_time: 2m
-        alertname: AgentsCloudDatabaseReadOnly
+        alertname: ShapeboxDatabaseReadOnly
         exp_alerts: []
       - eval_time: 6m
-        alertname: AgentsCloudDatabaseReadOnly
+        alertname: ShapeboxDatabaseReadOnly
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "PostgreSQL refuses writes"
               description: "The control plane's database session is in recovery or defaults transactions to read-only, so every mutation fails while reads (and the metrics snapshot) still succeed."
-              runbook_url: "docs/runbooks/alerts.md#agentsclouddatabasereadonly"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxdatabasereadonly"
 
   # Node CA expiry (OPS-05 K0). Without a node CA every authority gauge is
   # NaN, which never fires; a CA with a year left is quiet too.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_node_ca_remaining_seconds{job="shapebox-control-plane",instance="cp"}'
         values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
-      - series: 'agents_cloud_node_ca_can_issue_node_certificate{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_node_ca_can_issue_node_certificate{job="shapebox-control-plane",instance="cp"}'
         values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
-      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="cp2"}'
+      - series: 'shapebox_node_ca_remaining_seconds{job="shapebox-control-plane",instance="cp2"}'
         values: '31536000-30x60'
-      - series: 'agents_cloud_node_ca_can_issue_node_certificate{job="agents-cloud-control-plane",instance="cp2"}'
+      - series: 'shapebox_node_ca_can_issue_node_certificate{job="shapebox-control-plane",instance="cp2"}'
         values: '1x60'
     alert_rule_test:
       - eval_time: 25m
-        alertname: AgentsCloudNodeCAExpiring
+        alertname: ShapeboxNodeCAExpiring
         exp_alerts: []
       - eval_time: 25m
-        alertname: AgentsCloudNodeCAExpiryCritical
+        alertname: ShapeboxNodeCAExpiryCritical
         exp_alerts: []
       - eval_time: 25m
-        alertname: AgentsCloudNodeCACannotIssue
+        alertname: ShapeboxNodeCACannotIssue
         exp_alerts: []
 
   # The thresholds are strict: exactly 60 days (and exactly 14 days) left
   # stays quiet; one second less fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="at60d"}'
+      - series: 'shapebox_node_ca_remaining_seconds{job="shapebox-control-plane",instance="at60d"}'
         values: '5184000x60'
-      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="at14d"}'
+      - series: 'shapebox_node_ca_remaining_seconds{job="shapebox-control-plane",instance="at14d"}'
         values: '1209600x60'
-      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="under14d"}'
+      - series: 'shapebox_node_ca_remaining_seconds{job="shapebox-control-plane",instance="under14d"}'
         values: '1209599x60'
     alert_rule_test:
       - eval_time: 25m
-        alertname: AgentsCloudNodeCAExpiring
+        alertname: ShapeboxNodeCAExpiring
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: at14d
             exp_annotations:
               summary: "The node CA expires in under 60 days"
               description: "The node CA expires in 14d 0h 0m 0s. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodecaexpiring"
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: under14d
             exp_annotations:
               summary: "The node CA expires in under 60 days"
               description: "The node CA expires in 13d 23h 59m 59s. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodecaexpiring"
       - eval_time: 25m
-        alertname: AgentsCloudNodeCAExpiryCritical
+        alertname: ShapeboxNodeCAExpiryCritical
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: under14d
             exp_annotations:
               summary: "The node CA expires in under 14 days"
               description: "The node CA expires in 13d 23h 59m 59s. One hour before that enrollment, certificate rotation and recovery stop and the whole fleet drops off. Start the replacement now."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodecaexpiring"
 
   # A CA running down in real time through 60 days: pending for 10 minutes
   # after it crosses (at 10m30s), then a warning only.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_node_ca_remaining_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '5184600-30x120'
-      - series: 'agents_cloud_node_ca_can_issue_node_certificate{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_node_ca_can_issue_node_certificate{job="shapebox-control-plane",instance="cp"}'
         values: '1x120'
     alert_rule_test:
       - eval_time: 20m
-        alertname: AgentsCloudNodeCAExpiring
+        alertname: ShapeboxNodeCAExpiring
         exp_alerts: []
       - eval_time: 21m
-        alertname: AgentsCloudNodeCAExpiring
+        alertname: ShapeboxNodeCAExpiring
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "The node CA expires in under 60 days"
               description: "The node CA expires in 59d 23h 49m 0s. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodecaexpiring"
       - eval_time: 21m
-        alertname: AgentsCloudNodeCAExpiryCritical
+        alertname: ShapeboxNodeCAExpiryCritical
         exp_alerts: []
       - eval_time: 21m
-        alertname: AgentsCloudNodeCACannotIssue
+        alertname: ShapeboxNodeCACannotIssue
         exp_alerts: []
 
   # Through 14 days: the critical alert fires alongside the warning.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_node_ca_remaining_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '1210200-30x120'
     alert_rule_test:
       - eval_time: 20m
-        alertname: AgentsCloudNodeCAExpiryCritical
+        alertname: ShapeboxNodeCAExpiryCritical
         exp_alerts: []
       - eval_time: 21m
-        alertname: AgentsCloudNodeCAExpiryCritical
+        alertname: ShapeboxNodeCAExpiryCritical
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "The node CA expires in under 14 days"
               description: "The node CA expires in 13d 23h 49m 0s. One hour before that enrollment, certificate rotation and recovery stop and the whole fleet drops off. Start the replacement now."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodecaexpiring"
       - eval_time: 21m
-        alertname: AgentsCloudNodeCAExpiring
+        alertname: ShapeboxNodeCAExpiring
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "The node CA expires in under 60 days"
               description: "The node CA expires in 13d 23h 49m 0s. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodecaexpiring"
 
   # The issuer stops covering a one-hour certificate (CA in its last hour):
   # pending for one minute, then a page.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_node_ca_can_issue_node_certificate{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_node_ca_can_issue_node_certificate{job="shapebox-control-plane",instance="cp"}'
         values: '1x10 0x20'
     alert_rule_test:
       - eval_time: 5m
-        alertname: AgentsCloudNodeCACannotIssue
+        alertname: ShapeboxNodeCACannotIssue
         exp_alerts: []
       - eval_time: 6m
-        alertname: AgentsCloudNodeCACannotIssue
+        alertname: ShapeboxNodeCACannotIssue
         exp_alerts: []
       - eval_time: 7m
-        alertname: AgentsCloudNodeCACannotIssue
+        alertname: ShapeboxNodeCACannotIssue
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "The node CA can no longer issue node certificates: fleet outage within an hour"
               description: "The loaded node CA is not valid for a full one-hour node certificate from now (it expires within the hour, has expired, or is not yet valid). Enrollment, certificate rotation and expired-certificate recovery all fail; each node is refused when its current certificate expires."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecacannotissue"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxnodecacannotissue"
 
   # Preview certificate (SEC-74). Without the preview gateway every preview
   # certificate gauge is NaN, which never fires; a certificate with 80 days
   # left and a reload that is not failing are quiet too.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_preview_certificate_remaining_seconds{job="shapebox-control-plane",instance="cp"}'
         values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
-      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_preview_certificate_reload_failing{job="shapebox-control-plane",instance="cp"}'
         values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
-      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp2"}'
+      - series: 'shapebox_preview_certificate_remaining_seconds{job="shapebox-control-plane",instance="cp2"}'
         values: '6912000-30x60'
-      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp2"}'
+      - series: 'shapebox_preview_certificate_reload_failing{job="shapebox-control-plane",instance="cp2"}'
         values: '0x60'
     alert_rule_test:
       - eval_time: 25m
-        alertname: AgentsCloudPreviewCertificateExpiring
+        alertname: ShapeboxPreviewCertificateExpiring
         exp_alerts: []
       - eval_time: 25m
-        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        alertname: ShapeboxPreviewCertificateExpiryCritical
         exp_alerts: []
       - eval_time: 25m
-        alertname: AgentsCloudPreviewCertificateReloadFailing
+        alertname: ShapeboxPreviewCertificateReloadFailing
         exp_alerts: []
 
   # The thresholds are strict and in days: exactly 21 days (and exactly 7
   # days) left stays quiet; one second less fires.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="at21d"}'
+      - series: 'shapebox_preview_certificate_remaining_seconds{job="shapebox-control-plane",instance="at21d"}'
         values: '1814400x60'
-      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="at7d"}'
+      - series: 'shapebox_preview_certificate_remaining_seconds{job="shapebox-control-plane",instance="at7d"}'
         values: '604800x60'
-      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="under7d"}'
+      - series: 'shapebox_preview_certificate_remaining_seconds{job="shapebox-control-plane",instance="under7d"}'
         values: '604799x60'
     alert_rule_test:
       - eval_time: 25m
-        alertname: AgentsCloudPreviewCertificateExpiring
+        alertname: ShapeboxPreviewCertificateExpiring
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: at7d
             exp_annotations:
               summary: "The preview TLS certificate expires in under 21 days"
               description: "The certificate the preview gateway serves expires in 7d 0h 0m 0s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxpreviewcertificateexpiring"
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: under7d
             exp_annotations:
               summary: "The preview TLS certificate expires in under 21 days"
               description: "The certificate the preview gateway serves expires in 6d 23h 59m 59s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxpreviewcertificateexpiring"
       - eval_time: 25m
-        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        alertname: ShapeboxPreviewCertificateExpiryCritical
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: under7d
             exp_annotations:
               summary: "The preview TLS certificate expires in under 7 days"
               description: "The certificate the preview gateway serves expires in 6d 23h 59m 59s. Every preview stops when it does. Renew it now."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxpreviewcertificateexpiring"
 
   # A certificate running down in real time through 21 days: pending for 10
   # minutes after it crosses (at 10m30s), then a warning only.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_preview_certificate_remaining_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '1815000-30x120'
     alert_rule_test:
       - eval_time: 20m
-        alertname: AgentsCloudPreviewCertificateExpiring
+        alertname: ShapeboxPreviewCertificateExpiring
         exp_alerts: []
       - eval_time: 21m
-        alertname: AgentsCloudPreviewCertificateExpiring
+        alertname: ShapeboxPreviewCertificateExpiring
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "The preview TLS certificate expires in under 21 days"
               description: "The certificate the preview gateway serves expires in 20d 23h 49m 0s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxpreviewcertificateexpiring"
       - eval_time: 21m
-        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        alertname: ShapeboxPreviewCertificateExpiryCritical
         exp_alerts: []
 
   # A renewal reloaded: the remaining time steps up from 6 days to 89 days
   # and both expiry alerts resolve.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_preview_certificate_remaining_seconds{job="shapebox-control-plane",instance="cp"}'
         values: '518400x40 7689600x20'
     alert_rule_test:
       - eval_time: 19m
-        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        alertname: ShapeboxPreviewCertificateExpiryCritical
         exp_alerts:
           - exp_labels:
               severity: critical
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "The preview TLS certificate expires in under 7 days"
               description: "The certificate the preview gateway serves expires in 6d 0h 0m 0s. Every preview stops when it does. Renew it now."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxpreviewcertificateexpiring"
       - eval_time: 25m
-        alertname: AgentsCloudPreviewCertificateExpiring
+        alertname: ShapeboxPreviewCertificateExpiring
         exp_alerts: []
       - eval_time: 25m
-        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        alertname: ShapeboxPreviewCertificateExpiryCritical
         exp_alerts: []
 
   # Refused changed files: pending for 15 minutes, then a warning. A refusal
   # that clears within 15 minutes (a renewal written in two steps) is quiet.
   - interval: 30s
     input_series:
-      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp"}'
+      - series: 'shapebox_preview_certificate_reload_failing{job="shapebox-control-plane",instance="cp"}'
         values: '0x10 1x40'
-      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="brief"}'
+      - series: 'shapebox_preview_certificate_reload_failing{job="shapebox-control-plane",instance="brief"}'
         values: '0x10 1x20 0x20'
     alert_rule_test:
       - eval_time: 20m
-        alertname: AgentsCloudPreviewCertificateReloadFailing
+        alertname: ShapeboxPreviewCertificateReloadFailing
         exp_alerts: []
       - eval_time: 21m
-        alertname: AgentsCloudPreviewCertificateReloadFailing
+        alertname: ShapeboxPreviewCertificateReloadFailing
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: cp
             exp_annotations:
               summary: "The preview gateway refuses its changed TLS files"
               description: "The preview certificate or key on disk changed but fails a startup check, so the gateway still serves the previous certificate. The control-plane log names the check."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificatereloadfailing"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxpreviewcertificatereloadfailing"
       - eval_time: 25m
-        alertname: AgentsCloudPreviewCertificateExpiring
+        alertname: ShapeboxPreviewCertificateExpiring
         exp_alerts: []
 
   # OPS-12 O2. Unset threshold (NaN): a very large outbox never fires.
@@ -726,35 +726,35 @@ tests:
   # ignoring(table) drops the table label from the result.
   - interval: 5m
     input_series:
-      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="unset",table="outbox_events"}'
+      - series: 'shapebox_database_table_bytes{job="shapebox-control-plane",instance="unset",table="outbox_events"}'
         values: '1e15x30'
-      - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="unset"}'
+      - series: 'shapebox_outbox_alert_table_bytes{job="shapebox-control-plane",instance="unset"}'
         values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
-      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="below",table="outbox_events"}'
+      - series: 'shapebox_database_table_bytes{job="shapebox-control-plane",instance="below",table="outbox_events"}'
         values: '1073741824x30'
-      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="below",table="machine_runtime_observations"}'
+      - series: 'shapebox_database_table_bytes{job="shapebox-control-plane",instance="below",table="machine_runtime_observations"}'
         values: '1e15x30'
-      - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="below"}'
+      - series: 'shapebox_outbox_alert_table_bytes{job="shapebox-control-plane",instance="below"}'
         values: '1073741824x30'
-      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="above",table="outbox_events"}'
+      - series: 'shapebox_database_table_bytes{job="shapebox-control-plane",instance="above",table="outbox_events"}'
         values: '2147483648x30'
-      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="above",table="machine_runtime_observations"}'
+      - series: 'shapebox_database_table_bytes{job="shapebox-control-plane",instance="above",table="machine_runtime_observations"}'
         values: '1x30'
-      - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="above"}'
+      - series: 'shapebox_outbox_alert_table_bytes{job="shapebox-control-plane",instance="above"}'
         values: '1073741824x30'
     alert_rule_test:
       - eval_time: 55m
-        alertname: AgentsCloudOutboxTableLarge
+        alertname: ShapeboxOutboxTableLarge
         exp_alerts: []
       - eval_time: 2h
-        alertname: AgentsCloudOutboxTableLarge
+        alertname: ShapeboxOutboxTableLarge
         exp_alerts:
           - exp_labels:
               severity: warning
               component: control-plane
-              job: agents-cloud-control-plane
+              job: shapebox-control-plane
               instance: above
             exp_annotations:
               summary: "The outbox table is larger than the configured threshold"
               description: "outbox_events holds 2GiB with indexes, above outbox_alert_table_bytes for an hour. Nothing prunes it yet; plan database space or retention (OPS-12)."
-              runbook_url: "docs/runbooks/alerts.md#agentscloudoutboxtablelarge"
+              runbook_url: "docs/runbooks/alerts.md#shapeboxoutboxtablelarge"

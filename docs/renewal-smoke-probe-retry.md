@@ -555,7 +555,7 @@ change is visible in the receipt, as the #596 review asked, not silent.
   - on accepting a receipt with `allow_retry`, it logs
     `Qualification accepted after allow-probe retry: stage=<stage> first_exit=<n> first_timed_out=<bool>`;
   - it adds the counter
-    `agents_cloud_node_qualification_allow_retries_total{stage,result}`
+    `shapebox_node_qualification_allow_retries_total{stage,result}`
     (the result is `accepted` or `failed`).
 - **CP:** the record is stored in `node_qualifications.receipt`, and no CP
   code change is needed to keep it. A per-node rate of retried acceptances

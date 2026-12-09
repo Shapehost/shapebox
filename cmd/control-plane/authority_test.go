@@ -97,25 +97,25 @@ func TestAuthorityMetricsFromLoadedCA(t *testing.T) {
 	m := clockedMetrics(t, &now)
 	m.authority.set(a.state)
 	v := exposition(t, m)
-	if got := gaugeValue(t, v, "agents_cloud_node_ca_not_after_timestamp_seconds"); got != float64(a.notAfter.Unix()) {
+	if got := gaugeValue(t, v, "shapebox_node_ca_not_after_timestamp_seconds"); got != float64(a.notAfter.Unix()) {
 		t.Fatalf("not_after = %v, want %d (seconds)", got, a.notAfter.Unix())
 	}
-	if got := gaugeValue(t, v, "agents_cloud_node_ca_remaining_seconds"); got != (59 * day).Seconds() {
+	if got := gaugeValue(t, v, "shapebox_node_ca_remaining_seconds"); got != (59 * day).Seconds() {
 		t.Fatalf("remaining = %v, want %v (seconds)", got, (59 * day).Seconds())
 	}
-	if got := gaugeValue(t, v, "agents_cloud_node_ca_can_issue_node_certificate"); got != 1 {
+	if got := gaugeValue(t, v, "shapebox_node_ca_can_issue_node_certificate"); got != 1 {
 		t.Fatalf("can_issue = %v, want 1", got)
 	}
 	// Remaining follows the injected clock at scrape time, without a refresh.
 	now = now.Add(10 * day)
-	if got := gaugeValue(t, exposition(t, m), "agents_cloud_node_ca_remaining_seconds"); got != (49 * day).Seconds() {
+	if got := gaugeValue(t, exposition(t, m), "shapebox_node_ca_remaining_seconds"); got != (49 * day).Seconds() {
 		t.Fatalf("remaining after 10 days = %v, want %v", got, (49 * day).Seconds())
 	}
 	sum := sha256.Sum256(a.caPEM)
 	caHash := hex.EncodeToString(sum[:])
 	for _, key := range []string{
-		`agents_cloud_authority_key_info{authority="node_ca",sha256_prefix="` + caHash[:12] + `"}`,
-		`agents_cloud_authority_key_info{authority="execution_signing",sha256_prefix="` + a.keyID[:12] + `"}`,
+		`shapebox_authority_key_info{authority="node_ca",sha256_prefix="` + caHash[:12] + `"}`,
+		`shapebox_authority_key_info{authority="execution_signing",sha256_prefix="` + a.keyID[:12] + `"}`,
 	} {
 		if got := gaugeValue(t, v, key); got != 1 {
 			t.Fatalf("%s = %v", key, got)
@@ -148,10 +148,10 @@ func TestAuthorityCoverBoundary(t *testing.T) {
 		m := clockedMetrics(t, &now)
 		m.authority.set(a.state)
 		v := exposition(t, m)
-		if got := gaugeValue(t, v, "agents_cloud_node_ca_remaining_seconds"); got != c.remaining {
+		if got := gaugeValue(t, v, "shapebox_node_ca_remaining_seconds"); got != c.remaining {
 			t.Errorf("%s: remaining = %v, want %v", c.name, got, c.remaining)
 		}
-		if got := gaugeValue(t, v, "agents_cloud_node_ca_can_issue_node_certificate"); got != c.canIssue {
+		if got := gaugeValue(t, v, "shapebox_node_ca_can_issue_node_certificate"); got != c.canIssue {
 			t.Errorf("%s: can_issue = %v, want %v", c.name, got, c.canIssue)
 		}
 		// The gauge is the issuer's own rule.
@@ -168,7 +168,7 @@ var alertExpr = regexp.MustCompile(`^([a-z_]+) (<|==) ([0-9]+(?: \* [0-9]+)*)$`)
 
 func authorityAlertsFiring(t *testing.T, rules []rulecheck.Rule, values map[string]float64) []string {
 	t.Helper()
-	return alertsFiring(t, rules, values, "AgentsCloudNodeCA")
+	return alertsFiring(t, rules, values, "ShapeboxNodeCA")
 }
 
 // alertsFiring evaluates the rules whose name starts with prefix.
@@ -214,13 +214,13 @@ func TestAuthorityAlertRulesOnExportedValues(t *testing.T) {
 		{"fresh CA", a.state, a.created, ""},
 		{"61 days left", a.state, a.notAfter.Add(-61 * day), ""},
 		{"exactly 60 days left", a.state, a.notAfter.Add(-60 * day), ""},
-		{"59 days left", a.state, a.notAfter.Add(-59 * day), "AgentsCloudNodeCAExpiring"},
-		{"exactly 14 days left", a.state, a.notAfter.Add(-14 * day), "AgentsCloudNodeCAExpiring"},
-		{"13 days left", a.state, a.notAfter.Add(-13 * day), "AgentsCloudNodeCAExpiring AgentsCloudNodeCAExpiryCritical"},
-		{"just covers a certificate", a.state, a.notAfter.Add(-time.Hour - time.Second), "AgentsCloudNodeCAExpiring AgentsCloudNodeCAExpiryCritical"},
-		{"past cover", a.state, a.notAfter.Add(-time.Hour), "AgentsCloudNodeCAExpiring AgentsCloudNodeCAExpiryCritical AgentsCloudNodeCACannotIssue"},
-		{"expired", a.state, a.notAfter.Add(day), "AgentsCloudNodeCAExpiring AgentsCloudNodeCAExpiryCritical AgentsCloudNodeCACannotIssue"},
-		{"not yet valid", a.state, a.created.Add(-time.Hour), "AgentsCloudNodeCACannotIssue"},
+		{"59 days left", a.state, a.notAfter.Add(-59 * day), "ShapeboxNodeCAExpiring"},
+		{"exactly 14 days left", a.state, a.notAfter.Add(-14 * day), "ShapeboxNodeCAExpiring"},
+		{"13 days left", a.state, a.notAfter.Add(-13 * day), "ShapeboxNodeCAExpiring ShapeboxNodeCAExpiryCritical"},
+		{"just covers a certificate", a.state, a.notAfter.Add(-time.Hour - time.Second), "ShapeboxNodeCAExpiring ShapeboxNodeCAExpiryCritical"},
+		{"past cover", a.state, a.notAfter.Add(-time.Hour), "ShapeboxNodeCAExpiring ShapeboxNodeCAExpiryCritical ShapeboxNodeCACannotIssue"},
+		{"expired", a.state, a.notAfter.Add(day), "ShapeboxNodeCAExpiring ShapeboxNodeCAExpiryCritical ShapeboxNodeCACannotIssue"},
+		{"not yet valid", a.state, a.created.Add(-time.Hour), "ShapeboxNodeCACannotIssue"},
 		{"no node CA configured", authorityState{executionKeyID: a.keyID}, a.notAfter, ""},
 	} {
 		now := c.at
@@ -232,7 +232,7 @@ func TestAuthorityAlertRulesOnExportedValues(t *testing.T) {
 	}
 	n := 0
 	for _, r := range rules {
-		if strings.HasPrefix(r.Alert, "AgentsCloudNodeCA") {
+		if strings.HasPrefix(r.Alert, "ShapeboxNodeCA") {
 			n++
 		}
 	}
@@ -251,7 +251,7 @@ func TestAuthorityMetricsWithoutNodeCA(t *testing.T) {
 			m.authority.set(*s)
 		}
 		v := exposition(t, m)
-		for _, name := range []string{"agents_cloud_node_ca_not_after_timestamp_seconds", "agents_cloud_node_ca_remaining_seconds", "agents_cloud_node_ca_can_issue_node_certificate"} {
+		for _, name := range []string{"shapebox_node_ca_not_after_timestamp_seconds", "shapebox_node_ca_remaining_seconds", "shapebox_node_ca_can_issue_node_certificate"} {
 			if got := gaugeValue(t, v, name); !math.IsNaN(got) {
 				t.Fatalf("%s = %v without a node CA, want NaN", name, got)
 			}
@@ -262,7 +262,7 @@ func TestAuthorityMetricsWithoutNodeCA(t *testing.T) {
 			}
 		}
 	}
-	if gaugeValue(t, exposition(t, m), `agents_cloud_authority_key_info{authority="execution_signing",sha256_prefix="abababababab"}`) != 1 {
+	if gaugeValue(t, exposition(t, m), `shapebox_authority_key_info{authority="execution_signing",sha256_prefix="abababababab"}`) != 1 {
 		t.Fatal("execution key info missing")
 	}
 	if len(authorityWarnings(authorityState{}, now)) != 0 {
@@ -279,15 +279,15 @@ func TestAuthorityMetricsReplacedOnReload(t *testing.T) {
 	m := clockedMetrics(t, &now)
 	var log bytes.Buffer
 	reportAuthority(&log, m, first.state, now)
-	if gaugeValue(t, exposition(t, m), "agents_cloud_node_ca_not_after_timestamp_seconds") != float64(first.notAfter.Unix()) {
+	if gaugeValue(t, exposition(t, m), "shapebox_node_ca_not_after_timestamp_seconds") != float64(first.notAfter.Unix()) {
 		t.Fatal("first CA not exported")
 	}
 	reportAuthority(&log, m, second.state, now)
 	v := exposition(t, m)
-	if got := gaugeValue(t, v, "agents_cloud_node_ca_not_after_timestamp_seconds"); got != float64(second.notAfter.Unix()) {
+	if got := gaugeValue(t, v, "shapebox_node_ca_not_after_timestamp_seconds"); got != float64(second.notAfter.Unix()) {
 		t.Fatalf("not_after after reload = %v, want %d", got, second.notAfter.Unix())
 	}
-	if got := gaugeValue(t, v, "agents_cloud_node_ca_remaining_seconds"); got != second.notAfter.Sub(now).Seconds() {
+	if got := gaugeValue(t, v, "shapebox_node_ca_remaining_seconds"); got != second.notAfter.Sub(now).Seconds() {
 		t.Fatalf("remaining after reload = %v", got)
 	}
 	oldSum := sha256.Sum256(first.caPEM)
@@ -297,8 +297,8 @@ func TestAuthorityMetricsReplacedOnReload(t *testing.T) {
 			t.Fatalf("stale info series after reload: %s", key)
 		}
 	}
-	gaugeValue(t, v, `agents_cloud_authority_key_info{authority="node_ca",sha256_prefix="`+hex.EncodeToString(newSum[:])[:12]+`"}`)
-	gaugeValue(t, v, `agents_cloud_authority_key_info{authority="execution_signing",sha256_prefix="`+second.keyID[:12]+`"}`)
+	gaugeValue(t, v, `shapebox_authority_key_info{authority="node_ca",sha256_prefix="`+hex.EncodeToString(newSum[:])[:12]+`"}`)
+	gaugeValue(t, v, `shapebox_authority_key_info{authority="execution_signing",sha256_prefix="`+second.keyID[:12]+`"}`)
 	// The first CA had 42 days left at now, the second about ten months.
 	if lines := strings.Count(log.String(), "\n"); lines != 1 || !strings.Contains(log.String(), "expires in 42 days") {
 		t.Fatalf("startup log %q, want one warning for the first CA only", log.String())

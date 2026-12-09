@@ -30,8 +30,8 @@ from pathlib import Path
 STEP_RE = re.compile(r"^L(\d+)$")
 TENANT_RE = re.compile(r"^t(\d+)$")
 CAPACITY_REFUSAL = "api_no_capacity"
-HTTP_FAMILY = "agents_cloud_http_request_duration_seconds"
-RSS_METRIC = "agents_cloud_process_resident_memory_bytes"
+HTTP_FAMILY = "shapebox_http_request_duration_seconds"
+RSS_METRIC = "shapebox_process_resident_memory_bytes"
 MACHINES_MARGIN = 0.75
 LATENCY_MARGIN = 2.0
 RSS_ALERT_MARGIN = 1.5

@@ -247,7 +247,7 @@ func recordRun(t *testing.T, dir string) {
 	}
 	now := time.Now().UTC()
 	for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
-		rec.Sample(Sample{Time: now.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"agents_cloud_capacity_reserved_machines": 0}})
+		rec.Sample(Sample{Time: now.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": 0}})
 	}
 	rec.Event(Event{Time: now, Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1})
 	rec.Close()

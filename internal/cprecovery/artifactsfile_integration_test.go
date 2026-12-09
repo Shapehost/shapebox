@@ -60,7 +60,7 @@ func TestBackupFailsWhenArtifactsDoNotReadBack(t *testing.T) {
 		t.Fatalf("status file does not report the backup failure: %v %s", err, status)
 	}
 	prom, _ := os.ReadFile(textfile)
-	for _, want := range []string{"agents_cloud_backup_last_run_success 0\n", "agents_cloud_backup_verified_backups 0\n"} {
+	for _, want := range []string{"shapebox_backup_last_run_success 0\n", "shapebox_backup_verified_backups 0\n"} {
 		if !bytes.Contains(prom, []byte(want)) {
 			t.Fatal("textfile lacks", want, string(prom))
 		}

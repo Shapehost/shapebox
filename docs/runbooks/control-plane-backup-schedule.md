@@ -197,14 +197,14 @@ schedule. Those older entries are the ones the existing bundle can still
 restore by takeover, so export the keys again before `retention.daily`
 days pass. Fenced restores never need a bundle.
 
-The textfile carries `agents_cloud_backup_key_identity_check_configured`
-and `agents_cloud_backup_key_identity_unexported`, and
-[`AgentsCloudBackupKeyIdentityUnexported`](alerts.md#agentscloudbackupkeyidentityunexported)
+The textfile carries `shapebox_backup_key_identity_check_configured`
+and `shapebox_backup_key_identity_unexported`, and
+[`ShapeboxBackupKeyIdentityUnexported`](alerts.md#shapeboxbackupkeyidentityunexported)
 fires on the second. Without the setting, `status.json` has no
 `key_identity` and both gauges read 0. A release without this setting refuses a schedule
 configuration that names it, because unknown fields are refused: that run
 takes no backup at all, writes no status or textfile, and
-`AgentsCloudBackupNotRunning` and `AgentsCloudBackupStale` fire after 26 hours. Update
+`ShapeboxBackupNotRunning` and `ShapeboxBackupStale` fire after 26 hours. Update
 the release before you add the field, and remove the field before you roll
 the control-plane host back to a release without it.
 
@@ -264,7 +264,7 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   is not ranked, so it cannot hold the newest place and mask the staleness
   alert. It is never deleted, is counted as `future_dated` in `status.json`,
   is logged as `retention_future_snapshot` and raises
-  `AgentsCloudBackupRetentionIncomplete`. Fix the clock, then move the entry
+  `ShapeboxBackupRetentionIncomplete`. Fix the clock, then move the entry
   out of the backup root once newer backups exist.
 - **Incomplete entries** (no valid record: failed or interrupted attempts)
   older than the newest verified entry are deleted. Newer ones, the failures
@@ -277,7 +277,7 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   backup's own, or whose `verification.json` is present but no longer a
   private single-link file (for example hard-linked into a staging
   directory by an off-site hook: copy, don't link). They are counted and raise
-  `AgentsCloudBackupRetentionIncomplete`.
+  `ShapeboxBackupRetentionIncomplete`.
 - **Bounded and logged.** At most `max_deletions_per_run` entries are
   deleted per run; the rest are reported as `deferred` and deleted by later
   runs. Each deletion removes `verification.json` first (so a half-deleted
@@ -313,7 +313,7 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
   itself (for example with `logger`).
 - A failure or timeout does not fail the backup. It is recorded in
   `status.json` (`offsite.result`, `exit_code`) and drives
-  `AgentsCloudBackupOffsiteStale`.
+  `ShapeboxBackupOffsiteStale`.
 - Local retention does not wait for the off-site copy, and the destination's
   retention is the hook's and the destination's business.
 - The shipped unit allows network access through `RestrictAddressFamilies`;

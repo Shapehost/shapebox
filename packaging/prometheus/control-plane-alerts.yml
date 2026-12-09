@@ -1,17 +1,17 @@
-# agents-cloud alerting minimum: control plane (OPS-04).
+# Shapebox alerting minimum: control plane (OPS-04).
 #
 # Scrape the control-plane metrics listener ("metrics": {"listen": ...}) with
-# job="agents-cloud-control-plane". Every rule links to a section of
+# job="shapebox-control-plane". Every rule links to a section of
 # docs/runbooks/alerts.md; prefix runbook_url with your repository URL if your
 # Alertmanager templates need an absolute link.
 #
 # Checked by TestControlPlaneAlertRules (cmd/control-plane): every metric and
 # label referenced here must be registered by the control plane.
 groups:
-  - name: agents-cloud-control-plane
+  - name: shapebox-control-plane
     rules:
-      - alert: AgentsCloudControlPlaneDown
-        expr: up{job="agents-cloud-control-plane"} == 0 or absent(up{job="agents-cloud-control-plane"})
+      - alert: ShapeboxControlPlaneDown
+        expr: up{job="shapebox-control-plane"} == 0 or absent(up{job="shapebox-control-plane"})
         for: 2m
         labels:
           severity: critical
@@ -19,10 +19,10 @@ groups:
         annotations:
           summary: "Control-plane metrics are not being scraped"
           description: "The control plane is down, not started (for example refused on schema drift or an unreachable database at startup), or its metrics listener is unreachable."
-          runbook_url: docs/runbooks/alerts.md#agentscloudcontrolplanedown
+          runbook_url: docs/runbooks/alerts.md#shapeboxcontrolplanedown
 
-      - alert: AgentsCloudDatabaseSnapshotStale
-        expr: time() - agents_cloud_observability_snapshot_timestamp_seconds > 180
+      - alert: ShapeboxDatabaseSnapshotStale
+        expr: time() - shapebox_observability_snapshot_timestamp_seconds > 180
         for: 2m
         labels:
           severity: critical
@@ -30,10 +30,10 @@ groups:
         annotations:
           summary: "The control plane has not read PostgreSQL for over 3 minutes"
           description: "The 30 s read-only aggregate snapshot has not succeeded for {{ $value | humanizeDuration }}. PostgreSQL is unreachable or too slow; every other database-derived gauge is frozen."
-          runbook_url: docs/runbooks/alerts.md#agentsclouddatabasesnapshotstale
+          runbook_url: docs/runbooks/alerts.md#shapeboxdatabasesnapshotstale
 
-      - alert: AgentsCloudDatabaseReadOnly
-        expr: agents_cloud_database_read_only == 1
+      - alert: ShapeboxDatabaseReadOnly
+        expr: shapebox_database_read_only == 1
         for: 2m
         labels:
           severity: critical
@@ -41,10 +41,10 @@ groups:
         annotations:
           summary: "PostgreSQL refuses writes"
           description: "The control plane's database session is in recovery or defaults transactions to read-only, so every mutation fails while reads (and the metrics snapshot) still succeed."
-          runbook_url: docs/runbooks/alerts.md#agentsclouddatabasereadonly
+          runbook_url: docs/runbooks/alerts.md#shapeboxdatabasereadonly
 
-      - alert: AgentsCloudBackgroundLoopFailing
-        expr: increase(agents_cloud_background_loop_failures_total[15m]) > 2
+      - alert: ShapeboxBackgroundLoopFailing
+        expr: increase(shapebox_background_loop_failures_total[15m]) > 2
         for: 5m
         labels:
           severity: warning
@@ -52,13 +52,13 @@ groups:
         annotations:
           summary: "Control-plane background loop {{ $labels.loop }} is failing"
           description: "{{ $labels.loop }} failed {{ $value | humanize }} times in 15 minutes (every loop runs every 30 s; one transient failure does not fire)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudbackgroundloopfailing
+          runbook_url: docs/runbooks/alerts.md#shapeboxbackgroundloopfailing
 
-      - alert: AgentsCloudAPIErrorRateHigh
+      - alert: ShapeboxAPIErrorRateHigh
         expr: |
-          sum by (job, instance) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m]))
-            / sum by (job, instance) (rate(agents_cloud_http_requests_total[5m])) > 0.05
-          and sum by (job, instance) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m])) > 0.02
+          sum by (job, instance) (rate(shapebox_http_requests_total{status_class="5xx"}[5m]))
+            / sum by (job, instance) (rate(shapebox_http_requests_total[5m])) > 0.05
+          and sum by (job, instance) (rate(shapebox_http_requests_total{status_class="5xx"}[5m])) > 0.02
         for: 10m
         labels:
           severity: warning
@@ -66,13 +66,13 @@ groups:
         annotations:
           summary: "Over 5% of control-plane API requests answer 5xx"
           description: "5xx ratio {{ $value | humanizePercentage }} over 5 minutes."
-          runbook_url: docs/runbooks/alerts.md#agentscloudapierrorratehigh
+          runbook_url: docs/runbooks/alerts.md#shapeboxapierrorratehigh
 
-      - alert: AgentsCloudAPIErrorRateCritical
+      - alert: ShapeboxAPIErrorRateCritical
         expr: |
-          sum by (job, instance) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m]))
-            / sum by (job, instance) (rate(agents_cloud_http_requests_total[5m])) > 0.25
-          and sum by (job, instance) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m])) > 0.1
+          sum by (job, instance) (rate(shapebox_http_requests_total{status_class="5xx"}[5m]))
+            / sum by (job, instance) (rate(shapebox_http_requests_total[5m])) > 0.25
+          and sum by (job, instance) (rate(shapebox_http_requests_total{status_class="5xx"}[5m])) > 0.1
         for: 5m
         labels:
           severity: critical
@@ -80,10 +80,10 @@ groups:
         annotations:
           summary: "Over 25% of control-plane API requests answer 5xx"
           description: "5xx ratio {{ $value | humanizePercentage }} over 5 minutes."
-          runbook_url: docs/runbooks/alerts.md#agentscloudapierrorratehigh
+          runbook_url: docs/runbooks/alerts.md#shapeboxapierrorratehigh
 
-      - alert: AgentsCloudFleetNodeHeartbeatStale
-        expr: agents_cloud_nodes_heartbeat_stale > 0
+      - alert: ShapeboxFleetNodeHeartbeatStale
+        expr: shapebox_nodes_heartbeat_stale > 0
         for: 5m
         labels:
           severity: critical
@@ -91,10 +91,10 @@ groups:
         annotations:
           summary: "{{ $value }} non-revoked node(s) have not heartbeated for 2 minutes"
           description: "A node agent is down, crash-looping, partitioned from the control plane or refused (for example with an expired certificate). The node is no longer Ready."
-          runbook_url: docs/runbooks/alerts.md#agentscloudfleetnodeheartbeatstale
+          runbook_url: docs/runbooks/alerts.md#shapeboxfleetnodeheartbeatstale
 
-      - alert: AgentsCloudFleetNodeCertificateExpiring
-        expr: agents_cloud_nodes_certificate_min_remaining_seconds < 600
+      - alert: ShapeboxFleetNodeCertificateExpiring
+        expr: shapebox_nodes_certificate_min_remaining_seconds < 600
         for: 2m
         labels:
           severity: critical
@@ -102,13 +102,13 @@ groups:
         annotations:
           summary: "A node certificate expires in under 10 minutes (or has expired)"
           description: "Smallest remaining node certificate lifetime is {{ $value | humanizeDuration }}. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
-          runbook_url: docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring
+          runbook_url: docs/runbooks/alerts.md#shapeboxfleetnodecertificateexpiring
 
       # OPS-05 K0: shapebox node-ca-init makes a 3-year node CA (1 year before K3) and
       # nothing rotates it yet. 60 days leaves time to plan the re-enrollment
-      # (docs/runbooks/alerts.md#agentscloudnodecaexpiring).
-      - alert: AgentsCloudNodeCAExpiring
-        expr: agents_cloud_node_ca_remaining_seconds < 60 * 86400
+      # (docs/runbooks/alerts.md#shapeboxnodecaexpiring).
+      - alert: ShapeboxNodeCAExpiring
+        expr: shapebox_node_ca_remaining_seconds < 60 * 86400
         for: 10m
         labels:
           severity: warning
@@ -116,10 +116,10 @@ groups:
         annotations:
           summary: "The node CA expires in under 60 days"
           description: "The node CA expires in {{ $value | humanizeDuration }}. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodecaexpiring
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodecaexpiring
 
-      - alert: AgentsCloudNodeCAExpiryCritical
-        expr: agents_cloud_node_ca_remaining_seconds < 14 * 86400
+      - alert: ShapeboxNodeCAExpiryCritical
+        expr: shapebox_node_ca_remaining_seconds < 14 * 86400
         for: 10m
         labels:
           severity: critical
@@ -127,12 +127,12 @@ groups:
         annotations:
           summary: "The node CA expires in under 14 days"
           description: "The node CA expires in {{ $value | humanizeDuration }}. One hour before that enrollment, certificate rotation and recovery stop and the whole fleet drops off. Start the replacement now."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodecaexpiring
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodecaexpiring
 
       # Page: the issuer already refuses, so every node drops off as its
       # one-hour certificate expires.
-      - alert: AgentsCloudNodeCACannotIssue
-        expr: agents_cloud_node_ca_can_issue_node_certificate == 0
+      - alert: ShapeboxNodeCACannotIssue
+        expr: shapebox_node_ca_can_issue_node_certificate == 0
         for: 1m
         labels:
           severity: critical
@@ -140,14 +140,14 @@ groups:
         annotations:
           summary: "The node CA can no longer issue node certificates: fleet outage within an hour"
           description: "The loaded node CA is not valid for a full one-hour node certificate from now (it expires within the hour, has expired, or is not yet valid). Enrollment, certificate rotation and expired-certificate recovery all fail; each node is refused when its current certificate expires."
-          runbook_url: docs/runbooks/alerts.md#agentscloudnodecacannotissue
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodecacannotissue
 
       # SEC-74: the preview gateway re-reads its wildcard certificate every
       # minute. An ACME certificate lasts about 90 days and renews around 30
       # days before expiry, so 21 days left means renewal has failed
-      # (docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring).
-      - alert: AgentsCloudPreviewCertificateExpiring
-        expr: agents_cloud_preview_certificate_remaining_seconds < 21 * 86400
+      # (docs/runbooks/alerts.md#shapeboxpreviewcertificateexpiring).
+      - alert: ShapeboxPreviewCertificateExpiring
+        expr: shapebox_preview_certificate_remaining_seconds < 21 * 86400
         for: 10m
         labels:
           severity: warning
@@ -155,10 +155,10 @@ groups:
         annotations:
           summary: "The preview TLS certificate expires in under 21 days"
           description: "The certificate the preview gateway serves expires in {{ $value | humanizeDuration }}. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
-          runbook_url: docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring
+          runbook_url: docs/runbooks/alerts.md#shapeboxpreviewcertificateexpiring
 
-      - alert: AgentsCloudPreviewCertificateExpiryCritical
-        expr: agents_cloud_preview_certificate_remaining_seconds < 7 * 86400
+      - alert: ShapeboxPreviewCertificateExpiryCritical
+        expr: shapebox_preview_certificate_remaining_seconds < 7 * 86400
         for: 10m
         labels:
           severity: critical
@@ -166,12 +166,12 @@ groups:
         annotations:
           summary: "The preview TLS certificate expires in under 7 days"
           description: "The certificate the preview gateway serves expires in {{ $value | humanizeDuration }}. Every preview stops when it does. Renew it now."
-          runbook_url: docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring
+          runbook_url: docs/runbooks/alerts.md#shapeboxpreviewcertificateexpiring
 
       # A renewal written in two steps (certificate, then key) is refused
       # until both files match, so allow 15 minutes before warning.
-      - alert: AgentsCloudPreviewCertificateReloadFailing
-        expr: agents_cloud_preview_certificate_reload_failing == 1
+      - alert: ShapeboxPreviewCertificateReloadFailing
+        expr: shapebox_preview_certificate_reload_failing == 1
         for: 15m
         labels:
           severity: warning
@@ -179,10 +179,10 @@ groups:
         annotations:
           summary: "The preview gateway refuses its changed TLS files"
           description: "The preview certificate or key on disk changed but fails a startup check, so the gateway still serves the previous certificate. The control-plane log names the check."
-          runbook_url: docs/runbooks/alerts.md#agentscloudpreviewcertificatereloadfailing
+          runbook_url: docs/runbooks/alerts.md#shapeboxpreviewcertificatereloadfailing
 
-      - alert: AgentsCloudFleetNodeRevoked
-        expr: delta(agents_cloud_nodes{state="Revoked"}[15m]) > 0
+      - alert: ShapeboxFleetNodeRevoked
+        expr: delta(shapebox_nodes{state="Revoked"}[15m]) > 0
         for: 1m
         labels:
           severity: warning
@@ -190,12 +190,12 @@ groups:
         annotations:
           summary: "A node was revoked in the last 15 minutes"
           description: "Confirm the revocation was intended. Its agent stops (exit 77) and its checkpoint holds cannot be released by the node any more."
-          runbook_url: docs/runbooks/alerts.md#agentscloudfleetnoderevoked
+          runbook_url: docs/runbooks/alerts.md#shapeboxfleetnoderevoked
 
-      - alert: AgentsCloudFleetNodeNotReady
+      - alert: ShapeboxFleetNodeNotReady
         expr: |
-          sum by (job, instance) (agents_cloud_nodes{state="Validating"})
-            - sum by (job, instance) (agents_cloud_nodes_heartbeat_stale) > 0
+          sum by (job, instance) (shapebox_nodes{state="Validating"})
+            - sum by (job, instance) (shapebox_nodes_heartbeat_stale) > 0
         for: 30m
         labels:
           severity: warning
@@ -203,10 +203,10 @@ groups:
         annotations:
           summary: "{{ $value }} heartbeating node(s) have not been Ready for 30 minutes"
           description: "The node heartbeats but its qualification is missing, expired or awaiting recovery, or its artifact policy is not approved."
-          runbook_url: docs/runbooks/alerts.md#agentscloudfleetnodenotready
+          runbook_url: docs/runbooks/alerts.md#shapeboxfleetnodenotready
 
-      - alert: AgentsCloudFleetHostStackUnsanctioned
-        expr: sum by (job, instance) (agents_cloud_nodes_host_stack{state=~"changed|unverified|other"}) > 0
+      - alert: ShapeboxFleetHostStackUnsanctioned
+        expr: sum by (job, instance) (shapebox_nodes_host_stack{state=~"changed|unverified|other"}) > 0
         for: 5m
         labels:
           severity: warning
@@ -214,10 +214,10 @@ groups:
         annotations:
           summary: "{{ $value }} node(s) report a changed or unverified host stack"
           description: "RAM-checkpoint resumes and new suspensions are refused on these nodes (host_stack_changed / host_stack_unverified) until the stack is restored or sanctioned."
-          runbook_url: docs/runbooks/alerts.md#agentscloudfleethoststackunsanctioned
+          runbook_url: docs/runbooks/alerts.md#shapeboxfleethoststackunsanctioned
 
-      - alert: AgentsCloudCheckpointResumeFailed
-        expr: sum by (job, instance) (agents_cloud_checkpoint_resume_failures_recent) > 0
+      - alert: ShapeboxCheckpointResumeFailed
+        expr: sum by (job, instance) (shapebox_checkpoint_resume_failures_recent) > 0
         for: 1m
         labels:
           severity: warning
@@ -225,10 +225,10 @@ groups:
         annotations:
           summary: "{{ $value }} checkpoint resume failure(s) reported in the last hour"
           description: "Nodes reported typed resume failure causes (CKP-12). The machines keep their checkpoints; an operator decides the recovery."
-          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointresumefailed
+          runbook_url: docs/runbooks/alerts.md#shapeboxcheckpointresumefailed
 
-      - alert: AgentsCloudMachinesNeedRecovery
-        expr: sum by (job, instance) (agents_cloud_machines{state=~"recovery_required|resume_refused"}) > 0
+      - alert: ShapeboxMachinesNeedRecovery
+        expr: sum by (job, instance) (shapebox_machines{state=~"recovery_required|resume_refused"}) > 0
         for: 10m
         labels:
           severity: warning
@@ -236,10 +236,10 @@ groups:
         annotations:
           summary: "{{ $value }} machine(s) are recovery_required or resume_refused"
           description: "These machines wait for an explicit, typed operator recovery; nothing retries them automatically."
-          runbook_url: docs/runbooks/alerts.md#agentscloudmachinesneedrecovery
+          runbook_url: docs/runbooks/alerts.md#shapeboxmachinesneedrecovery
 
-      - alert: AgentsCloudCheckpointRetirementStuck
-        expr: agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds > 3600
+      - alert: ShapeboxCheckpointRetirementStuck
+        expr: shapebox_checkpoint_resume_retirement_oldest_pending_age_seconds > 3600
         for: 5m
         labels:
           severity: warning
@@ -247,10 +247,10 @@ groups:
         annotations:
           summary: "A checkpoint resume retirement has been unsettled for over an hour"
           description: "The oldest admitted retirement that is neither completed nor refused is {{ $value | humanizeDuration }} old. It holds its copy budget and blocks the machine's checkpoint lifecycle (CKP-103)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointretirementstuck
+          runbook_url: docs/runbooks/alerts.md#shapeboxcheckpointretirementstuck
 
-      - alert: AgentsCloudCheckpointSuspendUnsettled
-        expr: agents_cloud_checkpoint_suspending_oldest_age_seconds > 300
+      - alert: ShapeboxCheckpointSuspendUnsettled
+        expr: shapebox_checkpoint_suspending_oldest_age_seconds > 300
         for: 1m
         labels:
           severity: warning
@@ -258,10 +258,10 @@ groups:
         annotations:
           summary: "A checkpoint has been suspending for over five minutes"
           description: "The oldest suspending checkpoint is {{ $value | humanizeDuration }} old; a suspend grant lasts 30 s. Its suspend failed after the helper's intent, so the guest may be paused and every hold stays charged (CKP-105)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointsuspendunsettled
+          runbook_url: docs/runbooks/alerts.md#shapeboxcheckpointsuspendunsettled
 
-      - alert: AgentsCloudCheckpointSuspendRecoveryRequired
-        expr: sum by (job, instance) (agents_cloud_checkpoints{state="suspend_recovery_required"}) > 0
+      - alert: ShapeboxCheckpointSuspendRecoveryRequired
+        expr: sum by (job, instance) (shapebox_checkpoints{state="suspend_recovery_required"}) > 0
         for: 1m
         labels:
           severity: warning
@@ -269,21 +269,21 @@ groups:
         annotations:
           summary: "A failed checkpoint suspend is held for recovery"
           description: "{{ $value }} checkpoint(s) are suspend_recovery_required: the helper's probe found a residue class that cannot be aborted back to running. Every hold stays charged until an operator settles it (CKP-105)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired
+          runbook_url: docs/runbooks/alerts.md#shapeboxcheckpointsuspendrecoveryrequired
 
-      - alert: AgentsCloudCheckpointSuspendAbortStuck
-        expr: sum by (job, instance) (agents_cloud_checkpoints{state="suspend_aborting"}) > 0
+      - alert: ShapeboxCheckpointSuspendAbortStuck
+        expr: sum by (job, instance) (shapebox_checkpoints{state="suspend_aborting"}) > 0
         for: 10m
         labels:
           severity: warning
           component: control-plane
         annotations:
           summary: "An admitted checkpoint suspend abort has not settled"
-          description: "{{ $value }} checkpoint(s) have been suspend_aborting for over ten minutes. The abort moved them out of suspending, so AgentsCloudCheckpointSuspendUnsettled no longer covers them; every hold stays charged until the node reports the helper's receipt or refusal (CKP-105 S4)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointsuspendabortstuck
+          description: "{{ $value }} checkpoint(s) have been suspend_aborting for over ten minutes. The abort moved them out of suspending, so ShapeboxCheckpointSuspendUnsettled no longer covers them; every hold stays charged until the node reports the helper's receipt or refusal (CKP-105 S4)."
+          runbook_url: docs/runbooks/alerts.md#shapeboxcheckpointsuspendabortstuck
 
-      - alert: AgentsCloudRevokedNodeHoldsCharged
-        expr: sum by (job, instance) (agents_cloud_storage_holds_revoked_node) > 0
+      - alert: ShapeboxRevokedNodeHoldsCharged
+        expr: sum by (job, instance) (shapebox_storage_holds_revoked_node) > 0
         for: 15m
         labels:
           severity: warning
@@ -291,10 +291,10 @@ groups:
         annotations:
           summary: "{{ $value }} checkpoint hold(s) remain on revoked nodes"
           description: "No node receipt can release these holds; they stay charged to their projects (CKP-104)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudrevokednodeholdscharged
+          runbook_url: docs/runbooks/alerts.md#shapeboxrevokednodeholdscharged
 
-      - alert: AgentsCloudCapacityDiskNearlyFull
-        expr: agents_cloud_capacity_reserved{resource="disk_mib"} / agents_cloud_capacity_allocatable{resource="disk_mib"} > 0.9
+      - alert: ShapeboxCapacityDiskNearlyFull
+        expr: shapebox_capacity_reserved{resource="disk_mib"} / shapebox_capacity_allocatable{resource="disk_mib"} > 0.9
         for: 15m
         labels:
           severity: warning
@@ -302,10 +302,10 @@ groups:
         annotations:
           summary: "Over 90% of allocatable node disk is reserved"
           description: "Reserved/allocatable disk is {{ $value | humanizePercentage }}; new machines, snapshots and checkpoints will be refused for capacity."
-          runbook_url: docs/runbooks/alerts.md#agentscloudcapacitydisknearlyfull
+          runbook_url: docs/runbooks/alerts.md#shapeboxcapacitydisknearlyfull
 
-      - alert: AgentsCloudPublicationTombstonesStranded
-        expr: sum by (job, instance) (agents_cloud_publication_tombstones_stranded) > 0
+      - alert: ShapeboxPublicationTombstonesStranded
+        expr: sum by (job, instance) (shapebox_publication_tombstones_stranded) > 0
         for: 1h
         labels:
           severity: warning
@@ -313,10 +313,10 @@ groups:
         annotations:
           summary: "{{ $value }} publication tombstone(s) are stranded"
           description: "Their collector is revoked, silent or reports another destination identity, or (with publication_collector_holders enforce) is not an eligible collector holder, so the collection hand-out will not give them out."
-          runbook_url: docs/runbooks/alerts.md#agentscloudpublicationtombstonesstranded
+          runbook_url: docs/runbooks/alerts.md#shapeboxpublicationtombstonesstranded
 
-      - alert: AgentsCloudPublicationCancellationsRefused
-        expr: sum by (job, instance) (agents_cloud_publication_cancellations_refused) > 0
+      - alert: ShapeboxPublicationCancellationsRefused
+        expr: sum by (job, instance) (shapebox_publication_cancellations_refused) > 0
         for: 1h
         labels:
           severity: warning
@@ -324,10 +324,10 @@ groups:
         annotations:
           summary: "{{ $value }} publication cancellation(s) cannot be journaled by their node"
           description: "The publications stay canceling and keep their holds until the node's publication journal shrinks."
-          runbook_url: docs/runbooks/alerts.md#agentscloudpublicationcancellationsrefused
+          runbook_url: docs/runbooks/alerts.md#shapeboxpublicationcancellationsrefused
 
-      - alert: AgentsCloudPublicationRestoreFailedTerminally
-        expr: sum by (job, instance) (agents_cloud_publication_restore_failures_terminal_recent) > 0
+      - alert: ShapeboxPublicationRestoreFailedTerminally
+        expr: sum by (job, instance) (shapebox_publication_restore_failures_terminal_recent) > 0
         for: 1m
         labels:
           severity: warning
@@ -335,10 +335,10 @@ groups:
         annotations:
           summary: "{{ $value }} publication restore(s) failed terminally in the last hour"
           description: "A publication's bytes failed their digest or pin, or its objects are missing, on 5 imports (SNP-56). The restore is released through the abort path and its operation fails with the class; the publication itself needs an operator's look."
-          runbook_url: docs/runbooks/alerts.md#agentscloudpublicationrestorefailedterminally
+          runbook_url: docs/runbooks/alerts.md#shapeboxpublicationrestorefailedterminally
 
-      - alert: AgentsCloudPublicationRestoreReleaseStuck
-        expr: agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds > 1800
+      - alert: ShapeboxPublicationRestoreReleaseStuck
+        expr: shapebox_publication_restore_terminal_unreleased_oldest_age_seconds > 1800
         for: 5m
         labels:
           severity: warning
@@ -346,13 +346,13 @@ groups:
         annotations:
           summary: "A terminally failed publication restore has waited over 30 minutes for its release"
           description: "The oldest terminal restore's automatic abort is {{ $value | humanizeDuration }} old and not released; its node has not drained and removed the import, so its reservation, staging and publication reference stay held (SNP-56)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudpublicationrestorereleasestuck
+          runbook_url: docs/runbooks/alerts.md#shapeboxpublicationrestorereleasestuck
 
       # OPS-12 O2, opt-in: the threshold is outbox_alert_table_bytes, exported
-      # as agents_cloud_outbox_alert_table_bytes. It has no default; unset, it
+      # as shapebox_outbox_alert_table_bytes. It has no default; unset, it
       # is NaN, the comparison yields no series and the rule never fires.
-      - alert: AgentsCloudOutboxTableLarge
-        expr: agents_cloud_database_table_bytes{table="outbox_events"} > ignoring(table) agents_cloud_outbox_alert_table_bytes
+      - alert: ShapeboxOutboxTableLarge
+        expr: shapebox_database_table_bytes{table="outbox_events"} > ignoring(table) shapebox_outbox_alert_table_bytes
         for: 1h
         labels:
           severity: warning
@@ -360,10 +360,10 @@ groups:
         annotations:
           summary: "The outbox table is larger than the configured threshold"
           description: "outbox_events holds {{ $value | humanize1024 }}B with indexes, above outbox_alert_table_bytes for an hour. Nothing prunes it yet; plan database space or retention (OPS-12)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudoutboxtablelarge
+          runbook_url: docs/runbooks/alerts.md#shapeboxoutboxtablelarge
 
-      - alert: AgentsCloudControlPlaneMetricsRefused
-        expr: increase(agents_cloud_metrics_series_refused_total{job="agents-cloud-control-plane"}[1h]) > 0
+      - alert: ShapeboxControlPlaneMetricsRefused
+        expr: increase(shapebox_metrics_series_refused_total{job="shapebox-control-plane"}[1h]) > 0
         for: 1m
         labels:
           severity: warning

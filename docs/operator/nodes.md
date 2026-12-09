@@ -157,8 +157,8 @@ non-zero. Then either:
 2. **Accept the leak.** Repeat the revoke with `--accept-checkpoint-hold-leak`
    (API: `"accept_checkpoint_hold_leak": true`). Use it when the node cannot
    deliver receipts any more (it died, or its agent cannot restart). The holds
-   stay charged and `AgentsCloudRevokedNodeHoldsCharged` fires
-   ([alert](../runbooks/alerts.md#agentscloudrevokednodeholdscharged)); only an
+   stay charged and `ShapeboxRevokedNodeHoldsCharged` fires
+   ([alert](../runbooks/alerts.md#shapeboxrevokednodeholdscharged)); only an
    installation teardown of the control plane removes them.
 
 A revoke with `--reason compromised` is never refused for checkpoint holds: a
@@ -421,7 +421,7 @@ Qualification awaiting explicit recovery (node-agent qualification-recover): <re
 A one-shot `node-agent heartbeat` in this state logs the second line and then
 exits 1 with `node agent failed: heartbeat accepted; qualification unavailable`.
 
-`agents_cloud_node_heartbeats_total{result="degraded"}` rises. The control
+`shapebox_node_heartbeats_total{result="degraded"}` rises. The control
 plane keeps the node `Validating`, or moves it from `Ready` to `Validating` once
 the last accepted qualification's `valid_until` passes (at most 15 minutes).
 The node gets no new launch authority until fresh qualification is accepted. The
@@ -511,7 +511,7 @@ resume never retry either.
   plane's `node_qualifications.receipt`;
 - one node-agent line:
   `Qualification accepted after allow-probe retry: stage=dns-allow first_exit=1 first_timed_out=false`;
-- `agents_cloud_node_qualification_allow_retries_total{stage,result}` rises
+- `shapebox_node_qualification_allow_retries_total{stage,result}` rises
   (`result` is `accepted`, or `failed` when the retried receipt was retained
   as a clean failure).
 
@@ -562,7 +562,7 @@ replies over 64 KiB](#control-plane-replies-over-64-kib) to other requests, and
 that cannot be retained. They now keep the agent
 running in the same way: it heartbeats every 30 s, runs lifecycle
 reconciliation, stays `Validating` (nothing is accepted, so no `valid_until`
-is set; for a malformed acceptance, see the exception below), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
+is set; for a malformed acceptance, see the exception below), raises `shapebox_node_heartbeats_total{result="degraded"}`, and
 still stops with exit 77 and `revoked.json` on a revocation, including one
 answered to the qualification request itself. None of these states launches
 new qualification work. A one-shot `node-agent heartbeat` logs the reason line,
@@ -1197,7 +1197,7 @@ successor …`. In `cut_over` the source or the successor may be active (the
 source until the restart). CAs are compared by key. Restore the previous
 configuration and restart.
 
-The gauge `agents_cloud_node_ca_rotation_phase{phase}` is 1 for the current
+The gauge `shapebox_node_ca_rotation_phase{phase}` is 1 for the current
 phase ([observability](../observability.md)). No alert uses it yet: the
 stall threshold is an open question (Q3), and no laggard gauge exists
 (`status` lists them).

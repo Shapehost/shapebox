@@ -215,7 +215,7 @@ narrows credentials.
 - **No collector holder: accept the request and alert, never fall back.** The delete request
   (tombstone) is still accepted, because it records intent and can be revoked. The tombstone
   shows `stranded_reason = no_collector_holder`, counts in the existing
-  `agents_cloud_publication_tombstones_stranded`, and its alert runbook says "grant a collector
+  `shapebox_publication_tombstones_stranded`, and its alert runbook says "grant a collector
   holder, then reassign". A reassignment with no eligible target gets `409`.
 - **Credential follow-up**: `credential_rotation_due` (`publication-retention` and a gauge)
   lists every holder row of a revoked node with `rotated_at IS NULL`, whether the row was
@@ -233,7 +233,7 @@ narrows credentials.
   in `publication-retention`. It is a `rotation_due` flag on every row of
   `shapebox user publication-holder list` (route `GET /v1/publication-credential-holders`, with a
   strict `rotation_due=true` filter), and the gauge
-  `agents_cloud_publication_credential_rotation_due`. The command is
+  `shapebox_publication_credential_rotation_due`. The command is
   `shapebox user publication-holder rotated --holder ID --confirm ID`
   (`POST /v1/publication-credential-holders/rotated`, administrators only, step-up sensitive,
   audited as `publication.holder.rotated`). It refuses a row whose node is not revoked

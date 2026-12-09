@@ -41,7 +41,7 @@ func writeRun(t *testing.T, r fakeRun) string {
 		t.Fatal(err)
 	}
 	cp := func(v float64) map[string]float64 {
-		return map[string]float64{"agents_cloud_capacity_reserved_machines": v, "agents_cloud_process_open_fds": 10}
+		return map[string]float64{"shapebox_capacity_reserved_machines": v, "shapebox_process_open_fds": 10}
 	}
 	for _, m := range r.baseline {
 		rec.Sample(Sample{Time: at(m), Target: "cp", Phase: PhaseBaseline, OK: true, Values: cp(r.baselineReserved)})

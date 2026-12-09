@@ -17,22 +17,22 @@ import (
 // OPS-12 O1: the retention table gauges carry exactly the snapshot's
 // tables, drop a series whose estimate is unknown, and are replaced by each
 // snapshot. O2: the threshold gauge is NaN until outbox_alert_table_bytes is
-// set, so AgentsCloudOutboxTableLarge cannot fire by default.
+// set, so ShapeboxOutboxTableLarge cannot fire by default.
 func TestRetentionTableMetricsAndOutboxThreshold(t *testing.T) {
 	m, err := newControlPlaneMetrics()
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := scrape(t, m)
-	if !strings.Contains(out, "agents_cloud_outbox_alert_table_bytes NaN\n") || strings.Contains(out, "agents_cloud_database_table_bytes{") {
+	if !strings.Contains(out, "shapebox_outbox_alert_table_bytes NaN\n") || strings.Contains(out, "shapebox_database_table_bytes{") {
 		t.Fatalf("before the first snapshot:\n%s", out)
 	}
 	m.setOutboxAlertTableBytes(0)
-	if out = scrape(t, m); !strings.Contains(out, "agents_cloud_outbox_alert_table_bytes NaN\n") {
+	if out = scrape(t, m); !strings.Contains(out, "shapebox_outbox_alert_table_bytes NaN\n") {
 		t.Fatalf("unset threshold is not NaN:\n%s", out)
 	}
 	m.setOutboxAlertTableBytes(1 << 30)
-	if out = scrape(t, m); !strings.Contains(out, "agents_cloud_outbox_alert_table_bytes 1.073741824e+09\n") {
+	if out = scrape(t, m); !strings.Contains(out, "shapebox_outbox_alert_table_bytes 1.073741824e+09\n") {
 		t.Fatalf("threshold not exported in bytes:\n%s", out)
 	}
 	rows, age, otherRows := 120000.0, 42.5, 3.0
@@ -43,12 +43,12 @@ func TestRetentionTableMetricsAndOutboxThreshold(t *testing.T) {
 	}}})
 	out = scrape(t, m)
 	for _, want := range []string{
-		`agents_cloud_database_table_bytes{table="outbox_events"} 5.36870912e+09` + "\n",
-		`agents_cloud_database_table_bytes{table="machine_runtime_observations"} 7.340032e+06` + "\n",
-		`agents_cloud_database_table_bytes{table="other"} 1` + "\n",
-		`agents_cloud_database_table_rows_estimated{table="outbox_events"} 120000` + "\n",
-		`agents_cloud_database_table_rows_estimated{table="other"} 3` + "\n",
-		`agents_cloud_database_table_stats_age_seconds{table="outbox_events"} 42.5` + "\n",
+		`shapebox_database_table_bytes{table="outbox_events"} 5.36870912e+09` + "\n",
+		`shapebox_database_table_bytes{table="machine_runtime_observations"} 7.340032e+06` + "\n",
+		`shapebox_database_table_bytes{table="other"} 1` + "\n",
+		`shapebox_database_table_rows_estimated{table="outbox_events"} 120000` + "\n",
+		`shapebox_database_table_rows_estimated{table="other"} 3` + "\n",
+		`shapebox_database_table_stats_age_seconds{table="outbox_events"} 42.5` + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
@@ -56,17 +56,17 @@ func TestRetentionTableMetricsAndOutboxThreshold(t *testing.T) {
 	}
 	// Never analyzed: no estimate and no age, rather than a 0 that reads as
 	// an empty table or a fresh estimate.
-	for _, absent := range []string{`agents_cloud_database_table_rows_estimated{table="machine_runtime_observations"}`, `agents_cloud_database_table_stats_age_seconds{table="machine_runtime_observations"}`} {
+	for _, absent := range []string{`shapebox_database_table_rows_estimated{table="machine_runtime_observations"}`, `shapebox_database_table_stats_age_seconds{table="machine_runtime_observations"}`} {
 		if strings.Contains(out, absent) {
 			t.Fatalf("unknown value exported as %s:\n%s", absent, out)
 		}
 	}
 	m.apply(machines.ObservabilityCounts{Tables: []machines.TableSize{{Table: "outbox_events", Bytes: 9}}}, time.Now())
 	out = scrape(t, m)
-	if !strings.Contains(out, `agents_cloud_database_table_bytes{table="outbox_events"} 9`+"\n") || strings.Contains(out, `table="machine_runtime_observations"`) || strings.Contains(out, `agents_cloud_database_table_rows_estimated{`) || strings.Contains(out, `agents_cloud_database_table_stats_age_seconds{`) {
+	if !strings.Contains(out, `shapebox_database_table_bytes{table="outbox_events"} 9`+"\n") || strings.Contains(out, `table="machine_runtime_observations"`) || strings.Contains(out, `shapebox_database_table_rows_estimated{`) || strings.Contains(out, `shapebox_database_table_stats_age_seconds{`) {
 		t.Fatalf("table series not replaced:\n%s", out)
 	}
-	if !strings.Contains(out, "agents_cloud_outbox_alert_table_bytes 1.073741824e+09\n") {
+	if !strings.Contains(out, "shapebox_outbox_alert_table_bytes 1.073741824e+09\n") {
 		t.Fatal("a snapshot reset the configured threshold")
 	}
 	var nilMetrics *controlPlaneMetrics
@@ -83,16 +83,16 @@ func TestOutboxTableLargeRuleShape(t *testing.T) {
 	}
 	found := 0
 	for _, r := range rules {
-		if r.Alert != "AgentsCloudOutboxTableLarge" {
+		if r.Alert != "ShapeboxOutboxTableLarge" {
 			continue
 		}
 		found++
-		if r.Expr != `agents_cloud_database_table_bytes{table="outbox_events"} > ignoring(table) agents_cloud_outbox_alert_table_bytes` || r.For != "1h" || r.Labels["severity"] != "warning" {
+		if r.Expr != `shapebox_database_table_bytes{table="outbox_events"} > ignoring(table) shapebox_outbox_alert_table_bytes` || r.For != "1h" || r.Labels["severity"] != "warning" {
 			t.Fatalf("rule %+v", r)
 		}
 	}
 	if found != 1 {
-		t.Fatalf("found %d AgentsCloudOutboxTableLarge rules", found)
+		t.Fatalf("found %d ShapeboxOutboxTableLarge rules", found)
 	}
 }
 

@@ -60,10 +60,10 @@ func registerHelperMetrics(r *metrics.Registry, m *nodeMetrics) error {
 		name, help string
 		v          *atomic.Uint64
 	}{
-		{"agents_cloud_node_helper_open_fds", "Open file descriptors of the privileged helper process, from its last poll (NaN when unknown).", &m.helperProcess.openFDs},
-		{"agents_cloud_node_helper_max_fds", "Soft RLIMIT_NOFILE of the privileged helper process, from its last poll (NaN when unknown).", &m.helperProcess.maxFDs},
-		{"agents_cloud_node_helper_goroutines", "Goroutines of the privileged helper process, from its last poll (NaN when unknown).", &m.helperProcess.goroutines},
-		{"agents_cloud_node_helper_process_metrics_up", "1 when the last helper process metrics poll succeeded, 0 when it failed (NaN before the first poll or without a helper socket).", &m.helperProcess.up},
+		{"shapebox_node_helper_open_fds", "Open file descriptors of the privileged helper process, from its last poll (NaN when unknown).", &m.helperProcess.openFDs},
+		{"shapebox_node_helper_max_fds", "Soft RLIMIT_NOFILE of the privileged helper process, from its last poll (NaN when unknown).", &m.helperProcess.maxFDs},
+		{"shapebox_node_helper_goroutines", "Goroutines of the privileged helper process, from its last poll (NaN when unknown).", &m.helperProcess.goroutines},
+		{"shapebox_node_helper_process_metrics_up", "1 when the last helper process metrics poll succeeded, 0 when it failed (NaN before the first poll or without a helper socket).", &m.helperProcess.up},
 	} {
 		v := d.v
 		if err := r.NewGaugeFunc(d.name, d.help, func() float64 { return math.Float64frombits(v.Load()) }); err != nil {
@@ -71,13 +71,13 @@ func registerHelperMetrics(r *metrics.Registry, m *nodeMetrics) error {
 		}
 	}
 	var err error
-	if m.launchStages, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_node_helper_launch_stage_seconds", Help: "Host-observed runtime launch stage durations measured by the helper, by launch path and stage (completed stages only).", Labels: []string{"path", "stage"}, MaxSeries: len(hostruntime.LaunchPaths) * len(hostruntime.LaunchStages)}, hostruntime.LaunchStageBuckets[:]); err != nil {
+	if m.launchStages, err = r.NewHistogram(metrics.Opts{Name: "shapebox_node_helper_launch_stage_seconds", Help: "Host-observed runtime launch stage durations measured by the helper, by launch path and stage (completed stages only).", Labels: []string{"path", "stage"}, MaxSeries: len(hostruntime.LaunchPaths) * len(hostruntime.LaunchStages)}, hostruntime.LaunchStageBuckets[:]); err != nil {
 		return err
 	}
-	if m.launchFailures, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_helper_launch_stage_failures_total", Help: "Runtime launches that failed in a stage, by launch path and stage, measured by the helper.", Labels: []string{"path", "stage"}, MaxSeries: len(hostruntime.LaunchPaths) * len(hostruntime.LaunchStages)}); err != nil {
+	if m.launchFailures, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_helper_launch_stage_failures_total", Help: "Runtime launches that failed in a stage, by launch path and stage, measured by the helper.", Labels: []string{"path", "stage"}, MaxSeries: len(hostruntime.LaunchPaths) * len(hostruntime.LaunchStages)}); err != nil {
 		return err
 	}
-	if m.launches, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_helper_launches_total", Help: "Runtime launches finished by the helper, by launch path and outcome.", Labels: []string{"path", "outcome"}, MaxSeries: len(hostruntime.LaunchPaths) * len(hostruntime.LaunchOutcomes)}); err != nil {
+	if m.launches, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_helper_launches_total", Help: "Runtime launches finished by the helper, by launch path and outcome.", Labels: []string{"path", "outcome"}, MaxSeries: len(hostruntime.LaunchPaths) * len(hostruntime.LaunchOutcomes)}); err != nil {
 		return err
 	}
 	// Every series is exported from start, so increase() sees the first event
@@ -91,10 +91,10 @@ func registerHelperMetrics(r *metrics.Registry, m *nodeMetrics) error {
 			m.launches.With(p, o).Add(0)
 		}
 	}
-	if m.relayBytes, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_relay_bytes_total", Help: "Bytes on the node's relay connections to the control plane (TLS and WebSocket framing included), by relay kind and direction.", Labels: []string{"relay", "direction"}, MaxSeries: (len(relayKinds) + 1) * len(relayDirections)}); err != nil {
+	if m.relayBytes, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_relay_bytes_total", Help: "Bytes on the node's relay connections to the control plane (TLS and WebSocket framing included), by relay kind and direction.", Labels: []string{"relay", "direction"}, MaxSeries: (len(relayKinds) + 1) * len(relayDirections)}); err != nil {
 		return err
 	}
-	if m.relayConns, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_relay_connections", Help: "Open node relay connections to the control plane (control tunnels and data streams), by relay kind.", Labels: []string{"relay"}, MaxSeries: len(relayKinds) + 1}); err != nil {
+	if m.relayConns, err = r.NewGauge(metrics.Opts{Name: "shapebox_node_relay_connections", Help: "Open node relay connections to the control plane (control tunnels and data streams), by relay kind.", Labels: []string{"relay"}, MaxSeries: len(relayKinds) + 1}); err != nil {
 		return err
 	}
 	m.relayByteHandles = map[string][2]*metrics.Counter{}

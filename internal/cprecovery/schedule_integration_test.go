@@ -232,7 +232,7 @@ func TestScheduledBackupCycle(t *testing.T) {
 		t.Fatalf("retention after failed run %+v", st3.Retention)
 	}
 	prom, _ := os.ReadFile(textfile)
-	for _, want := range []string{"agents_cloud_backup_last_run_success 0\n", "agents_cloud_backup_verified_backups 1\n", "agents_cloud_backup_incomplete_backups 1\n"} {
+	for _, want := range []string{"shapebox_backup_last_run_success 0\n", "shapebox_backup_verified_backups 1\n", "shapebox_backup_incomplete_backups 1\n"} {
 		if !bytes.Contains(prom, []byte(want)) {
 			t.Fatal("textfile lacks", want, string(prom))
 		}

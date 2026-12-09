@@ -908,20 +908,20 @@ func BackupMetrics(st ScheduleStatus) *metrics.Registry {
 		name, help string
 		v          float64
 	}{
-		{"agents_cloud_backup_last_run_timestamp_seconds", "Start time of the last scheduled control-plane backup run.", ts(&started)},
-		{"agents_cloud_backup_last_run_success", "1 when the last run produced a verified backup, 0 when it failed.", b(st.Success)},
-		{"agents_cloud_backup_last_run_duration_seconds", "Duration of the last run.", st.FinishedAt.Sub(st.StartedAt).Seconds()},
-		{"agents_cloud_backup_last_verified_snapshot_timestamp_seconds", "Database snapshot time of the newest verified backup (0 when none): the recovery point.", ts(st.Retention.NewestVerifiedSnapshotAt)},
-		{"agents_cloud_backup_verified_backups", "Verified backups kept under the backup root.", float64(st.Retention.Verified)},
-		{"agents_cloud_backup_incomplete_backups", "Incomplete backup attempts kept under the backup root.", float64(st.Retention.Incomplete)},
-		{"agents_cloud_backup_stored_bytes", "Bytes stored under the backup root's entries.", float64(st.Retention.StoredBytes)},
-		{"agents_cloud_backup_max_stored_bytes", "Configured retention bound on stored bytes.", float64(st.Retention.MaxBytes)},
-		{"agents_cloud_backup_last_run_deleted_backups", "Entries the last run's retention deleted.", float64(len(st.Retention.Deleted))},
-		{"agents_cloud_backup_retention_incomplete", "1 when retention deferred or refused a deletion or found a foreign or future-dated entry.", b(st.Retention.Deferred > 0 || st.Retention.Refused > 0 || st.Retention.Foreign > 0 || st.Retention.FutureDated > 0)},
-		{"agents_cloud_backup_offsite_configured", "1 when an off-site copy hook is configured.", b(st.Offsite.Configured)},
-		{"agents_cloud_backup_offsite_last_success_timestamp_seconds", "Time of the last successful off-site copy (0 when none).", ts(st.Offsite.LastSuccessAt)},
-		{"agents_cloud_backup_key_identity_check_configured", "1 when a custody identity file is configured for the key identity check.", b(st.KeyIdentity != nil)},
-		{"agents_cloud_backup_key_identity_unexported", "1 when the last run's verified backup records authority keys the newest exported key bundle does not hold, or the custody identity could not be read.", b(st.KeyIdentity != nil && (st.KeyIdentity.Result == KeyIdentityUnexported || st.KeyIdentity.Result == KeyIdentityUnavailable))},
+		{"shapebox_backup_last_run_timestamp_seconds", "Start time of the last scheduled control-plane backup run.", ts(&started)},
+		{"shapebox_backup_last_run_success", "1 when the last run produced a verified backup, 0 when it failed.", b(st.Success)},
+		{"shapebox_backup_last_run_duration_seconds", "Duration of the last run.", st.FinishedAt.Sub(st.StartedAt).Seconds()},
+		{"shapebox_backup_last_verified_snapshot_timestamp_seconds", "Database snapshot time of the newest verified backup (0 when none): the recovery point.", ts(st.Retention.NewestVerifiedSnapshotAt)},
+		{"shapebox_backup_verified_backups", "Verified backups kept under the backup root.", float64(st.Retention.Verified)},
+		{"shapebox_backup_incomplete_backups", "Incomplete backup attempts kept under the backup root.", float64(st.Retention.Incomplete)},
+		{"shapebox_backup_stored_bytes", "Bytes stored under the backup root's entries.", float64(st.Retention.StoredBytes)},
+		{"shapebox_backup_max_stored_bytes", "Configured retention bound on stored bytes.", float64(st.Retention.MaxBytes)},
+		{"shapebox_backup_last_run_deleted_backups", "Entries the last run's retention deleted.", float64(len(st.Retention.Deleted))},
+		{"shapebox_backup_retention_incomplete", "1 when retention deferred or refused a deletion or found a foreign or future-dated entry.", b(st.Retention.Deferred > 0 || st.Retention.Refused > 0 || st.Retention.Foreign > 0 || st.Retention.FutureDated > 0)},
+		{"shapebox_backup_offsite_configured", "1 when an off-site copy hook is configured.", b(st.Offsite.Configured)},
+		{"shapebox_backup_offsite_last_success_timestamp_seconds", "Time of the last successful off-site copy (0 when none).", ts(st.Offsite.LastSuccessAt)},
+		{"shapebox_backup_key_identity_check_configured", "1 when a custody identity file is configured for the key identity check.", b(st.KeyIdentity != nil)},
+		{"shapebox_backup_key_identity_unexported", "1 when the last run's verified backup records authority keys the newest exported key bundle does not hold, or the custody identity could not be read.", b(st.KeyIdentity != nil && (st.KeyIdentity.Result == KeyIdentityUnexported || st.KeyIdentity.Result == KeyIdentityUnavailable))},
 	} {
 		r.MustGauge(metrics.Opts{Name: g.name, Help: g.help}).With().Set(g.v)
 	}
@@ -929,7 +929,7 @@ func BackupMetrics(st ScheduleStatus) *metrics.Registry {
 }
 
 // BackupMetricPrefix names every family the textfile carries.
-const BackupMetricPrefix = "agents_cloud_backup_"
+const BackupMetricPrefix = "shapebox_backup_"
 
 // BackupTextfile renders only the backup families. The registry's own
 // series-accounting families are left out: a textfile collector merges every

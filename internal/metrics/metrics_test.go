@@ -40,12 +40,12 @@ func TestExpositionFormatExact(t *testing.T) {
 	if err := r.NewGaugeFunc("test_func", "Function gauge.", func() float64 { return math.Inf(1) }); err != nil {
 		t.Fatal(err)
 	}
-	want := `# HELP agents_cloud_metrics_series Series currently held by this registry.
-# TYPE agents_cloud_metrics_series gauge
-agents_cloud_metrics_series 8
-# HELP agents_cloud_metrics_series_refused_total Label combinations refused by series caps or label validation.
-# TYPE agents_cloud_metrics_series_refused_total counter
-agents_cloud_metrics_series_refused_total 0
+	want := `# HELP shapebox_metrics_series Series currently held by this registry.
+# TYPE shapebox_metrics_series gauge
+shapebox_metrics_series 8
+# HELP shapebox_metrics_series_refused_total Label combinations refused by series caps or label validation.
+# TYPE shapebox_metrics_series_refused_total counter
+shapebox_metrics_series_refused_total 0
 # HELP test_func Function gauge.
 # TYPE test_func gauge
 test_func +Inf
@@ -102,7 +102,7 @@ func TestFamilySeriesCapRefusesNewLabels(t *testing.T) {
 	if strings.Count(out, "bounded_total{") != 3 {
 		t.Fatalf("family cap not enforced:\n%s", out)
 	}
-	if r.Refused() != 7 || !strings.Contains(out, "agents_cloud_metrics_series_refused_total 7") {
+	if r.Refused() != 7 || !strings.Contains(out, "shapebox_metrics_series_refused_total 7") {
 		t.Fatalf("refusals not counted: %d", r.Refused())
 	}
 	// Existing series keep working after the cap is reached.
@@ -352,11 +352,11 @@ func TestHTTPInstrumentKeepsHijack(t *testing.T) {
 
 func TestBuildInfoBounded(t *testing.T) {
 	r := NewRegistry(8)
-	if err := RegisterBuildInfo(r, "agents_cloud", "control-plane"); err != nil {
+	if err := RegisterBuildInfo(r, "shapebox", "control-plane"); err != nil {
 		t.Fatal(err)
 	}
 	out := render(t, r)
-	if !regexp.MustCompile(`agents_cloud_build_info\{component="control-plane",version="[A-Za-z0-9._+()-]+",revision="[A-Za-z0-9._+-]+",go_version="go[0-9.a-z]+"\} 1`).MatchString(out) {
+	if !regexp.MustCompile(`shapebox_build_info\{component="control-plane",version="[A-Za-z0-9._+()-]+",revision="[A-Za-z0-9._+-]+",go_version="go[0-9.a-z]+"\} 1`).MatchString(out) {
 		t.Fatal(out)
 	}
 	if boundedToken("v1 with spaces") != "unknown" || boundedToken(strings.Repeat("a", 65)) != "unknown" {
@@ -375,8 +375,8 @@ func TestFamiliesListsEveryRegisteredFamily(t *testing.T) {
 	got := r.Families()
 	want := []FamilyInfo{
 		{Name: "a", Kind: "gauge"},
-		{Name: "agents_cloud_metrics_series", Kind: "gauge"},
-		{Name: "agents_cloud_metrics_series_refused_total", Kind: "counter"},
+		{Name: "shapebox_metrics_series", Kind: "gauge"},
+		{Name: "shapebox_metrics_series_refused_total", Kind: "counter"},
 		{Name: "b_total", Kind: "counter", Labels: []string{"x"}},
 		{Name: "c_seconds", Kind: "histogram", Labels: []string{"y", "z"}},
 		{Name: "d", Kind: "gauge"},

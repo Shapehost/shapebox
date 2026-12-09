@@ -1,9 +1,9 @@
 {
-  "title": "agents-cloud node agent and helper",
-  "uid": "agents-cloud-node-agent",
+  "title": "Shapebox node agent and helper",
+  "uid": "shapebox-node-agent",
   "description": "Node agent, privileged helper calls, VM readiness, helper launch stages, relay traffic and node filesystems. Built only from families the node agent registers (TestNodeAgentDashboard).",
   "tags": [
-    "agents-cloud"
+    "shapebox"
   ],
   "editable": true,
   "graphTooltip": 1,
@@ -38,10 +38,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(agents_cloud_build_info{job=\"agents-cloud-node-agent\"}, instance)",
+          "query": "label_values(shapebox_build_info{job=\"shapebox-node-agent\"}, instance)",
           "refId": "instance"
         },
-        "definition": "label_values(agents_cloud_build_info{job=\"agents-cloud-node-agent\"}, instance)",
+        "definition": "label_values(shapebox_build_info{job=\"shapebox-node-agent\"}, instance)",
         "includeAll": true,
         "multi": true,
         "allValue": ".*",
@@ -93,11 +93,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "up{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "up{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudNodeAgentDown",
+      "description": "ShapeboxNodeAgentDown",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -138,11 +138,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_certificate_expiry_seconds{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_certificate_expiry_seconds{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "AgentsCloudNodeCertificateExpiring",
+      "description": "ShapeboxNodeCertificateExpiring",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -183,7 +183,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_certificate_not_after_timestamp_seconds{job=\"agents-cloud-node-agent\", instance=~\"$instance\"} * 1000",
+          "expr": "shapebox_node_certificate_not_after_timestamp_seconds{job=\"shapebox-node-agent\", instance=~\"$instance\"} * 1000",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -227,7 +227,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_build_info{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_build_info{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{version}} {{revision}} {{go_version}}"
         }
       ],
@@ -271,11 +271,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, result) (rate(agents_cloud_node_heartbeats_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (instance, result) (rate(shapebox_node_heartbeats_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{instance}} {{result}}"
         }
       ],
-      "description": "AgentsCloudNodeHeartbeatFailing, AgentsCloudNodeQualificationDegraded",
+      "description": "ShapeboxNodeHeartbeatFailing, ShapeboxNodeQualificationDegraded",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -315,7 +315,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, instance) (rate(agents_cloud_node_heartbeat_duration_seconds_bucket{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, instance) (rate(shapebox_node_heartbeat_duration_seconds_bucket{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -358,11 +358,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, worker) (increase(agents_cloud_node_worker_errors_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (instance, worker) (increase(shapebox_node_worker_errors_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{instance}} {{worker}}"
         }
       ],
-      "description": "AgentsCloudNodeWorkerErrors",
+      "description": "ShapeboxNodeWorkerErrors",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -402,7 +402,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, record) (agents_cloud_node_command_inbox_records{job=\"agents-cloud-node-agent\", instance=~\"$instance\"})",
+          "expr": "sum by (instance, record) (shapebox_node_command_inbox_records{job=\"shapebox-node-agent\", instance=~\"$instance\"})",
           "legendFormat": "{{instance}} {{record}}"
         }
       ],
@@ -445,11 +445,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, record) (agents_cloud_node_publication_journal_records{job=\"agents-cloud-node-agent\", instance=~\"$instance\"})",
+          "expr": "sum by (instance, record) (shapebox_node_publication_journal_records{job=\"shapebox-node-agent\", instance=~\"$instance\"})",
           "legendFormat": "{{instance}} {{record}}"
         }
       ],
-      "description": "AgentsCloudNodePublicationJournalRetireRefused / NearFull",
+      "description": "ShapeboxNodePublicationJournalRetireRefused / NearFull",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -489,11 +489,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (stage, result) (increase(agents_cloud_node_qualification_allow_retries_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (stage, result) (increase(shapebox_node_qualification_allow_retries_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{stage}} {{result}}"
         }
       ],
-      "description": "AgentsCloudNodeQualificationAllowRetryFailed",
+      "description": "ShapeboxNodeQualificationAllowRetryFailed",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -546,7 +546,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, call) (rate(agents_cloud_node_helper_call_duration_seconds_bucket{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, call) (rate(shapebox_node_helper_call_duration_seconds_bucket{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
           "legendFormat": "{{call}}"
         }
       ],
@@ -589,11 +589,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (call) (rate(agents_cloud_node_helper_call_duration_seconds_count{job=\"agents-cloud-node-agent\", instance=~\"$instance\", outcome=\"failure\"}[$__rate_interval]))",
+          "expr": "sum by (call) (rate(shapebox_node_helper_call_duration_seconds_count{job=\"shapebox-node-agent\", instance=~\"$instance\", outcome=\"failure\"}[$__rate_interval]))",
           "legendFormat": "{{call}}"
         }
       ],
-      "description": "AgentsCloudNodeCheckpointResumeFailed watches call=checkpoint_resume.",
+      "description": "ShapeboxNodeCheckpointResumeFailed watches call=checkpoint_resume.",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -633,7 +633,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (outcome) (rate(agents_cloud_node_helper_call_duration_seconds_count{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (outcome) (rate(shapebox_node_helper_call_duration_seconds_count{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{outcome}}"
         }
       ],
@@ -676,7 +676,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, path, stage) (rate(agents_cloud_node_vm_readiness_seconds_bucket{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, path, stage) (rate(shapebox_node_vm_readiness_seconds_bucket{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
           "legendFormat": "{{path}} {{stage}}"
         }
       ],
@@ -719,7 +719,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (outcome) (increase(agents_cloud_node_vmm_exits_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (outcome) (increase(shapebox_node_vmm_exits_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{outcome}}"
         }
       ],
@@ -762,7 +762,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (kind) (rate(agents_cloud_node_artifacts_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (kind) (rate(shapebox_node_artifacts_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{kind}}"
         }
       ],
@@ -805,7 +805,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (kind) (rate(agents_cloud_node_artifact_bytes_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (kind) (rate(shapebox_node_artifact_bytes_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{kind}}"
         }
       ],
@@ -848,7 +848,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (relay) (agents_cloud_node_relay_tunnels{job=\"agents-cloud-node-agent\", instance=~\"$instance\"})",
+          "expr": "sum by (relay) (shapebox_node_relay_tunnels{job=\"shapebox-node-agent\", instance=~\"$instance\"})",
           "legendFormat": "{{relay}}"
         }
       ],
@@ -891,7 +891,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_helper_cgroup_memory_bytes{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_helper_cgroup_memory_bytes{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -934,7 +934,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_helper_cgroup_pids{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_helper_cgroup_pids{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -977,7 +977,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "increase(agents_cloud_node_helper_cgroup_oom_events_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "increase(shapebox_node_helper_cgroup_oom_events_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "helper events {{instance}}"
         },
         {
@@ -986,7 +986,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "increase(agents_cloud_node_helper_cgroup_oom_kills_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "increase(shapebox_node_helper_cgroup_oom_kills_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "helper kills {{instance}}"
         },
         {
@@ -995,11 +995,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "increase(agents_cloud_node_host_oom_kills_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "increase(shapebox_node_host_oom_kills_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "host kills {{instance}}"
         }
       ],
-      "description": "AgentsCloudNodeOOMKill",
+      "description": "ShapeboxNodeOOMKill",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1041,11 +1041,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_publication_bucket_protection{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_publication_bucket_protection{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}} {{control}}"
         }
       ],
-      "description": "1 enabled, 0 not enabled, -1 unknown; only with publication_bucket_check (SEC-04). AgentsCloudNodePublicationBucketVersioningNotEnabled / ObjectLockAbsent / ProtectionUnknown",
+      "description": "1 enabled, 0 not enabled, -1 unknown; only with publication_bucket_check (SEC-04). ShapeboxNodePublicationBucketVersioningNotEnabled / ObjectLockAbsent / ProtectionUnknown",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1098,7 +1098,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, path, stage) (rate(agents_cloud_node_helper_launch_stage_seconds_bucket{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, path, stage) (rate(shapebox_node_helper_launch_stage_seconds_bucket{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
           "legendFormat": "{{path}} {{stage}}"
         }
       ],
@@ -1142,7 +1142,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (path, outcome) (increase(agents_cloud_node_helper_launches_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (path, outcome) (increase(shapebox_node_helper_launches_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{path}} {{outcome}}"
         }
       ],
@@ -1185,7 +1185,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (path, stage) (increase(agents_cloud_node_helper_launch_stage_failures_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (path, stage) (increase(shapebox_node_helper_launch_stage_failures_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{path}} {{stage}}"
         }
       ],
@@ -1228,7 +1228,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_helper_open_fds{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_helper_open_fds{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "open {{instance}}"
         },
         {
@@ -1237,11 +1237,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_helper_max_fds{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_helper_max_fds{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "limit {{instance}}"
         }
       ],
-      "description": "AgentsCloudNodeHelperFDsNearLimit",
+      "description": "ShapeboxNodeHelperFDsNearLimit",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1281,7 +1281,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_helper_goroutines{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_helper_goroutines{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         },
         {
@@ -1290,7 +1290,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_helper_process_metrics_up{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_helper_process_metrics_up{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}} poll up"
         }
       ],
@@ -1333,7 +1333,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (relay) (agents_cloud_node_relay_connections{job=\"agents-cloud-node-agent\", instance=~\"$instance\"})",
+          "expr": "sum by (relay) (shapebox_node_relay_connections{job=\"shapebox-node-agent\", instance=~\"$instance\"})",
           "legendFormat": "{{relay}}"
         }
       ],
@@ -1376,7 +1376,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (relay, direction) (rate(agents_cloud_node_relay_bytes_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (relay, direction) (rate(shapebox_node_relay_bytes_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{relay}} {{direction}}"
         }
       ],
@@ -1432,11 +1432,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_filesystem_free_bytes{job=\"agents-cloud-node-agent\", instance=~\"$instance\"} / agents_cloud_node_filesystem_size_bytes{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_filesystem_free_bytes{job=\"shapebox-node-agent\", instance=~\"$instance\"} / shapebox_node_filesystem_size_bytes{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}} {{volume}}"
         }
       ],
-      "description": "AgentsCloudNodeFilesystemLow / Critical",
+      "description": "ShapeboxNodeFilesystemLow / Critical",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1476,7 +1476,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_filesystem_free_bytes{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_filesystem_free_bytes{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}} {{volume}}"
         }
       ],
@@ -1519,11 +1519,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_node_filesystem_free_inodes{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_node_filesystem_free_inodes{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}} {{volume}}"
         }
       ],
-      "description": "AgentsCloudNodeFilesystemInodesLow",
+      "description": "ShapeboxNodeFilesystemInodesLow",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1576,7 +1576,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_process_resident_memory_bytes{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_process_resident_memory_bytes{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1619,7 +1619,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_memory_total_bytes{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_memory_total_bytes{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "total {{instance}}"
         },
         {
@@ -1628,7 +1628,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_heap_objects_bytes{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_heap_objects_bytes{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "heap objects {{instance}}"
         }
       ],
@@ -1671,7 +1671,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_goroutines{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_goroutines{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1714,7 +1714,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_process_open_fds{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_process_open_fds{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1757,7 +1757,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_gc_pause_p99_seconds{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_gc_pause_p99_seconds{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "p99 {{instance}}"
         },
         {
@@ -1766,7 +1766,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_go_gc_pause_max_seconds{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_go_gc_pause_max_seconds{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "max {{instance}}"
         }
       ],
@@ -1809,7 +1809,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(agents_cloud_go_gc_cycles_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "rate(shapebox_go_gc_cycles_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1852,7 +1852,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "changes(agents_cloud_process_start_time_seconds{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[1h])",
+          "expr": "changes(shapebox_process_start_time_seconds{job=\"shapebox-node-agent\", instance=~\"$instance\"}[1h])",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -1896,7 +1896,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "agents_cloud_metrics_series{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "expr": "shapebox_metrics_series{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "series {{instance}}"
         },
         {
@@ -1905,11 +1905,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "increase(agents_cloud_metrics_series_refused_total{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "increase(shapebox_metrics_series_refused_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "refused {{instance}}"
         }
       ],
-      "description": "A non-zero refusal count is a bug (AgentsCloud*MetricsRefused).",
+      "description": "A non-zero refusal count is a bug (Shapebox*MetricsRefused).",
       "options": {
         "legend": {
           "displayMode": "list",

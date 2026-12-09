@@ -14,7 +14,7 @@ import (
 )
 
 // bucketControls is the closed label set of
-// agents_cloud_node_publication_bucket_protection.
+// shapebox_node_publication_bucket_protection.
 var bucketControls = []string{"versioning", "object_lock"}
 
 // Hourly is enough: bucket configuration changes rarely, and each check is two

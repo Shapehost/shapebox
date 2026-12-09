@@ -1,4 +1,4 @@
-# agents-cloud alerting minimum: scheduled control-plane backups (OPS-03, OPS-04).
+# Shapebox alerting minimum: scheduled control-plane backups (OPS-03, OPS-04).
 #
 # control-plane-recovery scheduled-backup rewrites a Prometheus textfile
 # ("metrics_textfile" in the schedule configuration) after every run. Expose it
@@ -12,21 +12,21 @@
 # Checked by TestBackupAlertRules (cmd/control-plane-recovery): every metric
 # referenced here must be one the scheduled job writes.
 groups:
-  - name: agents-cloud-control-plane-backup
+  - name: shapebox-control-plane-backup
     rules:
-      - alert: AgentsCloudBackupStatusMissing
-        expr: absent(agents_cloud_backup_last_run_timestamp_seconds)
+      - alert: ShapeboxBackupStatusMissing
+        expr: absent(shapebox_backup_last_run_timestamp_seconds)
         for: 1h
         labels:
           severity: warning
           component: control-plane-backup
         annotations:
           summary: "No scheduled control-plane backup status is being scraped"
-          description: "Prometheus sees no agents_cloud_backup_* series: the backup timer is not installed or has never run, the textfile is not configured, or the textfile collector does not read it. Control-plane metadata may have no backup."
-          runbook_url: docs/runbooks/alerts.md#agentscloudbackupstatusmissing
+          description: "Prometheus sees no shapebox_backup_* series: the backup timer is not installed or has never run, the textfile is not configured, or the textfile collector does not read it. Control-plane metadata may have no backup."
+          runbook_url: docs/runbooks/alerts.md#shapeboxbackupstatusmissing
 
-      - alert: AgentsCloudBackupFailed
-        expr: agents_cloud_backup_last_run_success == 0
+      - alert: ShapeboxBackupFailed
+        expr: shapebox_backup_last_run_success == 0
         for: 5m
         labels:
           severity: warning
@@ -34,10 +34,10 @@ groups:
         annotations:
           summary: "The last scheduled control-plane backup failed"
           description: "The last run on {{ $labels.instance }} did not produce a verified backup. status.json in the backup root names the failed stage and a fixed reason. Older verified backups are kept."
-          runbook_url: docs/runbooks/alerts.md#agentscloudbackupfailed
+          runbook_url: docs/runbooks/alerts.md#shapeboxbackupfailed
 
-      - alert: AgentsCloudBackupNotRunning
-        expr: time() - agents_cloud_backup_last_run_timestamp_seconds > 93600
+      - alert: ShapeboxBackupNotRunning
+        expr: time() - shapebox_backup_last_run_timestamp_seconds > 93600
         for: 15m
         labels:
           severity: warning
@@ -45,10 +45,10 @@ groups:
         annotations:
           summary: "The scheduled control-plane backup has not run for over 26 hours"
           description: "The last run on {{ $labels.instance }} started {{ $value | humanizeDuration }} ago. The timer is stopped or disabled, the job hangs on its lock, or the host was down."
-          runbook_url: docs/runbooks/alerts.md#agentscloudbackupnotrunning
+          runbook_url: docs/runbooks/alerts.md#shapeboxbackupnotrunning
 
-      - alert: AgentsCloudBackupStale
-        expr: time() - agents_cloud_backup_last_verified_snapshot_timestamp_seconds > 93600
+      - alert: ShapeboxBackupStale
+        expr: time() - shapebox_backup_last_verified_snapshot_timestamp_seconds > 93600
         for: 15m
         labels:
           severity: warning
@@ -56,10 +56,10 @@ groups:
         annotations:
           summary: "The newest verified control-plane backup is over 26 hours old"
           description: "The newest verified backup on {{ $labels.instance }} has a snapshot {{ $value | humanizeDuration }} old (a value near the Unix epoch means none exists). A control-plane loss now would lose all metadata written since."
-          runbook_url: docs/runbooks/alerts.md#agentscloudbackupstale
+          runbook_url: docs/runbooks/alerts.md#shapeboxbackupstale
 
-      - alert: AgentsCloudBackupRetentionIncomplete
-        expr: agents_cloud_backup_retention_incomplete == 1 or agents_cloud_backup_stored_bytes > agents_cloud_backup_max_stored_bytes
+      - alert: ShapeboxBackupRetentionIncomplete
+        expr: shapebox_backup_retention_incomplete == 1 or shapebox_backup_stored_bytes > shapebox_backup_max_stored_bytes
         for: 15m
         labels:
           severity: warning
@@ -67,10 +67,10 @@ groups:
         annotations:
           summary: "Backup retention could not finish or storage is over its bound"
           description: "On {{ $labels.instance }} retention deferred or refused a deletion, found an entry it will not touch or one dated in the future, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
-          runbook_url: docs/runbooks/alerts.md#agentscloudbackupretentionincomplete
+          runbook_url: docs/runbooks/alerts.md#shapeboxbackupretentionincomplete
 
-      - alert: AgentsCloudBackupOffsiteStale
-        expr: time() - agents_cloud_backup_offsite_last_success_timestamp_seconds > 93600 and agents_cloud_backup_offsite_configured == 1
+      - alert: ShapeboxBackupOffsiteStale
+        expr: time() - shapebox_backup_offsite_last_success_timestamp_seconds > 93600 and shapebox_backup_offsite_configured == 1
         for: 15m
         labels:
           severity: warning
@@ -78,10 +78,10 @@ groups:
         annotations:
           summary: "No off-site backup copy has succeeded for over 26 hours"
           description: "An off-site hook is configured on {{ $labels.instance }} but its last success was {{ $value | humanizeDuration }} ago. Local backups continue; a loss of the host now would lose them too."
-          runbook_url: docs/runbooks/alerts.md#agentscloudbackupoffsitestale
+          runbook_url: docs/runbooks/alerts.md#shapeboxbackupoffsitestale
 
-      - alert: AgentsCloudBackupKeyIdentityUnexported
-        expr: agents_cloud_backup_key_identity_unexported == 1
+      - alert: ShapeboxBackupKeyIdentityUnexported
+        expr: shapebox_backup_key_identity_unexported == 1
         for: 5m
         labels:
           severity: warning
@@ -89,4 +89,4 @@ groups:
         annotations:
           summary: "The newest exported key bundle does not hold the keys of today's backups"
           description: "The last verified backup on {{ $labels.instance }} records authority keys that the bundle named by custody_identity_file does not hold, or that custody identity could not be read. A takeover restore of today's backups would refuse that bundle; a fenced restore is unaffected. Export the keys again."
-          runbook_url: docs/runbooks/alerts.md#agentscloudbackupkeyidentityunexported
+          runbook_url: docs/runbooks/alerts.md#shapeboxbackupkeyidentityunexported

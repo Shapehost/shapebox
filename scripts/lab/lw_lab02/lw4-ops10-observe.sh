@@ -50,7 +50,7 @@ MIB = 1 << 20
 SCRAPE_MAX = 4 << 20
 REFRESH_S = 35
 LINE = re.compile(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})? ([^ ]+)(?: [0-9]+)?$')
-KEEP = re.compile(r'^agents_cloud_node_(helper_|filesystem_|host_oom_kills_total|relay_)')
+KEEP = re.compile(r'^shapebox_node_(helper_|filesystem_|host_oom_kills_total|relay_)')
 filesystems = []
 for item in fs_arg.split(','):
     name, path = item.split('=', 1)
@@ -146,20 +146,20 @@ def compare(b, h1, h2):
             result = 'match' if any(abs(x - v) <= (tolerance(v) if tolerance else 0) for v in hv) else 'differs'
         rows.append({'check': label, 'series': series, 'node': x, 'host': hv, 'result': result})
 
-    row('helper poll up', 'agents_cloud_node_helper_process_metrics_up', None, check=lambda x: x == 1)
-    row('helper max fds', 'agents_cloud_node_helper_max_fds', 'max_fds')
-    row('helper open fds', 'agents_cloud_node_helper_open_fds', 'open_fds', tol(8, 0.10))
-    row('helper goroutines', 'agents_cloud_node_helper_goroutines', None, check=lambda x: x > 0)
-    row('helper cgroup pids', 'agents_cloud_node_helper_cgroup_pids', 'cgroup_pids', tol(4, 0.10))
-    row('helper cgroup memory', 'agents_cloud_node_helper_cgroup_memory_bytes', 'cgroup_memory', tol(64 * MIB, 0.10))
-    row('helper cgroup oom events', 'agents_cloud_node_helper_cgroup_oom_events_total', 'cgroup_oom')
-    row('helper cgroup oom kills', 'agents_cloud_node_helper_cgroup_oom_kills_total', 'cgroup_oom_kill')
-    row('host oom kills', 'agents_cloud_node_host_oom_kills_total', 'host_oom_kill')
+    row('helper poll up', 'shapebox_node_helper_process_metrics_up', None, check=lambda x: x == 1)
+    row('helper max fds', 'shapebox_node_helper_max_fds', 'max_fds')
+    row('helper open fds', 'shapebox_node_helper_open_fds', 'open_fds', tol(8, 0.10))
+    row('helper goroutines', 'shapebox_node_helper_goroutines', None, check=lambda x: x > 0)
+    row('helper cgroup pids', 'shapebox_node_helper_cgroup_pids', 'cgroup_pids', tol(4, 0.10))
+    row('helper cgroup memory', 'shapebox_node_helper_cgroup_memory_bytes', 'cgroup_memory', tol(64 * MIB, 0.10))
+    row('helper cgroup oom events', 'shapebox_node_helper_cgroup_oom_events_total', 'cgroup_oom')
+    row('helper cgroup oom kills', 'shapebox_node_helper_cgroup_oom_kills_total', 'cgroup_oom_kill')
+    row('host oom kills', 'shapebox_node_host_oom_kills_total', 'host_oom_kill')
     for name, _ in filesystems:
         label = '{volume="%s"}' % name
-        row('fs size ' + name, 'agents_cloud_node_filesystem_size_bytes' + label, 'fs_size_' + name)
-        row('fs free ' + name, 'agents_cloud_node_filesystem_free_bytes' + label, 'fs_free_' + name, tol(256 * MIB, 0.01))
-        row('fs inodes ' + name, 'agents_cloud_node_filesystem_free_inodes' + label, 'fs_inodes_' + name, tol(1000, 0.01))
+        row('fs size ' + name, 'shapebox_node_filesystem_size_bytes' + label, 'fs_size_' + name)
+        row('fs free ' + name, 'shapebox_node_filesystem_free_bytes' + label, 'fs_free_' + name, tol(256 * MIB, 0.01))
+        row('fs inodes ' + name, 'shapebox_node_filesystem_free_inodes' + label, 'fs_inodes_' + name, tol(1000, 0.01))
     return rows
 
 
@@ -173,13 +173,13 @@ except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
     doc['failure'] = '%s: %s' % (type(e).__name__, str(e)[:200])
     finish(3, 'refused')
 doc['host'], doc['host_after'] = h1, h2
-doc['first_scrape'] = {k: v for k, v in sorted(first.items()) if not k.startswith('agents_cloud_node_relay_')}
+doc['first_scrape'] = {k: v for k, v in sorted(first.items()) if not k.startswith('shapebox_node_relay_')}
 doc['comparisons'] = rows = compare(second, h1, h2)
 doc['mismatches'] = sum(1 for r in rows if r['result'] != 'match')
 doc['all_match'] = doc['mismatches'] == 0
 doc['launch'] = {k: v for k, v in sorted(second.items())
-                 if k.startswith(('agents_cloud_node_helper_launch_stage_seconds_count', 'agents_cloud_node_helper_launch_stage_failures_total',
-                                  'agents_cloud_node_helper_launches_total'))}
-doc['relay'] = {k: v for k, v in sorted(second.items()) if k.startswith('agents_cloud_node_relay_')}
+                 if k.startswith(('shapebox_node_helper_launch_stage_seconds_count', 'shapebox_node_helper_launch_stage_failures_total',
+                                  'shapebox_node_helper_launches_total'))}
+doc['relay'] = {k: v for k, v in sorted(second.items()) if k.startswith('shapebox_node_relay_')}
 finish(0, 'complete')
 PY

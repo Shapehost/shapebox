@@ -144,7 +144,7 @@ no work for that publication and nothing is recorded on the tombstone. The
 node's other collections are still handed out. A node that reports no
 identity is handed only collections of its own source publications. Such a
 tombstone shows `stranded_reason` in `publication-retention` and counts in
-`agents_cloud_publication_tombstones_stranded`
+`shapebox_publication_tombstones_stranded`
 ([stranded tombstones](#stranded-tombstones)). Configure the target node's
 publication backend file for the same destination before you reassign. The plan, its reference
 fences, and the single remote-charge release are the same as for the original
@@ -184,7 +184,7 @@ The report reasons come first, then the three holder reasons in the order
 shown. No value means the tombstone is due and will be handed out (or is waiting
 for the reason in `deferred_reason`). `stranded_reason` is evidence, not
 authority: the hand-out still checks the identity the node reports at that
-moment. The gauge `agents_cloud_publication_tombstones_stranded{reason}`
+moment. The gauge `shapebox_publication_tombstones_stranded{reason}`
 counts the same tombstones ([observability](../observability.md)).
 
 `stranded_reason`, including the three holder reasons, is not operator-only:
@@ -322,7 +322,7 @@ With `"enforce"`:
 - **Never a fallback.** Collection never goes to a node that is not a
   holder. With no collector holder, a delete request is still accepted, the
   tombstone waits with `no_collector_holder`, and the remote charge stays
-  held. `AgentsCloudPublicationTombstonesStranded` fires after an hour.
+  held. `ShapeboxPublicationTombstonesStranded` fires after an hour.
 
 **Order.** Before `"enforce"`: upgrade the control plane, `control-plane-recovery`
 and the nodes meant to collect; set `"role"` in their backend files; grant
@@ -355,7 +355,7 @@ shapebox user publication-holder rotated --holder HOLDER_ID --confirm HOLDER_ID
 
 - Every row of `list` carries `rotation_due`; `--rotation-due`
   (`GET /v1/publication-credential-holders?rotation_due=true`) lists only
-  those rows. The gauge `agents_cloud_publication_credential_rotation_due`
+  those rows. The gauge `shapebox_publication_credential_rotation_due`
   counts them.
 - After rotating (or deleting) the credential at the provider, record it with
   `rotated` (`POST /v1/publication-credential-holders/rotated`). It refuses a
@@ -400,8 +400,8 @@ terminal ones, oldest first, at most 64 requests per poll. A record the
 control plane refuses to retire (for example, after a control-plane backup
 restore lost its settled state) is kept and asked about again after an hour.
 It never blocks the records behind it. The node counts each refusal only as an
-incomplete publication iteration (`agents_cloud_node_worker_errors_total{worker="publication"}`);
-`agents_cloud_node_publication_journal_records{record="retire_refused"}` shows
+incomplete publication iteration (`shapebox_node_worker_errors_total{worker="publication"}`);
+`shapebox_node_publication_journal_records{record="retire_refused"}` shows
 how many records are currently refused, and `{record="journal"}` the journal
 size ([observability](../observability.md)). The control plane keeps no record
 of a refused retirement. An unavailable control plane stops
@@ -424,7 +424,7 @@ typed refusal (`POST /v1/nodes/publications/cancellation-refused`, reason
   (`shapebox user publication`) shows `cancellation_refusal` with the reason,
   the node's record count, the number of refusals and the first and last
   refusal times, until the node drains the cancellation.
-- `agents_cloud_publication_cancellations_refused{reason="node_journal_full"}`
+- `shapebox_publication_cancellations_refused{reason="node_journal_full"}`
   counts such publications.
 - The control plane hands out cancellations the node has not refused first,
   least recently refused next. Today admission allows one dispatched,
