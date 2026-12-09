@@ -318,6 +318,14 @@ class RealOpenSSL(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(json.loads(r.stdout)['format'], fmt)
                 self.assertEqual(self.code(V4, mp, sp).returncode, 1)
+        # The reverse separation: a pre-rename release signed under the shapebox domain
+        # is refused by the pre-rename helpers at the signature, not by its format.
+        for fmt in (1, 2, 3):
+            with self.subTest(new_domain_format=fmt):
+                mp, sp = self.sign('swapped%d' % fmt, self.release(fmt, product='agents-cloud', companion='bin/vmctl'), NEW_DOMAIN)
+                self.assertEqual(self.code(V3, mp, sp).returncode, 1)
+                if fmt == 1:
+                    self.assertEqual(self.code(V1, mp, sp).returncode, 1)
         self.assertFalse((self.dir / 'shapebox.ran').exists(), 'a helper executed the companion')
 
     def test_v4_refuses_tampering(self):
