@@ -246,7 +246,7 @@ one same-boot transition on installed lab02 services:
    grant with the create command's generation and accepts the completion, and the node
    agent and the helper check the grant against that command, not the current generation
    (`internal/localhelper/runtime_delete.go:46`). The new helper's delete binds only the
-   command hash and the smoke profile hash (`internal/hostruntime/persistent_delete.go:76`),
+   command hash and the smoke profile hash (`internal/hostruntime/persistent_delete.go:100`),
    and the profile does not name the executable. After a change to any profile field
    (Firecracker, jailer, kernel, root or data image, runtime profile, network mode, ...)
    the new helper refuses with `ErrProfileConflict` and keeps the disks. The CP delete

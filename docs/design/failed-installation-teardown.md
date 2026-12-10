@@ -457,7 +457,7 @@ under conditions the planner can check:
    teardown.
 3. Same boot as the intent. Kernel objects do not survive a reboot, so after a reboot the
    window has nothing left to remove. The start intent records no boot ID
-   (`internal/hostruntime/persistent.go:13-28`), so the plan must take the boot from the
+   (`internal/hostruntime/persistent.go:14-29`), so the plan must take the boot from the
    helper's journal or the installed-boot record. T0 pins which source is sound.
 4. Each name is the exact derived name, not a prefix. No two operations in the fleet share
    the 10-character veth prefix. A collision is refused.
