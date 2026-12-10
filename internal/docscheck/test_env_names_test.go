@@ -93,8 +93,8 @@ var testEnvAllowed = map[string]map[string]bool{
 	// SHA-256 (docs/runbooks/failed-d03-witness-retirement.md,
 	// docs/runbooks/lw6-hostile-guest-network.md); the unit test holds the
 	// pinned tool's database check.
-	"scripts/lab/d03-cp-observe/main.go":      {"agents_cloud_test": true},
-	"scripts/lab/d03-cp-observe/main_test.go": {"agents_cloud_test": true},
+	"scripts/lab/d03-cp-observe/main.go":       {"agents_cloud_test": true},
+	"scripts/lab/d03-cp-observe/main_test.go":  {"agents_cloud_test": true},
 	"scripts/lab/sec28-multi-cp-probe/main.go": {"AGENTS_CLOUD_TEST_DATABASE_URL": true},
 	// The M3 browser adapter (SHA-256 rows of docs/runbooks/m3-loopback-origin.md),
 	// its executor and test, and the runbooks that set its variable.
