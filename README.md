@@ -106,7 +106,7 @@ go vet ./...
 go test ./internal/docscheck   # documentation consistency checks
 ```
 
-Unit tests, as the CI `unit` job runs them:
+Unit tests, with the package set of the CI `unit` job:
 
 ```sh
 go test -count=1 $(go list ./... | grep -vE '/internal/(hostruntime|checkpoint|nodeclient)$')
