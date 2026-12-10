@@ -214,9 +214,9 @@ func TestProductNameGuardRefuses(t *testing.T) {
 	oldRepo := "github.com/ccycv/" + "agents-cloud"
 	base := func(extra map[string]string) map[string]string {
 		files := map[string]string{
-			"README.md":   "# Shapebox\n",
-			"SECURITY.md": "Report at " + productRepoURLRequired["SECURITY.md"] + ".\n",
-			"NOTICE":      productNotice + "\nThis product is licensed under the Apache License.\n",
+			"README.md":                          "# Shapebox\n",
+			"SECURITY.md":                        "Report at " + productRepoURLRequired["SECURITY.md"] + ".\n",
+			"NOTICE":                             productNotice + "\nThis product is licensed under the Apache License.\n",
 			"packaging/control-plane/Dockerfile": "LABEL " + productRepoURLRequired["packaging/control-plane/Dockerfile"] + "\n",
 		}
 		for file := range productOldRepoPullAllowed {
@@ -233,16 +233,16 @@ func TestProductNameGuardRefuses(t *testing.T) {
 		return files
 	}
 	if p := checkProductName(base(map[string]string{
-		"docs/reports/x-2026-12-01.md":      old + " was here\n",
-		"docs/runbooks/m5-lab02-x.md":       old + " was here\n",
-		"scripts/lab/build-linux-rootfs.sh": "echo " + old + " guest\n",
-		"fixtures/android-x/Manifest.xml":   `label="` + old + ` X"` + "\n",
-		"internal/m3teardown/spec.go":       `"` + old + ` control plane"` + "\n",
-		"docs/design/rename-shapebox.md":    old + " becomes Shapebox\n",
-		"internal/httpapi/x.go":             "agents-cloud-terminal-v1 X-Agents-Cloud-Request AgentsCloudX\n",
-		"docs/reports/y-2026-12-01.md":      "https://" + oldRepo + "/blob/main/x.go\n",
-		"docs/runbooks/m5-lab02-y.md":       "https://" + oldRepo + "\n",
-		"internal/m3teardown/testdata/x.go": `"` + oldRepo + `/internal/x"` + "\n",
+		"docs/reports/x-2026-12-01.md":       old + " was here\n",
+		"docs/runbooks/m5-lab02-x.md":        old + " was here\n",
+		"scripts/lab/build-linux-rootfs.sh":  "echo " + old + " guest\n",
+		"fixtures/android-x/Manifest.xml":    `label="` + old + ` X"` + "\n",
+		"internal/m3teardown/spec.go":        `"` + old + ` control plane"` + "\n",
+		"docs/design/rename-shapebox.md":     old + " becomes Shapebox\n",
+		"internal/httpapi/x.go":              "agents-cloud-terminal-v1 X-Agents-Cloud-Request AgentsCloudX\n",
+		"docs/reports/y-2026-12-01.md":       "https://" + oldRepo + "/blob/main/x.go\n",
+		"docs/runbooks/m5-lab02-y.md":        "https://" + oldRepo + "\n",
+		"internal/m3teardown/testdata/x.go":  `"` + oldRepo + `/internal/x"` + "\n",
 		"docs/security/findings-register.md": "[#2](https://" + strings.ToUpper(oldRepo) + "/pull/2)\n",
 	})); len(p) != 0 {
 		t.Fatalf("a skipped, allowed or identifier form was refused: %v", p)
@@ -276,7 +276,7 @@ func TestProductNameGuardRefuses(t *testing.T) {
 			f["NOTICE"] = "agents-cloud\nCopyright 2026 The agents-cloud Authors\n"
 			return f
 		}(), "NOTICE: must start"},
-		"stale allowlist": {map[string]string{"README.md": "# Shapebox\n", "SECURITY.md": "", "NOTICE": productNotice}, "is gone"},
+		"stale allowlist":  {map[string]string{"README.md": "# Shapebox\n", "SECURITY.md": "", "NOTICE": productNotice}, "is gone"},
 		"security old url": {base(map[string]string{"SECURITY.md": "Or `https://" + oldRepo + "/security/advisories/new`.\n"}), "SECURITY.md: names the old product"},
 		"security url gone": {func() map[string]string {
 			f := base(nil)
