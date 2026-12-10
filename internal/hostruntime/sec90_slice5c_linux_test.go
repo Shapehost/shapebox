@@ -1369,10 +1369,12 @@ func TestSEC90Slice5cJournalPathPrimitivesGuard(t *testing.T) {
 // SEC-90 slice 5c: the guard rejects the bypasses of the slice's functions:
 // a path primitive taken as a value, the journal pinned again by a helper of
 // another file, the workspace given to a helper outside the guarded
-// functions, a journal path built from a literal, a re-pinning reader as a
-// method value, a record read by path, and a renamed import.
+// functions, a journal path built from a literal or split across literals,
+// a re-pinning reader as a method value, a record read by path, an *at
+// system call (a descriptor open without openat2's resolution rules, a path
+// mkdir through AT_FDCWD), and a renamed import.
 func TestSEC90Slice5cJournalPathPrimitivesGuardRejectsBypasses(t *testing.T) {
-	const header = "package hostruntime\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\nvar _ = os.Getpid\nvar _ = filepath.Join\n\n"
+	const header = "package hostruntime\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n\n\t\"golang.org/x/sys/unix\"\n)\n\nvar _ = os.Getpid\nvar _ = filepath.Join\nvar _ = unix.Getpid\n\n"
 	names := map[string]bool{"recordShutdown": true, "StopAuthorized": true, "verifyCompletedShutdownHistory": true}
 	for _, c := range []struct{ name, src string }{
 		{"function value", `func (m *PersistentManager) recordShutdown() error {
@@ -1405,6 +1407,16 @@ func TestSEC90Slice5cJournalPathPrimitivesGuardRejectsBypasses(t *testing.T) {
 		{"terminal journal opened by its path", `func verifyCompletedShutdownHistory(root *os.File, dir string) error {
 	_, e := openTrustedRoot(dir)
 	return e
+}`},
+		{"journal name split across literals", `func (m *PersistentManager) recordShutdown() error {
+	return writeExclusiveAt(nil, "persistent-"+"shutdown/x.intent.json", nil)
+}`},
+		{"descriptor open without openat2's resolution", `func (m *PersistentManager) recordShutdown(root *os.File, name string) error {
+	_, e := unix.Openat(int(root.Fd()), name, unix.O_RDONLY, 0)
+	return e
+}`},
+		{"path mkdir through AT_FDCWD", `func (m *PersistentManager) recordShutdown(dir string) error {
+	return unix.Mkdirat(unix.AT_FDCWD, dir, 0o700)
 }`},
 	} {
 		t.Run(c.name, func(t *testing.T) {

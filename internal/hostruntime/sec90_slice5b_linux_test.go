@@ -1658,10 +1658,15 @@ func TestSEC90Slice5bJournalPathPrimitivesGuard(t *testing.T) {
 //   - a renamed or dot import of os, syscall, x/sys/unix, path/filepath or
 //     io/ioutil (it would hide the primitives below from the guard);
 //   - any reference, called or taken as a value, to a path primitive of the
-//     journals or to a reader that pins the workspace again by path;
-//   - a journal name (persistentJournalName, persistentDeletionFamily, or
-//     the literal) anywhere but as an argument of the descriptor functions
-//     that open or create a journal below a pinned workspace;
+//     journals or to a reader that pins the workspace again by path,
+//     including the *at system calls, which take AT_FDCWD and a path, or a
+//     descriptor without openat2's resolution rules (the guarded functions
+//     act through the helpers of journal_beneath_linux.go);
+//   - a journal name (persistentJournalName, persistentDeletionFamily, the
+//     literal, or a string literal of four or more bytes inside it, so a
+//     name split across a concatenation is caught) anywhere but as an
+//     argument of the descriptor functions that open or create a journal
+//     below a pinned workspace;
 //   - the workspace path (m.p.Workspace, p.Workspace, workspace) passed to
 //     any function but pinPersistentWorkspace, the error text of a missing
 //     journal, and the path helpers of the other families this slice does
@@ -1734,7 +1739,8 @@ func sec90JournalGuardViolations(fset *token.FileSet, f *ast.File, names map[str
 		banned["os."+n] = true
 	}
 	for _, pkg := range []string{"unix", "syscall"} {
-		for _, n := range []string{"Open", "Creat", "Mkdir", "Lstat", "Stat", "Rename", "Unlink", "Rmdir", "Link", "Symlink", "Readlink", "Truncate", "Chmod", "Chown", "Lchown", "Access", "Statfs"} {
+		for _, n := range []string{"Open", "Creat", "Mkdir", "Lstat", "Stat", "Rename", "Unlink", "Rmdir", "Link", "Symlink", "Readlink", "Truncate", "Chmod", "Chown", "Lchown", "Access", "Statfs",
+			"Openat", "Openat2", "Mkdirat", "Mknodat", "Fstatat", "Renameat", "Renameat2", "Unlinkat", "Linkat", "Symlinkat", "Readlinkat", "Fchmodat", "Fchownat", "Faccessat", "Faccessat2", "Utimensat"} {
 			banned[pkg+"."+n] = true
 		}
 	}
@@ -1771,7 +1777,7 @@ func sec90JournalGuardViolations(fset *token.FileSet, f *ast.File, names map[str
 				return false
 			}
 			for _, j := range rules.journals {
-				if s == j || strings.HasPrefix(s, j+"/") {
+				if s == j || strings.HasPrefix(s, j+"/") || len(s) >= 4 && strings.Contains(j, s) {
 					return true
 				}
 			}
