@@ -45,7 +45,7 @@ func TestStagedAllocationRefusedByTheUnmodifiedDrainAndRecover(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	ws, e := os.MkdirTemp("/run", "agents-cloud-abandon-staged-")
+	ws, e := os.MkdirTemp("/run", "shapebox-abandon-staged-")
 	if e != nil {
 		t.Fatal(e)
 	}

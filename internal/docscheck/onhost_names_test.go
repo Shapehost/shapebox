@@ -19,10 +19,12 @@ import (
 // shapebox:<claim ID>, the operator environment (SHAPEBOX_LOG_FORMAT, the
 // SHAPEBOX_BACKUP_* hook variables, the compose SHAPEBOX_* settings), the
 // compose and example database names and roles, the installer's owner marker,
-// the node teardown anchors and the recovery tools' PostgreSQL application
-// name and temporary directory. The rename release is a fresh reinstall
-// (Q3): nothing reads, adopts or migrates an old name, so the old names must
-// not come back in code, tests, packaging or live documentation.
+// the node teardown anchors, the recovery tools' PostgreSQL application
+// name and temporary directory, the user CLI's download temporary file
+// (.shapebox-download-<random>) and the tests' workspaces on /run. The
+// rename release is a fresh reinstall (Q3): nothing reads, adopts or
+// migrates an old name, so the old names must not come back in code, tests,
+// packaging or live documentation.
 //
 // Not checked (onHostSkipped): records of the past (dated reports, the M5
 // runbooks), the lab tooling and lab infrastructure (scripts/lab/, the CI
@@ -52,10 +54,12 @@ var onHostPatterns = []struct {
 	{"link alias or account entry", `agents-cloud:`, onHostIdent + "-", "", "shapebox:<claim ID>, shapebox:x:61002:…", nil},
 	{"env", `AGENTS_(?:CLOUD_LOG_FORMAT|CLOUD_BACKUP_[A-Z_]*|CONTROL_PLANE_IMAGE|POSTGRES_IMAGE|HTTPS_PORT|PLATFORM)`, onHostIdent, onHostIdent, "SHAPEBOX_LOG_FORMAT, SHAPEBOX_BACKUP_*, SHAPEBOX_CONTROL_PLANE_IMAGE, SHAPEBOX_POSTGRES_IMAGE, SHAPEBOX_HTTPS_PORT, SHAPEBOX_PLATFORM", nil},
 	{"database", `agents_cloud(?:_owner|_cp|_backup_verify|_missing_db|_backup\.prom|_probe2|_probe)?`, onHostIdent, onHostIdent + ".", "shapebox, shapebox_owner, shapebox_cp, shapebox_backup_verify, shapebox_backup.prom, shapebox_probe", nil},
-	{"marker", `\.agents-cloud-(?:owner|owned-|write-|node-teardown-)`, "", "", ".shapebox-owner, .shapebox-node-teardown-<plan sha256>", nil},
+	{"marker", `\.agents-cloud-(?:owner|owned-|write-|node-teardown-|download-)`, "", "", ".shapebox-owner, .shapebox-node-teardown-<plan sha256>, .shapebox-download-<random>", nil},
 	{"description", `(?:Description=|u shapebox-cp 61003 ")Agents Cloud`, "", "", "Description=Shapebox …, the GECOS \"Shapebox control plane\"", nil},
 	// The recovery tools' PostgreSQL application name and temporary directory.
 	{"recovery name", `PGAPPNAME=agents-cloud-recovery|agents-cloud-restore-list-`, "", "", "PGAPPNAME=shapebox-recovery, shapebox-restore-list-", nil},
+	// Test workspaces created on the host's /run (the post-R8 slice).
+	{"temporary name", `(?:MkdirTemp|CreateTemp)\("/run", "agents-cloud-`, "", "", `os.MkdirTemp("/run", "shapebox-…")`, nil},
 }
 
 const onHostIdent = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
@@ -334,6 +338,8 @@ func TestOnHostNameGuardRefuses(t *testing.T) {
 		"recovery app name":  {only(repoText{"internal/cprecovery/pg.go", `"PGAPPNAME=agents-cloud-recovery",`}), "old recovery name"},
 		"restore temp name":  {only(repoText{"internal/cprecovery/restoreprivileges.go", `os.MkdirTemp("", "agents-cloud-restore-list-")`}), "old recovery name"},
 		"owner marker":       {only(repoText{"internal/installer/apply.go", `".agents-cloud-owner"`}), "old marker"},
+		"download temp":      {only(repoText{"cmd/shapebox/user_file_stream_io.go", `temp := ".agents-cloud-download-" + hex.EncodeToString(random[:])`}), "old marker"},
+		"test workspace":     {only(repoText{"internal/serviceinstall/forwarding_journal_linux_test.go", `dir, e := os.MkdirTemp("/run", "agents-cloud-drain-test-")`}), "old temporary name"},
 		"teardown anchor":    {only(repoText{"internal/nodeteardown/receipt.go", `AnchorPrefix = ".agents-cloud-node-teardown-"`}), "old marker"},
 		"unit description":   {only(repoText{"internal/serviceinstall/units.go", "Description=Agents Cloud privileged local helper"}), "old description"},
 		"gecos":              {only(repoText{"packaging/sysusers.d/shapebox-control-plane.conf", `u shapebox-cp 61003 "Agents Cloud control plane" /nonexistent /usr/sbin/nologin`}), "old description"},

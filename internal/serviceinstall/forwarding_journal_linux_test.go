@@ -15,7 +15,7 @@ func TestForwardingJournalCrashReplayAndDrift(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-forwarding-test-")
+	dir, e := os.MkdirTemp("/run", "shapebox-forwarding-test-")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -72,7 +72,7 @@ func TestForwardingDrainRejectsUncertainOwnership(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-drain-test-")
+	dir, e := os.MkdirTemp("/run", "shapebox-drain-test-")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -124,7 +124,7 @@ func TestForwardingPrivateReadBoundAndType(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-forwarding-read-")
+	dir, e := os.MkdirTemp("/run", "shapebox-forwarding-read-")
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -14,7 +14,7 @@ func TestRolledBackJournalVerifierIsStrict(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-teardown-verify-")
+	dir, e := os.MkdirTemp("/run", "shapebox-teardown-verify-")
 	if e != nil {
 		t.Fatal(e)
 	}

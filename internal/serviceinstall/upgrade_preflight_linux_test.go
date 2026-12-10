@@ -19,7 +19,7 @@ func TestRuntimeUpgradePreflightRefusesCheckpointDependency(t *testing.T) {
 		t.Skip("root-owned /run fixture required")
 	}
 	fixture := func(t *testing.T) (string, string) {
-		root, e := os.MkdirTemp("/run", "agents-cloud-upgrade-preflight-")
+		root, e := os.MkdirTemp("/run", "shapebox-upgrade-preflight-")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -39,7 +39,7 @@ func TestRuntimeUpgradePreflightRefusesCheckpointDependency(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	if e := runtimeUpgradePreflight(ctx, "/run/agents-cloud-upgrade-preflight-missing-"+strings.Repeat("0", 16)); e != nil {
+	if e := runtimeUpgradePreflight(ctx, "/run/shapebox-upgrade-preflight-missing-"+strings.Repeat("0", 16)); e != nil {
 		t.Fatal("absent workspace refused", e)
 	}
 	root, _ := fixture(t)
