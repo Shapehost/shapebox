@@ -35,6 +35,17 @@
 // not checked here. scripts/ci/doc_citations.py checks what the cited lines
 // say and re-maps moved citations through git history (--fix).
 //
+// TestRegisterAnchorLinks checks every Markdown link into the register that
+// carries a fragment (`findings-register.md#sec-01`, a reference definition,
+// or `#sec-01` inside the register itself) in every Markdown file of the
+// repository, dated reports and historical runbooks included: row anchors
+// name stable IDs, so their links stay valid. The path must resolve to the
+// register from the linking document, and the fragment must name exactly
+// one target: one `<a name>` (or `id`) or one heading anchor, by the GitHub
+// slug rules of rulecheck.Section. A missing anchor, a duplicated
+// `<a name>` or an `<a name>` equal to a heading anchor fails. Links with a
+// URL scheme are not checked.
+//
 // TestRegisterCounters checks every finding row of the register (every table
 // row under "## Register" other than a header or separator must be one; seven
 // cells, a known severity, status and category, an anchor equal to the
