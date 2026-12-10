@@ -32,19 +32,26 @@ import (
 // the owner's repository variable. Every listed token must still occur in its
 // file, so the list only shrinks. testEnvRequired pins what the hosted CI
 // workflow must set, so a renamed test cannot lose its setter unnoticed.
+//
+// The guard reads text, so it cannot see a name whose old prefix is itself
+// built from pieces ("AGENTS" + "_CLOUD_X"); a name built after the prefix
+// ("AGENTS_CLOUD_" + x) is refused by its prefix.
+//
+// A name may follow an escape sequence in a string literal ("PATH=/bin\nAGENTS_X=1"),
+// where the letter of the escape would otherwise hide the start of the name.
 var testEnvPatterns = []struct {
 	name string
 	re   *regexp.Regexp
 	now  string
 }{
-	{"environment variable", regexp.MustCompile(`(?:^|[^A-Za-z0-9_])(AGENTS_[A-Z0-9_]*)`), "SHAPEBOX_<NAME>"},
-	{"test database", regexp.MustCompile(`(?:^|[^A-Za-z0-9_])(agents_cloud_test[A-Za-z0-9_]*)`), "shapebox_test"},
-	{"bucket marker", regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(agents-cloud-test-)`), "shapebox-test-"},
+	{"environment variable", regexp.MustCompile(`(?:^|[^A-Za-z0-9_]|\\[abfnrtv])(AGENTS_[A-Z0-9_]*)`), "SHAPEBOX_<NAME>"},
+	{"test database", regexp.MustCompile(`(?:^|[^A-Za-z0-9_]|\\[abfnrtv])(agents_cloud_test[A-Za-z0-9_]*)`), "shapebox_test"},
+	{"bucket marker", regexp.MustCompile(`(?:^|[^A-Za-z0-9_-]|\\[abfnrtv])(agents-cloud-test-)`), "shapebox-test-"},
 }
 
 // testEnvOperator are the operator variables of §4.4: rename slice R8 owns
 // them and its own guard refuses them once they are renamed.
-var testEnvOperator = regexp.MustCompile(`^AGENTS_(?:CLOUD_LOG_FORMAT|CLOUD_BACKUP_[A-Z0-9_]*|CONTROL_PLANE_IMAGE|POSTGRES_IMAGE|HTTPS_PORT|PLATFORM)$`)
+var testEnvOperator = regexp.MustCompile(`^AGENTS_(?:CLOUD_LOG_FORMAT|CLOUD_BACKUP_(?:ENTRY|NAME|SEALED|RECORD)|CONTROL_PLANE_IMAGE|POSTGRES_IMAGE|HTTPS_PORT|PLATFORM)$`)
 
 var testEnvSkipped = []string{
 	"docs/reports/", "docs/runbooks/m5-", "docs/design/rename-shapebox.md",
@@ -116,16 +123,44 @@ var testEnvAllowed = map[string]map[string]bool{
 }
 
 // testEnvRequired: the hosted CI workflow sets the new names (a test whose
-// variable nobody sets skips without failing).
-var testEnvRequired = map[string][]string{
+// variable nobody sets skips without failing). Each setter must occur on at
+// least the given number of lines that are not comments: the three PostgreSQL
+// services (the postgres matrix, the cmd/shapebox loopback job and the CI
+// acceptance job) and the two container jobs that pass the database URL, so
+// one job cannot lose its setter while another still has it.
+var testEnvRequired = map[string][]testEnvSetter{
 	".github/workflows/ci.yml": {
-		"SHAPEBOX_CHECKPOINT_TEST_PARENT: /checkpoint-ci",
-		"POSTGRES_DB: shapebox_test",
-		"SHAPEBOX_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/shapebox_test?sslmode=disable",
-		"-e SHAPEBOX_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/shapebox_test?sslmode=disable'",
-		"--include='*_test.go' 'SHAPEBOX_TEST_DATABASE_URL'",
+		{"SHAPEBOX_CHECKPOINT_TEST_PARENT: /checkpoint-ci", 1},
+		{"POSTGRES_DB: shapebox_test", 3},
+		{"SHAPEBOX_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/shapebox_test?sslmode=disable", 2},
+		{"-e SHAPEBOX_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/shapebox_test?sslmode=disable'", 1},
+		{"--include='*_test.go' 'SHAPEBOX_TEST_DATABASE_URL'", 1},
 	},
 }
+
+type testEnvSetter struct {
+	text  string
+	lines int
+}
+
+// testEnvSetterLines counts the lines of body that are not YAML or shell
+// comments and hold text as a whole value: a longer name that only starts
+// with it (shapebox_test2) does not count.
+func testEnvSetterLines(body []byte, text string) int {
+	n := 0
+	for _, line := range bytes.Split(body, []byte("\n")) {
+		i := bytes.Index(line, []byte(text))
+		if i < 0 || bytes.HasPrefix(bytes.TrimSpace(line), []byte("#")) {
+			continue
+		}
+		if rest := line[i+len(text):]; len(rest) == 0 || !testEnvNameByte.Match(rest[:1]) {
+			n++
+		}
+	}
+	return n
+}
+
+var testEnvNameByte = regexp.MustCompile(`[A-Za-z0-9_]`)
 
 func checkTestEnvNames(files []wireFile) []string {
 	var out []string
@@ -155,8 +190,8 @@ func checkTestEnvNames(files []wireFile) []string {
 			}
 		}
 		for _, want := range testEnvRequired[f.path] {
-			if !bytes.Contains(f.body, []byte(want)) {
-				out = append(out, f.path+": must set "+strconv.Quote(want))
+			if got := testEnvSetterLines(f.body, want.text); got < want.lines {
+				out = append(out, f.path+": must set "+strconv.Quote(want.text)+" on "+strconv.Itoa(want.lines)+" lines, found "+strconv.Itoa(got))
 			}
 		}
 	}
@@ -188,7 +223,15 @@ func TestTestEnvNamesAreShapebox(t *testing.T) {
 
 // TestTestEnvNameGuardRefuses runs the guard over planted files.
 func TestTestEnvNameGuardRefuses(t *testing.T) {
-	ci := wireFile{".github/workflows/ci.yml", []byte(strings.Join(testEnvRequired[".github/workflows/ci.yml"], "\n") + "\nvars.AGENTS_CLOUD_CI_PILOT_ENABLED")}
+	var setters []string
+	for _, s := range testEnvRequired[".github/workflows/ci.yml"] {
+		for i := 0; i < s.lines; i++ {
+			setters = append(setters, s.text)
+		}
+	}
+	ciBody := strings.Join(setters, "\n") + "\nvars.AGENTS_CLOUD_CI_PILOT_ENABLED"
+	ci := wireFile{".github/workflows/ci.yml", []byte(ciBody)}
+	ciWith := func(old, new string) []byte { return []byte(strings.Replace(ciBody, old, new, 1)) }
 	base := func(extra ...wireFile) []wireFile {
 		files := []wireFile{ci}
 		for file, toks := range testEnvAllowed {
@@ -224,11 +267,18 @@ func TestTestEnvNameGuardRefuses(t *testing.T) {
 		"short prefix":        {base(wireFile{"internal/hostruntime/x_test.go", []byte(`os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")`)}), "AGENTS_CHECKPOINT_TEST_PARENT"},
 		"built prefix":        {base(wireFile{"internal/hostruntime/x_test.go", []byte(`"AGENTS_CLOUD_ALLOCATION_RESET_" + k`)}), "AGENTS_CLOUD_ALLOCATION_RESET_"},
 		"bare prefix":         {base(wireFile{"internal/hostruntime/x_test.go", []byte(`os.Getenv("AGENTS_" + k)`)}), `"AGENTS_" is an old environment variable`},
+		"backup lookalike":    {base(wireFile{"internal/cprecovery/x_test.go", []byte(`os.Getenv("AGENTS_CLOUD_BACKUP_TEST_DIR")`)}), "AGENTS_CLOUD_BACKUP_TEST_DIR"},
 		"operator lookalike":  {base(wireFile{"internal/telemetry/x_test.go", []byte(`os.Getenv("AGENTS_CLOUD_LOG_FORMAT_TEST")`)}), "AGENTS_CLOUD_LOG_FORMAT_TEST"},
 		"shell":               {base(wireFile{"scripts/ci/x.sh", []byte(`exec env AGENTS_CLOUD_TRANSITION_GUARD_KERNEL_TEST=1 go test`)}), "AGENTS_CLOUD_TRANSITION_GUARD_KERNEL_TEST"},
 		"doc prefix":          {base(wireFile{"docs/operator/x.md", []byte("the `AGENTS_CLOUD_TEST_S3_*` endpoint")}), "AGENTS_CLOUD_TEST_S3_"},
 		"lab tool":            {base(wireFile{"scripts/lab/new_tool.py", []byte(`os.environ['AGENTS_CLOUD_TEST_DATABASE_URL']`)}), "scripts/lab/new_tool.py:1"},
-		"workflow":            {base(wireFile{ci.path, append(append([]byte{}, ci.body...), "\n      AGENTS_CLOUD_TEST_S3_STORAGE_FULL: 1"...)}), ".github/workflows/ci.yml:7"},
+		"workflow":            {base(wireFile{ci.path, append(append([]byte{}, ci.body...), "\n      AGENTS_CLOUD_TEST_S3_STORAGE_FULL: 1"...)}), ".github/workflows/ci.yml:10"},
+		"one job loses it":    {append([]wireFile{{ci.path, ciWith("SHAPEBOX_TEST_DATABASE_URL: postgres://", "OTHER_DATABASE_URL: postgres://")}}, base()[1:]...), "on 2 lines, found 1"},
+		"one service loses":   {append([]wireFile{{ci.path, ciWith("POSTGRES_DB: shapebox_test", "POSTGRES_DB: other")}}, base()[1:]...), "on 3 lines, found 2"},
+		"longer database":     {append([]wireFile{{ci.path, ciWith("POSTGRES_DB: shapebox_test", "POSTGRES_DB: shapebox_test2")}}, base()[1:]...), "on 3 lines, found 2"},
+		"commented setter":    {append([]wireFile{{ci.path, ciWith("SHAPEBOX_CHECKPOINT_TEST_PARENT: /checkpoint-ci", "  # SHAPEBOX_CHECKPOINT_TEST_PARENT: /checkpoint-ci")}}, base()[1:]...), "on 1 lines, found 0"},
+		"escaped newline":     {base(wireFile{"internal/serviceinstall/x_test.go", []byte(`"PATH=/bin\nAGENTS_CLOUD_TEST_DATABASE_URL=x"`)}), `"AGENTS_CLOUD_TEST_DATABASE_URL" is an old environment variable`},
+		"escaped tab":         {base(wireFile{"internal/serviceinstall/x_test.go", []byte(`"x\tagents_cloud_test\tagents-cloud-test-"`)}), "old bucket marker"},
 		"workflow setter":     {append([]wireFile{{ci.path, []byte("vars.AGENTS_CLOUD_CI_PILOT_ENABLED\nPOSTGRES_DB: agents_cloud_test")}}, base()[1:]...), "must set"},
 		"workflow missing":    {base()[1:], "ci.yml: missing"},
 		"database":            {base(wireFile{"cmd/shapebox/x_test.go", []byte(`c.Database != "agents_cloud_test"`)}), `"agents_cloud_test" is an old test database`},
