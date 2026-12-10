@@ -142,8 +142,10 @@ var onHostAllowed = map[string]map[string]bool{
 	"docs/implementation-tracker.md":     {"path": true, "unit": true},
 	"docs/security/findings-register.md": {"database": true, "path": true, "unit": true},
 	// The guest image's own /etc/agents-cloud (guest-side names change with
-	// the next image rebuild, rename slice R9, §4.5).
+	// the next image rebuild, rename slice R9, §4.5). The drill runbook names
+	// it in the list of identifiers its old-name sweep filters out.
 	"docs/fork-semantics.md":                      {"path": true},
+	"docs/runbooks/r8-fresh-install-drill.md":     {"path": true},
 	"internal/guestbootstrap/reset_linux_test.go": {"path": true},
 	// The qualified lane captured on lab02 (installation 442922) is a recorded
 	// pre-rename host fact; its test binds it to the live helper cgroup root.

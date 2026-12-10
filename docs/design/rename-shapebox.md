@@ -385,6 +385,9 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
   name in exactly three files (the constant, the test that pins the roots, the lab runbook).
   **Follow-up:** rename the root together with those lab scripts in a later lab-tooling slice.
   The frozen layout (`internal/legacylayout`) keeps all three constants.
+- **Fresh install drill.** The checklist is
+  [R8 fresh install drill](../runbooks/r8-fresh-install-drill.md), **not drilled**: it needs an
+  owner window on the dual-boot lab host (about 3 h hands-on, Linux up for about 4 h).
 - **Pinned lab tests that now fail by design.** Two pinned lab tests read the working tree and
   cannot be edited without moving pinned rows. No CI job and no docscheck test runs either.
   - `scripts/lab/test_m5_lab02_install.py` (G3) fails one test on the renamed service release
