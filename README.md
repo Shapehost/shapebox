@@ -210,8 +210,9 @@ whole path end to end. Its qualification on a fresh installation is pending.
 `shapebox user …` talks to the control-plane API over HTTPS. Every command takes
 `--origin` (the HTTPS origin), `--ca-file` for a private CA and `--state-dir` for
 the private session directory (default `~/.shapebox`); use one state directory per
-origin and account. Output is JSON. `--request` names a mutation so that an exact
-retry is safe.
+origin and account. Results are printed as JSON, except that `login` and `logout`
+print one line of text and `snapshot-recovery` prints a text view unless `--json`
+is given. `--request` names a mutation so that an exact retry is safe.
 
 ```bash
 connection=(--origin "$ORIGIN" --ca-file "$SERVER_CA_FILE" --state-dir "$STATE_DIR")
@@ -242,7 +243,8 @@ shapebox user exec "${connection[@]}" --project "$PROJECT_ID" --machine "$MACHIN
   --request uname-1 --command-stdin < exec.json
 ```
 
-Run `shapebox user` with no arguments to list every subcommand. Snapshots,
+Run `shapebox user` with no arguments to print the usage line, which names most
+subcommands (a few checkpoint and reboot recovery commands are not in it). Snapshots,
 publications, suspend and resume, idle policy, file transfer and the administrator
 commands (users, projects, nodes, quotas, templates) are subcommands of the same
 client; the [operator documentation](docs/operator/README.md) and the
