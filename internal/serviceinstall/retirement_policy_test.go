@@ -23,17 +23,19 @@ import (
 // keep every one of them. The default OOMPolicy=continue (INS-37, U4)
 // changed the helper unit and so both plans' bytes and digests (their
 // earlier values are the preOOMPolicy* constants in oom_policy_test.go);
-// helper.json and the node unit kept theirs.
+// helper.json and the node unit kept theirs. The on-host rename (rename slice
+// R8) changed the unit, path and account names in every fixture, so all values
+// were re-measured with it.
 const (
-	legacyPlanBytesSHA   = "f47ca720e75f66cf8934ce4450fb8a14bcbffa234025bbf7fc0955c5e0482519"
-	legacyPlanDigest     = "b1321025f22b21a5cedc4a15ef042487f19eff71a34b7610feb7bc6fa404684d"
-	legacyHelperSHA      = "209de0ad512b831e9b66a76c6de14e5ba4f74810e60b2b614fe51fbff9a62581"
-	legacyNodeUnitSHA    = "6c5c07da9f2bef1b3ae1638883829e485120cba46d6e31efa81dbd538e7a5de5"
-	envelopePlanBytesSHA = "b24454618c36bec15595f035847973082bad29f8d07151da14488a5cddfcdc63"
-	envelopePlanDigest   = "58a8658536fbead010b4db95cb9ce9037117a1ed73addb47f9c591038b370ea6"
-	envelopeHelperSHA    = "a478ed508cd9dded626565deb7380310dbe4e0843670dfda5fb620386b657261"
-	envelopeNodeUnitSHA  = "69280d064867a473fd4b197f48f0642f4264a121fb97f347b974957104f1e3c5"
-	helperUnitSHA        = "4f09e5815c3e8d8e3b039c5e2763c73d0838cf937dce8ecba7e75798b9e1be73"
+	legacyPlanBytesSHA   = "adb42352d4350ddfcdeb7838aba915a2afe5b96d3068ec0155f61790a44e1d97"
+	legacyPlanDigest     = "5863f82fe809687a6b8f776f5b71aaae614c7bdc8566ef0dd45941bb08be4a6f"
+	legacyHelperSHA      = "a22bc2f5dfdc586d2cb65c71afa177ab68874f354040579670e45f1428925873"
+	legacyNodeUnitSHA    = "3b6f4c5c5166852aca7d2dfd8db95258fc19c4201b5927380b21cc7d8677a38b"
+	envelopePlanBytesSHA = "b61edefd13a5393c22028fea54acf882ac13f4540fe06e8363e5ac8bba2232f3"
+	envelopePlanDigest   = "dca6b7cd671704e4256bed3906bc6e45cc0202e04579c14d072fb25c9689c8d9"
+	envelopeHelperSHA    = "11b586b51193174ab5e75376abc64e42b18d336526a71f568326556861832cdd"
+	envelopeNodeUnitSHA  = "905f783fdb46bbddd1bc8e0f85832b2170f875dd0f20af0ab7baf2cb050d5db4"
+	helperUnitSHA        = "8fc1db9ab8861aefbfb75a7d0763445576dd293e5d8e8ef2fc241520a217998c"
 )
 
 func sealFixture(p Plan) Plan {

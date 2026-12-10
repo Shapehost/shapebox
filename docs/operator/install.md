@@ -108,7 +108,7 @@ raw public key, the `key_id` every grant signed by this key carries.
 
 The control plane reads the key with `config.ReadSecret`, which requires the
 **effective user to own the file**. Run `execution-key-init` as the service
-account (for example `sudo -u agents-cloud-cp shapebox execution-key-init …` into a
+account (for example `sudo -u shapebox-cp shapebox execution-key-init …` into a
 directory that account owns), or run it as root and `chown` the file to the
 service account afterwards. `execution-key-public` re-derives the identity of an
 existing key under the same ownership and permission checks. Never reuse the TLS
@@ -118,29 +118,29 @@ key. Key rotation is still a gap ([known gaps](known-gaps.md#trust-and-keys)).
 ### Control-plane service unit
 
 The signed archive ships a reviewed unit,
-`share/systemd/agents-cloud-control-plane.service`, and an optional account
-file, `share/sysusers.d/agents-cloud-control-plane.conf`. Nothing installs,
+`share/systemd/shapebox-control-plane.service`, and an optional account
+file, `share/sysusers.d/shapebox-control-plane.conf`. Nothing installs,
 enables or starts either one, and nothing creates an account for you. To use them:
 
 1. Optional, explicit account creation. Review the file, then as root:
-   `systemd-sysusers ./share/sysusers.d/agents-cloud-control-plane.conf`. It
-   creates the system user and group `agents-cloud-cp` (UID/GID 61003 when free,
+   `systemd-sysusers ./share/sysusers.d/shapebox-control-plane.conf`. It
+   creates the system user and group `shapebox-cp` (UID/GID 61003 when free,
    matching development Compose; otherwise another system ID), home
    `/nonexistent`, shell `/usr/sbin/nologin`. Check the result with
-   `id agents-cloud-cp`. You can create the same account with your own tooling
+   `id shapebox-cp`. You can create the same account with your own tooling
    instead.
-2. Copy the verified `bin/control-plane` to `/opt/agents-cloud/bin/control-plane`
+2. Copy the verified `bin/control-plane` to `/opt/shapebox/bin/control-plane`
    (root-owned, `0755`) and write the configuration to
-   `/etc/agents-cloud/control-plane.json`, readable by `agents-cloud-cp`. Every
+   `/etc/shapebox/control-plane.json`, readable by `shapebox-cp`. Every
    protected file the configuration names (database URL, TLS and node-CA keys,
    execution key, OIDC client secret, recovery receipt) must be owned by
-   `agents-cloud-cp` with no group or other access: the control plane checks
+   `shapebox-cp` with no group or other access: the control plane checks
    ownership against its effective user.
 3. Copy the unit to `/etc/systemd/system/`, run `systemd-analyze verify` on it,
    then `systemctl daemon-reload` and `systemctl enable --now
-   agents-cloud-control-plane.service` in your change window.
+   shapebox-control-plane.service` in your change window.
 
-The unit runs as `agents-cloud-cp` with no capabilities, `NoNewPrivileges=yes`,
+The unit runs as `shapebox-cp` with no capabilities, `NoNewPrivileges=yes`,
 `ProtectSystem=strict` and no `ReadWritePaths=`: the control plane writes nothing
 to disk (logs go to the journal, state to PostgreSQL). It also sets
 `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `PrivateIPC`, kernel, clock,
@@ -151,7 +151,7 @@ installer's configuration and state paths. `ExecStart` passes
 `--terminal-relay --desktop-relay --file-stream-relay` as in the
 [persistent workflow](../runbooks/linux-user-workflow.md). Because no
 capability is granted, `listen`, `metrics.listen` and `preview.listen` must use
-ports 1024 or higher. Change paths, flags or `AGENTS_CLOUD_LOG_FORMAT` only
+ports 1024 or higher. Change paths, flags or `SHAPEBOX_LOG_FORMAT` only
 with a reviewed drop-in (`systemctl edit`); a port below 1024 needs both
 `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` and
 `AmbientCapabilities=CAP_NET_BIND_SERVICE` there. Do not loosen the sandbox in
@@ -188,8 +188,8 @@ file that never overwrites an existing one, and apply only a reviewed plan:
 
 | Path | Commands | Installs |
 | --- | --- | --- |
-| Split services (current) | `shapebox node service-plan --config FILE --output NEWFILE`, then `shapebox node service-apply --plan FILE` | `agents-cloud-helper.service` (root) and `agents-cloud-node.service` (UID/GID 61002), plus `agents-cloud-network.service` when managed forwarding is configured |
-| Inventory agent only (earlier) | `shapebox node install --preflight`, `--plan` (informational v1), `--plan-for-apply --output NEWFILE`, then `--apply-plan FILE` | `agents-cloud-node.service` running the inventory agent with no capabilities |
+| Split services (current) | `shapebox node service-plan --config FILE --output NEWFILE`, then `shapebox node service-apply --plan FILE` | `shapebox-helper.service` (root) and `shapebox-node.service` (UID/GID 61002), plus `shapebox-network.service` when managed forwarding is configured |
+| Inventory agent only (earlier) | `shapebox node install --preflight`, `--plan` (informational v1), `--plan-for-apply --output NEWFILE`, then `--apply-plan FILE` | `shapebox-node.service` running the inventory agent with no capabilities |
 
 ### Preflight statuses
 
@@ -218,7 +218,7 @@ Preflight and apply never format, mount or partition storage. They never install
 packages and never change the firewall or routes. The managed forwarding unit is
 the one exception: it changes IPv4 forwarding sysctls and can be rolled back
 ([managed forwarding](../architecture/managed-ipv4-forwarding.md)). Provision
-these yourself before planning: the `agents-cloud` account (UID/GID 61002, home
+these yourself before planning: the `shapebox` account (UID/GID 61002, home
 `/nonexistent`, shell `/usr/sbin/nologin`) and the XFS data directory. The
 product checks the account but does not create or delete it.
 
@@ -240,9 +240,9 @@ product checks the account but does not create or delete it.
 If `DATA/service-install` already exists, `serviceinstall.Apply` does not
 install: it replays or refuses (see [replay](#replay-and-interruption)).
 Otherwise it refuses when any of these already exists:
-`/etc/agents-cloud-services`, `/opt/agents-cloud-services`,
-`DATA/service-agent`, `/var/lib/agents-cloud-node`,
-`/run/agents-cloud-helper`, the node or helper unit file, or the earlier
+`/etc/shapebox-services`, `/opt/shapebox-services`,
+`DATA/service-agent`, `/var/lib/shapebox-node`,
+`/run/shapebox-helper`, the node or helper unit file, or the earlier
 inventory-agent paths (`existing installation path requires explicit
 reconciliation`). A loaded or enabled node or helper unit, or any drop-in, is
 refused as `foreign service or drop-ins exist`. With managed forwarding, an

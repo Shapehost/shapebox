@@ -31,28 +31,15 @@ import (
 // names the new reporting URL and the control-plane image names the new
 // source (productRepoURLRequired).
 var productNameAllowed = map[string]map[string]bool{
-	// Unit Description= and sysusers GECOS text moved from R4 to R8 (rename
-	// slice R4, coordinator decision of 2026-12-09): the LW1 release-N install
-	// pins (scripts/lab/test_release_n_install_pins.py) hold the shipped
-	// control-plane unit and sysusers file at their M5/G3 digests, and R8
-	// renames those files anyway.
-	"packaging/systemd/agents-cloud-control-plane.service":        {"control plane": true},
-	"packaging/systemd/agents-cloud-control-plane-backup.service": {"scheduled control-plane backup": true},
-	"packaging/systemd/agents-cloud-control-plane-backup.timer":   {"control-plane backup": true},
-	"packaging/sysusers.d/agents-cloud-control-plane.conf":        {"control plane": true},
-	"internal/releasebuild/packaging_test.go":                     {"control plane": true},
-	// Node unit descriptions change with the node unit names in R8 (§4.4);
-	// the serviceinstall ones are also the M5 delivery unit goldens
-	// (internal/serviceinstall/m5_delivery_units_test.go).
-	"internal/serviceinstall/units.go":      {"unprivileged inventory agent": true, "privileged local helper": true},
-	"internal/serviceinstall/forwarding.go": {"owned IPv4 forwarding preparation": true},
-	"internal/installer/service.go":         {"inventory node agent": true},
 	// The CI runner hosts and their units are lab infrastructure named for
 	// the lab (§4.6).
 	"deploy/ci-runner/install-guest.sh": {"isolated CPU runner": true},
 	"deploy/ci-runner/provision-lab.sh": {"CI VM": true},
 	// The M3 teardown runbook records the GECOS of a real lab install.
 	"docs/runbooks/m3-lab02-teardown.md": {"control plane": true},
+	// The frozen M5 delivery unit goldens carry the pre-rename descriptions;
+	// the test maps them to the live ones (rename slice R8).
+	"internal/serviceinstall/m5_delivery_units_test.go": {"": true},
 }
 
 // productNameSkipped are the historical records (§5), lab tooling and image
@@ -65,7 +52,7 @@ var productNameSkipped = []string{
 	"cmd/lab-m5-", "cmd/lab-m3-", "cmd/lab-d03-teardown/",
 	// The other rename guards name the old forms in their patterns and
 	// planted cases.
-	"internal/docscheck/cli_name_test.go", "internal/docscheck/metric_names_test.go",
+	"internal/docscheck/cli_name_test.go", "internal/docscheck/metric_names_test.go", "internal/docscheck/onhost_names_test.go",
 	"internal/docscheck/release_name_test.go", "internal/docscheck/wire_identifiers_test.go",
 	"internal/docscheck/test_env_names_test.go",
 }
@@ -130,7 +117,7 @@ func checkProductName(files map[string]string) []string {
 				continue
 			}
 			line := strconv.Itoa(strings.Count(text[:m[0]], "\n") + 1)
-			out = append(out, file+":"+line+": "+strings.Join(strings.Fields(text[m[0]:m[1]]), " ")+": the product name is Shapebox (only the R6/R8-owned and lab phrases in productNameAllowed keep the old name, once each)")
+			out = append(out, file+":"+line+": "+strings.Join(strings.Fields(text[m[0]:m[1]]), " ")+": the product name is Shapebox (only the lab phrases in productNameAllowed keep the old name, once each)")
 		}
 	}
 	for _, file := range productHeadlineFiles {
@@ -261,14 +248,16 @@ func TestProductNameGuardRefuses(t *testing.T) {
 		"wrapped prose":   {base(map[string]string{"docs/operator/x.md": "intro\nrun the Agents\nCloud control plane\n"}), "docs/operator/x.md:2: " + old + " control plane: the product"},
 		"wrapped comment": {base(map[string]string{"internal/x/x.go": "// the Agents\n// Cloud node\n"}), "the product name is Shapebox"},
 		"wrapped quote":   {base(map[string]string{"docs/operator/x.md": "> the agents\r\n> cloud node\r\n"}), "the product name is Shapebox"},
-		"allowed twice":   {base(map[string]string{"internal/installer/service.go": "Description=" + old + " inventory node agent\n"}), "internal/installer/service.go:2: " + old + " inventory node agent: the product"},
+		"allowed twice":   {base(map[string]string{"docs/runbooks/m3-lab02-teardown.md": "Description=" + old + " control plane\n"}), "docs/runbooks/m3-lab02-teardown.md:2: " + old + " control plane: the product"},
 		"exception gone": {func() map[string]string {
 			f := base(nil)
-			delete(f, "internal/installer/service.go")
+			delete(f, "docs/runbooks/m3-lab02-teardown.md")
 			return f
-		}(), `internal/installer/service.go: allowed phrase "inventory node agent" is gone`},
+		}(), `docs/runbooks/m3-lab02-teardown.md: allowed phrase "control plane" is gone`},
+		"unit description":  {base(map[string]string{"internal/installer/service.go": "Description=" + old + " inventory node agent\n"}), "the product name is Shapebox"},
+		"sysusers gecos":    {base(map[string]string{"packaging/sysusers.d/shapebox-control-plane.conf": `u shapebox-cp 61003 "` + old + ` control plane" /nonexistent /usr/sbin/nologin` + "\n"}), "the product name is Shapebox"},
 		"allowed elsewhere": {base(map[string]string{"packaging/systemd/x.service": "Description=" + old + " control plane\n"}), "the product name is Shapebox"},
-		"new phrase":        {base(map[string]string{"internal/installer/service.go": "Description=" + old + " root CA\n"}), "the product name is Shapebox"},
+		"new phrase":        {base(map[string]string{"docs/runbooks/m3-lab02-teardown.md": "Description=" + old + " root CA\n"}), "the product name is Shapebox"},
 		"readme title":      {base(map[string]string{"README.md": "# " + old + "\n"}), "the product name is Shapebox"},
 		"readme slug":       {base(map[string]string{"README.md": "The agents-cloud project.\n"}), "README.md: names the old product"},
 		"security slug":     {base(map[string]string{"SECURITY.md": "Report agents_cloud bugs.\n"}), "SECURITY.md: names the old product"},

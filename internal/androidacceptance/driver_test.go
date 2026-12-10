@@ -761,7 +761,7 @@ func (o fakeObserver) CPU(ctx context.Context, m MachineRef) (CPUSample, error) 
 	if o.w.hit("cpu") {
 		return CPUSample{}, errFake
 	}
-	cgroup := "/system.slice/agents-cloud-helper.service/persistent/" + m.CurrentOperationID
+	cgroup := "/system.slice/shapebox-helper.service/persistent/" + m.CurrentOperationID
 	if o.w.hit("cpu_cgroup") {
 		cgroup += "-other"
 	}

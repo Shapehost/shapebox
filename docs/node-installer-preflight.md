@@ -6,7 +6,7 @@ Prepare an effective-user-owned regular config file with no group/other access. 
 
 ```json
 {
-  "data_dir": "/var/lib/agents-cloud",
+  "data_dir": "/var/lib/shapebox",
   "min_memory_bytes": 1073741824,
   "min_disk_bytes": 4294967296,
   "artifacts": [

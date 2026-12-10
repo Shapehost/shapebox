@@ -81,7 +81,7 @@ Every durable record family a helper or node writes under the registered root or
 | `publication-import-allocation/` (at the root) | none: the journal is per owner | #75 | Typed `snapshot_publication_history` | `reboot_inventory.go:217` |
 | `operations/`, `runs/` (legacy single-manager smoke journal) | `journal.go`, `fence.go` | pre-fleet | Generic `unsupported_root_context` | `reboot_inventory_linux.go:457` |
 | Tenant network pool retention: pruned pool records, owner tombstones in `fleet/<owner>/persistent-network-released/<op>.json` | `tenant_network_retention_linux.go` | #635 | Accepted by #635's own adapter (released tombstones bound to the owner's stopped allocation) | `reboot_inventory_network_linux.go:239` |
-| CKP-12 console tail `/var/lib/agents-cloud-helper/console/<owner>/<runtime>.log` | `console_tail_linux.go:61` | #663 | Outside the registered root by design; never inventoried, never removed by a teardown | `console_tail_linux.go:41` |
+| CKP-12 console tail `/var/lib/shapebox-helper/console/<owner>/<runtime>.log` | `console_tail_linux.go:61` | #663 | Outside the registered root by design; never inventoried, never removed by a teardown | `console_tail_linux.go:41` |
 | CKP-22 host-stack baseline `<data dir>/service-agent/` | `serviceinstall/host_stack.go` | #664 | Outside the registered root (installer data dir, beside `workspace/`); r4 teardown binds it | `internal/m3teardown/m5_plan.go:122` |
 
 ### Qualification provenance (CKP-06 P1, 2026-11-27)

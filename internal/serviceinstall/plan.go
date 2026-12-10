@@ -23,10 +23,10 @@ import (
 
 const UID uint32 = 61002
 const GID uint32 = 61002
-const configRoot = "/etc/agents-cloud-services"
-const releaseRoot = "/opt/agents-cloud-services"
-const nodeUnitName = "agents-cloud-node.service"
-const helperUnitName = "agents-cloud-helper.service"
+const configRoot = "/etc/shapebox-services"
+const releaseRoot = "/opt/shapebox-services"
+const nodeUnitName = "shapebox-node.service"
+const helperUnitName = "shapebox-helper.service"
 const maxJSON = 16384
 
 var ErrRecoveryRequired = errors.New("split service installation requires explicit recovery")
@@ -422,7 +422,7 @@ func syncDir(path string) error {
 	return f.Sync()
 }
 func actions(p Plan) []string {
-	actions := []string{"Require pre-provisioned agents-cloud UID/GID61002 with /usr/sbin/nologin and /nonexistent home; do not create accounts.", "Write fresh-only durable intent and completion receipt under " + p.Config.Installer.DataDir + "/service-install; interrupted intent requires explicit recovery.", "Install pinned node-agent at " + releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent.", "Store root-private node.json, ticket, server-ca.pem, node-ca.pem, helper.json and preflight.json under " + configRoot + "; optional smoke-profile.json; rewrite helper node-agent artifact to installed pin and NodeConfigFile to installed node.json; other operator artifact paths must remain available; never publish ticket contents or hashes.", "Create UID61002 private state " + p.Config.Installer.DataDir + "/service-agent and bind into node service at /var/lib/agents-cloud-node; retain DATA permissions; explicitly create reserved empty root0700 bind target /var/lib/agents-cloud-node and record its inode.", "Install and verify /etc/systemd/system/agents-cloud-node.service and agents-cloud-helper.service; reject foreign units and drop-ins.", "Reload systemd, start helper then node; boot enablement=" + fmtBool(p.Config.Installer.EnableService) + ". Service health is not enrollment or Ready proof."}
+	actions := []string{"Require pre-provisioned shapebox UID/GID61002 with /usr/sbin/nologin and /nonexistent home; do not create accounts.", "Write fresh-only durable intent and completion receipt under " + p.Config.Installer.DataDir + "/service-install; interrupted intent requires explicit recovery.", "Install pinned node-agent at " + releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent.", "Store root-private node.json, ticket, server-ca.pem, node-ca.pem, helper.json and preflight.json under " + configRoot + "; optional smoke-profile.json; rewrite helper node-agent artifact to installed pin and NodeConfigFile to installed node.json; other operator artifact paths must remain available; never publish ticket contents or hashes.", "Create UID61002 private state " + p.Config.Installer.DataDir + "/service-agent and bind into node service at /var/lib/shapebox-node; retain DATA permissions; explicitly create reserved empty root0700 bind target /var/lib/shapebox-node and record its inode.", "Install and verify /etc/systemd/system/shapebox-node.service and shapebox-helper.service; reject foreign units and drop-ins.", "Reload systemd, start helper then node; boot enablement=" + fmtBool(p.Config.Installer.EnableService) + ". Service health is not enrollment or Ready proof."}
 	if p.AutomaticQualification {
 		actions = append(actions, "Enable automatic qualification: observe helper generation, run challenged restricted-network jailed microVMs, retain retry progress and refresh accepted evidence; this does not grant Ready.")
 	}

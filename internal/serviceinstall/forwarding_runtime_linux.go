@@ -230,7 +230,7 @@ func verifyForwardingJournalExceptHeld(dir, sha string, now ForwardingSnapshot, 
 	if e != nil {
 		return fmt.Errorf("%w: the held host link %s's alias is unreadable: %v", ErrRecoveryRequired, h.HostLink, e)
 	}
-	rest, e := withoutHeldLink(now, h.HostLink, h.HostIfIndex, "agents-cloud:"+h.ID, got)
+	rest, e := withoutHeldLink(now, h.HostLink, h.HostIfIndex, hostruntime.HostLinkAliasPrefix+h.ID, got)
 	if e != nil {
 		return e
 	}

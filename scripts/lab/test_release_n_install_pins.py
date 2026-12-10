@@ -65,11 +65,36 @@ ANDROID_FILE_PINS = ('root.ext4', 'data.ext4', 'SHA256SUMS', 'android-profile.js
 # (#909, merged 160d0404). The A2 pin 43dc5494 failed two source-drift tests (#587's
 # observer argument, R6 in docs/runbooks/m5-rev-s-review.md E8; #657's NetworkRebind
 # guard). Since REV_S3 step 6b (#623, 9869f64f) G3's test binds both spellings, so at
-# this pin it runs 75 tests and fails none, and the allow-list is empty.
+# this pin it ran 75 tests and failed none. The on-host rename (rename slice R8,
+# docs/design/rename-shapebox.md §4.4) renamed the service release root G3 installed
+# into; G3's installs are torn down and the rename release is a fresh reinstall (Q3),
+# so the one test that reads that spelling is allow-listed.
 G3_TEST = 'scripts/lab/test_m5_lab02_install.py'
 G3_TEST_PIN = 'c93e8daf29af6dbb8c65fb9f9b37f1fb2a1d89dc8667b363aacc638c6b59c184'
 G3_TEST_COUNT = 75
-G3_SOURCE_DRIFT = {}
+G3_SOURCE_DRIFT = {
+    # R8: /opt/agents-cloud-services became /opt/shapebox-services.
+    'ConfigTests.test_services_config_fields_exist_in_strict_go_config': (
+        'internal/serviceinstall/plan.go',
+        'const releaseRoot = "/opt/agents-cloud-services"',
+        ('const releaseRoot = "/opt/shapebox-services"',)),
+}
+
+# The control-plane unit and sysusers file G3 pinned (UNIT_PINS) are the packaging
+# files of the M5 releases. The on-host rename (docs/design/rename-shapebox.md, slice
+# R8) renamed them in the tree to shapebox-*, so the cross-check reads them at G3's
+# pin commit (REV_S5 step 6b, #909's merge 160d0404), where they are byte-equal to
+# REV_S5 209328d6's. Release N is built after the rename; its own pins come with its
+# pins PR.
+G3_PIN_COMMIT = '160d04041520d3d1a047d3e9280a5926d2859aca'
+G3_UNIT_SOURCES = {'share/systemd/agents-cloud-control-plane.service': 'packaging/systemd/agents-cloud-control-plane.service',
+                   'share/sysusers.d/agents-cloud-control-plane.conf': 'packaging/sysusers.d/agents-cloud-control-plane.conf'}
+
+
+def at_g3_pin(path):
+    """The bytes of path at G3_PIN_COMMIT (needs the repository's history)."""
+    return subprocess.run(['git', '-C', str(ROOT), 'show', '%s:%s' % (G3_PIN_COMMIT, path)],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=60).stdout
 
 
 def pin_section(text):
@@ -252,9 +277,10 @@ class ReleaseNInstallPins(unittest.TestCase):
         for name, pin in release_n_build.UNIT_PINS.items():
             self.assertEqual(g3[name], "'%s'" % pin, name)
             self.assertEqual(new[name], "'%s'" % pin, name)
-            source = {'share/systemd/agents-cloud-control-plane.service': 'packaging/systemd/agents-cloud-control-plane.service',
-                      'share/sysusers.d/agents-cloud-control-plane.conf': 'packaging/sysusers.d/agents-cloud-control-plane.conf'}[name]
-            self.assertEqual(hashlib.sha256((ROOT / source).read_bytes()).hexdigest(), pin, source)
+            source = G3_UNIT_SOURCES[name]
+            self.assertEqual(hashlib.sha256(at_g3_pin(source)).hexdigest(), pin, source)
+            # The live tree no longer ships the pre-rename file.
+            self.assertFalse((ROOT / source).exists(), source)
         self.assertEqual(set(new), set(g3) | {'bin/control-plane-recovery'})
 
     def test_android_rows_agree_with_android_awaiting(self):

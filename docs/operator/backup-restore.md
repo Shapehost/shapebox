@@ -16,7 +16,7 @@ production restore is credited.
 - **Version match.** `backup` refuses when the release's embedded migrations
   differ from the database's `schema_migrations`. Take the backup *before* you
   start a newer control plane ([upgrade](upgrade.md#control-plane)).
-- **Schedule.** `agents-cloud-control-plane-backup.timer` runs
+- **Schedule.** `shapebox-control-plane-backup.timer` runs
   `scheduled-backup` daily: backup, restore check into a scratch database,
   optional sealing, bounded retention and alert metrics
   ([scheduled backups](../runbooks/control-plane-backup-schedule.md)). It has no

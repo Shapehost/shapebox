@@ -65,7 +65,7 @@ func delegatedAuthority(ctx context.Context) error {
 	}
 	query, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	show := exec.CommandContext(query, "/usr/bin/systemctl", "show", "agents-cloud-helper.service", "--property=Delegate,DelegateControllers,ControlGroup,MainPID")
+	show := exec.CommandContext(query, "/usr/bin/systemctl", "show", "shapebox-helper.service", "--property=Delegate,DelegateControllers,ControlGroup,MainPID")
 	// BRW-11: a fixed environment, as for every other helper child. systemctl
 	// never sees NOTIFY_SOCKET, so its exit-time EXIT_STATUS= notification
 	// cannot reach the helper unit.

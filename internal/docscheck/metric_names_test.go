@@ -26,8 +26,8 @@ import (
 //   - an agents_cloud_<name> token (a metric family or family prefix), unless
 //     the token is one of metricResidueTokens: database, role and nftables
 //     names that share the prefix and belong to other slices;
-//   - the metric prefix "agents_cloud" as a Go string literal, outside the
-//     files that use it as a database name (metricPrefixLiteralFiles);
+//   - the metric prefix "agents_cloud" as a Go string literal (since the
+//     on-host rename R8 the development database is shapebox too);
 //   - an AgentsCloud alert name and an #agentscloud… runbook anchor;
 //   - the old scrape job names in a job matcher, a scrape config, a
 //     rulecheck option or as a code span (a docs table cell), and an
@@ -38,34 +38,22 @@ import (
 // metricResidueTokens are the agents_cloud_ tokens that are not metrics: the
 // lab hosts' disposable database that the lab tools require (the tests and
 // CI use shapebox_test since rename slice R10; TestTestEnvNamesAreShapebox
-// lists the lab files), the operator database names and roles and
-// the restore target (R8), the deny probe's and the lab drills' nftables
-// tables, a lab Terraform variable, and the backup textfile name that lives
-// under the backup's on-host metrics directory (R8). Each must still occur,
-// so the list shrinks when those slices rename them.
+// lists the lab files), the lab DR drill's restore target, the deny probe
+// table a fixed finding's register row quotes, the lab drills' nftables
+// tables and a lab Terraform variable. The operator database names and
+// roles, the product's deny probe table and the backup textfile are
+// shapebox_* since the on-host rename (R8). Each must still occur, so the
+// list shrinks when those slices rename them.
 var metricResidueTokens = map[string]bool{
-	"agents_cloud_test":          true,
-	"agents_cloud_restored":      true,
-	"agents_cloud_owner":         true,
-	"agents_cloud_cp":            true,
-	"agents_cloud_backup_verify": true,
-	"agents_cloud_missing_db":    true,
-	"agents_cloud_probe":         true,
-	"agents_cloud_probe2":        true,
-	"agents_cloud_drill":         true,
-	"agents_cloud_enabled":       true,
-	"agents_cloud_backup.prom":   true,
-}
-
-// metricPrefixLiteralFiles hold "agents_cloud" as the development compose
-// database user and name (R8 renames it with the compose defaults).
-var metricPrefixLiteralFiles = map[string]bool{
-	"internal/devcompose/init.go":      true,
-	"internal/devcompose/init_test.go": true,
+	"agents_cloud_test":     true,
+	"agents_cloud_restored": true,
+	"agents_cloud_probe":    true,
+	"agents_cloud_drill":    true,
+	"agents_cloud_enabled":  true,
 }
 
 // metricResidueSkipped are the files that keep the old names on purpose.
-var metricResidueSkipped = regexp.MustCompile(`^(docs/reports/|docs/runbooks/m5-[^/]*\.md$|docs/design/rename-shapebox\.md$|internal/docscheck/(metric_names|product_name|wire_identifiers|release_name|cli_name|test_env_names)_test\.go$)`)
+var metricResidueSkipped = regexp.MustCompile(`^(docs/reports/|docs/runbooks/m5-[^/]*\.md$|docs/design/rename-shapebox\.md$|internal/docscheck/(metric_names|product_name|wire_identifiers|release_name|cli_name|onhost_names|test_env_names)_test\.go$)`)
 
 var (
 	// The token (group 1) runs to the end of the name; ".prom" is kept so
@@ -152,11 +140,7 @@ func checkMetricNames(files []repoText) []string {
 				out = append(out, at+tok+" is an old metric name; metric families are shapebox_* (no dual export, Q3)")
 			}
 			if oldMetricPrefixRE.MatchString(line) && strings.HasSuffix(f.path, ".go") {
-				if metricPrefixLiteralFiles[f.path] {
-					seen[f.path] = true
-				} else {
-					out = append(out, at+`"agents_cloud" is the old metric prefix; use "shapebox"`)
-				}
+				out = append(out, at+`"agents_cloud" is the old metric prefix; use "shapebox"`)
 			}
 			for _, c := range []struct {
 				re  *regexp.Regexp
@@ -188,11 +172,6 @@ func checkMetricNames(files []repoText) []string {
 	for tok := range metricResidueTokens {
 		if !seen[tok] {
 			out = append(out, "allowed non-metric token "+tok+" is gone; remove it from metricResidueTokens")
-		}
-	}
-	for f := range metricPrefixLiteralFiles {
-		if !seen[f] {
-			out = append(out, f+`: allowed "agents_cloud" literal is gone; remove the file from metricPrefixLiteralFiles`)
 		}
 	}
 	sort.Strings(out)
@@ -229,6 +208,7 @@ func TestMetricNamesSkipOnlyHistoricalRecords(t *testing.T) {
 		"packaging/prometheus/control-plane-alerts.yml":                        false,
 		"scripts/lab/lw_lab02/lw4-ops10-observe.sh":                            false,
 		"internal/docscheck/cli_name_test.go":                                  true,
+		"internal/docscheck/onhost_names_test.go":                              true,
 		"internal/docscheck/test_env_names_test.go":                            true,
 		"internal/docscheck/docscheck_test.go":                                 false,
 	} {
@@ -249,14 +229,11 @@ func TestMetricNameGuardRefuses(t *testing.T) {
 			{"cmd/control-plane/metrics.go", `metrics.RegisterBuildInfo(r, "shapebox", "control-plane") // shapebox_build_info`},
 			{"docs/notes.md", strings.Join(allowed, " ") + " unit_agents_cloud_node"},
 		}
-		for f := range metricPrefixLiteralFiles {
-			files = append(files, repoText{f, `url.UserPassword("agents_cloud", p)`})
-		}
 		return files
 	}
 	clean := base()
 	if p := checkMetricNames(clean); len(p) != 0 {
-		t.Fatalf("an allowed token, word-joined name or allowed literal was refused: %v", p)
+		t.Fatalf("an allowed token or word-joined name was refused: %v", p)
 	}
 	only := func(extra ...repoText) []repoText { return append(clean[:len(clean):len(clean)], extra...) }
 	for name, c := range map[string]struct {
@@ -288,8 +265,8 @@ func TestMetricNameGuardRefuses(t *testing.T) {
 		"dashboard tag":     {only(repoText{"packaging/grafana/x.json", "  \"tags\": [\n    \"agents-cloud\"\n  ],"}), "old dashboard tag"},
 		"rulecheck uid":     {only(repoText{"internal/metrics/rulecheck/dashboard.go", "regexp.MustCompile(`^agents-cloud-[a-z0-9-]{1,26}$`)"}), "old dashboard uid pattern"},
 		"rulecheck alert":   {only(repoText{"internal/metrics/rulecheck/rules.go", "regexp.MustCompile(`^AgentsCloud[A-Z][A-Za-z0-9]*$`)"}), "old alert name"},
-		"stale token":       {append([]repoText{clean[0]}, clean[2:]...), "allowed non-metric token"},
-		"stale literal":     {[]repoText{clean[0], clean[1]}, "allowed \"agents_cloud\" literal is gone"},
+		"stale token":       {[]repoText{clean[0]}, "allowed non-metric token"},
+		"database literal":  {only(repoText{"internal/devcompose/init.go", `url.UserPassword("agents_cloud", p)`}), "old metric prefix"},
 	} {
 		if p := checkMetricNames(c.files); len(p) == 0 || !strings.Contains(strings.Join(p, "\n"), c.want) {
 			t.Errorf("%s: got %v, want a refusal containing %q", name, p, c.want)

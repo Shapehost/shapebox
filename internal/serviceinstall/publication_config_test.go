@@ -13,7 +13,7 @@ import (
 func publicationPlanFixture(t *testing.T) Plan {
 	t.Helper()
 	p := fixturePlan()
-	d := publicationconfig.Destination{Version: 1, ID: "lab", Scope: "local", Endpoint: "http://127.0.0.1:8333", Bucket: "agents-cloud", Prefix: "lab/test", Region: "us-east-1", AllowLoopbackHTTP: true, Contract: "s3-conditional-sha256-v1"}
+	d := publicationconfig.Destination{Version: 1, ID: "lab", Scope: "local", Endpoint: "http://127.0.0.1:8333", Bucket: "shapebox", Prefix: "lab/test", Region: "us-east-1", AllowLoopbackHTTP: true, Contract: "s3-conditional-sha256-v1"}
 	source := publicationconfig.File{Destination: d, CredentialsFile: "/etc/source/storage-secret.json"}
 	raw, _ := json.Marshal(source)
 	_, identity, e := publicationconfig.ParseFile(raw)

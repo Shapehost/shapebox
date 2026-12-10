@@ -29,7 +29,7 @@ func TestUpgradeFactHelperRestartEndsMicroVMs(t *testing.T) {
 				p = fixturePlan()
 			}
 			node, helper := renderUnits(p)
-			if hostruntime.DelegatedCgroupRoot != "/sys/fs/cgroup/system.slice/agents-cloud-helper.service" {
+			if hostruntime.DelegatedCgroupRoot != "/sys/fs/cgroup/system.slice/shapebox-helper.service" {
 				t.Fatal("microVMs no longer live in the helper unit's cgroup", hostruntime.DelegatedCgroupRoot)
 			}
 			lines := func(unit string) map[string][]string {
@@ -55,7 +55,7 @@ func TestUpgradeFactHelperRestartEndsMicroVMs(t *testing.T) {
 			if got := h["OOMPolicy"]; len(got) != 1 || got[0] != "continue" {
 				t.Fatal("helper OOM policy changed", got)
 			}
-			if got := n["Requires"]; len(got) != 1 || got[0] != "agents-cloud-helper.service" {
+			if got := n["Requires"]; len(got) != 1 || got[0] != "shapebox-helper.service" {
 				t.Fatal("node unit no longer requires the helper", got)
 			}
 			binary := releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent"

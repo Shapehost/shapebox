@@ -185,7 +185,7 @@ engine with these differences:
   must be this helper or its own child (`noOrphanHelperChildren`). A child
   of a dead helper is reparented, so it refuses while it lives.
 - **Operator evidence record.** `UnpinnedCreateEvidence` at
-  `/run/agents-cloud-lnx18-evidence/<operation>.json`. It holds the host,
+  `/run/shapebox-lnx18-evidence/<operation>.json`. It holds the host,
   the boot, the operation and command, the condition-5 attestation that no
   qualification, lab-network fixture or other tool made `ac`-prefixed
   objects on this host since boot, the reviewer, the ticket, and the
@@ -215,8 +215,8 @@ engine with these differences:
    and set `reviewer` and `ticket` (printable ASCII, at most 128
    characters). Change nothing else.
 5. Install it as root, on the same boot:
-   `install -d -m 0700 /run/agents-cloud-lnx18-evidence` and
-   `install -m 0600 draft.json /run/agents-cloud-lnx18-evidence/OPERATION.json`.
+   `install -d -m 0700 /run/shapebox-lnx18-evidence` and
+   `install -m 0600 draft.json /run/shapebox-lnx18-evidence/OPERATION.json`.
    The record lives under `/run`, so it never outlives the boot. A reboot
    makes the record and the window moot (kernel objects do not survive it;
    cross-boot retirement is [LNX-02](security/findings-register.md#lnx-02)).

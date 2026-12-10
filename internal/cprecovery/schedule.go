@@ -549,8 +549,8 @@ func (s ScheduleRun) offsite(ctx context.Context, entry, name string, last *time
 	defer cancel()
 	cmd := exec.CommandContext(ctx, h.Command, entry)
 	cmd.Dir = "/"
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "AGENTS_CLOUD_BACKUP_ENTRY=" + entry, "AGENTS_CLOUD_BACKUP_NAME=" + name,
-		"AGENTS_CLOUD_BACKUP_SEALED=" + filepath.Join(entry, sealedFile), "AGENTS_CLOUD_BACKUP_RECORD=" + filepath.Join(entry, recordFile)}
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "SHAPEBOX_BACKUP_ENTRY=" + entry, "SHAPEBOX_BACKUP_NAME=" + name,
+		"SHAPEBOX_BACKUP_SEALED=" + filepath.Join(entry, sealedFile), "SHAPEBOX_BACKUP_RECORD=" + filepath.Join(entry, recordFile)}
 	// The hook's output may name its destination or credentials; it is not
 	// captured into the status or the journal. The hook logs on its own.
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard

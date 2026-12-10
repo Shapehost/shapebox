@@ -17,7 +17,7 @@ evidence that the object belongs to this installation (design §3.2):
 | Class | Objects | Evidence |
 | --- | --- | --- |
 | `J` | Files and directories recorded in `DATA/service-install/complete.json` | Device, inode, owner, mode and (where recorded) SHA-256 equal to the record |
-| `P` | Planned paths of an install whose journal holds only `intent.json`, enablement links, `/run/agents-cloud-helper`, the forwarding journal | The path is in the install plan's path set and its bytes equal the plan, the pin, or the bytes re-derived from the pinned source |
+| `P` | Planned paths of an install whose journal holds only `intent.json`, enablement links, `/run/shapebox-helper`, the forwarding journal | The path is in the install plan's path set and its bytes equal the plan, the pin, or the bytes re-derived from the pinned source |
 | `D` | Content of `DATA/service-agent/` and `DATA/service-network/` | The directory itself is `J` or `P`. Content is listed by identity only, never hashed or followed |
 | `R` | The runtime workspace | The installer's drain verifier passes and every path is in a family the reboot inventory reader accepts, or the workspace is absent |
 
@@ -47,9 +47,9 @@ shapebox node teardown-plan \
   world-writable, with no symlink on its path. Its digest must equal the one in
   `intent.json`.
 - `--output` must be a new path with no symlink on any component. It is created
-  `0600` with `O_EXCL|O_NOFOLLOW` and must not lie inside `DATA`, `/etc/agents-cloud-services`,
-  `/opt/agents-cloud-services`, `/etc/systemd`, `/var/lib/agents-cloud-node` or
-  `/run/agents-cloud-helper`.
+  `0600` with `O_EXCL|O_NOFOLLOW` and must not lie inside `DATA`, `/etc/shapebox-services`,
+  `/opt/shapebox-services`, `/etc/systemd`, `/var/lib/shapebox-node` or
+  `/run/shapebox-helper`.
 - `--inventory-request FILE --inventory-request-sha256 SHA`: optional. Use it only
   when the workspace still has owner directories under `fleet/`. It is the same
   pinned request `reboot-inventory-inspect` takes (its owner claims come from the
@@ -101,7 +101,7 @@ observed but not bound.
   and its runtime directory is gone), then the forwarding rollback, the network
   oneshot stop and its `reset_failed`, then archives with the install journal last,
   then `daemon_reload`. [`teardown-apply`](node-teardown-apply.md) executes them.
-- `retained[]`: kept on purpose. This is the `agents-cloud` account (the installer only
+- `retained[]`: kept on purpose. This is the `shapebox` account (the installer only
   verifies it, Q3) and an attributed workspace (data retention, Q1).
 - `unattributed[]`: the objects that block the plan.
 

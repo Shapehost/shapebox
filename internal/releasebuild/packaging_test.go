@@ -98,11 +98,11 @@ func TestShippedPackagedFilesExistAndAreBounded(t *testing.T) {
 }
 
 func TestShippedControlPlaneUnitIsHardened(t *testing.T) {
-	d := unitDirectives(t, repoFile(t, "packaging/systemd/agents-cloud-control-plane.service"))
+	d := unitDirectives(t, repoFile(t, "packaging/systemd/shapebox-control-plane.service"))
 	exact := map[string]string{
 		"Service.Type":                    "simple",
-		"Service.User":                    "agents-cloud-cp",
-		"Service.Group":                   "agents-cloud-cp",
+		"Service.User":                    "shapebox-cp",
+		"Service.Group":                   "shapebox-cp",
 		"Service.UMask":                   "0077",
 		"Service.NoNewPrivileges":         "yes",
 		"Service.CapabilityBoundingSet":   "",
@@ -138,7 +138,7 @@ func TestShippedControlPlaneUnitIsHardened(t *testing.T) {
 		t.Fatalf("ExecStart = %q", exec)
 	}
 	fields := strings.Fields(exec[0])
-	if fields[0] != "/opt/agents-cloud/bin/control-plane" || len(fields) < 3 || fields[1] != "--config" || fields[2] != "/etc/agents-cloud/control-plane.json" {
+	if fields[0] != "/opt/shapebox/bin/control-plane" || len(fields) < 3 || fields[1] != "--config" || fields[2] != "/etc/shapebox/control-plane.json" {
 		t.Fatalf("unexpected ExecStart %q", exec[0])
 	}
 	for _, f := range fields[3:] {
@@ -165,7 +165,7 @@ func TestShippedControlPlaneUnitIsHardened(t *testing.T) {
 
 func TestShippedSysusersMatchesUnitAccount(t *testing.T) {
 	var lines []string
-	for _, line := range strings.Split(repoFile(t, "packaging/sysusers.d/agents-cloud-control-plane.conf"), "\n") {
+	for _, line := range strings.Split(repoFile(t, "packaging/sysusers.d/shapebox-control-plane.conf"), "\n") {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
 			lines = append(lines, line)
 		}
@@ -173,7 +173,7 @@ func TestShippedSysusersMatchesUnitAccount(t *testing.T) {
 	if len(lines) != 1 {
 		t.Fatalf("sysusers must create exactly one account: %q", lines)
 	}
-	want := `u agents-cloud-cp 61003 "Agents Cloud control plane" /nonexistent /usr/sbin/nologin`
+	want := `u shapebox-cp 61003 "Shapebox control plane" /nonexistent /usr/sbin/nologin`
 	if lines[0] != want {
 		t.Fatalf("sysusers line %q, want %q", lines[0], want)
 	}

@@ -17,7 +17,7 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   already exists, apply replays it only when the plan digest is the same. A new
   plan, for example one with a new `node-agent` SHA-256, is refused with
   `ErrRecoveryRequired`. Releases install under
-  `/opt/agents-cloud-services/releases/<sha256>/`, but no command switches an
+  `/opt/shapebox-services/releases/<sha256>/`, but no command switches an
   installation to a new release directory.
 - The inventory-agent front end (`shapebox node install --apply-plan`) behaves the
   same way. Its doc states that upgrade needs a separate workflow
@@ -28,7 +28,7 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
 - **The helper unit sets `OOMPolicy=continue`** (owner decision U4, register
   [INS-37](../security/findings-register.md#ins-37),
   [INS-04 map](../ins-04-oom-capacity.md#oompolicycontinue-on-every-helper-unit-ins-37)).
-  From this release, every rendered `agents-cloud-helper.service` has that
+  From this release, every rendered `shapebox-helper.service` has that
   line, so systemd does not stop the helper unit, and every co-tenant microVM
   with it, when the kernel OOM-kills one VMM. An OOM kill of the helper
   process itself still restarts the unit and ends every VMM. Nothing restarts
@@ -47,7 +47,7 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
     supported drop-in: replay refuses any drop-in on the owned units. On
     systemd 243 and later (Ubuntu 24.04 has 255), the earlier unit's implicit
     policy already resolves to `continue` because the unit sets `Delegate=`.
-    Check with `systemctl show agents-cloud-helper.service -p OOMPolicy`. A
+    Check with `systemctl show shapebox-helper.service -p OOMPolicy`. A
     fresh installation of this release makes the line explicit.
 - Helper-only changes on the same host and boot have a separate, explicit
   **checkpoint transition** protocol
@@ -355,7 +355,7 @@ either control plane: an older node never reports, and a newer node drops its
 report when an older control plane refuses the unrouted path
 (`403 invalid_origin`). An older control plane cannot start against the
 upgraded database. The helper's node-local guest console tail lives in
-`/var/lib/agents-cloud-helper/console`, which no teardown tool removes.
+`/var/lib/shapebox-helper/console`, which no teardown tool removes.
 
 Migration `0075` (resume retirement refusal, register CKP-103) adds a nullable
 `refusal` column to `checkpoint_resume_retirements`. It replaces the

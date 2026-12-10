@@ -92,14 +92,14 @@ those, restore first asks `pg_restore --list` to read the archive.
 ```sh
 # Once per key-custody rotation, by the custodian:
 control-plane-recovery generate-wrapping-key --output /CUSTODY/wrapping.key
-control-plane-recovery export-keys --config /etc/agents-cloud/server.json \
+control-plane-recovery export-keys --config /etc/shapebox/server.json \
   --wrapping-key /CUSTODY/wrapping.key --output /CUSTODY/keys-YYYYMMDD.bundle \
   --identity-output /CUSTODY/custody-identity-YYYYMMDD.json
 # (optional; the public identity lets scheduled backups report a stale bundle:
 # control-plane-backup-schedule.md#key-bundle-check)
 
 # Each metadata backup (new directory every time):
-control-plane-recovery backup --config /etc/agents-cloud/server.json \
+control-plane-recovery backup --config /etc/shapebox/server.json \
   --output /PROTECTED/backups/cp-YYYYMMDDTHHMMSSZ --postgres-bin /usr/lib/postgresql/16/bin
 
 # Verify integrity and full artifact readability at any time:
@@ -209,7 +209,7 @@ latency but not the bytes.
 
    ```sh
    control-plane-recovery restore --backup /PROTECTED/backups/cp-... \
-     --target-config /etc/agents-cloud-restored/server.json \
+     --target-config /etc/shapebox-restored/server.json \
      --postgres-bin /usr/lib/postgresql/16/bin --mode fenced \
      --source-execution-key retained|compromised \
      --publication-backend /CUSTODY/publication-backend.json
@@ -456,9 +456,9 @@ On the target server, as an administrator (on a managed service, the
 service's administrative role):
 
 ```sql
-CREATE ROLE agents_cloud_cp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
-CREATE DATABASE agents_cloud_restored TEMPLATE template0 ENCODING 'UTF8'
-  LC_COLLATE '<backup collation>' LC_CTYPE '<backup ctype>' OWNER agents_cloud_cp;
+CREATE ROLE shapebox_cp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
+CREATE DATABASE shapebox_restored TEMPLATE template0 ENCODING 'UTF8'
+  LC_COLLATE '<backup collation>' LC_CTYPE '<backup ctype>' OWNER shapebox_cp;
 ```
 
 That is the whole model: the role owns the target database and nothing

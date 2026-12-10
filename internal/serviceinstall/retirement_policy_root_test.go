@@ -18,9 +18,9 @@ import (
 	"github.com/shapehost/shapebox/internal/localhelper"
 )
 
-// These tests write the installation's fixed host paths (/etc/agents-cloud-
-// services, /opt/agents-cloud-services, /etc/systemd/system, /run/agents-
-// cloud-helper, /var/lib/agents-cloud-node). They run only as root inside a
+// These tests write the installation's fixed host paths (/etc/shapebox-
+// services, /opt/shapebox-services, /etc/systemd/system, /run/shapebox-
+// helper, /var/lib/shapebox-node). They run only as root inside a
 // disposable container that names itself, and refuse any pre-existing path.
 const rootTestGate = "SHAPEBOX_SERVICEINSTALL_ROOT_TEST"
 
@@ -59,14 +59,14 @@ func mustWrite(t *testing.T, path string, b []byte, mode os.FileMode) {
 // is one of the deliberate narrowings (version 1, or a historical helper
 // other than the installed agent at its release path).
 func TestRetirementPolicyInstallerNoWiderThanHelper(t *testing.T) {
-	requireDisposableRoot(t, configRoot, "/run/agents-cloud-helper")
+	requireDisposableRoot(t, configRoot, "/run/shapebox-helper")
 	if e := os.Mkdir(configRoot, 0700); e != nil {
 		t.Fatal(e)
 	}
-	if e := os.MkdirAll("/run/agents-cloud-helper", 0750); e != nil {
+	if e := os.MkdirAll("/run/shapebox-helper", 0750); e != nil {
 		t.Fatal(e)
 	}
-	os.Chmod("/run/agents-cloud-helper", 0750)
+	os.Chmod("/run/shapebox-helper", 0750)
 	for _, f := range []string{"preflight.json", "runtime-trust.json", "smoke-profile.json"} {
 		mustWrite(t, configRoot+"/"+f, []byte("{}"), 0600)
 	}
@@ -172,7 +172,7 @@ func newRootReplayFixture(t *testing.T, withPolicy bool) rootReplayFixture {
 	}
 	data := p.Config.Installer.DataDir
 	f := rootReplayFixture{plan: p, journal: filepath.Join(data, "service-install"), state: filepath.Join(data, "service-agent")}
-	for _, d := range []string{data, f.journal, configRoot, "/var/lib/agents-cloud-node"} {
+	for _, d := range []string{data, f.journal, configRoot, "/var/lib/shapebox-node"} {
 		if e := os.MkdirAll(d, 0700); e != nil {
 			t.Fatal(e)
 		}
@@ -223,7 +223,7 @@ func newRootReplayFixture(t *testing.T, withPolicy bool) rootReplayFixture {
 	if f.done.State, e = recordPath(f.state, 0700, true); e != nil {
 		t.Fatal(e)
 	}
-	if f.done.MountTarget, e = recordPath("/var/lib/agents-cloud-node", 0700, true); e != nil {
+	if f.done.MountTarget, e = recordPath("/var/lib/shapebox-node", 0700, true); e != nil {
 		t.Fatal(e)
 	}
 	intent, _ := json.Marshal(struct {
@@ -280,7 +280,7 @@ func (f rootReplayFixture) replayToServices(t *testing.T) (Result, error) {
 }
 
 func rootReplayPaths(p Plan) []string {
-	return []string{p.Config.Installer.DataDir, configRoot, releaseRoot, "/var/lib/agents-cloud-node", unitPath(nodeUnitName), unitPath(helperUnitName)}
+	return []string{p.Config.Installer.DataDir, configRoot, releaseRoot, "/var/lib/shapebox-node", unitPath(nodeUnitName), unitPath(helperUnitName)}
 }
 
 func TestRetirementPolicyReplayOnHost(t *testing.T) {

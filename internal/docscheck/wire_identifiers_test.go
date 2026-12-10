@@ -55,9 +55,6 @@ var wireIdentifierAllowed = map[string]map[string]bool{
 	// Rows recording fixed findings and past status quote the names of their day.
 	"docs/security/findings-register.md": {"header": true},
 	"docs/implementation-tracker.md":     {"header": true},
-	// COMPOSE_PROJECT_NAME=agents-cloud-dev, a compose project, not the cookie
-	// (the compose defaults are rename slice R8, §4.4).
-	"docs/control-plane-compose.md": {"dev cookie": true},
 	// The preview gateway still reserves the pre-rename cookie names; this
 	// test has a guest try to set them and a browser send them.
 	"internal/previewgateway/platform_cookies_test.go": {"cookie": true, "dev cookie": true},
@@ -86,7 +83,7 @@ var wireIdentifierSkipped = []string{
 	// patterns and planted cases.
 	"internal/docscheck/wire_identifiers_test.go", "internal/docscheck/product_name_test.go",
 	"internal/docscheck/metric_names_test.go", "internal/docscheck/release_name_test.go",
-	"internal/docscheck/cli_name_test.go", "internal/docscheck/test_env_names_test.go",
+	"internal/docscheck/cli_name_test.go", "internal/docscheck/onhost_names_test.go", "internal/docscheck/test_env_names_test.go",
 }
 
 type wireFile struct {
@@ -225,7 +222,7 @@ func TestWireIdentifierGuardRefuses(t *testing.T) {
 		"audit setting":       {base(wireFile{"internal/audit/record.go", []byte(`set_config('agents_cloud.audit_head','held',true)`)}), "old audit setting"},
 		"live doc":            {base(wireFile{"docs/operator/diagnostics.md", []byte("quote `X-Agents-Cloud-Request`")}), "old header"},
 		"allowed elsewhere":   {base(wireFile{"docs/security/threat-model.md", []byte("`X-Agents-Cloud-Operation`")}), "old header"},
-		"allowed other name":  {base(wireFile{"docs/control-plane-compose.md", []byte("COMPOSE_PROJECT_NAME=agents-cloud-dev\n`__Host-agents-cloud`")}), "old cookie"},
+		"allowed other name":  {base(wireFile{"docs/security/findings-register.md", []byte("`X-Agents-Cloud-Request`\n`__Host-agents-cloud`")}), "old cookie"},
 		"stale allowlist":     {[]wireFile{{"internal/userclient/client.go", []byte(`"__Host-shapebox"`)}}, "is gone"},
 	} {
 		if p := checkWireIdentifiers(c.files); len(p) == 0 || !strings.Contains(strings.Join(p, "\n"), c.want) {

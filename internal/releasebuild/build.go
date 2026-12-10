@@ -38,10 +38,10 @@ type packagedFile struct{ Source, Path string }
 // packaged lists the reviewed service definitions shipped beside the binaries. They are
 // ordinary signed-manifest entries; installing them is an explicit operator step.
 var packaged = []packagedFile{
-	{"packaging/systemd/agents-cloud-control-plane.service", "share/systemd/agents-cloud-control-plane.service"},
-	{"packaging/systemd/agents-cloud-control-plane-backup.service", "share/systemd/agents-cloud-control-plane-backup.service"},
-	{"packaging/systemd/agents-cloud-control-plane-backup.timer", "share/systemd/agents-cloud-control-plane-backup.timer"},
-	{"packaging/sysusers.d/agents-cloud-control-plane.conf", "share/sysusers.d/agents-cloud-control-plane.conf"},
+	{"packaging/systemd/shapebox-control-plane.service", "share/systemd/shapebox-control-plane.service"},
+	{"packaging/systemd/shapebox-control-plane-backup.service", "share/systemd/shapebox-control-plane-backup.service"},
+	{"packaging/systemd/shapebox-control-plane-backup.timer", "share/systemd/shapebox-control-plane-backup.timer"},
+	{"packaging/sysusers.d/shapebox-control-plane.conf", "share/sysusers.d/shapebox-control-plane.conf"},
 }
 
 // maxPackagedBytes bounds one packaged text file.

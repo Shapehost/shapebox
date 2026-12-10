@@ -357,12 +357,12 @@ func TestExternalObserverStrictEnvelope(t *testing.T) {
 	if l, e := leaks.Leaks(context.Background(), []string{"a", "b"}); e != nil || !l.Empty() {
 		t.Fatal(l, e)
 	}
-	cpu := observerScript(t, `test "$*" = "cpu --machine m1 --owner-operation o --current-operation c" || exit 9; echo '{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/agents-cloud-helper.service/persistent/c","usage_usec":7,"host_monotonic_ns":9}'`)
+	cpu := observerScript(t, `test "$*" = "cpu --machine m1 --owner-operation o --current-operation c" || exit 9; echo '{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/shapebox-helper.service/persistent/c","usage_usec":7,"host_monotonic_ns":9}'`)
 	if s, e := cpu.CPU(context.Background(), ref); e != nil || s.UsageUSec != 7 || s.HostMonotonicNS != 9 {
 		t.Fatal(s, e)
 	}
 	for name, body := range map[string]string{
-		"foreign cgroup":  `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/agents-cloud-helper.service/persistent/o","usage_usec":7,"host_monotonic_ns":9}`,
+		"foreign cgroup":  `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/shapebox-helper.service/persistent/o","usage_usec":7,"host_monotonic_ns":9}`,
 		"suffix only":     `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/persistent/xc","usage_usec":7,"host_monotonic_ns":9}`,
 		"negative usage":  `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/p/c","usage_usec":-1,"host_monotonic_ns":9}`,
 		"no clock":        `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/p/c","usage_usec":7,"host_monotonic_ns":0}`,

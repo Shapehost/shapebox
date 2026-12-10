@@ -22,7 +22,7 @@ import (
 )
 
 // This opt-in test owns one real VMM. Run only with the installed helper stopped,
-// inside the explicitly owned agents-cloud-helper.service delegated unit.
+// inside the explicitly owned shapebox-helper.service delegated unit.
 // Guest probes deliberately use the backend transport: this is not a signed
 // helper, CP dispatch, CLI or access-authority qualification.
 func TestManagedCheckpointActualRAMContinuity(t *testing.T) {

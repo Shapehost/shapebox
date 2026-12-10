@@ -156,7 +156,7 @@ type UnpinnedCreateEvidence struct {
 
 // unpinnedEvidenceDir holds UnpinnedCreateEvidence records, one per
 // operation (<operation>.json). Tests replace it.
-var unpinnedEvidenceDir = "/run/agents-cloud-lnx18-evidence"
+var unpinnedEvidenceDir = "/run/shapebox-lnx18-evidence"
 
 const unpinnedEvidenceLimit = 4096
 

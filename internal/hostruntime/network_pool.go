@@ -92,8 +92,8 @@ func poolNamespacePolicy(table, egress string, a poolAddresses, limits runtimepr
 // allocation, exactly as the product's setup created it
 // (network_pool_linux.go PersistentNetwork.setup) and its claim records it:
 // the veth host end HostLink ("acpo" + the first 10 characters of the claim
-// ID) with the recorded ifindex and the alias "agents-cloud:<claim ID>", its
-// one address HostIP/30, the host nftables table HostTable ("acpn_" + the
+// ID) with the recorded ifindex and the alias HostLinkAliasPrefix + claim ID,
+// its one address HostIP/30, the host nftables table HostTable ("acpn_" + the
 // first 12 characters) whose canonical digest is the recorded host policy,
 // the namespace's table with the recorded namespace policy, and the routes
 // on the host end (the transit subnet's kernel routes and GuestRoute). It is

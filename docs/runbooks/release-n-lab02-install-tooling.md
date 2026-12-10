@@ -167,7 +167,7 @@ The pin test also checks consistency with the existing pins, without changing th
   dir (`release-m3-<rev8>-<day>`) that the M5 runbook names;
 - the payload directory holds exactly the listed payloads;
 - G3's own test stays at its M5 pin, and fails only on the allow-listed source
-  drift, which is empty today (next section).
+  drift, which holds one entry since the on-host rename (next section).
 
 ### G3's own test on this base
 
@@ -189,7 +189,24 @@ present. Under Python 3.11 or later, it also checks that the G3 suite fails on
 exactly the allow-listed names. A new failure, or a source that moves again,
 stops the pin test.
 
-The allow-list is empty today. The A2 pin (`43dc5494…`, under which #771 added
+The allow-list holds one entry since the on-host rename (rename slice R8,
+[rename plan](../design/rename-shapebox.md) §6):
+`ConfigTests.test_services_config_fields_exist_in_strict_go_config`. G3's test
+expects `const releaseRoot = "/opt/agents-cloud-services"` in
+`internal/serviceinstall/plan.go`, and the tree now says `/opt/shapebox-services`.
+G3's installs are torn down and the rename release is a fresh reinstall, so the
+drift is allowed, not fixed. The unit pin cross-check no longer reads the two
+packaging files from the tree, where R8 renamed them. It reads them at G3's pin
+commit (`G3_PIN_COMMIT`, #909's merge `160d0404`) with `git show`, so it needs the
+repository's history and fails without it.
+
+The pinned M3 test `scripts/lab/test_m3_lab02_install.py` has no such allow-list
+and is not run by this pin test or by CI. Since R8 one of its 50 tests errors by
+design (`NodeTests.test_pins_are_the_fresh_cycle_inputs` opens the pre-rename
+control-plane unit file under `packaging/systemd/` by name). The file stays at
+its pin; run it at its pinned commit.
+
+Before R8 the allow-list was empty. The A2 pin (`43dc5494…`, under which #771 added
 this check) failed two tests. #587 renamed the observer argument in
 `internal/localhelper/server.go` (R6, [REV_S review](m5-rev-s-review.md) E8).
 #657 (`67abea4d`) moved `!evidence.NetworkRebind` in

@@ -28,8 +28,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const ConfigRoot = "/run/agents-cloud-init/config"
-const DatabaseRoot = "/run/agents-cloud-init/database-secret"
+const ConfigRoot = "/run/shapebox-init/config"
+const DatabaseRoot = "/run/shapebox-init/database-secret"
 const UID = 61003
 
 var ErrInitialization = errors.New("development volume initialization failed; fresh empty volumes required")
@@ -176,7 +176,7 @@ func initialize(ctx context.Context, configPath, databasePath string, port int, 
 		return e
 	}
 	defer clear(executionKey)
-	cfg := config.Config{NodeCACertFile: "/run/agents-cloud/node-ca.crt", NodeCAKeyFile: "/run/agents-cloud/node-ca.key", ExecutionSigningKeyFile: "/run/agents-cloud/execution.key", Listen: "0.0.0.0:8443", ExternalOrigin: "https://localhost:" + strconv.Itoa(port), DatabaseURLFile: "/run/agents-cloud/database-url", TLSCertFile: "/run/agents-cloud/tls.crt", TLSKeyFile: "/run/agents-cloud/tls.key"}
+	cfg := config.Config{NodeCACertFile: "/run/shapebox/node-ca.crt", NodeCAKeyFile: "/run/shapebox/node-ca.key", ExecutionSigningKeyFile: "/run/shapebox/execution.key", Listen: "0.0.0.0:8443", ExternalOrigin: "https://localhost:" + strconv.Itoa(port), DatabaseURLFile: "/run/shapebox/database-url", TLSCertFile: "/run/shapebox/tls.crt", TLSKeyFile: "/run/shapebox/tls.key"}
 	if e = cfg.Validate(); e != nil {
 		return e
 	}
@@ -184,7 +184,7 @@ func initialize(ctx context.Context, configPath, databasePath string, port int, 
 	if e != nil {
 		return e
 	}
-	dsn := url.URL{Scheme: "postgres", User: url.UserPassword("agents_cloud", password), Host: "postgres:5432", Path: "/agents_cloud", RawQuery: "sslmode=disable"}
+	dsn := url.URL{Scheme: "postgres", User: url.UserPassword("shapebox", password), Host: "postgres:5432", Path: "/shapebox", RawQuery: "sslmode=disable"}
 	for _, item := range []struct {
 		name string
 		b    []byte

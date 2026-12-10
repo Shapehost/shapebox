@@ -300,7 +300,7 @@ Notes on the node metrics:
   are never label values, and diagnostics bundles redact the map.
 
 ```json
-"metrics_filesystems": {"runtime": "/var/lib/agents-cloud-helper", "checkpoint": "/srv/agents-cloud/checkpoints"}
+"metrics_filesystems": {"runtime": "/var/lib/shapebox-helper", "checkpoint": "/srv/shapebox/checkpoints"}
 ```
 
 `metrics_filesystems` requires `metrics_listen`. Keys must be one of
@@ -446,7 +446,7 @@ propagates, so an exporter can be added later behind an option that is off
 by default. The choice of exporter and backend is left to a human
 ([Remaining work](#remaining-work)).
 
-`AGENTS_CLOUD_LOG_FORMAT=json` (or `text`) switches the control plane and the
+`SHAPEBOX_LOG_FORMAT=json` (or `text`) switches the control plane and the
 node agent to structured slog output tagged with `component`. That also
 captures existing `log.Printf` lines. The default leaves the current output
 format unchanged; correlated events then appear as ordinary slog text lines
@@ -455,8 +455,8 @@ that still carry their attributes.
 ## Diagnostics bundles
 
 ```sh
-shapebox diagnostics --config /etc/agents-cloud/control-plane.json [--operations 50] [--offline]
-node-agent diagnostics --config /etc/agents-cloud/node.json
+shapebox diagnostics --config /etc/shapebox/control-plane.json [--operations 50] [--offline]
+node-agent diagnostics --config /etc/shapebox/node.json
 ```
 
 Both commands print one JSON document (`format: agents-cloud-diagnostics/v1`)

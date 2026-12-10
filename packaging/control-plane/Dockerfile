@@ -47,7 +47,7 @@ WORKDIR /
 EXPOSE 8443
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/local/bin/control-plane"]
-CMD ["--config", "/run/agents-cloud/config.json"]
+CMD ["--config", "/run/shapebox/config.json"]
 # Runtime configuration is mounted read-only; all secret files must be owned by
 # UID61003 and mode0600. The Compose layer supplies read_only/cap_drop/no-new-privileges.
 # OCI revision is operator-supplied provenance, NOT a release signature or trust key.

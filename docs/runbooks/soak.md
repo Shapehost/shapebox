@@ -46,10 +46,10 @@ Strict JSON: unknown fields are rejected. Durations are strings.
 ```json
 {
   "origin": "https://cp.lab.example",
-  "ca_file": "/etc/agents-cloud/soak/ca.pem",
+  "ca_file": "/etc/shapebox/soak/ca.pem",
   "state_directory": "/var/lib/agents-cloud-soak/client",
   "email": "soak@lab.example",
-  "password_file": "/etc/agents-cloud/soak/password",
+  "password_file": "/etc/shapebox/soak/password",
   "project": "PROJECT_ID",
   "template": "TEMPLATE_ID",
   "output_directory": "/var/lib/agents-cloud-soak/runs/2026-11-20",
@@ -109,7 +109,7 @@ Strict JSON: unknown fields are rejected. Durations are strings.
 Validate the configuration without contacting anything:
 
 ```sh
-soak-harness check-config --config /etc/agents-cloud/soak/config.json
+soak-harness check-config --config /etc/shapebox/soak/config.json
 ```
 
 ## Workload
@@ -385,7 +385,7 @@ GOTOOLCHAIN=local go build -trimpath -o soak-harness ./cmd/soak-harness
 ```
 
 ```sh
-soak-harness run --config /etc/agents-cloud/soak/config.json
+soak-harness run --config /etc/shapebox/soak/config.json
 echo $?   # 0 = PASS, 1 = FAIL (report written), 2 = usage or execution error
 ```
 

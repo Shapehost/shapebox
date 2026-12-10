@@ -884,7 +884,7 @@ func TestControlPlaneDisasterRecoveryDrillSeed(t *testing.T) {
 	targetCert, targetKey := selfSignedTLS(t, "restored.dr.test")
 	writePrivate(t, filepath.Join(targetDir, "tls.crt"), targetCert)
 	writePrivate(t, filepath.Join(targetDir, "tls.key"), targetKey)
-	writePrivate(t, filepath.Join(targetDir, "database-url"), []byte(withSearchPath(t, os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL"), "agents_cloud_restored", src.schema)))
+	writePrivate(t, filepath.Join(targetDir, "database-url"), []byte(withSearchPath(t, os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL"), "shapebox_restored", src.schema)))
 	target := config.Config{Listen: "127.0.0.1:9443", ExternalOrigin: "https://restored.dr.test:9443", DatabaseURLFile: filepath.Join(targetDir, "database-url"), TLSCertFile: filepath.Join(targetDir, "tls.crt"), TLSKeyFile: filepath.Join(targetDir, "tls.key"),
 		NodeCACertFile: filepath.Join(targetDir, "keys", "node-ca.crt"), NodeCAKeyFile: filepath.Join(targetDir, "keys", "node-ca.key"), ExecutionSigningKeyFile: filepath.Join(targetDir, "keys", "execution.key"), RecoveryReceiptFile: filepath.Join(targetDir, "restore-receipt.json")}
 	writeServerConfig(t, targetDir, target)

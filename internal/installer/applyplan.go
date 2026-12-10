@@ -197,16 +197,16 @@ func proposedApplyActions(p ApplyPlan) []string {
 		"Re-observe host identity, data mount/device/inode, prerequisites and pinned input hashes before mutation.",
 		"Journal owned changes under " + p.Config.DataDir + "/install-journal.",
 		"Install pinned node-agent at " + NodeReleaseRoot + "/" + p.Agent.SHA256 + "/node-agent.",
-		"Provision /etc/agents-cloud-node/node.json, server-ca.pem and node-ca.pem; copy protected enrollment-token there without publishing its contents or digest.",
+		"Provision /etc/shapebox-node/node.json, server-ca.pem and node-ca.pem; copy protected enrollment-token there without publishing its contents or digest.",
 		"Create private agent identity/sequence state at " + p.Config.DataDir + "/node-agent.",
 		"Install and verify " + NodeUnitPath + "; reload systemd.",
 	}
 	if p.Config.EnableService {
-		actions = append(actions, "Enable agents-cloud-node.service at boot.")
+		actions = append(actions, "Enable shapebox-node.service at boot.")
 	} else {
-		actions = append(actions, "Leave boot enablement unchanged; do not enable agents-cloud-node.service.")
+		actions = append(actions, "Leave boot enablement unchanged; do not enable shapebox-node.service.")
 	}
-	return append(actions, "Start agents-cloud-node.service and inspect its local process state; enrollment and Ready require separate evidence.")
+	return append(actions, "Start shapebox-node.service and inspect its local process state; enrollment and Ready require separate evidence.")
 }
 
 func readPublicPlanInput(path string, limit int64) ([]byte, error) {

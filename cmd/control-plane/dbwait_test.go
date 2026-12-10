@@ -198,7 +198,7 @@ func TestDatabaseWaitBoundsFitTheShippedUnit(t *testing.T) {
 	if d := time.Since(w.now()); d < 0 || d > time.Minute {
 		t.Fatalf("now() is %v from the wall clock", d)
 	}
-	unit, err := os.ReadFile(filepath.Join("..", "..", "packaging", "systemd", "agents-cloud-control-plane.service"))
+	unit, err := os.ReadFile(filepath.Join("..", "..", "packaging", "systemd", "shapebox-control-plane.service"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestDatabaseWaitRealConfigurationFaults(t *testing.T) {
 	badPassword := *u
 	badPassword.User = url.UserPassword(u.User.Username(), "wrong-"+fmt.Sprint(time.Now().UnixNano()))
 	missingDB := *u
-	missingDB.Path = "/agents_cloud_missing_db"
+	missingDB.Path = "/shapebox_missing_db"
 	for name, bad := range map[string]url.URL{"password": badPassword, "database": missingDB} {
 		db, err := sql.Open("pgx", bad.String())
 		if err != nil {

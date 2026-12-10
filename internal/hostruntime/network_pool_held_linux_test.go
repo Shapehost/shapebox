@@ -212,7 +212,7 @@ func TestInspectHeldPersistentNetworkIsExactlyTheSetup(t *testing.T) {
 		}},
 		{"the host end's alias", func(k *poolKernel, _ string, n *PersistentNetwork) string {
 			l := k.links[""][n.net.outer]
-			l.Alias = "agents-cloud:" + strings.Repeat("b", 32)
+			l.Alias = "shapebox:" + strings.Repeat("b", 32)
 			k.links[""][n.net.outer] = l
 			return id
 		}},

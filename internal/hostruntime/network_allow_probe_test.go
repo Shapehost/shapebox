@@ -669,7 +669,7 @@ func TestAllowRetryAbsentIsByteIdentical(t *testing.T) {
 	if e != nil || !bytes.Equal(again, current) || bytes.Contains(current, []byte("allow_retry")) {
 		t.Fatal(e, string(current))
 	}
-	p := Profile{Version: 1, Workspace: "/srv/agents-cloud", UID: 61001, GID: 61001, RestrictedNetwork: true}
+	p := Profile{Version: 1, Workspace: "/srv/shapebox", UID: 61001, GID: 61001, RestrictedNetwork: true}
 	raw, _ := json.Marshal(p)
 	var fp revs3frozen.Profile
 	if e = revs3frozen.Decode(raw, &fp); e != nil {
@@ -679,7 +679,7 @@ func TestAllowRetryAbsentIsByteIdentical(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 	p.QualificationAllowProbeRetry = true
-	if profileHash(p) == profileHash(Profile{Version: 1, Workspace: "/srv/agents-cloud", UID: 61001, GID: 61001, RestrictedNetwork: true}) {
+	if profileHash(p) == profileHash(Profile{Version: 1, Workspace: "/srv/shapebox", UID: 61001, GID: 61001, RestrictedNetwork: true}) {
 		t.Fatal("opt-in does not change the profile digest")
 	}
 }
@@ -706,7 +706,7 @@ func TestAllowRetryRefusedByREVS3Readers(t *testing.T) {
 // T28: a REV_S3 helper refuses a profile with the opt-in, and accepts one
 // without it; the current decoder accepts both.
 func TestAllowRetryProfileRefusedByREVS3Helper(t *testing.T) {
-	without := []byte(`{"restricted_network":true,"version":1,"workspace":"/srv/agents-cloud","uid":61001,"gid":61001,"firecracker":{"path":"","sha256":""},"jailer":{"path":"","sha256":""},"kernel":{"path":"","sha256":""},"rootfs":{"path":"","sha256":""},"data_disk":{"path":"","sha256":""}}`)
+	without := []byte(`{"restricted_network":true,"version":1,"workspace":"/srv/shapebox","uid":61001,"gid":61001,"firecracker":{"path":"","sha256":""},"jailer":{"path":"","sha256":""},"kernel":{"path":"","sha256":""},"rootfs":{"path":"","sha256":""},"data_disk":{"path":"","sha256":""}}`)
 	with := bytes.Replace(without, []byte(`{"restricted_network":true`), []byte(`{"qualification_allow_probe_retry":true,"restricted_network":true`), 1)
 	var fp revs3frozen.Profile
 	if e := revs3frozen.Decode(without, &fp); e != nil {

@@ -197,7 +197,7 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
-	want := []string{"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES", "bin/control-plane", "bin/control-plane-recovery", "bin/guest-agent", "bin/node-agent", "bin/shapebox", "sbom/control-plane-recovery.spdx.json", "sbom/control-plane.spdx.json", "sbom/guest-agent.spdx.json", "sbom/node-agent.spdx.json", "sbom/shapebox.spdx.json", "share/systemd/agents-cloud-control-plane-backup.service", "share/systemd/agents-cloud-control-plane-backup.timer", "share/systemd/agents-cloud-control-plane.service", "share/sysusers.d/agents-cloud-control-plane.conf"}
+	want := []string{"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES", "bin/control-plane", "bin/control-plane-recovery", "bin/guest-agent", "bin/node-agent", "bin/shapebox", "sbom/control-plane-recovery.spdx.json", "sbom/control-plane.spdx.json", "sbom/guest-agent.spdx.json", "sbom/node-agent.spdx.json", "sbom/shapebox.spdx.json", "share/systemd/shapebox-control-plane-backup.service", "share/systemd/shapebox-control-plane-backup.timer", "share/systemd/shapebox-control-plane.service", "share/sysusers.d/shapebox-control-plane.conf"}
 	for _, entry := range want {
 		h, e := tr.Next()
 		if e != nil {

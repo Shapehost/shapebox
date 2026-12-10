@@ -89,7 +89,7 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
 pins every input by SHA-256, observes the host and runs the upgrade preflight
 (`internal/serviceinstall/plan.go:121-231`). The digest covers the whole plan
 (`internal/serviceinstall/plan.go:228`). The single executable is installed content-addressed at
-`/opt/agents-cloud-services/releases/<sha256>/node-agent`, and both units name it
+`/opt/shapebox-services/releases/<sha256>/node-agent`, and both units name it
 (`internal/serviceinstall/units.go:11`, `:23`, `:73`). The forwarding unit names it too
 (`internal/serviceinstall/forwarding.go:111`).
 
@@ -107,7 +107,7 @@ pins every input by SHA-256, observes the host and runs the upgrade preflight
    mode and hash (`internal/serviceinstall/replay.go:30-57`). It then re-checks live health. It never changes a
    byte;
 5. otherwise **refuses any existing installation path**: config root, release root, agent
-   state, both unit files, the older installer's paths and `/var/lib/agents-cloud-node`
+   state, both unit files, the older installer's paths and `/var/lib/shapebox-node`
    (`internal/serviceinstall/apply.go:181-185`). It also refuses foreign units or drop-ins (`:186-194`);
 6. runs the **upgrade preflight**: the drain verifier over the runtime workspace
    (`internal/serviceinstall/apply.go:197`, `internal/serviceinstall/upgrade_preflight.go:33-42`,
@@ -192,7 +192,7 @@ one same-boot transition on installed lab02 services:
 1. **One executable.**
    - Fact: both units run the same `node-agent` file (`internal/serviceinstall/units.go:11`). With a resource
      envelope, the helper requires `/proc/self/exe` to be
-     `/opt/agents-cloud-services/releases/<HelperSHA256>/node-agent`
+     `/opt/shapebox-services/releases/<HelperSHA256>/node-agent`
      (`internal/hostruntime/resource_envelope_linux.go:95-106`). It also requires the node process's
      executable to be that same file (`:119`). The generation validity check requires
      `NodeExecutableSHA256 == HelperSHA256` (`internal/hostruntime/generation.go:37`).
@@ -300,7 +300,7 @@ A plan whose difference fits no class is refused.
 
 ### 2.1 Class (i): node unit only
 
-**What it is.** A restart of `agents-cloud-node.service` with the same executable. A
+**What it is.** A restart of `shapebox-node.service` with the same executable. A
 node-agent-only *binary* upgrade does not exist (§1.4.1). The inputs that may change are
 an allowlist, each read only by the node agent and none part of the generation:
 
@@ -329,7 +329,7 @@ checks the helper's `MainPID` and `InvocationID` before and after, as route 2 do
 (`helper_kept`). **RAM checkpoints** keep their generation. **Stopped machines:** unaffected.
 
 **Procedure.** Write the new input with a journaled rename, then `systemctl restart
-agents-cloud-node.service` once. Health stage 2 (§3.5) follows.
+shapebox-node.service` once. Health stage 2 (§3.5) follows.
 
 **Rollback.**
 
@@ -764,15 +764,15 @@ one exclusively created, `fsync`ed record in the upgrade journal:
 | 1 | — | Re-run every plan preflight (§2.2) under the lock | anything differs from the plan |
 | 2 | `intent` | Record plan digest, the from-receipt digest, both release hashes and backups of every file in `changes` (exact bytes, mode, owner) | an earlier upgrade journal is incomplete (`ErrRecoveryRequired`) |
 | 3 | `staged` | Create `releases/<target sha>/` and `node-agent` exclusively, mode 0555, `fsync`, re-hash. The old release is untouched | the directory exists (a staged leftover means `--recover`, never reuse) |
-| 4 | `admission_closed` | `systemctl stop agents-cloud-node.service`; wait for `inactive`, `MainPID=0` | timeout; any other unit action seen |
+| 4 | `admission_closed` | `systemctl stop shapebox-node.service`; wait for `inactive`, `MainPID=0` | timeout; any other unit action seen |
 | 5 | `helper_quiescent` | Read the helper unit; freeze its cgroup; inventory: no `/dev/kvm`, no KVM VM or vCPU descriptor, no task outside the helper's own processes; thaw. Then the **binding** drain verifier run, including `ErrUpgradeCheckpointDependency` (§2.2 item 4), and the authorization's expiry and generation check again | any KVM descriptor, a threaded cgroup, a drain or checkpoint refusal, or an expired authorization → thaw, start the node once, stop with `runtime_present` or the named refusal (nothing swapped; the generation is unchanged because the helper never stopped) |
-| 6 | `helper_stopped` | `systemctl stop agents-cloud-helper.service`; observe the cgroup empty | the cgroup not empty after `TimeoutStopSec` |
+| 6 | `helper_stopped` | `systemctl stop shapebox-helper.service`; observe the cgroup empty | the cgroup not empty after `TimeoutStopSec` |
 | 7 | `swap_intent` | Record that the renames below are about to run | — |
 | 8 | `swapped` | Write each new file as `<name>.upgrade-<digest>` and rename over the old: helper unit, node unit, forwarding unit, `preflight.json`. Then `fsync` the directories, `systemd-analyze verify` each unit, `daemon-reload`, and check `FragmentPath` and no drop-ins (as `internal/serviceinstall/apply.go:256-272`) | a verify or override → rollback |
-| 9 | `helper_started` | `systemctl start agents-cloud-helper.service` | start fails → rollback |
+| 9 | `helper_started` | `systemctl start shapebox-helper.service` | start fails → rollback |
 | 10 | `helper_verified` | Health stage 1 (§3.5) | fails → rollback |
 | 11 | `admission_reopen_intent` | **Point of no automatic return.** First create and `fsync` the journal record, then write `service-upgrade-pending.json` into the agent state (§3.7). Recovery treats a record that exists in any form, even empty or undecodable, as reopened. A pending file without the record cannot occur, because the record comes first | — |
-| 12 | `node_started` | `systemctl start agents-cloud-node.service` | start fails → stop `node_unverified` |
+| 12 | `node_started` | `systemctl start shapebox-node.service` | start fails → stop `node_unverified` |
 | 13 | `node_verified` | Health stage 2 (§3.5) | fails → stop `node_unverified` |
 | 14 | `completed` | Write `receipt.json` and replace the pending record by rename with one that adds the receipt digest and outcome (§3.7) | — |
 
@@ -1293,7 +1293,7 @@ runs as root. `trust-stage` has the plan-then-apply shape of §3.1, and the plan
 | 2 | `intent` | Record the from and to set digests and a backup of the old bytes (mode, owner) |
 | 3 | `staged` | Write `node-ca.pem.upgrade-<digest>` exclusively, `fsync`, re-read and re-validate it |
 | 4 | `rebind_intent` | Write `service-upgrade-pending.json` (§3.7) with a new field `node_ca_rebind: {from_sha256, to_sha256, from_set}`. `from_set` is the old file's bytes (public certificates only). The record has no `authorization_sha256`, because trust applies need none, so the U2 `service_upgrade` reader accepts its absence for (i-T). The running agent ignores the record, because the file on disk still has the bound hash |
-| 5 | `swapped` | Rename over `node-ca.pem` and `fsync` the directory. Then `systemctl restart agents-cloud-node.service` once, checking the helper's `MainPID` and `InvocationID` before and after |
+| 5 | `swapped` | Rename over `node-ca.pem` and `fsync` the directory. Then `systemctl restart shapebox-node.service` once, checking the helper's `MainPID` and `InvocationID` before and after |
 | 6 | `node_verified` | Health stage 2 (§3.5), which now also requires the agent's `node_ca_trust` report digest to equal `to_sha256` |
 | 7 | `completed` | Receipt and pending record, as stage 14 |
 

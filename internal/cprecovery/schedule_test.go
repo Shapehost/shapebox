@@ -540,8 +540,8 @@ func TestSealHeaderAllowsLargeDumps(t *testing.T) {
 
 func TestScheduleConfigValidation(t *testing.T) {
 	good := func() ScheduleConfig {
-		return ScheduleConfig{Version: 1, ServerConfig: "/etc/agents-cloud/control-plane.json", BackupRoot: "/var/lib/agents-cloud-backup", PostgresBin: "/usr/lib/postgresql/16/bin",
-			VerifyDatabaseURLFile: "/etc/agents-cloud/backup-verify.url", Retention: RetentionPolicy{Daily: 7, Weekly: 4, MaxTotalBytes: 50 << 30}}
+		return ScheduleConfig{Version: 1, ServerConfig: "/etc/shapebox/control-plane.json", BackupRoot: "/var/lib/shapebox-backup", PostgresBin: "/usr/lib/postgresql/16/bin",
+			VerifyDatabaseURLFile: "/etc/shapebox/backup-verify.url", Retention: RetentionPolicy{Daily: 7, Weekly: 4, MaxTotalBytes: 50 << 30}}
 	}
 	c := good()
 	if err := c.validate(); err != nil || c.Retention.MaxDeletionsPerRun != 16 || c.Retention.KeepFailedAttempts != 2 || c.timeout != time.Hour {
@@ -594,7 +594,7 @@ func TestOffsiteHook(t *testing.T) {
 	}
 	// The hook gets a minimal environment, not the job's.
 	t.Setenv("SHAPEBOX_TEST_JOB_ONLY", "1")
-	ok := script("ok", `[ -z "$SHAPEBOX_TEST_JOB_ONLY" ] || exit 9; printf '%s %s %s' "$1" "$AGENTS_CLOUD_BACKUP_NAME" "$AGENTS_CLOUD_BACKUP_SEALED" > `+seen+`; echo secret-destination-output`)
+	ok := script("ok", `[ -z "$SHAPEBOX_TEST_JOB_ONLY" ] || exit 9; printf '%s %s %s' "$1" "$SHAPEBOX_BACKUP_NAME" "$SHAPEBOX_BACKUP_SEALED" > `+seen+`; echo secret-destination-output`)
 	bad := script("bad", "exit 3")
 	slow := script("slow", "exec sleep 30")
 	run := func(cmd string, timeout time.Duration) OffsiteStatus {
@@ -642,7 +642,7 @@ func TestTextfileAndStatus(t *testing.T) {
 	st := ScheduleStatus{Format: statusFormat, StartedAt: day0, FinishedAt: day0.Add(90 * time.Second), Success: true,
 		Offsite:   OffsiteStatus{Configured: true, Result: "succeeded", LastSuccessAt: &last},
 		Retention: RetentionStatus{Verified: 3, StoredBytes: 123, MaxBytes: 456, NewestVerifiedSnapshotAt: &snap, Deleted: []DeletedEntry{{"a", "retention", 1}}}}
-	path := filepath.Join(dir, "agents_cloud_backup.prom")
+	path := filepath.Join(dir, "shapebox_backup.prom")
 	for i := 0; i < 2; i++ {
 		if err := writeTextfile(path, st); err != nil {
 			t.Fatal(err)
@@ -718,7 +718,7 @@ func TestRunRefusesUnsafeRootAndConcurrentRuns(t *testing.T) {
 		fakeEntry(t, ok, at, at, true, 1<<20)
 	}
 	metricsDir := privateDir(t)
-	c.MetricsTextfile = filepath.Join(metricsDir, "agents_cloud_backup.prom")
+	c.MetricsTextfile = filepath.Join(metricsDir, "shapebox_backup.prom")
 	st, err := (ScheduleRun{Config: c, Now: func() time.Time { return day0 }}).Run(context.Background())
 	if err == nil || st.Success || st.FailedStage != "configuration" {
 		t.Fatal(st, err)

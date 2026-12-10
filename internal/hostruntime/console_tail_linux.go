@@ -38,7 +38,7 @@ import (
 // Writes are plain appends without fsync: a process death keeps everything
 // written, a host crash may lose the last page-cache writes. Any I/O failure
 // disables the tail for this runtime and never affects the runtime itself.
-var consoleDiagnosticsRoot = "/var/lib/agents-cloud-helper/console"
+var consoleDiagnosticsRoot = "/var/lib/shapebox-helper/console"
 
 const (
 	// consoleTailFileBytes bounds one file; a runtime keeps at most two.

@@ -20,12 +20,15 @@
 // gives those verifiers a legacy variant or retires the historical mode that
 // calls them; the historical binaries stay buildable at their pinned commits.
 //
-// Check does not cover the pool host-link alias "agents-cloud:<claim ID>"
-// that the held-network verifiers and the staged-network release match: it
-// is spelled inline in internal/hostruntime and internal/serviceinstall, with
-// no single product source to compare. The slice that renames it gives it
-// one and adds it to ProductNames (until then those verifiers refuse an old
-// host's links, so the failure is closed, but without Check's message).
+// The on-host rename (rename slice R8) changed every name below in the
+// product and gave the pool host-link alias ("agents-cloud:<claim ID>" before,
+// matched by the held-network verifiers and the staged-network release) one
+// product source, hostruntime.HostLinkAliasPrefix, which ProductNames now
+// compares. R8 gives the verifiers no legacy variant: the rename release is a
+// fresh reinstall (owner answer Q3) and the lab installs these tools tore down
+// are gone, so it retires the historical real-host mode instead. Check now
+// fails, and the m3teardown and d03teardown real-host adapters refuse to run;
+// their pinned binaries stay buildable at their pinned commits.
 //
 // No environment variable belongs to this layout: the historical tools read
 // none outside their tests, and the units they bind set none.
@@ -88,3 +91,8 @@ const (
 func CgroupRoots() []string {
 	return []string{HelperCgroupRoot, M0Cgroup, HelperSmokeCgroup, HelperPersistCgroup}
 }
+
+// HostLinkAliasPrefix starts the alias the pre-rename product set on every
+// pool veth host end ("agents-cloud:<claim ID>"). It is outside the layout
+// digest, which predates it; TestHostLinkAliasFrozen pins it.
+const HostLinkAliasPrefix = "agents-cloud:"

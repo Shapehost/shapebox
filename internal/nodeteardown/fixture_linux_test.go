@@ -81,7 +81,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 	c := serviceinstall.Config{Installer: installer.Config{DataDir: fxData, Artifacts: []installer.Artifact{a}, MinMemoryBytes: 1, MinDiskBytes: 1, NodeConfigFile: "/etc/source/node.json", EnableService: o.enable}, HelperPreflightFile: "/etc/source/preflight.json"}
 	st := f.stat(fxData)
 	created := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
-	p := serviceinstall.Plan{Version: 1, CreatedAt: created, Config: c, Agent: a, Account: serviceinstall.Account{Name: "agents-cloud", UID: serviceinstall.UID, GID: serviceinstall.GID, Home: "/nonexistent", Shell: "/usr/sbin/nologin"},
+	p := serviceinstall.Plan{Version: 1, CreatedAt: created, Config: c, Agent: a, Account: serviceinstall.Account{Name: "shapebox", UID: serviceinstall.UID, GID: serviceinstall.GID, Home: "/nonexistent", Shell: "/usr/sbin/nologin"},
 		NodeConfig: serviceinstall.Pin{Path: c.Installer.NodeConfigFile, SHA256: sha(nc)}, ServerCA: serviceinstall.Pin{Path: "/etc/source/server.pem", SHA256: sha(f.server)}, NodeCA: serviceinstall.Pin{Path: "/etc/source/node.pem", SHA256: sha(f.nodeCA)}, HelperPreflight: serviceinstall.Pin{Path: c.HelperPreflightFile, SHA256: sha(pre)},
 		Snapshot: installer.Snapshot{Status: "PreflightPassed", ObservedAt: created, DataDir: fxData, MachineIDHash: fxMachine, MountID: "42", DataDevice: uint64(st.Dev), DataInode: st.Ino, Artifacts: []installer.ArtifactObservation{{Kind: a.Kind, Path: a.Path, SHA256: a.SHA256, SizeBytes: int64(len(f.agent))}}}}
 	if o.workspace {

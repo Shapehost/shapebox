@@ -240,7 +240,7 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e != nil {
 		return result, e
 	}
-	done.MountTarget, e = recordPath("/var/lib/agents-cloud-node", 0700, true)
+	done.MountTarget, e = recordPath("/var/lib/shapebox-node", 0700, true)
 	if e != nil {
 		return result, e
 	}
@@ -300,7 +300,7 @@ func installIntentBytes(p Plan) []byte {
 // refuse. DATA/service-teardown is deliberately not among them (CKP-02 §3.4).
 func existingInstallationPaths(p Plan) []string {
 	state := filepath.Join(p.Config.Installer.DataDir, "service-agent")
-	return []string{configRoot, releaseRoot, state, unitPath(nodeUnitName), unitPath(helperUnitName), filepath.Join(p.Config.Installer.DataDir, "install-journal"), filepath.Join(p.Config.Installer.DataDir, "node-agent"), "/opt/agents-cloud-node", "/etc/agents-cloud-node", "/run/agents-cloud-helper", "/var/lib/agents-cloud-node"}
+	return []string{configRoot, releaseRoot, state, unitPath(nodeUnitName), unitPath(helperUnitName), filepath.Join(p.Config.Installer.DataDir, "install-journal"), filepath.Join(p.Config.Installer.DataDir, "node-agent"), "/opt/shapebox-node", "/etc/shapebox-node", "/run/shapebox-helper", "/var/lib/shapebox-node"}
 }
 
 type installDirectory struct {
@@ -312,7 +312,7 @@ type installDirectory struct {
 // creation order. All are root:root except service-agent (chowned to 61002).
 func installDirectories(p Plan) []installDirectory {
 	state := filepath.Join(p.Config.Installer.DataDir, "service-agent")
-	return []installDirectory{{releaseRoot, 0755}, {releaseRoot + "/releases", 0755}, {releaseRoot + "/releases/" + p.Agent.SHA256, 0755}, {configRoot, 0700}, {state, 0700}, {"/var/lib/agents-cloud-node", 0700}}
+	return []installDirectory{{releaseRoot, 0755}, {releaseRoot + "/releases", 0755}, {releaseRoot + "/releases/" + p.Agent.SHA256, 0755}, {configRoot, 0700}, {state, 0700}, {"/var/lib/shapebox-node", 0700}}
 }
 
 // installedPreflight rewrites the operator's helper preflight configuration
@@ -334,12 +334,12 @@ func installedPreflight(p Plan, preflight installer.Config) ([]byte, error) {
 // installedNodeConfig rewrites the operator's node configuration to the
 // installed credential, state and socket paths, exactly as Apply writes node.json.
 func installedNodeConfig(p Plan, nc nodeclient.Config) []byte {
-	prefix := "/run/credentials/agents-cloud-node.service/"
+	prefix := "/run/credentials/shapebox-node.service/"
 	nc.ServerCAFile = prefix + "server-ca.pem"
 	nc.NodeCAFile = prefix + "node-ca.pem"
 	nc.TicketFile = prefix + "ticket"
-	nc.StateDirectory = "/var/lib/agents-cloud-node"
-	nc.HelperSocket = "/run/agents-cloud-helper/helper.sock"
+	nc.StateDirectory = "/var/lib/shapebox-node"
+	nc.HelperSocket = "/run/shapebox-helper/helper.sock"
 	if p.Publication != nil {
 		nc.PublicationBackendFile = servicecredentials.PublicationBackendPath
 	}
@@ -514,7 +514,7 @@ func installationUnits(p Plan) []string {
 }
 
 func generatedHelperConfig(p Plan) map[string]any {
-	helper := map[string]any{"socket_path": "/run/agents-cloud-helper/helper.sock", "allowed_uid": UID, "socket_gid": GID, "preflight_config_file": configRoot + "/preflight.json"}
+	helper := map[string]any{"socket_path": "/run/shapebox-helper/helper.sock", "allowed_uid": UID, "socket_gid": GID, "preflight_config_file": configRoot + "/preflight.json"}
 	if p.SmokeProfile != nil {
 		helper["smoke_profile_file"] = configRoot + "/smoke-profile.json"
 	}

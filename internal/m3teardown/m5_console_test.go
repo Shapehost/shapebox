@@ -16,6 +16,25 @@ const (
 	revS5ConsoleTailSHA256 = "28e66f651206654ebe364b6de5aff25a3ada0a8d31e5f921956609fcd627fb30"
 )
 
+// r8Live maps a frozen pre-rename on-host name to the live product's. The
+// on-host rename (rename slice R8) renamed the product's names; this tool
+// keeps the frozen ones, and the checks of the live source below compare
+// through this map, so the product's code is still the reviewed code with
+// only the names changed.
+var r8Live = strings.NewReplacer(
+	"/var/lib/agents-cloud-helper", "/var/lib/shapebox-helper",
+	"agents-cloud-helper.service", "shapebox-helper.service",
+	"/etc/agents-cloud-services", "/etc/shapebox-services",
+)
+
+func r8LiveAll(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = r8Live.Replace(s)
+	}
+	return out
+}
+
 // TestM5ConsoleTailIsTheHelpersTree binds the console tail r4 archives to
 // the REV_S5 source that writes it on lab02 (internal/hostruntime/
 // console_tail_linux.go at 209328d6, frozen here): its fixed root, the
@@ -54,7 +73,7 @@ func TestM5ConsoleTailIsTheHelpersTree(t *testing.T) {
 		want []string
 	}{
 		"REV_S5 (frozen)": {frozen, append(both, `os.MkdirAll(filepath.Dir(dir), 0700)`)},
-		"live":            {live, append(both, `unix.Mkdir(p, 0700)`)},
+		"live":            {live, append(r8LiveAll(both), `unix.Mkdir(p, 0700)`)},
 	} {
 		for _, w := range c.want {
 			if !strings.Contains(c.src, w) {
@@ -65,9 +84,9 @@ func TestM5ConsoleTailIsTheHelpersTree(t *testing.T) {
 	if filepath.Dir(HelperConsole) != HelperConsoleRoot || filepath.Dir(HelperConsoleRoot) != "/var/lib" {
 		t.Fatal("the tail's parent is not a direct child of /var/lib")
 	}
-	// The only product sources that name the tree in a string: the tail and
-	// this binding.
-	var writers []string
+	// The only product sources that name the tree in a string: the tail
+	// (under its renamed name since R8) and this binding.
+	var writers, liveWriters []string
 	for _, top := range []string{"../../internal", "../../cmd"} {
 		err := filepath.Walk(top, func(p string, info os.FileInfo, err error) error {
 			if err != nil {
@@ -83,15 +102,21 @@ func TestM5ConsoleTailIsTheHelpersTree(t *testing.T) {
 			if strings.Contains(string(raw), `"`+HelperConsoleRoot) {
 				writers = append(writers, filepath.ToSlash(p))
 			}
+			if strings.Contains(string(raw), `"`+r8Live.Replace(HelperConsoleRoot)) {
+				liveWriters = append(liveWriters, filepath.ToSlash(p))
+			}
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := "../../internal/hostruntime/console_tail_linux.go ../../internal/m3teardown/m5_console.go"
+	want := "../../internal/m3teardown/m5_console.go"
 	if strings.Join(writers, " ") != want {
 		t.Fatalf("product sources naming %s: %v, want %s", HelperConsoleRoot, writers, want)
+	}
+	if want := "../../internal/hostruntime/console_tail_linux.go"; strings.Join(liveWriters, " ") != want {
+		t.Fatalf("product sources naming %s: %v, want %s", r8Live.Replace(HelperConsoleRoot), liveWriters, want)
 	}
 }
 

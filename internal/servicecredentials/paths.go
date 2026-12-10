@@ -1,7 +1,7 @@
 // Package servicecredentials reads the fixed root-owned systemd credential namespace.
 package servicecredentials
 
-const Directory = "/run/credentials/agents-cloud-node.service"
+const Directory = "/run/credentials/shapebox-node.service"
 const PublicationBackendPath = Directory + "/publication-backend.json"
 const PublicationCredentialsPath = Directory + "/publication-credentials.json"
 

@@ -55,7 +55,7 @@ func TestMetricsListenLoopbackOnly(t *testing.T) {
 func TestMetricsFilesystemsBoundedNames(t *testing.T) {
 	base := Config{ServerURL: "https://cp.example", ServerCAFile: "/a", NodeCAFile: "/b", TicketFile: "/c", StateDirectory: "/d", MetricsListen: "127.0.0.1:9465"}
 	ok := base
-	ok.MetricsFilesystems = map[string]string{"runtime": "/var/lib/agents-cloud-helper", "checkpoint": "/srv/checkpoints"}
+	ok.MetricsFilesystems = map[string]string{"runtime": "/var/lib/shapebox-helper", "checkpoint": "/srv/checkpoints"}
 	if err := ok.Validate(); err != nil {
 		t.Fatal(err)
 	}

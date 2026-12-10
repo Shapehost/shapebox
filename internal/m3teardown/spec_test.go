@@ -648,7 +648,7 @@ func TestHelperDelegationMatchesProduct(t *testing.T) {
 		"../serviceinstall/apply.go": {`helper["smoke_profile_file"] = configRoot + "/smoke-profile.json"`, `add(configRoot+"/smoke-profile.json", *p.SmokeProfile, maxJSON, 0600)`},
 	} {
 		text := read(t, file)
-		for _, w := range want {
+		for _, w := range r8LiveAll(want) {
 			if !strings.Contains(text, w) {
 				t.Fatalf("%s no longer contains %q: re-review the helper cgroup expectation", file, w)
 			}

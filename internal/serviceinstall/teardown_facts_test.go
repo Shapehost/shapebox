@@ -193,7 +193,7 @@ func TestTeardownLayoutAgreesWithReplay(t *testing.T) {
 			for _, d := range installDirectories(p) {
 				dirs = append(dirs, d.path+":"+strconv.FormatUint(uint64(d.mode), 8))
 			}
-			want := []string{releaseRoot + ":755", releaseRoot + "/releases:755", releaseRoot + "/releases/" + p.Agent.SHA256 + ":755", configRoot + ":700", p.Config.Installer.DataDir + "/service-agent:700", "/var/lib/agents-cloud-node:700"}
+			want := []string{releaseRoot + ":755", releaseRoot + "/releases:755", releaseRoot + "/releases/" + p.Agent.SHA256 + ":755", configRoot + ":700", p.Config.Installer.DataDir + "/service-agent:700", "/var/lib/shapebox-node:700"}
 			if !reflect.DeepEqual(dirs, want) {
 				t.Fatalf("Apply's directory set changed: %q", dirs)
 			}
@@ -239,7 +239,7 @@ func TestTeardownFactUnitsKeepDefaultKillMode(t *testing.T) {
 				t.Fatal("unit restart policy changed")
 			}
 		}
-		if !strings.Contains(helper, "\nRuntimeDirectory=agents-cloud-helper\n") {
+		if !strings.Contains(helper, "\nRuntimeDirectory=shapebox-helper\n") {
 			t.Fatal("helper runtime directory is no longer systemd-managed")
 		}
 		if strings.Contains(node, "RuntimeDirectory=") {
@@ -282,7 +282,7 @@ func TestTeardownFactBootSource(t *testing.T) {
 }
 
 // TestTeardownFactAccountOnlyVerified pins §1.1: the installer never creates,
-// modifies or deletes the agents-cloud account; it only verifies it.
+// modifies or deletes the shapebox account; it only verifies it.
 func TestTeardownFactAccountOnlyVerified(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -305,7 +305,7 @@ func TestTeardownFactAccountOnlyVerified(t *testing.T) {
 			t.Fatalf("%s now records enablement links; the planner attributes them by plan only", file)
 		}
 	}
-	if _, err := parseAccount("agents-cloud:x:61002:61002::/nonexistent:/usr/sbin/nologin", "agents-cloud:x:61002:", "agents-cloud 61002"); err != nil {
+	if _, err := parseAccount("shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin", "shapebox:x:61002:", "shapebox 61002"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -331,7 +331,7 @@ func TestTeardownDecodersMatchReplay(t *testing.T) {
 			t.Fatal("accepted tampered intent", bad)
 		}
 	}
-	done := completion{Version: 1, PlanDigest: p.Digest, State: record{Path: p.Config.Installer.DataDir + "/service-agent", Mode: 0700, UID: UID, GID: GID}, MountTarget: record{Path: "/var/lib/agents-cloud-node", Mode: 0700}}
+	done := completion{Version: 1, PlanDigest: p.Digest, State: record{Path: p.Config.Installer.DataDir + "/service-agent", Mode: 0700, UID: UID, GID: GID}, MountTarget: record{Path: "/var/lib/shapebox-node", Mode: 0700}}
 	for _, f := range TeardownLayoutOf(p).Files {
 		r := record{Path: f.Path, Mode: f.Mode, SHA256: f.SHA256}
 		if f.Derived {
@@ -403,8 +403,8 @@ func TestTeardownFactInstalledConfigPaths(t *testing.T) {
 	if err = json.Unmarshal(installedNodeConfig(p, nodeclient.Config{StateDirectory: "/srv/state"}), &nc); err != nil {
 		t.Fatal(err)
 	}
-	prefix := "/run/credentials/agents-cloud-node.service/"
-	if nc.ServerCAFile != prefix+"server-ca.pem" || nc.NodeCAFile != prefix+"node-ca.pem" || nc.TicketFile != prefix+"ticket" || nc.StateDirectory != "/var/lib/agents-cloud-node" || nc.HelperSocket != "/run/agents-cloud-helper/helper.sock" {
+	prefix := "/run/credentials/shapebox-node.service/"
+	if nc.ServerCAFile != prefix+"server-ca.pem" || nc.NodeCAFile != prefix+"node-ca.pem" || nc.TicketFile != prefix+"ticket" || nc.StateDirectory != "/var/lib/shapebox-node" || nc.HelperSocket != "/run/shapebox-helper/helper.sock" {
 		t.Fatalf("installed node config paths changed: %+v", nc)
 	}
 }

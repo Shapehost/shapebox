@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const credentialDirectory = "/run/credentials/agents-cloud-node.service"
+const credentialDirectory = "/run/credentials/shapebox-node.service"
 
 func credentialPath(path string) bool { return servicecredentials.AllowedPath(path) }
 func readNodeSecret(path string) ([]byte, error) {

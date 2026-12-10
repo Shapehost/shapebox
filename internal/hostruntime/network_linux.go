@@ -73,7 +73,7 @@ func (n *smokeNetwork) ns(ctx context.Context, input string, binary string, args
 	return n.run(ctx, input, "/usr/sbin/ip", append([]string{"netns", "exec", n.namespace, binary}, args...)...)
 }
 func (n *smokeNetwork) preflight(ctx context.Context) error {
-	fd, e := unix.Open("/run/agents-cloud-helper-network.lock", unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	fd, e := unix.Open("/run/shapebox-helper-network.lock", unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
 	if e != nil {
 		return e
 	}

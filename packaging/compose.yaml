@@ -1,15 +1,15 @@
 # Development only. Select independently verified images; no credentials in YAML.
 services:
   initialize:
-    platform: ${AGENTS_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
+    platform: ${SHAPEBOX_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
     environment:
       GOMEMLIMIT: 64MiB
       GOMAXPROCS: "1"
-    image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
+    image: ${SHAPEBOX_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     profiles: [tools]
     user: "0:0"
     entrypoint: ["/usr/local/bin/dev-compose-init"]
-    command: ["--https-port", "${AGENTS_HTTPS_PORT:-8443}"]
+    command: ["--https-port", "${SHAPEBOX_HTTPS_PORT:-8443}"]
     read_only: true
     cap_drop: [ALL]
     cap_add: [CHOWN]
@@ -18,44 +18,44 @@ services:
     mem_limit: 128m
     cpus: 1
     volumes:
-      - config:/run/agents-cloud-init/config
-      - database-secret:/run/agents-cloud-init/database-secret
+      - config:/run/shapebox-init/config
+      - database-secret:/run/shapebox-init/database-secret
     restart: "no"
 
   postgres:
-    image: ${AGENTS_POSTGRES_IMAGE:?Set the reviewed PostgreSQL16 image pinned by digest}
+    image: ${SHAPEBOX_POSTGRES_IMAGE:?Set the reviewed PostgreSQL16 image pinned by digest}
     environment:
-      POSTGRES_USER: agents_cloud
-      POSTGRES_DB: agents_cloud
-      POSTGRES_PASSWORD_FILE: /run/agents-cloud-postgres/password
+      POSTGRES_USER: shapebox
+      POSTGRES_DB: shapebox
+      POSTGRES_PASSWORD_FILE: /run/shapebox-postgres/password
     volumes:
       - database:/var/lib/postgresql/data
-      - database-secret:/run/agents-cloud-postgres:ro
+      - database-secret:/run/shapebox-postgres:ro
     networks: [backend]
     mem_limit: 512m
     cpus: 1
     healthcheck:
-      test: [CMD-SHELL, "pg_isready -U agents_cloud -d agents_cloud"]
+      test: [CMD-SHELL, "pg_isready -U shapebox -d shapebox"]
       interval: 2s
       timeout: 3s
       retries: 30
     restart: "no"
 
   control-plane:
-    platform: ${AGENTS_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
+    platform: ${SHAPEBOX_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
     environment:
       GOMEMLIMIT: 192MiB
       GOMAXPROCS: "1"
-    image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
+    image: ${SHAPEBOX_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     user: "61003:61003"
-    command: ["--config", "/run/agents-cloud/config.json"]
+    command: ["--config", "/run/shapebox/config.json"]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     volumes:
-      - config:/run/agents-cloud:ro
+      - config:/run/shapebox:ro
     ports:
-      - "127.0.0.1:${AGENTS_HTTPS_PORT:-8443}:8443"
+      - "127.0.0.1:${SHAPEBOX_HTTPS_PORT:-8443}:8443"
     networks: [backend, frontend]
     depends_on:
       postgres:
@@ -65,20 +65,20 @@ services:
     restart: "no"
 
   bootstrap:
-    platform: ${AGENTS_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
+    platform: ${SHAPEBOX_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
     environment:
       GOMEMLIMIT: 96MiB
       GOMAXPROCS: "1"
-    image: ${AGENTS_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
+    image: ${SHAPEBOX_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
     profiles: [tools]
     user: "61003:61003"
     entrypoint: ["/usr/local/bin/shapebox"]
-    command: ["bootstrap", "--config", "/run/agents-cloud/config.json", "--token-file", "/run/agents-cloud/bootstrap/token"]
+    command: ["bootstrap", "--config", "/run/shapebox/config.json", "--token-file", "/run/shapebox/bootstrap/token"]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     volumes:
-      - config:/run/agents-cloud
+      - config:/run/shapebox
     networks: [backend]
     depends_on:
       postgres:

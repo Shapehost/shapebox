@@ -10,23 +10,23 @@ import (
 func renderUnits(p Plan) (string, string) {
 	binary := releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent"
 	node := `[Unit]
-Description=Agents Cloud unprivileged inventory agent
-After=network-online.target agents-cloud-helper.service
+Description=Shapebox unprivileged inventory agent
+After=network-online.target shapebox-helper.service
 Wants=network-online.target
-Requires=agents-cloud-helper.service
+Requires=shapebox-helper.service
 StartLimitIntervalSec=300
 StartLimitBurst=5
 [Service]
 Type=simple
 User=61002
 Group=61002
-ExecStart=BINARY run --ensure-enrolled --config /run/credentials/agents-cloud-node.service/node.json
-LoadCredential=node.json:/etc/agents-cloud-services/node.json
-LoadCredential=ticket:/etc/agents-cloud-services/ticket
-LoadCredential=server-ca.pem:/etc/agents-cloud-services/server-ca.pem
-LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem
-BindPaths=STATE:/var/lib/agents-cloud-node
-ReadWritePaths=/var/lib/agents-cloud-node
+ExecStart=BINARY run --ensure-enrolled --config /run/credentials/shapebox-node.service/node.json
+LoadCredential=node.json:/etc/shapebox-services/node.json
+LoadCredential=ticket:/etc/shapebox-services/ticket
+LoadCredential=server-ca.pem:/etc/shapebox-services/server-ca.pem
+LoadCredential=node-ca.pem:/etc/shapebox-services/node-ca.pem
+BindPaths=STATE:/var/lib/shapebox-node
+ReadWritePaths=/var/lib/shapebox-node
 Restart=on-failure
 RestartSec=10s
 SuccessExitStatus=REVOKED_EXIT
@@ -60,7 +60,7 @@ WantedBy=multi-user.target
 	// DefaultOOMPolicy=. It does not cover an OOM kill of the helper's main
 	// process: that exit is still a failure, stops the unit and restarts it.
 	helper := `[Unit]
-Description=Agents Cloud privileged local helper
+Description=Shapebox privileged local helper
 After=local-fs.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
@@ -70,8 +70,8 @@ NotifyAccess=main
 Delegate=cpu memory pids
 User=root
 Group=61002
-ExecStart=BINARY helper --config /etc/agents-cloud-services/helper.json
-RuntimeDirectory=agents-cloud-helper
+ExecStart=BINARY helper --config /etc/shapebox-services/helper.json
+RuntimeDirectory=shapebox-helper
 RuntimeDirectoryMode=0750
 UMask=0077
 Restart=on-failure
@@ -85,7 +85,7 @@ WantedBy=multi-user.target
 		helper = strings.Replace(helper, "After=local-fs.target", "After=local-fs.target "+networkUnitName+"\nRequires="+networkUnitName, 1)
 	}
 	if p.Publication != nil {
-		node = strings.Replace(node, "LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem", "LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem\nLoadCredential=publication-backend.json:/etc/agents-cloud-services/publication-backend.json\nLoadCredential=publication-credentials.json:/etc/agents-cloud-services/publication-credentials.json", 1)
+		node = strings.Replace(node, "LoadCredential=node-ca.pem:/etc/shapebox-services/node-ca.pem", "LoadCredential=node-ca.pem:/etc/shapebox-services/node-ca.pem\nLoadCredential=publication-backend.json:/etc/shapebox-services/publication-backend.json\nLoadCredential=publication-credentials.json:/etc/shapebox-services/publication-credentials.json", 1)
 	}
 	if limit, ok := helperMemoryLimit(p); ok {
 		// Same bytes as before OOMPolicy=continue became the default, so

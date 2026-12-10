@@ -12,7 +12,7 @@ import (
 // LogFormatEnv selects the process log format: unset/"default" keeps the
 // standard library format, "json" or "text" install a structured slog
 // handler (which also captures log.Printf output) tagged with the component.
-const LogFormatEnv = "AGENTS_CLOUD_LOG_FORMAT"
+const LogFormatEnv = "SHAPEBOX_LOG_FORMAT"
 
 // ConfigureLogging applies LogFormatEnv for one binary. The default leaves the
 // existing output unchanged; correlated events still carry their attributes

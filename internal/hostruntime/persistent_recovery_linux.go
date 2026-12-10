@@ -476,7 +476,7 @@ func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepa
 		return e
 	}
 	r.hostLink = link != nil
-	if link != nil && (link.Index != claim.HostIfIndex || link.Alias != "agents-cloud:"+claim.ID) {
+	if link != nil && (link.Index != claim.HostIfIndex || link.Alias != HostLinkAliasPrefix+claim.ID) {
 		return ErrRecoveryRequired
 	}
 	inner, e := n.hostLink(ctx, n.net.inner)
@@ -816,7 +816,7 @@ func (r *recoveryResources) inspectNetworkRoutes(ctx context.Context) error {
 		if link.Name != n.net.outer {
 			continue
 		}
-		if found || !r.hostLink || link.Index != r.claim.HostIfIndex || link.Alias != "agents-cloud:"+r.claim.ID || link.Info.Kind != "veth" {
+		if found || !r.hostLink || link.Index != r.claim.HostIfIndex || link.Alias != HostLinkAliasPrefix+r.claim.ID || link.Info.Kind != "veth" {
 			return ErrRecoveryRequired
 		}
 		found = true

@@ -123,7 +123,7 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	}
 	p.classifyKernel()
 	p.classifyWorkspace()
-	p.retained = append(p.retained, Retained{Object: "account:agents-cloud:61002", Reason: "pre-provisioned account; the installer only verifies it (Q3)"})
+	p.retained = append(p.retained, Retained{Object: "account:shapebox:61002", Reason: "pre-provisioned account; the installer only verifies it (Q3)"})
 	if ip.RebootRecovery != nil {
 		p.retained = append(p.retained, Retained{Object: ip.Config.RebootRecovery.StateDirectory, Reason: "pre-provisioned reboot-recovery state directory (not installer-created)"})
 	}
@@ -578,7 +578,7 @@ func (p *planner) classifyUnits() error {
 // other teardown tools (so this planner never continues an old tool's run).
 func (p *planner) classifyExtraPaths() {
 	data := p.layout.DataDir
-	for _, path := range []string{filepath.Join(data, "install-journal"), filepath.Join(data, "node-agent"), "/opt/agents-cloud-node", "/etc/agents-cloud-node"} {
+	for _, path := range []string{filepath.Join(data, "install-journal"), filepath.Join(data, "node-agent"), "/opt/shapebox-node", "/etc/shapebox-node"} {
 		if o, err := p.fs.lookup(path); err == nil {
 			p.refuse(path, ReasonLegacyInstallationPath, o.kind())
 			o.close()

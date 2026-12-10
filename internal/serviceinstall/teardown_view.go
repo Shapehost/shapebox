@@ -25,8 +25,8 @@ const (
 	TeardownReleaseRoot = releaseRoot
 	TeardownUnitDir     = "/etc/systemd/system"
 	TeardownWantsDir    = "/etc/systemd/system/multi-user.target.wants"
-	TeardownMountTarget = "/var/lib/agents-cloud-node"
-	TeardownRuntimeDir  = "/run/agents-cloud-helper"
+	TeardownMountTarget = "/var/lib/shapebox-node"
+	TeardownRuntimeDir  = "/run/shapebox-helper"
 	NodeUnitName        = nodeUnitName
 	HelperUnitName      = helperUnitName
 	NetworkUnitName     = networkUnitName
@@ -217,7 +217,7 @@ func DecodeInstallCompletion(p Plan, b []byte) (InstallCompletion, error) {
 	if done.State.Path != filepath.Join(p.Config.Installer.DataDir, "service-agent") || done.State.Mode != 0700 || done.State.UID != UID || done.State.GID != GID {
 		return done, ErrRecoveryRequired
 	}
-	if done.MountTarget.Path != "/var/lib/agents-cloud-node" || done.MountTarget.UID != 0 || done.MountTarget.GID != 0 || done.MountTarget.Mode != 0700 {
+	if done.MountTarget.Path != "/var/lib/shapebox-node" || done.MountTarget.UID != 0 || done.MountTarget.GID != 0 || done.MountTarget.Mode != 0700 {
 		return done, ErrRecoveryRequired
 	}
 	expected := expectedInstalledFiles(p)

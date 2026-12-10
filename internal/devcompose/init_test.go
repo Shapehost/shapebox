@@ -52,7 +52,7 @@ func TestInitializeProtectedConfigTLSAndSeparatePassword(t *testing.T) {
 	if e := json.Unmarshal(read("config.json"), &c); e != nil || c.Validate() != nil {
 		t.Fatal("invalid configuration", e)
 	}
-	if c.ExternalOrigin != "https://localhost:9443" || c.Listen != "0.0.0.0:8443" || c.DatabaseURLFile != "/run/agents-cloud/database-url" || c.DevLoopback {
+	if c.ExternalOrigin != "https://localhost:9443" || c.Listen != "0.0.0.0:8443" || c.DatabaseURLFile != "/run/shapebox/database-url" || c.DevLoopback {
 		t.Fatal("configuration boundary changed")
 	}
 	u, e := url.Parse(string(read("database-url"))[:len(read("database-url"))-1])
@@ -64,10 +64,10 @@ func TestInitializeProtectedConfigTLSAndSeparatePassword(t *testing.T) {
 		t.Fatal(e)
 	}
 	password, ok := u.User.Password()
-	if !ok || password != string(pass) || len(pass) != 43 || u.Host != "postgres:5432" || u.Path != "/agents_cloud" || u.User.Username() != "agents_cloud" || u.RawQuery != "sslmode=disable" {
+	if !ok || password != string(pass) || len(pass) != 43 || u.Host != "postgres:5432" || u.Path != "/shapebox" || u.User.Username() != "shapebox" || u.RawQuery != "sslmode=disable" {
 		t.Fatal("DSN/password binding")
 	}
-	if c.NodeCACertFile != "/run/agents-cloud/node-ca.crt" || c.NodeCAKeyFile != "/run/agents-cloud/node-ca.key" || c.ExecutionSigningKeyFile != "/run/agents-cloud/execution.key" {
+	if c.NodeCACertFile != "/run/shapebox/node-ca.crt" || c.NodeCAKeyFile != "/run/shapebox/node-ca.key" || c.ExecutionSigningKeyFile != "/run/shapebox/execution.key" {
 		t.Fatal("authority paths")
 	}
 	issuer, e := nodepki.LoadIssuer(read("node-ca.crt"), read("node-ca.key"))

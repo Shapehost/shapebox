@@ -437,6 +437,11 @@ var parseRefusals = []string{"usage:", "invalid arguments", "unknown mode", " re
 // at the absent /opt/agents-cloud-lab stage (nothing is pending since the W6
 // r4 pin PR), before any write. As root the test refuses to
 // run where /opt/agents-cloud-lab exists (a lab host).
+// retiredHostMode: since the on-host rename (rename slice R8) the product
+// layout is no longer the frozen one, so the real-host adapter always refuses
+// (legacylayout.TestProductLayoutLeftTheFrozenOne).
+const retiredHostMode = true
+
 func TestBuiltCommandParsesEveryPayloadArgv(t *testing.T) {
 	root := os.Geteuid() == 0
 	if root {
@@ -480,6 +485,13 @@ func TestBuiltCommandParsesEveryPayloadArgv(t *testing.T) {
 		case !root:
 			if msg != "lab-m5-teardown: root required\n" && msg != "lab-m5-teardown: Linux lab host required\n" {
 				t.Fatalf("%s %v: %q, want the host adapter's refusal after parsing", k.s.key, k.argv, msg)
+			}
+		case retiredHostMode:
+			// The on-host rename (rename slice R8) retired the in-tree real-host
+			// mode: the adapter refuses on the frozen layout right after parsing
+			// (legacylayout.Check). The pinned binaries keep the paths below.
+			if !strings.Contains(msg, "on-host layout no longer matches the frozen agents-cloud layout") {
+				t.Fatalf("%s %v: %q, want the frozen-layout refusal after parsing", k.s.key, k.argv, msg)
 			}
 		case pending(k.s):
 			if !strings.Contains(msg, "still pending") {

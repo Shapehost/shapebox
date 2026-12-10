@@ -238,7 +238,7 @@ A node's publication backend file may name its credential role, outside
 `destination`, so the destination identity is unchanged:
 
 ```json
-{"destination": {...}, "credentials_file": "/etc/agents-cloud/publication/credentials.json", "role": "collector"}
+{"destination": {...}, "credentials_file": "/etc/shapebox/publication/credentials.json", "role": "collector"}
 ```
 
 A node whose file names a role sends it with each collection request as

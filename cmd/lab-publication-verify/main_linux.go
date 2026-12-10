@@ -85,7 +85,7 @@ func run() error {
 		return errors.New("invalid released publication binding")
 	}
 	stage = "scratch"
-	parent := "/var/lib/agents-cloud"
+	parent := "/var/lib/shapebox"
 	var fs syscall.Statfs_t
 	if e = syscall.Statfs(parent, &fs); e != nil {
 		return e

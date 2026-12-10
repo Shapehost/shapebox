@@ -381,7 +381,7 @@ func TestScheduleConfigCustodyIdentityPath(t *testing.T) {
 		}
 	}
 	c := base
-	c.CustodyIdentityFile = "/etc/agents-cloud/custody-identity.json"
+	c.CustodyIdentityFile = "/etc/shapebox/custody-identity.json"
 	if err := c.validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func TestScheduledRunSkipsKeyIdentityWithoutVerifiedEntry(t *testing.T) {
 	root, metricsDir, etc := privateDir(t), privateDir(t), privateDir(t)
 	serverConfig := filepath.Join(etc, "server.json")
 	writeSecret(t, serverConfig, []byte("{}"))
-	textfile := filepath.Join(metricsDir, "agents_cloud_backup.prom")
+	textfile := filepath.Join(metricsDir, "shapebox_backup.prom")
 	sc := ScheduleConfig{Version: 1, ServerConfig: serverConfig, BackupRoot: root, PostgresBin: "/usr/bin", VerifyDatabaseURLFile: filepath.Join(etc, "v.url"),
 		MetricsTextfile: textfile, CustodyIdentityFile: filepath.Join(etc, "missing.json"), Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30}}
 	st, err := ScheduleRun{Config: sc, Now: func() time.Time { return time.Date(2026, 11, 28, 1, 0, 0, 0, time.UTC) }}.Run(context.Background())

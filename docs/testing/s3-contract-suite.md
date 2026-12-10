@@ -91,7 +91,7 @@ SHAPEBOX_TEST_S3_ENDPOINT=https://provider.lab.test:9443 \
 SHAPEBOX_TEST_S3_BUCKET=shapebox-test-plain \
 SHAPEBOX_TEST_S3_REGION=us-east-1 \
 SHAPEBOX_TEST_S3_CREDENTIALS_FILE=/root/s3-contract.creds \
-SHAPEBOX_TEST_S3_CA_FILE=/etc/agents-cloud/provider-ca.pem \
+SHAPEBOX_TEST_S3_CA_FILE=/etc/shapebox/provider-ca.pem \
   ./snapshotstore.test -test.run '^TestContract' -test.v -test.count=1
 ```
 

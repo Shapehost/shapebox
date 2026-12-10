@@ -220,7 +220,7 @@ func inspectHealthy(ctx context.Context, p Plan, journal string) (Result, error)
 	return r, nil
 }
 
-func verifyMountTarget(r record) error { return verifyRootMountTarget(r, "/var/lib/agents-cloud-node") }
+func verifyMountTarget(r record) error { return verifyRootMountTarget(r, "/var/lib/shapebox-node") }
 func verifyRootMountTarget(r record, expected string) error {
 	if r.Path != expected || r.UID != 0 || r.GID != 0 || r.Mode != 0700 {
 		return ErrRecoveryRequired

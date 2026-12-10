@@ -103,7 +103,7 @@ func TestForwardingDrainRejectsUncertainOwnership(t *testing.T) {
 }
 
 func TestForwardingDrainCoversLegacyPersistentCgroups(t *testing.T) {
-	required := map[string]bool{"/sys/fs/cgroup/system.slice/agents-cloud-helper.service": false, "/sys/fs/cgroup/agents-cloud-m0": false, "/sys/fs/cgroup/agents-cloud-helper-smoke": false, "/sys/fs/cgroup/agents-cloud-helper-persistent": false}
+	required := map[string]bool{"/sys/fs/cgroup/system.slice/shapebox-helper.service": false, "/sys/fs/cgroup/agents-cloud-m0": false, "/sys/fs/cgroup/agents-cloud-helper-smoke": false, "/sys/fs/cgroup/agents-cloud-helper-persistent": false}
 	for _, root := range forwardingCgroupRoots {
 		if _, ok := required[root]; !ok {
 			t.Fatalf("unexpected root %s", root)

@@ -112,7 +112,7 @@ func (n *PersistentNetwork) verifyRestoreKernel(ctx context.Context, opened bool
 	if e != nil {
 		return e
 	}
-	if host == nil || host.Index != n.claim.HostIfIndex || host.Alias != "agents-cloud:"+n.claim.ID || linkUp(*host) != opened {
+	if host == nil || host.Index != n.claim.HostIfIndex || host.Alias != HostLinkAliasPrefix+n.claim.ID || linkUp(*host) != opened {
 		return ErrRecoveryRequired
 	}
 	// Reuse the complete pool policy/address/route inventory, including foreign
@@ -284,12 +284,12 @@ func (n *PersistentNetwork) closeRestoreGate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if host == nil || host.Index != n.claim.HostIfIndex || host.Alias != "agents-cloud:"+n.claim.ID {
+	if host == nil || host.Index != n.claim.HostIfIndex || host.Alias != HostLinkAliasPrefix+n.claim.ID {
 		return ErrRecoveryRequired
 	}
 	_, commandErr := n.net.run(ctx, "", "/usr/sbin/ip", "link", "set", n.net.outer, "down")
 	host, err = n.hostLink(ctx, n.net.outer)
-	if err != nil || host == nil || host.Index != n.claim.HostIfIndex || host.Alias != "agents-cloud:"+n.claim.ID || linkUp(*host) {
+	if err != nil || host == nil || host.Index != n.claim.HostIfIndex || host.Alias != HostLinkAliasPrefix+n.claim.ID || linkUp(*host) {
 		return errors.Join(ErrRecoveryRequired, commandErr, err)
 	}
 	a := persistentPoolAddresses(n.claim.Slot)

@@ -33,7 +33,7 @@ func nodeProvenanceFixture(t *testing.T) (hostruntime.QualificationProvenance, *
 	g.CgroupDevice = 1
 	g.CgroupInode = 3
 	envelope := hostruntime.ResourceEnvelope{Version: 1, Policy: resourcepolicy.Policy{Version: 1, Node: resourcepolicy.NodeProcess{MemoryMaxBytes: 64 << 20, TransferSlots: 1}, Host: resourcepolicy.HostAllocation{SystemReserveBytes: 1 << 30, HelperReserveBytes: 256 << 20, NodeReserveBytes: 128 << 20, RuntimeBudgetBytes: 3 << 30}}, HostTotalBytes: 8 << 30, Fleet: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}, QualificationReserve: &hostruntime.QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}, NodeExecutableSHA256: g.HelperSHA256}
-	for _, path := range []string{"/", "/system.slice", "/system.slice/agents-cloud-helper.service", "/system.slice/agents-cloud-helper.service/persistent", "/system.slice/agents-cloud-helper.service/smoke", "/system.slice/agents-cloud-helper.service/supervisor", "/system.slice/agents-cloud-node.service"} {
+	for _, path := range []string{"/", "/system.slice", "/system.slice/shapebox-helper.service", "/system.slice/shapebox-helper.service/persistent", "/system.slice/shapebox-helper.service/smoke", "/system.slice/shapebox-helper.service/supervisor", "/system.slice/shapebox-node.service"} {
 		envelope.Cgroups = append(envelope.Cgroups, hostruntime.ResourceCgroup{Path: path, MemoryMax: "max", MemorySwapMax: "max"})
 	}
 	envelope.Cgroups[6].MemoryMax = "67108864"

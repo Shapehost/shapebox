@@ -18,7 +18,7 @@ func TestWithRebootRecoveryFenceBindsConfiguredRegistry(t *testing.T) {
 		t.Fatal("profile changed without reboot recovery configuration")
 	}
 	identity := hostruntime.ObjectIdentity{Device: 1, Inode: 2}
-	c := Config{RebootRecovery: &RebootRecoveryConfig{StateDirectory: "/var/lib/agents-cloud/reboot", StateDirectoryIdentity: identity}}
+	c := Config{RebootRecovery: &RebootRecoveryConfig{StateDirectory: "/var/lib/shapebox/reboot", StateDirectoryIdentity: identity}}
 	got := withRebootRecoveryFence(c, p)
 	if want := hostruntime.WithRecoveryState(p, c.RebootRecovery.StateDirectory, identity); !reflect.DeepEqual(got, want) || reflect.DeepEqual(got, p) {
 		t.Fatal("configured reboot recovery registry not bound")
