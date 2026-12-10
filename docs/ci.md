@@ -237,7 +237,7 @@ are protected with pull requests required and a recorded owner bypass.
 | `unit tests (internal/checkpoint)` | no (long: 24 min hosted, about 37 min on the lab host) |
 | `PostgreSQL 16 integration (machines)` | no (long: 24 min hosted, about 15 min on the lab host) |
 | `unit tests (internal/nodeclient)` | no (about 29 min on the shared 4-CPU lab host, TST-137; 5 min hosted) |
-| `PostgreSQL 16 integration (httpapi)`, `(enrollment)`, `(other)`, `PostgreSQL 16 integration (cmd/vmctl, loopback)` | no: not in the G1 list. They take a few minutes each, so the owner may add them |
+| `PostgreSQL 16 integration (httpapi)`, `(enrollment)`, `(other)`, `PostgreSQL 16 integration (cmd/shapebox, loopback)` | no: not in the G1 list. They take a few minutes each, so the owner may add them |
 
 An optional check still runs on every pull request and shows red when it
 fails; a reviewer should not merge over a red optional check without saying why.
