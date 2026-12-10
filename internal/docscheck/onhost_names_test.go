@@ -18,8 +18,9 @@ import (
 // cgroup root (system.slice/shapebox-helper.service), the pool host-link alias
 // shapebox:<claim ID>, the operator environment (SHAPEBOX_LOG_FORMAT, the
 // SHAPEBOX_BACKUP_* hook variables, the compose SHAPEBOX_* settings), the
-// compose and example database names and roles, the installer's owner marker
-// and the node teardown anchors. The rename release is a fresh reinstall
+// compose and example database names and roles, the installer's owner marker,
+// the node teardown anchors and the recovery tools' PostgreSQL application
+// name and temporary directory. The rename release is a fresh reinstall
 // (Q3): nothing reads, adopts or migrates an old name, so the old names must
 // not come back in code, tests, packaging or live documentation.
 //
@@ -41,7 +42,9 @@ var onHostPatterns = []struct {
 }{
 	{"unit", `agents-cloud-(?:control-plane-backup|control-plane|node|helper|network)(?:\.service|\.timer|\.conf)?`, onHostIdent, onHostIdent + "-", "shapebox-node.service, shapebox-helper.service, shapebox-network.service, shapebox-control-plane*.service/.timer/.conf", nil},
 	{"account", `agents-cloud-cp`, onHostIdent, onHostIdent + "-", "shapebox-cp", nil},
-	{"account", "agents-cloud`? (?:account|UID)", onHostIdent + "-", "", "the shapebox account (UID/GID 61002)", nil},
+	{"account", "agents-cloud`?,? (?:account|UID)", onHostIdent + "-", "", "the shapebox account (UID/GID 61002)", nil},
+	// The runtime account as a command or unit names it.
+	{"account", `(?:(?:getent (?:passwd|group|initgroups)|id|sudo -u|runuser -u|chown(?: -R)?) |User=|Group=)agents-cloud`, onHostIdent, onHostIdent + "-", "the shapebox account (UID/GID 61002)", nil},
 	{"path", `(?:opt|etc|run|srv|var/lib)/agents-cloud(?:-(?:helper-network\.lock|fleet-identity\.lock|backup-metrics|lnx18-evidence|services|restored|postgres|backup|helper|input|node|init))?`, onHostIdent + ".-", onHostIdent + "-", "/opt/shapebox-node, /etc/shapebox-services, /var/lib/shapebox-node, /run/shapebox-helper, /etc/shapebox, …", nil},
 	// The bare runtime account name, in the packages that require or retain it.
 	{"account", `"agents-cloud"`, "", "", "the shapebox account (UID/GID 61002)", []string{"internal/serviceinstall/", "internal/nodeteardown/", "internal/installer/"}},
@@ -51,6 +54,8 @@ var onHostPatterns = []struct {
 	{"database", `agents_cloud(?:_owner|_cp|_backup_verify|_missing_db|_backup\.prom|_probe2|_probe)?`, onHostIdent, onHostIdent + ".", "shapebox, shapebox_owner, shapebox_cp, shapebox_backup_verify, shapebox_backup.prom, shapebox_probe", nil},
 	{"marker", `\.agents-cloud-(?:owner|owned-|write-|node-teardown-)`, "", "", ".shapebox-owner, .shapebox-node-teardown-<plan sha256>", nil},
 	{"description", `(?:Description=|u shapebox-cp 61003 ")Agents Cloud`, "", "", "Description=Shapebox …, the GECOS \"Shapebox control plane\"", nil},
+	// The recovery tools' PostgreSQL application name and temporary directory.
+	{"recovery name", `PGAPPNAME=agents-cloud-recovery|agents-cloud-restore-list-`, "", "", "PGAPPNAME=shapebox-recovery, shapebox-restore-list-", nil},
 }
 
 const onHostIdent = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
@@ -280,6 +285,7 @@ func TestOnHostNameGuardRefuses(t *testing.T) {
 			"/opt/agents-cloud-lab", "/var/lib/agents-cloud-soak", "/run/agents-cloud-android-display",
 			"agents_cloud_test", "agents_cloud.audit_head", "AGENTS_CLOUD_TEST_DATABASE_URL", "AGENTS_PLATFORMS",
 			"stop_unit_agents_cloud_node", "agents-cloud-network-witness", "/etc/agents-cloud-network-witness",
+			".agents-cloud-recovery-d03", "/var/lib/agents-cloud-recovery", "the agents-cloud cookie", "getent passwd agents-cloud-lab",
 			"COMPOSE_PROJECT_NAME=shapebox-dev", "shapebox-helper.service", "/etc/shapebox-services", "Description=Shapebox node",
 		}, " ") + "\n"},
 	)
@@ -301,6 +307,9 @@ func TestOnHostNameGuardRefuses(t *testing.T) {
 		"cp account":         {only(repoText{"packaging/systemd/x.service", "User=agents-cloud-cp"}), "old account"},
 		"runtime account":    {only(repoText{"docs/operator/install.md", "the `agents-cloud` account (UID/GID 61002)"}), "old account"},
 		"passwd entry":       {only(repoText{"internal/serviceinstall/x_test.go", `"agents-cloud:x:61002:61002::/nonexistent:/usr/sbin/nologin"`}), "old link alias or account entry"},
+		"account command":    {only(repoText{"docs/operator/install.md", "`getent passwd agents-cloud`"}), "old account"},
+		"account then UID":   {only(repoText{"docs/runbooks/service-install.md", "primary group `agents-cloud`, UID and GID 61002"}), "old account"},
+		"unit user":          {only(repoText{"packaging/systemd/x.service", "[Service]\nUser=agents-cloud\n"}), "old account"},
 		"account literal":    {only(repoText{"internal/serviceinstall/account.go", `const accountName = "agents-cloud"`}), "old account"},
 		"link alias":         {only(repoText{"internal/hostruntime/x_linux.go", `link.Alias != "agents-cloud:"+claim.ID`}), "old link alias"},
 		"node path":          {only(repoText{"internal/installer/service.go", `const NodeReleaseRoot = "/opt/agents-cloud-node/releases"`}), "old path"},
@@ -322,6 +331,8 @@ func TestOnHostNameGuardRefuses(t *testing.T) {
 		"database role":      {only(repoText{"docs/operator/audit.md", "CREATE ROLE agents_cloud_owner LOGIN"}), "old database"},
 		"backup textfile":    {only(repoText{"internal/cprecovery/x_test.go", `"agents_cloud_backup.prom"`}), "old database"},
 		"deny probe table":   {only(repoText{"internal/hostruntime/network_deny_probe_linux.go", `const denyProbeTable = "agents_cloud_probe"`}), "old database"},
+		"recovery app name":  {only(repoText{"internal/cprecovery/pg.go", `"PGAPPNAME=agents-cloud-recovery",`}), "old recovery name"},
+		"restore temp name":  {only(repoText{"internal/cprecovery/restoreprivileges.go", `os.MkdirTemp("", "agents-cloud-restore-list-")`}), "old recovery name"},
 		"owner marker":       {only(repoText{"internal/installer/apply.go", `".agents-cloud-owner"`}), "old marker"},
 		"teardown anchor":    {only(repoText{"internal/nodeteardown/receipt.go", `AnchorPrefix = ".agents-cloud-node-teardown-"`}), "old marker"},
 		"unit description":   {only(repoText{"internal/serviceinstall/units.go", "Description=Agents Cloud privileged local helper"}), "old description"},
