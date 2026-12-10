@@ -6,6 +6,7 @@ import (
 	"github.com/shapehost/shapebox/internal/runtimeprofile"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -131,7 +132,19 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 			m.releaseLock()
 		}
 	}()
-	history, e := m.history()
+	// SEC-90 slice 5b: the history is read, and the records written, below
+	// the workspace this call locked (persistent_journal.go).
+	root, e := pinPersistentWorkspace(m.lock, m.p.Workspace)
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	defer root.Close()
+	journal, e := openPersistentJournalIfExists(root, persistentJournalName)
+	if e != nil {
+		return PersistentStatus{}, e
+	}
+	defer func() { journal.Close() }()
+	history, e := m.historyAt(journal, "")
 	if e != nil {
 		return PersistentStatus{}, e
 	}
@@ -174,25 +187,26 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if e = validateProfile(startCtx, m.p); e != nil {
 		return PersistentStatus{}, e
 	}
-	retained, e := m.retainedCount(history)
+	retained, e := m.retainedCountAt(root, history)
 	if e != nil {
 		return PersistentStatus{}, e
 	}
 	if e = persistentAdmission(m.p, retained); e != nil {
 		return PersistentStatus{}, e
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent")
 	// LNX-01: a retry after an interrupted first start finds the directory
 	// already created but possibly not durable in the workspace, so the
 	// parent barrier runs on every start, not only after a fresh mkdir.
-	if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+	dir, e := ensurePersistentJournal(root, persistentJournalName, journal)
+	if e != nil {
 		return PersistentStatus{}, e
 	}
-	if e = syncDir(m.p.Workspace); e != nil {
+	journal = dir
+	if e = syncJournalDir(root); e != nil {
 		return PersistentStatus{}, e
 	}
 	status := PersistentStatus{CommandSHA256: commandSHA256, NetworkMode: persistentNetworkMode(m.p), RuntimeProfile: cloneRuntimeProfile(m.p.RuntimeProfile), RuntimeProfileSHA256: m.p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
-	if e = writeExclusive(dir, id+".intent.json", status); e != nil {
+	if e = writeExclusiveAt(dir, id+".intent.json", status); e != nil {
 		return status, e
 	}
 	var session persistentBackend
@@ -209,7 +223,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 			keep = true
 			return status, e
 		}
-		return m.failedCleanStart(status, e)
+		return m.failedCleanStart(dir, status, e)
 	}
 	m.session = session
 	m.active = status
@@ -222,7 +236,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	m.active.State = "running"
 	m.active.GuestBootID = evidence.GuestBootID
 	m.active.Evidence = evidence
-	if e = writeExclusive(dir, id+".started.json", m.active); e != nil {
+	if e = writeExclusiveAt(dir, id+".started.json", m.active); e != nil {
 		_ = m.stopLocked()
 		return m.active, e
 	}
@@ -253,7 +267,7 @@ func (m *PersistentManager) Inspect(ctx context.Context, id string) (PersistentS
 		return PersistentStatus{}, e
 	}
 	defer lock.Close()
-	records, e := m.history()
+	records, e := m.historyLocked(lock, "")
 	if e != nil {
 		return PersistentStatus{}, e
 	}
@@ -290,7 +304,7 @@ func (m *PersistentManager) Stop(ctx context.Context, id string) (PersistentStat
 			return PersistentStatus{}, e
 		}
 		defer lock.Close()
-		records, e := m.history()
+		records, e := m.historyLocked(lock, "")
 		if e != nil {
 			return PersistentStatus{}, e
 		}
@@ -312,7 +326,7 @@ func (m *PersistentManager) historicalLocked(id string) (PersistentStatus, error
 	if m.lock == nil {
 		return PersistentStatus{}, ErrRecoveryRequired
 	}
-	records, e := m.history()
+	records, e := m.historyLocked(m.lock, "")
 	if e != nil {
 		return PersistentStatus{}, e
 	}
@@ -332,15 +346,21 @@ func (m *PersistentManager) stopLocked() error {
 	if m.session == nil {
 		return nil
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent")
-	path := filepath.Join(dir, m.active.OperationID+".stop-intent.json")
-	var journalErr error
-	if _, e := os.Lstat(path); os.IsNotExist(e) {
-		intent := m.active
-		intent.Shutdown = nil
-		journalErr = writeExclusive(dir, filepath.Base(path), intent)
-	} else if e != nil {
-		journalErr = e
+	// SEC-90 slice 5b: the stop records are written below the workspace the
+	// owner lock holds (persistent_journal.go).
+	dir, journalErr := m.lifecycleJournal()
+	if dir != nil {
+		defer dir.Close()
+	}
+	name := m.active.OperationID + ".stop-intent.json"
+	if journalErr == nil {
+		if _, e := lstatJournalAt(dir, name); os.IsNotExist(e) {
+			intent := m.active
+			intent.Shutdown = nil
+			journalErr = writeExclusiveAt(dir, name, intent)
+		} else if e != nil {
+			journalErr = e
+		}
 	}
 	// Even a failed journal write must not abandon the child during shutdown.
 	if e := m.session.Stop(); e != nil {
@@ -354,11 +374,23 @@ func (m *PersistentManager) stopLocked() error {
 	m.active.State = "stopped"
 	m.active.StoppedAt = &now
 	m.active.Evidence.CleanupVerified = true
-	if e := writeExclusive(dir, m.active.OperationID+".stopped.json", m.active); e != nil {
+	if e := writeExclusiveAt(dir, m.active.OperationID+".stopped.json", m.active); e != nil {
 		return e
 	}
 	m.releaseLock()
 	return nil
+}
+
+// lifecycleJournal opens the lifecycle journal below the workspace pinned
+// from the owner lock (by path when the manager holds none). A missing
+// journal is the path form's ENOENT.
+func (m *PersistentManager) lifecycleJournal() (*os.File, error) {
+	root, e := pinPersistentWorkspace(m.lock, m.p.Workspace)
+	if e != nil {
+		return nil, e
+	}
+	defer root.Close()
+	return openPersistentJournal(root, persistentJournalName)
 }
 func (m *PersistentManager) releaseLock() {
 	if m.lock != nil {
@@ -371,30 +403,56 @@ func (m *PersistentManager) history() (map[string]PersistentStatus, error) {
 }
 
 // Only explicit stopped recovery may exempt one selected unfinished operation.
+// The journal is read below the workspace pinned from the owner lock the
+// manager holds, or by path when it holds none.
 func (m *PersistentManager) historyForRecovery(recoverID string) (map[string]PersistentStatus, error) {
-	dir := filepath.Join(m.p.Workspace, "persistent")
-	records := map[string]PersistentStatus{}
-	st, e := os.Lstat(dir)
+	return m.historyLocked(m.lock, recoverID)
+}
+
+// historyLocked reads the history below the workspace pinned from lock (by
+// path when lock is nil). A missing workspace holds no history.
+func (m *PersistentManager) historyLocked(lock *os.File, recoverID string) (map[string]PersistentStatus, error) {
+	root, e := pinPersistentWorkspace(lock, m.p.Workspace)
 	if os.IsNotExist(e) {
+		return m.historyAt(nil, recoverID)
+	}
+	if e != nil {
+		return nil, e
+	}
+	defer root.Close()
+	dir, e := openPersistentJournalIfExists(root, persistentJournalName)
+	if e != nil {
+		return nil, e
+	}
+	if dir != nil {
+		defer dir.Close()
+	}
+	return m.historyAt(dir, recoverID)
+}
+
+// historyAt reads the lifecycle journal below its descriptor dir (opened by
+// openPersistentJournalIfExists, which made the path form's directory checks
+// on it); nil is a missing journal.
+func (m *PersistentManager) historyAt(dir *os.File, recoverID string) (map[string]PersistentStatus, error) {
+	records := map[string]PersistentStatus{}
+	if dir == nil {
 		if m.session != nil {
 			return nil, ErrRecoveryRequired
 		}
 		return records, nil
 	}
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return nil, ErrRecoveryRequired
-	}
-	entries, e := os.ReadDir(dir)
+	names, e := listJournalAt(dir, persistentJournalEntries+1)
 	if e != nil {
 		return nil, e
 	}
-	if len(entries) > 4096 {
+	if len(names) > persistentJournalEntries {
 		return nil, ErrRecoveryRequired
 	}
+	sort.Strings(names)
 	// LNX-01: Start creates this directory before its first intent, so a
 	// crash between the two leaves it empty. Records are never removed: an
 	// empty directory, like an absent one, holds no history.
-	if len(entries) == 0 {
+	if len(names) == 0 {
 		if m.session != nil {
 			return nil, ErrRecoveryRequired
 		}
@@ -402,8 +460,7 @@ func (m *PersistentManager) historyForRecovery(recoverID string) (map[string]Per
 	}
 	intents := map[string]PersistentStatus{}
 	all := map[string]PersistentStatus{}
-	for _, entry := range entries {
-		n := entry.Name()
+	for _, n := range names {
 		var id, suffix string
 		for _, s := range []string{".intent.json", ".started.json", ".stop-intent.json", ".stopped.json"} {
 			if len(n) > len(s) && n[len(n)-len(s):] == s {
@@ -415,7 +472,7 @@ func (m *PersistentManager) historyForRecovery(recoverID string) (map[string]Per
 		if !operationPattern.MatchString(id) {
 			return nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalMode(filepath.Join(dir, n), false)
+		raw, e := readJournalModeAt(dir, n, false)
 		var r PersistentStatus
 		if e != nil || decode(raw, &r) != nil || !validRuntimeProfile(r.RuntimeProfile, r.RuntimeProfileSHA256) || !sameRuntimeProfile(r.RuntimeProfile, m.p.RuntimeProfile) || r.NetworkMode != persistentNetworkMode(m.p) || r.Version != 1 || r.Scope != "persistent_linux_runtime" || r.OperationID != id || !digestPattern.MatchString(r.ProfileSHA256) || !digestPattern.MatchString(r.CommandSHA256) || r.StartedAt.IsZero() {
 			return nil, ErrRecoveryRequired
@@ -494,7 +551,7 @@ func (m *PersistentManager) checkRetained(records map[string]PersistentStatus) e
 
 // failedCleanStart is used only after a backend returned no live ownership and
 // completed cleanup. A terminal journal is published before compute can be freed.
-func (m *PersistentManager) failedCleanStart(status PersistentStatus, launchErr error) (PersistentStatus, error) {
+func (m *PersistentManager) failedCleanStart(dir *os.File, status PersistentStatus, launchErr error) (PersistentStatus, error) {
 	if check := persistentDeleteResourcesAbsent(status.OperationID); check != nil {
 		return status, errors.Join(launchErr, check)
 	}
@@ -502,5 +559,5 @@ func (m *PersistentManager) failedCleanStart(status PersistentStatus, launchErr 
 	status.State = "stopped"
 	status.StoppedAt = &now
 	status.Evidence.CleanupVerified = true
-	return status, errors.Join(launchErr, writeExclusive(filepath.Join(m.p.Workspace, "persistent"), status.OperationID+".stopped.json", status))
+	return status, errors.Join(launchErr, writeExclusiveAt(dir, status.OperationID+".stopped.json", status))
 }

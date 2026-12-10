@@ -395,7 +395,7 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 			}
 			continue
 		}
-		raw, e := readJournalMode(filepath.Join(m.p.Workspace, "persistent-deletions", v.OperationID+".receipt.json"), true)
+		raw, e := readPersistentDeletionReceipt(m.p.Workspace, v.OperationID)
 		if e == nil {
 			var r DeleteReceipt
 			if decode(raw, &r) != nil || !r.Valid() || r.OriginalOperationID != v.OperationID || r.CommandSHA256 != v.CommandSHA256 || r.ProfileSHA256 != profileHash(m.p) {

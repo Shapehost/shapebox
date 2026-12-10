@@ -174,7 +174,8 @@ func TestCleanFailedStartPersistsTerminalProofWithoutRelaunch(t *testing.T) {
 	m := persistentFixture(t)
 	intent := historyFixture(t, m, false)
 	failure := errors.New("network setup failed")
-	stopped, e := m.failedCleanStart(intent, failure)
+	dir := sec90Genuine(t, filepath.Join(m.p.Workspace, persistentJournalName))
+	stopped, e := m.failedCleanStart(dir, intent, failure)
 	if !errors.Is(e, failure) || !stopped.ValidObservation() || stopped.StartedSuccessfully() {
 		t.Fatal(stopped, e)
 	}

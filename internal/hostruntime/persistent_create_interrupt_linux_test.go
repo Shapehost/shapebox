@@ -186,7 +186,7 @@ func createInterruptRun(in createInterruptInput) (PersistentStatus, *os.File, er
 	if e != nil {
 		return zero, nil, e
 	}
-	status, e := createInterruptStart(in, m, k, id, hash)
+	status, e := createInterruptStart(in, m, lock, k, id, hash)
 	if e != nil {
 		lock.Close()
 		return zero, nil, e
@@ -194,10 +194,21 @@ func createInterruptRun(in createInterruptInput) (PersistentStatus, *os.File, er
 	return status, lock, nil
 }
 
-func createInterruptStart(in createInterruptInput, m *PersistentManager, k createKernel, id, hash string) (PersistentStatus, error) {
+func createInterruptStart(in createInterruptInput, m *PersistentManager, lock *os.File, k createKernel, id, hash string) (PersistentStatus, error) {
 	var zero PersistentStatus
 	p := m.p
-	history, e := m.history()
+	// SEC-90 slice 5b: the lifecycle journal below the locked workspace.
+	root, e := pinPersistentWorkspace(lock, p.Workspace)
+	if e != nil {
+		return zero, e
+	}
+	defer root.Close()
+	journal, e := openPersistentJournalIfExists(root, persistentJournalName)
+	if e != nil {
+		return zero, e
+	}
+	defer func() { journal.Close() }()
+	history, e := m.historyAt(journal, "")
 	if e != nil {
 		return zero, e
 	}
@@ -207,15 +218,16 @@ func createInterruptStart(in createInterruptInput, m *PersistentManager, k creat
 	if e = m.checkRetained(history); e != nil {
 		return zero, e
 	}
-	dir := filepath.Join(p.Workspace, "persistent")
-	if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+	dir, e := ensurePersistentJournal(root, persistentJournalName, journal)
+	if e != nil {
 		return zero, e
 	}
-	if e = syncDir(p.Workspace); e != nil {
+	journal = dir
+	if e = syncJournalDir(root); e != nil {
 		return zero, e
 	}
 	status := PersistentStatus{CommandSHA256: hash, NetworkMode: persistentNetworkMode(p), RuntimeProfile: cloneRuntimeProfile(p.RuntimeProfile), RuntimeProfileSHA256: p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(p), State: "starting", StartedAt: time.Now().UTC()}
-	if e = writeExclusive(dir, id+".intent.json", status); e != nil {
+	if e = writeExclusiveAt(dir, id+".intent.json", status); e != nil {
 		return status, e
 	}
 	// persistent_linux.go startPersistentSessionGuardedBoot.
@@ -343,7 +355,7 @@ func createInterruptStart(in createInterruptInput, m *PersistentManager, k creat
 	if !running.ValidObservation() {
 		return status, errors.New("fixture running status invalid")
 	}
-	if e = writeExclusive(dir, id+".started.json", running); e != nil {
+	if e = writeExclusiveAt(dir, id+".started.json", running); e != nil {
 		return running, e
 	}
 	return running, nil
@@ -1408,7 +1420,7 @@ func TestCreateInterruptReceiptCauseBindsStartProof(t *testing.T) {
 func TestCreateInterruptDriverMirrorsProductionOrder(t *testing.T) {
 	for file, needles := range map[string][]string{
 		"fleet.go":            {`f.writeRoute(id, v)`, `m, e := f.manager(v)`, `return m.Start(ctx, id, hash)`},
-		"persistent.go":       {`lock, e := persistentProfileLock(m.p)`, `history, e := m.history()`, `m.checkRetained(history)`, `dir := filepath.Join(m.p.Workspace, "persistent")`, `if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {`, `if e = syncDir(m.p.Workspace); e != nil {`, `writeExclusive(dir, id+".intent.json", status)`, `startPersistentSession(withCreateWindowLock(startCtx, m.lock), m.p, id, commandSHA256)`, `writeExclusive(dir, id+".started.json", m.active)`},
+		"persistent.go":       {`lock, e := persistentProfileLock(m.p)`, `root, e := pinPersistentWorkspace(m.lock, m.p.Workspace)`, `journal, e := openPersistentJournalIfExists(root, persistentJournalName)`, `history, e := m.historyAt(journal, "")`, `m.checkRetained(history)`, `dir, e := ensurePersistentJournal(root, persistentJournalName, journal)`, `if e = syncJournalDir(root); e != nil {`, `writeExclusiveAt(dir, id+".intent.json", status)`, `startPersistentSession(withCreateWindowLock(startCtx, m.lock), m.p, id, commandSHA256)`, `writeExclusiveAt(dir, id+".started.json", m.active)`},
 		"persistent_linux.go": {`os.Mkdir(parent, 0700)`, `os.Mkdir(s.work, 0700)`, `copyPinned(ctx, item.a, item.path, 0555, 0, 0)`, `os.MkdirAll(s.jail, 0700)`, `reflinkPinned(ctx, item.a, dest`, `if e = syncDir(dir); e != nil`, `s.recordCreateKernelIntent(commandSHA)`, `window = withCreateWindowLock(ctx, windowLock)`, `fixedCommand(window, "netns", "add", s.namespace)`, `s.network.Setup(window, p.UID)`, `createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())`, `s.prepareOwnership(ctx, commandSHA, cgFile)`, `startGuardedPersistentCommand(ctx, s.command, beforeSpawn, s.releaseUnspawned)`, `s.recordLaunchedOwnership()`},
 		"network_pool_linux.go": {`writePool(n.workspace, ".intent.json", n.claim)`, `"/usr/sbin/nft", "-f", "-"); e != nil {
 		n.net.tableUncertain = true`, `ip("link", "add", n.net.outer, "type", "veth"`, `nsip("tuntap", "add", "tap0"`},

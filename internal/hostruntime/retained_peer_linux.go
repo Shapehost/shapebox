@@ -134,5 +134,5 @@ func (f *PersistentFleet) DeleteRetainedStopped(ctx context.Context, id, hash, d
 	if _, err = retainedPeerStopped(call, m, id, hash); err != nil {
 		return DeleteReceipt{}, err
 	}
-	return m.deleteLocked(call, id, hash, deleteID, true)
+	return m.deleteLocked(call, id, hash, deleteID, lock)
 }

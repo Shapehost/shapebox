@@ -3,7 +3,7 @@ package hostruntime
 import (
 	"context"
 	"os"
-	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -30,9 +30,13 @@ func (r DeleteReceipt) Valid() bool {
 func (m *PersistentManager) Delete(ctx context.Context, originalID, commandHash, deleteID string) (DeleteReceipt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.deleteLocked(ctx, originalID, commandHash, deleteID, false)
+	return m.deleteLocked(ctx, originalID, commandHash, deleteID, nil)
 }
-func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, commandHash, deleteID string, workspaceLocked bool) (DeleteReceipt, error) {
+
+// deleteLocked deletes below the workspace pinned from its owner lock: the
+// manager's while it holds a session, held when the caller already locked
+// the workspace (held), or one it takes here.
+func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, commandHash, deleteID string, held *os.File) (DeleteReceipt, error) {
 	if err := checkpointRetirementFence(m.p.Workspace); err != nil {
 		return DeleteReceipt{}, err
 	}
@@ -55,14 +59,34 @@ func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, comman
 	if m.session != nil && m.lock == nil {
 		return empty, ErrRecoveryRequired
 	}
-	if m.session == nil && !workspaceLocked {
-		lock, e := persistentProfileLock(m.p)
+	lock := m.lock
+	if m.session == nil {
+		lock = held
+	}
+	if lock == nil {
+		taken, e := persistentProfileLock(m.p)
 		if e != nil {
 			return empty, e
 		}
-		defer lock.Close()
+		defer taken.Close()
+		lock = taken
 	}
-	history, e := m.history()
+	// SEC-90 slice 5b: the history is read, and the deletion journal checked
+	// and written, below the workspace the owner lock holds
+	// (persistent_journal.go).
+	root, e := pinPersistentWorkspace(lock, m.p.Workspace)
+	if e != nil {
+		return empty, e
+	}
+	defer root.Close()
+	journal, e := openPersistentJournalIfExists(root, persistentJournalName)
+	if e != nil {
+		return empty, e
+	}
+	if journal != nil {
+		defer journal.Close()
+	}
+	history, e := m.historyAt(journal, "")
 	if e != nil {
 		return empty, e
 	}
@@ -100,24 +124,23 @@ func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, comman
 			}
 		}
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent-deletions")
-	if e = os.Mkdir(dir, 0700); e == nil {
-		if e = syncDir(m.p.Workspace); e != nil {
+	if e = mkdirJournalAt(root, persistentDeletionFamily); e == nil {
+		if e = syncJournalDir(root); e != nil {
 			return empty, e
 		}
 	} else if !os.IsExist(e) {
 		return empty, e
 	}
-	st, e := os.Lstat(dir)
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+	dir, e := openPersistentJournal(root, persistentDeletionFamily)
+	if e != nil {
 		return empty, ErrRecoveryRequired
 	}
-	if e = syncDir(m.p.Workspace); e != nil {
+	defer dir.Close()
+	if e = syncJournalDir(root); e != nil {
 		return empty, e
 	}
 	r := DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: originalID, CommandSHA256: commandHash, DeleteOperationID: deleteID, ProfileSHA256: stopped.ProfileSHA256, DeletedAt: time.Now().UTC(), RuntimeStopped: true, DisksRemoved: true}
-	intentPath := filepath.Join(dir, originalID+".intent.json")
-	b, e := readJournalMode(intentPath, true)
+	b, e := readJournalModeAt(dir, originalID+".intent.json", true)
 	if e == nil {
 		var saved DeleteReceipt
 		if decode(b, &saved) != nil || !saved.Valid() || saved.OriginalOperationID != originalID {
@@ -128,13 +151,13 @@ func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, comman
 		}
 		r = saved
 	} else if os.IsNotExist(e) {
-		if _, e = os.Lstat(filepath.Join(dir, originalID+".receipt.json")); !os.IsNotExist(e) {
+		if _, e = lstatJournalAt(dir, originalID+".receipt.json"); !os.IsNotExist(e) {
 			return empty, ErrRecoveryRequired
 		}
 		if e = persistentChainResourcesAbsent(members); e != nil {
 			return empty, e
 		}
-		if e = writeExclusive(dir, originalID+".intent.json", r); e != nil {
+		if e = writeExclusiveAt(dir, originalID+".intent.json", r); e != nil {
 			return empty, e
 		}
 	} else {
@@ -142,11 +165,10 @@ func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, comman
 	}
 	// A previous write may have persisted the file but failed its directory sync.
 	// Make the exact intent durable before resuming any destructive step.
-	if e = syncDir(dir); e != nil {
+	if e = syncJournalDir(dir); e != nil {
 		return empty, e
 	}
-	receiptPath := filepath.Join(dir, originalID+".receipt.json")
-	b, e = readJournalMode(receiptPath, true)
+	b, e = readJournalModeAt(dir, originalID+".receipt.json", true)
 	if e == nil {
 		var receipt DeleteReceipt
 		if decode(b, &receipt) != nil || receipt != r {
@@ -155,7 +177,7 @@ func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, comman
 		if e = persistentChainAbsent(m.p.Workspace, members); e != nil {
 			return empty, e
 		}
-		if e = syncDir(dir); e != nil {
+		if e = syncJournalDir(dir); e != nil {
 			return empty, e
 		}
 		return receipt, nil
@@ -172,7 +194,7 @@ func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, comman
 	if e = persistentChainAbsent(m.p.Workspace, members); e != nil {
 		return empty, e
 	}
-	if e = writeExclusive(dir, originalID+".receipt.json", r); e != nil {
+	if e = writeExclusiveAt(dir, originalID+".receipt.json", r); e != nil {
 		return empty, e
 	}
 	return r, nil
@@ -180,27 +202,45 @@ func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, comman
 
 // retainedCount releases admission headroom only for durable, validated deletion
 // receipts. An interrupted deletion must be explicitly resumed before new starts.
+// The deletion journal is read below the workspace pinned by path (SEC-90
+// slice 5b): the operations that hold the owner lock (Start, Restart) call
+// retainedCountAt below the workspace they pinned from it, and the only
+// other product caller (fleetLegacyClear) holds no lock.
 func (m *PersistentManager) retainedCount(history map[string]PersistentStatus) (int, error) {
-	dir := filepath.Join(m.p.Workspace, "persistent-deletions")
-	st, e := os.Lstat(dir)
+	root, e := pinPersistentWorkspace(nil, m.p.Workspace)
 	if os.IsNotExist(e) {
 		retired, e := retiredRestartCount(m.p.Workspace, history)
 		return len(history) - retired, e
 	}
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return 0, ErrRecoveryRequired
-	}
-	entries, e := os.ReadDir(dir)
 	if e != nil {
 		return 0, e
 	}
-	if len(entries) > 2048 {
+	defer root.Close()
+	return m.retainedCountAt(root, history)
+}
+
+// retainedCountAt is retainedCount below the pinned workspace.
+func (m *PersistentManager) retainedCountAt(root *os.File, history map[string]PersistentStatus) (int, error) {
+	dir, e := openPersistentJournalIfExists(root, persistentDeletionFamily)
+	if e != nil {
+		return 0, e
+	}
+	if dir == nil {
+		retired, e := retiredRestartCount(m.p.Workspace, history)
+		return len(history) - retired, e
+	}
+	defer dir.Close()
+	names, e := listJournalAt(dir, persistentDeletionEntries+1)
+	if e != nil {
+		return 0, e
+	}
+	if len(names) > persistentDeletionEntries {
 		return 0, ErrRecoveryRequired
 	}
+	sort.Strings(names)
 	intents := map[string]DeleteReceipt{}
 	receipts := map[string]DeleteReceipt{}
-	for _, entry := range entries {
-		name := entry.Name()
+	for _, name := range names {
 		suffix := ".intent.json"
 		target := intents
 		if strings.HasSuffix(name, ".receipt.json") {
@@ -213,7 +253,7 @@ func (m *PersistentManager) retainedCount(history map[string]PersistentStatus) (
 		if !operationPattern.MatchString(id) {
 			return 0, ErrRecoveryRequired
 		}
-		b, e := readJournalMode(filepath.Join(dir, name), false)
+		b, e := readJournalModeAt(dir, name, false)
 		if e != nil {
 			return 0, e
 		}
