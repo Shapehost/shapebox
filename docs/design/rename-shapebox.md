@@ -260,7 +260,7 @@ on-host names), all of them change in one release, R8, with no shims.
 | Network namespaces and links | `ac-persistent-<id>`, `ac-qualification-<id>`, `ac-smoke-*`, veth `acpo…` | **keep** | `internal/hostruntime/network_pool.go:41` | `ac` is an opaque abbreviation, short for the 15-byte interface name limit, and the reboot inventory and fences match on it |
 | Host link alias | `agents-cloud:<claim id>` on each pool veth | `shapebox:<claim id>` | `internal/hostruntime/network_pool_linux.go:812` | Seen in `ip link`; the claim checks match on it, so it changes with the rest of R8 |
 | CP backup and recovery file formats | `agents-cloud-control-plane-backup-v1`, `-keys-v1`, `-backup-sealed-v1`, `-restore-receipt-v1`/`-v2`, `-custody-identity-v1`, `-backup-verification-v1`, `-backup-status-v1` | **keep** | `internal/cprecovery/backup.go:19`, `internal/cprecovery/keys.go:57` | Version tags inside JSON files, checked on restore; like the §4.3.3 separators they are format identifiers, not names users read. Freeze them with the R1 guard |
-| nft tables | no product table carries the name | — | | Nothing to do |
+| nft tables | the smoke deny probe's table `agents_cloud_probe`; no other product table carries the name (`acpn_…` and the forwarding tables are neutral) | `shapebox_probe` | `internal/hostruntime/network_deny_probe_linux.go` (`denyProbeTable`) | Created and deleted by the helper during the deny probe; renamed in R8. This row first said that no table carried the name |
 
 What a rename release means for an install that does exist (a lab host, or a future operator who
 installed a pre-rename build): uninstall with the old release's teardown (`vmctl node teardown`
@@ -353,6 +353,22 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
 | R9 | Guest-side names and image builders, new image pins | Q8, an image rebuild | ~150 + new pins | guestprotocol suites, image build and boot qualification on the lab host |
 | R10 | Test env vars and `agents_cloud_test` | #1001 (landed, `a6dd094b`); the coordinator agrees the `.github/` change | ~400 | full CI on the new names; labci runner update. **Done** (R10) |
 | R11 | Live-doc links and `SECURITY.md` URL to the new repository, the Dockerfile source label; the product-name guard refuses the old URL. **Done** (10 Dec 2026) | transfer done | ~500 | docscheck |
+
+**R8 notes (10 Dec 2026).**
+
+- **Historical real-host mode.** R8 gave the `serviceinstall` verifiers no legacy variant. It
+  retired the in-tree real-host mode of the historical teardown tools: `legacylayout.Check` now
+  fails, so the `m3teardown` and `d03teardown` host adapters refuse right after argument parsing,
+  before any host action. Their pinned binaries stay buildable at their pinned commits.
+- **Pinned lab tests that now fail by design.** Two pinned lab tests read the working tree and
+  cannot be edited without moving pinned rows. No CI job and no docscheck test runs either.
+  - `scripts/lab/test_m5_lab02_install.py` (G3) fails one test on the renamed service release
+    root. `G3_SOURCE_DRIFT` in `scripts/lab/test_release_n_install_pins.py` allow-lists exactly
+    that test ([release-N install tooling](../runbooks/release-n-lab02-install-tooling.md)).
+  - `scripts/lab/test_m3_lab02_install.py` (the pinned M3 record) has no allow-list. Its
+    `NodeTests.test_pins_are_the_fresh_cycle_inputs` errors with `FileNotFoundError`, because it
+    opens `packaging/systemd/agents-cloud-control-plane.service` by name. The other 49 tests
+    pass. Run it at its pinned commit to reproduce the recorded result.
 
 R2 goes first, as asked. Q1 has fixed the path (`github.com/shapehost/shapebox`); R2 waits only
 for the owner's Q9 checks, because a clearance problem found after R2 would change the module path
