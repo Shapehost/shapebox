@@ -36,6 +36,8 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -973,6 +975,47 @@ func TestSEC90Slice5bStartAndRestartReadBelowLockedWorkspace(t *testing.T) {
 	})
 }
 
+// SEC-90 slice 5b (review): the fleet's legacy check reads the history and
+// the deletion journal below the workspace whose owner lock its caller holds
+// (acquireRuntime, OpenRetainedRecoveryFleet), pinned once. The locked
+// workspace is moved away between the lock and the pin and a copy whose
+// records are not records takes its path: a read by path would refuse
+// (ErrRecoveryRequired); the check must pass below the moved journals.
+// Without a lock (NewPersistentFleet) it reads the copy at the path and
+// refuses.
+func TestSEC90Slice5bFleetLegacyClearReadsBelowLockedWorkspace(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	s := newSEC90Life(t)
+	if _, err := s.m.Delete(context.Background(), testID, sec90LifeCommand, deleteOp(testID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fleetLegacyClear(s.m.p, nil); err != nil {
+		t.Fatalf("a fully deleted workspace refused: %v", err)
+	}
+	ws := s.ws()
+	lock, err := persistentProfileLock(s.m.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	moved, copied := sec90LockedMove(t, ws)
+	if err := sec90NoBarrierAt(t, ws, func() error { return fleetLegacyClear(s.m.p, lock) }); err != nil {
+		t.Fatalf("legacy check below the locked workspace: %v", err)
+	}
+	if *copied == nil {
+		t.Fatal("the legacy check did not reach the seam between its lock and its pin")
+	}
+	if got := sec90Tree(t, ws); !maps.Equal(got, *copied) {
+		t.Errorf("the copy at the path changed:\n  was %v\n  now %v", *copied, got)
+	}
+	sec90Holds(t, filepath.Join(moved, persistentDeletionFamily), append(slices.Clone(sec90LifeDeletions), testID+".intent.json", testID+".receipt.json"))
+	if err := fleetLegacyClear(s.m.p, nil); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("legacy check by path on the copy: %v, want ErrRecoveryRequired", err)
+	}
+}
+
 // sec90NoBarrierBelow is sec90NoBarrierAt for several paths.
 func sec90NoBarrierBelow(t *testing.T, paths []string, run func() error) error {
 	t.Helper()
@@ -1579,62 +1622,271 @@ func TestSEC90Slice5bBarriersMatchPathForms(t *testing.T) {
 // the workspace again by path. The write paths of Start and Restart run only
 // on an XFS workspace (persistentAdmission), which no test host provides,
 // so this guard is what pins them (TestCreateInterruptDriverMirrorsProductionOrder
-// also pins Start's order).
+// also pins Start's order). sec90Slice5bGuardViolations holds the rules;
+// TestSEC90Slice5bJournalPathPrimitivesGuardRejectsBypasses checks them on
+// the bypasses a review found.
 func TestSEC90Slice5bJournalPathPrimitivesGuard(t *testing.T) {
 	funcs := map[string]map[string]bool{
 		"persistent.go":         {"Start": true, "Inspect": true, "Stop": true, "historicalLocked": true, "stopLocked": true, "lifecycleJournal": true, "historyForRecovery": true, "historyLocked": true, "historyAt": true, "failedCleanStart": true},
 		"persistent_delete.go":  {"deleteLocked": true, "retainedCount": true, "retainedCountAt": true},
 		"persistent_restart.go": {"Restart": true, "restartNotDeleted": true, "restartNotDeletedAt": true},
 		"persistent_journal.go": {"pinPersistentWorkspace": true, "openPersistentJournal": true, "openPersistentJournalIfExists": true, "ensurePersistentJournal": true, "readJournalModeAt": true, "readPersistentDeletionReceipt": true},
-	}
-	banned := map[string]bool{"writeExclusive": true, "readJournalMode": true, "readJournalFile": true, "readJournal": true, "syncDir": true, "os.Mkdir": true, "os.MkdirAll": true, "os.Lstat": true, "os.Stat": true, "os.ReadDir": true, "os.Open": true, "os.OpenFile": true, "unix.Open": true, "syscall.Open": true}
-	// The readers that pin the workspace again by path are for callers that
-	// hold no pin: an operation that pinned its workspace reads below it
-	// (historyAt, retainedCountAt, restartNotDeletedAt).
-	for _, n := range []string{"m.history", "m.historyForRecovery", "m.retainedCount", "restartNotDeleted"} {
-		banned[n] = true
+		"fleet.go":              {"fleetLegacyClear": true},
 	}
 	fset := token.NewFileSet()
-	seen := 0
+	seen, want := 0, 0
 	for file, names := range funcs {
 		f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || !names[fn.Name.Name] {
-				continue
-			}
-			seen++
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				name := ""
-				switch fun := call.Fun.(type) {
-				case *ast.Ident:
-					name = fun.Name
-				case *ast.SelectorExpr:
-					if x, ok := fun.X.(*ast.Ident); ok {
-						name = x.Name + "." + fun.Sel.Name
-					}
-				}
-				if banned[name] {
-					t.Errorf("%s: %s calls %s, a path primitive of the journals", fset.Position(call.Pos()), fn.Name.Name, name)
-				}
-				return true
-			})
-		}
-	}
-	want := 0
-	for _, names := range funcs {
+		found, bad := sec90Slice5bGuardViolations(fset, f, names)
+		seen += found
 		want += len(names)
+		for _, b := range bad {
+			t.Error(b)
+		}
 	}
 	if seen != want {
 		t.Fatalf("found %d of the %d guarded functions: the table is stale", seen, want)
 	}
+}
+
+// sec90Slice5bGuardViolations checks the functions names of f and returns
+// how many it found and their violations:
+//
+//   - a renamed or dot import of os, syscall, x/sys/unix, path/filepath or
+//     io/ioutil (it would hide the primitives below from the guard);
+//   - any reference, called or taken as a value, to a path primitive of the
+//     journals or to a reader that pins the workspace again by path;
+//   - a journal name (persistentJournalName, persistentDeletionFamily, or
+//     the literal) anywhere but as an argument of the descriptor functions
+//     that open or create a journal below a pinned workspace;
+//   - the workspace path (m.p.Workspace, p.Workspace, workspace) passed to
+//     any function but pinPersistentWorkspace, the error text of a missing
+//     journal, and the path helpers of the other families this slice does
+//     not change (the fences, the restart lineage, the retained disks and
+//     the cold origin), none of which opens these journals.
+//
+// A function this misses can only take the journal through another
+// argument (the profile, a descriptor): the move-away tests cover those.
+func sec90Slice5bGuardViolations(fset *token.FileSet, f *ast.File, names map[string]bool) (int, []string) {
+	var bad []string
+	for _, imp := range f.Imports {
+		switch imp.Path.Value {
+		case `"os"`, `"syscall"`, `"golang.org/x/sys/unix"`, `"path/filepath"`, `"io/ioutil"`:
+			if imp.Name != nil {
+				bad = append(bad, fmt.Sprintf("%s: import %s as %s hides its path primitives from the guard", fset.Position(imp.Pos()), imp.Path.Value, imp.Name.Name))
+			}
+		}
+	}
+	banned := map[string]bool{
+		"writeExclusive": true, "readJournalMode": true, "readJournalFile": true, "readJournal": true, "syncDir": true, "execRead": true, "trusted": true,
+		"openJournalRoot": true, "openTrustedRoot": true, "openTrustedJournal": true, "createTrustedJournalAt": true, "persistentLock": true,
+		// The readers that pin the workspace again by path are for callers
+		// that hold no pin: an operation that pinned its workspace reads
+		// below it (historyAt, retainedCountAt, restartNotDeletedAt).
+		"m.history": true, "m.historyForRecovery": true, "m.retainedCount": true, "restartNotDeleted": true,
+	}
+	for _, n := range []string{"Create", "CreateTemp", "Open", "OpenFile", "OpenRoot", "ReadFile", "WriteFile", "ReadDir", "Mkdir", "MkdirAll", "MkdirTemp", "Remove", "RemoveAll", "Rename", "Lstat", "Stat", "Chmod", "Chown", "Lchown", "Chtimes", "Link", "Symlink", "Readlink", "Truncate", "DirFS"} {
+		banned["os."+n] = true
+	}
+	for _, pkg := range []string{"unix", "syscall"} {
+		for _, n := range []string{"Open", "Creat", "Mkdir", "Lstat", "Stat", "Rename", "Unlink", "Rmdir", "Link", "Symlink", "Readlink", "Truncate", "Chmod", "Chown", "Lchown", "Access", "Statfs"} {
+			banned[pkg+"."+n] = true
+		}
+	}
+	for _, n := range []string{"ReadFile", "WriteFile", "ReadDir", "TempFile", "TempDir"} {
+		banned["ioutil."+n] = true
+	}
+	for _, n := range []string{"Walk", "WalkDir", "Glob", "EvalSymlinks"} {
+		banned["filepath."+n] = true
+	}
+	descriptorJournal := map[string]bool{"openPersistentJournal": true, "openPersistentJournalIfExists": true, "ensurePersistentJournal": true, "mkdirJournalAt": true, "sameJournalEntry": true}
+	workspaceCallees := map[string]bool{
+		"pinPersistentWorkspace": true, "missingPersistentJournal": true,
+		"checkpointLifecycleFence": true, "checkpointRetirementFence": true,
+		"readRestartLineage": true, "writeRestartPhase": true, "retiredRestartCount": true,
+		"persistentDeletedAbsent": true, "persistentChainAbsent": true, "removePersistentChain": true,
+		"checkColdOrigin": true, "coldRestartRoot": true,
+	}
+	// pinPersistentWorkspace is the one function that opens the workspace
+	// by path (when the caller holds no lock).
+	extraWorkspaceCallees := map[string]map[string]bool{"pinPersistentWorkspace": {"openJournalRoot": true, "os.NewFile": true}}
+	allowedBanned := map[string]map[string]bool{"pinPersistentWorkspace": {"openJournalRoot": true}}
+	callee := func(e ast.Expr) string {
+		switch fun := e.(type) {
+		case *ast.Ident:
+			return fun.Name
+		case *ast.SelectorExpr:
+			if x, ok := fun.X.(*ast.Ident); ok {
+				return x.Name + "." + fun.Sel.Name
+			}
+		}
+		return ""
+	}
+	journalName := func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.Ident:
+			return v.Name == "persistentJournalName" || v.Name == "persistentDeletionFamily"
+		case *ast.BasicLit:
+			if v.Kind != token.STRING {
+				return false
+			}
+			s, err := strconv.Unquote(v.Value)
+			return err == nil && (s == persistentJournalName || s == persistentDeletionFamily || strings.HasPrefix(s, persistentJournalName+"/") || strings.HasPrefix(s, persistentDeletionFamily+"/"))
+		}
+		return false
+	}
+	// workspace reports whether e is the workspace path itself.
+	workspace := func(e ast.Expr) bool {
+		switch v := e.(type) {
+		case *ast.SelectorExpr:
+			return v.Sel.Name == "Workspace"
+		case *ast.Ident:
+			return v.Name == "workspace"
+		}
+		return false
+	}
+	seen := 0
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || !names[fn.Name.Name] || fn.Body == nil {
+			continue
+		}
+		seen++
+		name := fn.Name.Name
+		at := func(n ast.Node, format string, args ...any) {
+			bad = append(bad, fmt.Sprintf("%s: %s: ", fset.Position(n.Pos()), name)+fmt.Sprintf(format, args...))
+		}
+		// The journal names and the workspace path are allowed only as
+		// direct arguments of the calls listed above.
+		allowed := map[ast.Node]bool{}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				c := callee(call.Fun)
+				for _, a := range call.Args {
+					if descriptorJournal[c] && journalName(a) || workspace(a) && (workspaceCallees[c] || extraWorkspaceCallees[name][c]) {
+						allowed[a] = true
+					}
+				}
+			}
+			return true
+		})
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if allowed[n] {
+				return false
+			}
+			if e, ok := n.(ast.Expr); ok && workspace(e) {
+				at(n, "uses the workspace path outside pinPersistentWorkspace and the other families' helpers")
+				return false
+			}
+			if journalName(n) {
+				at(n, "uses a journal name outside a descriptor open")
+				return false
+			}
+			switch v := n.(type) {
+			case *ast.SelectorExpr:
+				if c := callee(v); banned[c] && !allowedBanned[name][c] {
+					at(v, "refers to %s, a path primitive of the journals", c)
+				}
+				if _, ok := v.X.(*ast.Ident); ok {
+					return false
+				}
+			case *ast.Ident:
+				if banned[v.Name] && !allowedBanned[name][v.Name] {
+					at(v, "refers to %s, a path primitive of the journals", v.Name)
+				}
+			}
+			return true
+		})
+	}
+	return seen, bad
+}
+
+// SEC-90 slice 5b (review): the guard rejects the bypasses of its first
+// form, each of which kept a path write in Start's or Restart's XFS-only
+// write paths past it: a path primitive taken as a value, a path open the
+// first form did not list (openJournalRoot), a helper of another file that
+// pins the journal again by path (createTrustedJournalAt), a helper outside
+// the guarded functions given the workspace, and a renamed import. The
+// guarded functions themselves pass (TestSEC90Slice5bJournalPathPrimitivesGuard).
+func TestSEC90Slice5bJournalPathPrimitivesGuardRejectsBypasses(t *testing.T) {
+	const header = "package hostruntime\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\nvar _ = os.Getpid\nvar _ = filepath.Join\n\n"
+	for _, c := range []struct{ name, src string }{
+		{"function value", `func (m *PersistentManager) Start() error {
+	write := writeExclusive
+	return write(filepath.Join(m.p.Workspace, persistentJournalName), "x.intent.json", nil)
+}`},
+		{"unlisted path open", `func (m *PersistentManager) Restart() error {
+	byPath, e := openJournalRoot(filepath.Join(m.p.Workspace, persistentJournalName))
+	if e != nil {
+		return e
+	}
+	return writeExclusiveAt(byPath, "x.intent.json", nil)
+}`},
+		{"helper of another file", `func (m *PersistentManager) Start() error {
+	dir, e := createTrustedJournalAt(m.p.Workspace, persistentJournalName)
+	if e != nil {
+		return e
+	}
+	return writeExclusiveAt(dir, "x.intent.json", nil)
+}`},
+		{"unguarded helper given the workspace", `func (m *PersistentManager) Restart() error {
+	return restartStoppedRecord(m.p.Workspace, "x.stopped.json", nil)
+}`},
+		{"journal path built from a literal", `func (m *PersistentManager) Start() error {
+	dir := "persistent"
+	return writeExclusiveAt(nil, dir, nil)
+}`},
+		{"method value of a re-pinning reader", `func (m *PersistentManager) Start() error {
+	read := m.history
+	_, e := read()
+	return e
+}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, "bypass.go", header+c.src, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found, bad := sec90Slice5bGuardViolations(fset, f, map[string]bool{"Start": true, "Restart": true})
+			if found != 1 || len(bad) == 0 {
+				t.Fatalf("guard accepted the bypass (%d functions found)", found)
+			}
+		})
+	}
+	t.Run("renamed import", func(t *testing.T) {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "bypass.go", "package hostruntime\n\nimport sys \"syscall\"\n\nfunc Start() { sys.Mkdir(\"x\", 0) }\n", parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, bad := sec90Slice5bGuardViolations(fset, f, map[string]bool{"Start": true}); len(bad) == 0 {
+			t.Fatal("guard accepted a renamed syscall import")
+		}
+	})
+	t.Run("descriptor form", func(t *testing.T) {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "clean.go", header+`func (m *PersistentManager) Start() error {
+	root, e := pinPersistentWorkspace(m.lock, m.p.Workspace)
+	if e != nil {
+		return e
+	}
+	dir, e := ensurePersistentJournal(root, persistentJournalName, nil)
+	if e != nil {
+		return e
+	}
+	return writeExclusiveAt(dir, "x.intent.json", nil)
+}`, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found, bad := sec90Slice5bGuardViolations(fset, f, map[string]bool{"Start": true}); found != 1 || len(bad) != 0 {
+			t.Fatalf("guard refused the descriptor form: %v", bad)
+		}
+	})
 }
 
 // SEC-90 slice 5b: a journal exchanged with a relative symlink that stays
