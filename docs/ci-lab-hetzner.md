@@ -14,13 +14,24 @@ The repository became public on 2026-12-10, and `AGENTS_CLOUD_CI_PILOT_ENABLED`
 is `false`. Every regular CI job runs on a GitHub-hosted `ubuntu-24.04` runner,
 free for a public repository ([where it runs](ci.md#where-it-runs)).
 
-- The lab runner `agents-cloud-lab-1` serves only the dispatch-only
-  `CI infrastructure acceptance` job (`pilot-acceptance`, below). Only a manual
-  dispatch by the owner with `pilot_check` other than `normal` starts it; no
-  pull request, push or fork reaches the lab.
-- The Hetzner overflow no longer receives jobs. No regular job carries the
-  self-hosted labels, and the forced-cloud acceptance (`pilot_target=cloud`)
-  is not used.
+- No regular job carries the self-hosted labels. Only the dispatch-only
+  `CI infrastructure acceptance` job (`pilot-acceptance`) still names them: a
+  manual dispatch by the owner with `pilot_check` other than `normal`, on the
+  lab runner (`agents-cloud-lab` label) or, with `pilot_target=cloud`, on a
+  cloud worker (`agents-cloud-pilot-cloud`).
+- The variable changes only the workflow's routing. It does not stop the
+  overflow controller, which still watches this repository and starts a cloud
+  worker for a queued job that names its labels. A worker started before the
+  switch stays registered and idle until the janitor deletes it (90 minutes at
+  most); on 2026-12-10 one such worker was online after the switch, and
+  `agents-cloud-lab-1` was not registered.
+- Workflow files are part of a pull request: a pull request run uses the
+  workflow as changed by that pull request, so a changed `runs-on` can name the
+  self-hosted labels. A fork's run waits for a maintainer's approval
+  ([public repository settings](ci.md#public-repository)); approving it runs
+  its code on whatever runner it names. Self-hosted runners reach no job of a
+  fork only once the controller stops watching this repository and no runner
+  is registered with it (owner actions).
 
 The rest of this page describes the pilot as built. Its routing applies again
 only if the owner sets the variable back to `true`.

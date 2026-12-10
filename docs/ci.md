@@ -28,10 +28,14 @@ set by its two longest jobs.
 
 The repository variable `AGENTS_CLOUD_CI_PILOT_ENABLED` is `false`, so no
 regular job is routed to the self-hosted [lab-first pilot](ci-lab-hetzner.md).
-The lab runner serves only the dispatch-only `CI infrastructure acceptance`
-job (`pilot-acceptance`), which runs only for a manual dispatch with
-`pilot_check` other than `normal`, started by the owner; a pull request, a push
-or a fork cannot reach it. The Hetzner overflow workers no longer receive jobs.
+Only the dispatch-only `CI infrastructure acceptance` job (`pilot-acceptance`)
+still names self-hosted labels; it runs only for a manual dispatch by the owner
+with `pilot_check` other than `normal`. The self-hosted runners are not
+detached, though: the overflow controller still watches this repository, and a
+pull request that changes the workflow's `runs-on` can name their labels
+([status](ci-lab-hetzner.md#status-github-hosted-routing-2026-12-10)). For a
+fork, that run waits for a maintainer's approval
+([public repository](#public-repository)).
 
 ## Ground rules
 
@@ -39,8 +43,8 @@ or a fork cannot reach it. The Hetzner overflow workers no longer receive jobs.
   with write scope, and checkout does not keep its credentials
   (`persist-credentials: false`).
 - No secrets, no deploy, publish or release steps. Regular jobs run on
-  GitHub-hosted runners; only the dispatch-only acceptance job uses the
-  [lab runner](ci-lab-hetzner.md) ([where it runs](#where-it-runs)).
+  GitHub-hosted runners; only the dispatch-only acceptance job names the
+  [self-hosted labels](ci-lab-hetzner.md) ([where it runs](#where-it-runs)).
   The PostgreSQL password in the workflow is a fixed value for a throwaway
   service container that exists only for one job; it is not a secret.
 - Every action is pinned by commit SHA (the tag is in a comment), and every
@@ -205,7 +209,9 @@ These repository settings are on since then:
 | Actions: approval for fork pull request workflows | `all_external_contributors` | A workflow run for a pull request from any outside contributor waits for a maintainer's approval, not only a first-time contributor's |
 
 A fork pull request's run gets a read-only token and no secrets; this workflow
-uses none in any case. Run logs and artifacts are public too: a test must
+uses none in any case. Approving a fork's run runs its code, including any
+change it makes to the workflow and its `runs-on` labels: read the workflow
+diff before approving. Run logs and artifacts are public too: a test must
 never print a secret, a credential path's contents or private evidence.
 
 ## Enabling required checks and branch protection (human step)
