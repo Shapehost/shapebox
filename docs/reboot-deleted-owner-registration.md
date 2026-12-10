@@ -168,7 +168,7 @@ New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
 | intent empty (poisoned) or torn | failed write or fsync (#453 D4) | `unfinished_deletion` |
 | receipt without intent | no writer produces it | `deletion_record` |
 | intent ≠ receipt, in bytes or in any field | substitution | `deletion_record` |
-| more than one pair, or a pair for a non-head operation | no fleet writer produces it. `retainedCount` tolerates several, but only for legacy non-fleet workspaces (`persistent_delete.go:207-288`) | `deletion_record` |
+| more than one pair, or a pair for a non-head operation | no fleet writer produces it. `retainedCount` (`retainedCountAt`) tolerates several, but only for legacy non-fleet workspaces (`persistent_delete.go:210-291`) | `deletion_record` |
 | unknown name, nested entry, wrong UID, mode or link count, > 64 KiB | substitution | `deletion_record` |
 | receipt command, profile or owner ≠ the route's | substitution | `deletion_record` |
 | any `persistent-disks/<p>` entry of `O` remains | crash in step 6 before the receipt, or substitution | `deleted_owner_storage_remains` |
