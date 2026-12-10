@@ -36,7 +36,7 @@ Metrics are plain HTTP with no authentication. **Do not expose them publicly.**
 A non-zero `shapebox_metrics_series_refused_total` is a bug to report.
 Prometheus alert rules are in `packaging/prometheus/`, with one
 [alerts runbook](../runbooks/alerts.md) section per alert. Nothing routes
-alerts to a person yet, and there are no dashboards.
+alerts to a person yet. Grafana dashboards are in `packaging/grafana/`.
 
 ## Health
 
@@ -96,10 +96,10 @@ HTTP answers. See [browser stream close reasons](stream-close-reasons.md).
    recovery anchors are the inputs to typed recovery. The runbooks under
    [`docs/runbooks/`](../runbooks/) cover the recovery paths that exist.
 4. **Suspected key or credential compromise.** Revoke the affected node
-   identities ([nodes](nodes.md#revocation)). No product feature rotates the node
-   CA or the execution signing key yet. See [known gaps](known-gaps.md#trust-and-keys)
-   and the [threat model](../security/threat-model.md).
+   identities ([nodes](nodes.md#revocation)). The node CA rotates only as in
+   [node CA rotation](nodes.md#node-ca-rotation); no command rotates the execution
+   key. See [known gaps](known-gaps.md#trust-and-keys) and the [threat model](../security/threat-model.md).
 5. **Control-plane loss.** Follow [backup and restore](backup-restore.md).
    Choose `fenced` unless you have trusted evidence for `takeover`.
-6. **Vulnerability reports.** [SECURITY.md](../../SECURITY.md). The private
-   reporting channel is still an owner placeholder.
+6. **Vulnerability reports.** [SECURITY.md](../../SECURITY.md): GitHub private
+   vulnerability reporting, live since 2026-12-10.

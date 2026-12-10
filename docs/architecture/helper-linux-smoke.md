@@ -1,6 +1,6 @@
 # Trusted helper Linux smoke design
 
-The bounded no-NIC smoke passed actual isolated-lab boot, isolation, replay and shutdown/restart checks; see the [verification report](../reports/m1-helper-linux-smoke-2026-11-06.md). Review and merge remain pending. An optional root-controlled profile enables `POST /v1/linux-smoke`; without that profile the operation is disabled. The caller supplies only an operation ID. Artifact paths, hashes, resource limits and guest behavior come from the trusted profile, not caller-selected commands or paths.
+The bounded no-NIC smoke passed actual isolated-lab boot, isolation, replay and shutdown/restart checks; see the [verification report](../reports/m1-helper-linux-smoke-2026-11-06.md). The helper code is on the integration branch (`internal/localhelper`). An optional root-controlled profile enables `POST /v1/linux-smoke`; without that profile the operation is disabled. The caller supplies only an operation ID. Artifact paths, hashes, resource limits and guest behavior come from the trusted profile, not caller-selected commands or paths.
 
 Durable intent precedes launch. A completed operation replays its stored result. An unfinished intent blocks another launch because a disconnected or restarted helper cannot safely infer whether the earlier process still owns resources. It must not kill an unverified PID or reinterpret an ambiguous attempt as permission to create another VM. These are acceptance requirements, not completed fault-test claims.
 

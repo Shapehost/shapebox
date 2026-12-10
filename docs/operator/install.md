@@ -29,9 +29,9 @@ Source: [signed release archives](../signed-release-archives.md),
 
 The archive holds five binaries (`bin/control-plane`, `bin/control-plane-recovery`,
 `bin/guest-agent`, `bin/node-agent`, `bin/shapebox`), one SBOM per binary, the
-licence files and notices, and two reviewed text files under `share/`: the
-control-plane unit and its optional `sysusers.d` account file. Extraction installs
-nothing.
+licence files and notices, and four reviewed text files under `share/`: the
+control-plane unit, the scheduled-backup service and timer, and the optional
+`sysusers.d` account file, plus `share/shapebox/compat.json` when the build had one. Extraction installs nothing.
 
 Releases built before the rename (manifest formats 1 to 3: `agents-cloud-*` files,
 `bin/vmctl`, the `.vmctl` companion) are not accepted by this release's `shapebox

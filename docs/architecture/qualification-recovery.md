@@ -1,6 +1,6 @@
 # Qualification recovery and historical journal lookup
 
-The current increment implements a prerequisite: authenticated read-only lookup of one exact helper operation ID and a `node-agent smoke-inspect` CLI. Live verification passed in `service-split-4adad537b079` with cleanup and 156 matching source hashes; [report](../reports/m1-journal-inspection-2026-11-07.md). Review and merge remain pending. Lookup does not launch a guest, reset progress, retire a challenge or promote Ready.
+This page started with a prerequisite: authenticated read-only lookup of one exact helper operation ID and a `node-agent smoke-inspect` CLI. Live verification passed in `service-split-4adad537b079` with cleanup and 156 matching source hashes; [report](../reports/m1-journal-inspection-2026-11-07.md). It merged with PR #27. Lookup does not launch a guest, reset progress, retire a challenge or promote Ready.
 
 ## Why lookup is necessary
 

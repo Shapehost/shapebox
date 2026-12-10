@@ -1,6 +1,6 @@
 # Terminal session and attachment metadata
 
-This foundation prepares the authenticated gateway required by implementation-plan §§361, 371 and 412. It does not expose terminal HTTP/WebSocket routes, connect a node relay or install xterm.js. The owned helper transport is separately qualified in PR #54.
+This foundation prepares the authenticated gateway required by implementation-plan §§361, 371 and 412. This increment alone exposed no terminal HTTP/WebSocket routes, node relay or xterm.js; later increments added them (PR #56 relay, PR #57 [browser terminal](../reports/m3-browser-terminal-2026-11-13.md); `internal/httpapi/terminal.go`, `internal/terminalrelay`). The owned helper transport is separately qualified in PR #54.
 
 ## Authority and ownership
 
