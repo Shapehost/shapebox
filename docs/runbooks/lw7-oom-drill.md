@@ -120,7 +120,7 @@ report says which variant ran.
 - `$H` = `/sys/fs/cgroup/system.slice/agents-cloud-helper.service`, the
   delegated root (`internal/hostruntime/cgroup.go:3`). Its children are
   `supervisor` (the helper process), `smoke` and `persistent`
-  (`internal/hostruntime/cgroup.go:5-6`, `internal/hostruntime/cgroup_linux.go:164-171`).
+  (`internal/hostruntime/cgroup.go:5-6`, `internal/hostruntime/cgroup_linux.go:159-166`).
 - `$H/persistent/<OP>`: the leaf of the machine started by operation `OP`
   (`internal/hostruntime/checkpoint_transition_probe_linux.go:20`).
 - `VA`, `VB`: two fixture machines in one project. `VA` is the victim. `VB` is

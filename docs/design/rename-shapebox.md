@@ -370,6 +370,21 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
   retired the in-tree real-host mode of the historical teardown tools: `legacylayout.Check` now
   fails, so the `m3teardown` and `d03teardown` host adapters refuse right after argument parsing,
   before any host action. Their pinned binaries stay buildable at their pinned commits.
+- **Pre-service cgroup roots (post-R8 slice).** R8 left three M0-era roots beside the delegated
+  one. Two of them, the helper's pre-service smoke and persistent roots, are gone from live code:
+  `hostruntime` no longer refuses when they exist and the forwarding drain verifier no longer
+  walks them. Nothing that can be installed creates them: a profile must name the delegated root
+  to execute, and the one lab script that made the smoke root writes a profile the helper
+  refuses. The third, the cgroup parent of the M0 lab tools, **stays** in the drain verifier
+  (`labM0CgroupRoot` in `internal/serviceinstall/forwarding_teardown.go`). It is a lab-tool
+  name, not a product name: `scripts/lab/boot_timing.py`, `boot_smoke.py`, `checkpoint_smoke.py`
+  and `checkpoint_cycles.py` run jailed VMs in its children, and the boot-timing tool is planned
+  for LW7 and LW18 on hosts that carry a product install
+  ([M0 baseline tools](../runbooks/m0-baseline-measurement-tools.md)). While such a VM runs, the
+  verifier refuses forwarding recovery, and that refusal is kept. The on-host guard allows the
+  name in exactly three files (the constant, the test that pins the roots, the lab runbook).
+  **Follow-up:** rename the root together with those lab scripts in a later lab-tooling slice.
+  The frozen layout (`internal/legacylayout`) keeps all three constants.
 - **Pinned lab tests that now fail by design.** Two pinned lab tests read the working tree and
   cannot be edited without moving pinned rows. No CI job and no docscheck test runs either.
   - `scripts/lab/test_m5_lab02_install.py` (G3) fails one test on the renamed service release
