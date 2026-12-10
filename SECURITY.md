@@ -1,6 +1,6 @@
 # Security policy
 
-Status: policy decided by the owner on 2026-12-05 (decisions brief G5). The channel is live only once the repository is public and GitHub private vulnerability reporting is enabled for it (owner actions); until then, see [Before the channel is live](#before-the-channel-is-live).
+Status: policy decided by the owner on 2026-12-05 (decisions brief G5). The channel is live: the repository is public and GitHub private vulnerability reporting is enabled for it (both since 2026-12-10).
 
 ## Reporting a vulnerability
 
@@ -14,9 +14,9 @@ There is no security mailbox and no encryption key: GitHub's private reporting i
 
 The project has one maintainer, who also reviews its security (see [known gaps](docs/operator/known-gaps.md#security-policy)). The targets above are what that maintainer commits to; there is no on-call security team.
 
-### Before the channel is live
+### If the button is not shown
 
-If the **Report a vulnerability** button is not shown, the channel is not live yet and you should not post details anywhere public. Wait for the repository to be published with private reporting enabled.
+GitHub shows the **Report a vulnerability** button only to signed-in users. If you are signed in and still do not see it, private reporting is off: do not post details anywhere public.
 
 ## What to include
 

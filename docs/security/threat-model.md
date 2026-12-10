@@ -474,5 +474,5 @@ on 2026-12-05. For this document:
   (S1), the [guest egress abuse procedure](../operator/guest-egress-abuse-procedure.md) (N1),
   the [limitations for tenants](../tenant-limitations.md) page (batch B residuals),
   `SECURITY.md` with the G5 policy, and `LICENSE`/`NOTICE` (G4). None of them is a
-  review, and the G5 channel is live only once the repository is public.
+  review. The G5 channel is live since 2026-12-10 (public, private reporting enabled).
 
