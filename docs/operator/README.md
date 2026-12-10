@@ -42,10 +42,10 @@ key (see [SECURITY.md](../../SECURITY.md)).
 A signed release archive contains exactly five Linux amd64 binaries
 (`internal/releasebuild/build.go`, `names`): `control-plane`,
 `control-plane-recovery`, `guest-agent`, `node-agent` and `shapebox`. It also
-contains `THIRD_PARTY_NOTICES`, one `sbom/<binary>.spdx.json` per binary, the
-reviewed control-plane unit `share/systemd/agents-cloud-control-plane.service`
-and its optional account file `share/sysusers.d/agents-cloud-control-plane.conf`
-(`packaged`). Other commands in `cmd/`, such as `soak-harness` and every `lab-*`
+contains `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES`, one `sbom/<binary>.spdx.json`
+per binary and four reviewed files under `share/` (`packaged`): the control-plane
+unit, the scheduled-backup service and timer, and an optional `sysusers.d` account file.
+Other commands in `cmd/`, such as `soak-harness` and every `lab-*`
 tool, are not in the release archive. `lab-*` tools are pinned to specific lab hosts and are never a
 product procedure.
 
