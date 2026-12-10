@@ -108,7 +108,7 @@ func openRetainedRecoveryFleet(ctx context.Context, p Profile, limits FleetLimit
 	if e = recoveryAdmissionFence(p); e != nil {
 		return nil, e
 	}
-	if e = fleetLegacyClear(p); e != nil {
+	if e = fleetLegacyClear(p, runtimeLock); e != nil {
 		return nil, e
 	}
 	service, cancel := context.WithCancel(ctx)

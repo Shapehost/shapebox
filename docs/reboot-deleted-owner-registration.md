@@ -80,7 +80,7 @@ work. None widens what an authority path accepts beyond §2.
 
 ### 1.1 Writer
 
-The only writer is `PersistentManager.deleteLocked` (`persistent_delete.go:35-179`).
+The only writer is `PersistentManager.deleteLocked` (`persistent_delete.go:39-201`).
 It is reached through `PersistentFleet.Delete` (`fleet.go:698-718`), and through
 `DeleteRetainedStopped` for a typed retained peer (`retained_peer_linux.go:121-138`).
 The workspace is the owner directory `fleet/<O>/` (`fleet.go:235`). The call is keyed by
@@ -168,7 +168,7 @@ New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
 | intent empty (poisoned) or torn | failed write or fsync (#453 D4) | `unfinished_deletion` |
 | receipt without intent | no writer produces it | `deletion_record` |
 | intent ≠ receipt, in bytes or in any field | substitution | `deletion_record` |
-| more than one pair, or a pair for a non-head operation | no fleet writer produces it. `retainedCount` tolerates several, but only for legacy non-fleet workspaces (`persistent_delete.go:183-250`) | `deletion_record` |
+| more than one pair, or a pair for a non-head operation | no fleet writer produces it. `retainedCount` (`retainedCountAt`) tolerates several, but only for legacy non-fleet workspaces (`persistent_delete.go:210-291`) | `deletion_record` |
 | unknown name, nested entry, wrong UID, mode or link count, > 64 KiB | substitution | `deletion_record` |
 | receipt command, profile or owner ≠ the route's | substitution | `deletion_record` |
 | any `persistent-disks/<p>` entry of `O` remains | crash in step 6 before the receipt, or substitution | `deleted_owner_storage_remains` |

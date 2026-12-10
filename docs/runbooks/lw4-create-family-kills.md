@@ -277,7 +277,7 @@ record is written (`internal/hostruntime/fleet.go:601`). `ErrBusy`'s text is
 `smoke busy` (`internal/hostruntime/journal.go:16`). If fleet admission
 passes, `persistentAdmission` checks the one runtime again before the start
 intent (`internal/hostruntime/persistent_linux.go:34-75`, called at
-`internal/hostruntime/persistent.go:181`). No real node has exercised either
+`internal/hostruntime/persistent.go:194`). No real node has exercised either
 check ([scheduling evidence](../scheduling-capacity-evidence.md#still-requires-two-physical-hosts-m2-gate)).
 Nothing in them needs a second host.
 

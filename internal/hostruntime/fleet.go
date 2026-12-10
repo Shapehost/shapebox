@@ -90,7 +90,7 @@ func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*Pe
 	if e := validateProfile(ctx, p); e != nil {
 		return nil, e
 	}
-	if e := fleetLegacyClear(p); e != nil {
+	if e := fleetLegacyClear(p, nil); e != nil {
 		return nil, e
 	}
 	dir := filepath.Join(p.Workspace, "fleet")
@@ -395,7 +395,7 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 			}
 			continue
 		}
-		raw, e := readJournalMode(filepath.Join(m.p.Workspace, "persistent-deletions", v.OperationID+".receipt.json"), true)
+		raw, e := readPersistentDeletionReceipt(m.p.Workspace, v.OperationID)
 		if e == nil {
 			var r DeleteReceipt
 			if decode(raw, &r) != nil || !r.Valid() || r.OriginalOperationID != v.OperationID || r.CommandSHA256 != v.CommandSHA256 || r.ProfileSHA256 != profileHash(m.p) {
@@ -508,7 +508,7 @@ func (f *PersistentFleet) acquireRuntime() error {
 	if e != nil {
 		return e
 	}
-	if e = fleetLegacyClear(f.p); e != nil {
+	if e = fleetLegacyClear(f.p, lock); e != nil {
 		lock.Close()
 		return e
 	}
@@ -835,13 +835,40 @@ func fleetFits(l FleetLimits, active, retained int64) bool {
 // Switching an existing workspace to fleet mode must not hide legacy ownership.
 // Fully retired/deleted historical journals remain readable; retained disks or
 // incomplete runtime intent require explicit migration/recovery instead.
-func fleetLegacyClear(p Profile) error {
+//
+// SEC-90 slice 5b: the history and the deletion journal are read below one
+// pin of the workspace: a duplicate of lock, the workspace descriptor whose
+// owner lock the caller holds (acquireRuntime, OpenRetainedRecoveryFleet), or
+// the workspace opened by path when it holds none (NewPersistentFleet, before
+// it takes any lock).
+func fleetLegacyClear(p Profile, lock *os.File) error {
 	m := &PersistentManager{ctx: context.Background(), p: p}
-	history, e := m.history()
+	root, e := pinPersistentWorkspace(lock, p.Workspace)
+	if os.IsNotExist(e) {
+		// A missing workspace holds no history and no deletion journal:
+		// only the restart lineage can retain, as the path forms read it.
+		retired, e := retiredRestartCount(p.Workspace, map[string]PersistentStatus{})
+		if e != nil || retired != 0 {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
 	if e != nil {
 		return e
 	}
-	count, e := m.retainedCount(history)
+	defer root.Close()
+	journal, e := openPersistentJournalIfExists(root, persistentJournalName)
+	if e != nil {
+		return e
+	}
+	if journal != nil {
+		defer journal.Close()
+	}
+	history, e := m.historyAt(journal, "")
+	if e != nil {
+		return e
+	}
+	count, e := m.retainedCountAt(root, history)
 	if e != nil || count != 0 {
 		return ErrRecoveryRequired
 	}

@@ -121,13 +121,13 @@ func TestFleetLegacyOwnershipMustBeRetired(t *testing.T) {
 		t.Run(map[bool]string{false: "uncertain", true: "stopped-retained"}[complete], func(t *testing.T) {
 			m := persistentFixture(t)
 			historyFixture(t, m, complete)
-			if e := fleetLegacyClear(m.p); !errors.Is(e, ErrRecoveryRequired) {
+			if e := fleetLegacyClear(m.p, nil); !errors.Is(e, ErrRecoveryRequired) {
 				t.Fatal("legacy ownership hidden", e)
 			}
 		})
 	}
 	m := persistentFixture(t)
-	if e := fleetLegacyClear(m.p); e != nil {
+	if e := fleetLegacyClear(m.p, nil); e != nil {
 		t.Fatal("empty legacy workspace rejected", e)
 	}
 }

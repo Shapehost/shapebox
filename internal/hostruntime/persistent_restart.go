@@ -194,18 +194,32 @@ func writeRestartPhase(workspace, name string, r restartRecord) error {
 	}
 	return writeExclusive(dir, name, r)
 }
+
+// restartNotDeleted is restartNotDeletedAt below the workspace pinned by
+// path (SEC-90 slice 5b). A missing workspace holds no deletion.
 func restartNotDeleted(workspace string, ids ...string) error {
-	dir := filepath.Join(workspace, "persistent-deletions")
-	st, e := os.Lstat(dir)
+	root, e := pinPersistentWorkspace(nil, workspace)
 	if os.IsNotExist(e) {
 		return nil
 	}
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return ErrRecoveryRequired
+	if e != nil {
+		return e
 	}
+	defer root.Close()
+	return restartNotDeletedAt(root, ids...)
+}
+
+// restartNotDeletedAt refuses (ErrProfileConflict) if the deletion journal
+// below the pinned workspace holds an intent or receipt of any of ids.
+func restartNotDeletedAt(root *os.File, ids ...string) error {
+	dir, e := openPersistentJournalIfExists(root, persistentDeletionFamily)
+	if e != nil || dir == nil {
+		return e
+	}
+	defer dir.Close()
 	for _, id := range ids {
 		for _, suffix := range []string{".intent.json", ".receipt.json"} {
-			if _, e := os.Lstat(filepath.Join(dir, id+suffix)); e == nil {
+			if _, e := lstatJournalAt(dir, id+suffix); e == nil {
 				return ErrProfileConflict
 			} else if !os.IsNotExist(e) {
 				return e
@@ -282,7 +296,22 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 			m.releaseLock()
 		}
 	}()
-	history, e := m.history()
+	// SEC-90 slice 5b: the history and the deletion journal are read, and the
+	// lifecycle records written, below the workspace this call locked
+	// (persistent_journal.go).
+	ws, e := pinPersistentWorkspace(m.lock, m.p.Workspace)
+	if e != nil {
+		return empty, e
+	}
+	defer ws.Close()
+	journal, e := openPersistentJournalIfExists(ws, persistentJournalName)
+	if e != nil {
+		return empty, e
+	}
+	if journal != nil {
+		defer journal.Close()
+	}
+	history, e := m.historyAt(journal, "")
 	if e != nil {
 		return empty, e
 	}
@@ -360,7 +389,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 			}
 		}
 	}
-	if e = restartNotDeleted(m.p.Workspace, append(members, spec.OperationID)...); e != nil {
+	if e = restartNotDeletedAt(ws, append(members, spec.OperationID)...); e != nil {
 		return empty, e
 	}
 	for _, id := range []string{spec.PreviousOperationID, spec.OperationID} {
@@ -380,7 +409,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	if e = validateProfile(runCtx, m.p); e != nil {
 		return empty, e
 	}
-	retained, e := m.retainedCount(history)
+	retained, e := m.retainedCountAt(ws, history)
 	if e != nil {
 		return empty, e
 	}
@@ -409,8 +438,10 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 		return empty, e
 	}
 	status := PersistentStatus{RuntimeProfile: cloneRuntimeProfile(m.p.RuntimeProfile), RuntimeProfileSHA256: m.p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_runtime", NetworkMode: persistentNetworkMode(m.p), OperationID: spec.OperationID, CommandSHA256: spec.CommandSHA256, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
-	dir := filepath.Join(m.p.Workspace, "persistent")
-	if e = writeExclusive(dir, spec.OperationID+".intent.json", status); e != nil {
+	if journal == nil {
+		return empty, missingPersistentJournal(m.p.Workspace, spec.OperationID+".intent.json")
+	}
+	if e = writeExclusiveAt(journal, spec.OperationID+".intent.json", status); e != nil {
 		return empty, e
 	}
 	session, e := startPreparedPersistentSession(runCtx, m.p, spec.OperationID, spec.CommandSHA256)
@@ -430,7 +461,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 		status.StoppedAt = &now
 		status.Evidence.CleanupVerified = true
 		m.active = status
-		return status, errors.Join(e, writeExclusive(dir, spec.OperationID+".stopped.json", status))
+		return status, errors.Join(e, writeExclusiveAt(journal, spec.OperationID+".stopped.json", status))
 	}
 	m.session = session
 	m.active = status
@@ -442,7 +473,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	m.active.State = "running"
 	m.active.GuestBootID = evidence.GuestBootID
 	m.active.Evidence = evidence
-	if e = writeExclusive(dir, spec.OperationID+".started.json", m.active); e != nil {
+	if e = writeExclusiveAt(journal, spec.OperationID+".started.json", m.active); e != nil {
 		_ = m.stopLocked()
 		return m.active, e
 	}
