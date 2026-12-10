@@ -551,7 +551,7 @@ lookup after a lost response.
   entry. No path at the base gives a fenced owner "ordinary rules" unless it is a resumed checkpoint
   owner:
   - `StopAuthorized` falls back to `stopCheckpointAuthorizedLocked` when fenced
-    (`persistent_shutdown.go:126-127`). That path requires a resume record for the operation
+    (`persistent_shutdown.go:122-123`). That path requires a resume record for the operation
     (`checkpoint_stop.go:58-60`) and refuses with `ErrProfileConflict` otherwise. W3″'s owner was its
     create operation, which has no resume record;
   - the cold `Start`, `Stop`, `Delete`, restart and recovery paths refuse at the fence
