@@ -460,8 +460,8 @@ decided (2026-12-07, above): first Shape Kiln, then, the same day and before any
 Shapebox. The owner's words: "we are not going to use Shape Klin  as domain, but if you did not
 changed already we can change to Shape Box" (verbatim), then "Shapebox / shapehost/shapebox" and
 "shapebox (Recommended)". The [rename design](design/rename-shapebox.md) inventories every use
-of the old name by class and plans 12 PRs. **Decided 2026-12-07: Q1–Q8 as below; Q9 is an owner
-action still open, and it blocks the module-path PR.** Each answer is quoted verbatim.
+of the old name by class and plans 12 PRs. **Decided 2026-12-07: Q1–Q8 as below; Q9 done
+2026-12-09 (owner confirmation).** Each answer is quoted verbatim.
 
 1. **Q1 organisation, repository and module path.** **Decided: "Shapebox / shapehost/shapebox"**
    (first "github.com/shapehost/shape-kiln"). Organisation `shapehost`, repository `shapebox`,
@@ -487,12 +487,12 @@ action still open, and it blocks the module-path PR.** Each answer is quoted ver
 8. **Q8 guest-visible names** (the workspace journal directory, the guest PTY slice, the image
    banners). **Decided: "Accept all (Recommended)".** Renamed at the next planned image rebuild,
    which needs a lab boot qualification.
-9. **Q9 name clearance.** **Open: owner action.** The owner completes the trademark, domain and
-   organisation checks for "Shapebox" before the module path changes.
+9. **Q9 name clearance.** **Done.** The owner confirmed the trademark, domain and organisation
+   checks for "Shapebox" on 2026-12-09; transferred to `Shapehost/shapebox` and public 2026-12-10.
 
-Owner actions: Q9; create the `shapehost` GitHub organisation and reserve `shapebox`; transfer
-the repository after the module-path PR; make it public last, after the rename PRs and a re-run of
-the G2 secrets scan.
+Owner actions, all done: Q9 (2026-12-09); the `Shapehost` organisation and `shapebox`; the
+transfer and going public (2026-12-10, before R8–R10, the owner's choice; see the
+[rename plan](design/rename-shapebox.md) §6).
 
 ### Accepted-risk proposals awaiting acceptance
 
@@ -528,7 +528,7 @@ is accepted as is (members-visible) and CKP-116 as not reachable. Each can be re
 ## Still open after 5 December
 
 - **A1 IdP name.** The owner's existing IdP is chosen; its name, `acr` and `amr` values are to be asked when it is wired.
-- **G6 Q9 name clearance** ([Shapebox rename](#shapebox-rename-7-dec)): the owner's trademark, domain and organisation checks for "Shapebox". Q1–Q8 were decided on 2026-12-07; Q9 blocks the module-path PR.
+- **G6 Q9 name clearance: done** ([Shapebox rename](#shapebox-rename-7-dec)): the owner confirmed the checks for "Shapebox" on 2026-12-09; the repository was transferred to `Shapehost/shapebox` and made public on 2026-12-10.
 - **N4 domain name.** The owner picks and registers the preview domain, then starts the PSL entry.
 - **K8 Q3b.** The legal basis for retaining pseudonymous audit events after a deletion: a legal check for the owner.
 - **M6 UPS.** Not decided. The lab host is dual-boot, so every long window (the 72 h soak, the U5 reboot window) needs the owner's agreement first.
