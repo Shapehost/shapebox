@@ -57,7 +57,7 @@ func runTeardownPlan(args []string, report *teardownPlanReport, env nodeteardown
 	output := flags.String("output", "", "new teardown plan file")
 	requestPath := flags.String("inventory-request", "", "optional protected reboot inventory request for a workspace with owners")
 	requestPin := flags.String("inventory-request-sha256", "", "exact SHA-256 of --inventory-request")
-	decisionPath := flags.String("decision", "", "optional protected CP decision record (lab drill only until Q4)")
+	decisionPath := flags.String("decision", "", "optional protected CP decision record (only use: lab_drill is accepted)")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *planPath == "" || *output == "" || (*requestPath == "") != (*requestPin == "") {
 		report.Reason = "invalid_arguments"
 		return errors.New("teardown-plan requires --install-plan FILE --output NEWFILE [--decision FILE] [--inventory-request FILE --inventory-request-sha256 SHA]")
@@ -179,7 +179,7 @@ type teardownApplyReport struct {
 }
 
 // nodeTeardownApply is `shapebox node teardown-apply` (CKP-02 T3). LAB ONLY
-// until human question Q4: the plan must bind a reviewed decision record
+// (Q4 was decided 2026-12-05, U3; production use is a later code slice): the plan must bind a reviewed decision record
 // with use "lab_drill", and the receipt reports cp_unverified.
 func nodeTeardownApply(args []string, out io.Writer) error {
 	report := teardownApplyReport{Status: "refused", Scope: nodeteardown.PlanScope, CP: nodeteardown.VerificationCPUnverified, Use: nodeteardown.UseLabDrill}

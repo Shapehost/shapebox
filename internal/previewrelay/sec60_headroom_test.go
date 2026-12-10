@@ -177,6 +177,29 @@ func TestCallSlotsRefusalIsUnsent(t *testing.T) {
 	}
 }
 
+// closedConn returns a WebSocket connection that is already closed, so every
+// write on it fails with net.ErrClosed. coder/websocket re-checks the closed
+// state after it takes its write lock, so the failure does not depend on
+// which ready select case wins (an ended write context has no such re-check:
+// TST-150).
+func closedConn(t *testing.T, ctx context.Context) *websocket.Conn {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, e := websocket.Accept(w, r, nil)
+		if e == nil {
+			c.Read(r.Context())
+			c.CloseNow()
+		}
+	}))
+	t.Cleanup(server.Close)
+	c, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c.CloseNow()
+	return c
+}
+
 // SEC-60: a request whose write to the node connection failed may have
 // reached the node (a partial frame, or a frame the node read before the
 // connection broke), so it is never typed Unsent: its attachment is kept,
@@ -191,15 +214,30 @@ func TestCallWriteFailureIsNotUnsent(t *testing.T) {
 	b.mu.Lock()
 	p := b.peers["node-0"]
 	b.mu.Unlock()
-	// The connection's own write context has ended: the write fails after
-	// the call was admitted and its sequence committed.
-	ended, end := context.WithCancel(ctx)
-	end()
+	// The peer stays registered and its context live, but its connection is
+	// closed: the call is admitted, its sequence committed, and then the
+	// write fails every time. (Ending the write context instead is not
+	// enough: the frame is sometimes written and answered, and Call then
+	// truthfully returns nil.)
+	closed := closedConn(t, ctx)
 	p.mu.Lock()
-	p.ctx = ended
+	p.conn = closed
 	p.mu.Unlock()
+	// The peer is still serving, so the error below is the failed write, not
+	// the return for a connection that ended while the call waited.
+	select {
+	case <-p.done:
+		t.Fatal("peer ended before the call")
+	default:
+	}
 	_, _, e := b.Call(ctx, "node-0", Request{Close: fmt.Sprintf("b%031x", 0)})
 	if e == nil || Unsent(e) || !errors.Is(e, noderelay.ErrReconnecting) {
 		t.Fatal("failed write", e)
+	}
+	p.mu.Lock()
+	sequence := p.sequence
+	p.mu.Unlock()
+	if sequence != 1 {
+		t.Fatal("the call did not reach the write", sequence)
 	}
 }

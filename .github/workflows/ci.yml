@@ -339,7 +339,7 @@ jobs:
   # loopback only, and runs the same golang image with --network host, as root
   # without --privileged and with the same tmpfs /tmp. The guard stays as it is.
   postgres-vmctl:
-    name: PostgreSQL 16 integration (cmd/vmctl, loopback)
+    name: PostgreSQL 16 integration (cmd/shapebox, loopback)
     if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
     runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 30
@@ -383,11 +383,11 @@ jobs:
             bash -euo pipefail -c '
               sh scripts/ci/check-cpu-only.sh
               git config --global --add safe.directory /src
-              go test -tags integration -count=1 -timeout 20m -v ./cmd/shapebox 2>&1 | tee /tmp/vmctl.log
+              go test -tags integration -count=1 -timeout 20m -v ./cmd/shapebox 2>&1 | tee /tmp/shapebox.log
               # The guard turns a wrong URL into a failure, but make sure the
               # four database tests really ran instead of skipping.
               for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL; do
-                grep -q "^--- PASS: $t " /tmp/vmctl.log || { echo "$t did not pass"; exit 1; }
+                grep -q "^--- PASS: $t " /tmp/shapebox.log || { echo "$t did not pass"; exit 1; }
               done'
           # The container wrote the caches as root; let the runner user save them.
           docker run --rm --network none \

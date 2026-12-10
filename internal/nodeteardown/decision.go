@@ -11,8 +11,8 @@ import (
 // Decision is the reviewed CP decision record of design §3.6 b, in the shape
 // of m3teardown's RevocationDecision. Until the CP readiness statement (T5)
 // exists it is the only CP interlock, and it is not a CP observation: the
-// receipt always reports cp_unverified. Whether it may be a production path
-// is human question Q4, so this revision accepts only Use == "lab_drill" and
+// receipt always reports cp_unverified. Production use (Q4, decided
+// 2026-12-05, U3) is a later code slice, so this revision accepts only Use == "lab_drill" and
 // refuses every other value with decision_production_use_refused.
 //
 // Enrolled: the operator attests that typed workload teardown (stop and

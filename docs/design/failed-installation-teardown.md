@@ -10,8 +10,8 @@ forwarding, archive by `renameat2(RENAME_NOREPLACE)` into one anchor per root (`
 `/opt`, `/var/lib`, `DATA`), keep a step journal that resumes, and write a receipt. The CP
 step is the §3.6 b decision record (or, for a never-enrolled install, the ticket
 cancellation record). It is accepted **only with `use: lab_drill`**, and the receipt reports
-`cp_unverified`: production use waits on Q4. K/E attribution, the CP half and purge
-(T4–T8) are not implemented, and no human decision was taken. The operator pages are
+`cp_unverified`: Q4 decided 2026-12-05 (U3); production use is a code slice after the T3 lab drill. K/E attribution, the CP half and purge
+(T4–T8) are not implemented; their remaining questions are in §8. The operator pages are
 [node teardown plan](../operator/node-teardown-plan.md) and
 [node teardown apply](../operator/node-teardown-apply.md). Several decisions belong to the
 human owner. §8 lists them, and every section that depends on one marks it **HUMAN**.
@@ -80,8 +80,8 @@ the code cited below.
   attributable by identity instead.
 - **Slices.** T0–T3 need no decision: facts pinned by tests, a read-only planner, and the
   apply/verify for a **drained** installation with everything archived. T3's CP interlock is
-  a reviewed decision record reporting `cp_unverified`; using it on production nodes waits on
-  Q4. T4–T8 wait on the questions in §8.
+  a reviewed decision record reporting `cp_unverified`; Q4 was decided 2026-12-05 (U3), and using it on production
+  nodes is a code slice after the T3 lab drill. T4–T8 wait on the questions in §8.
 
 ## 1. Today
 
@@ -365,7 +365,7 @@ step 2.
 
 ### 3.6 Control-plane reconciliation and ordering
 
-Proposed order. Q4 decides whether step b may be replaced.
+Proposed order. Q4 (decided 2026-12-05, decisions brief U3) lets a reviewed decision record replace step b.
 
 **A failed install may never have enrolled.** The CP creates the `nodes` row only when the
 agent redeems its ticket (`internal/enrollment/store.go:306`). If the install failed before
@@ -388,8 +388,8 @@ b. **Readiness.** `shapebox user node-decommission-status --node ID` (T5) return
    `RevokedNodeHoldKinds` and its siblings. `teardown-plan --decision` binds its digest.
    Without T5 (beta, or a dead CP), a reviewed decision record replaces it, as
    `RevocationDecision` does. The receipt then reports `cp_unverified`. Until T5, this
-   record is the only form, so T3 ships it and always reports `cp_unverified`. Whether it
-   may stay a production path is Q4.
+   record is the only form, so T3 ships it and always reports `cp_unverified`. Q4 (decided
+   2026-12-05, U3) accepts the record; production use is a later code slice after the T3 lab drill.
 
 c. **Host teardown** (`teardown-apply`). It stops the node agent itself, so no revocation
    has to reach the agent. That avoids the r4 dead-node problem.
@@ -487,9 +487,9 @@ at its implementation time. This design reserves none.
 | **T0** facts | Test-only. Pins: intent before files and records only in `complete.json`; the ticket and publication credentials recorded without a hash; the path set derived from a plan; a `DATA/service-teardown` path does not block `service-apply`; the helper unit's default `KillMode`; the boot source for §5.3 | none | source (root parts in the Colima VM) | each fails on a mutation of the cited code |
 | **T1** model and planner | `internal/nodeteardown` types, strict reader and canonical plan; J and P attribution; `teardown-plan` read-only; the import-isolation test | none | source | golden plans for complete and intent-only fixtures; each unattributed class refuses; hostile cases (§3.5); the planner writes only `--output` (tree snapshot) |
 | **T2** R attribution | Workspace through the drain verifier and `InspectRecoveryInventory`; an unsupported family is unattributed | none | source | per family: accepted, typed, generic; SEC-65 hostile cases for the new readers |
-| **T3** apply and verify, drained, archive-only | §3.4 without kernel actions; forwarding rollback; receipt; `teardown-verify` | none for the code and the lab drill (account and disks retained by default; CP interlock is the decision record with `cp_unverified`, §3.6 b). Production use waits on Q4 | source + **lab** drill on a fresh lab02 install that was failed on purpose | crash at every step (before and after each record), then re-run reaches the receipt or `teardown_recovery_required`; real systemd in the disposable container; ≥ 15 named mutants (lock removed, identity re-check skipped, rename without NOREPLACE, fsync missing, wrong stop order) all killed |
+| **T3** apply and verify, drained, archive-only | §3.4 without kernel actions; forwarding rollback; receipt; `teardown-verify` | none for the code and the lab drill (account and disks retained by default; CP interlock is the decision record with `cp_unverified`, §3.6 b). Q4 decided 2026-12-05 (U3); production use is a code slice after the T3 lab drill | source + **lab** drill on a fresh lab02 install that was failed on purpose | crash at every step (before and after each record), then re-run reaches the receipt or `teardown_recovery_required`; real systemd in the disposable container; ≥ 15 named mutants (lock removed, identity re-check skipped, rename without NOREPLACE, fsync missing, wrong stop order) all killed |
 | **T4** K attribution | Kernel objects pinned by ownership records, removed through the typed removers | none | source + lab | fake kernel side as in the LNX-01 matrices |
-| **T5** CP half | `node-decommission-status` statement; receipt report table; audit event | Q4, Q6 | source (PG on the lab host) | authorization matrix; a statement voided by a placement; replay |
+| **T5** CP half | `node-decommission-status` statement; receipt report table; audit event | Q6 (Q4 decided 2026-12-05, U3) | source (PG on the lab host) | authorization matrix; a statement voided by a placement; replay |
 | **T6** purge | `teardown-purge-*` derived from the receipt, like m5purge | Q1 | source + lab | records-only derivation; drift refuses |
 | **T7** E attribution (LNX-18) | §5 rule behind an evidence record | Q2 | source + lab | the W1 matrix points; prefix collision; non-empty cgroup; boot change |
 | **T8** docs | `docs/operator/uninstall.md` procedure, `known-gaps.md`, OPS-36 §5.1 pointing at the product command | after T3 drill | — | link check |
@@ -530,7 +530,7 @@ Items marked **[security design]** decide security properties. The others are op
 4. **[security design] CP reachability.** Must `teardown-plan` bind a CP readiness statement
    (T5), or may a reviewed decision record replace it for a dead CP or dead node (proposed
    for beta: yes, with `cp_unverified` in the receipt)? Revoke after the host teardown
-   (proposed), or before, as the OPS-36 runbook does today?
+   (proposed), or before, as the OPS-36 runbook does today? **Decided 2026-12-05 (decisions brief U3): the proposals.**
 5. **Destructive confirmation UX.** `--plan-sha256` plus `--confirm HOSTNAME` (proposed)?
    Or also a typed phrase, a second operator, or a CP-issued one-time code?
 6. **[security design] Releasing revoked-node holds.** May a verified receipt let the CP
