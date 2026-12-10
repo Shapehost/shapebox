@@ -238,6 +238,16 @@ control plane ship in one release, and the reinstall (Q3) re-enrolls every node,
 dual-accept is needed. The SPIFFE check is a security check: R6 changes it exactly, with no
 "either name" fallback.
 
+**Plain document kinds (post-R8 slice, 10 Dec 2026).** Five more identifiers are read and written
+by operators as plain JSON and are not hashed or signed: the node teardown kinds
+`agents-cloud-node-teardown-plan`, `-receipt`, `-decision` and `-anchor`, and the diagnostics
+bundle format `agents-cloud-diagnostics/v1`. They are now `shapebox-node-teardown-plan`,
+`-receipt`, `-decision`, `-anchor` and `shapebox-diagnostics/v1`, with no dual accept (Q3): a
+teardown plan, receipt, decision or anchor of the old kind is refused. The hashed separators
+`agents-cloud/node-teardown-plan/v1` and `agents-cloud/node-teardown-receipt/v1` stay frozen
+(§4.3.3). The wire-identifier guard (`internal/docscheck/wire_identifiers_test.go`) refuses the
+old kinds.
+
 ### 4.4 Class 4: on-host install surface
 
 Every row below is a reinstall question. Under Q3 (no install carries over) and Q4 (rename the

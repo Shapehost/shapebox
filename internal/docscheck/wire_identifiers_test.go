@@ -22,6 +22,15 @@ import (
 // Both ends of each name ship from this tree, so the old name is refused in
 // every file, in any case: code, tests, scripts, the UI and live docs.
 //
+// The same holds for the five plain document kinds that operators read and
+// write (the post-R8 slice): the node teardown plan, receipt, decision and
+// anchor owner record (shapebox-node-teardown-…) and the diagnostics bundle
+// format (shapebox-diagnostics/v1). They are not hashed or signed, so they
+// are not frozen: no parser accepts the old kind and no producer writes it.
+// The hashed separators agents-cloud/node-teardown-{plan,receipt}/v1 are
+// frozen (§4.3.3) and have another shape, as have the control-plane backup
+// format tags (agents-cloud-control-plane-backup-v1, …, kept by §4.4).
+//
 // Not checked: records of the past (dated reports, the M5 runbooks, the
 // pinned M5 lab scripts and verify-bootstrap.py, the historical lab
 // teardown and purge packages of §5) and the frozen hashed separators of
@@ -37,6 +46,7 @@ var wireIdentifierPatterns = []struct{ name, pattern, now string }{
 	{"node identity", `spiffe://agents-cloud`, "spiffe://shapebox/nodes/<id>"},
 	{"node CA", `agents cloud node ca`, "CN=Shapebox node CA"},
 	{"audit setting", `agents_cloud\.audit_head`, "shapebox.audit_head"},
+	{"document kind", `agents-cloud-node-teardown-(plan|receipt|decision|anchor)\b|agents-cloud-diagnostics(/v[0-9]+)?\b`, "shapebox-node-teardown-{plan,receipt,decision,anchor} or shapebox-diagnostics/v1"},
 }
 
 var wireIdentifierRE = func() []*regexp.Regexp {
@@ -51,13 +61,16 @@ var wireIdentifierRE = func() []*regexp.Regexp {
 // name, each with its reason.
 var wireIdentifierAllowed = map[string]map[string]bool{
 	// The rename plan's inventory names the old identifiers (§4.3.4).
-	"docs/design/rename-shapebox.md": {"subprotocol": true, "header": true, "cookie": true, "dev cookie": true, "node identity": true, "node CA": true, "audit setting": true},
+	"docs/design/rename-shapebox.md": {"subprotocol": true, "header": true, "cookie": true, "dev cookie": true, "node identity": true, "node CA": true, "audit setting": true, "document kind": true},
 	// Rows recording fixed findings and past status quote the names of their day.
 	"docs/security/findings-register.md": {"header": true},
 	"docs/implementation-tracker.md":     {"header": true},
 	// The preview gateway still reserves the pre-rename cookie names; this
 	// test has a guest try to set them and a browser send them.
 	"internal/previewgateway/platform_cookies_test.go": {"cookie": true, "dev cookie": true},
+	// The teardown test plants each pre-rename kind in a plan, receipt,
+	// decision and anchor owner record to prove that it is refused.
+	"internal/nodeteardown/kinds_linux_test.go": {"document kind": true},
 	// Pinned lab tools speak the names of the builds they were pinned for.
 	// The LW5 fault tools: SHA-256 rows of docs/runbooks/checkpoint-fault-gates.md,
 	// checked by scripts/lab/test_lw5_lab02_pins.py.
@@ -181,7 +194,7 @@ func TestWireIdentifierGuardRefuses(t *testing.T) {
 			var body []string
 			for i, p := range wireIdentifierPatterns {
 				if names[p.name] {
-					body = append(body, []string{"agents-cloud-terminal-v1", "X-Agents-Cloud-Request", "__Host-agents-cloud", "agents-cloud-dev", "spiffe://agents-cloud/nodes/x", "Agents Cloud node CA", "agents_cloud.audit_head"}[i])
+					body = append(body, []string{"agents-cloud-terminal-v1", "X-Agents-Cloud-Request", "__Host-agents-cloud", "agents-cloud-dev", "spiffe://agents-cloud/nodes/x", "Agents Cloud node CA", "agents_cloud.audit_head", "agents-cloud-node-teardown-plan"}[i])
 				}
 			}
 			files = append(files, wireFile{file, []byte(strings.Join(body, "\n"))})
@@ -199,6 +212,15 @@ func TestWireIdentifierGuardRefuses(t *testing.T) {
 		wireFile{"internal/localhelper/runtime_snapshot_export.go", []byte(`"X-Agents-Chunk-Sha256"`)},
 		wireFile{"internal/guestprotocol/pty_cgroup_linux_test.go", []byte(`"x-agents-cloud-pty-" + id + ".scope"`)},
 		wireFile{"internal/httpapi/server.go", []byte(`"agents-cloud-developer"`)},
+		// The frozen hashed separators of the teardown documents, the anchor
+		// directory marker of a pre-rename run, the kept backup format tags and
+		// the historical teardown tools are not document kinds.
+		wireFile{"internal/nodeteardown/plan.go", []byte(`"agents-cloud/node-teardown-plan/v1\x00" "agents-cloud/node-teardown-receipt/v1\x00"`)},
+		wireFile{"docs/runbooks/x.md", []byte("`.agents-cloud-node-teardown-<plan sha256>` `agents-cloud-node-teardown-planner`")},
+		wireFile{"internal/cprecovery/backup.go", []byte(`"agents-cloud-control-plane-backup-v1" "agents-cloud-control-plane-backup-status-v1"`)},
+		wireFile{"internal/m3teardown/spec.go", []byte(`"agents-cloud-node-teardown-plan" "agents-cloud-diagnostics/v1"`)},
+		wireFile{"cmd/lab-m5-teardown/main.go", []byte(`"agents-cloud-node-teardown-receipt"`)},
+		wireFile{"internal/nodeteardown/receipt.go", []byte(`ReceiptKind = "shapebox-node-teardown-receipt"`)},
 	)); len(p) != 0 {
 		t.Fatalf("a skipped, frozen, other-class or allowed name was refused: %v", p)
 	}
@@ -221,6 +243,16 @@ func TestWireIdentifierGuardRefuses(t *testing.T) {
 		"node CA":             {base(wireFile{"internal/nodepki/pki.go", []byte(`CommonName: "Agents Cloud node CA"`)}), "old node CA"},
 		"audit setting":       {base(wireFile{"internal/audit/record.go", []byte(`set_config('agents_cloud.audit_head','held',true)`)}), "old audit setting"},
 		"live doc":            {base(wireFile{"docs/operator/diagnostics.md", []byte("quote `X-Agents-Cloud-Request`")}), "old header"},
+		"plan kind":           {base(wireFile{"internal/nodeteardown/plan.go", []byte(`PlanKind = "agents-cloud-node-teardown-plan"`)}), "old document kind"},
+		"receipt kind":        {base(wireFile{"internal/nodeteardown/receipt.go", []byte(`ReceiptKind = "agents-cloud-node-teardown-receipt"`)}), "old document kind"},
+		"decision kind":       {base(wireFile{"internal/nodeteardown/decision.go", []byte(`DecisionKind = "agents-cloud-node-teardown-decision"`)}), "old document kind"},
+		"anchor kind":         {base(wireFile{"internal/nodeteardown/apply_linux.go", []byte(`Kind: "agents-cloud-node-teardown-anchor"`)}), "old document kind"},
+		"accepted kind":       {base(wireFile{"internal/nodeteardown/plan.go", []byte(`p.Kind != PlanKind && p.Kind != "agents-cloud-node-teardown-plan"`)}), "old document kind"},
+		"operator decision":   {base(wireFile{"docs/operator/node-teardown-apply.md", []byte(`{"version": 1, "kind": "agents-cloud-node-teardown-decision", "use": "lab_drill"}`)}), "old document kind"},
+		"diagnostics format":  {base(wireFile{"internal/diagnostics/diagnostics.go", []byte(`const Format = "agents-cloud-diagnostics/v1"`)}), "old document kind"},
+		"diagnostics doc":     {base(wireFile{"docs/observability.md", []byte("(`format: agents-cloud-diagnostics/v1`)")}), "old document kind"},
+		"diagnostics v2":      {base(wireFile{"cmd/shapebox/diagnostics_test.go", []byte(`bundle["format"] != "agents-cloud-diagnostics/v2"`)}), "old document kind"},
+		"upper-case kind":     {base(wireFile{"docs/operator/node-teardown-plan.md", []byte("AGENTS-CLOUD-NODE-TEARDOWN-PLAN")}), "old document kind"},
 		"allowed elsewhere":   {base(wireFile{"docs/security/threat-model.md", []byte("`X-Agents-Cloud-Operation`")}), "old header"},
 		"allowed other name":  {base(wireFile{"docs/security/findings-register.md", []byte("`X-Agents-Cloud-Request`\n`__Host-agents-cloud`")}), "old cookie"},
 		"stale allowlist":     {[]wireFile{{"internal/userclient/client.go", []byte(`"__Host-shapebox"`)}}, "is gone"},
