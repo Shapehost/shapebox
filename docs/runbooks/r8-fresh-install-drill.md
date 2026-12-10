@@ -346,9 +346,12 @@ The first records every nftables table that appears in the host's network
 namespace:
 
 ```sh
-nft monitor tables > "$D/nft-monitor-host.log" 2>&1 &
+nohup nft monitor tables > "$D/nft-monitor-host.log" 2>&1 &
 echo $! > "$D/nft-monitor.pid"
 ```
+
+Both observers must outlive the login session, so they run under `nohup`. A
+plain background job dies when the SSH session that started it closes.
 
 The deny probe's own table, `inet shapebox_probe`, is **not** created in the
 host's namespace. The helper creates it in the VM's network namespace
@@ -362,7 +365,7 @@ instead, from outside the namespace:
 
 ```sh
 apt-get install -y bpftrace
-bpftrace -e 'tracepoint:syscalls:sys_enter_execve /str(args->filename) == "/usr/sbin/nft"/ { time("%H:%M:%S "); join(args->argv); }' > "$D/nft-exec.log" 2>&1 &
+nohup bpftrace -e 'tracepoint:syscalls:sys_enter_execve /str(args->filename) == "/usr/sbin/nft"/ { time("%H:%M:%S "); join(args->argv); }' > "$D/nft-exec.log" 2>&1 &
 echo $! > "$D/nft-exec.pid"
 ```
 
@@ -421,7 +424,8 @@ old_names < "$D/nft-exec.log"
 
 Expected: no output from either `old_names`; a positive count of helper command
 lines that name `shapebox_probe` (the helper lists the table to read its
-counters and deletes it after the deny phase).
+counters and deletes it after the deny phase). The trace does not show the
+creation: the helper passes the table text to `nft -f -` on standard input.
 
 ### 6. Workload (25 min)
 
@@ -499,8 +503,8 @@ Expected: no `ac-persistent-` namespace, `0`, and no output from `find`.
 systemctl reboot
 ```
 
-After the VM is back, as root (`D=/root/drill`, and define `old_names` and
-`sweep` again):
+After the VM is back, as root (`D=/root/drill`, and define `old_names`,
+`sweep` and, in the administrator's CLI session, `connection` again):
 
 ```sh
 systemctl show -p ActiveState shapebox-control-plane.service shapebox-network.service shapebox-helper.service shapebox-node.service
@@ -550,9 +554,11 @@ untrusted. It may hold the guest-side names of the table, and nothing else.
 The teardown tool archives a **drained** installation and deletes nothing
 ([teardown apply](../operator/node-teardown-apply.md)). The machine is already
 deleted (step 7). Cordon the node, which the decision record attests, then stop
-the node and the helper:
+the node and the helper. `NODE_ID` is the node ID that `shapebox user nodes`
+lists (step 5):
 
 ```sh
+NODE_ID=<node ID>
 shapebox user node-maintenance-set "${connection[@]}" --node "$NODE_ID" --from active --to cordoned
 systemctl stop shapebox-node.service shapebox-helper.service
 systemctl show -p ActiveState shapebox-node.service shapebox-helper.service
@@ -562,7 +568,10 @@ Expected: both `inactive`. The tool was built for a failed installation, whose
 services do not run. Apply re-derives the plan and refuses any difference
 (`plan_changed`), and a serving node agent keeps writing its state directory.
 Stopping the two units first is this page's choice and, like the rest of the
-page, has not been drilled.
+page, has not been drilled. Apply accepts units that are already stopped: its
+stop steps always act, and its helper check needs only an unpopulated cgroup
+and an absent `/run/shapebox-helper`. Do not start either unit again between
+the plan and the apply; if one starts, plan again.
 
 Make the first plan without a decision, to read the values the decision record
 must name:
@@ -596,9 +605,16 @@ values. The kind is the new one: a record of the old kind is refused with
 Expected: `"status": "planned"`, `"applicable": true`,
 `"cp_binding": "decision_record"`. If the plan is `planned_not_applicable` or
 `refused`, stop and record the reason. Do not move or delete anything to make
-it applicable. `inventory_request_required` means the workspace still has owner
-directories: that is a finding about the workload teardown, not a step to work
-around.
+it applicable. `inventory_request_required` is the **likely result of this drill**, read
+from the code: the machine deleted in step 7 leaves its deletion history in an
+owner directory under the workspace's `fleet/`, and the planner then needs the
+pinned inventory request of [teardown plan](../operator/node-teardown-plan.md)
+(`--inventory-request FILE --inventory-request-sha256 SHA`, for the plan and for
+the apply). No product command builds that request
+([inventory diagnostic](../reboot-inventory-diagnostic.md)). Without one, record
+the plan and its `unattributed[]`: the rest of this step cannot run, and the
+report must say that apply, verify, the anchors and the receipt were not
+drilled. Do not move or delete workspace content to get past it.
 
 Take `<plan_sha256>` from that report, then check and apply:
 
