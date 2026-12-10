@@ -97,19 +97,19 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 
 | Object | Created by | Evidence of ownership today | Removed by |
 |---|---|---|---|
-| Units `agents-cloud-{helper,node}.service`, optional `agents-cloud-network.service`, enablement links | Installer, exclusive writes (`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/apply.go:502-504`; enable `:264-268`) | Plan bytes (`Plan.NodeUnit`, `Plan.HelperUnit`); per-file record in `complete.json` only on success | d03, m3, r4, e604 (archive); OPS-36 (`mv`) |
-| `/etc/agents-cloud-services/` (`node.json`, `ticket`, `helper.json`, `preflight.json`, trust, optional `network.json` and publication credentials) | Installer (`internal/serviceinstall/plan.go:26`, `internal/serviceinstall/apply.go:221-235`) | Same | d03, m3, r4, e604, OPS-36 |
-| `/opt/agents-cloud-services/releases/<sha256>/node-agent` | Installer (`internal/serviceinstall/plan.go:27`, `internal/serviceinstall/units.go:11`) | Same, plus the agent pin in the plan | d03, m3, r4, e604, OPS-36 |
+| Units `shapebox-{helper,node}.service`, optional `shapebox-network.service`, enablement links | Installer, exclusive writes (`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/apply.go:502-504`; enable `:264-268`) | Plan bytes (`Plan.NodeUnit`, `Plan.HelperUnit`); per-file record in `complete.json` only on success | d03, m3, r4, e604 (archive); OPS-36 (`mv`) |
+| `/etc/shapebox-services/` (`node.json`, `ticket`, `helper.json`, `preflight.json`, trust, optional `network.json` and publication credentials) | Installer (`internal/serviceinstall/plan.go:26`, `internal/serviceinstall/apply.go:221-235`) | Same | d03, m3, r4, e604, OPS-36 |
+| `/opt/shapebox-services/releases/<sha256>/node-agent` | Installer (`internal/serviceinstall/plan.go:27`, `internal/serviceinstall/units.go:11`) | Same, plus the agent pin in the plan | d03, m3, r4, e604, OPS-36 |
 | `DATA/service-install/` (`intent.json`, `complete.json`) | Installer (`internal/serviceinstall/apply.go:148`, `:210`, `:281`) | Is itself the ownership proof; replay accepts exactly two files (`internal/serviceinstall/replay.go:68-76`) | d03, m3, r4, e604, OPS-36 |
 | `DATA/service-agent/` (identity and private key, certificate, sequence, command inbox, journals, `revoked.json`) | Installer creates the directory (`internal/serviceinstall/apply.go:149`, `:221-240`); node agent fills it | Directory record in `complete.json` (`internal/serviceinstall/apply.go:239`); contents are node-agent records | d03, m3, r4 (archive), purge (secrets); OPS-36 |
 | `DATA/service-network/` and the forwarding sysctls | Installer forwarding transaction (`internal/serviceinstall/forwarding.go:173`) | Journal per boot; rollback is a product command (`internal/serviceinstall/forwarding.go:138`, `cmd/shapebox/services.go:28-35`), same boot only | d03, m3, r4 run `network-recover`, then archive; OPS-36 runs it by hand |
-| `/var/lib/agents-cloud-node` bind target | Installer (`internal/serviceinstall/apply.go:315`, `:243`) | Record in `complete.json` | d03 (optional entry), OPS-36 (`rmdir`) |
-| `/run/agents-cloud-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:74`) | Removed by systemd at stop | none needed; d03 checks absence |
-| Account `agents-cloud` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:21-30`, `docs/operator/uninstall.md:54`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1803`) |
+| `/var/lib/shapebox-node` bind target | Installer (`internal/serviceinstall/apply.go:315`, `:243`) | Record in `complete.json` | d03 (optional entry), OPS-36 (`rmdir`) |
+| `/run/shapebox-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:74`) | Removed by systemd at stop | none needed; d03 checks absence |
+| Account `shapebox` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:25-34`, `docs/operator/uninstall.md:54`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1803`) |
 | Reboot-recovery state directory and parents | **Pre-provisioned**; verified by record (`internal/serviceinstall/reboot_recovery.go:104-119`) | Plan records | none |
 | Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:96`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:272`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
 | Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:235`) | Range in the fleet limits | archived with the workspace |
-| Delegated cgroups `…/agents-cloud-helper.service/{smoke,persistent}/<id>` | Helper (`internal/hostruntime/cgroup.go:3-8`) | Inode pinned in the prepared ownership record | systemd stop kills the unit's processes; typed deletion removes the directory (`internal/hostruntime/persistent_delete_linux.go:15`) |
+| Delegated cgroups `…/shapebox-helper.service/{smoke,persistent}/<id>` | Helper (`internal/hostruntime/cgroup.go:3-8`) | Inode pinned in the prepared ownership record | systemd stop kills the unit's processes; typed deletion removes the directory (`internal/hostruntime/persistent_delete_linux.go:15`) |
 | netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:142`, `:234`; `internal/hostruntime/network_linux.go:34`; `internal/hostruntime/network_pool_linux.go:83`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:326`) | typed deletion and recovery; **nothing** in the LNX-18 window |
 | Lab only: loop-mounted XFS data filesystem, sshd fragment, extra service accounts, CP database and role | Lab installers | Lab install journal | m3, r4 (`internal/m3teardown/spec.go:1-16`, `internal/m3teardown/m5.go:3-20`, `internal/m3teardown/sql.go:1-20`) |
 | CP: `nodes` row, node certificates, enrollment ticket, capacities, machines, reservations, checkpoint holds, artifact policies | CP | CP rows | **none on the CP**: revoke sets state only (`internal/enrollment/store.go:417-445`); d03 never issues SQL (`internal/d03teardown/spec.go:1-6`); m3/r4 dump and may drop a lab database |
@@ -323,7 +323,7 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
    (`internal/d03teardown/teardown.go:339`, `internal/m3teardown/spec.go:658`). Then
    require that the helper unit's cgroup subtree is unpopulated (`cgroup.events`
    `populated 0` on `DelegatedCgroupRoot`, which covers the delegated children,
-   `internal/hostruntime/cgroup.go:3`) and `/run/agents-cloud-helper` is absent. Then roll back
+   `internal/hostruntime/cgroup.go:3`) and `/run/shapebox-helper` is absent. Then roll back
    forwarding through `RecoverIPv4Forwarding` and stop the network oneshot
    (`docs/runbooks/node-ca-replacement.md:490-503`).
 5. Kernel actions (K, and E under §5) go through the existing typed removers. Apply has no
@@ -525,7 +525,7 @@ Items marked **[security design]** decide security properties. The others are op
    ([LNX-01 doc](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3)): the
    record is `UnpinnedCreateEvidence`, drafted read-only by
    `shapebox node runtime-recover-evidence`. T7 can bind the same record into a plan.
-3. **The account.** The installer never creates `agents-cloud` 61002, yet d03 and m3 removed
+3. **The account.** The installer never creates `shapebox` 61002, yet d03 and m3 removed
    it. Should teardown retain it (proposed), remove it behind a flag, or never touch it?
 4. **[security design] CP reachability.** Must `teardown-plan` bind a CP readiness statement
    (T5), or may a reviewed decision record replace it for a dead CP or dead node (proposed

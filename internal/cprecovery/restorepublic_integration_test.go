@@ -120,7 +120,7 @@ func TestManagedRolePublicSchemaVariants(t *testing.T) {
 	if r, err := VerifyRestore(ctx, RestoreCheckOptions{Backup: backup, DatabaseURLFile: verify, PostgresBin: pgBin, Timeout: 5 * time.Minute}); err != nil || !r.Dropped {
 		t.Fatal("restore check", err, r)
 	}
-	if left, _ := filepath.Glob(filepath.Join(tmp, "agents-cloud-restore-list-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(tmp, "shapebox-restore-list-*")); len(left) != 0 {
 		t.Fatal("restore list left behind", left)
 	}
 

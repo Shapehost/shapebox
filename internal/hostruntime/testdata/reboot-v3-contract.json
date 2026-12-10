@@ -35,7 +35,7 @@
       "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
       "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
       "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-      "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+      "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
       "workspace_device": 64784,
       "workspace_inode": 137292502,
       "filesystem_type": 1481003842
@@ -71,13 +71,13 @@
       "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
       "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
       "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-      "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+      "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
       "workspace_device": 64784,
       "workspace_inode": 900,
       "filesystem_type": 1481003842
     },
-    "old_generation_sha256": "765587d820d2e2fc7df696baeacd5f5f9b68ea87f38ec7a5fcf5f2449ec4665f",
-    "current_generation_sha256": "a880d9fc393907bfd3f172e1a8d0803012f90d0e6d9e74c60c20bcfae1bacf1b",
+    "old_generation_sha256": "6cd883645db491ca50c0725f88e902c4ec887ef1ac33d928c08fc0b019635758",
+    "current_generation_sha256": "16600934da467925307255e20774bb60bed97761fed2d8fa3ef88a7a2baa935c",
     "root": {
       "version": 1,
       "allowed_parent": {
@@ -105,7 +105,7 @@
       "filesystem_type": 1481003842
     },
     "root_descriptor_sha256": "326493ba5e5088430511fda3e56d589b21ac621cc863a736356f40496915281d",
-    "graph_sha256": "a6c52ba0a0bcf2edac56e7d9c55eabfc80a0971dce64c1cb5749d6418d5efc5f",
+    "graph_sha256": "27999ddab68f4432b34339fd4b4328d021b393388c0cd4e79c2924e135e69115",
     "issued_at": "2026-11-15T12:00:00Z",
     "expires_at": "2026-11-15T12:01:00Z",
     "old_generations": [
@@ -140,7 +140,7 @@
         "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
         "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
         "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-        "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+        "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
         "workspace_device": 64784,
         "workspace_inode": 137292502,
         "filesystem_type": 1481003842
@@ -176,13 +176,13 @@
         "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
         "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
         "helper_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
-        "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+        "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
         "workspace_device": 64784,
         "workspace_inode": 137292502,
         "filesystem_type": 1481003842
       }
     ],
-    "old_generations_sha256": "0534b56a09eb4d36009f520def993f896929c63b171c4101c030da0b8d270ed8"
+    "old_generations_sha256": "cfed82dddc9a775fdca3894c0e8324b091a504ecdd487ce3ffa2763a9add108e"
   },
   "graph": {
     "generation_workspace_role": "qualification_lane",
@@ -218,7 +218,7 @@
         "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
         "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
         "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-        "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+        "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
         "workspace_device": 64784,
         "workspace_inode": 137292502,
         "filesystem_type": 1481003842
@@ -254,7 +254,7 @@
         "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
         "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
         "helper_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
-        "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+        "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
         "workspace_device": 64784,
         "workspace_inode": 137292502,
         "filesystem_type": 1481003842
@@ -269,7 +269,7 @@
         "manifest_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
       }
     ],
-    "fleet_profile_sha256": "50039ecfc92d9fa61b90d56d9e113189fc28f29a4629ab38b86b654be1429f62",
+    "fleet_profile_sha256": "8fbf9ee6091be774fbf44f4c8e9040f24d9fca4ae287b3c2eca8b13dfd3c00ad",
     "qualification_directories": [
       {
         "path": "/var/lib/agents-cloud/runs/managed-service-split-442922f5ee3c/runtime/qualification",
@@ -327,7 +327,7 @@
         "pids_max": 64
       },
       "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
-      "cgroup_root": "/sys/fs/cgroup/system.slice/agents-cloud-helper.service",
+      "cgroup_root": "/sys/fs/cgroup/system.slice/shapebox-helper.service",
       "restricted_network": true,
       "version": 1,
       "workspace": "/var/lib/agents-cloud/runs/managed-service-split-442922f5ee3c/runtime",
@@ -389,7 +389,7 @@
           "pids_max": 64
         },
         "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
-        "profile_sha256": "2fffa9fc03fd74b7466f07bd78213c3c957a6c15acda5132bb68cba5aab0afd7",
+        "profile_sha256": "48cb46641bda026f9cfa9fbdb55476d72bd376a3f0bc295bdc6464c68c6499ec",
         "route_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     ],
@@ -415,7 +415,7 @@
           "operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "command_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "network_mode": "isolated_no_nic",
-          "profile_sha256": "50039ecfc92d9fa61b90d56d9e113189fc28f29a4629ab38b86b654be1429f62"
+          "profile_sha256": "8fbf9ee6091be774fbf44f4c8e9040f24d9fca4ae287b3c2eca8b13dfd3c00ad"
         },
         "kind": "fleet",
         "owner_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -448,8 +448,8 @@
         "transition": {
           "operation_id": "66666666666666666666666666666666",
           "kind": "execution",
-          "source_generation_sha256": "765587d820d2e2fc7df696baeacd5f5f9b68ea87f38ec7a5fcf5f2449ec4665f",
-          "target_generation_sha256": "cfaef90ddca850348e2b8b731d22a7418ec9e3de9c6d000be4688cddbdc73c6b",
+          "source_generation_sha256": "6cd883645db491ca50c0725f88e902c4ec887ef1ac33d928c08fc0b019635758",
+          "target_generation_sha256": "fa33189cbbd77f9597d711c0c64731617c68055c0c6040f17eb0b9abde35d4f7",
           "typed_sha256": "5555555555555555555555555555555555555555555555555555555555555555"
         }
       }
@@ -503,7 +503,7 @@
         "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
         "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
         "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-        "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+        "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
         "workspace_device": 64784,
         "workspace_inode": 137292502,
         "filesystem_type": 1481003842
@@ -539,13 +539,13 @@
         "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
         "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
         "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-        "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+        "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
         "workspace_device": 64784,
         "workspace_inode": 900,
         "filesystem_type": 1481003842
       },
-      "old_generation_sha256": "765587d820d2e2fc7df696baeacd5f5f9b68ea87f38ec7a5fcf5f2449ec4665f",
-      "current_generation_sha256": "a880d9fc393907bfd3f172e1a8d0803012f90d0e6d9e74c60c20bcfae1bacf1b",
+      "old_generation_sha256": "6cd883645db491ca50c0725f88e902c4ec887ef1ac33d928c08fc0b019635758",
+      "current_generation_sha256": "16600934da467925307255e20774bb60bed97761fed2d8fa3ef88a7a2baa935c",
       "root": {
         "version": 1,
         "allowed_parent": {
@@ -573,7 +573,7 @@
         "filesystem_type": 1481003842
       },
       "root_descriptor_sha256": "326493ba5e5088430511fda3e56d589b21ac621cc863a736356f40496915281d",
-      "graph_sha256": "a6c52ba0a0bcf2edac56e7d9c55eabfc80a0971dce64c1cb5749d6418d5efc5f",
+      "graph_sha256": "27999ddab68f4432b34339fd4b4328d021b393388c0cd4e79c2924e135e69115",
       "issued_at": "2026-11-15T12:00:00Z",
       "expires_at": "2026-11-15T12:01:00Z",
       "old_generations": [
@@ -608,7 +608,7 @@
           "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
           "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
           "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-          "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+          "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
           "workspace_device": 64784,
           "workspace_inode": 137292502,
           "filesystem_type": 1481003842
@@ -644,15 +644,15 @@
           "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
           "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
           "helper_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
-          "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+          "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
           "workspace_device": 64784,
           "workspace_inode": 137292502,
           "filesystem_type": 1481003842
         }
       ],
-      "old_generations_sha256": "0534b56a09eb4d36009f520def993f896929c63b171c4101c030da0b8d270ed8"
+      "old_generations_sha256": "cfed82dddc9a775fdca3894c0e8324b091a504ecdd487ce3ffa2763a9add108e"
     },
-    "registration_sha256": "3f2217c468fa4fad99f691fe0e8553064c9dbdfd42286af5d614341eaef532e5",
+    "registration_sha256": "a9eac284c03e2f224ea8462725637f39789068133aa25f0c06a8882883d1809a",
     "fence_epoch": 1,
     "fence_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "issued_at": "2026-11-15T12:00:00Z",
@@ -712,7 +712,7 @@
         "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
         "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
         "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-        "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+        "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
         "workspace_device": 64784,
         "workspace_inode": 137292502,
         "filesystem_type": 1481003842
@@ -748,13 +748,13 @@
         "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
         "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
         "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-        "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+        "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
         "workspace_device": 64784,
         "workspace_inode": 900,
         "filesystem_type": 1481003842
       },
-      "old_generation_sha256": "765587d820d2e2fc7df696baeacd5f5f9b68ea87f38ec7a5fcf5f2449ec4665f",
-      "current_generation_sha256": "a880d9fc393907bfd3f172e1a8d0803012f90d0e6d9e74c60c20bcfae1bacf1b",
+      "old_generation_sha256": "6cd883645db491ca50c0725f88e902c4ec887ef1ac33d928c08fc0b019635758",
+      "current_generation_sha256": "16600934da467925307255e20774bb60bed97761fed2d8fa3ef88a7a2baa935c",
       "root": {
         "version": 1,
         "allowed_parent": {
@@ -782,7 +782,7 @@
         "filesystem_type": 1481003842
       },
       "root_descriptor_sha256": "326493ba5e5088430511fda3e56d589b21ac621cc863a736356f40496915281d",
-      "graph_sha256": "a6c52ba0a0bcf2edac56e7d9c55eabfc80a0971dce64c1cb5749d6418d5efc5f",
+      "graph_sha256": "27999ddab68f4432b34339fd4b4328d021b393388c0cd4e79c2924e135e69115",
       "issued_at": "2026-11-15T12:00:00Z",
       "expires_at": "2026-11-15T12:01:00Z",
       "old_generations": [
@@ -817,7 +817,7 @@
           "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
           "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
           "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
-          "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+          "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
           "workspace_device": 64784,
           "workspace_inode": 137292502,
           "filesystem_type": 1481003842
@@ -853,15 +853,15 @@
           "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
           "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
           "helper_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
-          "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+          "profile_sha256": "799b6071f6032bd8a07dfc3aaf5bdec1a50907dc92f5cca00b10ba7d982b2653",
           "workspace_device": 64784,
           "workspace_inode": 137292502,
           "filesystem_type": 1481003842
         }
       ],
-      "old_generations_sha256": "0534b56a09eb4d36009f520def993f896929c63b171c4101c030da0b8d270ed8"
+      "old_generations_sha256": "cfed82dddc9a775fdca3894c0e8324b091a504ecdd487ce3ffa2763a9add108e"
     },
-    "registration_sha256": "3f2217c468fa4fad99f691fe0e8553064c9dbdfd42286af5d614341eaef532e5",
+    "registration_sha256": "a9eac284c03e2f224ea8462725637f39789068133aa25f0c06a8882883d1809a",
     "reservations": {
       "machine_disk_mib": 0,
       "checkpoints": [],

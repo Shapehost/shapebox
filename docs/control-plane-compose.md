@@ -28,24 +28,24 @@ The exact development command forms below follow the initializer/image contract;
 
 ## Image build
 
-From the repository root, explicitly select `AGENTS_PLATFORM=linux/amd64` or `linux/arm64` to match the native Docker host CPU and the image being built. The build stage uses `BUILDPLATFORM` and produces static executables for the selected target. Cross-compilation or emulated startup does not qualify native runtime behavior.
+From the repository root, explicitly select `SHAPEBOX_PLATFORM=linux/amd64` or `linux/arm64` to match the native Docker host CPU and the image being built. The build stage uses `BUILDPLATFORM` and produces static executables for the selected target. Cross-compilation or emulated startup does not qualify native runtime behavior.
 
 ```sh
-export AGENTS_PLATFORM=linux/arm64 # use linux/amd64 on a native amd64 Docker host
-docker build --platform "$AGENTS_PLATFORM" --file packaging/control-plane/Dockerfile --build-arg GO_IMAGE=golang@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0 --build-arg REVISION="$(git rev-parse HEAD)" --tag agents-cloud-control-plane:dev .
+export SHAPEBOX_PLATFORM=linux/arm64 # use linux/amd64 on a native amd64 Docker host
+docker build --platform "$SHAPEBOX_PLATFORM" --file packaging/control-plane/Dockerfile --build-arg GO_IMAGE=golang@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0 --build-arg REVISION="$(git rev-parse HEAD)" --tag shapebox-control-plane:dev .
 ```
 
-The digest selects the reviewed multiarchitecture Go build-image index. Runtime image publication/signing is separate; the local tag is not an independently authenticated publisher identity. Set `AGENTS_CONTROL_PLANE_IMAGE` to the image produced and inspected for this deployment. Initialize, bootstrap and control-plane services require the same explicit `AGENTS_PLATFORM`; PostgreSQL uses its reviewed image's native supported architecture. Native qualification is recorded separately per target.
+The digest selects the reviewed multiarchitecture Go build-image index. Runtime image publication/signing is separate; the local tag is not an independently authenticated publisher identity. Set `SHAPEBOX_CONTROL_PLANE_IMAGE` to the image produced and inspected for this deployment. Initialize, bootstrap and control-plane services require the same explicit `SHAPEBOX_PLATFORM`; PostgreSQL uses its reviewed image's native supported architecture. Native qualification is recorded separately per target.
 
 ## Explicit development workflow
 
 Use a unique Compose project name for this installation, an independently verified control-plane image, and a reviewed PostgreSQL 16 image pinned with `@sha256:`. Image variables contain identifiers, never passwords. Run from the trusted checkout:
 
 ```sh
-export COMPOSE_PROJECT_NAME=agents-cloud-dev
-export AGENTS_CONTROL_PLANE_IMAGE=YOUR_VERIFIED_CONTROL_PLANE_IMAGE
-export AGENTS_POSTGRES_IMAGE=YOUR_REVIEWED_POSTGRES16_IMAGE_AT_SHA256
-export AGENTS_HTTPS_PORT=8443
+export COMPOSE_PROJECT_NAME=shapebox-dev
+export SHAPEBOX_CONTROL_PLANE_IMAGE=YOUR_VERIFIED_CONTROL_PLANE_IMAGE
+export SHAPEBOX_POSTGRES_IMAGE=YOUR_REVIEWED_POSTGRES16_IMAGE_AT_SHA256
+export SHAPEBOX_HTTPS_PORT=8443
 docker compose -f packaging/compose.yaml config --quiet
 docker compose -f packaging/compose.yaml --profile tools run --rm --no-deps initialize
 docker compose -f packaging/compose.yaml up -d postgres control-plane
@@ -58,10 +58,10 @@ Retrieve the public certificate and single-use token into an already-created pri
 
 ```sh
 umask 077
-mkdir /ABSOLUTE/PRIVATE/agents-cloud-setup
-docker compose -f packaging/compose.yaml cp control-plane:/run/agents-cloud/tls.crt /ABSOLUTE/PRIVATE/agents-cloud-setup/tls.crt
-docker compose -f packaging/compose.yaml cp control-plane:/run/agents-cloud/bootstrap/token /ABSOLUTE/PRIVATE/agents-cloud-setup/bootstrap-token
-chmod 600 /ABSOLUTE/PRIVATE/agents-cloud-setup/bootstrap-token
+mkdir /ABSOLUTE/PRIVATE/shapebox-setup
+docker compose -f packaging/compose.yaml cp control-plane:/run/shapebox/tls.crt /ABSOLUTE/PRIVATE/shapebox-setup/tls.crt
+docker compose -f packaging/compose.yaml cp control-plane:/run/shapebox/bootstrap/token /ABSOLUTE/PRIVATE/shapebox-setup/bootstrap-token
+chmod 600 /ABSOLUTE/PRIVATE/shapebox-setup/bootstrap-token
 ```
 
 Verify and explicitly trust the development certificate for the intended local test context before opening `https://localhost:8443/setup` (substitute the selected port). Enter the token privately through the setup form. Do not log, screenshot or commit it. Delete the local token copy after successful redemption; the protected volume copy remains governed by bootstrap replay/expiry rules. Exporting a certificate is not itself browser trust verification.

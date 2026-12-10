@@ -6,7 +6,7 @@ On Linux, the package's `TestMain` (`internal/hostruntime/testenv_linux_test.go`
 
 ## Root run (full coverage)
 
-Use a disposable container or VM; the lab and the Mac's Colima use `--privileged`. Root fixtures write root-owned paths such as `/run/agents-cloud-helper-network.lock` and build protected namespaces that must be owned by uid 0.
+Use a disposable container or VM; the lab and the Mac's Colima use `--privileged`. Root fixtures write root-owned paths such as `/run/shapebox-helper-network.lock` and build protected namespaces that must be owned by uid 0.
 
 ```sh
 docker run --rm -it --privileged \
@@ -87,7 +87,7 @@ su nobody -s /bin/sh -c 'TMPDIR=/tmp/w/tmp HOME=/tmp/w ./ht.test'
 
 Root-only fixtures call `requireRoot` (or `requirePoolTransactionLock` or `requireRootOwnedNamespace`) and skip with the reason:
 
-- **Persistent network transactions:** `Setup` takes `/run/agents-cloud-helper-network.lock`. This covers the `TestRestoreNetwork*` family, `TestPersistentNetwork*`, `TestPool{TransactionLock,Ambiguous,Identity}*` and `TestQualificationKernelInventoryRejectsMetadataFreeResidue`. It also covers `TestPersistentNetworkUncertainClaimBlocksReuse`, whose expected refusal would otherwise pass for the wrong reason: the lock's permission error.
+- **Persistent network transactions:** `Setup` takes `/run/shapebox-helper-network.lock`. This covers the `TestRestoreNetwork*` family, `TestPersistentNetwork*`, `TestPool{TransactionLock,Ambiguous,Identity}*` and `TestQualificationKernelInventoryRejectsMetadataFreeResidue`. It also covers `TestPersistentNetworkUncertainClaimBlocksReuse`, whose expected refusal would otherwise pass for the wrong reason: the lock's permission error.
 - **Collected checkpoint history and drain metadata:** read through the uid-0 protected namespace (`checkpointDrainFixture`, `TestCheckpointDrainMetadataMaximumExpectedInventory`).
 - Several older root fixtures already skip on their own (`protected checkpoint fixtures require Linux root`, and similar).
 

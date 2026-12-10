@@ -33,7 +33,7 @@ import (
 // mid-probe, or a failed removal) is recognised by name and exact shape:
 // Close removes it, and recovery accepts it beside the claim's tables before
 // deleting the namespace; anything else still fails closed.
-const denyProbeTable = "agents_cloud_probe"
+const denyProbeTable = "shapebox_probe"
 
 // denyProbeFlow is one deny probe's own flow and the claim chain (hook and
 // priority, network_policy.go) whose counted rule must drop it.

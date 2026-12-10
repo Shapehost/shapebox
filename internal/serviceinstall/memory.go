@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-const nodeMemoryCgroup = "/system.slice/agents-cloud-node.service"
-const helperMemoryCgroup = "/system.slice/agents-cloud-helper.service"
+const nodeMemoryCgroup = "/system.slice/shapebox-node.service"
+const helperMemoryCgroup = "/system.slice/shapebox-helper.service"
 
 func boundedMemoryRead(path string) ([]byte, error) {
 	f, e := readRegular(path, 65536)

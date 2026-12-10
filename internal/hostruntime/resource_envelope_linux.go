@@ -92,7 +92,7 @@ func resourceNodeIdentity(helperSHA string) (resourceProcessIdentity, error) {
 	if e != nil || start == 0 || strconv.FormatUint(start, 10) != f[19] {
 		return out, ErrInvalid
 	}
-	expected := "/opt/agents-cloud-services/releases/" + helperSHA + "/node-agent"
+	expected := "/opt/shapebox-services/releases/" + helperSHA + "/node-agent"
 	if e = trusted(expected, false); e != nil {
 		return out, e
 	}

@@ -43,7 +43,7 @@ still move it with this procedure, as a whole transfer, to clean the journal.
   the helper's workspace):
 
   ```bash
-  CFG=/etc/agents-cloud-services/helper.json
+  CFG=/etc/shapebox-services/helper.json
   CMD_SHA=$(jq -r .command_sha256 "$WS/fleet/$OP.json")
   ```
 

@@ -129,7 +129,7 @@ func TestPersistentProbeDenyTableLifecycle(t *testing.T) {
 	if h.probeInstalls != 1 || h.probeDeletes != 1 || h.probe != nil {
 		t.Fatal(h.probeInstalls, h.probeDeletes)
 	}
-	for _, key := range []string{"agents_cloud_probe", "private_deny_before"} {
+	for _, key := range []string{"shapebox_probe", "private_deny_before"} {
 		for name := range result.Counters {
 			if strings.Contains(name, key) {
 				t.Fatal("probe counters leaked into the evidence", name)
@@ -276,7 +276,7 @@ func TestDenyProbeTableIsInertAndBracketsClaimChains(t *testing.T) {
 	for name, a := range map[string]denyProbeAddresses{"smoke": smokeDenyProbeAddresses, "slot 1": poolDenyProbeAddresses(1), "slot 32": poolDenyProbeAddresses(32)} {
 		flows := denyProbeFlows(a)
 		text := denyProbeTableText(flows)
-		if !strings.HasPrefix(text, "create table inet agents_cloud_probe\ntable inet agents_cloud_probe {\n") {
+		if !strings.HasPrefix(text, "create table inet shapebox_probe\ntable inet shapebox_probe {\n") {
 			t.Fatal(name, text)
 		}
 		rules, chains := 0, 0
@@ -412,7 +412,7 @@ func denyProbeLookalikes(t *testing.T, flows []denyProbeFlow) map[string][]byte 
 		t.Fatal("no object holds", old)
 		return nil
 	}
-	rule := `{"rule":{"chain":"forward_after","expr":[{"match":{"left":{"meta":{"key":"iifname"}},"op":"==","right":"tap0"}},{"drop":null}],"family":"inet","table":"agents_cloud_probe"}}`
+	rule := `{"rule":{"chain":"forward_after","expr":[{"match":{"left":{"meta":{"key":"iifname"}},"op":"==","right":"tap0"}},{"drop":null}],"family":"inet","table":"shapebox_probe"}}`
 	other := persistentPoolAddresses(9).GuestIP
 	return map[string][]byte{
 		"verdict rule":     denyProbeListing(t, append(append([]string{}, exact...), rule)),
@@ -421,14 +421,14 @@ func denyProbeLookalikes(t *testing.T, flows []denyProbeFlow) map[string][]byte 
 		"moved chain":      denyProbeListing(t, replace(`"prio":-21`, `"prio":-19`)),
 		"missing object":   denyProbeListing(t, exact[1:]),
 		"missing last":     denyProbeListing(t, append(append([]string{}, exact[:len(exact)-2]...), exact[len(exact)-1])),
-		"dormant table":    denyProbeListing(t, replace(`{"table":{"family":"inet","name":"agents_cloud_probe"}}`, `{"table":{"family":"inet","flags":"dormant","name":"agents_cloud_probe"}}`)),
-		"extra counter":    denyProbeListing(t, append(append([]string{}, exact...), `{"counter":{"family":"inet","name":"extra","table":"agents_cloud_probe"}}`)),
+		"dormant table":    denyProbeListing(t, replace(`{"table":{"family":"inet","name":"shapebox_probe"}}`, `{"table":{"family":"inet","flags":"dormant","name":"shapebox_probe"}}`)),
+		"extra counter":    denyProbeListing(t, append(append([]string{}, exact...), `{"counter":{"family":"inet","name":"extra","table":"shapebox_probe"}}`)),
 		"swapped counter":  denyProbeListing(t, replace(`{"counter":"port_deny_after"}`, `{"counter":"port_deny_before"}`)),
 		"another slot":     denyProbeListing(t, denyProbeTableObjects(denyProbeFlows(poolDenyProbeAddresses(9)))),
 		"smoke shape":      denyProbeListing(t, denyProbeTableObjects(denyProbeFlows(smokeDenyProbeAddresses))),
-		"empty table":      denyProbeListing(t, []string{`{"table":{"family":"inet","name":"agents_cloud_probe"}}`}),
+		"empty table":      denyProbeListing(t, []string{`{"table":{"family":"inet","name":"shapebox_probe"}}`}),
 		"not nft json":     []byte(`{"nftables":{}}`),
-		"extra set object": denyProbeListing(t, append(append([]string{}, exact...), `{"set":{"family":"inet","name":"s","table":"agents_cloud_probe","type":"ipv4_addr"}}`)),
+		"extra set object": denyProbeListing(t, append(append([]string{}, exact...), `{"set":{"family":"inet","name":"s","table":"shapebox_probe","type":"ipv4_addr"}}`)),
 	}
 }
 
@@ -447,7 +447,7 @@ func TestValidateDenyProbeTableAcceptsOnlyExactShape(t *testing.T) {
 // Recovery accepts the deny-probe table only beside the claim's inet table,
 // only once, only in the inet family, and only for a network namespace.
 func TestRecoveryNamespaceTablesAcceptOnlyProbeLeftover(t *testing.T) {
-	probe := `{"table":{"family":"inet","name":"agents_cloud_probe"}}`
+	probe := `{"table":{"family":"inet","name":"shapebox_probe"}}`
 	inet := `{"table":{"family":"inet","name":"owned"}}`
 	arp := `{"table":{"family":"arp","name":"owned"}}`
 	doc := func(objects ...string) []byte { return []byte(`{"nftables":[` + strings.Join(objects, ",") + `]}`) }
@@ -459,7 +459,7 @@ func TestRecoveryNamespaceTablesAcceptOnlyProbeLeftover(t *testing.T) {
 	if present, e := recoveryNamespaceTables(doc(inet, arp), "owned", true); e != nil || present {
 		t.Fatal(present, e)
 	}
-	for _, bad := range [][]byte{doc(probe), doc(arp, probe), doc(inet, probe, probe), doc(inet, `{"table":{"family":"arp","name":"agents_cloud_probe"}}`), doc(inet, `{"table":{"family":"ip","name":"agents_cloud_probe"}}`), doc(inet, `{"table":{"family":"inet","name":"agents_cloud_probe2"}}`)} {
+	for _, bad := range [][]byte{doc(probe), doc(arp, probe), doc(inet, probe, probe), doc(inet, `{"table":{"family":"arp","name":"shapebox_probe"}}`), doc(inet, `{"table":{"family":"ip","name":"shapebox_probe"}}`), doc(inet, `{"table":{"family":"inet","name":"shapebox_probe2"}}`)} {
 		if _, e := recoveryNamespaceTables(bad, "owned", true); e == nil {
 			t.Fatal("accepted", string(bad))
 		}

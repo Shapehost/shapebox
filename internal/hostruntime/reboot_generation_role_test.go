@@ -29,6 +29,18 @@ func capturedLaneGraph(t *testing.T) (RecoveryGraph, RebootRetirementCommand) {
 	g, c, _ := rebootFixture()
 	g.Version = 2
 	g.GenerationWorkspaceRole = RecoveryQualificationLane
+	// The lane was captured on lab02 before the on-host rename (rename slice
+	// R8): its fleet profile names the pre-rename helper cgroup root, and the
+	// qualified generation binds that profile's lane hash. The live helper
+	// accepts only its own delegated root (a pre-rename install is torn down
+	// and reinstalled, Q3), so the capture is translated here: the profile
+	// takes the live root and the generation the lane hash of that profile.
+	// Every other captured fact (identities, artifacts, boot, host) is used
+	// as recorded, and the file itself is checked against its accepted hash
+	// above.
+	fixture.FleetProfile.CgroupRoot = DelegatedCgroupRoot
+	fixture.QualifiedGeneration.ProfileSHA256 = profileHash(qualificationLaneProfile(fixture.FleetProfile))
+	fixture.AcceptedGenerationSHA256 = fixture.QualifiedGeneration.hash()
 	g.QualifiedGeneration = &fixture.QualifiedGeneration
 	g.FleetProfile = fixture.FleetProfile
 	g.FleetProfileSHA256 = profileHash(g.FleetProfile)

@@ -47,7 +47,7 @@ func TestBackupFailsWhenArtifactsDoNotReadBack(t *testing.T) {
 	verifyURL := filepath.Join(secrets, "verify.url")
 	writeSecret(t, verifyURL, []byte(os.Getenv("SHAPEBOX_TEST_DATABASE_URL")+"\n"))
 	root, metricsDir := privateDir(t), privateDir(t)
-	textfile := filepath.Join(metricsDir, "agents_cloud_backup.prom")
+	textfile := filepath.Join(metricsDir, "shapebox_backup.prom")
 	sc := ScheduleConfig{Version: 1, ServerConfig: serverConfig, BackupRoot: root, PostgresBin: pgBin, VerifyDatabaseURLFile: verifyURL,
 		MetricsTextfile: textfile, Timeout: "10m", Retention: RetentionPolicy{Daily: 1, Weekly: 0, MaxTotalBytes: 1 << 30}}
 	var log bytes.Buffer

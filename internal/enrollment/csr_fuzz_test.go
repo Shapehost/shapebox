@@ -13,7 +13,7 @@ import (
 )
 
 func fuzzCSR(f *testing.F, key any) []byte {
-	der, e := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "agents-cloud-node"}}, key)
+	der, e := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "shapebox-node"}}, key)
 	if e != nil {
 		f.Fatal(e)
 	}

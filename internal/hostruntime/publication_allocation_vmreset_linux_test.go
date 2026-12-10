@@ -20,7 +20,7 @@ import (
 )
 
 const allocationResetPrefix = "SHAPEBOX_ALLOCATION_RESET_"
-const allocationResetParent = "/var/lib/agents-cloud/runs"
+const allocationResetParent = "/var/lib/shapebox/runs"
 const allocationResetReadyParent = "/run/agents-cloud-allocation-reset"
 
 var allocationResetName = regexp.MustCompile(`^allocation-reset-([0-9a-f]{12})$`)

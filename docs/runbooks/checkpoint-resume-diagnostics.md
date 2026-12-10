@@ -179,7 +179,7 @@ The jailed Firecracker process writes the guest serial console and its own log
 lines to stdout/stderr. The helper used to count those bytes and discard them.
 It now also keeps a bounded tail on the node:
 
-- `/var/lib/agents-cloud-helper/console/<owner>/<runtime>.log` and `.log.1`,
+- `/var/lib/shapebox-helper/console/<owner>/<runtime>.log` and `.log.1`,
   where `<owner>` is the fleet owner operation ID (`base` for a non-fleet
   profile) and `<runtime>` the runtime operation ID;
 - at most 32 KiB per file (the older half rotates to `.log.1`), 4 runtimes per
@@ -198,17 +198,17 @@ that runtime and never affects the runtime. The tail lives outside the runtime
 workspace on purpose: the reboot inventory, the reboot graph and every disposal
 enumerate each owner directory exactly and would refuse an unknown file there.
 Tails of deleted owners remain until the bounds prune them; remove
-`/var/lib/agents-cloud-helper/console/<owner>` by hand when an owner's data must
+`/var/lib/shapebox-helper/console/<owner>` by hand when an owner's data must
 go sooner.
 
-No installation teardown tool removes `/var/lib/agents-cloud-helper`
+No installation teardown tool removes `/var/lib/shapebox-helper`
 (`m3teardown`, its M5 r4 form, `d03teardown`, and `serviceinstall` neither
 create nor inventory it). The teardowns keep `/var/lib` as a preserved listing
 compared by kind, inode, owner and mode only, so a directory present when the
 plan is taken is left unchanged and never refuses the teardown. One first
 created between plan and apply (the first guest started after the plan) is
 refused as an unexpected new path; take the plan again. Remove
-`/var/lib/agents-cloud-helper` by hand after a teardown when the node's guest
+`/var/lib/shapebox-helper` by hand after a teardown when the node's guest
 console data must go.
 
 ## After a failure

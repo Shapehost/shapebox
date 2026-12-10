@@ -15,7 +15,7 @@ import (
 	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
-const installedUnit = "agents-cloud-node.service"
+const installedUnit = "shapebox-node.service"
 
 type ApplyResult struct {
 	Status      string       `json:"status"`
@@ -108,7 +108,7 @@ func Apply(ctx context.Context, p ApplyPlan, runner ServiceRunner) (ApplyResult,
 	if err = verifyCurrent(p, observed); err != nil {
 		return ApplyResult{}, err
 	}
-	return applyWithRoots(ctx, p, runner, applyRoots{"/opt/agents-cloud-node", "/etc/agents-cloud-node", "/etc/systemd/system/agents-cloud-node.service"}, nil)
+	return applyWithRoots(ctx, p, runner, applyRoots{"/opt/shapebox-node", "/etc/shapebox-node", "/etc/systemd/system/shapebox-node.service"}, nil)
 }
 func applyWithRoots(ctx context.Context, p ApplyPlan, runner ServiceRunner, roots applyRoots, fail func(string) error) (result ApplyResult, err error) {
 	if runner == nil {
@@ -133,7 +133,7 @@ func applyWithRoots(ctx context.Context, p ApplyPlan, runner ServiceRunner, root
 	if device != p.Snapshot.DataDevice || inode != p.Snapshot.DataInode {
 		return result, errors.New("locked data directory differs from plan")
 	}
-	if roots.opt == "/opt/agents-cloud-node" {
+	if roots.opt == "/opt/shapebox-node" {
 		if e := rootOwnedPath(p.Config.DataDir); e != nil {
 			return result, e
 		}
@@ -152,7 +152,7 @@ func applyWithRoots(ctx context.Context, p ApplyPlan, runner ServiceRunner, root
 	journalDir := filepath.Join(p.Config.DataDir, "install-journal")
 	journalPath := filepath.Join(journalDir, "journal.json")
 	result = ApplyResult{Status: "Incomplete", PlanDigest: p.Digest, JournalPath: journalPath}
-	engine := &applyEngine{journalPath: journalPath, fail: fail, strictPaths: roots.opt == "/opt/agents-cloud-node"}
+	engine := &applyEngine{journalPath: journalPath, fail: fail, strictPaths: roots.opt == "/opt/shapebox-node"}
 	existing, statErr := os.Lstat(journalDir)
 	if statErr == nil {
 		if engine.strictPaths {
@@ -385,7 +385,7 @@ func (e *applyEngine) directory(path string) error {
 					return e2
 				}
 			}
-			marker, readErr := protected.ReadSecret(filepath.Join(path, ".agents-cloud-owner"))
+			marker, readErr := protected.ReadSecret(filepath.Join(path, ".shapebox-owner"))
 			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 || readErr != nil || string(marker) != e.journal.PlanDigest {
 				return errors.New("owned directory conflicts")
 			}
@@ -419,14 +419,14 @@ func (e *applyEngine) directory(path string) error {
 		return err
 	}
 	parent := filepath.Dir(path)
-	temp, err := os.MkdirTemp(parent, ".agents-cloud-owned-")
+	temp, err := os.MkdirTemp(parent, ".shapebox-owned-")
 	if err != nil {
 		return err
 	}
 	if err = os.Chmod(temp, 0700); err != nil {
 		return err
 	}
-	if err = atomicOwnedWrite(filepath.Join(temp, ".agents-cloud-owner"), []byte(e.journal.PlanDigest), 0600, false); err != nil {
+	if err = atomicOwnedWrite(filepath.Join(temp, ".shapebox-owner"), []byte(e.journal.PlanDigest), 0600, false); err != nil {
 		return err
 	}
 	if err = syncDir(temp); err != nil {
@@ -509,7 +509,7 @@ func (e *applyEngine) file(a fileAction) error {
 	return e.save()
 }
 func atomicOwnedWrite(path string, data []byte, mode os.FileMode, replace bool) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".agents-cloud-write-")
+	f, err := os.CreateTemp(filepath.Dir(path), ".shapebox-write-")
 	if err != nil {
 		return err
 	}

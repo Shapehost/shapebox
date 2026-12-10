@@ -69,7 +69,7 @@ var (
 // TrustStageRequest is one trust step on one node.
 type TrustStageRequest struct {
 	// NodeCAFile is the node's node-ca.pem on the host (an installed node:
-	// /etc/agents-cloud-services/node-ca.pem, not the credential copy).
+	// /etc/shapebox-services/node-ca.pem, not the credential copy).
 	NodeCAFile string
 	// StateDirectory is the agent state directory on the host.
 	StateDirectory string

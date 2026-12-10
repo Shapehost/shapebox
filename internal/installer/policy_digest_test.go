@@ -17,7 +17,7 @@ const (
 // artifact (plus one unrelated pin), with the observations Observe records.
 func digestFixture(node Artifact) (Config, Snapshot) {
 	other := Artifact{Kind: "firecracker", Path: "/opt/firecracker/firecracker", SHA256: digestOther}
-	c := Config{DataDir: "/var/lib/agents-cloud/runtime", Artifacts: []Artifact{other, node}, MinMemoryBytes: 1 << 30, MinDiskBytes: 4 << 30, NodeConfigFile: "/etc/agents-cloud-services/node.json"}
+	c := Config{DataDir: "/var/lib/shapebox/runtime", Artifacts: []Artifact{other, node}, MinMemoryBytes: 1 << 30, MinDiskBytes: 4 << 30, NodeConfigFile: "/etc/shapebox-services/node.json"}
 	s := Snapshot{Status: "PreflightPassed", ClockSynchronized: true, Systemd: true, KVMAccessible: true, CPUVirtualization: true, Filesystem: "xfs", MachineIDHash: strings.Repeat("7", 64), MountID: "62", DataDevice: 1793, DataInode: 128, DataDir: c.DataDir, MemoryAvailableBytes: 8 << 30, DiskAvailableBytes: 64 << 30, CgroupControllers: []string{"cpu", "memory", "pids"}, OSID: "ubuntu", OSVersion: "24.04", Architecture: "amd64", Kernel: "6.8.0-88-generic"}
 	for _, a := range c.Artifacts {
 		s.Artifacts = append(s.Artifacts, ArtifactObservation{Kind: a.Kind, Path: a.Path, SHA256: a.SHA256, SizeBytes: 1})
@@ -40,7 +40,7 @@ func mustDigest(t *testing.T, node Artifact, helper string) string {
 }
 
 func TestPreflightPolicyDigestSelfPinIsRelativeToRunningHelper(t *testing.T) {
-	if SelfNodeAgentPath(digestHelperA) != "/opt/agents-cloud-services/releases/"+digestHelperA+"/node-agent" {
+	if SelfNodeAgentPath(digestHelperA) != "/opt/shapebox-services/releases/"+digestHelperA+"/node-agent" {
 		t.Fatal("self path is not the service release path", SelfNodeAgentPath(digestHelperA))
 	}
 	selfA := mustDigest(t, selfPin(digestHelperA), digestHelperA)
@@ -73,12 +73,12 @@ func TestPreflightPolicyDigestNonSelfPinsStillChangeTheDigest(t *testing.T) {
 	}{
 		"stale (source pin kept after a handoff to B)": {selfPin(digestHelperA), digestHelperB},
 		"foreign release":                             {selfPin(digestForeign), digestHelperB},
-		"self digest under another release root":      {Artifact{Kind: "node-agent", Path: "/opt/agents-cloud-node/releases/" + digestHelperB + "/node-agent", SHA256: digestHelperB}, digestHelperB},
-		"self digest under another file name":         {Artifact{Kind: "node-agent", Path: "/opt/agents-cloud-services/releases/" + digestHelperB + "/node-agent.bin", SHA256: digestHelperB}, digestHelperB},
+		"self digest under another release root":      {Artifact{Kind: "node-agent", Path: "/opt/shapebox-node/releases/" + digestHelperB + "/node-agent", SHA256: digestHelperB}, digestHelperB},
+		"self digest under another file name":         {Artifact{Kind: "node-agent", Path: "/opt/shapebox-services/releases/" + digestHelperB + "/node-agent.bin", SHA256: digestHelperB}, digestHelperB},
 		"self digest under another release directory": {Artifact{Kind: "node-agent", Path: SelfNodeAgentPath(digestForeign), SHA256: digestHelperB}, digestHelperB},
 		"self path with another digest":               {Artifact{Kind: "node-agent", Path: SelfNodeAgentPath(digestHelperB), SHA256: digestForeign}, digestHelperB},
-		"self path not canonical (double slash)":      {Artifact{Kind: "node-agent", Path: "/opt/agents-cloud-services//releases/" + digestHelperB + "/node-agent", SHA256: digestHelperB}, digestHelperB},
-		"self path not canonical (dot segment)":       {Artifact{Kind: "node-agent", Path: "/opt/agents-cloud-services/releases/./" + digestHelperB + "/node-agent", SHA256: digestHelperB}, digestHelperB},
+		"self path not canonical (double slash)":      {Artifact{Kind: "node-agent", Path: "/opt/shapebox-services//releases/" + digestHelperB + "/node-agent", SHA256: digestHelperB}, digestHelperB},
+		"self path not canonical (dot segment)":       {Artifact{Kind: "node-agent", Path: "/opt/shapebox-services/releases/./" + digestHelperB + "/node-agent", SHA256: digestHelperB}, digestHelperB},
 		"self path with a trailing slash":             {Artifact{Kind: "node-agent", Path: SelfNodeAgentPath(digestHelperB) + "/", SHA256: digestHelperB}, digestHelperB},
 		"other kind spelled like node-agent":          {Artifact{Kind: "Node-Agent", Path: SelfNodeAgentPath(digestHelperB), SHA256: digestHelperB}, digestHelperB},
 		"self path with an uppercase digest":          {Artifact{Kind: "node-agent", Path: SelfNodeAgentPath(digestHelperB), SHA256: strings.ToUpper(digestHelperB)}, digestHelperB},

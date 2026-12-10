@@ -13,10 +13,10 @@ const (
 	tOP  = "0123456789abcdef0123456789abcdef"
 	tOWN = "fedcba9876543210fedcba9876543210"
 	tCMD = "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb"
-	tWS  = "/var/lib/agents-cloud/helper"
-	tNS  = "/var/lib/agents-cloud/service-agent"
+	tWS  = "/var/lib/shapebox/helper"
+	tNS  = "/var/lib/shapebox/service-agent"
 	tRun = "lck-lw4-20261127"
-	tCG  = "/sys/fs/cgroup/system.slice/agents-cloud-helper.service"
+	tCG  = "/sys/fs/cgroup/system.slice/shapebox-helper.service"
 )
 
 var tID = Identity{MachineID: "m1", ProductUUID: "p1", BootID: "b1"}
@@ -165,14 +165,14 @@ func newHost() *fakeHost {
 			HelperUnit: {"MainPID": "100", "ActiveState": "active", "SubState": "running", "ActiveEnterTimestampMonotonic": strconv.FormatInt(int64(10*time.Second/time.Microsecond), 10), "ExecMainPID": "100", "ExecMainCode": "0", "ExecMainStatus": "0"},
 			NodeUnit:   {"MainPID": "200", "ActiveState": "active", "SubState": "running", "ActiveEnterTimestampMonotonic": strconv.FormatInt(int64(10*time.Second/time.Microsecond), 10), "ExecMainPID": "200", "ExecMainCode": "0", "ExecMainStatus": "0"},
 		},
-		cgroups:  map[int]string{100: "/system.slice/agents-cloud-helper.service/supervisor", 200: "/system.slice/agents-cloud-node.service"},
+		cgroups:  map[int]string{100: "/system.slice/shapebox-helper.service/supervisor", 200: "/system.slice/shapebox-node.service"},
 		netLinks: map[string]string{},
 	}
 	sup := tCG + "/supervisor"
 	h.put(sup+"/cgroup.freeze", "0\n")
 	h.put(sup+"/cgroup.events", "populated 1\nfrozen 0\n")
 	h.put(sup+"/cgroup.procs", "100\n")
-	node := "/sys/fs/cgroup/system.slice/agents-cloud-node.service"
+	node := "/sys/fs/cgroup/system.slice/shapebox-node.service"
 	h.put(node+"/cgroup.freeze", "0\n")
 	h.put(node+"/cgroup.events", "populated 1\nfrozen 0\n")
 	h.mkdir(tNS + "/command-inbox")
@@ -252,7 +252,7 @@ func (h *fakeHost) Metrics() (string, error) {
 	return h.metrics, nil
 }
 
-const nodeCG = "/sys/fs/cgroup/system.slice/agents-cloud-node.service"
+const nodeCG = "/sys/fs/cgroup/system.slice/shapebox-node.service"
 
 func request(kill, target string) Request {
 	q := Request{RunID: tRun, Confirm: tRun, Expect: tID, Kill: kill, Target: target, Operation: tOP, Workspace: tWS, Timeout: time.Minute}

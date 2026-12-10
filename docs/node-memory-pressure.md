@@ -1,6 +1,6 @@
 # Isolated node memory-pressure qualification
 
-The lab-only pressure test targets the installed node service in the authorized `agents-cloud-m0-01` VM. It is not a production fault switch. The target is the fixed `/system.slice/agents-cloud-node.service` leaf with a 256 MiB limit, zero swap, the expected executable and UID/GID61002. The helper, guests, gateway, PostgreSQL, local object store and parent host are not pressure targets.
+The lab-only pressure test targets the installed node service in the authorized `agents-cloud-m0-01` VM. It is not a production fault switch. The target is the fixed `/system.slice/shapebox-node.service` leaf with a 256 MiB limit, zero swap, the expected executable and UID/GID61002. The helper, guests, gateway, PostgreSQL, local object store and parent host are not pressure targets.
 
 The test deliberately suspends the exact node through a pidfd. A disposable stress child enters only that leaf, protects only itself from kernel OOM selection, and touches bounded anonymous memory. This forces the verified node to be the eligible victim under controlled contention. It does not simulate natural worker allocation and does not establish that a production workload fits the selected budget.
 

@@ -42,7 +42,7 @@ func TestScheduledBackupKeyIdentityCheck(t *testing.T) {
 	otherBundle, otherWrap, otherIdentity, _ := exportWithIdentity(t, privateDir(t), "https://cp.other.test")
 
 	root, metricsDir := privateDir(t), privateDir(t)
-	textfile := filepath.Join(metricsDir, "agents_cloud_backup.prom")
+	textfile := filepath.Join(metricsDir, "shapebox_backup.prom")
 	sc := ScheduleConfig{Version: 1, ServerConfig: serverConfig, BackupRoot: root, PostgresBin: pgBin, VerifyDatabaseURLFile: verifyURL,
 		MetricsTextfile: textfile, Timeout: "10m", Retention: RetentionPolicy{Daily: 30, Weekly: 0, MaxTotalBytes: 1 << 30}}
 	clock := time.Now().UTC().Truncate(time.Second)

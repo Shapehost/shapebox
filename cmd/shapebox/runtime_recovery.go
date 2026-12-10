@@ -101,7 +101,7 @@ var draftUnpinnedEvidence = hostruntime.DraftUnpinnedCreateEvidence
 // identity of each live object of the window. The draft is not a valid
 // record: the reviewer checks it, sets no_foreign_ac_objects_since_boot,
 // reviewer and ticket, and installs it as
-// /run/agents-cloud-lnx18-evidence/<operation>.json (root, 0600; directory
+// /run/shapebox-lnx18-evidence/<operation>.json (root, 0600; directory
 // root, 0700). It writes nothing itself.
 func runtimeRecoveryEvidence(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("runtime-recover-evidence", flag.ContinueOnError)

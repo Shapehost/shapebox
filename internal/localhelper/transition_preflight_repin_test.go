@@ -113,7 +113,7 @@ func w4PassedSnapshot(c installer.Config) installer.Snapshot {
 
 func w4Envelope(helper string) *hostruntime.ResourceEnvelope {
 	e := hostruntime.ResourceEnvelope{Version: 1, Policy: resourcepolicy.Policy{Version: 1, Node: resourcepolicy.NodeProcess{MemoryMaxBytes: 64 << 20, TransferSlots: 1}, Host: resourcepolicy.HostAllocation{SystemReserveBytes: 1 << 30, HelperReserveBytes: 256 << 20, NodeReserveBytes: 128 << 20, RuntimeBudgetBytes: 3 << 30}}, HostTotalBytes: 8 << 30, Fleet: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}, QualificationReserve: &hostruntime.QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}, NodeExecutableSHA256: helper}
-	for _, path := range []string{"/", "/system.slice", "/system.slice/agents-cloud-helper.service", "/system.slice/agents-cloud-helper.service/persistent", "/system.slice/agents-cloud-helper.service/smoke", "/system.slice/agents-cloud-helper.service/supervisor", "/system.slice/agents-cloud-node.service"} {
+	for _, path := range []string{"/", "/system.slice", "/system.slice/shapebox-helper.service", "/system.slice/shapebox-helper.service/persistent", "/system.slice/shapebox-helper.service/smoke", "/system.slice/shapebox-helper.service/supervisor", "/system.slice/shapebox-node.service"} {
 		e.Cgroups = append(e.Cgroups, hostruntime.ResourceCgroup{Path: path, MemoryMax: "max", MemorySwapMax: "max"})
 	}
 	e.Cgroups[6].MemoryMax, e.Cgroups[6].MemorySwapMax = "67108864", "0"
@@ -198,13 +198,24 @@ const (
 	w4TargetDigestV1 = "46c4e86ac9989f55eaeeedbd534c30787995081dafda65f1b9f310806b1fdc9c"
 	w4SelfDigestV2   = "c242fd58b8bd387fa4056a02a1c48b560dce27f5fc757e1b5db5f2fd1923e804"
 	// The A2 config observed under B2 (a stale pin, "literal"), and a config
-	// with only a firecracker pin ("none"), recomputed the same way.
-	w4StaleDigestV2   = "4ffe87a6c2d44fca552e74ccaf701358372b08ac7a417e300224423f098c1f9a"
+	// with only a firecracker pin ("none"), recomputed the same way. The
+	// literal value binds the A2 pin's path; since the on-host rename (rename
+	// slice R8) that is the live /opt/shapebox-services release, so it was
+	// re-measured (4ffe87a6… for the recorded pre-rename path).
+	w4StaleDigestV2   = "a6516394cefaa32298290deadd2b2299afea20adb57598f9becfabd5213db15b"
 	w4NoAgentDigestV2 = "3a7a19eb4d1ceec36798832c405948b1e3e473e17970f6bc6af80bd1a81724ec"
 )
 
+// w4Configs are the W4 A2 and B2 preflight configs. recordedSource and
+// recordedTarget are the lab02 files as recorded (pre-rename paths; the
+// version 1 references bind them). source and target are the same configs
+// translated to the live layout (rename slice R8): the node-agent pin is the
+// running helper's own release under the renamed service root, the only
+// field the version 2 digest resolves against the live product. Everything
+// else is as recorded.
 type w4Configs struct {
-	source, target installer.Config
+	source, target                 installer.Config
+	recordedSource, recordedTarget installer.Config
 }
 
 func w4HandoffConfigs(t *testing.T) w4Configs {
@@ -222,7 +233,12 @@ func w4HandoffConfigs(t *testing.T) w4Configs {
 	if !reflect.DeepEqual(masked(source), masked(target)) || source.Artifacts[0].SHA256 != w4HelperA2 || target.Artifacts[0].SHA256 != w4HelperB2 || target.Artifacts[0].Path != w4ReleasePath(w4HelperB2) {
 		t.Fatal("W4 handoff changed more than the node-agent artifact")
 	}
-	return w4Configs{source, target}
+	live := func(c installer.Config) installer.Config {
+		c.Artifacts = append([]installer.Artifact(nil), c.Artifacts...)
+		c.Artifacts[0].Path = installer.SelfNodeAgentPath(c.Artifacts[0].SHA256)
+		return c
+	}
+	return w4Configs{live(source), live(target), source, target}
 }
 
 func w4Digest(t *testing.T, c installer.Config, helper string) string {
@@ -248,11 +264,10 @@ func w4Policy(t *testing.T, source, target string) hostruntime.CheckpointTransit
 // the #583 known-defect reproduction; with the version 2 digest it passes.
 func TestW4HandoffSelfRepinPassesTransitionDiff(t *testing.T) {
 	cfg := w4HandoffConfigs(t)
-	snapshot := w4PassedSnapshot(cfg.source)
-	if v1 := preflightPolicyV1(t, cfg.source, snapshot); v1 != w4SourceDigestV1 {
+	if v1 := preflightPolicyV1(t, cfg.recordedSource, w4PassedSnapshot(cfg.recordedSource)); v1 != w4SourceDigestV1 {
 		t.Fatalf("frozen version 1 reference drifted: %s", v1)
 	}
-	if v1 := preflightPolicyV1(t, cfg.target, w4PassedSnapshot(cfg.target)); v1 != w4TargetDigestV1 {
+	if v1 := preflightPolicyV1(t, cfg.recordedTarget, w4PassedSnapshot(cfg.recordedTarget)); v1 != w4TargetDigestV1 {
 		t.Fatalf("frozen version 1 reference drifted: %s", v1)
 	}
 	sourceDigest := w4Digest(t, cfg.source, w4HelperA2)
@@ -282,7 +297,7 @@ func TestW4StaleOrForeignPreflightPinStillRefused(t *testing.T) {
 	sourceDigest := w4Digest(t, cfg.source, w4HelperA2)
 	foreign := strings.Repeat("f0", 32)
 	foreignCfg := cfg.source
-	foreignCfg.Artifacts = []installer.Artifact{{Kind: "node-agent", Path: w4ReleasePath(foreign), SHA256: foreign}}
+	foreignCfg.Artifacts = []installer.Artifact{{Kind: "node-agent", Path: installer.SelfNodeAgentPath(foreign), SHA256: foreign}}
 	cases := map[string]installer.Config{
 		"stale: target still pins the source release": cfg.source,
 		"foreign: target pins a third release":        foreignCfg,
@@ -339,7 +354,7 @@ func TestW4SelfRepinHelperChangeStaysGatedByPolicyPair(t *testing.T) {
 	}
 	// A third helper's self re-pin has the same digest too: only the policy
 	// pair, never the digest, decides which helper may take over.
-	if w4Digest(t, installer.Config{DataDir: cfg.source.DataDir, Artifacts: []installer.Artifact{{Kind: "node-agent", Path: w4ReleasePath(other), SHA256: other}}, MinMemoryBytes: cfg.source.MinMemoryBytes, MinDiskBytes: cfg.source.MinDiskBytes, NodeConfigFile: cfg.source.NodeConfigFile}, other) != digest {
+	if w4Digest(t, installer.Config{DataDir: cfg.source.DataDir, Artifacts: []installer.Artifact{{Kind: "node-agent", Path: installer.SelfNodeAgentPath(other), SHA256: other}}, MinMemoryBytes: cfg.source.MinMemoryBytes, MinDiskBytes: cfg.source.MinDiskBytes, NodeConfigFile: cfg.source.NodeConfigFile}, other) != digest {
 		t.Fatal("self marker depends on which helper is running")
 	}
 }
@@ -368,7 +383,7 @@ func TestPreflightDigestVersion1And2NeverCompare(t *testing.T) {
 	if got := w4Digest(t, noAgent, w4HelperA2); got != w4NoAgentDigestV2 {
 		t.Fatalf("version 2 no-pin preimage drifted: %s", got)
 	}
-	v1Source := preflightPolicyV1(t, cfg.source, w4PassedSnapshot(cfg.source))
+	v1Source := preflightPolicyV1(t, cfg.recordedSource, w4PassedSnapshot(cfg.recordedSource))
 	v2Target := w4Digest(t, cfg.target, w4HelperB2)
 	e := w4Evidence(p, w4Environment(w4HelperA2, 90129, v1Source), w4Environment(w4HelperB2, 102477, v2Target))
 	if err := hostruntime.ValidateCheckpointTransitionDiff(p, e); !errors.Is(err, hostruntime.ErrCheckpointTransition) {

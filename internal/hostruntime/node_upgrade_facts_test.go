@@ -145,7 +145,7 @@ func TestUpgradeFactEnvelopeRefusesForeignNodeExecutable(t *testing.T) {
 		t.Fatal("resourceNodeIdentity not found; review §1.4.1")
 	}
 	for _, want := range []string{
-		`expected := "/opt/agents-cloud-services/releases/" + helperSHA + "/node-agent"`,
+		`expected := "/opt/shapebox-services/releases/" + helperSHA + "/node-agent"`,
 		`installed, e := os.Stat(expected)`,
 		`self, e := os.Stat("/proc/self/exe")`,
 		`if e != nil || !os.SameFile(installed, self) {`,

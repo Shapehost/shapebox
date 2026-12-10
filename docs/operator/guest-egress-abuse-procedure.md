@@ -77,7 +77,7 @@ machine then needs operator recovery.
    installed) or `grep <destination address> /proc/net/nf_conntrack`.
 2. `ip route get <original source>` names the host-side link of that guest
    (`acpo` plus the first 10 characters of the allocation ID).
-   `ip -d link show dev <link>` shows its alias, `agents-cloud:<allocation ID>`.
+   `ip -d link show dev <link>` shows its alias, `shapebox:<allocation ID>`.
 3. If the flow is over, there is no flow log: the product records no
    per-guest connection history. Compare every guest's counters instead, and
    look for the guest whose limiter or drop counters move.

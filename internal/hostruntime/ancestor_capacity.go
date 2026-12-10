@@ -18,7 +18,7 @@ type ancestorMemory struct {
 
 // ancestorReservation is memory the helper must leave free in an ancestor
 // for things it does not admit: the helper supervisor (HelperBytes, under
-// agents-cloud-helper.service) and the node process (NodeBytes, a sibling
+// shapebox-helper.service) and the node process (NodeBytes, a sibling
 // under system.slice). Legacy installations without a resource policy have
 // no reservation; their admitted fleet must still fit every ancestor limit.
 type ancestorReservation struct {

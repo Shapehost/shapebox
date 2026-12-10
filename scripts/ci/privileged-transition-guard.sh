@@ -11,7 +11,7 @@
 #   - mounts a 3 GiB loop XFS (reflink) at /tmp/xfs as the fixture parent;
 #   - moves the container's processes to /sys/fs/cgroup/init, enables the
 #     cpu, memory and pids controllers and creates
-#     /sys/fs/cgroup/system.slice/agents-cloud-helper.service;
+#     /sys/fs/cgroup/system.slice/shapebox-helper.service;
 #   - writes a /usr/bin/systemctl stub that reports that unit's delegation
 #     with the caller as MainPID (delegatedAuthority's only input);
 #   - runs the test binary as the only process of that unit cgroup; the test
@@ -46,19 +46,19 @@ cg=/sys/fs/cgroup
 mkdir -p $cg/init
 for p in $(cat $cg/cgroup.procs); do echo "$p" > $cg/init/cgroup.procs 2>/dev/null || true; done
 echo "+cpu +memory +pids" > $cg/cgroup.subtree_control
-mkdir -p $cg/system.slice/agents-cloud-helper.service
+mkdir -p $cg/system.slice/shapebox-helper.service
 echo "+cpu +memory +pids" > $cg/system.slice/cgroup.subtree_control
 
 cat > /usr/bin/systemctl <<'STUB'
 #!/bin/sh
 # privileged-transition-guard.sh: the delegation a systemd helper unit reports.
-printf 'Delegate=yes\nDelegateControllers=cpu memory pids\nControlGroup=/system.slice/agents-cloud-helper.service\nMainPID=%s\n' "$PPID"
+printf 'Delegate=yes\nDelegateControllers=cpu memory pids\nControlGroup=/system.slice/shapebox-helper.service\nMainPID=%s\n' "$PPID"
 STUB
 chmod 0755 /usr/bin/systemctl
 
 go test -c -o /tmp/ht.test ./internal/hostruntime
 cd internal/hostruntime
-echo $$ > $cg/system.slice/agents-cloud-helper.service/cgroup.procs
+echo $$ > $cg/system.slice/shapebox-helper.service/cgroup.procs
 if [ $# -eq 0 ]; then
 	set -- -test.run '^TestTransitionSpawnGuardRefusalSettlesOnRealBoot$'
 fi

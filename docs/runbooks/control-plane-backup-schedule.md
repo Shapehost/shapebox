@@ -2,7 +2,7 @@
 
 This runbook covers the scheduled job that backs up the control-plane
 metadata database: `control-plane-recovery scheduled-backup`, run daily by
-`agents-cloud-control-plane-backup.timer`. It builds on the
+`shapebox-control-plane-backup.timer`. It builds on the
 [disaster-recovery runbook](disaster-recovery.md), which stays authoritative
 for the backup format, key export and the fenced restore.
 
@@ -67,7 +67,7 @@ nothing else. Do not use the application role and do not use a superuser:
 ```sql
 -- On the scratch server (the control-plane server itself is acceptable;
 -- the check only ever creates and drops its own random databases).
-CREATE ROLE agents_cloud_backup_verify LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
+CREATE ROLE shapebox_backup_verify LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
 ```
 
 That is enough on a managed PostgreSQL service too (OPS-09, OPS-18). The role
@@ -92,8 +92,8 @@ The server needs the locale of the backed-up database (for example
 database on that server into a protected file owned by the job's user:
 
 ```sh
-install -o agents-cloud-cp -g agents-cloud-cp -m 0600 /dev/null /etc/agents-cloud/backup-verify.url
-# contents: postgres://agents_cloud_backup_verify:<password>@db.internal:5432/postgres?sslmode=verify-full&sslrootcert=/etc/agents-cloud/db-ca.pem
+install -o shapebox-cp -g shapebox-cp -m 0600 /dev/null /etc/shapebox/backup-verify.url
+# contents: postgres://shapebox_backup_verify:<password>@db.internal:5432/postgres?sslmode=verify-full&sslrootcert=/etc/shapebox/db-ca.pem
 ```
 
 ### 2. Optional encryption key
@@ -103,8 +103,8 @@ Generate a separate key (not the key-bundle wrapping key) and keep a copy in
 custody: without it no sealed entry can be restored.
 
 ```sh
-/opt/agents-cloud/bin/control-plane-recovery generate-wrapping-key --output /etc/agents-cloud/backup.key
-chown agents-cloud-cp:agents-cloud-cp /etc/agents-cloud/backup.key   # the job must own it
+/opt/shapebox/bin/control-plane-recovery generate-wrapping-key --output /etc/shapebox/backup.key
+chown shapebox-cp:shapebox-cp /etc/shapebox/backup.key   # the job must own it
 ```
 
 Sealing covers the entry once the run finishes. During a run the plaintext
@@ -114,19 +114,19 @@ if that window matters.
 
 ### 3. Schedule configuration
 
-`/etc/agents-cloud/backup.json`, owned by root, mode `0644` (it holds paths
+`/etc/shapebox/backup.json`, owned by root, mode `0644` (it holds paths
 and bounds only). Unknown fields are refused.
 
 ```json
 {
   "version": 1,
-  "server_config": "/etc/agents-cloud/control-plane.json",
-  "backup_root": "/var/lib/agents-cloud-backup",
+  "server_config": "/etc/shapebox/control-plane.json",
+  "backup_root": "/var/lib/shapebox-backup",
   "postgres_bin": "/usr/lib/postgresql/16/bin",
-  "verify_database_url_file": "/etc/agents-cloud/backup-verify.url",
-  "encryption_key_file": "/etc/agents-cloud/backup.key",
-  "metrics_textfile": "/var/lib/agents-cloud-backup-metrics/agents_cloud_backup.prom",
-  "custody_identity_file": "/etc/agents-cloud/custody-identity.json",
+  "verify_database_url_file": "/etc/shapebox/backup-verify.url",
+  "encryption_key_file": "/etc/shapebox/backup.key",
+  "metrics_textfile": "/var/lib/shapebox-backup-metrics/shapebox_backup.prom",
+  "custody_identity_file": "/etc/shapebox/custody-identity.json",
   "timeout": "1h",
   "retention": {
     "daily": 7,
@@ -141,7 +141,7 @@ and bounds only). Unknown fields are refused.
 | Field | Required | Meaning |
 |---|---|---|
 | `server_config` | yes | The installed control-plane configuration; its database URL and authority key files are read as the control plane reads them |
-| `backup_root` | yes | Existing `0700` directory owned by the job's user, outside any Git work tree. The shipped unit creates `/var/lib/agents-cloud-backup` |
+| `backup_root` | yes | Existing `0700` directory owned by the job's user, outside any Git work tree. The shipped unit creates `/var/lib/shapebox-backup` |
 | `postgres_bin` | yes | Real, root-owned directory with `pg_dump` and `pg_restore`, the same major version as the source server and the scratch server. The job refuses before writing anything if `pg_dump` is older than the source server, and its restore check refuses if `pg_restore` differs from the scratch server's major or is older than the backup's `pg_dump` (a PG 17 dump fails to restore into PG 16; [#710](https://github.com/Shapehost/shapebox/pull/710) review). Rule and measurements: [disaster-recovery.md](disaster-recovery.md#backup-procedure), [`pgversion.go`](../../internal/cprecovery/pgversion.go) |
 | `verify_database_url_file` | yes | Scratch server URL file (above) |
 | `encryption_key_file` | no | Seal every verified entry |
@@ -168,11 +168,11 @@ needed (OPS-05 K6, [design §4.4](../design/authority-key-rotation.md#44-takeove
 
 ```sh
 # By the custodian, with every key export:
-control-plane-recovery export-keys --config /etc/agents-cloud/server.json \
+control-plane-recovery export-keys --config /etc/shapebox/server.json \
   --wrapping-key /CUSTODY/wrapping.key --output /CUSTODY/keys-YYYYMMDD.bundle \
   --identity-output /CUSTODY/custody-identity-YYYYMMDD.json
 # Copy the public identity (not the bundle) to the control-plane host:
-install -o root -g root -m 0644 custody-identity-YYYYMMDD.json /etc/agents-cloud/custody-identity.json
+install -o root -g root -m 0644 custody-identity-YYYYMMDD.json /etc/shapebox/custody-identity.json
 ```
 
 The identity file holds no key material. It holds the bundle's public
@@ -213,14 +213,14 @@ the control-plane host back to a release without it.
 Both files ship in the signed release archive under `share/systemd/`.
 
 ```sh
-install -m 0644 share/systemd/agents-cloud-control-plane-backup.service /etc/systemd/system/
-install -m 0644 share/systemd/agents-cloud-control-plane-backup.timer /etc/systemd/system/
-install -d -o agents-cloud-cp -g agents-cloud-cp -m 0755 /var/lib/agents-cloud-backup-metrics
+install -m 0644 share/systemd/shapebox-control-plane-backup.service /etc/systemd/system/
+install -m 0644 share/systemd/shapebox-control-plane-backup.timer /etc/systemd/system/
+install -d -o shapebox-cp -g shapebox-cp -m 0755 /var/lib/shapebox-backup-metrics
 systemctl daemon-reload
-systemctl enable --now agents-cloud-control-plane-backup.timer
+systemctl enable --now shapebox-control-plane-backup.timer
 ```
 
-The service runs as `agents-cloud-cp` with the control plane's sandbox,
+The service runs as `shapebox-cp` with the control plane's sandbox,
 writes only its state directory and the metrics directory, and runs at low
 CPU and I/O priority. The timer fires daily at 02:30 UTC with up to 30
 minutes of random delay, and catches up after downtime (`Persistent=true`).
@@ -233,9 +233,9 @@ Point a node_exporter textfile collector at the metrics directory and load
 ## Run once and check
 
 ```sh
-systemctl start agents-cloud-control-plane-backup.service
-journalctl -u agents-cloud-control-plane-backup.service -n 50
-sudo -u agents-cloud-cp cat /var/lib/agents-cloud-backup/status.json
+systemctl start shapebox-control-plane-backup.service
+journalctl -u shapebox-control-plane-backup.service -n 50
+sudo -u shapebox-cp cat /var/lib/shapebox-backup/status.json
 ```
 
 `status.json` has `"success": true`, the entry name, the snapshot time, the
@@ -295,7 +295,7 @@ provider, bucket, region and its own retention (versioning, object lock) is
 decision D-05/D-06. To copy entries somewhere, configure an executable:
 
 ```json
-"offsite": {"command": "/usr/local/libexec/agents-cloud-backup-offsite", "timeout": "30m"}
+"offsite": {"command": "/usr/local/libexec/shapebox-backup-offsite", "timeout": "30m"}
 ```
 
 - It runs only after a verified, **sealed** entry is recorded
@@ -303,9 +303,9 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
 - The executable and its directory must be owned by root or the job's user
   and not group/world writable.
 - It receives the entry directory as its only argument and in
-  `AGENTS_CLOUD_BACKUP_ENTRY`, plus `AGENTS_CLOUD_BACKUP_NAME`,
-  `AGENTS_CLOUD_BACKUP_SEALED` (the `backup.sealed` path) and
-  `AGENTS_CLOUD_BACKUP_RECORD` (`verification.json`). The environment is
+  `SHAPEBOX_BACKUP_ENTRY`, plus `SHAPEBOX_BACKUP_NAME`,
+  `SHAPEBOX_BACKUP_SEALED` (the `backup.sealed` path) and
+  `SHAPEBOX_BACKUP_RECORD` (`verification.json`). The environment is
   otherwise empty except `PATH`, `LANG` and `LC_ALL`; the hook reads its own
   destination configuration and credentials.
 - Exit status 0 is success. Its stdout and stderr are discarded so a

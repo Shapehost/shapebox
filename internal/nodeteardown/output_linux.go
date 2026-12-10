@@ -78,7 +78,7 @@ func WritePlanFile(path string, b []byte, forbidden []string) error {
 
 // ForbiddenOutputRoots are the trees a plan must not be written into.
 func ForbiddenOutputRoots(dataDir string) []string {
-	return []string{dataDir, "/etc/agents-cloud-services", "/opt/agents-cloud-services", "/etc/systemd", "/var/lib/agents-cloud-node", "/run/agents-cloud-helper"}
+	return []string{dataDir, "/etc/shapebox-services", "/opt/shapebox-services", "/etc/systemd", "/var/lib/shapebox-node", "/run/shapebox-helper"}
 }
 
 // ReadProtectedFile reads an operator input (install plan, inventory

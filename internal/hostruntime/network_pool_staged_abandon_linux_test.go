@@ -145,7 +145,7 @@ func TestInspectStagedPersistentNetworkIsTheClosedStage(t *testing.T) {
 		}},
 		{"a host alias drift", func(k *poolKernel) func() (ObjectIdentity, error) {
 			l := k.links[""][n.net.outer]
-			l.Alias = "agents-cloud:other"
+			l.Alias = "shapebox:other"
 			k.links[""][n.net.outer] = l
 			return stagedAbandonIdentity
 		}},

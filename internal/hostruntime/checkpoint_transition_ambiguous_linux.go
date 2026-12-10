@@ -29,7 +29,7 @@ func observeTransitionAmbiguousLocation(ctx context.Context, p Profile, c Transi
 	if _, err := ownershipProcess(c.Prepared.Helper.PID); !os.IsNotExist(err) {
 		return out, ErrRecoveryRequired
 	}
-	lock, err := checkpointProbePoolLock("/run/agents-cloud-helper-network.lock")
+	lock, err := checkpointProbePoolLock("/run/shapebox-helper-network.lock")
 	if err != nil {
 		return out, err
 	}

@@ -27,8 +27,8 @@ import (
 
 // Unit names and the helper's delegated cgroup (internal/hostruntime/cgroup.go:3).
 const (
-	HelperUnit = "agents-cloud-helper.service"
-	NodeUnit   = "agents-cloud-node.service"
+	HelperUnit = "shapebox-helper.service"
+	NodeUnit   = "shapebox-node.service"
 )
 
 // Names are the absolute host names of one create (runbook §B). The

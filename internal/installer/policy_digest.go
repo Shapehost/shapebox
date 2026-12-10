@@ -19,7 +19,7 @@ const PreflightPolicyVersion = 2
 // release directory. The helper and the node agent run the same binary from
 // ServiceReleaseRoot/<sha256>/node-agent (serviceinstall, and the node process
 // binding in hostruntime's resource envelope).
-const ServiceReleaseRoot = "/opt/agents-cloud-services/releases"
+const ServiceReleaseRoot = "/opt/shapebox-services/releases"
 
 // SelfNodeAgentPath is the only path a self pin may name for a running helper
 // whose executable digest is helperSHA256.

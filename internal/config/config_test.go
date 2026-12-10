@@ -307,7 +307,7 @@ func TestRoleSplitValidation(t *testing.T) {
 		t.Fatal("single-role configuration", err)
 	}
 	split := base
-	split.DatabaseRuntimeRole, split.MigrationDatabaseURLFile = "agents_cloud_cp", "/root/agents-cloud/migration-url"
+	split.DatabaseRuntimeRole, split.MigrationDatabaseURLFile = "shapebox_cp", "/root/shapebox/migration-url"
 	if err := split.Validate(); err != nil || !split.RoleSplit() {
 		t.Fatal("role split", err)
 	}

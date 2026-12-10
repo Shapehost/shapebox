@@ -67,7 +67,7 @@ func TestQualificationProvenanceSidecarKeepsRetryRecord(t *testing.T) {
 // profile round-trips through the strict decoder with its digest, and a
 // REV_S3 reader refuses it.
 func TestRecoveryGraphFleetProfileCarriesOptIn(t *testing.T) {
-	p := Profile{Version: 1, Workspace: "/srv/agents-cloud", UID: 61001, GID: 61001, RestrictedNetwork: true, QualificationAllowProbeRetry: true}
+	p := Profile{Version: 1, Workspace: "/srv/shapebox", UID: 61001, GID: 61001, RestrictedNetwork: true, QualificationAllowProbeRetry: true}
 	g := RecoveryGraph{Version: 2, FleetProfile: p, FleetProfileSHA256: profileHash(p)}
 	raw, e := json.Marshal(g)
 	if e != nil {

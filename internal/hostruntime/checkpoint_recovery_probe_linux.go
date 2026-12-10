@@ -13,7 +13,7 @@ func checkpointProbeResources(manifest checkpoint.Manifest) persistentRecoveryPr
 	return func(ctx context.Context, p Profile, prepared PersistentOwnership, launched LaunchedOwnership) error {
 		// Unlike poolLock, a probe must never create the shared lock file. Missing
 		// prior network ownership infrastructure is retained as a recovery condition.
-		lock, err := checkpointProbePoolLock("/run/agents-cloud-helper-network.lock")
+		lock, err := checkpointProbePoolLock("/run/shapebox-helper-network.lock")
 		if err != nil {
 			return err
 		}

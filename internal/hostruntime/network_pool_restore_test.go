@@ -260,7 +260,7 @@ func TestRestoreNetworkRollbackFailureRetainsRecoveryBoundary(t *testing.T) {
 			}
 			// Restore only the fake observation so test cleanup can release its fixture.
 			l := k.links[""][n.net.outer]
-			l.Alias = "agents-cloud:" + n.claim.ID
+			l.Alias = "shapebox:" + n.claim.ID
 			k.links[""][n.net.outer] = l
 			n.net.executor = k.run
 			if e = n.Close(context.Background()); e != nil {

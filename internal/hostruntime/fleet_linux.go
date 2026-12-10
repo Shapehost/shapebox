@@ -63,7 +63,7 @@ func fleetIdentityLock(l FleetLimits) (*os.File, error) {
 			}
 		}
 	}
-	fd, e := unix.Open("/run/agents-cloud-fleet-identity.lock", unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	fd, e := unix.Open("/run/shapebox-fleet-identity.lock", unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if e != nil {
 		return nil, e
 	}

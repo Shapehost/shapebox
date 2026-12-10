@@ -200,7 +200,7 @@ On a verified revocation the agent:
 
 1. logs `node revoked by control plane; stopping`;
 2. writes the durable marker `revoked.json` (mode `0600`) in its state directory
-   (`DATA/service-agent/`, seen by the unit as `/var/lib/agents-cloud-node`);
+   (`DATA/service-agent/`, seen by the unit as `/var/lib/shapebox-node`);
 3. refuses every later control-plane connection from that process, relays
    included, and stops its workers and relays;
 4. exits with status **77**.
@@ -433,7 +433,7 @@ exits 77 ([above](#what-the-node-agent-does-after-revocation)).
 exclusive state-directory lock.
 
 1. Find the reason in the journal:
-   `journalctl -u agents-cloud-node.service | grep 'Qualification awaiting explicit recovery'`.
+   `journalctl -u shapebox-node.service | grep 'Qualification awaiting explicit recovery'`.
    For a failed smoke, read the receipt's failing evidence first, for example
    with `node-agent smoke-inspect` (the operation ID is the challenge ID). A
    real fault, such as a broken guest network, broken storage or a cgroup
@@ -519,7 +519,7 @@ A per-node rate of retried acceptances is the signal of flaky egress.
 
 **The helper's `qualification_probe_retry` event.** The helper logs one JSON
 line per retry decision to its service journal
-(`journalctl -u agents-cloud-helper.service | grep qualification_probe_retry`):
+(`journalctl -u shapebox-helper.service | grep qualification_probe_retry`):
 
 ```
 {"version":1,"event":"qualification_probe_retry","operation_id":"<challenge id>","stage":"dns-allow","outcome":"refused","refusal":"counters_changed","changed_counters":["ns/other_drops"],"first_exit_code":1,"first_duration_ms":3012}
@@ -1235,10 +1235,10 @@ closed at cut-over.
 Change the set only with the node-local command, as root on the node:
 
 ```sh
-shapebox node trust-stage --node-ca-file /etc/agents-cloud-services/node-ca.pem \
+shapebox node trust-stage --node-ca-file /etc/shapebox-services/node-ca.pem \
   --state-dir DATA_DIR/service-agent --step stage --ca-cert C2.pem      # prints the plan
 shapebox node trust-stage … --step stage --ca-cert C2.pem --apply --to-sha256 TO_SHA256
-systemctl restart agents-cloud-node.service
+systemctl restart shapebox-node.service
 ```
 
 | Step | Change | When |

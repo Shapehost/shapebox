@@ -41,6 +41,7 @@ func ProductNames() []Name {
 		{"serviceinstall drain cgroup roots", strings.Join(CgroupRoots(), " "), strings.Join(serviceinstall.TeardownCgroupRoots(), " ")},
 		{"hostruntime delegated cgroup root", HelperCgroupRoot, hostruntime.DelegatedCgroupRoot},
 		{"installer service release root", ServiceReleaseDirs, installer.ServiceReleaseRoot},
+		{"hostruntime pool host-link alias prefix", HostLinkAliasPrefix, hostruntime.HostLinkAliasPrefix},
 	}
 }
 

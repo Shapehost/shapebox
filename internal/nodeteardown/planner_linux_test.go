@@ -170,7 +170,7 @@ func TestPlanCompletedInstall(t *testing.T) {
 	for _, r := range p.Retained {
 		retained[r.Object] = true
 	}
-	if !retained["account:agents-cloud:61002"] {
+	if !retained["account:shapebox:61002"] {
 		t.Fatal("account not retained (Q3 default)")
 	}
 }
@@ -283,7 +283,7 @@ func TestPlanUnattributedObjects(t *testing.T) {
 		"teardown journal":         {func(f *fixture) { f.mkdir(fxData+"/service-teardown", 0700, 0, 0) }, fxData + "/service-teardown", ReasonTeardownJournalPresent},
 		"old tool anchor":          {func(f *fixture) { f.mkdir("/etc/.agents-cloud-recovery-d03", 0700, 0, 0) }, "/etc/.agents-cloud-recovery-d03", ReasonForeignAnchor},
 		"old DATA anchor":          {func(f *fixture) { f.mkdir(fxData+"/.recovery-x", 0700, 0, 0) }, fxData + "/.recovery-x", ReasonForeignAnchor},
-		"legacy path":              {func(f *fixture) { f.mkdir("/opt/agents-cloud-node", 0755, 0, 0) }, "/opt/agents-cloud-node", ReasonLegacyInstallationPath},
+		"legacy path":              {func(f *fixture) { f.mkdir("/opt/shapebox-node", 0755, 0, 0) }, "/opt/shapebox-node", ReasonLegacyInstallationPath},
 		"drop-in directory": {func(f *fixture) {
 			f.mkdir(serviceinstall.TeardownUnitDir+"/"+serviceinstall.NodeUnitName+".d", 0755, 0, 0)
 		}, serviceinstall.TeardownUnitDir + "/" + serviceinstall.NodeUnitName + ".d", ReasonForeignDropIn},
@@ -459,7 +459,7 @@ func TestPlannerWritesOnlyOutput(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(inside, "plan.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("plan created inside a forbidden tree through a symlinked ancestor")
 	}
-	for _, bad := range []string{fxData + "/plan.json", fxData, "/etc/agents-cloud-services/plan.json", "relative.json", "/a/../b"} {
+	for _, bad := range []string{fxData + "/plan.json", fxData, "/etc/shapebox-services/plan.json", "relative.json", "/a/../b"} {
 		if WritePlanFile(bad, b, ForbiddenOutputRoots(fxData)) != ErrOutputPath {
 			t.Fatal("accepted output path", bad)
 		}

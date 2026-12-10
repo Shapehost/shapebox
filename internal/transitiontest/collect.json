@@ -3,7 +3,7 @@
     "version": 1,
     "operation_id": "11111111111111111111111111111111",
     "resume": {
-      "execution_sha256": "cdb77829a23c84d215358eac47a12346a60e2ab7578bae038569254eef582100",
+      "execution_sha256": "8cca0d4bb3d60bea572067112269e1152f753f4a5ae4721d1a489a178792ebd0",
       "version": 1,
       "command": {
         "target_artifact_policy_id": "target-policy",
@@ -27,7 +27,7 @@
             "assignment_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "assignment_epoch": 1,
             "node_id": "0123456789abcdef0123456789abcdef",
-            "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
+            "node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
             "start_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "start_command_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "suspend_operation_id": "dddddddddddddddddddddddddddddddd",
@@ -81,15 +81,15 @@
           },
           "created_at": "2026-11-14T12:00:01Z"
         },
-        "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+        "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
         "identity": {
-          "previous_retirement_sha256": "f96c2be3b83d85c51e36e4cc547b55a216178c2c5651960d07d7c4d04524efff",
+          "previous_retirement_sha256": "4ead3bb6b9e92ef47409eeb424b375543dd5e4cc826d82ac222c51d820ba32df",
           "operation_id": "55555555555555555555555555555555",
           "command_sha256": "",
           "machine_generation": 3,
           "assignment_id": "66666666666666666666666666666666",
           "assignment_epoch": 1,
-          "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2"
+          "node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1"
         },
         "prior_ownership": {
           "retired_attempts": [
@@ -97,14 +97,14 @@
               "version": 1,
               "resume": {
                 "operation_id": "ffffffffffffffffffffffffffffffff",
-                "command_sha256": "027e58f8b21626aec96d70981dcd5e7ef5cbf68b57c8645732bde0d47969aab2",
+                "command_sha256": "a49c25a1b49e7a5b62e30cfeac26ab1329934349782c546a6c18042930f3b1e0",
                 "machine_generation": 2,
                 "assignment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
                 "assignment_epoch": 1,
-                "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e"
+                "node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3"
               },
-              "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-              "receipt_sha256": "e11e380688f79d9e0921c6bf2c705c8117d04633644b424146fb6492d6e8d34c",
+              "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+              "receipt_sha256": "b3d73e678413370f6a4e2ee75e49d60c2530f78c449521c904ab85e3e8d71943",
               "quarantine_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
               "retained_disk_mib": 64,
               "retired_at": "2026-11-14T12:01:05Z"
@@ -112,7 +112,7 @@
           ],
           "version": 2,
           "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-          "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+          "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
           "revision": 3,
           "phase": "resume_retryable",
           "source_exit": {
@@ -132,13 +132,13 @@
         "proof": {
           "version": 1,
           "transition_id": "99999999999999999999999999999999",
-          "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-          "prior_ownership_sha256": "ae47f0d5742740fd8f242c5e22055b12bbef54fadfd8cff085d22a221852f669",
+          "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+          "prior_ownership_sha256": "589a7b059853cc090568451c3303ca95db7293445838ddcd0a36b0997b619d62",
           "prior_revision": 3,
-          "source_node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
-          "target_node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+          "source_node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
+          "target_node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
           "policy_sha256": "e58fba1d5ec8ba2b5b3e366e32f982111d784101e98de208152dce694f53cf6b",
-          "evidence_sha256": "35995a8282afe116d72be9c1bc99d178b0658b0b79b2c51772348fb36a509cde",
+          "evidence_sha256": "b3007efb01bc66e3880d2f801fda57c50009136fb66864860f733fc25384564e",
           "operation_id": "55555555555555555555555555555555",
           "assignment_id": "66666666666666666666666666666666",
           "assignment_epoch": 1,
@@ -159,10 +159,10 @@
           "version": 1,
           "node_id": "0123456789abcdef0123456789abcdef",
           "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-          "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-          "expected_ownership_sha256": "ae47f0d5742740fd8f242c5e22055b12bbef54fadfd8cff085d22a221852f669",
-          "source_node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
-          "target_node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+          "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+          "expected_ownership_sha256": "589a7b059853cc090568451c3303ca95db7293445838ddcd0a36b0997b619d62",
+          "source_node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
+          "target_node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
           "policy_sha256": "e58fba1d5ec8ba2b5b3e366e32f982111d784101e98de208152dce694f53cf6b",
           "source": {
             "root": {
@@ -208,27 +208,27 @@
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service",
+                    "path": "/system.slice/shapebox-helper.service",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/persistent",
+                    "path": "/system.slice/shapebox-helper.service/persistent",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/smoke",
+                    "path": "/system.slice/shapebox-helper.service/smoke",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                    "path": "/system.slice/shapebox-helper.service/supervisor",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-node.service",
+                    "path": "/system.slice/shapebox-node.service",
                     "memory_max": "67108864",
                     "memory_swap_max": "0"
                   }
@@ -312,27 +312,27 @@
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service",
+                    "path": "/system.slice/shapebox-helper.service",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/persistent",
+                    "path": "/system.slice/shapebox-helper.service/persistent",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/smoke",
+                    "path": "/system.slice/shapebox-helper.service/smoke",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                    "path": "/system.slice/shapebox-helper.service/supervisor",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-node.service",
+                    "path": "/system.slice/shapebox-node.service",
                     "memory_max": "67108864",
                     "memory_swap_max": "0"
                   }
@@ -431,27 +431,27 @@
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service",
+                    "path": "/system.slice/shapebox-helper.service",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/persistent",
+                    "path": "/system.slice/shapebox-helper.service/persistent",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/smoke",
+                    "path": "/system.slice/shapebox-helper.service/smoke",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                    "path": "/system.slice/shapebox-helper.service/supervisor",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-node.service",
+                    "path": "/system.slice/shapebox-node.service",
                     "memory_max": "67108864",
                     "memory_swap_max": "0"
                   }
@@ -535,27 +535,27 @@
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service",
+                    "path": "/system.slice/shapebox-helper.service",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/persistent",
+                    "path": "/system.slice/shapebox-helper.service/persistent",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/smoke",
+                    "path": "/system.slice/shapebox-helper.service/smoke",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                    "path": "/system.slice/shapebox-helper.service/supervisor",
                     "memory_max": "max",
                     "memory_swap_max": "max"
                   },
                   {
-                    "path": "/system.slice/agents-cloud-node.service",
+                    "path": "/system.slice/shapebox-node.service",
                     "memory_max": "67108864",
                     "memory_swap_max": "0"
                   }
@@ -635,7 +635,7 @@
           "pids_max": 64
         },
         "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
-        "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+        "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
         "network_mode": "isolated_no_nic",
         "version": 1,
         "scope": "persistent_linux_runtime",
@@ -664,7 +664,7 @@
       },
       "runtime": {
         "operation_id": "55555555555555555555555555555555",
-        "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+        "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
         "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
         "pid": 100,
         "start_ticks": 123,
@@ -676,7 +676,7 @@
     "expected_ownership": {
       "version": 3,
       "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-      "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+      "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
       "revision": 6,
       "phase": "transition_exited",
       "prior_ownership": {
@@ -685,14 +685,14 @@
             "version": 1,
             "resume": {
               "operation_id": "ffffffffffffffffffffffffffffffff",
-              "command_sha256": "027e58f8b21626aec96d70981dcd5e7ef5cbf68b57c8645732bde0d47969aab2",
+              "command_sha256": "a49c25a1b49e7a5b62e30cfeac26ab1329934349782c546a6c18042930f3b1e0",
               "machine_generation": 2,
               "assignment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
               "assignment_epoch": 1,
-              "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e"
+              "node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3"
             },
-            "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-            "receipt_sha256": "e11e380688f79d9e0921c6bf2c705c8117d04633644b424146fb6492d6e8d34c",
+            "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+            "receipt_sha256": "b3d73e678413370f6a4e2ee75e49d60c2530f78c449521c904ab85e3e8d71943",
             "quarantine_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
             "retained_disk_mib": 64,
             "retired_at": "2026-11-14T12:01:05Z"
@@ -700,7 +700,7 @@
         ],
         "version": 2,
         "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-        "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+        "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
         "revision": 3,
         "phase": "resume_retryable",
         "source_exit": {
@@ -720,30 +720,30 @@
       "transition": {
         "version": 1,
         "transition_id": "99999999999999999999999999999999",
-        "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-        "prior_ownership_sha256": "ae47f0d5742740fd8f242c5e22055b12bbef54fadfd8cff085d22a221852f669",
+        "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+        "prior_ownership_sha256": "589a7b059853cc090568451c3303ca95db7293445838ddcd0a36b0997b619d62",
         "prior_revision": 3,
-        "source_node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
-        "target_node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+        "source_node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
+        "target_node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
         "policy_sha256": "e58fba1d5ec8ba2b5b3e366e32f982111d784101e98de208152dce694f53cf6b",
-        "evidence_sha256": "35995a8282afe116d72be9c1bc99d178b0658b0b79b2c51772348fb36a509cde",
+        "evidence_sha256": "b3007efb01bc66e3880d2f801fda57c50009136fb66864860f733fc25384564e",
         "operation_id": "55555555555555555555555555555555",
         "assignment_id": "66666666666666666666666666666666",
         "assignment_epoch": 1,
         "machine_generation": 3
       },
       "resume": {
-        "previous_retirement_sha256": "f96c2be3b83d85c51e36e4cc547b55a216178c2c5651960d07d7c4d04524efff",
+        "previous_retirement_sha256": "4ead3bb6b9e92ef47409eeb424b375543dd5e4cc826d82ac222c51d820ba32df",
         "operation_id": "55555555555555555555555555555555",
-        "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+        "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
         "machine_generation": 3,
         "assignment_id": "66666666666666666666666666666666",
         "assignment_epoch": 1,
-        "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2"
+        "node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1"
       },
       "runtime": {
         "operation_id": "55555555555555555555555555555555",
-        "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+        "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
         "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
         "pid": 100,
         "start_ticks": 123,
@@ -753,7 +753,7 @@
       "resume_exit": {
         "runtime": {
           "operation_id": "55555555555555555555555555555555",
-          "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
           "pid": 100,
           "start_ticks": 123,
@@ -779,9 +779,9 @@
           "assignment_id": "66666666666666666666666666666666",
           "assignment_epoch": 1,
           "node_id": "0123456789abcdef0123456789abcdef",
-          "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+          "node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
           "start_operation_id": "55555555555555555555555555555555",
-          "start_command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "start_command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "suspend_operation_id": "33333333333333333333333333333333",
           "suspend_command_sha256": "",
           "profile_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -831,11 +831,11 @@
           "assignment_id": "66666666666666666666666666666666",
           "assignment_epoch": 1,
           "node_id": "0123456789abcdef0123456789abcdef",
-          "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+          "node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
           "start_operation_id": "55555555555555555555555555555555",
-          "start_command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "start_command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "suspend_operation_id": "33333333333333333333333333333333",
-          "suspend_command_sha256": "fc7d92d23fe1ddfb487dcf323cc5210b15d1196c2f635cb619e39dd81979775a",
+          "suspend_command_sha256": "b71297634f7fb3a6b36bcf05a63077b4d1b4fcc8aff7a6326f58f4d0f57eed81",
           "profile_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
           "kernel_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -888,7 +888,7 @@
       "source_exit": {
         "runtime": {
           "operation_id": "55555555555555555555555555555555",
-          "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
           "pid": 100,
           "start_ticks": 123,
@@ -904,7 +904,7 @@
       {
         "version": 1,
         "operation_id": "77777777777777777777777777777777",
-        "retirement_sha256": "f96c2be3b83d85c51e36e4cc547b55a216178c2c5651960d07d7c4d04524efff",
+        "retirement_sha256": "4ead3bb6b9e92ef47409eeb424b375543dd5e4cc826d82ac222c51d820ba32df",
         "receipt_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
         "disposed_at": "2026-11-14T12:01:12Z"
       }
@@ -917,7 +917,7 @@
       "version": 1,
       "operation_id": "11111111111111111111111111111111",
       "resume": {
-        "execution_sha256": "cdb77829a23c84d215358eac47a12346a60e2ab7578bae038569254eef582100",
+        "execution_sha256": "8cca0d4bb3d60bea572067112269e1152f753f4a5ae4721d1a489a178792ebd0",
         "version": 1,
         "command": {
           "target_artifact_policy_id": "target-policy",
@@ -941,7 +941,7 @@
               "assignment_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "assignment_epoch": 1,
               "node_id": "0123456789abcdef0123456789abcdef",
-              "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
+              "node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
               "start_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "start_command_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "suspend_operation_id": "dddddddddddddddddddddddddddddddd",
@@ -995,15 +995,15 @@
             },
             "created_at": "2026-11-14T12:00:01Z"
           },
-          "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+          "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
           "identity": {
-            "previous_retirement_sha256": "f96c2be3b83d85c51e36e4cc547b55a216178c2c5651960d07d7c4d04524efff",
+            "previous_retirement_sha256": "4ead3bb6b9e92ef47409eeb424b375543dd5e4cc826d82ac222c51d820ba32df",
             "operation_id": "55555555555555555555555555555555",
             "command_sha256": "",
             "machine_generation": 3,
             "assignment_id": "66666666666666666666666666666666",
             "assignment_epoch": 1,
-            "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2"
+            "node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1"
           },
           "prior_ownership": {
             "retired_attempts": [
@@ -1011,14 +1011,14 @@
                 "version": 1,
                 "resume": {
                   "operation_id": "ffffffffffffffffffffffffffffffff",
-                  "command_sha256": "027e58f8b21626aec96d70981dcd5e7ef5cbf68b57c8645732bde0d47969aab2",
+                  "command_sha256": "a49c25a1b49e7a5b62e30cfeac26ab1329934349782c546a6c18042930f3b1e0",
                   "machine_generation": 2,
                   "assignment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
                   "assignment_epoch": 1,
-                  "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e"
+                  "node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3"
                 },
-                "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-                "receipt_sha256": "e11e380688f79d9e0921c6bf2c705c8117d04633644b424146fb6492d6e8d34c",
+                "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+                "receipt_sha256": "b3d73e678413370f6a4e2ee75e49d60c2530f78c449521c904ab85e3e8d71943",
                 "quarantine_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
                 "retained_disk_mib": 64,
                 "retired_at": "2026-11-14T12:01:05Z"
@@ -1026,7 +1026,7 @@
             ],
             "version": 2,
             "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-            "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+            "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
             "revision": 3,
             "phase": "resume_retryable",
             "source_exit": {
@@ -1046,13 +1046,13 @@
           "proof": {
             "version": 1,
             "transition_id": "99999999999999999999999999999999",
-            "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-            "prior_ownership_sha256": "ae47f0d5742740fd8f242c5e22055b12bbef54fadfd8cff085d22a221852f669",
+            "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+            "prior_ownership_sha256": "589a7b059853cc090568451c3303ca95db7293445838ddcd0a36b0997b619d62",
             "prior_revision": 3,
-            "source_node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
-            "target_node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+            "source_node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
+            "target_node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
             "policy_sha256": "e58fba1d5ec8ba2b5b3e366e32f982111d784101e98de208152dce694f53cf6b",
-            "evidence_sha256": "35995a8282afe116d72be9c1bc99d178b0658b0b79b2c51772348fb36a509cde",
+            "evidence_sha256": "b3007efb01bc66e3880d2f801fda57c50009136fb66864860f733fc25384564e",
             "operation_id": "55555555555555555555555555555555",
             "assignment_id": "66666666666666666666666666666666",
             "assignment_epoch": 1,
@@ -1073,10 +1073,10 @@
             "version": 1,
             "node_id": "0123456789abcdef0123456789abcdef",
             "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-            "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-            "expected_ownership_sha256": "ae47f0d5742740fd8f242c5e22055b12bbef54fadfd8cff085d22a221852f669",
-            "source_node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
-            "target_node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+            "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+            "expected_ownership_sha256": "589a7b059853cc090568451c3303ca95db7293445838ddcd0a36b0997b619d62",
+            "source_node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
+            "target_node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
             "policy_sha256": "e58fba1d5ec8ba2b5b3e366e32f982111d784101e98de208152dce694f53cf6b",
             "source": {
               "root": {
@@ -1122,27 +1122,27 @@
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service",
+                      "path": "/system.slice/shapebox-helper.service",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/persistent",
+                      "path": "/system.slice/shapebox-helper.service/persistent",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/smoke",
+                      "path": "/system.slice/shapebox-helper.service/smoke",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                      "path": "/system.slice/shapebox-helper.service/supervisor",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-node.service",
+                      "path": "/system.slice/shapebox-node.service",
                       "memory_max": "67108864",
                       "memory_swap_max": "0"
                     }
@@ -1226,27 +1226,27 @@
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service",
+                      "path": "/system.slice/shapebox-helper.service",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/persistent",
+                      "path": "/system.slice/shapebox-helper.service/persistent",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/smoke",
+                      "path": "/system.slice/shapebox-helper.service/smoke",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                      "path": "/system.slice/shapebox-helper.service/supervisor",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-node.service",
+                      "path": "/system.slice/shapebox-node.service",
                       "memory_max": "67108864",
                       "memory_swap_max": "0"
                     }
@@ -1345,27 +1345,27 @@
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service",
+                      "path": "/system.slice/shapebox-helper.service",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/persistent",
+                      "path": "/system.slice/shapebox-helper.service/persistent",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/smoke",
+                      "path": "/system.slice/shapebox-helper.service/smoke",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                      "path": "/system.slice/shapebox-helper.service/supervisor",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-node.service",
+                      "path": "/system.slice/shapebox-node.service",
                       "memory_max": "67108864",
                       "memory_swap_max": "0"
                     }
@@ -1449,27 +1449,27 @@
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service",
+                      "path": "/system.slice/shapebox-helper.service",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/persistent",
+                      "path": "/system.slice/shapebox-helper.service/persistent",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/smoke",
+                      "path": "/system.slice/shapebox-helper.service/smoke",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-helper.service/supervisor",
+                      "path": "/system.slice/shapebox-helper.service/supervisor",
                       "memory_max": "max",
                       "memory_swap_max": "max"
                     },
                     {
-                      "path": "/system.slice/agents-cloud-node.service",
+                      "path": "/system.slice/shapebox-node.service",
                       "memory_max": "67108864",
                       "memory_swap_max": "0"
                     }
@@ -1549,7 +1549,7 @@
             "pids_max": 64
           },
           "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
-          "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "network_mode": "isolated_no_nic",
           "version": 1,
           "scope": "persistent_linux_runtime",
@@ -1578,7 +1578,7 @@
         },
         "runtime": {
           "operation_id": "55555555555555555555555555555555",
-          "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
           "pid": 100,
           "start_ticks": 123,
@@ -1590,7 +1590,7 @@
       "expected_ownership": {
         "version": 3,
         "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-        "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+        "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
         "revision": 6,
         "phase": "transition_exited",
         "prior_ownership": {
@@ -1599,14 +1599,14 @@
               "version": 1,
               "resume": {
                 "operation_id": "ffffffffffffffffffffffffffffffff",
-                "command_sha256": "027e58f8b21626aec96d70981dcd5e7ef5cbf68b57c8645732bde0d47969aab2",
+                "command_sha256": "a49c25a1b49e7a5b62e30cfeac26ab1329934349782c546a6c18042930f3b1e0",
                 "machine_generation": 2,
                 "assignment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
                 "assignment_epoch": 1,
-                "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e"
+                "node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3"
               },
-              "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-              "receipt_sha256": "e11e380688f79d9e0921c6bf2c705c8117d04633644b424146fb6492d6e8d34c",
+              "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+              "receipt_sha256": "b3d73e678413370f6a4e2ee75e49d60c2530f78c449521c904ab85e3e8d71943",
               "quarantine_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
               "retained_disk_mib": 64,
               "retired_at": "2026-11-14T12:01:05Z"
@@ -1614,7 +1614,7 @@
           ],
           "version": 2,
           "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-          "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+          "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
           "revision": 3,
           "phase": "resume_retryable",
           "source_exit": {
@@ -1634,30 +1634,30 @@
         "transition": {
           "version": 1,
           "transition_id": "99999999999999999999999999999999",
-          "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-          "prior_ownership_sha256": "ae47f0d5742740fd8f242c5e22055b12bbef54fadfd8cff085d22a221852f669",
+          "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+          "prior_ownership_sha256": "589a7b059853cc090568451c3303ca95db7293445838ddcd0a36b0997b619d62",
           "prior_revision": 3,
-          "source_node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
-          "target_node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+          "source_node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
+          "target_node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
           "policy_sha256": "e58fba1d5ec8ba2b5b3e366e32f982111d784101e98de208152dce694f53cf6b",
-          "evidence_sha256": "35995a8282afe116d72be9c1bc99d178b0658b0b79b2c51772348fb36a509cde",
+          "evidence_sha256": "b3007efb01bc66e3880d2f801fda57c50009136fb66864860f733fc25384564e",
           "operation_id": "55555555555555555555555555555555",
           "assignment_id": "66666666666666666666666666666666",
           "assignment_epoch": 1,
           "machine_generation": 3
         },
         "resume": {
-          "previous_retirement_sha256": "f96c2be3b83d85c51e36e4cc547b55a216178c2c5651960d07d7c4d04524efff",
+          "previous_retirement_sha256": "4ead3bb6b9e92ef47409eeb424b375543dd5e4cc826d82ac222c51d820ba32df",
           "operation_id": "55555555555555555555555555555555",
-          "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "machine_generation": 3,
           "assignment_id": "66666666666666666666666666666666",
           "assignment_epoch": 1,
-          "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2"
+          "node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1"
         },
         "runtime": {
           "operation_id": "55555555555555555555555555555555",
-          "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
           "pid": 100,
           "start_ticks": 123,
@@ -1667,7 +1667,7 @@
         "resume_exit": {
           "runtime": {
             "operation_id": "55555555555555555555555555555555",
-            "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+            "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
             "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
             "pid": 100,
             "start_ticks": 123,
@@ -1693,9 +1693,9 @@
             "assignment_id": "66666666666666666666666666666666",
             "assignment_epoch": 1,
             "node_id": "0123456789abcdef0123456789abcdef",
-            "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+            "node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
             "start_operation_id": "55555555555555555555555555555555",
-            "start_command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+            "start_command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
             "suspend_operation_id": "33333333333333333333333333333333",
             "suspend_command_sha256": "",
             "profile_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1745,11 +1745,11 @@
             "assignment_id": "66666666666666666666666666666666",
             "assignment_epoch": 1,
             "node_id": "0123456789abcdef0123456789abcdef",
-            "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+            "node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
             "start_operation_id": "55555555555555555555555555555555",
-            "start_command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+            "start_command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
             "suspend_operation_id": "33333333333333333333333333333333",
-            "suspend_command_sha256": "fc7d92d23fe1ddfb487dcf323cc5210b15d1196c2f635cb619e39dd81979775a",
+            "suspend_command_sha256": "b71297634f7fb3a6b36bcf05a63077b4d1b4fcc8aff7a6326f58f4d0f57eed81",
             "profile_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
             "kernel_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1802,7 +1802,7 @@
         "source_exit": {
           "runtime": {
             "operation_id": "55555555555555555555555555555555",
-            "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+            "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
             "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
             "pid": 100,
             "start_ticks": 123,
@@ -1818,7 +1818,7 @@
         {
           "version": 1,
           "operation_id": "77777777777777777777777777777777",
-          "retirement_sha256": "f96c2be3b83d85c51e36e4cc547b55a216178c2c5651960d07d7c4d04524efff",
+          "retirement_sha256": "4ead3bb6b9e92ef47409eeb424b375543dd5e4cc826d82ac222c51d820ba32df",
           "receipt_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
           "disposed_at": "2026-11-14T12:01:12Z"
         }
@@ -1843,7 +1843,7 @@
           "assignment_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "assignment_epoch": 1,
           "node_id": "0123456789abcdef0123456789abcdef",
-          "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
+          "node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
           "start_operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "start_command_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "suspend_operation_id": "dddddddddddddddddddddddddddddddd",
@@ -1900,7 +1900,7 @@
       "ownership": {
         "version": 3,
         "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-        "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+        "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
         "revision": 7,
         "phase": "transition_retired",
         "prior_ownership": {
@@ -1909,14 +1909,14 @@
               "version": 1,
               "resume": {
                 "operation_id": "ffffffffffffffffffffffffffffffff",
-                "command_sha256": "027e58f8b21626aec96d70981dcd5e7ef5cbf68b57c8645732bde0d47969aab2",
+                "command_sha256": "a49c25a1b49e7a5b62e30cfeac26ab1329934349782c546a6c18042930f3b1e0",
                 "machine_generation": 2,
                 "assignment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
                 "assignment_epoch": 1,
-                "node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e"
+                "node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3"
               },
-              "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-              "receipt_sha256": "e11e380688f79d9e0921c6bf2c705c8117d04633644b424146fb6492d6e8d34c",
+              "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+              "receipt_sha256": "b3d73e678413370f6a4e2ee75e49d60c2530f78c449521c904ab85e3e8d71943",
               "quarantine_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
               "retained_disk_mib": 64,
               "retired_at": "2026-11-14T12:01:05Z"
@@ -1924,7 +1924,7 @@
           ],
           "version": 2,
           "checkpoint_id": "cccccccccccccccccccccccccccccccc",
-          "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
+          "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
           "revision": 3,
           "phase": "resume_retryable",
           "source_exit": {
@@ -1944,30 +1944,30 @@
         "transition": {
           "version": 1,
           "transition_id": "99999999999999999999999999999999",
-          "manifest_sha256": "41fffb54e0db5ba623095a48092591e5e43851ed1a268428c0ff2c7519ce58d7",
-          "prior_ownership_sha256": "ae47f0d5742740fd8f242c5e22055b12bbef54fadfd8cff085d22a221852f669",
+          "manifest_sha256": "dbf30c2c5a4cafd6548fadf454fe13e95799b72fefd22fc7f40b5e73cd50f4a5",
+          "prior_ownership_sha256": "589a7b059853cc090568451c3303ca95db7293445838ddcd0a36b0997b619d62",
           "prior_revision": 3,
-          "source_node_generation_sha256": "f212086ae41670cae66edbe7c57c34a532c22d887182a0cb09f5e995dd4e006e",
-          "target_node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2",
+          "source_node_generation_sha256": "69af1f3407b4833c1ac5564cbca5dbc40a1c63400b61fe12dbb2dcaa37f30dc3",
+          "target_node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1",
           "policy_sha256": "e58fba1d5ec8ba2b5b3e366e32f982111d784101e98de208152dce694f53cf6b",
-          "evidence_sha256": "35995a8282afe116d72be9c1bc99d178b0658b0b79b2c51772348fb36a509cde",
+          "evidence_sha256": "b3007efb01bc66e3880d2f801fda57c50009136fb66864860f733fc25384564e",
           "operation_id": "55555555555555555555555555555555",
           "assignment_id": "66666666666666666666666666666666",
           "assignment_epoch": 1,
           "machine_generation": 3
         },
         "resume": {
-          "previous_retirement_sha256": "f96c2be3b83d85c51e36e4cc547b55a216178c2c5651960d07d7c4d04524efff",
+          "previous_retirement_sha256": "4ead3bb6b9e92ef47409eeb424b375543dd5e4cc826d82ac222c51d820ba32df",
           "operation_id": "55555555555555555555555555555555",
-          "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "machine_generation": 3,
           "assignment_id": "66666666666666666666666666666666",
           "assignment_epoch": 1,
-          "node_generation_sha256": "d0628802dc5df7ecb2fbf8aed14f1271dbed9f5938c440cbff2942d6e2fb5cf2"
+          "node_generation_sha256": "efbcf053336d319020b4522647073c2663e98c6391e83a5c1d1755048260d6b1"
         },
         "runtime": {
           "operation_id": "55555555555555555555555555555555",
-          "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+          "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
           "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
           "pid": 100,
           "start_ticks": 123,
@@ -1977,7 +1977,7 @@
         "resume_exit": {
           "runtime": {
             "operation_id": "55555555555555555555555555555555",
-            "command_sha256": "5b0556dc90644a9719e8a5101602be822ed07eeec45b07aaf8c436396b1856ad",
+            "command_sha256": "1c921ec2fe616fee0b42a452d820ee92fa1ae468dd2dd50998779ff6689bd3d4",
             "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
             "pid": 100,
             "start_ticks": 123,
@@ -1991,7 +1991,7 @@
           {
             "version": 1,
             "operation_id": "77777777777777777777777777777777",
-            "retirement_sha256": "f96c2be3b83d85c51e36e4cc547b55a216178c2c5651960d07d7c4d04524efff",
+            "retirement_sha256": "4ead3bb6b9e92ef47409eeb424b375543dd5e4cc826d82ac222c51d820ba32df",
             "receipt_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
             "disposed_at": "2026-11-14T12:01:12Z"
           }

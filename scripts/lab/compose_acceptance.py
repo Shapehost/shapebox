@@ -73,7 +73,7 @@ class Acceptance:
         for key in list(self.env):
             if key.startswith("COMPOSE_"):
                 del self.env[key]
-        self.env.update(COMPOSE_PROJECT_NAME=self.project, AGENTS_HTTPS_PORT=str(args.port))
+        self.env.update(COMPOSE_PROJECT_NAME=self.project, SHAPEBOX_HTTPS_PORT=str(args.port))
         self.report = {"version": 1, "project": self.project, "accepted": False,
                        "scope": "native development Compose API and restart persistence",
                        "stage": "preflight", "destroy_on_success": args.destroy_on_success,
@@ -189,7 +189,7 @@ class Acceptance:
             require("PG_MAJOR=16" in pg["Config"].get("Env", []), "PostgreSQL16 image required")
             self.report.update(architecture=arch, declared_image_revision=self.args.revision, control_plane_image=cp["Id"], postgres_image=pg["Id"], compose_sha256=self.compose_sha)
             self.report["executables"] = self.verify_executables(cp["Id"], arch)
-            self.env.update(AGENTS_PLATFORM="linux/" + arch, AGENTS_CONTROL_PLANE_IMAGE=cp["Id"], AGENTS_POSTGRES_IMAGE=pg["Id"])
+            self.env.update(SHAPEBOX_PLATFORM="linux/" + arch, SHAPEBOX_CONTROL_PLANE_IMAGE=cp["Id"], SHAPEBOX_POSTGRES_IMAGE=pg["Id"])
             require(not any(self.inventory().values()), "project resources already exist")
             # A conflicting volume/network with no Compose label is also foreign.
             for noun, roles in (("volume", ("config", "database-secret", "database")), ("network", ("backend", "frontend"))):
@@ -204,10 +204,10 @@ class Acceptance:
             self.report["initializer_replay_refused"] = True
             self.stage("start_and_bootstrap")
             self.compose("up", "--pull", "never", "-d", "postgres", "control-plane")
-            self.compose("cp", "control-plane:/run/agents-cloud/tls.crt", str(self.state / "tls.crt"))
+            self.compose("cp", "control-plane:/run/shapebox/tls.crt", str(self.state / "tls.crt"))
             self.ready()
             self.compose("--profile", "tools", "run", "--pull", "never", "--rm", "bootstrap")
-            self.compose("cp", "control-plane:/run/agents-cloud/bootstrap/token", str(self.state / "bootstrap-token"))
+            self.compose("cp", "control-plane:/run/shapebox/bootstrap/token", str(self.state / "bootstrap-token"))
             password = secrets.token_urlsafe(32)
             credentials = {"email": self.project + "@example.test", "password": password}
             code, session = self.api("/v1/bootstrap", dict(credentials, token=(self.state / "bootstrap-token").read_text().strip(), project=self.project))

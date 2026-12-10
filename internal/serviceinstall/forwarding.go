@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const networkUnitName = "agents-cloud-network.service"
+const networkUnitName = "shapebox-network.service"
 const networkConfigPath = configRoot + "/network.json"
 
 type ForwardingSnapshot struct {
@@ -108,7 +108,7 @@ func enableForwarding(ctx context.Context, io forwardingIO, before ForwardingSna
 }
 
 func networkUnit(p Plan) string {
-	return "[Unit]\nDescription=Agents Cloud owned IPv4 forwarding preparation\nAfter=systemd-sysctl.service local-fs.target network-online.target\nWants=network-online.target\nBefore=agents-cloud-helper.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nUser=root\nUMask=0077\nTimeoutStartSec=30s\nExecStart=" + releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent network-prepare --config " + networkConfigPath + "\n"
+	return "[Unit]\nDescription=Shapebox owned IPv4 forwarding preparation\nAfter=systemd-sysctl.service local-fs.target network-online.target\nWants=network-online.target\nBefore=shapebox-helper.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nUser=root\nUMask=0077\nTimeoutStartSec=30s\nExecStart=" + releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent network-prepare --config " + networkConfigPath + "\n"
 }
 func loadNetworkConfig(path string) (networkConfig, string, error) {
 	var c networkConfig
@@ -479,7 +479,7 @@ func unionKeys(a, b map[string]int) []string {
 // withoutHeldLink is the live snapshot now without exactly the one host
 // interface a live held pool allocation adds (HeldPersistentNetwork: the
 // veth host end link, at the claim's recorded ifindex, with the alias
-// "agents-cloud:<claim ID>"), and without that interface's IPv4 settings,
+// "shapebox:<claim ID>"), and without that interface's IPv4 settings,
 // which must be the kernel's copy of the default/ settings (the product
 // writes none: network_pool_linux.go setup sets only the host end's IPv6
 // disable_ipv6, outside this snapshot). Anything else about the interface

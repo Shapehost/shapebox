@@ -18,7 +18,7 @@ const (
 	// file SHA-256, one per archive root (/etc, /opt, /var/lib, DATA). The
 	// planner refuses any anchor with this prefix, so a later plan never
 	// continues or adopts an earlier run.
-	AnchorPrefix = ".agents-cloud-node-teardown-"
+	AnchorPrefix = ".shapebox-node-teardown-"
 	// AnchorOwnerName is the owner record inside each anchor.
 	AnchorOwnerName = ".owner.json"
 	// JournalDirName is the teardown journal below DATA (§3.4 step 2).

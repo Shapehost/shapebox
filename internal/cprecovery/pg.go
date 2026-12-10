@@ -74,7 +74,7 @@ func parseConnection(raw string) (connection, error) {
 
 func (c connection) environment() []string {
 	env := []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "PGHOST=" + c.host, "PGPORT=" + c.port, "PGUSER=" + c.user, "PGDATABASE=" + c.database,
-		"PGCONNECT_TIMEOUT=10", "PGPASSFILE=/dev/null", "PGSERVICEFILE=/dev/null", "PGAPPNAME=agents-cloud-recovery",
+		"PGCONNECT_TIMEOUT=10", "PGPASSFILE=/dev/null", "PGSERVICEFILE=/dev/null", "PGAPPNAME=shapebox-recovery",
 		"PGOPTIONS=-c standard_conforming_strings=on"}
 	if c.password != "" {
 		env = append(env, "PGPASSWORD="+c.password)

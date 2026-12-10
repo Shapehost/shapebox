@@ -13,10 +13,10 @@ import (
 	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
-const NodeServiceName = "agents-cloud-node.service"
-const NodeUnitPath = "/etc/systemd/system/agents-cloud-node.service"
-const NodeReleaseRoot = "/opt/agents-cloud-node/releases"
-const NodeConfigPath = "/etc/agents-cloud-node/node.json"
+const NodeServiceName = "shapebox-node.service"
+const NodeUnitPath = "/etc/systemd/system/shapebox-node.service"
+const NodeReleaseRoot = "/opt/shapebox-node/releases"
+const NodeConfigPath = "/etc/shapebox-node/node.json"
 
 type ServiceState struct {
 	ActiveState   string `json:"active_state"`
@@ -41,7 +41,7 @@ func NodeUnit(p ApplyPlan) ([]byte, error) {
 		return nil, errors.New("invalid unit inputs")
 	}
 	unit := `[Unit]
-Description=Agents Cloud inventory node agent
+Description=Shapebox inventory node agent
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=300
@@ -51,7 +51,7 @@ StartLimitBurst=5
 Type=simple
 User=root
 Group=root
-ExecStart=/opt/agents-cloud-node/releases/AGENT_SHA/node-agent run --ensure-enrolled --config /etc/agents-cloud-node/node.json
+ExecStart=/opt/shapebox-node/releases/AGENT_SHA/node-agent run --ensure-enrolled --config /etc/shapebox-node/node.json
 Restart=on-failure
 RestartSec=10s
 SuccessExitStatus=REVOKED_EXIT

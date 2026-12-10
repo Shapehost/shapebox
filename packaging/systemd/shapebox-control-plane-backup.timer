@@ -1,11 +1,11 @@
-# Daily trigger for agents-cloud-control-plane-backup.service (OPS-03), shipped in
+# Daily trigger for shapebox-control-plane-backup.service (OPS-03), shipped in
 # the signed release archive. Enable it explicitly:
-#   systemctl enable --now agents-cloud-control-plane-backup.timer
+#   systemctl enable --now shapebox-control-plane-backup.timer
 # The backup alert thresholds (packaging/prometheus/backup-alerts.yml) assume at
 # most about 24.5 hours between runs. A more frequent schedule is a reviewed
-# drop-in (systemctl edit agents-cloud-control-plane-backup.timer).
+# drop-in (systemctl edit shapebox-control-plane-backup.timer).
 [Unit]
-Description=Daily Agents Cloud control-plane backup
+Description=Daily Shapebox control-plane backup
 
 [Timer]
 OnCalendar=*-*-* 02:30:00 UTC

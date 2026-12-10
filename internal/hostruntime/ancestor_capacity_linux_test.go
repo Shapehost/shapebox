@@ -65,7 +65,7 @@ func TestObserveAncestorMemoryAt(t *testing.T) {
 	if trusted(base, true) != nil {
 		t.Skip("needs a root-owned protected temporary directory")
 	}
-	helper := filepath.Join(base, "agents-cloud-helper.service")
+	helper := filepath.Join(base, "shapebox-helper.service")
 	for _, dir := range []string{filepath.Join(helper, "persistent"), filepath.Join(helper, "smoke")} {
 		if e := os.MkdirAll(dir, 0755); e != nil {
 			t.Fatal(e)

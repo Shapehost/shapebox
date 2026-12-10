@@ -77,7 +77,7 @@ func preparedJournal(t *testing.T, before ForwardingSnapshot, sha string) string
 }
 
 func aliasOf(id string) func(string) (string, error) {
-	return func(string) (string, error) { return "agents-cloud:" + id, nil }
+	return func(string) (string, error) { return "shapebox:" + id, nil }
 }
 
 // TestForwardingJournalNamesTheFirstDifference: the unmodified check refuses
@@ -177,7 +177,7 @@ func TestForwardingExceptHeldAcceptsExactlyTheHeldLink(t *testing.T) {
 			delete(s.Values, "acpo833f570589/rp_filter")
 		}, "", "has 1 IPv4 settings, not the 2 default/ ones"},
 		{"the held link recreated", func(s *ForwardingSnapshot, _ *hostruntime.HeldPersistentNetwork) { s.Interfaces["acpo833f570589"] = 10 }, "", "has ifindex 10, not the held allocation's recorded 9"},
-		{"the held link's alias", nil, "agents-cloud:" + strings.Repeat("e", 32), "has the alias"},
+		{"the held link's alias", nil, "shapebox:" + strings.Repeat("e", 32), "has the alias"},
 		{"the held link absent", func(s *ForwardingSnapshot, _ *hostruntime.HeldPersistentNetwork) {
 			delete(s.Interfaces, "acpo833f570589")
 			for k := range s.Values {
@@ -188,7 +188,7 @@ func TestForwardingExceptHeldAcceptsExactlyTheHeldLink(t *testing.T) {
 		}, "", "is not on the host"},
 		{"a wrong owner (its own link absent)", func(_ *ForwardingSnapshot, h *hostruntime.HeldPersistentNetwork) {
 			h.ID, h.HostLink = strings.Repeat("e", 32), "acpoeeeeeeeeee"
-		}, "agents-cloud:" + strings.Repeat("e", 32), "acpoeeeeeeeeee (ifindex 9) is not on the host"},
+		}, "shapebox:" + strings.Repeat("e", 32), "acpoeeeeeeeeee (ifindex 9) is not on the host"},
 		{"a link not the claim's", func(_ *ForwardingSnapshot, h *hostruntime.HeldPersistentNetwork) { h.ID = strings.Repeat("e", 32) }, "", "is not claim"},
 		{"no ifindex", func(_ *ForwardingSnapshot, h *hostruntime.HeldPersistentNetwork) { h.HostIfIndex = 0 }, "", "no held host link"},
 	} {

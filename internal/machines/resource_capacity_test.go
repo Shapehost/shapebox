@@ -14,7 +14,7 @@ import (
 
 func resourceEnvelopeFixture() *hostruntime.ResourceEnvelope {
 	r := &hostruntime.ResourceEnvelope{Version: 1, HostTotalBytes: 16 << 30, Fleet: hostruntime.FleetLimits{UIDBase: 200000, GIDBase: 200000, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}, QualificationReserve: &hostruntime.QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}, NodeExecutableSHA256: strings.Repeat("a", 64), Policy: resourcepolicy.Policy{Version: 1, Node: resourcepolicy.NodeProcess{MemoryMaxBytes: 256 << 20, TransferSlots: 1}, Host: resourcepolicy.HostAllocation{SystemReserveBytes: 2 << 30, HelperReserveBytes: 256 << 20, NodeReserveBytes: 256 << 20, RuntimeBudgetBytes: 8 << 30}}}
-	for _, path := range []string{"/", "/system.slice", "/system.slice/agents-cloud-helper.service", "/system.slice/agents-cloud-helper.service/persistent", "/system.slice/agents-cloud-helper.service/smoke", "/system.slice/agents-cloud-helper.service/supervisor", "/system.slice/agents-cloud-node.service"} {
+	for _, path := range []string{"/", "/system.slice", "/system.slice/shapebox-helper.service", "/system.slice/shapebox-helper.service/persistent", "/system.slice/shapebox-helper.service/smoke", "/system.slice/shapebox-helper.service/supervisor", "/system.slice/shapebox-node.service"} {
 		r.Cgroups = append(r.Cgroups, hostruntime.ResourceCgroup{Path: path, MemoryMax: "max", MemorySwapMax: "max"})
 	}
 	r.Cgroups[6].MemoryMax = "268435456"

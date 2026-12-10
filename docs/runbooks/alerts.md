@@ -161,8 +161,8 @@ heartbeat or a missing process is **not** evidence that a runtime stopped.
 The control plane is not being scraped: the process is down, refused to
 start, or its metrics listener is unreachable.
 
-1. `systemctl status agents-cloud-control-plane.service` and
-   `journalctl -u agents-cloud-control-plane.service` around the start time.
+1. `systemctl status shapebox-control-plane.service` and
+   `journalctl -u shapebox-control-plane.service` around the start time.
    `database initialization failed` means the database was unreachable or
    `migrations.Apply` refused (checksum or identity drift, or a database
    with a migration version this binary does not know); other refusals name
@@ -366,7 +366,7 @@ unchanged; absence is not evidence that anything stopped.
 
 1. Find the node: `shapebox user nodes` lists each node's `last_heartbeat` and
    `certificate_expires_at` ([inventory](../operator/nodes.md#inventory)).
-2. On the host: `systemctl status agents-cloud-node.service` and its journal.
+2. On the host: `systemctl status shapebox-node.service` and its journal.
    A `node_revoked` exit (77) means the node was revoked
    ([after revocation](../operator/nodes.md#what-the-node-agent-does-after-revocation)).
    An `untrusted issued certificate` exit means the certificate expired while
@@ -910,9 +910,9 @@ files or sockets.
 2. Check `shapebox_node_helper_goroutines` and
    `shapebox_node_helper_cgroup_pids` for the same trend.
 3. A leak needs a helper restart in a maintenance window
-   (`systemctl restart agents-cloud-helper.service`): drain the node first,
+   (`systemctl restart shapebox-helper.service`): drain the node first,
    because a restart interrupts in-flight helper calls. Keep the
-   `ls -l /proc/$(systemctl show -p MainPID --value agents-cloud-helper.service)/fd | wc -l`
+   `ls -l /proc/$(systemctl show -p MainPID --value shapebox-helper.service)/fd | wc -l`
    count and a diagnostics bundle for the bug report. Do not raise the limit
    to hide a leak.
 
@@ -1035,7 +1035,7 @@ These rules (`packaging/prometheus/backup-alerts.yml`) read the textfile that
 `control-plane-recovery scheduled-backup` rewrites after every run. Start
 with the run's `status.json` in the backup root (`failed_stage`, `reason`,
 `retention`) and the unit's journal:
-`journalctl -u agents-cloud-control-plane-backup.service`. Procedures are in
+`journalctl -u shapebox-control-plane-backup.service`. Procedures are in
 the [scheduled backup runbook](control-plane-backup-schedule.md).
 
 ### ShapeboxBackupStatusMissing
@@ -1045,8 +1045,8 @@ first run has not happened, `metrics_textfile` is not set, or the
 node_exporter textfile collector does not read that directory. Until this is
 fixed none of the other backup alerts can fire.
 
-1. `systemctl list-timers agents-cloud-control-plane-backup.timer` and
-   `systemctl status agents-cloud-control-plane-backup.service`.
+1. `systemctl list-timers shapebox-control-plane-backup.timer` and
+   `systemctl status shapebox-control-plane-backup.service`.
 2. Check that the `.prom` file exists, is mode `0644`, and lies in the
    directory node_exporter's `--collector.textfile.directory` names.
 3. Run one backup now ([run once](control-plane-backup-schedule.md#run-once-and-check)).
@@ -1078,7 +1078,7 @@ backup root's lock), or the host was down.
 1. `systemctl list-timers` and the unit journal. A run stopped by
    `TimeoutStartSec` leaves an incomplete entry.
 2. A stuck `pg_dump` or `pg_restore` usually waits on a lock in
-   PostgreSQL: check `pg_stat_activity` for the `agents-cloud-recovery`
+   PostgreSQL: check `pg_stat_activity` for the `shapebox-recovery`
    application name.
 
 ### ShapeboxBackupStale

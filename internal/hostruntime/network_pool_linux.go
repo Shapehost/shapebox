@@ -160,7 +160,7 @@ func poolOwner() (string, error) {
 func poolLock(ctx context.Context) (*os.File, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	fd, e := unix.Open("/run/agents-cloud-helper-network.lock", unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	fd, e := unix.Open("/run/shapebox-helper-network.lock", unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
 	if e != nil {
 		return nil, e
 	}
@@ -809,7 +809,7 @@ func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[
 		if entry := entries[claim.ID]; entry.Staged && linkUp(link) != entry.Active {
 			return "", ErrRecoveryRequired
 		}
-		if !exists || link.Index != claim.HostIfIndex || link.Alias != "agents-cloud:"+claim.ID {
+		if !exists || link.Index != claim.HostIfIndex || link.Alias != HostLinkAliasPrefix+claim.ID {
 			return "", ErrRecoveryRequired
 		}
 	}
@@ -1034,7 +1034,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	}
 	n.claim.HostIfIndex = link.Index
 	stage = "interface-configuration"
-	for _, args := range [][]string{{"link", "set", n.net.outer, "alias", "agents-cloud:" + n.claim.ID}, {"link", "set", n.net.inner, "netns", n.claim.Namespace}, {"address", "add", a.HostIP + "/30", "dev", n.net.outer}} {
+	for _, args := range [][]string{{"link", "set", n.net.outer, "alias", HostLinkAliasPrefix + n.claim.ID}, {"link", "set", n.net.inner, "netns", n.claim.Namespace}, {"address", "add", a.HostIP + "/30", "dev", n.net.outer}} {
 		if e = ip(args...); e != nil {
 			return e
 		}
@@ -1324,7 +1324,7 @@ func (n *PersistentNetwork) Close(ctx context.Context) error {
 			return e
 		}
 		if link != nil {
-			if n.claim.HostIfIndex < 1 || link.Index != n.claim.HostIfIndex || (n.claim.NamespaceInode != 0 && link.Alias != "agents-cloud:"+n.claim.ID) {
+			if n.claim.HostIfIndex < 1 || link.Index != n.claim.HostIfIndex || (n.claim.NamespaceInode != 0 && link.Alias != HostLinkAliasPrefix+n.claim.ID) {
 				return ErrRecoveryRequired
 			}
 			if _, e = n.net.run(ctx, "", "/usr/sbin/ip", "link", "del", n.net.outer); e != nil {

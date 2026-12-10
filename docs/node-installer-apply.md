@@ -13,7 +13,7 @@ Start with the protected [installer configuration](node-installer-preflight.md).
 
 Review the version-2 concrete plan before applying. The earlier `--plan` produces an informational version-1 plan and cannot be used as an apply plan. Apply accepts only `--apply-plan`, revalidates host/config/storage/artifact identity and refuses foreign or mismatching files/journals rather than adopting them. A plan is not a signed release or permission to mutate another host.
 
-Owned destinations are `/opt/agents-cloud-node/releases/<agent-sha256>/node-agent`, `/etc/agents-cloud-node/` configuration/public trust/protected enrollment token, the fixed `/etc/systemd/system/agents-cloud-node.service`, and data-directory-owned state/journal paths. The journal is under `<data_dir>/install-journal`; runtime identity remains under `<data_dir>/node-agent`. Do not copy private identity directories between nodes.
+Owned destinations are `/opt/shapebox-node/releases/<agent-sha256>/node-agent`, `/etc/shapebox-node/` configuration/public trust/protected enrollment token, the fixed `/etc/systemd/system/shapebox-node.service`, and data-directory-owned state/journal paths. The journal is under `<data_dir>/install-journal`; runtime identity remains under `<data_dir>/node-agent`. Do not copy private identity directories between nodes.
 
 The fixed service starts `node-agent run --ensure-enrolled` with the installed configuration. Existing persisted identity is reused across service restarts; the ticket is for initial enrollment, not silently replacing an established identity. The service has no capabilities and uses private devices, so it cannot be treated as the future KVM runtime helper. Its capabilities are untrusted inventory observations.
 

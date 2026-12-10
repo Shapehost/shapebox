@@ -6,10 +6,10 @@ Prepare a root-owned private helper JSON file and the existing [preflight config
 
 ```json
 {
-  "socket_path": "/run/agents-cloud-helper/helper.sock",
+  "socket_path": "/run/shapebox-helper/helper.sock",
   "allowed_uid": 1001,
   "socket_gid": 1001,
-  "preflight_config_file": "/etc/agents-cloud-node/preflight.json"
+  "preflight_config_file": "/etc/shapebox-node/preflight.json"
 }
 ```
 
@@ -18,8 +18,8 @@ The numeric identity is an example: use a deliberately provisioned service accou
 Run the server as root with the protected configuration, then run the client as the configured UID:
 
 ```sh
-node-agent helper --config /etc/agents-cloud-node/helper.json
-node-agent doctor --helper-socket /run/agents-cloud-helper/helper.sock
+node-agent helper --config /etc/shapebox-node/helper.json
+node-agent doctor --helper-socket /run/shapebox-helper/helper.sock
 ```
 
 The server reads its configured preflight input; callers cannot select a configuration or arbitrary path. Only `GET /v1/probe` without query or body is accepted. Observation has a 30-second deadline, the client a 35-second deadline and 64 KiB response limit. The client rejects redirects and incompatible response contracts. `doctor` returns a failure if the snapshot does not pass preflight. A passing snapshot remains an observation, including an explicit unverified reflink finding; it does not promote a node to Ready.

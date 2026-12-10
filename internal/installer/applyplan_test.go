@@ -70,7 +70,7 @@ func TestUnitFixedExecutableAndDataPathEscapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"ExecStart=/opt/agents-cloud-node/releases/" + p.Agent.SHA256 + "/node-agent run --ensure-enrolled --config /etc/agents-cloud-node/node.json", "ReadWritePaths=" + p.Config.DataDir + "/node-agent", "NoNewPrivileges=yes", "CapabilityBoundingSet=", "PrivateDevices=yes"} {
+	for _, expected := range []string{"ExecStart=/opt/shapebox-node/releases/" + p.Agent.SHA256 + "/node-agent run --ensure-enrolled --config /etc/shapebox-node/node.json", "ReadWritePaths=" + p.Config.DataDir + "/node-agent", "NoNewPrivileges=yes", "CapabilityBoundingSet=", "PrivateDevices=yes"} {
 		if !strings.Contains(string(unit), expected) {
 			t.Fatal("missing unit constraint", expected)
 		}
@@ -83,7 +83,7 @@ func TestUnitFixedExecutableAndDataPathEscapes(t *testing.T) {
 	}
 }
 func TestServiceParsingAndCommandScope(t *testing.T) {
-	b := []byte("LoadState=loaded\nActiveState=active\nSubState=running\nFragmentPath=/etc/systemd/system/agents-cloud-node.service\nUnitFileState=enabled\nDropInPaths=\nMainPID=123\n")
+	b := []byte("LoadState=loaded\nActiveState=active\nSubState=running\nFragmentPath=/etc/systemd/system/shapebox-node.service\nUnitFileState=enabled\nDropInPaths=\nMainPID=123\n")
 	s, err := parseServiceState(b)
 	if err != nil || s.MainPID != 123 || s.ActiveState != "active" {
 		t.Fatal(s, err)

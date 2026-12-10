@@ -18,14 +18,18 @@ type Account struct {
 	Shell string `json:"shell"`
 }
 
-var requiredAccount = Account{"agents-cloud", UID, GID, "/nonexistent", "/usr/sbin/nologin"}
+// accountName is the pre-provisioned runtime account of the node service and
+// the helper sockets (UID and GID 61002).
+const accountName = "shapebox"
+
+var requiredAccount = Account{accountName, UID, GID, "/nonexistent", "/usr/sbin/nologin"}
 
 func parseAccount(passwd, group, groups string) (Account, error) {
 	p := strings.Split(strings.TrimSpace(passwd), ":")
 	g := strings.Split(strings.TrimSpace(group), ":")
 	ids := strings.Fields(groups)
-	if len(p) != 7 || p[0] != "agents-cloud" || p[2] != "61002" || p[3] != "61002" || p[5] != "/nonexistent" || p[6] != "/usr/sbin/nologin" || len(g) != 4 || g[0] != "agents-cloud" || g[2] != "61002" || len(ids) < 1 || ids[0] != "agents-cloud" {
-		return Account{}, errors.New("pre-provisioned agents-cloud UID/GID61002 nologin account required")
+	if len(p) != 7 || p[0] != accountName || p[2] != "61002" || p[3] != "61002" || p[5] != "/nonexistent" || p[6] != "/usr/sbin/nologin" || len(g) != 4 || g[0] != accountName || g[2] != "61002" || len(ids) < 1 || ids[0] != accountName {
+		return Account{}, errors.New("pre-provisioned shapebox UID/GID61002 nologin account required")
 	}
 	for _, id := range ids[1:] {
 		if id != "61002" {
@@ -61,15 +65,15 @@ func verifyAccount(ctx context.Context) (Account, error) {
 	if _, e := os.Lstat("/nonexistent"); !os.IsNotExist(e) {
 		return Account{}, errors.New("service account must not have an existing home directory")
 	}
-	passwd, e := command(ctx, "/usr/bin/getent", "passwd", "agents-cloud")
+	passwd, e := command(ctx, "/usr/bin/getent", "passwd", accountName)
 	if e != nil {
 		return Account{}, e
 	}
-	group, e := command(ctx, "/usr/bin/getent", "group", "agents-cloud")
+	group, e := command(ctx, "/usr/bin/getent", "group", accountName)
 	if e != nil {
 		return Account{}, e
 	}
-	groups, e := command(ctx, "/usr/bin/getent", "initgroups", "agents-cloud")
+	groups, e := command(ctx, "/usr/bin/getent", "initgroups", accountName)
 	if e != nil {
 		return Account{}, e
 	}

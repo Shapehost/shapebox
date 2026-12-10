@@ -98,7 +98,7 @@ func newTransitionSource(t *testing.T, largeFleet bool) transitionSource {
 	if largeFleet {
 		envelope.Fleet.DiskMiB = 8192
 	}
-	for _, path := range []string{"/", "/system.slice", "/system.slice/agents-cloud-helper.service", "/system.slice/agents-cloud-helper.service/persistent", "/system.slice/agents-cloud-helper.service/smoke", "/system.slice/agents-cloud-helper.service/supervisor", "/system.slice/agents-cloud-node.service"} {
+	for _, path := range []string{"/", "/system.slice", "/system.slice/shapebox-helper.service", "/system.slice/shapebox-helper.service/persistent", "/system.slice/shapebox-helper.service/smoke", "/system.slice/shapebox-helper.service/supervisor", "/system.slice/shapebox-node.service"} {
 		envelope.Cgroups = append(envelope.Cgroups, hostruntime.ResourceCgroup{Path: path, MemoryMax: "max", MemorySwapMax: "max"})
 	}
 	envelope.Cgroups[6].MemoryMax = "67108864"

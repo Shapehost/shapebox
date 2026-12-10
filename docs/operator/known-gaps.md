@@ -31,8 +31,8 @@ record.
 
 | Gap | Evidence |
 | --- | --- |
-| The shipped control-plane unit (`share/systemd/agents-cloud-control-plane.service`) is installed by hand: no command copies the binary, configuration or unit, and no installer journal or replay covers them. The unit has only static checks: source tests, plus `systemd-analyze verify` (no warnings) and `systemd-analyze security` (exposure 1.4) with Debian 13's systemd, not Ubuntu 24.04's. It has not been started on an installed host. | `packaging/systemd/`, [install](install.md#control-plane-service-unit) |
-| The node `agents-cloud` account (UID/GID 61002) must be provisioned by hand. The installer only verifies it. The control-plane `agents-cloud-cp` account has a shipped `sysusers.d` file, but nothing applies it. | `internal/serviceinstall/account.go`, `packaging/sysusers.d/` |
+| The shipped control-plane unit (`share/systemd/shapebox-control-plane.service`) is installed by hand: no command copies the binary, configuration or unit, and no installer journal or replay covers them. The unit has only static checks: source tests, plus `systemd-analyze verify` (no warnings) and `systemd-analyze security` (exposure 1.4) with Debian 13's systemd, not Ubuntu 24.04's. It has not been started on an installed host. | `packaging/systemd/`, [install](install.md#control-plane-service-unit) |
+| The node `shapebox` account (UID/GID 61002) must be provisioned by hand. The installer only verifies it. The control-plane `shapebox-cp` account has a shipped `sysusers.d` file, but nothing applies it. | `internal/serviceinstall/account.go`, `packaging/sysusers.d/` |
 | Fresh persistent-install workflow qualification is pending, and native amd64 runtime is unqualified. | [linux-user-workflow](../runbooks/linux-user-workflow.md), tracker M1-03 |
 
 ## Upgrade and maintenance
@@ -108,7 +108,7 @@ with unit and PostgreSQL tests, not installed-host evidence.
 | --- | --- |
 | `control-plane-recovery` was not in the release archive. | The archive ships it with its own SBOM and notices coverage ([install](install.md#1-verify-the-signed-release)). |
 | No product command generated the execution signing key or derived its public key. | `shapebox execution-key-init` and `shapebox execution-key-public` ([install](install.md#execution-signing-key)). |
-| No shipped control-plane service unit. | `share/systemd/agents-cloud-control-plane.service` and an optional `share/sysusers.d` account file ([install](install.md#control-plane-service-unit)). |
+| No shipped control-plane service unit. | `share/systemd/shapebox-control-plane.service` and an optional `share/sysusers.d` account file ([install](install.md#control-plane-service-unit)). |
 | Enrollment tickets could not be cancelled. | `shapebox user enrollment-ticket-cancel`, `POST /v1/node-enrollments/{id}/cancel` ([nodes](nodes.md#cancelling-a-ticket)). |
 | Node inventory failed above 1,000 nodes. | Cursor pagination: `GET /v1/nodes?limit=N&after=ID`, and `shapebox user nodes` follows it ([nodes](nodes.md#inventory)). |
 | Node revocation had no `shapebox` subcommand. | `shapebox user node-revoke --node ID --confirm ID` ([nodes](nodes.md#revocation)). |

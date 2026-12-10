@@ -97,7 +97,7 @@ func TestScheduledBackupCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	root, metricsDir := privateDir(t), privateDir(t)
-	textfile := filepath.Join(metricsDir, "agents_cloud_backup.prom")
+	textfile := filepath.Join(metricsDir, "shapebox_backup.prom")
 	sc := ScheduleConfig{Version: 1, ServerConfig: serverConfig, BackupRoot: root, PostgresBin: pgBin, VerifyDatabaseURLFile: verifyURL,
 		MetricsTextfile: textfile, Timeout: "10m", Retention: RetentionPolicy{Daily: 1, Weekly: 0, MaxTotalBytes: 1 << 30}}
 	before := scratchDatabases(t, admin)

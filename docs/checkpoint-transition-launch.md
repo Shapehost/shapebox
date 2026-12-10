@@ -349,7 +349,7 @@ The trusted helper config uses:
     "version": 2,
     "historical_helper_sha256": "EXACT_INSTALLED_SOURCE_BINARY_SHA256",
     "historical_provenance_sha256": "",
-    "historical_helper_path": "/opt/agents-cloud-services/releases/EXACT_INSTALLED_SOURCE_BINARY_SHA256/node-agent",
+    "historical_helper_path": "/opt/shapebox-services/releases/EXACT_INSTALLED_SOURCE_BINARY_SHA256/node-agent",
     "contract": "current-qualified-helper-before-start-v1"
   }
 }

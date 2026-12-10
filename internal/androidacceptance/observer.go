@@ -130,7 +130,7 @@ type Privilege struct {
 
 // helperCgroup is the helper's delegated cgroup for persistent runtimes
 // (scripts/lab/android_acceptance_observer.py HELPER_CGROUP_REL).
-const helperCgroup = "/system.slice/agents-cloud-helper.service/persistent/"
+const helperCgroup = "/system.slice/shapebox-helper.service/persistent/"
 
 // minRuntimeID is the lowest per-VM UID/GID a fleet may assign
 // (hostruntime.FleetLimits.Valid).

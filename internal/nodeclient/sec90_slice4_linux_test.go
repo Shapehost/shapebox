@@ -57,7 +57,7 @@ func sec90ReadBaseline(c *Client, want *hoststack.Baseline) error {
 }
 
 // sec90Trust is an enrolled node whose node-ca.pem lives in its own
-// directory (as an installed node's /etc/agents-cloud-services is apart
+// directory (as an installed node's /etc/shapebox-services is apart
 // from its state directory), with genuine descriptors of both directories
 // to reset the tool's writes between calls.
 type sec90Trust struct {

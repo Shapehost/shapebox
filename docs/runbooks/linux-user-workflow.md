@@ -31,13 +31,13 @@ Do not distribute its private key to nodes.
 The persistent control-plane service must enable the product transports used here:
 
 ```sh
-/opt/agents-cloud/bin/control-plane --config /etc/agents-cloud/control-plane.json \
+/opt/shapebox/bin/control-plane --config /etc/shapebox/control-plane.json \
   --terminal-relay --desktop-relay --file-stream-relay
 ```
 
 Use that command in the installation's reviewed service definition, retaining the
 owning account and secret-file permissions. The signed archive ships one such
-definition, `share/systemd/agents-cloud-control-plane.service`
+definition, `share/systemd/shapebox-control-plane.service`
 ([install](../operator/install.md#control-plane-service-unit)). A process that answers health requests
 without these flags does not provide terminal/desktop/file transport. Separate
 preview-domain configuration is optional and is not required for this workflow.
@@ -84,9 +84,9 @@ devices. These are documented prerequisites, not implicit formatting or adoption
 Plan and apply the reviewed configuration:
 
 ```sh
-shapebox node service-plan --config /etc/agents-cloud-input/services.json \
-  --output /etc/agents-cloud-input/service-plan.json
-shapebox node service-apply --plan /etc/agents-cloud-input/service-plan.json
+shapebox node service-plan --config /etc/shapebox-input/services.json \
+  --output /etc/shapebox-input/service-plan.json
+shapebox node service-apply --plan /etc/shapebox-input/service-plan.json
 ```
 
 Retain the installed node identity and journals. Do not run a second enrollment

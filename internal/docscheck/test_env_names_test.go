@@ -22,8 +22,9 @@ import (
 // TestTestEnvNamesAreShapebox reads every repository text file, the hosted CI
 // workflow included, except the records of the past and the historical lab
 // packages of §5 (testEnvSkipped). It refuses
-//   - an AGENTS_<NAME> token (an environment variable or its prefix), except
-//     the operator variables the on-host slice R8 renames (testEnvOperator);
+//   - an AGENTS_<NAME> token (an environment variable or its prefix); the
+//     operator variables of §4.4 are refused too since the on-host slice R8
+//     renamed them;
 //   - the database name agents_cloud_test, also inside a longer name;
 //   - the bucket marker agents-cloud-test-.
 //
@@ -48,10 +49,6 @@ var testEnvPatterns = []struct {
 	{"test database", regexp.MustCompile(`(?:^|[^A-Za-z0-9_]|\\[abfnrtv])(agents_cloud_test[A-Za-z0-9_]*)`), "shapebox_test"},
 	{"bucket marker", regexp.MustCompile(`(?:^|[^A-Za-z0-9_-]|\\[abfnrtv])(agents-cloud-test-)`), "shapebox-test-"},
 }
-
-// testEnvOperator are the operator variables of §4.4: rename slice R8 owns
-// them and its own guard refuses them once they are renamed.
-var testEnvOperator = regexp.MustCompile(`^AGENTS_(?:CLOUD_LOG_FORMAT|CLOUD_BACKUP_(?:ENTRY|NAME|SEALED|RECORD)|CONTROL_PLANE_IMAGE|POSTGRES_IMAGE|HTTPS_PORT|PLATFORM)$`)
 
 var testEnvSkipped = []string{
 	"docs/reports/", "docs/runbooks/m5-", "docs/design/rename-shapebox.md",
@@ -178,9 +175,6 @@ func checkTestEnvNames(files []wireFile) []string {
 		for _, p := range testEnvPatterns {
 			for _, m := range p.re.FindAllSubmatchIndex(f.body, -1) {
 				tok := string(f.body[m[2]:m[3]])
-				if p.name == "environment variable" && testEnvOperator.MatchString(tok) {
-					continue
-				}
 				if testEnvAllowed[f.path][tok] {
 					seen[f.path+"\x00"+tok] = true
 					continue
@@ -248,15 +242,14 @@ func TestTestEnvNameGuardRefuses(t *testing.T) {
 	}
 	if p := checkTestEnvNames(base(
 		wireFile{"internal/cprecovery/x_test.go", []byte(`os.Getenv("SHAPEBOX_TEST_DATABASE_URL") "shapebox_test" "shapebox-test-"`)},
-		// Records, historical packages and the R8 operator names are out of scope.
+		// Records and historical packages are out of scope.
 		wireFile{"docs/reports/x-2026-11-20.md", []byte("AGENTS_CLOUD_TEST_DATABASE_URL=… agents_cloud_test")},
 		wireFile{"internal/m3purge/x_test.go", []byte(`os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")`)},
 		wireFile{"scripts/lab/test_m5_x.py", []byte(`os.environ['AGENTS_CLOUD_G4_REAL_XFS']`)},
-		wireFile{"internal/telemetry/logging.go", []byte(`os.Getenv("AGENTS_CLOUD_LOG_FORMAT") "AGENTS_CLOUD_BACKUP_NAME" AGENTS_PLATFORM`)},
 		// Identifiers that only contain the old forms.
 		wireFile{"internal/x/x.go", []byte(`CODEX_AGENTS_X my_agents_cloud_test x-agents-cloud-test-y .agents-cloud-test`)},
 	)); len(p) != 0 {
-		t.Fatalf("a new, skipped, operator or embedded name was refused: %v", p)
+		t.Fatalf("a new, skipped or embedded name was refused: %v", p)
 	}
 	for name, c := range map[string]struct {
 		files []wireFile
@@ -269,6 +262,7 @@ func TestTestEnvNameGuardRefuses(t *testing.T) {
 		"bare prefix":         {base(wireFile{"internal/hostruntime/x_test.go", []byte(`os.Getenv("AGENTS_" + k)`)}), `"AGENTS_" is an old environment variable`},
 		"backup lookalike":    {base(wireFile{"internal/cprecovery/x_test.go", []byte(`os.Getenv("AGENTS_CLOUD_BACKUP_TEST_DIR")`)}), "AGENTS_CLOUD_BACKUP_TEST_DIR"},
 		"operator lookalike":  {base(wireFile{"internal/telemetry/x_test.go", []byte(`os.Getenv("AGENTS_CLOUD_LOG_FORMAT_TEST")`)}), "AGENTS_CLOUD_LOG_FORMAT_TEST"},
+		"operator name (R8)":  {base(wireFile{"internal/telemetry/logging.go", []byte(`os.Getenv("AGENTS_CLOUD_LOG_FORMAT")`)}), `"AGENTS_CLOUD_LOG_FORMAT" is an old environment variable`},
 		"shell":               {base(wireFile{"scripts/ci/x.sh", []byte(`exec env AGENTS_CLOUD_TRANSITION_GUARD_KERNEL_TEST=1 go test`)}), "AGENTS_CLOUD_TRANSITION_GUARD_KERNEL_TEST"},
 		"doc prefix":          {base(wireFile{"docs/operator/x.md", []byte("the `AGENTS_CLOUD_TEST_S3_*` endpoint")}), "AGENTS_CLOUD_TEST_S3_"},
 		"lab tool":            {base(wireFile{"scripts/lab/new_tool.py", []byte(`os.environ['AGENTS_CLOUD_TEST_DATABASE_URL']`)}), "scripts/lab/new_tool.py:1"},

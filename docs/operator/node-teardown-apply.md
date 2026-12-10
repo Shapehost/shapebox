@@ -17,7 +17,7 @@ to a **drained** failed installation:
 - it stops the node and helper units (and the network oneshot) through systemd and
   clears `failed` with `reset-failed`;
 - it requires the helper's delegated cgroup subtree to be unpopulated and
-  `/run/agents-cloud-helper` to be gone;
+  `/run/shapebox-helper` to be gone;
 - it rolls back managed forwarding through the product command, in the same boot
   only;
 - it **archives** every attributed object and deletes nothing;
@@ -26,7 +26,7 @@ to a **drained** failed installation:
 `shapebox node teardown-verify` repeats the receipt's checks and writes nothing.
 
 What T3 does not do: purge archived bytes (T6), remove kernel objects (T4 and T7),
-remove the `agents-cloud` account (Q3, retained), touch the runtime workspace (retained
+remove the `shapebox` account (Q3, retained), touch the runtime workspace (retained
 under Q1), or call the control plane (T5).
 
 ## 1. Before you start
@@ -107,7 +107,7 @@ What apply refuses, before it changes anything:
    oneshot, archives (the install journal last), `daemon-reload`.
 3. **Archive.** Each object is renamed with `renameat2(RENAME_NOREPLACE)` into the
    anchor of its root: `/etc`, `/opt`, `/var/lib` or `DATA`, each
-   `<root>/.agents-cloud-node-teardown-<plan_sha256>/`. Every anchor is root-owned
+   `<root>/.shapebox-node-teardown-<plan_sha256>/`. Every anchor is root-owned
    `0700` with an `.owner.json` record. The archived name is `NNN-<basename>`, so
    inodes and bytes are kept. An object on another mount than its root is refused
    (`cross_filesystem_archive`, by `statx` mount ID), and so is a mount at or below an
@@ -172,7 +172,7 @@ It checks:
 - every archived object: absent at its old path and present at its new path with the
   same identity;
 - every planned unit: `not-found` and `inactive`;
-- `/run/agents-cloud-helper`: absent.
+- `/run/shapebox-helper`: absent.
 
 It writes nothing, so another operator can run it. `"status": "verified"`, or
 `"failed"` with `problems[]` naming the objects.

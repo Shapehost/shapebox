@@ -180,7 +180,7 @@ func newUnpinnedFixture(t *testing.T) *unpinnedFixture {
 	if e = os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), []byte(fmt.Sprintf("%d\n", os.Getpid())), 0644); e != nil {
 		t.Fatal(e)
 	}
-	f.h = &unpinnedHost{t: t, id: id, nsPath: nsPath, outer: &poolLink{Name: "acpo" + id[:10], Index: 7, Alias: "agents-cloud:" + id}, table: 5, nsLinks: []string{"lo", "acpi" + id[:10], "tap0"}, nsTable: true}
+	f.h = &unpinnedHost{t: t, id: id, nsPath: nsPath, outer: &poolLink{Name: "acpo" + id[:10], Index: 7, Alias: "shapebox:" + id}, table: 5, nsLinks: []string{"lo", "acpi" + id[:10], "tap0"}, nsTable: true}
 	f.k = unpinnedKernel{exec: f.h.exec, cgroupRoot: filepath.Join(base, "cg"), legacyCgroupRoot: filepath.Join(base, "legacy"), netnsDir: filepath.Join(base, "netns"),
 		namespace: func(_ context.Context, file *os.File, identity ObjectIdentity, name string) error {
 			f.h.namespaceCalls++
@@ -484,14 +484,14 @@ func TestN3HelperCgroupProcsRequiresSupervisorLeaf(t *testing.T) {
 // TestN3HelperSupervisorMember: the membership rule on the exact text an
 // installed helper reads (the test process cannot join the real leaf).
 func TestN3HelperSupervisorMember(t *testing.T) {
-	leaf := "0::/system.slice/agents-cloud-helper.service/supervisor"
+	leaf := "0::/system.slice/shapebox-helper.service/supervisor"
 	if !helperSupervisorMember(leaf+"\n") || !helperSupervisorMember(leaf) {
 		t.Fatal("the installed helper's own membership refused")
 	}
 	for _, raw := range []string{
 		"",
 		"0::/\n",
-		"0::/system.slice/agents-cloud-helper.service\n",
+		"0::/system.slice/shapebox-helper.service\n",
 		leaf + "/x\n",
 		leaf + "x\n",
 		"0::/system.slice/other.service/supervisor\n",

@@ -31,17 +31,19 @@ type Case struct {
 
 // Golden command hashes. They pin the typed SHA256() canonicalization of each
 // fixture; update them only together with a deliberate hash-format change.
+// The on-host rename (rename slice R8) changed the helper cgroup paths the
+// fixtures' evidence binds, so all ten were re-measured with it.
 var golden = map[string]string{
-	"resume-retirement":               "08cdb0674d2de2fd435248cbdf4f321234c4a9d6da2a1427c4d9f1c36cbbbba3",
-	"resume-disposal":                 "2412450e84f8398eeb60e86c72b9f1273a68597585560f86b9825bf684ec4dd5",
-	"transition-resume":               "4a52024859e02ace68beded10429086ec74988db8066ddc73ee04345a4dbdd01",
-	"transition-collect":              "4862beb45df1c189f1dc5f4575f6882af141a93ef7a660fa2172417942e3a15f",
-	"transition-cleanup":              "a01ef1a9791cb05f70b5676ac7299157138ea9bf5329e91111640477952cc07b",
-	"transition-terminal":             "b4753bf5c1f15e074930127e43e7d9494d82f8f80bd5269c8df25de2fd236c43",
-	"transition-ambiguous":            "5bd1db6ba7447363c0ba2ff12287b372cc2f58969eeacffab37610d14dc2490f",
-	"transition-disposal":             "d40a7f856cea158b379cc1f3209426156eaa5fe65fb94bb665f9fe1c43be9369",
-	"transition-ambiguous-disposal":   "9a8e4f084e21c8f2c201ada8da3968d78b2f32535ddd90ecf0e174a983a45627",
-	"transition-predecessor-disposal": "5357cde79ab01e15688080dd80cb2cd26c1fe146ffc3c314c3226ddcc801e9fb",
+	"resume-retirement":               "6355d13ccd24e488c88d5662face3911a73dab931e3620af2babbb80f5887e59",
+	"resume-disposal":                 "44d54c29d3e89fe4db7194f699fec3ab6fa7b090ae383146cbd185375c68a0bf",
+	"transition-resume":               "4bca4861e4d90ecdc14835fd726233eae070433c75c420a4a8b87ad5a03d8ee5",
+	"transition-collect":              "a0ffc8f06a9d41496d98904110de2d7735c2925338707655b6dcbaa632ae5a73",
+	"transition-cleanup":              "094a12dcfa6602151ed8159de2076d82928cf9692c506df20ff9b9cb35540878",
+	"transition-terminal":             "1649dd177b2d2d92c86c50571a2774f8643949b726bfcf0989c773e72845bf54",
+	"transition-ambiguous":            "e1781e8a4cbf6000b5ef2cf292f5f6e6716be786f6c16f61c86da7123f54f877",
+	"transition-disposal":             "61b4d8f11e47f9673a4c12af05c5d0012004ec17c95f18560109780d58adb6ba",
+	"transition-ambiguous-disposal":   "b0258728f8b42279ebeffefc0e947a7a66310fdd3486edcd4ac32962cc4e5767",
+	"transition-predecessor-disposal": "d204edf9f467b77a6231c786052784b735778b5a4b5de73914174edfec993e44",
 }
 
 func response(field string, v any) []byte {

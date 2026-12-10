@@ -68,7 +68,7 @@ func TestForwardingExceptHeldOnTheKernel(t *testing.T) {
 		return s
 	}
 	// A container namespace inherits the VM's forwarding; start from a boot
-	// that does not forward, as lab02's did before agents-cloud-network.
+	// that does not forward, as lab02's did before its network unit ran.
 	if s := observe(); s.Values["ip_forward"] == 1 {
 		if e := io.Write("ip_forward", 0); e != nil {
 			t.Fatal(e)

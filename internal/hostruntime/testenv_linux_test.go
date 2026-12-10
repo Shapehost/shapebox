@@ -222,7 +222,7 @@ func requireRoot(t testing.TB, why string) {
 // transaction lock, which lives in root-owned /run.
 func requirePoolTransactionLock(t testing.TB) {
 	t.Helper()
-	requireRoot(t, "persistent network setup takes the transaction lock /run/agents-cloud-helper-network.lock, which only root can create")
+	requireRoot(t, "persistent network setup takes the transaction lock /run/shapebox-helper-network.lock, which only root can create")
 }
 
 // requireRootOwnedNamespace skips a fixture whose verifier reads through the

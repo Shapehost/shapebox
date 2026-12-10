@@ -38,9 +38,9 @@ var nonOwnerLockSites = map[string]string{
 	"internal/androidorientation/store_linux.go:Store.lock": "Android orientation state file",
 	"internal/androidruntime/startup_linux.go:Run":          "Android runtime startup lock file",
 	// OPS-03 scheduled control-plane backup (control-plane-recovery
-	// scheduled-backup, agents-cloud-cp, control-plane host): single-writer
+	// scheduled-backup, shapebox-cp, control-plane host): single-writer
 	// lock on <backup root>/.lock after guardBackupRoot proves a 0700 root
-	// owned by the job's user; the unit makes /var/lib/agents-cloud-node
+	// owned by the job's user; the unit makes /var/lib/shapebox-node
 	// inaccessible. Never a node owner workspace.
 	"internal/cprecovery/schedule.go:lockRoot":       "scheduled backup root single-writer lock (own StateDirectory), not a workspace",
 	"internal/d03teardown/platform_unix.go:lockFile": "d03 teardown tool state file",
@@ -71,7 +71,7 @@ var persistentLockArgs = map[string]bool{"dir": true, "f.dir": true}
 // classifiedLockPathArgs pins the path argument of classified lock wrappers
 // that take one, so a classification cannot be reused for an owner workspace.
 var classifiedLockPathArgs = map[string]map[string]bool{
-	"checkpointProbePoolLock": {`"/run/agents-cloud-helper-network.lock"`: true},
+	"checkpointProbePoolLock": {`"/run/shapebox-helper-network.lock"`: true},
 }
 
 // lockPrimitiveNames are lock calls that must never escape as values.

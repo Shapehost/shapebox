@@ -1,44 +1,44 @@
 # Reviewed scheduled control-plane backup (OPS-03), shipped in the signed release
-# archive (share/systemd/agents-cloud-control-plane-backup.service) together with
+# archive (share/systemd/shapebox-control-plane-backup.service) together with
 # its timer. Installing and enabling them is an explicit operator step; nothing in
 # the product copies, enables or starts these units.
 #
 # One run: control-plane-recovery scheduled-backup takes a consistent backup into a
-# new entry under /var/lib/agents-cloud-backup, checks its digests, restores it into
+# new entry under /var/lib/shapebox-backup, checks its digests, restores it into
 # a random scratch database and compares the inventory, seals it when an encryption
 # key is configured, writes the verification record, runs the optional off-site
 # hook, applies bounded retention and rewrites status.json and the optional metrics
 # textfile. See docs/runbooks/control-plane-backup-schedule.md.
 #
 # Expected layout (in addition to the control-plane service's):
-#   /etc/agents-cloud/backup.json               schedule configuration, root-owned
+#   /etc/shapebox/backup.json               schedule configuration, root-owned
 #                                               0644 (paths and bounds only)
-#   /etc/agents-cloud/backup-verify.url         scratch-server URL (role may CREATE
-#                                               DATABASE), owned by agents-cloud-cp, 0600
-#   /etc/agents-cloud/backup.key                optional backup encryption key,
-#                                               owned by agents-cloud-cp, 0600
-#   /var/lib/agents-cloud-backup                created by StateDirectory= below, 0700
-#   /var/lib/agents-cloud-backup-metrics        optional textfile directory, created
+#   /etc/shapebox/backup-verify.url         scratch-server URL (role may CREATE
+#                                               DATABASE), owned by shapebox-cp, 0600
+#   /etc/shapebox/backup.key                optional backup encryption key,
+#                                               owned by shapebox-cp, 0600
+#   /var/lib/shapebox-backup                created by StateDirectory= below, 0700
+#   /var/lib/shapebox-backup-metrics        optional textfile directory, created
 #                                               by the operator, owned by
-#                                               agents-cloud-cp, 0755
+#                                               shapebox-cp, 0755
 # The job runs as the control-plane account because the database URL file and the
 # authority key files must be owned by the user that reads them.
 [Unit]
-Description=Agents Cloud scheduled control-plane backup
+Description=Shapebox scheduled control-plane backup
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=agents-cloud-cp
-Group=agents-cloud-cp
-ExecStart=/opt/agents-cloud/bin/control-plane-recovery scheduled-backup --schedule /etc/agents-cloud/backup.json
+User=shapebox-cp
+Group=shapebox-cp
+ExecStart=/opt/shapebox/bin/control-plane-recovery scheduled-backup --schedule /etc/shapebox/backup.json
 UMask=0077
 # Bounded by the schedule's own "timeout" (default 1h); this is the outer limit.
 TimeoutStartSec=2h
 Nice=10
 IOSchedulingClass=idle
-StateDirectory=agents-cloud-backup
+StateDirectory=shapebox-backup
 StateDirectoryMode=0700
 
 NoNewPrivileges=yes
@@ -52,8 +52,8 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectProc=invisible
 ProcSubset=pid
-ReadWritePaths=-/var/lib/agents-cloud-backup-metrics
-InaccessiblePaths=-/etc/agents-cloud-services -/var/lib/agents-cloud-node -/run/agents-cloud-helper
+ReadWritePaths=-/var/lib/shapebox-backup-metrics
+InaccessiblePaths=-/etc/shapebox-services -/var/lib/shapebox-node -/run/shapebox-helper
 
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

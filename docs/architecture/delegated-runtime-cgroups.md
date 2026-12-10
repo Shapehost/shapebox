@@ -2,7 +2,7 @@
 
 Status: two consecutive complete nested-lab runs passed; see the [verification report](../reports/m1-delegated-runtime-cgroups-2026-11-11.md). This addresses repeated loss of manually prepared root controller delegation after the isolated VM reboot. It does not establish reboot acceptance or production readiness yet.
 
-The supported profile declares `cgroup_root: /sys/fs/cgroup/system.slice/agents-cloud-helper.service`. The helper unit requests `Delegate=cpu memory pids`. Planning accepts this exact future path before installation; actual startup verifies systemd delegation, effective controllers and its own cgroup membership. The helper moves only its own PID into its `supervisor` child, then enables controllers in its owned root and `smoke`/`persistent` children. It never moves unrelated processes or writes arbitrary host cgroup roots.
+The supported profile declares `cgroup_root: /sys/fs/cgroup/system.slice/shapebox-helper.service`. The helper unit requests `Delegate=cpu memory pids`. Planning accepts this exact future path before installation; actual startup verifies systemd delegation, effective controllers and its own cgroup membership. The helper moves only its own PID into its `supervisor` child, then enables controllers in its owned root and `smoke`/`persistent` children. It never moves unrelated processes or writes arbitrary host cgroup roots.
 
 The helper creates each owned runtime leaf, writes and reads back its fixed CPU, memory and PID limits, then binds `Cmd.Start` atomically to the leaf using Go `SysProcAttr.UseCgroupFD` (`clone3`). The pinned jailer receives no cgroup flags. Unsupported `clone3` fails closed; there is no launch-then-move fallback.
 

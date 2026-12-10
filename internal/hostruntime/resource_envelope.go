@@ -25,7 +25,7 @@ type ResourceCgroup struct {
 	MemorySwapMax string `json:"memory_swap_max"`
 }
 
-const resourceNodeCgroup = "/system.slice/agents-cloud-node.service"
+const resourceNodeCgroup = "/system.slice/shapebox-node.service"
 
 var resourceCgroupPaths = []string{"/", "/system.slice", delegatedCgroupRelative, delegatedCgroupRelative + "/persistent", delegatedCgroupRelative + "/smoke", delegatedCgroupRelative + "/supervisor", resourceNodeCgroup}
 

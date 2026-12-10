@@ -75,7 +75,7 @@ func (f *nodeFixture) addVM(n int) {
 	f.netnsLink(fmt.Sprint(100+n), 4026532000+n)
 	f.file(fmt.Sprintf("sys/class/net/tap%d/tun_flags", n), "0x1002\n")
 	f.dir(fmt.Sprintf("sys/fs/cgroup/agents-cloud/vm%d/vmm", n))
-	f.file(fmt.Sprintf("sys/block/loop%d/loop/backing_file", n), fmt.Sprintf("/var/lib/agents-cloud/vm%d/root.ext4\n", n))
+	f.file(fmt.Sprintf("sys/block/loop%d/loop/backing_file", n), fmt.Sprintf("/var/lib/shapebox/vm%d/root.ext4\n", n))
 	f.file(fmt.Sprintf("sys/block/dm-%d/dm/name", n), fmt.Sprintf("vm%d-root\n", n))
 	b, _ := os.ReadFile(filepath.Join(f.root, "proc/self/mountinfo"))
 	f.file("proc/self/mountinfo", string(b)+fmt.Sprintf("%d 25 0:4 net:[%d] /run/netns/vm%d rw shared:5 - nsfs nsfs rw\n", 200+n, 4026532000+n, n))
@@ -92,7 +92,7 @@ func TestCollectInventoryReadsEveryKind(t *testing.T) {
 		KindNetns:  {"inode:4026531840", "inode:4026532001", "name:vm1"},
 		KindTap:    {"tap1"},
 		KindCgroup: {"agents-cloud", "agents-cloud/vm1", "agents-cloud/vm1/vmm", "system.slice", "system.slice/node-agent.service"},
-		KindLoop:   {"loop1=/var/lib/agents-cloud/vm1/root.ext4"},
+		KindLoop:   {"loop1=/var/lib/shapebox/vm1/root.ext4"},
 		KindDM:     {"dm-1=vm1-root"},
 		KindMount:  {"/ ext4 /dev/sda1", "/proc proc proc", "/run/netns/vm1 nsfs nsfs"},
 	}
@@ -161,7 +161,7 @@ func TestCompareInventoriesTyped(t *testing.T) {
 		KindNetns:  {"inode:4026532003", "name:vm3"},
 		KindTap:    {"tap3"},
 		KindCgroup: {"agents-cloud/vm3", "agents-cloud/vm3/vmm"},
-		KindLoop:   {"loop3=/var/lib/agents-cloud/vm3/root.ext4"},
+		KindLoop:   {"loop3=/var/lib/shapebox/vm3/root.ext4"},
 		KindDM:     {"dm-3=vm3-root"},
 		KindMount:  {"/run/netns/vm3 nsfs nsfs"},
 	}

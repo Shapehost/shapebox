@@ -137,7 +137,7 @@ func restoreList(ctx context.Context, t tools, v VerifiedBackup) (string, func()
 	if v.Manifest.Source.Schema != "public" {
 		return "", none, nil
 	}
-	dir, err := os.MkdirTemp("", "agents-cloud-restore-list-")
+	dir, err := os.MkdirTemp("", "shapebox-restore-list-")
 	if err != nil {
 		return "", none, errors.New("restore list directory unavailable")
 	}

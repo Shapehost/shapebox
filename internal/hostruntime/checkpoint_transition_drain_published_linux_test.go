@@ -101,11 +101,11 @@ func TestPublishedTransitionDrainWriter(t *testing.T) {
 	p.Workspace = filepath.Join(out, publishedDrainRootName)
 	p.Version = 1
 	for i, a := range []*Artifact{&p.Firecracker, &p.Jailer, &p.Kernel, &p.RootFS, &p.DataDisk} {
-		a.Path = "/opt/agents-cloud/fixture-artifacts/" + strconv.Itoa(i)
+		a.Path = "/opt/shapebox/fixture-artifacts/" + strconv.Itoa(i)
 	}
 	if p.Initrd != nil {
 		initrd := *p.Initrd
-		initrd.Path = "/opt/agents-cloud/fixture-artifacts/initrd"
+		initrd.Path = "/opt/shapebox/fixture-artifacts/initrd"
 		p.Initrd = &initrd
 	}
 	if err = os.MkdirAll(filepath.Join(p.Workspace, "fleet"), 0700); err != nil {

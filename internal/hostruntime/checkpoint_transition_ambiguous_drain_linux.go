@@ -18,7 +18,7 @@ func transitionAmbiguousDisposeResources(ctx context.Context, p Profile, c Trans
 	if _, err := transitionOwnedProcessesAbsent(ctx, "/proc", prepared.RuntimeUID); err != nil {
 		return err
 	}
-	lock, err := checkpointProbePoolLock("/run/agents-cloud-helper-network.lock")
+	lock, err := checkpointProbePoolLock("/run/shapebox-helper-network.lock")
 	if err != nil {
 		return err
 	}

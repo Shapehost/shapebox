@@ -69,7 +69,7 @@ note), which are against `fadaabd2`.
 10. [Lab drill checklist](#lab-drill-checklist)
 
 Placeholders: `CONFIG` is the control-plane configuration
-(`/etc/agents-cloud/control-plane.json` with the reviewed unit,
+(`/etc/shapebox/control-plane.json` with the reviewed unit,
 [install](../operator/install.md#control-plane-service-unit)). `OLD_CA` is its
 current `node_ca_cert_file`. `NEW_DIR` is the new issuer directory. `DATA` is
 a node's installer `data_dir`. `ORIGIN`, `CA` and `PROFILE` are the
@@ -148,8 +148,8 @@ Take a verified metadata backup, the rollback point for the database
 ([scheduled backups](control-plane-backup-schedule.md#run-once-and-check)):
 
 ```sh
-systemctl start agents-cloud-control-plane-backup.service
-sudo -u agents-cloud-cp cat /var/lib/agents-cloud-backup/status.json   # "success": true
+systemctl start shapebox-control-plane-backup.service
+sudo -u shapebox-cp cat /var/lib/shapebox-backup/status.json   # "success": true
 ```
 
 Or take a manual `control-plane-recovery backup --config CONFIG --output … --postgres-bin …`
@@ -172,7 +172,7 @@ cp -p CONFIG CONFIG.pre-ops36
 
 ```sh
 shapebox node-ca-init --directory NEW_DIR
-chown -R agents-cloud-cp:agents-cloud-cp NEW_DIR
+chown -R shapebox-cp:shapebox-cp NEW_DIR
 ```
 
 `node-ca-init` takes `--directory`, an absolute path that must not exist, and
@@ -376,8 +376,8 @@ recorded, for each one that has not, that you accept what happens to it below.
 
    ```sh
    cp -p CONFIG.ops36 CONFIG
-   systemctl restart agents-cloud-control-plane.service
-   journalctl -u agents-cloud-control-plane.service -n 50
+   systemctl restart shapebox-control-plane.service
+   journalctl -u shapebox-control-plane.service -n 50
    ```
 
    A refused verify-only CA stops startup. A field-level problem (two entries,
@@ -462,7 +462,7 @@ recorded, for each one that has not, that you accept what happens to it below.
    the bundle against it:
 
    ```sh
-   systemctl start agents-cloud-control-plane-backup.service
+   systemctl start shapebox-control-plane-backup.service
    control-plane-recovery verify-key-bundle --backup B1 --keys NEW_BUNDLE --wrapping-key WRAP   # in custody
    ```
 
@@ -483,8 +483,8 @@ procedure, made concrete.
 As root on the host:
 
 ```sh
-systemctl stop agents-cloud-node.service agents-cloud-helper.service
-systemctl disable agents-cloud-node.service agents-cloud-helper.service   # if the plan enabled them
+systemctl stop shapebox-node.service shapebox-helper.service
+systemctl disable shapebox-node.service shapebox-helper.service   # if the plan enabled them
 ```
 
 With managed IPv4 forwarding, roll it back while the services are inactive and
@@ -492,10 +492,10 @@ With managed IPv4 forwarding, roll it back while the services are inactive and
 ([managed forwarding](../operator/uninstall.md#managed-ipv4-forwarding)):
 
 ```sh
-shapebox node network-recover --config /etc/agents-cloud-services/network.json
+shapebox node network-recover --config /etc/shapebox-services/network.json
 # {"status":"rolled_back","scope":"owned_same_boot_forwarding"}
-systemctl stop agents-cloud-network.service
-systemctl is-active agents-cloud-network.service    # must print: inactive
+systemctl stop shapebox-network.service
+systemctl is-active shapebox-network.service    # must print: inactive
 ```
 
 `network-recover` takes only `--config` (`cmd/shapebox/services.go:28-35`). After a
@@ -521,13 +521,13 @@ refuses any of these paths ([what apply does](../operator/install.md#what-apply-
 ```sh
 OLD=OLD_NODE_ID
 install -d -m 0700 /root/ops36-$OLD DATA/ops36-$OLD
-mv /etc/systemd/system/agents-cloud-node.service /etc/systemd/system/agents-cloud-helper.service /root/ops36-$OLD/
-mv /etc/systemd/system/agents-cloud-network.service /root/ops36-$OLD/    # managed forwarding only
-mv /etc/agents-cloud-services /root/ops36-$OLD/etc-agents-cloud-services
-mv /opt/agents-cloud-services /root/ops36-$OLD/opt-agents-cloud-services
+mv /etc/systemd/system/shapebox-node.service /etc/systemd/system/shapebox-helper.service /root/ops36-$OLD/
+mv /etc/systemd/system/shapebox-network.service /root/ops36-$OLD/    # managed forwarding only
+mv /etc/shapebox-services /root/ops36-$OLD/etc-shapebox-services
+mv /opt/shapebox-services /root/ops36-$OLD/opt-shapebox-services
 mv DATA/service-install DATA/service-agent DATA/ops36-$OLD/
 mv DATA/service-network DATA/ops36-$OLD/                                 # managed forwarding only
-rmdir /var/lib/agents-cloud-node        # the empty bind target; rmdir refuses if it is not empty
+rmdir /var/lib/shapebox-node        # the empty bind target; rmdir refuses if it is not empty
 systemctl daemon-reload
 ```
 
@@ -540,12 +540,12 @@ because the identity binds the old CA file's hash
 refusals before it moved the directory.
 `DATA/service-install` must go too: while it exists, apply replays the old
 plan instead of installing (`internal/serviceinstall/apply.go:151-152`).
-`/run/agents-cloud-helper` must be absent after the helper stopped. If it is
+`/run/shapebox-helper` must be absent after the helper stopped. If it is
 still there, inspect it before you go on. The archive holds the revoked
 node's private key. Destroy it by your custody rules once [§5.4](#54-verify-the-host)
 has passed. **Check:** `systemctl show -p LoadState,ActiveState` for
-`agents-cloud-node.service`, `agents-cloud-helper.service` and, with managed
-forwarding, `agents-cloud-network.service` prints `LoadState=not-found` and
+`shapebox-node.service`, `shapebox-helper.service` and, with managed
+forwarding, `shapebox-network.service` prints `LoadState=not-found` and
 `ActiveState=inactive` for each. `service-apply` refuses a unit that is still
 loaded (`internal/serviceinstall/apply.go:173-178`, `:186-193`); it does not
 check that a not-found unit is inactive, which is why the network unit must be
@@ -605,9 +605,9 @@ it, not with the node CA ([design](../design/authority-key-rotation.md) §1.2).
 ### 5.3 Plan, check the plan, apply
 
 ```sh
-shapebox node service-plan --config /etc/agents-cloud-input/services.json --output /etc/agents-cloud-input/service-plan-ops36.json
-jq -r .node_ca.sha256 /etc/agents-cloud-input/service-plan-ops36.json   # must equal: sha256sum NEW_DIR/ca.pem
-shapebox node service-apply --plan /etc/agents-cloud-input/service-plan-ops36.json
+shapebox node service-plan --config /etc/shapebox-input/services.json --output /etc/shapebox-input/service-plan-ops36.json
+jq -r .node_ca.sha256 /etc/shapebox-input/service-plan-ops36.json   # must equal: sha256sum NEW_DIR/ca.pem
+shapebox node service-apply --plan /etc/shapebox-input/service-plan-ops36.json
 ```
 
 `service-plan` takes `--config` and a new `--output`, and `service-apply`
@@ -882,9 +882,9 @@ digest, journal ranges, and the metrics named on this page.
 - [ ] B1: new bundle exported, `verify-key-bundle` passes, and the manifest
       names the new CA.
 - [ ] [§5.1](#51-tear-the-old-installation-down): forwarding rollback output
-      on the same boot, `agents-cloud-network.service` inactive before the
+      on the same boot, `shapebox-network.service` inactive before the
       archive, the archive listing, and the units not found. After the new
-      helper starts, `agents-cloud-network.service` is `active (exited)` from
+      helper starts, `shapebox-network.service` is `active (exited)` from
       the **new** unit and forwarding is prepared again.
 - [ ] The old identity's records: confirm what §5.1 reads from the source.
       With the same smoke profile, the new helper opens the drained workspace

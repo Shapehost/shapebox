@@ -43,15 +43,15 @@ removes them:
 
 | Path | Notes |
 | --- | --- |
-| `/etc/systemd/system/agents-cloud-{helper,node}.service` (and `agents-cloud-network.service` with managed forwarding) | Plus enablement links if `enable_service: true` |
-| `/etc/agents-cloud-services/` | Generated configuration, pinned trust, ticket and optional runtime trust and publication credentials |
-| `/opt/agents-cloud-services/releases/<sha256>/node-agent` | Pinned agent binary |
+| `/etc/systemd/system/shapebox-{helper,node}.service` (and `shapebox-network.service` with managed forwarding) | Plus enablement links if `enable_service: true` |
+| `/etc/shapebox-services/` | Generated configuration, pinned trust, ticket and optional runtime trust and publication credentials |
+| `/opt/shapebox-services/releases/<sha256>/node-agent` | Pinned agent binary |
 | `DATA/service-install/` | Install journal (`intent.json`, `complete.json`) |
 | `DATA/service-agent/` | Node identity, sequence and command journals, owned by UID 61002 |
 | `DATA/service-network/` | Forwarding journal (managed forwarding only) |
-| `/var/lib/agents-cloud-node` | Empty bind target |
+| `/var/lib/shapebox-node` | Empty bind target |
 
-The installer never creates or deletes the `agents-cloud` account. It never
+The installer never creates or deletes the `shapebox` account. It never
 formats, partitions or mounts storage. A preflight `storage.filesystem` finding
 says "no format or mount attempted". Data on the XFS data directory outside these
 paths is not the installer's.
@@ -61,7 +61,7 @@ paths is not the installer's.
 The one reversible installer change has an explicit command:
 
 ```sh
-shapebox node network-recover --config /etc/agents-cloud-services/network.json
+shapebox node network-recover --config /etc/shapebox-services/network.json
 ```
 
 It requires the node and helper services to be inactive, and the **same boot**

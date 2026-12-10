@@ -77,10 +77,10 @@ func TestPlanExclusivePrivateAndBounded(t *testing.T) {
 	}
 }
 func TestAccountPolicyRejectsPrivilegeAndIdentityDrift(t *testing.T) {
-	passwd := "agents-cloud:x:61002:61002::/nonexistent:/usr/sbin/nologin"
-	group := "agents-cloud:x:61002:"
-	groups := "agents-cloud 61002"
-	for _, membership := range []string{groups, "agents-cloud         \n"} {
+	passwd := "shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin"
+	group := "shapebox:x:61002:"
+	groups := "shapebox 61002"
+	for _, membership := range []string{groups, "shapebox         \n"} {
 		if a, e := parseAccount(passwd, group, membership); e != nil || a != requiredAccount {
 			t.Fatal(a, e)
 		}
@@ -93,7 +93,7 @@ func TestAccountPolicyRejectsPrivilegeAndIdentityDrift(t *testing.T) {
 }
 func TestSplitUnitsKeepCredentialsAndStateBoundaries(t *testing.T) {
 	p := fixturePlan()
-	for _, text := range []string{"User=61002", "Group=61002", "LoadCredential=node.json:/etc/agents-cloud-services/node.json", "LoadCredential=ticket:/etc/agents-cloud-services/ticket", "BindPaths=" + p.Config.Installer.DataDir + "/service-agent:/var/lib/agents-cloud-node", "CapabilityBoundingSet=\n", "NoNewPrivileges=yes"} {
+	for _, text := range []string{"User=61002", "Group=61002", "LoadCredential=node.json:/etc/shapebox-services/node.json", "LoadCredential=ticket:/etc/shapebox-services/ticket", "BindPaths=" + p.Config.Installer.DataDir + "/service-agent:/var/lib/shapebox-node", "CapabilityBoundingSet=\n", "NoNewPrivileges=yes"} {
 		if !strings.Contains(p.NodeUnit, text) {
 			t.Fatal("missing node isolation", text)
 		}
@@ -108,7 +108,7 @@ func TestSplitUnitsKeepCredentialsAndStateBoundaries(t *testing.T) {
 	}
 }
 func TestSystemctlScopeRejectsArbitraryActions(t *testing.T) {
-	for _, tc := range []struct{ action, unit string }{{"restart", "agents-cloud-node.service"}, {"start", "ssh.service"}, {"enable", "../other.service"}} {
+	for _, tc := range []struct{ action, unit string }{{"restart", "shapebox-node.service"}, {"start", "ssh.service"}, {"enable", "../other.service"}} {
 		if e := runSystemctl(context.Background(), tc.action, tc.unit); e == nil {
 			t.Fatal("accepted arbitrary service action")
 		}

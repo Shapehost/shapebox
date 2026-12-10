@@ -261,10 +261,10 @@ func (k unpinnedKernel) observe(ctx context.Context, p Profile, id string, a unp
 			return o, ErrRecoveryRequired
 		}
 		if o.outer != nil {
-			if o.outer.Alias != "" && o.outer.Alias != "agents-cloud:"+id {
+			if o.outer.Alias != "" && o.outer.Alias != HostLinkAliasPrefix+id {
 				return o, ErrRecoveryRequired
 			}
-			if o.entry.Active && (o.outer.Index != o.entry.Claim.HostIfIndex || o.outer.Alias != "agents-cloud:"+id) {
+			if o.entry.Active && (o.outer.Index != o.entry.Claim.HostIfIndex || o.outer.Alias != HostLinkAliasPrefix+id) {
 				return o, ErrRecoveryRequired
 			}
 		}

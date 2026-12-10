@@ -93,27 +93,27 @@
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service",
+          "path": "/system.slice/shapebox-helper.service",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/persistent",
+          "path": "/system.slice/shapebox-helper.service/persistent",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/smoke",
+          "path": "/system.slice/shapebox-helper.service/smoke",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/supervisor",
+          "path": "/system.slice/shapebox-helper.service/supervisor",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-node.service",
+          "path": "/system.slice/shapebox-node.service",
           "memory_max": "67108864",
           "memory_swap_max": "0"
         }
@@ -196,27 +196,27 @@
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service",
+          "path": "/system.slice/shapebox-helper.service",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/persistent",
+          "path": "/system.slice/shapebox-helper.service/persistent",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/smoke",
+          "path": "/system.slice/shapebox-helper.service/smoke",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/supervisor",
+          "path": "/system.slice/shapebox-helper.service/supervisor",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-node.service",
+          "path": "/system.slice/shapebox-node.service",
           "memory_max": "67108864",
           "memory_swap_max": "0"
         }
@@ -299,27 +299,27 @@
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service",
+          "path": "/system.slice/shapebox-helper.service",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/persistent",
+          "path": "/system.slice/shapebox-helper.service/persistent",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/smoke",
+          "path": "/system.slice/shapebox-helper.service/smoke",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/supervisor",
+          "path": "/system.slice/shapebox-helper.service/supervisor",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-node.service",
+          "path": "/system.slice/shapebox-node.service",
           "memory_max": "67108864",
           "memory_swap_max": "0"
         }
@@ -402,27 +402,27 @@
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service",
+          "path": "/system.slice/shapebox-helper.service",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/persistent",
+          "path": "/system.slice/shapebox-helper.service/persistent",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/smoke",
+          "path": "/system.slice/shapebox-helper.service/smoke",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-helper.service/supervisor",
+          "path": "/system.slice/shapebox-helper.service/supervisor",
           "memory_max": "max",
           "memory_swap_max": "max"
         },
         {
-          "path": "/system.slice/agents-cloud-node.service",
+          "path": "/system.slice/shapebox-node.service",
           "memory_max": "67108864",
           "memory_swap_max": "0"
         }
@@ -462,6 +462,6 @@
     "workspace_inode": 20,
     "filesystem_type": 3
   },
-  "source_generation_sha256": "8001cf7a0e54e0fe135c591510fc94a56041eaeed2d324b687ff64129ae72e71",
-  "target_generation_sha256": "f500c909ca4fee779d81f2813ab9e488f463a5b344e05ca9fb61a6656eb6cae4"
+  "source_generation_sha256": "1848508fb45f14729f7c4b6c49c441185c5ba43299614f860cdbd4dbe933db35",
+  "target_generation_sha256": "ed25a3de047d40cd889c6091e69cb7d1a4dedd52697c19d0bb50ff0a26f52ffa"
 }

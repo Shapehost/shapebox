@@ -58,15 +58,40 @@ func TestFrozenLayoutUnchanged(t *testing.T) {
 	}
 }
 
-// TestProductLayoutMatchesFrozen: today the product code the historical tools
-// call still uses the frozen names. A rename slice that changes one fails
-// here first, and the historical host adapters refuse to run (Check).
-func TestProductLayoutMatchesFrozen(t *testing.T) {
-	if err := legacylayout.Check(); err != nil {
-		t.Fatal(err)
+// TestProductLayoutLeftTheFrozenOne: since the on-host rename (rename slice
+// R8) the product code the historical tools call uses the shapebox names, so
+// Check refuses and the historical real-host adapters do not run (their
+// historical mode is retired; the pinned binaries stay buildable at their
+// pinned commits). Exactly the renamed names differ: the unit directory and
+// the numeric IDs did not change.
+func TestProductLayoutLeftTheFrozenOne(t *testing.T) {
+	err := legacylayout.Check()
+	if !errors.Is(err, legacylayout.ErrProductLayoutChanged) {
+		t.Fatalf("Check = %v, want ErrProductLayoutChanged", err)
 	}
-	if len(legacylayout.ProductNames()) < 15 {
-		t.Fatalf("ProductNames lost entries: %d", len(legacylayout.ProductNames()))
+	same := map[string]bool{"serviceinstall unit directory": true, "serviceinstall runtime UID": true, "serviceinstall runtime GID": true}
+	names := legacylayout.ProductNames()
+	if len(names) != 16 {
+		t.Fatalf("ProductNames has %d entries, want 16", len(names))
+	}
+	for _, n := range names {
+		if differs := n.Frozen != n.Product; differs == same[n.What] {
+			t.Errorf("%s: product %q, frozen %q (want differing %v)", n.What, n.Product, n.Frozen, !same[n.What])
+		}
+		if !same[n.What] && !strings.Contains(n.Product, "shapebox") {
+			t.Errorf("%s: product %q is not a shapebox name", n.What, n.Product)
+		}
+		if quoted := fmt.Sprintf("%s is %q, frozen %q", n.What, n.Product, n.Frozen); strings.Contains(err.Error(), quoted) == same[n.What] {
+			t.Errorf("Check's message and %s disagree: %v", n.What, err)
+		}
+	}
+}
+
+// TestHostLinkAliasFrozen pins the pre-rename alias prefix, which is outside
+// the layout digest.
+func TestHostLinkAliasFrozen(t *testing.T) {
+	if legacylayout.HostLinkAliasPrefix != "agents-cloud:" {
+		t.Fatalf("HostLinkAliasPrefix = %q", legacylayout.HostLinkAliasPrefix)
 	}
 }
 

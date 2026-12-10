@@ -51,7 +51,7 @@ func TestObserveTransitionAmbiguousRefusesLiveHelperPID(t *testing.T) {
 // helper does (root, 0600) and holds it exclusively for the test.
 func holdNetworkOwnershipLock(t *testing.T) {
 	t.Helper()
-	const path = "/run/agents-cloud-helper-network.lock"
+	const path = "/run/shapebox-helper-network.lock"
 	fd, err := unix.Open(path, unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
 	if err != nil {
 		t.Fatal(err)

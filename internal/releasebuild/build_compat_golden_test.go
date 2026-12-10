@@ -18,11 +18,14 @@ import (
 // changed both again: bin/vmctl and sbom/vmctl.spdx.json became bin/shapebox and
 // sbom/shapebox.spdx.json, and the SBOM document names and creator and the
 // THIRD_PARTY_NOTICES header name shapebox. The values below were re-measured with
-// that change. Releases already built keep verifying with their own tools: the
+// that change. The on-host rename (rename slice R8) changed both once more: the
+// shipped control-plane units and sysusers file are share/systemd/shapebox-* and
+// share/sysusers.d/shapebox-control-plane.conf, with the renamed paths, account and
+// descriptions inside; re-measured with it. Releases already built keep verifying with their own tools: the
 // verifier does not compare archives with this fixture.
 const (
-	preU1FixtureArchiveSHA256 = "03dbbd530dce4f0386e213ab2fbe7d30a8020b87425e2d58333abbe912cf0b53"
-	preU1FixtureFilesSHA256   = "6d3c56ee9180be3c9e4a8742cdadd94875f4a872b1b52ab49bba10e14e434fc3"
+	preU1FixtureArchiveSHA256 = "ff26643e21ad6e3d4334b73b17a5b21b8e81cd4bc26fbc9404b4ceacd1ab6cec"
+	preU1FixtureFilesSHA256   = "4154aa84fd46e6935acc93494ec0319087fe085ddafbbfd58789e4d1b8c268ee"
 )
 
 func TestBuildWithoutCompatIsByteIdenticalToPreU1(t *testing.T) {

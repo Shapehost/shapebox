@@ -15,18 +15,21 @@ import (
 // Digests of the deterministic fixtures of retirement_policy_test.go as the
 // installer rendered them before OOMPolicy=continue became the default
 // (printed on 4b79667b; the legacy and envelope values equal the c4215550
-// values TestRetirementPolicyAbsentKeepsInstallBytes pinned until then).
+// values TestRetirementPolicyAbsentKeepsInstallBytes pinned until then). The
+// on-host rename (rename slice R8) changed the unit, path and account names
+// the fixtures render, so every value was re-measured with it; nothing else in
+// the plans moved.
 const (
-	preOOMPolicyLegacyPlanBytesSHA   = "f86def28768f4d8e0207d65daa5628bda50dcdfe6f45190fa86533e944d64972"
-	preOOMPolicyLegacyPlanDigest     = "8d2e58da1a83211936067374a62af6115cf01192cda26b95f7cf69b9f99dcdfb"
-	preOOMPolicyEnvelopePlanBytesSHA = "3219a22b7d1ebb6e15b68a143b1bde540fb0f5a11d23247b4b7d20a2a7d73433"
-	preOOMPolicyEnvelopePlanDigest   = "0d166f06ff858bf2c751c00338fd7f743aa9b567d443fdef2b4f1d4afd21e73e"
-	preOOMPolicyHelperUnitSHA        = "ec022325038088500c26409f91809820b6dd8fcacd23331ee3c6fed28d455ac3"
+	preOOMPolicyLegacyPlanBytesSHA   = "8394d98707d548ea3d8240c21bf6dbb142c3bc803c9c809880f3d6a7c1ed71f3"
+	preOOMPolicyLegacyPlanDigest     = "4ebc82bebc03b57ecbf78589c3d27ea6f64445ce55024a3e877e4506f529f455"
+	preOOMPolicyEnvelopePlanBytesSHA = "a59fe9ec4be434a7d8602a528f21c02662e8151f0047c2a5da80ab4960deb880"
+	preOOMPolicyEnvelopePlanDigest   = "510467bc60f1d0c218d5bb96778b766ea41316df07f3ecd049d21688ce858df4"
+	preOOMPolicyHelperUnitSHA        = "bab6d74e41569d1f9c911f2926aa6396d5f0b6694795e32a22955a8bba0403b1"
 
 	// The helper_memory_limit opt-in already rendered OOMPolicy=continue.
-	optInPlanBytesSHA  = "5edc669f3b1ae468d25a6a84cf096582ba8bf958ca963b171111e0b7bcc80e78"
-	optInPlanDigest    = "8a5c3994d690b9c3952734ab28e3967e56923a693bb5e4e1c04bb663a3c24f31"
-	optInHelperUnitSHA = "4d76e9de361d68677b3287e8351b80166e566ff8d7c0f1fe76f889c0692c1e2a"
+	optInPlanBytesSHA  = "57f7ce2e1071fc05b856be8958cedf542b5f1d020a2bf2d07e7afaa85a601776"
+	optInPlanDigest    = "a4b60091c3d1a6411e76718263e84efc864629fca5d71112f949a9ae8338a307"
+	optInHelperUnitSHA = "ea8d8a0c54f9e1bac71afbc1b174255a40b6dc3b561f5ab30a619d4866e5ef51"
 )
 
 // preOOMPolicyHelperUnit is unit as the earlier installer rendered it by

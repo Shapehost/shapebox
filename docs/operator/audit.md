@@ -39,8 +39,8 @@ question or slice it waits on.
 ## Verifying the chain
 
 ```sh
-shapebox audit verify --database-url-file /etc/agents-cloud/audit-reader.url
-shapebox audit verify --config /etc/agents-cloud/control-plane.json --allow-writer
+shapebox audit verify --database-url-file /etc/shapebox/audit-reader.url
+shapebox audit verify --config /etc/shapebox/control-plane.json --allow-writer
 ```
 
 A reader role needs only `SELECT` on the two audit tables. For example, as the database
@@ -98,8 +98,8 @@ With the split, two PostgreSQL roles share the control plane's database:
 
 | Role | Logs in from | Owns | May do |
 | --- | --- | --- | --- |
-| owner (migration) role, for example `agents_cloud_owner` | `migration_database_url_file`, read only by `shapebox db migrate` and `control-plane-recovery restore` | the database, its schema, every table, trigger and function | everything; applies the migrations |
-| runtime role, for example `agents_cloud_cp` | `database_url_file`, the control plane | nothing | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on every other table and view; `SELECT, INSERT` on `audit_events`; `SELECT, UPDATE` on `audit_chain_head` (its trigger lets the head only move forward); `SELECT` on `schema_migrations` and `release_security_floor`; `USAGE` on the schema |
+| owner (migration) role, for example `shapebox_owner` | `migration_database_url_file`, read only by `shapebox db migrate` and `control-plane-recovery restore` | the database, its schema, every table, trigger and function | everything; applies the migrations |
+| runtime role, for example `shapebox_cp` | `database_url_file`, the control plane | nothing | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on every other table and view; `SELECT, INSERT` on `audit_events`; `SELECT, UPDATE` on `audit_chain_head` (its trigger lets the head only move forward); `SELECT` on `schema_migrations` and `release_security_floor`; `USAGE` on the schema |
 
 The runtime role holds no `TRUNCATE`, `REFERENCES` or `TRIGGER` on any table, no `CREATE`
 on the schema, and no `TEMPORARY` on the database: it cannot create a temporary table, so no
@@ -121,9 +121,9 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    passwords; neither belongs in a shell history or a log:
 
    ```sql
-   CREATE ROLE agents_cloud_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
-   CREATE ROLE agents_cloud_cp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
-   CREATE DATABASE agents_cloud TEMPLATE template0 ENCODING 'UTF8' OWNER agents_cloud_owner;
+   CREATE ROLE shapebox_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
+   CREATE ROLE shapebox_cp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
+   CREATE DATABASE shapebox TEMPLATE template0 ENCODING 'UTF8' OWNER shapebox_owner;
    ```
 
    The runtime role must not be a member of the owner role (even `WITH INHERIT FALSE`, since
@@ -136,22 +136,22 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    `PUBLIC` `TEMPORARY`; `shapebox db migrate` revokes it (step 4), which only the database
    owner can do, so the owner role must own the database as above.
 2. Write the two URL files. `database_url_file` holds the runtime role's URL and is owned by
-   the control-plane account (`agents-cloud-cp`), mode `0600`, as before.
+   the control-plane account (`shapebox-cp`), mode `0600`, as before.
    `migration_database_url_file` holds the owner role's URL and is owned by the account that
    runs migrations, normally `root`, mode `0600`, in a directory the control-plane account
    cannot enter. The control plane refuses to start if it can open that file.
 3. Add both keys to the control-plane configuration:
 
    ```json
-   "database_runtime_role": "agents_cloud_cp",
-   "migration_database_url_file": "/root/agents-cloud/migration-database-url"
+   "database_runtime_role": "shapebox_cp",
+   "migration_database_url_file": "/root/shapebox/migration-database-url"
    ```
 
    Both or neither. The role name is a lower-case unquoted identifier.
 4. As the account that owns `migration_database_url_file`, run:
 
    ```sh
-   shapebox db migrate --config /etc/agents-cloud/control-plane.json
+   shapebox db migrate --config /etc/shapebox/control-plane.json
    ```
 
    It applies every pending migration and the security-floor check
@@ -171,7 +171,7 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    the revoke could not take away because the owner role does not own the database)
    fails with `database runtime role refused: <reason>` and applies nothing. In the last
    case, either make the owner role the database's owner (`ALTER DATABASE … OWNER TO
-   agents_cloud_owner`) or have the administrator run `REVOKE TEMPORARY ON DATABASE …
+   shapebox_owner`) or have the administrator run `REVOKE TEMPORARY ON DATABASE …
    FROM PUBLIC` (and from the runtime role), then run it again.
 5. Start the control plane. With the split it **does not migrate**. In one read-only
    transaction it checks that `database_url_file` logs in as `database_runtime_role`, that
@@ -203,12 +203,12 @@ logs in as the owner role; see
 Plan a short stop of the control plane. Take a backup first.
 
 1. Stop the control plane.
-2. As an administrator, create `agents_cloud_owner` as above and hand it everything the
+2. As an administrator, create `shapebox_owner` as above and hand it everything the
    current role owns in the control plane's database, including the database itself:
 
    ```sql
    -- connected to the control plane's database
-   REASSIGN OWNED BY <current_role> TO agents_cloud_owner;
+   REASSIGN OWNED BY <current_role> TO shapebox_owner;
    ```
 
    If `<current_role>` is the server's bootstrap superuser (for example `postgres` in
@@ -217,7 +217,7 @@ Plan a short stop of the control plane. Take a backup first.
    ([disaster recovery](../runbooks/disaster-recovery.md)) instead.
 3. If the current role is to become the runtime role, take away what it must not have:
    `ALTER ROLE <current_role> NOSUPERUSER NOCREATEDB NOCREATEROLE;` and revoke any membership
-   listed in step 1. Otherwise create `agents_cloud_cp` and write its URL into
+   listed in step 1. Otherwise create `shapebox_cp` and write its URL into
    `database_url_file`.
 4. Write `migration_database_url_file` and the two configuration keys, run
    `shapebox db migrate --config …` as its owner, and start the control plane. The run revokes

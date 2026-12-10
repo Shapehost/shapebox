@@ -1,23 +1,23 @@
 # Reviewed control-plane service definition shipped in the signed release archive
-# (share/systemd/agents-cloud-control-plane.service). Installing it is an explicit
+# (share/systemd/shapebox-control-plane.service). Installing it is an explicit
 # operator step: nothing in the product copies, enables or starts this unit.
 #
 # Expected layout (all root-owned unless stated; see docs/operator/install.md):
-#   /opt/agents-cloud/bin/control-plane         verified release binary, 0755
-#   /etc/agents-cloud/control-plane.json        strict configuration, readable by
+#   /opt/shapebox/bin/control-plane         verified release binary, 0755
+#   /etc/shapebox/control-plane.json        strict configuration, readable by
 #                                               the service account
-#   secret files named by the configuration     owned by agents-cloud-cp, 0600
+#   secret files named by the configuration     owned by shapebox-cp, 0600
 #                                               (config.ReadSecret requires the
 #                                               effective user to own them)
 # The account is created only by the operator, for example with the shipped
-# share/sysusers.d/agents-cloud-control-plane.conf.
+# share/sysusers.d/shapebox-control-plane.conf.
 #
 # The control plane writes nothing to the filesystem: logs go to the journal and
 # all state is in PostgreSQL. The whole file system is therefore read-only for
 # the service and no ReadWritePaths= are granted. Adjust flags or paths only with
 # a reviewed drop-in (systemctl edit); do not loosen the sandbox in place.
 [Unit]
-Description=Agents Cloud control plane
+Description=Shapebox control plane
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=300
@@ -25,9 +25,9 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-User=agents-cloud-cp
-Group=agents-cloud-cp
-ExecStart=/opt/agents-cloud/bin/control-plane --config /etc/agents-cloud/control-plane.json --terminal-relay --desktop-relay --file-stream-relay
+User=shapebox-cp
+Group=shapebox-cp
+ExecStart=/opt/shapebox/bin/control-plane --config /etc/shapebox/control-plane.json --terminal-relay --desktop-relay --file-stream-relay
 Restart=on-failure
 RestartSec=10s
 TimeoutStopSec=60s
@@ -47,7 +47,7 @@ PrivateDevices=yes
 ProtectProc=invisible
 ProcSubset=pid
 ReadWritePaths=
-InaccessiblePaths=-/etc/agents-cloud-services -/var/lib/agents-cloud-node -/run/agents-cloud-helper
+InaccessiblePaths=-/etc/shapebox-services -/var/lib/shapebox-node -/run/shapebox-helper
 
 # Kernel and namespace surface.
 ProtectKernelTunables=yes

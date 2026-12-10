@@ -25,7 +25,7 @@ import (
 func nodeTrustStage(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("node trust-stage", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	file := f.String("node-ca-file", "", "the node's node-ca.pem on the host (installed node: /etc/agents-cloud-services/node-ca.pem)")
+	file := f.String("node-ca-file", "", "the node's node-ca.pem on the host (installed node: /etc/shapebox-services/node-ca.pem)")
 	stateDir := f.String("state-dir", "", "the node agent state directory on the host (installed node: DATA_DIR/service-agent)")
 	step := f.String("step", "", "stage, demote, drop or unstage")
 	caCert := f.String("ca-cert", "", "public certificate PEM of the CA to stage")
@@ -82,7 +82,7 @@ func nodeTrustStage(args []string, out io.Writer) error {
 	case !*apply:
 		result.Next = "review the plan, then run again with --apply --to-sha256 " + plan.ToSHA256
 	default:
-		result.Next = "restart the node agent (systemctl restart agents-cloud-node.service); it binds the new set at start and reports it as node_ca_trust in its next heartbeat"
+		result.Next = "restart the node agent (systemctl restart shapebox-node.service); it binds the new set at start and reports it as node_ca_trust in its next heartbeat"
 	}
 	return json.NewEncoder(out).Encode(result)
 }

@@ -66,7 +66,7 @@ func TestRestoreRouteKernelOrdering(t *testing.T) {
 	n := &PersistentNetwork{claim: poolClaim{ID: strings.Repeat("e", 32), Slot: 1}, net: &smokeNetwork{outer: "acrtouter", inner: "acrtinner", executor: run}}
 	a := persistentPoolAddresses(n.claim.Slot)
 	ip("link", "add", n.net.outer, "type", "veth", "peer", "name", n.net.inner)
-	ip("link", "set", n.net.outer, "alias", "agents-cloud:"+n.claim.ID)
+	ip("link", "set", n.net.outer, "alias", "shapebox:"+n.claim.ID)
 	ip("address", "add", a.HostIP+"/30", "dev", n.net.outer)
 	ip("address", "add", a.PeerIP+"/30", "dev", n.net.inner)
 	ip("link", "set", n.net.inner, "up")
