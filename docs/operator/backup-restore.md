@@ -8,7 +8,7 @@ production restore is credited.
 
 - **Tool.** `control-plane-recovery` (`cmd/control-plane-recovery`), with the
   subcommands `generate-wrapping-key`, `export-keys`, `backup`, `verify-backup`,
-  `verify-restore`, `decrypt-backup`, `scheduled-backup` and `restore`, plus
+  `verify-restore`, `verify-key-bundle`, `decrypt-backup`, `scheduled-backup` and `restore`, plus
   the read-only `upgrade-check` ([upgrade](upgrade.md#control-plane)). It ships
   in the signed release archive as `bin/control-plane-recovery`; use the one
   from the same release as the installed control plane (for `upgrade-check`,
@@ -26,7 +26,7 @@ production restore is credited.
   encrypted key bundle (node CA and execution signing key), and the wrapping key.
   None of them belongs in Git, tickets or logs.
 - **Restore goes into a separate, fresh installation.** There is no in-place
-  restore. The default `fenced` mode revokes every node identity and session, and
+  restore. `--mode` has no default. `fenced` revokes every node identity and session, and
   requires a new `external_origin` and `--source-execution-key retained|compromised`
   (no default: `compromised` when the source execution key may be compromised;
   [disaster recovery](../runbooks/disaster-recovery.md)). Hosts are then re-enrolled with new
