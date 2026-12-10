@@ -23,7 +23,7 @@ import (
 // lines conflicted on every merge; generated counters remove those edits.
 
 // strictCountsEnv makes TestRegisterCounters fail on counter drift too.
-const strictCountsEnv = "AGENTS_CLOUD_REGISTER_COUNTS_STRICT"
+const strictCountsEnv = "SHAPEBOX_REGISTER_COUNTS_STRICT"
 
 var (
 	severities = []string{"blocker", "high", "medium", "low"}

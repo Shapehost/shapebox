@@ -41,7 +41,7 @@ func TestRebootV1FenceAndClosureGolden(t *testing.T) {
 		t.Fatal(e)
 	}
 	raw = append(raw, '\n')
-	if os.Getenv("AGENTS_CLOUD_UPDATE_GOLDEN") == "1" {
+	if os.Getenv("SHAPEBOX_UPDATE_GOLDEN") == "1" {
 		if e = os.MkdirAll("testdata", 0755); e != nil {
 			t.Fatal(e)
 		}

@@ -149,7 +149,7 @@ func retainSuspendedSource(t *testing.T, m *PersistentManager, manifest checkpoi
 
 // retainedSourceRoot is the fleet's filesystem. fleet_capacity
 // (fleetHostResourceCapacity) and checkpointSpace both require XFS. With
-// AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT (a prjquota XFS, as the G4 tests use) the
+// SHAPEBOX_G4_XFS_PQUOTA_ROOT (a prjquota XFS, as the G4 tests use) the
 // whole fleet Resume runs and the fault is the G4 owner-directory project
 // quota. Without it the fleet lives on the package's test parent and the
 // fleet-level pre-claim stages are replaced by their exact route alias.
@@ -158,20 +158,20 @@ func retainedSourceRoot(t *testing.T) (root string, xfs bool) {
 	if os.Geteuid() != 0 {
 		t.Skip("root protected runtime fixture")
 	}
-	if os.Getenv("AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT") != "" {
+	if os.Getenv("SHAPEBOX_G4_XFS_PQUOTA_ROOT") != "" {
 		for _, tool := range []string{"xfs_io", "xfs_quota"} {
 			if _, e := exec.LookPath(tool); e != nil {
 				t.Fatal(tool + " is not on PATH")
 			}
 		}
-		root = filepath.Join(g4Root(t, "AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT"), "retained-source")
+		root = filepath.Join(g4Root(t, "SHAPEBOX_G4_XFS_PQUOTA_ROOT"), "retained-source")
 		if e := os.Mkdir(root, 0700); e != nil {
 			t.Fatal(e)
 		}
 		t.Cleanup(func() { os.RemoveAll(root) })
 		return root, true
 	}
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
 		parent = "/root"
 	}

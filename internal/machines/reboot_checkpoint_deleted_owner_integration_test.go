@@ -660,7 +660,7 @@ func TestCheckpointDeletedAnchorIsImmutable(t *testing.T) {
 // test (design §4.1 "Digest choice", §7.3): the exact intent.json and
 // completed.json bytes the real helper writer produced (hostruntime
 // TestRebootInventoryAcceptsCheckpointDeletedOwner, printed with
-// AGENTS_CLOUD_C102_FIXTURE) survive PostgreSQL jsonb, a strict decode and
+// SHAPEBOX_C102_FIXTURE) survive PostgreSQL jsonb, a strict decode and
 // a canonical re-encoding byte for byte, for every accepted variant
 // including the D1 integrity evidence. So the control plane's derived
 // digests equal the content digests the inventory records.
@@ -699,7 +699,7 @@ func TestCheckpointDeletedRecordsRoundTripJSONB(t *testing.T) {
 
 // checkpointDeletedFixture reads the helper writer's exact record bytes for
 // variant (testdata/reboot_checkpoint_deleted, produced by the hostruntime
-// test with AGENTS_CLOUD_C102_FIXTURE set).
+// test with SHAPEBOX_C102_FIXTURE set).
 func checkpointDeletedFixture(t *testing.T, variant, name string) []byte {
 	t.Helper()
 	raw, e := os.ReadFile(filepath.Join("testdata", "reboot_checkpoint_deleted", variant+"."+name))

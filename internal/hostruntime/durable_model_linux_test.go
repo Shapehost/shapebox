@@ -164,7 +164,7 @@ func (r *hjRecorder) idFor(path string, st *unix.Stat_t) hjID {
 	r.isDir[id] = st.Mode&unix.S_IFMT == unix.S_IFDIR
 	r.paths[id] = path
 	// Pin the inode so its number is never reused while the trace is live.
-	if os.Getenv("AGENTS_HJ_NOPIN") != "" {
+	if os.Getenv("SHAPEBOX_HJ_NOPIN") != "" {
 		return id
 	}
 	if fd, e := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0); e == nil {

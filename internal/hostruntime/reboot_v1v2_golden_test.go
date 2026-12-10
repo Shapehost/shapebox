@@ -20,7 +20,7 @@ import (
 // (docs/design/multi-generation-reboot-contract.md §3 G5, §5.2, §7 step 2).
 // testdata/reboot-v1-v2-encodings.json was generated on the base revision,
 // before any version 3 field existed. Regenerate it with
-// AGENTS_CLOUD_UPDATE_GOLDEN=1 only for a deliberate v1/v2 wire change,
+// SHAPEBOX_UPDATE_GOLDEN=1 only for a deliberate v1/v2 wire change,
 // which the reboot contract forbids.
 const rebootV1V2GoldenPath = "testdata/reboot-v1-v2-encodings.json"
 
@@ -101,7 +101,7 @@ func TestRebootV1V2EncodingsGolden(t *testing.T) {
 		t.Fatal(e)
 	}
 	raw = append(raw, '\n')
-	if os.Getenv("AGENTS_CLOUD_UPDATE_GOLDEN") == "1" {
+	if os.Getenv("SHAPEBOX_UPDATE_GOLDEN") == "1" {
 		if e = os.WriteFile(rebootV1V2GoldenPath, raw, 0644); e != nil {
 			t.Fatal(e)
 		}

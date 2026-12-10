@@ -62,5 +62,5 @@ echo $$ > $cg/system.slice/agents-cloud-helper.service/cgroup.procs
 if [ $# -eq 0 ]; then
 	set -- -test.run '^TestTransitionSpawnGuardRefusalSettlesOnRealBoot$'
 fi
-exec env AGENTS_CLOUD_TRANSITION_GUARD_KERNEL_TEST=1 AGENTS_CHECKPOINT_TEST_PARENT=/tmp/xfs/parent TMPDIR=/tmp/xfs/w \
+exec env SHAPEBOX_TRANSITION_GUARD_KERNEL_TEST=1 SHAPEBOX_CHECKPOINT_TEST_PARENT=/tmp/xfs/parent TMPDIR=/tmp/xfs/w \
 	/tmp/ht.test -test.count=1 -test.v -test.timeout 20m "$@"

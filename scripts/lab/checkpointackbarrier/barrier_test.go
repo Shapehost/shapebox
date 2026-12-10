@@ -35,7 +35,7 @@ func resultFixture(t *testing.T) hostruntime.ResumeResult {
 }
 func privateTestDir(t *testing.T) string {
 	t.Helper()
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	var e error
 	if parent == "" {
 		parent, e = os.UserHomeDir()

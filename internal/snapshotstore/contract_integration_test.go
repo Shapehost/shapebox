@@ -20,7 +20,7 @@ import (
 )
 
 // Local S3-compatible contract. Requires an explicitly disposable loopback
-// endpoint; without AGENTS_CLOUD_TEST_S3_ENDPOINT the test skips, and a skipped
+// endpoint; without SHAPEBOX_TEST_S3_ENDPOINT the test skips, and a skipped
 // run is not storage acceptance. Each run uses a fresh random prefix and removes
 // everything it created, verifying absence by listing that prefix only.
 type contractEnv struct {

@@ -8,15 +8,15 @@
 // in docs/reports/ops18-artifact-verification-cost-2026-12-05.md.
 //
 // Opt-in twice: the artifactscale build tag, and
-// AGENTS_CLOUD_ARTIFACT_SCALE_PLAN (a JSON array of tiers, see scaleTier).
+// SHAPEBOX_ARTIFACT_SCALE_PLAN (a JSON array of tiers, see scaleTier).
 // The store is the loopback S3 contract environment
-// (AGENTS_CLOUD_TEST_S3_ENDPOINT=http://127.0.0.1:<port>, _BUCKET,
+// (SHAPEBOX_TEST_S3_ENDPOINT=http://127.0.0.1:<port>, _BUCKET,
 // _ACCESS_KEY_ID, _SECRET_ACCESS_KEY; docs/testing/s3-contract-suite.md).
-// AGENTS_CLOUD_ARTIFACT_SCALE_CLI, when set, names a built
+// SHAPEBOX_ARTIFACT_SCALE_CLI, when set, names a built
 // control-plane-recovery binary that is also run as a fresh process on every
 // tier (peak RSS and CPU come from its rusage).
 //
-// TestArtifactManifestBound needs only AGENTS_CLOUD_TEST_DATABASE_URL (a
+// TestArtifactManifestBound needs only SHAPEBOX_TEST_DATABASE_URL (a
 // disposable PostgreSQL whose role may disable triggers): it seeds publication
 // rows, collects them as backup does and checks whether VerifyBackup can read
 // the resulting artifacts.json.
@@ -86,10 +86,10 @@ const (
 	scaleProject = "ops18-scale"
 	// The loopback names of the S3 contract environment
 	// (internal/snapshotstore/contract_env_test.go).
-	envEndpoint  = "AGENTS_CLOUD_TEST_S3_ENDPOINT"
-	envBucket    = "AGENTS_CLOUD_TEST_S3_BUCKET"
-	envAccessKey = "AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID"
-	envSecretKey = "AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY"
+	envEndpoint  = "SHAPEBOX_TEST_S3_ENDPOINT"
+	envBucket    = "SHAPEBOX_TEST_S3_BUCKET"
+	envAccessKey = "SHAPEBOX_TEST_S3_ACCESS_KEY_ID"
+	envSecretKey = "SHAPEBOX_TEST_S3_SECRET_ACCESS_KEY"
 )
 
 func tag(parts ...any) [32]byte {
@@ -241,7 +241,7 @@ type scaleEnv struct {
 
 func scaleEnvironment(t *testing.T) scaleEnv {
 	t.Helper()
-	e := scaleEnv{endpoint: os.Getenv(envEndpoint), bucket: os.Getenv(envBucket), access: os.Getenv(envAccessKey), secret: os.Getenv(envSecretKey), cli: os.Getenv("AGENTS_CLOUD_ARTIFACT_SCALE_CLI")}
+	e := scaleEnv{endpoint: os.Getenv(envEndpoint), bucket: os.Getenv(envBucket), access: os.Getenv(envAccessKey), secret: os.Getenv(envSecretKey), cli: os.Getenv("SHAPEBOX_ARTIFACT_SCALE_CLI")}
 	if e.endpoint == "" {
 		t.Skip(envEndpoint + " not set")
 	}
@@ -545,13 +545,13 @@ func (e scaleEnv) verifyCLI(t *testing.T, refs []ArtifactReference, concurrency 
 }
 
 func TestArtifactVerificationScale(t *testing.T) {
-	raw := os.Getenv("AGENTS_CLOUD_ARTIFACT_SCALE_PLAN")
+	raw := os.Getenv("SHAPEBOX_ARTIFACT_SCALE_PLAN")
 	if raw == "" {
-		t.Skip("AGENTS_CLOUD_ARTIFACT_SCALE_PLAN not set")
+		t.Skip("SHAPEBOX_ARTIFACT_SCALE_PLAN not set")
 	}
 	var plan []scaleTier
 	if err := json.Unmarshal([]byte(raw), &plan); err != nil || len(plan) == 0 {
-		t.Fatal("AGENTS_CLOUD_ARTIFACT_SCALE_PLAN must be a non-empty JSON array of tiers")
+		t.Fatal("SHAPEBOX_ARTIFACT_SCALE_PLAN must be a non-empty JSON array of tiers")
 	}
 	e := scaleEnvironment(t)
 	t.Cleanup(func() { e.purge(t) })
@@ -629,17 +629,17 @@ func cpuModel() string {
 // session_replication_role=replica so foreign keys and fence triggers do not
 // demand a full machine history; CHECK constraints still apply.
 func TestArtifactManifestBound(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("AGENTS_CLOUD_TEST_DATABASE_URL not set")
+		t.Skip("SHAPEBOX_TEST_DATABASE_URL not set")
 	}
 	counts := []int{1000, 50000, maxArtifactReferences}
-	if v := os.Getenv("AGENTS_CLOUD_ARTIFACT_BOUND_COUNTS"); v != "" {
+	if v := os.Getenv("SHAPEBOX_ARTIFACT_BOUND_COUNTS"); v != "" {
 		counts = nil
 		for _, f := range strings.Split(v, ",") {
 			n, err := strconv.Atoi(f)
 			if err != nil || n <= 0 || n > maxArtifactReferences {
-				t.Fatal("AGENTS_CLOUD_ARTIFACT_BOUND_COUNTS must list counts in 1..maxArtifactReferences")
+				t.Fatal("SHAPEBOX_ARTIFACT_BOUND_COUNTS must list counts in 1..maxArtifactReferences")
 			}
 			counts = append(counts, n)
 		}
@@ -812,7 +812,7 @@ func seedPublicationRows(ctx context.Context, db *sql.DB, n int) error {
 // time, so this is the memory that does not depend on the number of
 // publications. It needs no store (an in-memory backend holds the manifest).
 func TestArtifactLargestManifest(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_ARTIFACT_SCALE_PLAN") == "" && os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL") == "" {
+	if os.Getenv("SHAPEBOX_ARTIFACT_SCALE_PLAN") == "" && os.Getenv("SHAPEBOX_TEST_DATABASE_URL") == "" {
 		t.Skip("run with the OPS-18 measurement environment")
 	}
 	chunk := snapshotexport.ChunkBytes

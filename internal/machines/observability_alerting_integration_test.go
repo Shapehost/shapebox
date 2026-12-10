@@ -297,7 +297,7 @@ func TestObservabilityDatabaseReadOnly(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); e != nil {
 		t.Fatal(e)
 	}
-	cfg, e := pgx.ParseConfig(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
+	cfg, e := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
 	if e != nil {
 		t.Fatal("invalid database configuration")
 	}

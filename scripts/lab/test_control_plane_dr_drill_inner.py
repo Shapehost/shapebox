@@ -43,8 +43,8 @@ class InnerCollationTest(unittest.TestCase):
         (self.d / 'backups/backup-1/inventory.json').write_text(text + '\n')
 
     def run_inner(self):
-        env = {'PATH': '/usr/bin:/bin', 'AGENTS_DR_DRILL_DIR': str(self.d), 'AGENTS_DR_BIN': str(self.bin), 'AGENTS_DR_PG_BIN': str(self.pg),
-               'AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL': 'postgres://u:p@127.0.0.1:5433/postgres?sslmode=disable'}
+        env = {'PATH': '/usr/bin:/bin', 'SHAPEBOX_DR_DRILL_DIR': str(self.d), 'SHAPEBOX_DR_BIN': str(self.bin), 'SHAPEBOX_DR_PG_BIN': str(self.pg),
+               'SHAPEBOX_TEST_RESTORE_DATABASE_URL': 'postgres://u:p@127.0.0.1:5433/postgres?sslmode=disable'}
         return subprocess.run([BASH, str(INNER)], env=env, capture_output=True, text=True, timeout=60)
 
     def created(self):

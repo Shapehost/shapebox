@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const notifyChildEnv = "AGENTS_CLOUD_BRW11_NOTIFY_CHILD"
+const notifyChildEnv = "SHAPEBOX_BRW11_NOTIFY_CHILD"
 
 // TestHelperNotifyChildProcess is the child the helper test starts. It acts
 // like a systemd tool (systemctl, systemd-run, ...): when NOTIFY_SOCKET is set

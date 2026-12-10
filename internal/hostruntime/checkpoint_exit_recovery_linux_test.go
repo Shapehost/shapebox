@@ -85,7 +85,7 @@ func TestCheckpointRecoveryBackingServiceGroup(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root child credentials")
 	}
-	if os.Getenv("AGENTS_CHECKPOINT_GROUP_CHILD") == "1" {
+	if os.Getenv("SHAPEBOX_CHECKPOINT_GROUP_CHILD") == "1" {
 		if os.Getegid() != 61002 {
 			t.Fatal("wrong child group")
 		}
@@ -97,7 +97,7 @@ func TestCheckpointRecoveryBackingServiceGroup(t *testing.T) {
 		t.Fatal(e)
 	}
 	command := exec.Command(executable, "-test.run=^TestCheckpointRecoveryBackingServiceGroup$", "-test.v")
-	command.Env = append(os.Environ(), "AGENTS_CHECKPOINT_GROUP_CHILD=1")
+	command.Env = append(os.Environ(), "SHAPEBOX_CHECKPOINT_GROUP_CHILD=1")
 	command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 0, Gid: 61002, Groups: []uint32{61002}}}
 	if output, e := command.CombinedOutput(); e != nil {
 		t.Fatalf("service group backing: %v\n%s", e, output)

@@ -31,7 +31,7 @@ type checkpointFixtureOptions struct {
 
 func checkpointProjectionFixtureWith(t *testing.T, opts checkpointFixtureOptions, requested ...string) (Profile, SuspendResult, ResumeCommand, func(checkpoint.Ownership)) {
 	t.Helper()
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
 		var e error
 		parent, e = os.UserHomeDir()

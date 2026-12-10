@@ -198,12 +198,12 @@ func TestOrdinaryCleanupProtectedRemoval(t *testing.T) {
 	if _, err = VerifyOrdinaryCleanedCheckpointHistory(context.Background(), installedPath); err != nil {
 		t.Fatal("restored records", err)
 	}
-	if binary := os.Getenv("AGENTS_CLOUD_DRAIN_TEST_BINARY"); binary != "" {
+	if binary := os.Getenv("SHAPEBOX_DRAIN_TEST_BINARY"); binary != "" {
 		if !filepath.IsAbs(binary) {
 			t.Fatal("absolute drain test binary required")
 		}
 		command := exec.Command(binary, "-test.run", "^TestOrdinaryCleanupDrainFixture$", "-test.v", "-test.count=1")
-		command.Env = append(os.Environ(), "AGENTS_CLOUD_DRAIN_FIXTURE_WORKSPACE="+installedPath)
+		command.Env = append(os.Environ(), "SHAPEBOX_DRAIN_FIXTURE_WORKSPACE="+installedPath)
 		output, err := command.CombinedOutput()
 		t.Logf("serviceinstall drain fixture: %s", output)
 		if err != nil {
@@ -373,7 +373,7 @@ type ordinaryCleanupCrashInput struct {
 }
 
 func TestOrdinaryCleanupCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_ORDINARY_CLEANUP_CRASH_FIXTURE")
+	path := os.Getenv("SHAPEBOX_ORDINARY_CLEANUP_CRASH_FIXTURE")
 	if path == "" {
 		t.Skip("subprocess only")
 	}
@@ -427,7 +427,7 @@ func TestOrdinaryCleanupSubprocessRepair(t *testing.T) {
 				t.Fatal(err)
 			}
 			child := exec.Command(executable, "-test.run", "^TestOrdinaryCleanupCrashChild$", "-test.v", "-test.count=1")
-			child.Env = append(os.Environ(), "AGENTS_ORDINARY_CLEANUP_CRASH_FIXTURE="+path)
+			child.Env = append(os.Environ(), "SHAPEBOX_ORDINARY_CLEANUP_CRASH_FIXTURE="+path)
 			output, err := child.CombinedOutput()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 42 {

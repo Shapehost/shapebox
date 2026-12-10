@@ -34,8 +34,8 @@ import (
 // against one real XFS; see docs/runbooks/m5-g4-predecessor-fault.md.
 //
 // They need root and an empty, writable XFS mount; they are skipped otherwise:
-//   AGENTS_CLOUD_G4_XFS_ROOT         plain XFS (at least 1 GiB)
-//   AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT  XFS mounted with prjquota, xfs_io and xfs_quota on PATH
+//   SHAPEBOX_G4_XFS_ROOT         plain XFS (at least 1 GiB)
+//   SHAPEBOX_G4_XFS_PQUOTA_ROOT  XFS mounted with prjquota, xfs_io and xfs_quota on PATH
 
 const g4ProjectID = 46104
 
@@ -105,7 +105,7 @@ func g4FleetCapacity(p Profile, workspace string) error {
 }
 
 func TestG4WorkspaceFillerIsRefusedBeforeTheClaim(t *testing.T) {
-	root := g4Root(t, "AGENTS_CLOUD_G4_XFS_ROOT")
+	root := g4Root(t, "SHAPEBOX_G4_XFS_ROOT")
 	workspace, _, lab, p := g4Layout(t, root)
 	need := uint64(p.RuntimeShape().MemoryMiB+p.RuntimeShape().DiskMiB+64) << 20
 	free, bsize := g4Bavail(t, workspace)
@@ -196,7 +196,7 @@ func g4ProjectOf(t *testing.T, path string) int {
 // neither limits nor marks them. Only a new direct child of the owner
 // directory would inherit the project ID.
 func TestG4OwnerProjectQuotaSeparatesTheTwoChecks(t *testing.T) {
-	root := g4Root(t, "AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT")
+	root := g4Root(t, "SHAPEBOX_G4_XFS_PQUOTA_ROOT")
 	for _, tool := range []string{"xfs_io", "xfs_quota"} {
 		if _, e := exec.LookPath(tool); e != nil {
 			t.Skip(tool + " is not on PATH")
@@ -378,7 +378,7 @@ func g4Children(t *testing.T, dir string) []string {
 // checkpointSpace and stops at the store's payload check instead. After the
 // clear, never-launched retirement accepts the attempt the fault left.
 func TestG4FleetResumeUnderOwnerQuotaIsClaimedNeverLaunched(t *testing.T) {
-	root := g4Root(t, "AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT")
+	root := g4Root(t, "SHAPEBOX_G4_XFS_PQUOTA_ROOT")
 	for _, tool := range []string{"xfs_io", "xfs_quota"} {
 		if _, e := exec.LookPath(tool); e != nil {
 			t.Skip(tool + " is not on PATH")

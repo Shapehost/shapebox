@@ -61,7 +61,7 @@ rolls back and deletes objects. They also show that removing a delete marker
 recovers the exact pinned publication.
 The opt-in integration tests `TestContractBucketProtectionReportsProvider` and
 `TestContractBucketWriterOnVersionedBucket` (`-tags integration`, the
-`AGENTS_CLOUD_TEST_S3_*` loopback endpoint) passed on a local MinIO
+`SHAPEBOX_TEST_S3_*` loopback endpoint) passed on a local MinIO
 RELEASE.2025-09-07. That is not qualification of the chosen provider.
 
 **What this does not protect against:** deletion. Integrity checks turn every

@@ -24,7 +24,7 @@ import (
 // This fixture exposes real TLS/auth/HTTP/UI with explicitly synthetic machine
 // observations. It runs no node, reconciler or VM, and cannot prove runtime wake.
 func TestIdleBrowserFixture(t *testing.T) {
-	dir := os.Getenv("AGENTS_CLOUD_IDLE_BROWSER_DIR")
+	dir := os.Getenv("SHAPEBOX_IDLE_BROWSER_DIR")
 	if dir == "" {
 		t.Skip("opt-in private browser directory required")
 	}
@@ -35,9 +35,9 @@ func TestIdleBrowserFixture(t *testing.T) {
 	if e != nil || len(entries) != 0 {
 		t.Fatal("empty private directory required")
 	}
-	cfg, e := pgx.ParseConfig(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
+	cfg, e := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
 	if e != nil || !accountRecoveryBrowserDatabaseAllowed(cfg) {
-		t.Fatal("isolated loopback agents_cloud_test required")
+		t.Fatal("isolated loopback shapebox_test required")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()

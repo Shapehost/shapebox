@@ -161,7 +161,7 @@ jobs:
       options: --tmpfs /tmp:exec,size=4g --tmpfs /checkpoint-ci:size=2g,mode=0700,uid=0,gid=0
     env:
       HOME: /root # see the lint job
-      AGENTS_CHECKPOINT_TEST_PARENT: /checkpoint-ci
+      SHAPEBOX_CHECKPOINT_TEST_PARENT: /checkpoint-ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,21 +183,21 @@ jobs:
           restore-keys: go-checkpoint-
       - name: go test ./internal/checkpoint
         run: |
-          test "$(stat -f -c %T "$AGENTS_CHECKPOINT_TEST_PARENT")" = tmpfs
-          test "$(stat -c '%a:%u:%g' "$AGENTS_CHECKPOINT_TEST_PARENT")" = 700:0:0
+          test "$(stat -f -c %T "$SHAPEBOX_CHECKPOINT_TEST_PARENT")" = tmpfs
+          test "$(stat -c '%a:%u:%g' "$SHAPEBOX_CHECKPOINT_TEST_PARENT")" = 700:0:0
           go test -count=1 -timeout 50m ./internal/checkpoint
       # ext4/overlayfs inode reuse exposed a real crash-model bug. Retain
       # these focused disk checks as well as running the full suite on tmpfs.
       - name: Check crash-model inode identity on disk
         env:
-          AGENTS_CHECKPOINT_TEST_PARENT: ''
+          SHAPEBOX_CHECKPOINT_TEST_PARENT: ''
         run: go test -count=1 -timeout 2m -run '^TestDFRecorder(PinsMaterialisedInodes|RefusesUnpinnedIdentity)$' ./internal/checkpoint
 
   # About 29 minutes on the shared 4-CPU lab-host runner (TST-137), 174 s on
   # a hosted runner (run 47680906258): its own job, optional (owner decision
   # G1), with a generous timeout in case TST-137's load sensitivity shows. With
   # -tags integration its only tagged test (the S3 storage-full contract)
-  # skips: it needs AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1 and a loopback store.
+  # skips: it needs SHAPEBOX_TEST_S3_STORAGE_FULL=1 and a loopback store.
   nodeclient:
     name: unit tests (internal/nodeclient)
     if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
@@ -248,7 +248,7 @@ jobs:
           - suite: enrollment
             packages: ./internal/enrollment
           # Every other package with an integration-tagged test file or a
-          # test that reads AGENTS_CLOUD_TEST_DATABASE_URL, found at run time
+          # test that reads SHAPEBOX_TEST_DATABASE_URL, found at run time
           # so a new one is never left out. Not here: the suites
           # above; cmd/shapebox, which has its own job (postgres-vmctl: its CLI
           # tests refuse a database that is not on a literal loopback
@@ -268,7 +268,7 @@ jobs:
         # fixed test value, not a secret.
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: agents_cloud_test
+          POSTGRES_DB: shapebox_test
           # Service containers take no command line, so the lab runner's
           # `-c max_wal_size=96MB -c fsync=off` goes in through initdb -c
           # (PostgreSQL 16+), which writes it to postgresql.conf. Without it
@@ -277,13 +277,13 @@ jobs:
           POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off
         options: >-
           --tmpfs /var/lib/postgresql/data:size=900m
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d agents_cloud_test"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shapebox_test"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
     env:
       HOME: /root # see the lint job
-      AGENTS_CLOUD_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/agents_cloud_test?sslmode=disable
+      SHAPEBOX_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/shapebox_test?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,8 +303,8 @@ jobs:
             /root/.cache/go-build
           key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
           restore-keys: go-pg-${{ matrix.suite }}-
-      # Not set, so these skip (docs/ci.md): AGENTS_CLOUD_TEST_POSTGRES_BIN and
-      # AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL (disaster recovery restore into a
+      # Not set, so these skip (docs/ci.md): SHAPEBOX_TEST_POSTGRES_BIN and
+      # SHAPEBOX_TEST_RESTORE_DATABASE_URL (disaster recovery restore into a
       # second server, needs PostgreSQL client tools in the image).
       - name: go test -tags integration (${{ matrix.suite }})
         env:
@@ -315,7 +315,7 @@ jobs:
             # reads the database URL (some PostgreSQL tests are untagged).
             mapfile -t pkgs < <(
               { grep -rlE --include='*_test.go' '^//go:build .*\bintegration\b' .
-                grep -rlE --include='*_test.go' 'AGENTS_CLOUD_TEST_DATABASE_URL' .; } |
+                grep -rlE --include='*_test.go' 'SHAPEBOX_TEST_DATABASE_URL' .; } |
                 xargs -rn1 dirname | sed 's#^\./##' | sort -u |
                 grep -vxE 'internal/(machines|httpapi|enrollment|nodeclient)|migrations|cmd/shapebox' |
                 sed 's#^#./#')
@@ -332,8 +332,8 @@ jobs:
           fi
           go test -tags integration -count=1 -timeout 50m "${pkgs[@]}"
 
-  # cmd/shapebox's PostgreSQL tests require AGENTS_CLOUD_TEST_DATABASE_URL to name
-  # agents_cloud_test on a literal loopback address (guardedRecoveryTestDSN),
+  # cmd/shapebox's PostgreSQL tests require SHAPEBOX_TEST_DATABASE_URL to name
+  # shapebox_test on a literal loopback address (guardedRecoveryTestDSN),
   # which a container job cannot give: its 127.0.0.1 is the job container's
   # own. So this job runs on the runner, publishes the service on the runner's
   # loopback only, and runs the same golang image with --network host, as root
@@ -348,13 +348,13 @@ jobs:
         image: postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
         env:
           POSTGRES_PASSWORD: postgres # fixed test value, see the postgres job
-          POSTGRES_DB: agents_cloud_test
+          POSTGRES_DB: shapebox_test
           POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off
         ports:
           - 127.0.0.1:5432:5432
         options: >-
           --tmpfs /var/lib/postgresql/data:size=900m
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d agents_cloud_test"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shapebox_test"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
@@ -378,7 +378,7 @@ jobs:
             -v "$RUNNER_TEMP/go-build:/root/.cache/go-build" \
             --tmpfs /tmp:exec,size=4g \
             -e HOME=/root -e GOTOOLCHAIN -e GOFLAGS \
-            -e AGENTS_CLOUD_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/agents_cloud_test?sslmode=disable' \
+            -e SHAPEBOX_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/shapebox_test?sslmode=disable' \
             golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
             bash -euo pipefail -c '
               sh scripts/ci/check-cpu-only.sh
@@ -481,7 +481,7 @@ jobs:
         # fixed test value, not a secret.
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: agents_cloud_test
+          POSTGRES_DB: shapebox_test
           # Service containers take no command line, so the lab runner's
           # `-c max_wal_size=96MB -c fsync=off` goes in through initdb -c
           # (PostgreSQL 16+), which writes it to postgresql.conf. Without it
@@ -490,13 +490,13 @@ jobs:
           POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off
         options: >-
           --tmpfs /var/lib/postgresql/data:size=900m
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d agents_cloud_test"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shapebox_test"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
     env:
       HOME: /root
-      AGENTS_CLOUD_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/agents_cloud_test?sslmode=disable
+      SHAPEBOX_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/shapebox_test?sslmode=disable
       PILOT_CHECK: ${{ inputs.pilot_check }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

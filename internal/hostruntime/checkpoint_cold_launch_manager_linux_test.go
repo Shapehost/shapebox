@@ -369,13 +369,13 @@ func TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup(t *testing.T)
 	if os.Geteuid() != 0 {
 		t.Skip("root service group fixture requires root")
 	}
-	if os.Getenv("AGENTS_COLD_GROUP_CHILD") != "1" {
+	if os.Getenv("SHAPEBOX_COLD_GROUP_CHILD") != "1" {
 		exe, e := os.Executable()
 		if e != nil {
 			t.Fatal(e)
 		}
 		cmd := exec.Command(exe, "-test.run=^TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup$", "-test.v")
-		cmd.Env = append(os.Environ(), "AGENTS_COLD_GROUP_CHILD=1")
+		cmd.Env = append(os.Environ(), "SHAPEBOX_COLD_GROUP_CHILD=1")
 		if out, e := cmd.CombinedOutput(); e != nil {
 			t.Fatalf("service group subprocess: %v: %s", e, out)
 		}

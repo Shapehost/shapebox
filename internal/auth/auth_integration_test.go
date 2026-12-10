@@ -19,7 +19,7 @@ import (
 
 func testDB(t *testing.T) (*sql.DB, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires disposable PostgreSQL")
 	}

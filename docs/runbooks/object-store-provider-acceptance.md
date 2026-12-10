@@ -48,12 +48,12 @@ The delegate records each answer verbatim and stops if one is missing.
   `internal/snapshotstore/contract_env_test.go:134-141`). By default only an
   `http://127.0.0.1:` endpoint is accepted (`:144-147`). Since
   [#769](https://github.com/Shapehost/shapebox/pull/769) a TLS mode
-  (`AGENTS_CLOUD_TEST_S3_TLS=1`) takes a bare `https://` endpoint, a region,
+  (`SHAPEBOX_TEST_S3_TLS=1`) takes a bare `https://` endpoint, a region,
   an owner-only credentials file and an optional
-  `AGENTS_CLOUD_TEST_S3_CA_FILE` (`:160-195`), and refuses a retention bucket
-  without the `agents-cloud-test-` marker (`:165-167`) or one that holds
+  `SHAPEBOX_TEST_S3_CA_FILE` (`:160-195`), and refuses a retention bucket
+  without the `shapebox-test-` marker (`:165-167`) or one that holds
   anything outside the contract namespace
-  ([S3 contract suite](../testing/s3-contract-suite.md#tls-mode-agents_cloud_test_s3_tls1)).
+  ([S3 contract suite](../testing/s3-contract-suite.md#tls-mode-shapebox_test_s3_tls1)).
   P1 below is still written for the plaintext loopback path on the provider
   VM itself. A TLS run of P1 needs marked test buckets in place of
   `lw9-test-plain` and `lw9-test-ver`; until this runbook is changed for
@@ -92,8 +92,8 @@ listener (interim; see above):
 # Mac, release-N checkout, network-less container (module cache fetched first, as for the release):
 CGO_ENABLED=0 GOOS=linux GOARCH=<the provider VM's uname -m as a Go arch> go test -c -tags integration -o /out/snapshotstore.test ./internal/snapshotstore
 # Provider VM, as an unprivileged account; the test-admin credential is in $CRED, a 0600 file that account owns (line 1 key ID, line 2 secret), never typed on the command line:
-AGENTS_CLOUD_TEST_S3_ENDPOINT=http://127.0.0.1:<port> AGENTS_CLOUD_TEST_S3_BUCKET=lw9-test-plain \
-AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID="$(sed -n 1p "$CRED")" AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY="$(sed -n 2p "$CRED")" \
+SHAPEBOX_TEST_S3_ENDPOINT=http://127.0.0.1:<port> SHAPEBOX_TEST_S3_BUCKET=lw9-test-plain \
+SHAPEBOX_TEST_S3_ACCESS_KEY_ID="$(sed -n 1p "$CRED")" SHAPEBOX_TEST_S3_SECRET_ACCESS_KEY="$(sed -n 2p "$CRED")" \
   ./snapshotstore.test -test.run '^TestContract' -test.v -test.count=1
 ```
 

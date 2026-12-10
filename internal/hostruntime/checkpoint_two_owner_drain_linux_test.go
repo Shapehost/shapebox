@@ -22,7 +22,7 @@ import (
 // resume's checkpoint-network record, beside a second owner whose lineage
 // ended in a typed transition cleanup (the rerun's success path, #501).
 //
-// Each owner is judged by its own verifier. With AGENTS_CLOUD_DRAIN_TEST_BINARY
+// Each owner is judged by its own verifier. With SHAPEBOX_DRAIN_TEST_BINARY
 // (a `go test -c` binary of internal/serviceinstall) the installed consumer,
 // drainedWorkspace, runs over the whole workspace root
 // (TestTwoOwnerDrainFixture).
@@ -107,16 +107,16 @@ func TestDrainFleetWithOrdinaryAndTransitionCleanedOwners(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	binary := os.Getenv("AGENTS_CLOUD_DRAIN_TEST_BINARY")
+	binary := os.Getenv("SHAPEBOX_DRAIN_TEST_BINARY")
 	if binary == "" {
-		t.Log("AGENTS_CLOUD_DRAIN_TEST_BINARY unset: drainedWorkspace not run")
+		t.Log("SHAPEBOX_DRAIN_TEST_BINARY unset: drainedWorkspace not run")
 		return
 	}
 	if !filepath.IsAbs(binary) {
 		t.Fatal("absolute drain test binary required")
 	}
 	command := exec.Command(binary, "-test.run", "^TestTwoOwnerDrainFixture$", "-test.v", "-test.count=1")
-	command.Env = append(os.Environ(), "AGENTS_CLOUD_TWO_OWNER_DRAIN_ROOT="+root, "AGENTS_CLOUD_TWO_OWNER_DRAIN_ORDINARY="+ordinaryOwner, "AGENTS_CLOUD_TWO_OWNER_DRAIN_TRANSITION="+transitionOwner)
+	command.Env = append(os.Environ(), "SHAPEBOX_TWO_OWNER_DRAIN_ROOT="+root, "SHAPEBOX_TWO_OWNER_DRAIN_ORDINARY="+ordinaryOwner, "SHAPEBOX_TWO_OWNER_DRAIN_TRANSITION="+transitionOwner)
 	output, err := command.CombinedOutput()
 	t.Logf("serviceinstall two-owner drain fixture: %s", output)
 	if err != nil || !strings.Contains(string(output), "--- PASS: TestTwoOwnerDrainFixture") {

@@ -576,7 +576,7 @@ const rebootV3ContractGoldenPath = "testdata/reboot-v3-contract.json"
 
 // TestRebootV3ContractGolden pins the well-formed version 3 contract that the
 // PostgreSQL gate tests submit and emulate (internal/machines reads it).
-// Regenerate with AGENTS_CLOUD_UPDATE_GOLDEN=1 when the fixture changes.
+// Regenerate with SHAPEBOX_UPDATE_GOLDEN=1 when the fixture changes.
 func TestRebootV3ContractGolden(t *testing.T) {
 	v3 := rebootV3Fixture(t)
 	raw, e := json.MarshalIndent(v3, "", "  ")
@@ -584,7 +584,7 @@ func TestRebootV3ContractGolden(t *testing.T) {
 		t.Fatal(e)
 	}
 	raw = append(raw, '\n')
-	if os.Getenv("AGENTS_CLOUD_UPDATE_GOLDEN") == "1" {
+	if os.Getenv("SHAPEBOX_UPDATE_GOLDEN") == "1" {
 		if e = os.WriteFile(rebootV3ContractGoldenPath, raw, 0644); e != nil {
 			t.Fatal(e)
 		}

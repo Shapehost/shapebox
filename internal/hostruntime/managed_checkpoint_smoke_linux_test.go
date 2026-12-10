@@ -43,14 +43,14 @@ func TestManagedCheckpointActualRAMContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	profile := os.Getenv("AGENTS_CLOUD_MANAGED_CHECKPOINT_PROFILE")
+	profile := os.Getenv("SHAPEBOX_MANAGED_CHECKPOINT_PROFILE")
 	if profile == "" {
 		t.Skip("requires explicit protected lab profile and stopped helper")
 	}
 	if os.Geteuid() != 0 {
 		t.Fatal("root required")
 	}
-	parent := os.Getenv("AGENTS_CLOUD_MANAGED_CHECKPOINT_ROOT")
+	parent := os.Getenv("SHAPEBOX_MANAGED_CHECKPOINT_ROOT")
 	if !filepath.IsAbs(parent) || filepath.Clean(parent) != parent || trusted(parent, true) != nil {
 		t.Fatal("protected explicit test parent required")
 	}

@@ -21,7 +21,7 @@ import (
 // grant, run as printed, is enough for the retried restore to succeed.
 func TestManagedRolePublicSchemaVariants(t *testing.T) {
 	s := testServer(t)
-	pgBin := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")
+	pgBin := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
 	ctx := context.Background()
 	tmp := privateDir(t)
 	t.Setenv("TMPDIR", tmp)

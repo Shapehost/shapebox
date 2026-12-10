@@ -34,8 +34,8 @@ import (
 
 // SNP-14, node half: the publication worker against a real S3-compatible
 // store that is full. Opt-in like the snapshotstore storage-full contract
-// (AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1 plus the loopback contract variables;
-// optional AGENTS_CLOUD_TEST_S3_STORAGE_FULL_VACUUM_URL). It fills the
+// (SHAPEBOX_TEST_S3_STORAGE_FULL=1 plus the loopback contract variables;
+// optional SHAPEBOX_TEST_S3_STORAGE_FULL_VACUUM_URL). It fills the
 // provider, so it must only run against a disposable server on a small tmpfs.
 //
 // While full: every worker pass fails, the CP is never told the publication
@@ -43,12 +43,12 @@ import (
 // export stays prepared (its hold is not released) and no manifest exists.
 // After freeing space the same identity resumes and completes exactly once.
 func TestPublicationWorkerStorageFullOnRealS3(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_TEST_S3_STORAGE_FULL") != "1" {
-		t.Skip("AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1 not set (it fills the provider)")
+	if os.Getenv("SHAPEBOX_TEST_S3_STORAGE_FULL") != "1" {
+		t.Skip("SHAPEBOX_TEST_S3_STORAGE_FULL=1 not set (it fills the provider)")
 	}
-	endpoint, bucket := os.Getenv("AGENTS_CLOUD_TEST_S3_ENDPOINT"), os.Getenv("AGENTS_CLOUD_TEST_S3_BUCKET")
-	access, secret := os.Getenv("AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID"), os.Getenv("AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY")
-	if !strings.HasPrefix(endpoint, "http://127.0.0.1:") || bucket == "" || access == "" || secret == "" || os.Getenv("AGENTS_CLOUD_TEST_S3_TLS") != "" {
+	endpoint, bucket := os.Getenv("SHAPEBOX_TEST_S3_ENDPOINT"), os.Getenv("SHAPEBOX_TEST_S3_BUCKET")
+	access, secret := os.Getenv("SHAPEBOX_TEST_S3_ACCESS_KEY_ID"), os.Getenv("SHAPEBOX_TEST_S3_SECRET_ACCESS_KEY")
+	if !strings.HasPrefix(endpoint, "http://127.0.0.1:") || bucket == "" || access == "" || secret == "" || os.Getenv("SHAPEBOX_TEST_S3_TLS") != "" {
 		t.Fatal("storage-full node test needs the loopback contract variables and refuses TLS mode")
 	}
 	creds := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
@@ -293,7 +293,7 @@ func TestPublicationWorkerStorageFullOnRealS3(t *testing.T) {
 		}
 	}
 	vacuum := func() {
-		if url := os.Getenv("AGENTS_CLOUD_TEST_S3_STORAGE_FULL_VACUUM_URL"); strings.HasPrefix(url, "http://127.0.0.1:") {
+		if url := os.Getenv("SHAPEBOX_TEST_S3_STORAGE_FULL_VACUUM_URL"); strings.HasPrefix(url, "http://127.0.0.1:") {
 			if response, e := (&http.Client{Timeout: 2 * time.Minute}).Get(url); e == nil {
 				io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 				response.Body.Close()

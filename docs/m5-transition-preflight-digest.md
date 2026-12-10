@@ -3,7 +3,7 @@
 Status: **fix (b′) implemented** (§6). §§1–5 are the diagnosis and option
 analysis as written for the decision below (PR #583); §6 is the implemented
 contract. The localhelper known-defect test of §2.4 is now an ordinary passing
-test (no skip); no test depends on `AGENTS_CLOUD_KNOWN_DEFECTS` for this case.
+test (no skip); no test depends on `SHAPEBOX_KNOWN_DEFECTS` for this case.
 
 **Decision (2026-11-23): the user chose (b′).** The product contract is the
 self-relative preflight digest of §4: a node-agent artifact that is exactly
@@ -135,8 +135,8 @@ gate, renamed `TestW4HandoffSelfRepinPassesTransitionDiff` (§6.4); the
 hostruntime refusal test is unchanged. As written for #583:
 The localhelper test asserts the intended outcome. While the defect is
 present, it **skips** with `KNOWN DEFECT m5-w5-i2-preflight-repin`. With
-`AGENTS_CLOUD_KNOWN_DEFECTS=fail`, it **fails**. The repo had no known-defect
-convention before; the variable follows the `AGENTS_CLOUD_*` test-variable
+`SHAPEBOX_KNOWN_DEFECTS=fail`, it **fails**. The repo had no known-defect
+convention before; the variable follows the `SHAPEBOX_*` test-variable
 prefix. Each test has a control that must pass, and the skip runs only after
 the control has passed, so it cannot hide a control regression. The
 hostruntime test pins the refusal path itself and passes now and after (b′).
@@ -176,7 +176,7 @@ package needs its documented environment: `/etc/machine-id` and
   execution environment transition rejected"); hostruntime control `PASS`,
   repinned `SKIP` ("smoke recovery required"); the package `ok`.
   `TestAssembleTransitionEvidenceProtectedRecords` passes beside them.
-- `AGENTS_CLOUD_KNOWN_DEFECTS=fail`: both `FAIL` with the defect message,
+- `SHAPEBOX_KNOWN_DEFECTS=fail`: both `FAIL` with the defect message,
   and the controls still `PASS`.
 - `go vet` of both packages passes, and gofmt is clean.
 
@@ -185,7 +185,7 @@ Review run, same runner, after the rename: gofmt and `go vet` clean.
   `TestAssembleTransitionEvidenceRefusesPreflightDigestDrift` (both subtests),
   `TestCheckpointTransitionValidDigestDrift`, `TestCheckpointTransition*` and
   `TestAssembleTransitionEvidenceProtectedRecords` `PASS`.
-- `AGENTS_CLOUD_KNOWN_DEFECTS=fail`: only the localhelper test `FAIL`s, with
+- `SHAPEBOX_KNOWN_DEFECTS=fail`: only the localhelper test `FAIL`s, with
   the defect message; everything else `PASS`es.
 - Mutant (the diff also clears `PreflightPolicySHA256`, i.e. a validator-side
   exemption that (b′) rejects): the localhelper test `PASS`es (it detects a fix

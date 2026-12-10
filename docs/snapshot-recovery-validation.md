@@ -16,7 +16,7 @@ go test ./cmd/shapebox ./internal/userclient ./internal/httpapi ./internal/machi
 node --test internal/httpapi/assets_test.mjs internal/httpapi/recovery_ui_test.mjs
 ```
 
-For PostgreSQL, provide `AGENTS_CLOUD_TEST_DATABASE_URL` through the existing
+For PostgreSQL, provide `SHAPEBOX_TEST_DATABASE_URL` through the existing
 protected lab test configuration. Do not print it or copy it into reports. Use the
 isolated lab test database, never an application database. Existing Go integration
 fixtures create randomly named schemas, apply migrations and drop their own schemas.
@@ -166,7 +166,7 @@ go test -race -tags integration ./internal/httpapi \
 ```
 
 For the browser phase, create a fresh private directory and provide its absolute
-path via `AGENTS_CLOUD_RECOVERY_BROWSER_DIR` together with the protected database
+path via `SHAPEBOX_RECOVERY_BROWSER_DIR` together with the protected database
 configuration. Start the test with a timeout exceeding its internal 15 minute limit:
 
 ```sh

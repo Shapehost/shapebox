@@ -166,7 +166,7 @@ func TestCheckpointLoadRequiresPausedOwnershipBeforeResume(t *testing.T) {
 }
 
 func TestCheckpointBinaryVersionSeparatesBoundedDiagnosticStream(t *testing.T) {
-	home := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	home := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	var e error
 	if home == "" {
 		home, e = os.UserHomeDir()

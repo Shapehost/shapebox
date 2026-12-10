@@ -36,14 +36,15 @@ import (
 //     tests and the dashboards (a dashboard or panel title, a description).
 
 // metricResidueTokens are the agents_cloud_ tokens that are not metrics: the
-// guarded test databases (R10), the operator database names and roles and
+// lab hosts' disposable database that the lab tools require (the tests and
+// CI use shapebox_test since rename slice R10; TestTestEnvNamesAreShapebox
+// lists the lab files), the operator database names and roles and
 // the restore target (R8), the deny probe's and the lab drills' nftables
 // tables, a lab Terraform variable, and the backup textfile name that lives
 // under the backup's on-host metrics directory (R8). Each must still occur,
 // so the list shrinks when those slices rename them.
 var metricResidueTokens = map[string]bool{
 	"agents_cloud_test":          true,
-	"agents_cloud_test_s3_tls1":  true,
 	"agents_cloud_restored":      true,
 	"agents_cloud_owner":         true,
 	"agents_cloud_cp":            true,
@@ -64,7 +65,7 @@ var metricPrefixLiteralFiles = map[string]bool{
 }
 
 // metricResidueSkipped are the files that keep the old names on purpose.
-var metricResidueSkipped = regexp.MustCompile(`^(docs/reports/|docs/runbooks/m5-[^/]*\.md$|docs/design/rename-shapebox\.md$|internal/docscheck/(metric_names|product_name|wire_identifiers|release_name|cli_name)_test\.go$)`)
+var metricResidueSkipped = regexp.MustCompile(`^(docs/reports/|docs/runbooks/m5-[^/]*\.md$|docs/design/rename-shapebox\.md$|internal/docscheck/(metric_names|product_name|wire_identifiers|release_name|cli_name|test_env_names)_test\.go$)`)
 
 var (
 	// The token (group 1) runs to the end of the name; ".prom" is kept so
@@ -228,6 +229,7 @@ func TestMetricNamesSkipOnlyHistoricalRecords(t *testing.T) {
 		"packaging/prometheus/control-plane-alerts.yml":                        false,
 		"scripts/lab/lw_lab02/lw4-ops10-observe.sh":                            false,
 		"internal/docscheck/cli_name_test.go":                                  true,
+		"internal/docscheck/test_env_names_test.go":                            true,
 		"internal/docscheck/docscheck_test.go":                                 false,
 	} {
 		if got := metricResidueSkipped.MatchString(p); got != want {

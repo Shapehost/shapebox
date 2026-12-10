@@ -23,7 +23,7 @@ type transitionTerminalCrashInput struct {
 }
 
 func TestTransitionTerminalCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_TRANSITION_TERMINAL_CRASH")
+	path := os.Getenv("SHAPEBOX_TRANSITION_TERMINAL_CRASH")
 	if path == "" {
 		t.Skip("subprocess-only child")
 	}
@@ -99,7 +99,7 @@ func TestTransitionTerminalSubprocessCrashReplay(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 				defer cancel()
 				child := exec.CommandContext(ctx, binary, "-test.run=^TestTransitionTerminalCrashChild$", "-test.v")
-				child.Env = append(os.Environ(), "AGENTS_TRANSITION_TERMINAL_CRASH="+path)
+				child.Env = append(os.Environ(), "SHAPEBOX_TRANSITION_TERMINAL_CRASH="+path)
 				output, err := child.CombinedOutput()
 				var exit *exec.ExitError
 				if !errors.As(err, &exit) || exit.ExitCode() != 93 {

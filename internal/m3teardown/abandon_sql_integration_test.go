@@ -24,9 +24,9 @@ import (
 // seeded with triggers and foreign keys off: only the reading predicates are
 // under test.
 func TestAbandonQueryAgainstMigratedSchema(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set an isolated AGENTS_CLOUD_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
+		t.Skip("set an isolated SHAPEBOX_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
 	}
 	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -169,9 +169,9 @@ func TestAbandonQueryAgainstMigratedSchema(t *testing.T) {
 // w5AbandonTransition; a revoked, prepared or unexpired policy, a second
 // disposal execution or an incomplete retirement makes it differ.
 func TestAbandonQueryW5Shape(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set an isolated AGENTS_CLOUD_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
+		t.Skip("set an isolated SHAPEBOX_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
 	}
 	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -315,9 +315,9 @@ func TestAbandonQueryW5Shape(t *testing.T) {
 // released reservation, an abort, a resume attempt or a second checkpoint
 // differs.
 func TestAbandonQueryW3ppShape(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set an isolated AGENTS_CLOUD_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
+		t.Skip("set an isolated SHAPEBOX_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
 	}
 	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -441,9 +441,9 @@ func TestAbandonQueryW3ppShape(t *testing.T) {
 // holds 1/1/1 with the one node Revoked; a new row of any kind, a suspend
 // receipt, a cold recovery or a release differs.
 func TestAbandonQueryW3ppColdShape(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set an isolated AGENTS_CLOUD_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
+		t.Skip("set an isolated SHAPEBOX_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
 	}
 	config, err := pgx.ParseConfig(dsn)
 	if err != nil {

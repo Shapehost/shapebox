@@ -20,7 +20,7 @@ import (
 // arms its pinned debugger before creating arm.json, then verifies detach by
 // observing done.json and the test's successful exit.
 func TestCheckpointGateDisposableDebuggerBoundary(t *testing.T) {
-	dir := os.Getenv("AGENTS_CLOUD_GATE_SMOKE_DIR")
+	dir := os.Getenv("SHAPEBOX_GATE_SMOKE_DIR")
 	if dir == "" {
 		t.Skip("explicit disposable debugger fixture required")
 	}

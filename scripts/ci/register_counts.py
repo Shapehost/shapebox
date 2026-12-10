@@ -27,7 +27,7 @@ needs seven cells, a known severity, status and category, an anchor equal to
 the lower-case ID, an ID zero-padded to the width of its group's
 lowest-numbered ID, a unique ID and its own group's section.
 go test ./internal/docscheck runs the same per-row checks;
-with AGENTS_CLOUD_REGISTER_COUNTS_STRICT=1 it also compares every counter, and
+with SHAPEBOX_REGISTER_COUNTS_STRICT=1 it also compares every counter, and
 TestRegisterCountsScriptAgrees checks that this script and the Go test produce
 the same counters. Standard library only; Python 3.9+.
 """

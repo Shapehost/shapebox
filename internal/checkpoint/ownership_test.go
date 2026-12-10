@@ -146,7 +146,7 @@ func TestOwnershipConcurrentStoresOneSuccessor(t *testing.T) {
 // This child deliberately does not Close the store. The parent kills it after
 // the fsync-backed claim to test recovery after a process interruption.
 func TestOwnershipProcessChild(t *testing.T) {
-	root := os.Getenv("AGENTS_CHECKPOINT_PROCESS_ROOT")
+	root := os.Getenv("SHAPEBOX_CHECKPOINT_PROCESS_ROOT")
 	if root == "" {
 		t.Skip("parent subprocess only")
 	}
@@ -157,7 +157,7 @@ func TestOwnershipProcessChild(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	m, e := s.Verify(context.Background(), os.Getenv("AGENTS_CHECKPOINT_ID"), os.Getenv("AGENTS_CHECKPOINT_PIN"))
+	m, e := s.Verify(context.Background(), os.Getenv("SHAPEBOX_CHECKPOINT_ID"), os.Getenv("SHAPEBOX_CHECKPOINT_PIN"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -180,7 +180,7 @@ func TestOwnershipSurvivesClaimProcessKill(t *testing.T) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestOwnershipProcessChild$")
-	cmd.Env = append(os.Environ(), "AGENTS_CHECKPOINT_PROCESS_ROOT="+root, "AGENTS_CHECKPOINT_ID="+m.CheckpointID, "AGENTS_CHECKPOINT_PIN="+pin)
+	cmd.Env = append(os.Environ(), "SHAPEBOX_CHECKPOINT_PROCESS_ROOT="+root, "SHAPEBOX_CHECKPOINT_ID="+m.CheckpointID, "SHAPEBOX_CHECKPOINT_PIN="+pin)
 	stdout, e := cmd.StdoutPipe()
 	if e != nil {
 		t.Fatal(e)

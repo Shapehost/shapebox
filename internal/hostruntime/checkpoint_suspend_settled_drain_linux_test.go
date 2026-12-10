@@ -54,7 +54,7 @@ func settledDrainFixture(t *testing.T, settled, deleted bool) (RecoveryInventory
 // TestSettledSuspendOwnerDrain (CKP-105 S5a): an owner whose only checkpoint
 // history is settled suspend aborts is terminal drain evidence exactly like
 // an owner without checkpoint history, stopped or deleted; its graceful
-// shutdown verifies as an ordinary one. With AGENTS_CLOUD_DRAIN_TEST_BINARY
+// shutdown verifies as an ordinary one. With SHAPEBOX_DRAIN_TEST_BINARY
 // (a `go test -c` binary of internal/serviceinstall) the installed consumer,
 // the drain walk under m3teardown, m5teardown, nodeteardown and shapebox node
 // network-recover, runs over the root (TestSettledSuspendDrainFixture).
@@ -77,9 +77,9 @@ func TestSettledSuspendOwnerDrain(t *testing.T) {
 			if _, err = InspectRecoveryInventory(ctx, q); err != nil {
 				t.Fatal("inventory", err)
 			}
-			binary := os.Getenv("AGENTS_CLOUD_DRAIN_TEST_BINARY")
+			binary := os.Getenv("SHAPEBOX_DRAIN_TEST_BINARY")
 			if binary == "" {
-				t.Log("AGENTS_CLOUD_DRAIN_TEST_BINARY unset: the service drain walk not run")
+				t.Log("SHAPEBOX_DRAIN_TEST_BINARY unset: the service drain walk not run")
 				return
 			}
 			if !filepath.IsAbs(binary) {
@@ -90,7 +90,7 @@ func TestSettledSuspendOwnerDrain(t *testing.T) {
 				checkpointID = f.suspend.CheckpointID
 			}
 			command := exec.Command(binary, "-test.run", "^TestSettledSuspendDrainFixture$", "-test.v", "-test.count=1")
-			command.Env = append(os.Environ(), "AGENTS_CLOUD_SETTLED_DRAIN_ROOT="+q.FleetProfile.Workspace, "AGENTS_CLOUD_SETTLED_DRAIN_OWNER="+filepath.Base(workspace), "AGENTS_CLOUD_SETTLED_DRAIN_CHECKPOINT="+checkpointID)
+			command.Env = append(os.Environ(), "SHAPEBOX_SETTLED_DRAIN_ROOT="+q.FleetProfile.Workspace, "SHAPEBOX_SETTLED_DRAIN_OWNER="+filepath.Base(workspace), "SHAPEBOX_SETTLED_DRAIN_CHECKPOINT="+checkpointID)
 			output, err := command.CombinedOutput()
 			t.Logf("serviceinstall settled drain fixture: %s", output)
 			if err != nil || !strings.Contains(string(output), "--- PASS: TestSettledSuspendDrainFixture") {
@@ -241,7 +241,7 @@ func TestSettledSuspendBesideCollectedHistory(t *testing.T) {
 // K.3 lineage of TestPublishedTransitionLifecycleDrain, written at the helper
 // unit's gid, with a settled abort of its ordinary suspend's source beside
 // it. The transition verifier, its shutdown dispatch and, with
-// AGENTS_CLOUD_DRAIN_TEST_BINARY, the installed drain walk, the r4 plan's
+// SHAPEBOX_DRAIN_TEST_BINARY, the installed drain walk, the r4 plan's
 // workspace drain and shapebox node network-recover accept it, and the typed
 // pin's publication record is still checked (TestPublishedTransitionDrainFixture).
 // The settled abort's checkpoint must have no store entry.
@@ -303,16 +303,16 @@ func TestPublishedTransitionDrainBesideSettledAbort(t *testing.T) {
 			if err = VerifySettledSuspendHistory(ctx, workspace); err == nil {
 				t.Fatal("settled-only verifier accepted a published lineage")
 			}
-			binary := os.Getenv("AGENTS_CLOUD_DRAIN_TEST_BINARY")
+			binary := os.Getenv("SHAPEBOX_DRAIN_TEST_BINARY")
 			if binary == "" {
-				t.Log("AGENTS_CLOUD_DRAIN_TEST_BINARY unset: the service drain walk not run")
+				t.Log("SHAPEBOX_DRAIN_TEST_BINARY unset: the service drain walk not run")
 				return
 			}
 			if !filepath.IsAbs(binary) {
 				t.Fatal("absolute drain test binary required")
 			}
 			for _, gid := range []int{helperServiceGID, 0} {
-				output, err := runAs(t, binary, "TestPublishedTransitionDrainFixture", gid, "AGENTS_CLOUD_PUBLISHED_DRAIN_ROOT="+root, "AGENTS_CLOUD_PUBLISHED_DRAIN_PROFILE="+profile, "AGENTS_CLOUD_PUBLISHED_DRAIN_OWNER="+publishedDrainOwner, "AGENTS_CLOUD_PUBLISHED_DRAIN_TYPED="+typed)
+				output, err := runAs(t, binary, "TestPublishedTransitionDrainFixture", gid, "SHAPEBOX_PUBLISHED_DRAIN_ROOT="+root, "SHAPEBOX_PUBLISHED_DRAIN_PROFILE="+profile, "SHAPEBOX_PUBLISHED_DRAIN_OWNER="+publishedDrainOwner, "SHAPEBOX_PUBLISHED_DRAIN_TYPED="+typed)
 				t.Logf("serviceinstall published drain fixture at gid %d:\n%s", gid, output)
 				if err != nil {
 					t.Errorf("serviceinstall published drain fixture beside a settled abort at gid %d: %v", gid, err)

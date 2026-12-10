@@ -10,7 +10,7 @@
 # A mutant whose source no longer contains its pattern exactly once, or whose
 # build fails, is reported INVALID (never as killed).
 set -uo pipefail
-DSN=${AGENTS_CLOUD_TEST_DATABASE_URL:?disposable database required}
+DSN=${SHAPEBOX_TEST_DATABASE_URL:?disposable database required}
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 
 # id|file|perl pattern|replacement text|step that must show DIFF|cliff phase needed
@@ -44,7 +44,7 @@ for want in "$@"; do
   psql -X -q "$DSN" -c "CREATE DATABASE $db" >/dev/null || { echo "MUTANT $id INVALID database"; continue; }
   mdsn=$(printf '%s' "$DSN" | sed "s#/[^/?]*?#/$db?#")
   skip=1; [ "$cliff" = 1 ] && skip=0
-  AGENTS_CLOUD_TEST_DATABASE_URL=$mdsn OPS36_DIR=/tmp/ops36-$id OPS36_RESTORED_DB="${db}_r" OPS36_SKIP_CLIFF=$skip \
+  SHAPEBOX_TEST_DATABASE_URL=$mdsn OPS36_DIR=/tmp/ops36-$id OPS36_RESTORED_DB="${db}_r" OPS36_SKIP_CLIFF=$skip \
     bash "$work/scripts/lab/ops36_node_ca_drill.sh" >"/tmp/drill-$id.log" 2>&1
   if grep -q '^build failed' "/tmp/drill-$id.log"; then echo "MUTANT $id INVALID [build failed]"; continue; fi
   diffs=$(grep -c '^\(STEP\|CHECK\) [^ ]* DIFF' "/tmp/drill-$id.log")

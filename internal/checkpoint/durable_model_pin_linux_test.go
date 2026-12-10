@@ -14,7 +14,7 @@ import (
 // exercised on the same filesystem as the durability matrix.
 func dfPinParent(t *testing.T) string {
 	t.Helper()
-	if p := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT"); p != "" {
+	if p := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT"); p != "" {
 		return p
 	}
 	p, err := os.UserHomeDir()

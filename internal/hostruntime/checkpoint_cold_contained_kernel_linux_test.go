@@ -14,7 +14,7 @@ import (
 )
 
 func TestColdContainedKernelLeafKillAndReplay(t *testing.T) {
-	parent := os.Getenv("AGENTS_CONTAINED_TEST_CGROUP_PARENT")
+	parent := os.Getenv("SHAPEBOX_CONTAINED_TEST_CGROUP_PARENT")
 	if parent == "" {
 		t.Skip("explicit isolated cgroup parent required")
 	}

@@ -20,7 +20,7 @@ type ordinaryPublicationCrashFixture struct {
 }
 
 func TestOrdinaryTerminalPublicationProcessDeath(t *testing.T) {
-	if path := os.Getenv("AGENTS_ORDINARY_PUBLICATION_CRASH"); path != "" {
+	if path := os.Getenv("SHAPEBOX_ORDINARY_PUBLICATION_CRASH"); path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -58,7 +58,7 @@ func TestOrdinaryTerminalPublicationProcessDeath(t *testing.T) {
 					t.Fatal(err)
 				}
 				child := exec.Command(os.Args[0], "-test.run=^TestOrdinaryTerminalPublicationProcessDeath$", "-test.count=1")
-				child.Env = append(os.Environ(), "AGENTS_ORDINARY_PUBLICATION_CRASH="+path)
+				child.Env = append(os.Environ(), "SHAPEBOX_ORDINARY_PUBLICATION_CRASH="+path)
 				output, err := child.CombinedOutput()
 				var exit *exec.ExitError
 				if !errors.As(err, &exit) || exit.ExitCode() != 42 {

@@ -125,7 +125,7 @@ func hjTransitionCollectFrom(t *testing.T, m *PersistentManager, k transitionCol
 	return fx
 }
 
-const transitionCollectCrashEnv = "AGENTS_TRANSITION_COLLECT_CRASH"
+const transitionCollectCrashEnv = "SHAPEBOX_TRANSITION_COLLECT_CRASH"
 
 // TestTransitionCollectCrashChild runs one K.2 collection or K.3 cleanup in
 // a fresh helper process (no session, no lock) for the process-death matrix.

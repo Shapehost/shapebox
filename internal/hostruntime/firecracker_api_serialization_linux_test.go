@@ -24,16 +24,16 @@ import (
 // docs/design/checkpoint-post-pause-recovery.md. It needs KVM and three
 // artifacts, named by environment variables:
 //
-//	AGENTS_CLOUD_FC_PIN_FIRECRACKER  the Firecracker binary (must be the pinned one)
-//	AGENTS_CLOUD_FC_PIN_KERNEL       an uncompressed guest kernel (vmlinux)
-//	AGENTS_CLOUD_FC_PIN_ROOTFS       an ext4 root filesystem image
+//	SHAPEBOX_FC_PIN_FIRECRACKER  the Firecracker binary (must be the pinned one)
+//	SHAPEBOX_FC_PIN_KERNEL       an uncompressed guest kernel (vmlinux)
+//	SHAPEBOX_FC_PIN_ROOTFS       an ext4 root filesystem image
 //
 // Without them, or without /dev/kvm, it skips. A binary other than the pinned
 // release fails: the evidence is for that exact binary.
 const (
-	fcPinBinaryEnv = "AGENTS_CLOUD_FC_PIN_FIRECRACKER"
-	fcPinKernelEnv = "AGENTS_CLOUD_FC_PIN_KERNEL"
-	fcPinRootFSEnv = "AGENTS_CLOUD_FC_PIN_ROOTFS"
+	fcPinBinaryEnv = "SHAPEBOX_FC_PIN_FIRECRACKER"
+	fcPinKernelEnv = "SHAPEBOX_FC_PIN_KERNEL"
+	fcPinRootFSEnv = "SHAPEBOX_FC_PIN_ROOTFS"
 )
 
 // fcSnapshotDone is the VMM thread's log line, written before the

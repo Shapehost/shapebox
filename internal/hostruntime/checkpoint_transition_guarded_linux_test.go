@@ -15,7 +15,7 @@ import (
 )
 
 func TestTransitionGuardedChildProcess(t *testing.T) {
-	if os.Getenv("AGENTS_TRANSITION_GUARDED_CHILD") != "1" {
+	if os.Getenv("SHAPEBOX_TRANSITION_GUARDED_CHILD") != "1" {
 		return
 	}
 	time.Sleep(30 * time.Second)
@@ -37,7 +37,7 @@ func TestTransitionGuardedStopPreservesRecoveryResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := exec.Command(executable, "-test.run=^TestTransitionGuardedChildProcess$")
-	command.Env = append(os.Environ(), "AGENTS_TRANSITION_GUARDED_CHILD=1")
+	command.Env = append(os.Environ(), "SHAPEBOX_TRANSITION_GUARDED_CHILD=1")
 	if err = command.Start(); err != nil {
 		t.Fatal(err)
 	}

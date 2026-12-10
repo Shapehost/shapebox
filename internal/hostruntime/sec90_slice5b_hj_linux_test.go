@@ -4,7 +4,7 @@ package hostruntime
 
 // SEC-90 slice 5b: the persistent delete as a durable sequence of the M5-05
 // journal fault matrices ("persistent-delete", opt-in like slice 5a's: it
-// runs only when AGENTS_HJ_SEQUENCES names it, so the CI lanes keep their
+// runs only when SHAPEBOX_HJ_SEQUENCES names it, so the CI lanes keep their
 // partition). It deletes a cleanly stopped start in a workspace without a
 // deletion journal: the journal's creation and its workspace barriers, the
 // exclusive intent and its barrier, and the exclusive receipt. The lookup

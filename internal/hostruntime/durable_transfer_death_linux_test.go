@@ -30,7 +30,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const journalDeathEnv = "AGENTS_HOSTRUNTIME_JOURNAL_DEATH_AT"
+const journalDeathEnv = "SHAPEBOX_HOSTRUNTIME_JOURNAL_DEATH_AT"
 
 // armJournalDeath is called by crash children right before the executor runs.
 // It is inert unless the parent supplies an operation index.
@@ -98,52 +98,52 @@ var hjDeathKinds = []hjDeathKind{
 		f, c := transitionNeverFixture(t)
 		m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
 		hjReleaseLock(t, m)
-		return hjDeathCase{transitionTerminalCrashInput{Directory: f.dir, Profile: m.p, Command: c}, "AGENTS_TRANSITION_TERMINAL_CRASH", "TestTransitionTerminalCrashChild", t.TempDir(), hjTerminalFrom(f, c, "", false)}
+		return hjDeathCase{transitionTerminalCrashInput{Directory: f.dir, Profile: m.p, Command: c}, "SHAPEBOX_TRANSITION_TERMINAL_CRASH", "TestTransitionTerminalCrashChild", t.TempDir(), hjTerminalFrom(f, c, "", false)}
 	}},
 	{"transition-repair", func(t *testing.T) hjDeathCase {
 		f, c, public := transitionRepairFixture(t)
 		m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
 		hjReleaseLock(t, m)
-		return hjDeathCase{transitionTerminalCrashInput{PublicKey: public, Directory: f.dir, Profile: m.p, Command: c}, "AGENTS_TRANSITION_TERMINAL_CRASH", "TestTransitionTerminalCrashChild", t.TempDir(), hjTerminalFrom(f, c, public, true)}
+		return hjDeathCase{transitionTerminalCrashInput{PublicKey: public, Directory: f.dir, Profile: m.p, Command: c}, "SHAPEBOX_TRANSITION_TERMINAL_CRASH", "TestTransitionTerminalCrashChild", t.TempDir(), hjTerminalFrom(f, c, public, true)}
 	}},
 	{"transition-disposal", func(t *testing.T) hjDeathCase {
 		f, c := transitionDisposalFixture(t)
 		m := f.managers[c.Retirement.Command.Resume.Manifest.Source.DiskOwnerOperationID]
 		hjReleaseLock(t, m)
-		return hjDeathCase{transitionTerminalCrashInput{Directory: f.dir, Profile: m.p, Command: c.Retirement.Command, Disposal: &c}, "AGENTS_TRANSITION_TERMINAL_CRASH", "TestTransitionTerminalCrashChild", t.TempDir(), hjTransitionDisposalFrom(f, c)}
+		return hjDeathCase{transitionTerminalCrashInput{Directory: f.dir, Profile: m.p, Command: c.Retirement.Command, Disposal: &c}, "SHAPEBOX_TRANSITION_TERMINAL_CRASH", "TestTransitionTerminalCrashChild", t.TempDir(), hjTransitionDisposalFrom(f, c)}
 	}},
 	{"resume-retirement", func(t *testing.T) hjDeathCase {
 		f, c := claimedRetirementFleetFixture(t)
 		m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
 		hjReleaseLock(t, m)
 		in := claimedRetirementChildInput{Directory: f.dir, Base: f.p, Manager: m.p, Command: c, Policy: *f.resumeRetirementPolicy}
-		return hjDeathCase{in, "AGENTS_CLAIMED_RETIREMENT_CHILD", "TestClaimedRetirementCrashChild", filepath.Dir(in.Policy.HistoricalHelperPath), hjResumeRetirementFrom(f, c)}
+		return hjDeathCase{in, "SHAPEBOX_CLAIMED_RETIREMENT_CHILD", "TestClaimedRetirementCrashChild", filepath.Dir(in.Policy.HistoricalHelperPath), hjResumeRetirementFrom(f, c)}
 	}},
 	{"resume-disposal", func(t *testing.T) hjDeathCase {
 		f, c := resumeDisposalFleetFixture(t, false)
 		m := f.managers[c.Retirement.Command.Resume.Manifest.Source.DiskOwnerOperationID]
 		hjReleaseLock(t, m)
 		in := resumeDisposalChildInput{Directory: f.dir, Base: f.p, Manager: m.p, Command: c, Policy: *f.resumeRetirementPolicy}
-		return hjDeathCase{in, "AGENTS_RESUME_DISPOSAL_CHILD", "TestResumeDisposalCrashChild", filepath.Dir(in.Policy.HistoricalHelperPath), hjResumeDisposalFrom(f, c)}
+		return hjDeathCase{in, "SHAPEBOX_RESUME_DISPOSAL_CHILD", "TestResumeDisposalCrashChild", filepath.Dir(in.Policy.HistoricalHelperPath), hjResumeDisposalFrom(f, c)}
 	}},
 	{"ordinary-disposal", func(t *testing.T) hjDeathCase {
 		f, c := ordinaryDisposalDiskFixture(t)
 		m := f.managers[c.Recovery.Command.Resume.Manifest.Source.DiskOwnerOperationID]
 		hjReleaseLock(t, m)
-		return hjDeathCase{ordinaryDisposalCrashFixture{f.p, m.p, f.dir, c, ""}, "AGENTS_ORDINARY_DISPOSAL_CRASH_FIXTURE", "TestOrdinaryDisposalCrashChild", t.TempDir(), hjOrdinaryDisposalFrom(f, c)}
+		return hjDeathCase{ordinaryDisposalCrashFixture{f.p, m.p, f.dir, c, ""}, "SHAPEBOX_ORDINARY_DISPOSAL_CRASH_FIXTURE", "TestOrdinaryDisposalCrashChild", t.TempDir(), hjOrdinaryDisposalFrom(f, c)}
 	}},
 	{"ordinary-cleanup", func(t *testing.T) hjDeathCase {
 		f, c := ordinaryCleanupDiskFixture(t)
 		m := f.managers[c.DiskOwnerOperationID]
 		hjReleaseLock(t, m)
-		return hjDeathCase{ordinaryCleanupCrashInput{f.p, m.p, f.dir, c, ""}, "AGENTS_ORDINARY_CLEANUP_CRASH_FIXTURE", "TestOrdinaryCleanupCrashChild", t.TempDir(), hjOrdinaryCleanupFrom(f, c)}
+		return hjDeathCase{ordinaryCleanupCrashInput{f.p, m.p, f.dir, c, ""}, "SHAPEBOX_ORDINARY_CLEANUP_CRASH_FIXTURE", "TestOrdinaryCleanupCrashChild", t.TempDir(), hjOrdinaryCleanupFrom(f, c)}
 	}},
 	{"reboot-retirement", func(t *testing.T) hjDeathCase {
 		if os.Geteuid() != 0 {
 			t.Skip("root-owned recovery journal requires root")
 		}
 		in := rebootCrashFixture(t)
-		return hjDeathCase{in, "AGENTS_CLOUD_REBOOT_CRASH_INPUT", "TestRebootRetirementCrashChild", t.TempDir(), hjRebootFrom(in)}
+		return hjDeathCase{in, "SHAPEBOX_REBOOT_CRASH_INPUT", "TestRebootRetirementCrashChild", t.TempDir(), hjRebootFrom(in)}
 	}},
 	{"transition-collect", hjTransitionCollectDeath(false)},
 	{"transition-cleanup", hjTransitionCollectDeath(true)},
@@ -152,11 +152,11 @@ var hjDeathKinds = []hjDeathKind{
 		m := f.managers[c.Execution.Request.Command.Manifest.Source.DiskOwnerOperationID]
 		hjReleaseLock(t, m)
 		in := transitionAmbiguousCrashInput{Directory: f.dir, Profile: m.p, Command: c, PublicKey: public}
-		return hjDeathCase{in, "AGENTS_TRANSITION_AMBIGUOUS_CRASH", "TestTransitionAmbiguousCrashChild", t.TempDir(), hjTransitionAmbiguousFrom(f, c, public)}
+		return hjDeathCase{in, "SHAPEBOX_TRANSITION_AMBIGUOUS_CRASH", "TestTransitionAmbiguousCrashChild", t.TempDir(), hjTransitionAmbiguousFrom(f, c, public)}
 	}},
 	{"reboot-collection-v2", func(t *testing.T) hjDeathCase {
 		f := rebootCleanedCollectionV2Fixture(t)
-		return hjDeathCase{f, "AGENTS_CLOUD_REBOOT_COLLECTION_INPUT", "TestRebootCollectionCrashChild", t.TempDir(), hjRebootCollectionFrom(t, f)}
+		return hjDeathCase{f, "SHAPEBOX_REBOOT_COLLECTION_INPUT", "TestRebootCollectionCrashChild", t.TempDir(), hjRebootCollectionFrom(t, f)}
 	}},
 	{"chain2-collect-1", hjTwoLinkDeath("collect-1")},
 	{"chain2-collect-2", hjTwoLinkDeath("collect-2")},
@@ -164,19 +164,19 @@ var hjDeathKinds = []hjDeathKind{
 	{"chain2-cleanup-direct", hjTwoLinkDeath("cleanup-direct")},
 	{"qualification-prune", func(t *testing.T) hjDeathCase {
 		fx, in := hjQualificationPrune(t)
-		return hjDeathCase{in, "AGENTS_QUALIFICATION_PRUNE_CRASH", "TestQualificationPruneCrashChild", t.TempDir(), fx}
+		return hjDeathCase{in, "SHAPEBOX_QUALIFICATION_PRUNE_CRASH", "TestQualificationPruneCrashChild", t.TempDir(), fx}
 	}},
 	{"qualification-history-prune", func(t *testing.T) hjDeathCase {
 		fx, in := hjQualificationHistoryPrune(t)
-		return hjDeathCase{in, "AGENTS_QUALIFICATION_HISTORY_PRUNE_CRASH", "TestQualificationHistoryPruneCrashChild", t.TempDir(), fx}
+		return hjDeathCase{in, "SHAPEBOX_QUALIFICATION_HISTORY_PRUNE_CRASH", "TestQualificationHistoryPruneCrashChild", t.TempDir(), fx}
 	}},
 	{"tenant-network-prune", func(t *testing.T) hjDeathCase {
 		fx, in := hjTenantNetworkPrune(t)
-		return hjDeathCase{in, "AGENTS_TENANT_NETWORK_PRUNE_CRASH", "TestTenantNetworkPruneCrashChild", t.TempDir(), fx}
+		return hjDeathCase{in, "SHAPEBOX_TENANT_NETWORK_PRUNE_CRASH", "TestTenantNetworkPruneCrashChild", t.TempDir(), fx}
 	}},
 	{"fleet-route-retire", func(t *testing.T) hjDeathCase {
 		fx, in := hjFleetRouteRetire(t)
-		return hjDeathCase{in, "AGENTS_FLEET_ROUTE_RETIRE_CRASH", "TestFleetRouteRetireCrashChild", t.TempDir(), fx}
+		return hjDeathCase{in, "SHAPEBOX_FLEET_ROUTE_RETIRE_CRASH", "TestFleetRouteRetireCrashChild", t.TempDir(), fx}
 	}},
 	// LNX-01 create family: the child is the helper, its stand-in VMM survives.
 	{"create-isolated", hjCreateDeath(false)},
@@ -279,9 +279,9 @@ func hjRunDeathChild(t *testing.T, c hjDeathCase, at int) (bool, string) {
 }
 
 func TestHostruntimeTransferProcessDeathAtEveryDurableOperation(t *testing.T) {
-	want := os.Getenv("AGENTS_HJ_SEQUENCES")
+	want := os.Getenv("SHAPEBOX_HJ_SEQUENCES")
 	stride := 1
-	if s, err := strconv.Atoi(os.Getenv("AGENTS_HJ_STRIDE")); err == nil && s > 1 {
+	if s, err := strconv.Atoi(os.Getenv("SHAPEBOX_HJ_STRIDE")); err == nil && s > 1 {
 		stride = s
 	}
 	for _, kind := range hjDeathKinds {

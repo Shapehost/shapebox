@@ -21,9 +21,9 @@ import (
 // host adapter sends through psql against a freshly migrated database, so
 // every table and column it names exists and the JSON decodes strictly.
 func TestStateQueriesAgainstMigratedSchema(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set an isolated AGENTS_CLOUD_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
+		t.Skip("set an isolated SHAPEBOX_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
 	}
 	config, err := pgx.ParseConfig(dsn)
 	if err != nil {

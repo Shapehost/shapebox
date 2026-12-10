@@ -457,7 +457,7 @@ type tenantNetworkCrashInput struct {
 }
 
 func TestTenantNetworkPruneCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_TENANT_NETWORK_PRUNE_CRASH")
+	path := os.Getenv("SHAPEBOX_TENANT_NETWORK_PRUNE_CRASH")
 	if path == "" {
 		t.Skip("subprocess-only child")
 	}

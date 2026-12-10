@@ -212,7 +212,7 @@ func TestCheckpointManagerShutdownFencesBeforeTrustingStore(t *testing.T) {
 	for _, mode := range []string{"missing store", "corrupt manifest"} {
 		t.Run(mode, func(t *testing.T) {
 			m, _, c, _ := checkpointManagerFixture(t)
-			home := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+			home := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 			var e error
 			if home == "" {
 				home, e = os.UserHomeDir()

@@ -21,7 +21,7 @@ import (
 
 func fixture(t *testing.T) (*sql.DB, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("disposable PostgreSQL required")
 	}
@@ -530,7 +530,7 @@ func TestVerifyReadOnlyRole(t *testing.T) {
 		_, _ = db.ExecContext(clean, `DROP OWNED BY `+role)
 		_, _ = db.ExecContext(clean, `DROP ROLE `+role)
 	})
-	cfg, err := pgx.ParseConfig(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
+	cfg, err := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
 	}

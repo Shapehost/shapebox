@@ -3,7 +3,7 @@
 // that owns a fresh database and a fresh schema in it, as the operator
 // set-up creates them (docs/operator/audit.md), and a separate runtime
 // role, both logging in with their own passwords. Owning the database lets
-// the owner revoke TEMPORARY on it from PUBLIC (SEC-91). It needs AGENTS_CLOUD_TEST_DATABASE_URL to name
+// the owner revoke TEMPORARY on it from PUBLIC (SEC-91). It needs SHAPEBOX_TEST_DATABASE_URL to name
 // a disposable server as a superuser, and skips otherwise. It does not
 // migrate: callers run migrations.ApplyForRuntime on Owner.
 package rolesplittest
@@ -55,7 +55,7 @@ func random(prefix string) string {
 // New creates the roles and the schema, and drops all three at cleanup.
 func New(t testing.TB) Fixture {
 	t.Helper()
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("disposable PostgreSQL required")
 	}

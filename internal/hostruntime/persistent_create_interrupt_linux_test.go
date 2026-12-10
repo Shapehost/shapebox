@@ -1095,14 +1095,14 @@ func hjCreateDeath(restricted bool) func(t *testing.T) hjDeathCase {
 				t.Logf("refusals by documented window: %v", x.refused)
 			}
 		})
-		return hjDeathCase{x.in, "AGENTS_CREATE_INTERRUPT_CRASH", "TestCreateInterruptCrashChild", t.TempDir(), fx}
+		return hjDeathCase{x.in, "SHAPEBOX_CREATE_INTERRUPT_CRASH", "TestCreateInterruptCrashChild", t.TempDir(), fx}
 	}
 }
 
 // TestCreateInterruptCrashChild is the process-death child: it runs one
 // create until armJournalDeath kills it.
 func TestCreateInterruptCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_CREATE_INTERRUPT_CRASH")
+	path := os.Getenv("SHAPEBOX_CREATE_INTERRUPT_CRASH")
 	if path == "" {
 		t.Skip("subprocess-only child")
 	}

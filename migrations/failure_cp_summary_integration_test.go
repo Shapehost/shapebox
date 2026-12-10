@@ -26,9 +26,9 @@ import (
 // the generator's output, so this suite needs only Go and PostgreSQL. Results
 // are validated with the same allowlisted shape and scalar rules as capture().
 func TestFailureCPSummaryCanonicalSchema(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set isolated AGENTS_CLOUD_TEST_DATABASE_URL")
+		t.Skip("set isolated SHAPEBOX_TEST_DATABASE_URL")
 	}
 	config, e := pgx.ParseConfig(dsn)
 	if e != nil {

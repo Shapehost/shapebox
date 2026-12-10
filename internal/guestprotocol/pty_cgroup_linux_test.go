@@ -25,9 +25,9 @@ import (
 )
 
 // Scoped PTY tests run in one of two placements:
-//   - AGENTS_CLOUD_TEST_PTY_SYSTEMD=1: the product placement (systemd-run
+//   - SHAPEBOX_TEST_PTY_SYSTEMD=1: the product placement (systemd-run
 //     --scope in agents-cloud-pty.slice). Needs root under systemd as PID 1.
-//   - AGENTS_CLOUD_TEST_PTY_CGROUP=/sys/fs/cgroup/<dir>: a writable, delegated
+//   - SHAPEBOX_TEST_PTY_CGROUP=/sys/fs/cgroup/<dir>: a writable, delegated
 //     cgroup v2 directory; each test gets its own child of it and the shell is
 //     cloned into its session cgroup (needs clone3, so not Docker's default
 //     seccomp profile).
@@ -35,8 +35,8 @@ import (
 // Without either, the scope-specific tests skip with the reason, and the
 // general PTY tests use an uncontained manager (the pre-BRW-31 behaviour).
 var (
-	ptyTestSystemd   = os.Getenv("AGENTS_CLOUD_TEST_PTY_SYSTEMD") == "1"
-	ptyTestCloneBase = os.Getenv("AGENTS_CLOUD_TEST_PTY_CGROUP")
+	ptyTestSystemd   = os.Getenv("SHAPEBOX_TEST_PTY_SYSTEMD") == "1"
+	ptyTestCloneBase = os.Getenv("SHAPEBOX_TEST_PTY_CGROUP")
 )
 
 var ptyCloneProbe struct {
@@ -51,7 +51,7 @@ func ptyTestScoped() error {
 	}
 	ptyCloneProbe.once.Do(func() {
 		if ptyTestCloneBase == "" {
-			ptyCloneProbe.err = errors.New("neither AGENTS_CLOUD_TEST_PTY_SYSTEMD nor AGENTS_CLOUD_TEST_PTY_CGROUP is set")
+			ptyCloneProbe.err = errors.New("neither SHAPEBOX_TEST_PTY_SYSTEMD nor SHAPEBOX_TEST_PTY_CGROUP is set")
 			return
 		}
 		rel, err := ptyTestCloneRel(ptyTestCloneBase + "/probe-" + strconv.Itoa(os.Getpid()))
@@ -91,7 +91,7 @@ func ptyTestScoped() error {
 func ptyTestCloneRel(dir string) (string, error) {
 	rel, ok := strings.CutPrefix(filepath.Clean(dir), ptyCgroupMount+"/")
 	if !ok || cleanRel(rel) != rel {
-		return "", errors.New("AGENTS_CLOUD_TEST_PTY_CGROUP must name a directory below " + ptyCgroupMount)
+		return "", errors.New("SHAPEBOX_TEST_PTY_CGROUP must name a directory below " + ptyCgroupMount)
 	}
 	return rel, nil
 }
@@ -99,7 +99,7 @@ func ptyTestCloneRel(dir string) (string, error) {
 func requirePTYCgroup(t *testing.T) {
 	t.Helper()
 	if err := ptyTestScoped(); err != nil {
-		t.Skipf("scoped PTY sessions need AGENTS_CLOUD_TEST_PTY_SYSTEMD=1 (root, systemd as init) or AGENTS_CLOUD_TEST_PTY_CGROUP (writable delegated cgroup v2, clone3 allowed): %v", err)
+		t.Skipf("scoped PTY sessions need SHAPEBOX_TEST_PTY_SYSTEMD=1 (root, systemd as init) or SHAPEBOX_TEST_PTY_CGROUP (writable delegated cgroup v2, clone3 allowed): %v", err)
 	}
 }
 

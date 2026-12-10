@@ -112,16 +112,16 @@ type recoveryDestination struct {
 
 func recoveryBackend(t *testing.T) (snapshotpublication.Backend, *recoveryMemoryBackend, *recoveryDestination) {
 	mem := &recoveryMemoryBackend{objects: map[string][]byte{}}
-	endpoint := os.Getenv("AGENTS_CLOUD_TEST_S3_ENDPOINT")
+	endpoint := os.Getenv("SHAPEBOX_TEST_S3_ENDPOINT")
 	if endpoint == "" {
 		return mem, mem, nil
 	}
 	var random [8]byte
 	rand.Read(random[:])
-	d := &recoveryDestination{Version: 1, ID: "lab-store", Scope: "local", Endpoint: endpoint, Bucket: os.Getenv("AGENTS_CLOUD_TEST_S3_BUCKET"), Prefix: "dr-" + hex.EncodeToString(random[:]), Region: "us-east-1", AllowLoopbackHTTP: strings.HasPrefix(endpoint, "http://127.0.0.1"), Contract: "s3-conditional-sha256-v1"}
+	d := &recoveryDestination{Version: 1, ID: "lab-store", Scope: "local", Endpoint: endpoint, Bucket: os.Getenv("SHAPEBOX_TEST_S3_BUCKET"), Prefix: "dr-" + hex.EncodeToString(random[:]), Region: "us-east-1", AllowLoopbackHTTP: strings.HasPrefix(endpoint, "http://127.0.0.1"), Contract: "s3-conditional-sha256-v1"}
 	store, err := snapshotstore.New(snapshotstore.Config{Bucket: d.Bucket, Prefix: d.Prefix, Region: d.Region, Endpoint: d.Endpoint, AllowLoopbackHTTP: d.AllowLoopbackHTTP},
 		aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-			return aws.Credentials{AccessKeyID: os.Getenv("AGENTS_CLOUD_TEST_S3_ACCESS_KEY"), SecretAccessKey: os.Getenv("AGENTS_CLOUD_TEST_S3_SECRET_KEY")}, nil
+			return aws.Credentials{AccessKeyID: os.Getenv("SHAPEBOX_TEST_S3_ACCESS_KEY"), SecretAccessKey: os.Getenv("SHAPEBOX_TEST_S3_SECRET_KEY")}, nil
 		}))
 	if err != nil {
 		t.Fatal("invalid S3 fixture configuration")
@@ -272,7 +272,7 @@ func seedRecoverySource(t *testing.T, dir string) recoverySource {
 		raw, _ := json.Marshal(destination)
 		pubBackend.ConfigSHA256 = sum(raw)
 		creds := filepath.Join(dir, "publication-credentials.json")
-		credRaw, _ := json.Marshal(map[string]string{"access_key_id": os.Getenv("AGENTS_CLOUD_TEST_S3_ACCESS_KEY"), "secret_access_key": os.Getenv("AGENTS_CLOUD_TEST_S3_SECRET_KEY")})
+		credRaw, _ := json.Marshal(map[string]string{"access_key_id": os.Getenv("SHAPEBOX_TEST_S3_ACCESS_KEY"), "secret_access_key": os.Getenv("SHAPEBOX_TEST_S3_SECRET_KEY")})
 		writePrivate(t, creds, credRaw)
 		fileRaw, _ := json.Marshal(map[string]any{"destination": destination, "credentials_file": creds})
 		writePrivate(t, filepath.Join(dir, "publication-backend.json"), fileRaw)
@@ -309,7 +309,7 @@ func seedRecoverySource(t *testing.T, dir string) recoverySource {
 	signer, _ := executiongrant.GenerateKey()
 	cfg := config.Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://original.dr.test", DatabaseURLFile: filepath.Join(dir, "database-url"), TLSCertFile: filepath.Join(dir, "tls.crt"), TLSKeyFile: filepath.Join(dir, "tls.key"),
 		NodeCACertFile: filepath.Join(dir, "node-ca.crt"), NodeCAKeyFile: filepath.Join(dir, "node-ca.key"), ExecutionSigningKeyFile: filepath.Join(dir, "execution.key")}
-	writePrivate(t, cfg.DatabaseURLFile, []byte(withSearchPath(t, os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"), "", schema)))
+	writePrivate(t, cfg.DatabaseURLFile, []byte(withSearchPath(t, os.Getenv("SHAPEBOX_TEST_DATABASE_URL"), "", schema)))
 	writePrivate(t, cfg.NodeCACertFile, caCert)
 	writePrivate(t, cfg.NodeCAKeyFile, caKey)
 	writePrivate(t, cfg.ExecutionSigningKeyFile, signer)
@@ -382,7 +382,7 @@ func (a compactedRecoveryAnchor) check(t *testing.T, ctx context.Context, db *sq
 // key export, then exercises refusals and fenced and takeover restores into
 // separate fresh databases.
 func TestControlPlaneDisasterRecovery(t *testing.T) {
-	pgBin, restoreURL := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN"), os.Getenv("AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL")
+	pgBin, restoreURL := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN"), os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL")
 	if pgBin == "" || restoreURL == "" {
 		t.Skip("PostgreSQL client tools and a separate restore server are required")
 	}
@@ -811,8 +811,8 @@ func selfSignedTLS(t *testing.T, host string) ([]byte, []byte) {
 // source server is the simulated disaster. It also prepares the separate
 // target installation files the drill restores into.
 func TestControlPlaneDisasterRecoveryDrillSeed(t *testing.T) {
-	root, cli := os.Getenv("AGENTS_DR_DRILL_DIR"), "/opt/acdr/bin/control-plane-recovery"
-	if root == "" || os.Getenv("AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL") == "" {
+	root, cli := os.Getenv("SHAPEBOX_DR_DRILL_DIR"), "/opt/acdr/bin/control-plane-recovery"
+	if root == "" || os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL") == "" {
 		t.Skip("drill seed runs only inside the local drill")
 	}
 	mk := func(p string) string {
@@ -860,7 +860,7 @@ func TestControlPlaneDisasterRecoveryDrillSeed(t *testing.T) {
 	timings["key_export_seconds"] = time.Since(start).Seconds()
 	start = time.Now()
 	var manifest cprecovery.BackupManifest
-	if err := json.Unmarshal(runCLI("backup", "--config", configPath, "--output", filepath.Join(root, "backups", "backup-1"), "--postgres-bin", os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")), &manifest); err != nil {
+	if err := json.Unmarshal(runCLI("backup", "--config", configPath, "--output", filepath.Join(root, "backups", "backup-1"), "--postgres-bin", os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")), &manifest); err != nil {
 		t.Fatal(err)
 	}
 	timings["backup_seconds"] = time.Since(start).Seconds()
@@ -884,7 +884,7 @@ func TestControlPlaneDisasterRecoveryDrillSeed(t *testing.T) {
 	targetCert, targetKey := selfSignedTLS(t, "restored.dr.test")
 	writePrivate(t, filepath.Join(targetDir, "tls.crt"), targetCert)
 	writePrivate(t, filepath.Join(targetDir, "tls.key"), targetKey)
-	writePrivate(t, filepath.Join(targetDir, "database-url"), []byte(withSearchPath(t, os.Getenv("AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL"), "agents_cloud_restored", src.schema)))
+	writePrivate(t, filepath.Join(targetDir, "database-url"), []byte(withSearchPath(t, os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL"), "agents_cloud_restored", src.schema)))
 	target := config.Config{Listen: "127.0.0.1:9443", ExternalOrigin: "https://restored.dr.test:9443", DatabaseURLFile: filepath.Join(targetDir, "database-url"), TLSCertFile: filepath.Join(targetDir, "tls.crt"), TLSKeyFile: filepath.Join(targetDir, "tls.key"),
 		NodeCACertFile: filepath.Join(targetDir, "keys", "node-ca.crt"), NodeCAKeyFile: filepath.Join(targetDir, "keys", "node-ca.key"), ExecutionSigningKeyFile: filepath.Join(targetDir, "keys", "execution.key"), RecoveryReceiptFile: filepath.Join(targetDir, "restore-receipt.json")}
 	writeServerConfig(t, targetDir, target)

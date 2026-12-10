@@ -151,7 +151,7 @@ func TestSnapshotRecoveryBrowserConfiguration(t *testing.T) {
 // Opt-in, CP-only fixture. No runtime process, object backend or production
 // fixture route is started. All observations are explicitly seeded CP data.
 func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
-	work := os.Getenv("AGENTS_CLOUD_RECOVERY_BROWSER_DIR")
+	work := os.Getenv("SHAPEBOX_RECOVERY_BROWSER_DIR")
 	if work == "" {
 		t.Skip("opt-in private browser fixture directory required")
 	}
@@ -163,7 +163,7 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
 			t.Fatal("fixture directory contains prior artifacts")
 		}
 	}
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Fatal("isolated test database required")
 	}

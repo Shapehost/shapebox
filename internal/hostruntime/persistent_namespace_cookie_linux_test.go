@@ -215,7 +215,7 @@ func TestPreparedRecordConstructorsPinNamespaceCookie(t *testing.T) {
 	}
 }
 
-// ---- real kernel (opt-in: AGENTS_CLOUD_NETNS_KERNEL_TEST=1, root with
+// ---- real kernel (opt-in: SHAPEBOX_NETNS_KERNEL_TEST=1, root with
 // CAP_SYS_ADMIN and mount allowed, e.g. a container with --cap-add SYS_ADMIN
 // --security-opt apparmor=unconfined; never --privileged) ----
 
@@ -371,7 +371,7 @@ func reuseKernelNetns(t *testing.T, path string) (ObjectIdentity, uint64, kernel
 }
 
 func TestRecoveryNamespaceRefusesReusedInodeOnKernel(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_NETNS_KERNEL_TEST") != "1" {
+	if os.Getenv("SHAPEBOX_NETNS_KERNEL_TEST") != "1" {
 		t.Skip("explicit network namespace kernel test opt-in required")
 	}
 	if os.Geteuid() != 0 {
@@ -422,7 +422,7 @@ func TestRecoveryNamespaceRefusesReusedInodeOnKernel(t *testing.T) {
 // Recovery accepts a zero cookie for older records, so only this test sees a
 // create that forgets it.
 func TestPrepareOwnershipRecordsNamespaceCookieOnKernel(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_NETNS_KERNEL_TEST") != "1" {
+	if os.Getenv("SHAPEBOX_NETNS_KERNEL_TEST") != "1" {
 		t.Skip("explicit network namespace kernel test opt-in required")
 	}
 	if os.Geteuid() != 0 {

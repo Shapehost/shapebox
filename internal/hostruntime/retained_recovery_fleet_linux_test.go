@@ -16,7 +16,7 @@ func TestRetainedRecoveryFleetNeverBootstrapsOrRebinds(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root protected filesystem fixture")
 	}
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
 		parent = "/root"
 	}
@@ -115,7 +115,7 @@ func TestRetainedRecoveryFleetRefusesRebootFencedRoot(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root protected filesystem fixture")
 	}
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
 		parent = "/root"
 	}

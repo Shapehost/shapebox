@@ -12,7 +12,7 @@ Integration tests create a random schema in the explicitly supplied disposable d
 
 ```sh
 # Root integration owns the module pin: github.com/jackc/pgx/v5 v5.11.0 (Go >=1.25).
-# Supply AGENTS_CLOUD_TEST_DATABASE_URL through the local lab environment.
+# Supply SHAPEBOX_TEST_DATABASE_URL through the local lab environment.
 go test -tags integration ./internal/operations -count=1
 ```
 

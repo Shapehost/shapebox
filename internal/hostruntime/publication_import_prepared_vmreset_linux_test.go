@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const preparedResetPrefix = "AGENTS_CLOUD_PREPARED_RESET_"
+const preparedResetPrefix = "SHAPEBOX_PREPARED_RESET_"
 const preparedResetReadyParent = "/run/agents-cloud-prepared-reset"
 
 var preparedResetName = regexp.MustCompile(`^prepared-reset-([0-9a-f]{12})$`)

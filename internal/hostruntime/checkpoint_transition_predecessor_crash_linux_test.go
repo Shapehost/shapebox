@@ -21,7 +21,7 @@ type transitionPredecessorCrashInput struct {
 }
 
 func TestTransitionPredecessorCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_TRANSITION_PREDECESSOR_CRASH")
+	path := os.Getenv("SHAPEBOX_TRANSITION_PREDECESSOR_CRASH")
 	if path == "" {
 		t.Skip("subprocess-only child")
 	}
@@ -66,7 +66,7 @@ func TestTransitionPredecessorDisposalProcessDeath(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			child := exec.CommandContext(ctx, binary, "-test.run=^TestTransitionPredecessorCrashChild$", "-test.v")
-			child.Env = append(os.Environ(), "AGENTS_TRANSITION_PREDECESSOR_CRASH="+path)
+			child.Env = append(os.Environ(), "SHAPEBOX_TRANSITION_PREDECESSOR_CRASH="+path)
 			output, err := child.CombinedOutput()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 93 {

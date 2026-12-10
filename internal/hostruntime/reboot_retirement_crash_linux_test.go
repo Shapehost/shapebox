@@ -65,7 +65,7 @@ func rebootCrashFixture(t *testing.T) rebootCrashInput {
 }
 
 func TestRebootRetirementCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_CLOUD_REBOOT_CRASH_INPUT")
+	path := os.Getenv("SHAPEBOX_REBOOT_CRASH_INPUT")
 	if path == "" {
 		t.Skip("subprocess only")
 	}
@@ -77,8 +77,8 @@ func TestRebootRetirementCrashChild(t *testing.T) {
 	if e = json.Unmarshal(raw, &input); e != nil {
 		t.Fatal(e)
 	}
-	target := os.Getenv("AGENTS_CLOUD_REBOOT_CRASH_TARGET")
-	stage := os.Getenv("AGENTS_CLOUD_REBOOT_CRASH_STAGE")
+	target := os.Getenv("SHAPEBOX_REBOOT_CRASH_TARGET")
+	stage := os.Getenv("SHAPEBOX_REBOOT_CRASH_STAGE")
 	observe := func(context.Context) (GenerationObservation, error) { return input.Observation, nil }
 	hook := func(name, point string) {
 		matches := name == "root.json" && target == "root" || strings.HasSuffix(name, ".intent.json") && target == "intent" || strings.HasSuffix(name, ".result.json") && target == "result"
@@ -110,7 +110,7 @@ func TestRebootRetirementCrashReplayAtJournalBoundaries(t *testing.T) {
 					t.Fatal(e)
 				}
 				child := exec.Command(os.Args[0], "-test.run=^TestRebootRetirementCrashChild$", "-test.v")
-				child.Env = append(os.Environ(), "AGENTS_CLOUD_REBOOT_CRASH_INPUT="+path, "AGENTS_CLOUD_REBOOT_CRASH_TARGET="+target, "AGENTS_CLOUD_REBOOT_CRASH_STAGE="+stage)
+				child.Env = append(os.Environ(), "SHAPEBOX_REBOOT_CRASH_INPUT="+path, "SHAPEBOX_REBOOT_CRASH_TARGET="+target, "SHAPEBOX_REBOOT_CRASH_STAGE="+stage)
 				output, e := child.CombinedOutput()
 				exit, ok := e.(*exec.ExitError)
 				if !ok || exit.ExitCode() != 77 {

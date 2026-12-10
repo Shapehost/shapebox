@@ -541,7 +541,7 @@ func TestRebootCollectionExpiredGrantLeavesRepairableJournal(t *testing.T) {
 // durable boundary; the parent replays the same authority and must converge
 // to one exact receipt with the peer untouched.
 func TestRebootCollectionCrashChild(t *testing.T) {
-	input := os.Getenv("AGENTS_CLOUD_REBOOT_COLLECTION_INPUT")
+	input := os.Getenv("SHAPEBOX_REBOOT_COLLECTION_INPUT")
 	if input == "" {
 		t.Skip("subprocess only")
 	}
@@ -553,7 +553,7 @@ func TestRebootCollectionCrashChild(t *testing.T) {
 	if e = json.Unmarshal(raw, &f); e != nil {
 		t.Fatal(e)
 	}
-	stage := os.Getenv("AGENTS_CLOUD_REBOOT_COLLECTION_STAGE")
+	stage := os.Getenv("SHAPEBOX_REBOOT_COLLECTION_STAGE")
 	armJournalDeath(t)
 	if _, e = f.run(func(s string) {
 		if s == stage {
@@ -595,7 +595,7 @@ func TestRebootCollectionCrashReplayAtEveryDurableBoundary(t *testing.T) {
 				t.Fatal(e)
 			}
 			child := exec.Command(os.Args[0], "-test.run=^TestRebootCollectionCrashChild$", "-test.v")
-			child.Env = append(os.Environ(), "AGENTS_CLOUD_REBOOT_COLLECTION_INPUT="+input, "AGENTS_CLOUD_REBOOT_COLLECTION_STAGE="+stage)
+			child.Env = append(os.Environ(), "SHAPEBOX_REBOOT_COLLECTION_INPUT="+input, "SHAPEBOX_REBOOT_COLLECTION_STAGE="+stage)
 			output, e := child.CombinedOutput()
 			var exit *exec.ExitError
 			if !errors.As(e, &exit) || exit.ExitCode() != 77 {

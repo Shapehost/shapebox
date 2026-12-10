@@ -11,7 +11,7 @@ import (
 
 func coldDisposalFleetFixture(t *testing.T, runtimeIdentity ...bool) (*PersistentFleet, CheckpointColdDisposalCommand) {
 	t.Helper()
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
 		var e error
 		parent, e = os.UserHomeDir()

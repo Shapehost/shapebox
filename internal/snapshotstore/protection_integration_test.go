@@ -20,7 +20,7 @@ import (
 )
 
 // SEC-04 against a disposable local S3-compatible provider (the same opt-in
-// AGENTS_CLOUD_TEST_S3_* endpoint as the retention contract). Each run creates
+// SHAPEBOX_TEST_S3_* endpoint as the retention contract). Each run creates
 // its own randomly named buckets and removes every version and the buckets
 // afterwards. A skipped run is not provider qualification.
 type protectionProvider struct {

@@ -21,7 +21,7 @@ import (
 // M7-02 database outage drill: /readyz tracks the real database through an
 // outage and recovery while /healthz keeps reporting process liveness.
 func TestReadyzTracksDatabaseOutageAndRecovery(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("disposable PostgreSQL required")
 	}

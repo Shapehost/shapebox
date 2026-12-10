@@ -9,9 +9,9 @@ import (
 )
 
 func TestFreshOwnedModesUnderRestrictiveUmask(t *testing.T) {
-	if os.Getenv("AGENTS_SERVICEINSTALL_UMASK_CHILD") == "1" {
+	if os.Getenv("SHAPEBOX_SERVICEINSTALL_UMASK_CHILD") == "1" {
 		syscall.Umask(0077)
-		root := os.Getenv("AGENTS_SERVICEINSTALL_UMASK_DIR")
+		root := os.Getenv("SHAPEBOX_SERVICEINSTALL_UMASK_DIR")
 		for _, entry := range []struct {
 			name string
 			mode os.FileMode
@@ -62,7 +62,7 @@ func TestFreshOwnedModesUnderRestrictiveUmask(t *testing.T) {
 		return
 	}
 	child := exec.Command(os.Args[0], "-test.run=^TestFreshOwnedModesUnderRestrictiveUmask$", "-test.count=1")
-	child.Env = append(os.Environ(), "AGENTS_SERVICEINSTALL_UMASK_CHILD=1", "AGENTS_SERVICEINSTALL_UMASK_DIR="+t.TempDir())
+	child.Env = append(os.Environ(), "SHAPEBOX_SERVICEINSTALL_UMASK_CHILD=1", "SHAPEBOX_SERVICEINSTALL_UMASK_DIR="+t.TempDir())
 	if b, e := child.CombinedOutput(); e != nil {
 		t.Fatalf("isolated umask regression: %v: %s", e, b)
 	}

@@ -100,9 +100,9 @@ func (s pgServer) open(dsn string) *sql.DB {
 }
 
 func testServer(t *testing.T) pgServer {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
-	if dsn == "" || os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN") == "" {
-		t.Skip("disposable PostgreSQL and its client tools (AGENTS_CLOUD_TEST_POSTGRES_BIN) required")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
+	if dsn == "" || os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN") == "" {
+		t.Skip("disposable PostgreSQL and its client tools (SHAPEBOX_TEST_POSTGRES_BIN) required")
 	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -229,7 +229,7 @@ func privilegeError(t *testing.T, err error, privilege string) *PrivilegeError {
 // scheduled job's restore check as a CREATEDB non-superuser.
 func TestManagedRoleRestore(t *testing.T) {
 	s := testServer(t)
-	pgBin := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")
+	pgBin := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
 	ctx := context.Background()
 	namedConfig, _, namedSchema := scheduleSource(t)
 	sources := map[string]string{namedSchema: namedConfig, "public": publicSource(t, s)}

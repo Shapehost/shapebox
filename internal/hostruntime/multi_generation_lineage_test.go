@@ -171,7 +171,7 @@ func requireMultiGenerationLineageValid(t *testing.T, l multiGenerationLineage, 
 }
 
 // TestMultiGenerationLineageGolden pins the shared pair the PostgreSQL fixture
-// reads. Regenerate with AGENTS_CLOUD_UPDATE_GOLDEN=1 only when the
+// reads. Regenerate with SHAPEBOX_UPDATE_GOLDEN=1 only when the
 // constructor's inputs deliberately change.
 func TestMultiGenerationLineageGolden(t *testing.T) {
 	l := newMultiGenerationLineage(multiGenerationGoldenInputs())
@@ -183,7 +183,7 @@ func TestMultiGenerationLineageGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw = append(raw, '\n')
-	if os.Getenv("AGENTS_CLOUD_UPDATE_GOLDEN") == "1" {
+	if os.Getenv("SHAPEBOX_UPDATE_GOLDEN") == "1" {
 		if err = os.WriteFile(multiGenerationGoldenPath, raw, 0644); err != nil {
 			t.Fatal(err)
 		}

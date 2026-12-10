@@ -35,7 +35,7 @@ import (
 
 // Opt-in actual TLS issuer/code exchange. No injected token verifier or real IdP credentials.
 func TestOIDCBrowserFixture(t *testing.T) {
-	work := os.Getenv("AGENTS_CLOUD_OIDC_BROWSER_DIR")
+	work := os.Getenv("SHAPEBOX_OIDC_BROWSER_DIR")
 	if work == "" {
 		t.Skip("private opt-in directory required")
 	}
@@ -48,8 +48,8 @@ func TestOIDCBrowserFixture(t *testing.T) {
 			t.Fatal("prior fixture files")
 		}
 	}
-	cfg, e := pgx.ParseConfig(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
-	if e != nil || cfg.Host != "127.0.0.1" || cfg.Database != "agents_cloud_test" {
+	cfg, e := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
+	if e != nil || cfg.Host != "127.0.0.1" || cfg.Database != "shapebox_test" {
 		t.Fatal("isolated loopback database required")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)

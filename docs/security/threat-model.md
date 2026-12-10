@@ -247,7 +247,7 @@ route literals; one run issues about 3,000 requests.
 | Guest file name traversal | `TestValidNameRejectsTraversalAndAmbiguousNames`, `FuzzValidNameIsOneDirectChild` (`internal/guestfile`) | any platform |
 | Guest file symlink/hardlink/special-file attacks | `internal/guestfilestream/engine_adversarial_linux_test.go` | Linux (ran as root in a disposable container) |
 | Hostile-guest IPv4/IPv6 rules, anti-spoofing, metadata/host denial, inter-tenant isolation | `internal/hostruntime/network_policy_adversarial_test.go` (smoke + 32 pool slots, fail-closed interpreter, per-layer checks) | any platform |
-| Kernel enforcement of the generated pool policy | `TestPoolPolicyKernelHostileGuest` (`internal/hostruntime`) | Linux, root, `nft`/`ip`, `AGENTS_CLOUD_NFT_KERNEL_TEST=1`; re-executes in private mount+network namespaces; run only in a disposable privileged container |
+| Kernel enforcement of the generated pool policy | `TestPoolPolicyKernelHostileGuest` (`internal/hostruntime`) | Linux, root, `nft`/`ip`, `SHAPEBOX_NFT_KERNEL_TEST=1`; re-executes in private mount+network namespaces; run only in a disposable privileged container |
 
 ### Added by the M7-03 principal-limits slice (source and local tests only)
 
