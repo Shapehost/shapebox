@@ -24,12 +24,12 @@ import (
 // SEC-07: shapebox audit verify passes a clean chain, refuses a writer role
 // without --allow-writer, and exits 4 with a typed failure on a tampered row.
 func TestAuditVerifyCommandPostgreSQL(t *testing.T) {
-	raw := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	raw := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("requires disposable loopback PostgreSQL")
 	}
 	if !guardedRecoveryTestDSN(raw) {
-		t.Fatal("requires effective loopback agents_cloud_test database")
+		t.Fatal("requires effective loopback shapebox_test database")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

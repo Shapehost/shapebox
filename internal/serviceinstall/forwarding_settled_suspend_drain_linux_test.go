@@ -15,12 +15,12 @@ import (
 // stopped (and possibly deleted) by the production paths. The drain walk,
 // which m3teardown, m5teardown, nodeteardown and shapebox node network-recover
 // all call, accepts it as an ordinary owner, and refuses anything beside the
-// settled closure. With AGENTS_CLOUD_SETTLED_DRAIN_CHECKPOINT "-" the owner
+// settled closure. With SHAPEBOX_SETTLED_DRAIN_CHECKPOINT "-" the owner
 // has no abort (the control).
 func TestSettledSuspendDrainFixture(t *testing.T) {
-	root := os.Getenv("AGENTS_CLOUD_SETTLED_DRAIN_ROOT")
-	owner := os.Getenv("AGENTS_CLOUD_SETTLED_DRAIN_OWNER")
-	checkpointID := os.Getenv("AGENTS_CLOUD_SETTLED_DRAIN_CHECKPOINT")
+	root := os.Getenv("SHAPEBOX_SETTLED_DRAIN_ROOT")
+	owner := os.Getenv("SHAPEBOX_SETTLED_DRAIN_OWNER")
+	checkpointID := os.Getenv("SHAPEBOX_SETTLED_DRAIN_CHECKPOINT")
 	if root == "" {
 		t.Skip("requires protected hostruntime fixture")
 	}

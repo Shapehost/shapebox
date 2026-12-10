@@ -24,9 +24,9 @@ import (
 // rows and writes a loadable installation configuration for it.
 func scheduleSource(t *testing.T) (string, *sql.DB, string) {
 	t.Helper()
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
-	if dsn == "" || os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN") == "" {
-		t.Skip("disposable PostgreSQL and its client tools (AGENTS_CLOUD_TEST_POSTGRES_BIN) required")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
+	if dsn == "" || os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN") == "" {
+		t.Skip("disposable PostgreSQL and its client tools (SHAPEBOX_TEST_POSTGRES_BIN) required")
 	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -88,10 +88,10 @@ func scratchDatabases(t *testing.T, admin *sql.DB) int {
 // verified backup and reports failure in the status and textfile.
 func TestScheduledBackupCycle(t *testing.T) {
 	serverConfig, admin, schema := scheduleSource(t)
-	pgBin := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")
+	pgBin := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
 	secrets := privateDir(t)
 	verifyURL := filepath.Join(secrets, "verify.url")
-	writeSecret(t, verifyURL, []byte(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")+"\n"))
+	writeSecret(t, verifyURL, []byte(os.Getenv("SHAPEBOX_TEST_DATABASE_URL")+"\n"))
 	key := filepath.Join(secrets, "backup.key")
 	if err := GenerateWrappingKey(key); err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ func TestScheduledBackupCycle(t *testing.T) {
 	// exist): the verified entry stays, the failed attempt is kept for
 	// diagnosis, and status and textfile report the failure.
 	broken := sealed
-	bad, _ := url.Parse(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
+	bad, _ := url.Parse(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
 	bad.Path = "/absent_" + hex.EncodeToString([]byte("db"))
 	badURL := filepath.Join(secrets, "bad.url")
 	writeSecret(t, badURL, []byte(bad.String()))

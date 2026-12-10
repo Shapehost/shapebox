@@ -12,8 +12,8 @@ Build the test binary with the pinned Go 1.27.3 toolchain:
 
 ```sh
 go test -c -o /tmp/agents-cloud-codec-memory.test ./internal/snapshotexport
-AGENTS_CLOUD_CODEC_MEMORY_CASE=encode/compressible \
-AGENTS_CLOUD_CODEC_MEMORY_SOURCE="$(git rev-parse HEAD)" \
+SHAPEBOX_CODEC_MEMORY_CASE=encode/compressible \
+SHAPEBOX_CODEC_MEMORY_SOURCE="$(git rev-parse HEAD)" \
 /usr/bin/time -l /tmp/agents-cloud-codec-memory.test \
   -test.run '^TestCompressedMemoryMeasurement$' -test.v
 ```

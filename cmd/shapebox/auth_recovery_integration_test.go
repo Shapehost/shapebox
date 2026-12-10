@@ -26,7 +26,7 @@ import (
 
 func guardedRecoveryTestDSN(raw string) bool {
 	c, err := pgx.ParseConfig(raw)
-	if err != nil || c.Database != "agents_cloud_test" {
+	if err != nil || c.Database != "shapebox_test" {
 		return false
 	}
 	loopback := func(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
@@ -43,30 +43,30 @@ func guardedRecoveryTestDSN(raw string) bool {
 
 func TestLocalRecoveryDatabaseGuardRejectsOverrides(t *testing.T) {
 	for _, raw := range []string{
-		"postgres://127.0.0.1/agents_cloud_test?host=remote.example",
-		"postgres://127.0.0.1/agents_cloud_test?dbname=production",
-		"postgres://127.0.0.1/agents_cloud_test?host=127.0.0.1,remote.example",
+		"postgres://127.0.0.1/shapebox_test?host=remote.example",
+		"postgres://127.0.0.1/shapebox_test?dbname=production",
+		"postgres://127.0.0.1/shapebox_test?host=127.0.0.1,remote.example",
 	} {
 		if guardedRecoveryTestDSN(raw) {
 			t.Fatal("unsafe effective database admitted")
 		}
 	}
-	if !guardedRecoveryTestDSN("postgres://127.0.0.1/agents_cloud_test?sslmode=disable") {
+	if !guardedRecoveryTestDSN("postgres://127.0.0.1/shapebox_test?sslmode=disable") {
 		t.Fatal("loopback fixture denied")
 	}
 }
 
 func TestLocalRecoveryCommandPostgreSQL(t *testing.T) {
-	raw := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	raw := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("requires disposable loopback PostgreSQL")
 	}
 	if !guardedRecoveryTestDSN(raw) {
-		t.Fatal("requires effective loopback agents_cloud_test database")
+		t.Fatal("requires effective loopback shapebox_test database")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" || u.Path != "/agents_cloud_test" {
-		t.Fatal("requires agents_cloud_test PostgreSQL URL")
+	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" || u.Path != "/shapebox_test" {
+		t.Fatal("requires shapebox_test PostgreSQL URL")
 	}
 	ip := net.ParseIP(u.Hostname())
 	if ip == nil || !ip.IsLoopback() {

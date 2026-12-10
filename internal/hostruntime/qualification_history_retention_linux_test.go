@@ -298,7 +298,7 @@ func hjQualificationHistoryPrune(t *testing.T) (*hjFixture, qualificationHistory
 }
 
 func TestQualificationHistoryPruneCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_QUALIFICATION_HISTORY_PRUNE_CRASH")
+	path := os.Getenv("SHAPEBOX_QUALIFICATION_HISTORY_PRUNE_CRASH")
 	if path == "" {
 		t.Skip("subprocess-only child")
 	}

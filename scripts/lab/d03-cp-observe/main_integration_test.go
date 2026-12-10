@@ -22,7 +22,7 @@ import (
 // TestObservationRunsReadOnlyAgainstMigratedSchema runs the real SQL against the
 // current migrations and proves the tool's only transaction refuses writes.
 func TestObservationRunsReadOnlyAgainstMigratedSchema(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("disposable PostgreSQL required")
 	}

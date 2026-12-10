@@ -13,7 +13,7 @@
 #
 # WORKDIR must be a new path under a private directory; binaries are built for
 # the Docker host architecture from the current checkout (GOTOOLCHAIN=local,
-# AGENTS_DR_GO selects the pinned go binary).
+# SHAPEBOX_DR_GO selects the pinned go binary).
 set -euo pipefail
 umask 077
 
@@ -27,10 +27,10 @@ mkdir -m 700 "$work" "$work/bin" "$work/secrets"
 id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 net="acdr-$id"
 src="acdr-$id-src"; dst="acdr-$id-dst"; run="acdr-$id-run"; s3="acdr-$id-s3"
-image_pg=${AGENTS_DR_POSTGRES_IMAGE:-postgres:16}
-image_s3=${AGENTS_DR_S3_IMAGE:-chrislusf/seaweedfs:4.53}
+image_pg=${SHAPEBOX_DR_POSTGRES_IMAGE:-postgres:16}
+image_s3=${SHAPEBOX_DR_S3_IMAGE:-chrislusf/seaweedfs:4.53}
 pgbin=/usr/lib/postgresql/16/bin
-go=${AGENTS_DR_GO:-go} # the pinned Go1.27.3 toolchain binary
+go=${SHAPEBOX_DR_GO:-go} # the pinned Go1.27.3 toolchain binary
 log="$work/drill.log"
 now() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
 note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$log"; }
@@ -88,13 +88,13 @@ for _ in $(seq 60); do docker exec "$s3" sh -c 'echo "s3.bucket.create -name acd
 note "fixtures ready: $(docker exec "$run" $pgbin/pg_dump --version), $(docker exec "$s3" weed version 2>/dev/null | grep -m1 -i version)"
 
 cat > "$work/secrets/test.env" <<EOF
-AGENTS_CLOUD_TEST_DATABASE_URL=postgres://postgres:$src_pw@$src:5432/agents_cloud?sslmode=disable
-AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL=postgres://postgres:$dst_pw@$dst:5432/postgres?sslmode=disable
-AGENTS_CLOUD_TEST_POSTGRES_BIN=$pgbin
-AGENTS_CLOUD_TEST_S3_ENDPOINT=http://127.0.0.1:8333
-AGENTS_CLOUD_TEST_S3_BUCKET=acdr
-AGENTS_CLOUD_TEST_S3_ACCESS_KEY=$s3_key
-AGENTS_CLOUD_TEST_S3_SECRET_KEY=$s3_secret
+SHAPEBOX_TEST_DATABASE_URL=postgres://postgres:$src_pw@$src:5432/agents_cloud?sslmode=disable
+SHAPEBOX_TEST_RESTORE_DATABASE_URL=postgres://postgres:$dst_pw@$dst:5432/postgres?sslmode=disable
+SHAPEBOX_TEST_POSTGRES_BIN=$pgbin
+SHAPEBOX_TEST_S3_ENDPOINT=http://127.0.0.1:8333
+SHAPEBOX_TEST_S3_BUCKET=acdr
+SHAPEBOX_TEST_S3_ACCESS_KEY=$s3_key
+SHAPEBOX_TEST_S3_SECRET_KEY=$s3_secret
 EOF
 
 if [ "$mode" = test ]; then
@@ -106,7 +106,7 @@ fi
 [ "$mode" = drill ] || { echo "unknown mode" >&2; exit 2; }
 # The drill seeds the source through the product flows and leaves the source
 # installation files in /drill/source; the test exits before its cleanup.
-docker exec --env-file "$work/secrets/test.env" -e AGENTS_DR_DRILL_DIR=/drill -w /tmp "$run" /opt/acdr/bin/machines.test \
+docker exec --env-file "$work/secrets/test.env" -e SHAPEBOX_DR_DRILL_DIR=/drill -w /tmp "$run" /opt/acdr/bin/machines.test \
   -test.run 'TestControlPlaneDisasterRecoveryDrillSeed$' -test.v -test.count=1 -test.timeout=10m 2>&1 | tee -a "$log"
 # Disaster: the seed's fixture already dropped the source schema; also remove
 # the whole source server so nothing can be read from the original.

@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const admissionResetPrefix = "AGENTS_CLOUD_ADMISSION_RESET_"
+const admissionResetPrefix = "SHAPEBOX_ADMISSION_RESET_"
 const admissionResetReadyParent = "/run/agents-cloud-admission-reset"
 
 var admissionResetName = regexp.MustCompile(`^admission-reset-([0-9a-f]{12})$`)

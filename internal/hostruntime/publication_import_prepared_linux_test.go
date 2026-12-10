@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const preparedChildEnv = "AGENTS_CLOUD_PREPARED_TEST_CHILD"
+const preparedChildEnv = "SHAPEBOX_PREPARED_TEST_CHILD"
 
 type preparedCrashInput struct {
 	Base, Owner      Profile

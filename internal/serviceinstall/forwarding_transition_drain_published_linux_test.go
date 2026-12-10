@@ -22,10 +22,10 @@ import (
 //
 // The typed pin's publication record is still checked by every consumer.
 func TestPublishedTransitionDrainFixture(t *testing.T) {
-	root := os.Getenv("AGENTS_CLOUD_PUBLISHED_DRAIN_ROOT")
-	profile := os.Getenv("AGENTS_CLOUD_PUBLISHED_DRAIN_PROFILE")
-	owner := os.Getenv("AGENTS_CLOUD_PUBLISHED_DRAIN_OWNER")
-	typed := os.Getenv("AGENTS_CLOUD_PUBLISHED_DRAIN_TYPED")
+	root := os.Getenv("SHAPEBOX_PUBLISHED_DRAIN_ROOT")
+	profile := os.Getenv("SHAPEBOX_PUBLISHED_DRAIN_PROFILE")
+	owner := os.Getenv("SHAPEBOX_PUBLISHED_DRAIN_OWNER")
+	typed := os.Getenv("SHAPEBOX_PUBLISHED_DRAIN_TYPED")
 	if root == "" {
 		t.Skip("requires protected hostruntime fixture")
 	}

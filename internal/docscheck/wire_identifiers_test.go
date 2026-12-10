@@ -86,7 +86,7 @@ var wireIdentifierSkipped = []string{
 	// patterns and planted cases.
 	"internal/docscheck/wire_identifiers_test.go", "internal/docscheck/product_name_test.go",
 	"internal/docscheck/metric_names_test.go", "internal/docscheck/release_name_test.go",
-	"internal/docscheck/cli_name_test.go",
+	"internal/docscheck/cli_name_test.go", "internal/docscheck/test_env_names_test.go",
 }
 
 type wireFile struct {

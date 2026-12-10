@@ -95,7 +95,7 @@ func TestRebootV1V2WireEncodingsGolden(t *testing.T) {
 		t.Fatal(e)
 	}
 	raw = append(raw, '\n')
-	if os.Getenv("AGENTS_CLOUD_UPDATE_GOLDEN") == "1" {
+	if os.Getenv("SHAPEBOX_UPDATE_GOLDEN") == "1" {
 		if e = os.WriteFile(rebootV1V2WireGoldenPath, raw, 0644); e != nil {
 			t.Fatal(e)
 		}

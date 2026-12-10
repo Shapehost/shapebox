@@ -27,7 +27,7 @@ import (
 // independent pool on it: each pool stands for one control-plane process.
 func sharedDatabase(t *testing.T) (func() *sql.DB, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}

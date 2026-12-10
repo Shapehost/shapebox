@@ -16,7 +16,7 @@ import (
 // profile supplies pinned artifacts, never its workspace or running guests.
 func admissionFleetFixture(t *testing.T) (Profile, PublicationRestoreSpec, FleetLimits) {
 	t.Helper()
-	path := os.Getenv("AGENTS_CLOUD_ADMISSION_TEST_PROFILE")
+	path := os.Getenv("SHAPEBOX_ADMISSION_TEST_PROFILE")
 	if path == "" {
 		t.Skip("requires protected lab profile and stopped helper")
 	}

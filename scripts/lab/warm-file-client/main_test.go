@@ -236,7 +236,7 @@ func TestPartialUploadThroughProductionBoundedStream(t *testing.T) {
 }
 
 func TestInheritedStdinRemoteClosureExitsWithParentWriterOpen(t *testing.T) {
-	const childFlag = "AGENTS_WARM_FILE_STDIN_TEST_CHILD"
+	const childFlag = "SHAPEBOX_WARM_FILE_STDIN_TEST_CHILD"
 	if os.Getenv(childFlag) == "1" {
 		ctx, client, peer := socketPair(t)
 		input, err := pollableControlInput(os.Stdin)

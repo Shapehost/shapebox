@@ -18,7 +18,7 @@ import (
 // This opt-in test creates only a fresh anonymous network namespace. It never
 // touches the caller's links/routes, named namespaces, firewall or sysctls.
 func TestRestoreRouteKernelOrdering(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_ROUTE_KERNEL_TEST") != "1" {
+	if os.Getenv("SHAPEBOX_ROUTE_KERNEL_TEST") != "1" {
 		t.Skip("explicit isolated kernel test opt-in required")
 	}
 	if os.Geteuid() != 0 {
@@ -31,7 +31,7 @@ func TestRestoreRouteKernelOrdering(t *testing.T) {
 		}
 		return fmt.Sprintf("%d:%d", s.Dev, s.Ino)
 	}
-	if os.Getenv("AGENTS_CLOUD_ROUTE_KERNEL_CHILD") != "1" {
+	if os.Getenv("SHAPEBOX_ROUTE_KERNEL_CHILD") != "1" {
 		executable, e := os.Executable()
 		if e != nil {
 			t.Fatal(e)
@@ -39,7 +39,7 @@ func TestRestoreRouteKernelOrdering(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		command := exec.CommandContext(ctx, "/usr/bin/unshare", "--net", "--", executable, "-test.run=^TestRestoreRouteKernelOrdering$", "-test.v", "-test.timeout=25s")
-		command.Env = append(os.Environ(), "AGENTS_CLOUD_ROUTE_KERNEL_CHILD=1", "AGENTS_CLOUD_ROUTE_PARENT_NS="+namespace())
+		command.Env = append(os.Environ(), "SHAPEBOX_ROUTE_KERNEL_CHILD=1", "SHAPEBOX_ROUTE_PARENT_NS="+namespace())
 		output, e := command.CombinedOutput()
 		if e != nil {
 			t.Fatalf("isolated kernel child failed: %v\n%s", e, output)
@@ -47,7 +47,7 @@ func TestRestoreRouteKernelOrdering(t *testing.T) {
 		t.Logf("isolated kernel child:\n%s", output)
 		return
 	}
-	parent := os.Getenv("AGENTS_CLOUD_ROUTE_PARENT_NS")
+	parent := os.Getenv("SHAPEBOX_ROUTE_PARENT_NS")
 	if parent == "" || namespace() == parent {
 		t.Fatal("child network namespace isolation missing")
 	}

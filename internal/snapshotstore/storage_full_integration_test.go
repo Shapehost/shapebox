@@ -26,11 +26,11 @@ import (
 )
 
 // SNP-14 storage-full contract. It FILLS the provider, so it runs only with
-// AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1 against a disposable loopback server
+// SHAPEBOX_TEST_S3_STORAGE_FULL=1 against a disposable loopback server
 // whose data directory is a small dedicated filesystem (a tmpfs). TLS mode is
 // refused: this test must never run against a shared or real provider.
 //
-// Optional AGENTS_CLOUD_TEST_S3_STORAGE_FULL_VACUUM_URL is a loopback HTTP URL
+// Optional SHAPEBOX_TEST_S3_STORAGE_FULL_VACUUM_URL is a loopback HTTP URL
 // the test GETs after freeing space and before each retry (SeaweedFS reclaims deleted needles only
 // on volume vacuum, e.g. http://127.0.0.1:9333/vol/vacuum?garbageThreshold=0.0001).
 //
@@ -43,8 +43,8 @@ import (
 // code), the collection outcome while full and the number of retries needed
 // after freeing are logged on lines starting "SNP14 ".
 const (
-	envStorageFull          = "AGENTS_CLOUD_TEST_S3_STORAGE_FULL"
-	envStorageFullVacuumURL = "AGENTS_CLOUD_TEST_S3_STORAGE_FULL_VACUUM_URL"
+	envStorageFull          = "SHAPEBOX_TEST_S3_STORAGE_FULL"
+	envStorageFullVacuumURL = "SHAPEBOX_TEST_S3_STORAGE_FULL_VACUUM_URL"
 )
 
 func storageFullContract(t *testing.T) contractEnv {

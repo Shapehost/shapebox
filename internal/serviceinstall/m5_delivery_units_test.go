@@ -15,7 +15,7 @@ import (
 // (scripts/lab/test_m5_delivery_systemd.py) installs these bytes, replacing only
 // the placeholder agent digest with its fake agent's digest. When the
 // installer's units change, this test fails and the goldens must be
-// regenerated (AGENTS_CLOUD_UPDATE_M5_UNITS=1) and the systemd test rerun.
+// regenerated (SHAPEBOX_UPDATE_M5_UNITS=1) and the systemd test rerun.
 const m5DeliveryUnitsDir = "../../scripts/lab/testdata/m5_delivery_units"
 
 func m5DeliveryUnitPlan() Plan {
@@ -36,7 +36,7 @@ func TestM5DeliveryUnitGoldensAreInstallerOutput(t *testing.T) {
 	units := map[string]string{nodeUnitName: p.NodeUnit, helperUnitName: p.HelperUnit, networkUnitName: p.Forwarding.Unit}
 	for name, want := range units {
 		path := filepath.Join(m5DeliveryUnitsDir, name)
-		if os.Getenv("AGENTS_CLOUD_UPDATE_M5_UNITS") == "1" {
+		if os.Getenv("SHAPEBOX_UPDATE_M5_UNITS") == "1" {
 			if e := os.WriteFile(path, []byte(want), 0644); e != nil {
 				t.Fatal(e)
 			}

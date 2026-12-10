@@ -28,13 +28,13 @@ import (
 // over the token-bucket maximum (rate x elapsed + one second of rate) and
 // require the quiet tenant to reach half of its own rate.
 func TestPoolPolicyKernelGuestLimits(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_NFT_KERNEL_TEST") != "1" {
+	if os.Getenv("SHAPEBOX_NFT_KERNEL_TEST") != "1" {
 		t.Skip("explicit isolated nftables kernel test opt-in required")
 	}
 	if os.Geteuid() != 0 {
 		t.Fatal("kernel test requires root in a disposable runner")
 	}
-	if os.Getenv("AGENTS_CLOUD_NFT_KERNEL_CHILD") != "1" {
+	if os.Getenv("SHAPEBOX_NFT_KERNEL_CHILD") != "1" {
 		executable, e := os.Executable()
 		if e != nil {
 			t.Fatal(e)
@@ -42,7 +42,7 @@ func TestPoolPolicyKernelGuestLimits(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, executable, "-test.run=^TestPoolPolicyKernelGuestLimits$", "-test.v", "-test.count=1")
-		cmd.Env = append(os.Environ(), "AGENTS_CLOUD_NFT_KERNEL_CHILD=1")
+		cmd.Env = append(os.Environ(), "SHAPEBOX_NFT_KERNEL_CHILD=1")
 		cmd.SysProcAttr = &syscall.SysProcAttr{Unshareflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWNET, Pdeathsig: syscall.SIGKILL}
 		out, e := cmd.CombinedOutput()
 		t.Log(string(out))

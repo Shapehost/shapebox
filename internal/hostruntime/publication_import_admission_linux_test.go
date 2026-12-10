@@ -23,7 +23,7 @@ type admissionCrashInput struct {
 	Limits              FleetLimits
 }
 
-const admissionChildEnv = "AGENTS_CLOUD_ADMISSION_TEST_CHILD"
+const admissionChildEnv = "SHAPEBOX_ADMISSION_TEST_CHILD"
 
 func TestPublicationAdmissionCrashChild(t *testing.T) {
 	encoded := os.Getenv(admissionChildEnv)

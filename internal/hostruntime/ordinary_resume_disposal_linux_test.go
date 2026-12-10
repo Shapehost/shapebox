@@ -283,7 +283,7 @@ type ordinaryDisposalCrashFixture struct {
 }
 
 func TestOrdinaryDisposalCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_ORDINARY_DISPOSAL_CRASH_FIXTURE")
+	path := os.Getenv("SHAPEBOX_ORDINARY_DISPOSAL_CRASH_FIXTURE")
 	if path == "" {
 		t.Skip("subprocess only")
 	}
@@ -336,7 +336,7 @@ func TestOrdinaryDisposalSubprocessCrashRepair(t *testing.T) {
 				t.Fatal(err)
 			}
 			command := exec.Command(executable, "-test.run", "^TestOrdinaryDisposalCrashChild$", "-test.v", "-test.count=1")
-			command.Env = append(os.Environ(), "AGENTS_ORDINARY_DISPOSAL_CRASH_FIXTURE="+path)
+			command.Env = append(os.Environ(), "SHAPEBOX_ORDINARY_DISPOSAL_CRASH_FIXTURE="+path)
 			output, err := command.CombinedOutput()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 42 {

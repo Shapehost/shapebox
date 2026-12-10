@@ -21,12 +21,12 @@ import (
 )
 
 func TestDiagnosticsPostgreSQLExcludesTenantData(t *testing.T) {
-	raw := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	raw := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("requires disposable loopback PostgreSQL")
 	}
 	if !guardedRecoveryTestDSN(raw) {
-		t.Fatal("requires effective loopback agents_cloud_test database")
+		t.Fatal("requires effective loopback shapebox_test database")
 	}
 	parsed, err := pgx.ParseConfig(raw)
 	if err != nil {

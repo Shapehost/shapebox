@@ -32,7 +32,7 @@ var spawnGuardDelegation struct {
 // FICLONE (the transition payload copy reflinks the disks).
 func spawnGuardKernelPreconditions(t *testing.T) {
 	t.Helper()
-	if os.Getenv("AGENTS_CLOUD_TRANSITION_GUARD_KERNEL_TEST") != "1" {
+	if os.Getenv("SHAPEBOX_TRANSITION_GUARD_KERNEL_TEST") != "1" {
 		t.Skip("explicit privileged transition guard test opt-in required (scripts/ci/privileged-transition-guard.sh)")
 	}
 	if os.Geteuid() != 0 {
@@ -50,9 +50,9 @@ func spawnGuardKernelPreconditions(t *testing.T) {
 			t.Skip(tool + " missing (the setup script installs iproute2, nftables and the delegation stub)")
 		}
 	}
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
-		t.Skip("AGENTS_CHECKPOINT_TEST_PARENT must name a reflink-capable fixture parent")
+		t.Skip("SHAPEBOX_CHECKPOINT_TEST_PARENT must name a reflink-capable fixture parent")
 	}
 	a, err := os.CreateTemp(parent, ".reflink-probe-")
 	if err != nil {

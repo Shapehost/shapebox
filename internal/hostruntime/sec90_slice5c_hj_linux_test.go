@@ -4,7 +4,7 @@ package hostruntime
 
 // SEC-90 slice 5c: the authorized stop as a durable sequence of the M5-05
 // journal fault matrices ("persistent-shutdown", opt-in like slices 5a and
-// 5b: it runs only when AGENTS_HJ_SEQUENCES names it, so the CI lanes keep
+// 5b: it runs only when SHAPEBOX_HJ_SEQUENCES names it, so the CI lanes keep
 // their partition). It stops a running start in a workspace without a
 // shutdown journal: the journal's creation and its workspace barrier, the
 // exclusive shutdown intent and request (the fake backend writes the

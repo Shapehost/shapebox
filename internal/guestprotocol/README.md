@@ -102,7 +102,7 @@ Those require separate isolated Linux and microVM acceptance before integration.
 
 The opt-in `TestNetworkRebindRealNamespace` regression requires Linux root and
 `/usr/bin/unshare`, `/usr/sbin/ip` and `/usr/sbin/sysctl`. Run a compiled test binary
-with `AGENTS_CLOUD_TEST_NETWORK_NAMESPACE=1` and
+with `SHAPEBOX_TEST_NETWORK_NAMESPACE=1` and
 `-test.run='^TestNetworkRebindRealNamespace$'`. It execs a child in a fresh anonymous
 network namespace, checks that only loopback exists before any mutation, creates
 only disposable dummy interfaces there, and verifies slot 1 to 2 rebinding plus

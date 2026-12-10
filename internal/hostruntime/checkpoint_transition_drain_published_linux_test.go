@@ -56,9 +56,9 @@ func requireFixturePublished(t *testing.T, workspace string, m checkpoint.Manife
 // TestPublishedTransitionLifecycleDrain: it runs under the credentials the
 // parent gives it (the helper's Group=61002, or 0), builds the K.1 -> K.2 ->
 // K.3 lineage of TestTransitionSuccessorLifecycleThroughCleanup and moves the
-// cleaned workspace (inodes unchanged) into AGENTS_CLOUD_PUBLISHED_DRAIN_OUT.
+// cleaned workspace (inodes unchanged) into SHAPEBOX_PUBLISHED_DRAIN_OUT.
 func TestPublishedTransitionDrainWriter(t *testing.T) {
-	out := os.Getenv("AGENTS_CLOUD_PUBLISHED_DRAIN_OUT")
+	out := os.Getenv("SHAPEBOX_PUBLISHED_DRAIN_OUT")
 	if out == "" {
 		t.Skip("writer subprocess of TestPublishedTransitionLifecycleDrain")
 	}
@@ -71,7 +71,7 @@ func TestPublishedTransitionDrainWriter(t *testing.T) {
 	// record Publish writes (writeFixturePublicationProvenance).
 	requireFixturePublished(t, c.m.p.Workspace, c.r.Command.Manifest)
 	requireFixturePublished(t, c.m.p.Workspace, c.resume.Manifest)
-	if os.Getenv("AGENTS_CLOUD_PUBLISHED_DRAIN_MISSING") == "1" {
+	if os.Getenv("SHAPEBOX_PUBLISHED_DRAIN_MISSING") == "1" {
 		missingRecordLineageRefused(t, c)
 		return
 	}
@@ -153,11 +153,11 @@ func missingRecordLineageRefused(t *testing.T, c transitionSuccessorChain) {
 }
 
 // TestPublishedTransitionDrainVerify is the verifier subprocess: it runs
-// VerifyTransitionCleanedCheckpointHistory over AGENTS_CLOUD_PUBLISHED_DRAIN_VERIFY
+// VerifyTransitionCleanedCheckpointHistory over SHAPEBOX_PUBLISHED_DRAIN_VERIFY
 // under the credentials it was started with. A store written by another
 // revision (REV_S5) is verified through this entry point too.
 func TestPublishedTransitionDrainVerify(t *testing.T) {
-	workspace := os.Getenv("AGENTS_CLOUD_PUBLISHED_DRAIN_VERIFY")
+	workspace := os.Getenv("SHAPEBOX_PUBLISHED_DRAIN_VERIFY")
 	if workspace == "" {
 		t.Skip("verifier subprocess of TestPublishedTransitionLifecycleDrain")
 	}
@@ -188,7 +188,7 @@ func publishedTransitionWorkspace(t *testing.T, gid int) (root, workspace, profi
 	if err := os.Chmod(out, 0700); err != nil {
 		t.Fatal(err)
 	}
-	output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainWriter", gid, "AGENTS_CLOUD_PUBLISHED_DRAIN_OUT="+out)
+	output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainWriter", gid, "SHAPEBOX_PUBLISHED_DRAIN_OUT="+out)
 	if err != nil {
 		t.Fatalf("writer at gid %d: %v\n%s", gid, err, output)
 	}
@@ -232,7 +232,7 @@ func publishedTransitionWorkspace(t *testing.T, gid int) (root, workspace, profi
 // captures are published as the installed helper publishes them, written with
 // every store file 0:61002 (the helper unit) and 0:0, is terminal drain
 // evidence for VerifyTransitionCleanedCheckpointHistory at either egid, and,
-// with AGENTS_CLOUD_DRAIN_TEST_BINARY (a `go test -c` binary of
+// with SHAPEBOX_DRAIN_TEST_BINARY (a `go test -c` binary of
 // internal/serviceinstall), for the service drain walk and for shapebox `node
 // network-recover`'s forwardingRuntimeDrained (TestPublishedTransitionDrainFixture).
 // The earlier fixtures' unpublished lineage is no control any more: since
@@ -246,7 +246,7 @@ func TestPublishedTransitionLifecycleDrain(t *testing.T) {
 		if err := os.Chmod(out, 0700); err != nil {
 			t.Fatal(err)
 		}
-		output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainWriter", helperServiceGID, "AGENTS_CLOUD_PUBLISHED_DRAIN_OUT="+out, "AGENTS_CLOUD_PUBLISHED_DRAIN_MISSING=1")
+		output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainWriter", helperServiceGID, "SHAPEBOX_PUBLISHED_DRAIN_OUT="+out, "SHAPEBOX_PUBLISHED_DRAIN_MISSING=1")
 		if err != nil {
 			t.Fatalf("record-missing writer: %v\n%s", err, output)
 		}
@@ -263,7 +263,7 @@ func TestPublishedTransitionLifecycleDrain(t *testing.T) {
 				t.Errorf("drain verifier at egid %d refused: %v", os.Getegid(), err)
 			}
 			for _, gid := range []int{helperServiceGID, 0} {
-				if output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainVerify", gid, "AGENTS_CLOUD_PUBLISHED_DRAIN_VERIFY="+workspace); err != nil {
+				if output, err := runAs(t, os.Args[0], "TestPublishedTransitionDrainVerify", gid, "SHAPEBOX_PUBLISHED_DRAIN_VERIFY="+workspace); err != nil {
 					t.Errorf("drain verifier subprocess at gid %d: %v\n%s", gid, err, output)
 				}
 			}
@@ -271,16 +271,16 @@ func TestPublishedTransitionLifecycleDrain(t *testing.T) {
 			if !t.Failed() {
 				publishedTransitionDrainLookAlikes(t, workspace)
 			}
-			binary := os.Getenv("AGENTS_CLOUD_DRAIN_TEST_BINARY")
+			binary := os.Getenv("SHAPEBOX_DRAIN_TEST_BINARY")
 			if binary == "" {
-				t.Log("AGENTS_CLOUD_DRAIN_TEST_BINARY unset: the service drain walk not run")
+				t.Log("SHAPEBOX_DRAIN_TEST_BINARY unset: the service drain walk not run")
 				return
 			}
 			if !filepath.IsAbs(binary) {
 				t.Fatal("absolute drain test binary required")
 			}
 			for _, gid := range []int{helperServiceGID, 0} {
-				output, err := runAs(t, binary, "TestPublishedTransitionDrainFixture", gid, "AGENTS_CLOUD_PUBLISHED_DRAIN_ROOT="+root, "AGENTS_CLOUD_PUBLISHED_DRAIN_PROFILE="+profile, "AGENTS_CLOUD_PUBLISHED_DRAIN_OWNER="+publishedDrainOwner, "AGENTS_CLOUD_PUBLISHED_DRAIN_TYPED="+typed)
+				output, err := runAs(t, binary, "TestPublishedTransitionDrainFixture", gid, "SHAPEBOX_PUBLISHED_DRAIN_ROOT="+root, "SHAPEBOX_PUBLISHED_DRAIN_PROFILE="+profile, "SHAPEBOX_PUBLISHED_DRAIN_OWNER="+publishedDrainOwner, "SHAPEBOX_PUBLISHED_DRAIN_TYPED="+typed)
 				t.Logf("serviceinstall published drain fixture at gid %d:\n%s", gid, output)
 				if err != nil {
 					t.Errorf("serviceinstall published drain fixture at gid %d: %v", gid, err)

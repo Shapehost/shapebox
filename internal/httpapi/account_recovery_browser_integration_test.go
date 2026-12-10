@@ -46,7 +46,7 @@ func accountRecoveryBrowserDSN(original, schema string) (string, error) {
 
 func TestAccountRecoveryBrowserDSNPreservesOptions(t *testing.T) {
 	schema := "account_browser_0123456789abcdef01234567"
-	for _, source := range []string{"postgres://127.0.0.1/agents_cloud_test?sslmode=disable&application_name=fixture&search_path=public", "host=127.0.0.1 dbname=agents_cloud_test sslmode=disable application_name=fixture search_path=public"} {
+	for _, source := range []string{"postgres://127.0.0.1/shapebox_test?sslmode=disable&application_name=fixture&search_path=public", "host=127.0.0.1 dbname=shapebox_test sslmode=disable application_name=fixture search_path=public"} {
 		emitted, e := accountRecoveryBrowserDSN(source, schema)
 		if e != nil {
 			t.Fatal(e)
@@ -62,7 +62,7 @@ func TestAccountRecoveryBrowserDSNPreservesOptions(t *testing.T) {
 }
 
 func accountRecoveryBrowserDatabaseAllowed(c *pgx.ConnConfig) bool {
-	if c == nil || c.Database != "agents_cloud_test" {
+	if c == nil || c.Database != "shapebox_test" {
 		return false
 	}
 	switch c.Host {
@@ -83,12 +83,12 @@ func TestAccountRecoveryBrowserDatabaseGuard(t *testing.T) {
 		dsn     string
 		allowed bool
 	}{
-		{"postgres://127.0.0.1/agents_cloud_test", true},
-		{"postgres://localhost/agents_cloud_test", true},
-		{"postgres://[::1]/agents_cloud_test", true},
-		{"postgres://remote.example/agents_cloud_test", false},
+		{"postgres://127.0.0.1/shapebox_test", true},
+		{"postgres://localhost/shapebox_test", true},
+		{"postgres://[::1]/shapebox_test", true},
+		{"postgres://remote.example/shapebox_test", false},
 		{"postgres://127.0.0.1/production", false},
-		{"postgres://127.0.0.1,remote.example/agents_cloud_test", false},
+		{"postgres://127.0.0.1,remote.example/shapebox_test", false},
 	} {
 		c, err := pgx.ParseConfig(tc.dsn)
 		if err != nil {
@@ -104,7 +104,7 @@ func TestAccountRecoveryBrowserDatabaseGuard(t *testing.T) {
 }
 
 func TestAccountRecoveryBrowserFixture(t *testing.T) {
-	dir := os.Getenv("AGENTS_CLOUD_ACCOUNT_RECOVERY_BROWSER_DIR")
+	dir := os.Getenv("SHAPEBOX_ACCOUNT_RECOVERY_BROWSER_DIR")
 	if dir == "" {
 		t.Skip("opt-in private browser directory required")
 	}
@@ -115,7 +115,7 @@ func TestAccountRecoveryBrowserFixture(t *testing.T) {
 	if e != nil || len(entries) != 0 {
 		t.Fatal("browser directory must be empty")
 	}
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Fatal("isolated PostgreSQL required")
 	}

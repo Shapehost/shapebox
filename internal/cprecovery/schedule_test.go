@@ -593,8 +593,8 @@ func TestOffsiteHook(t *testing.T) {
 		return p
 	}
 	// The hook gets a minimal environment, not the job's.
-	t.Setenv("AGENTS_CLOUD_TEST_JOB_ONLY", "1")
-	ok := script("ok", `[ -z "$AGENTS_CLOUD_TEST_JOB_ONLY" ] || exit 9; printf '%s %s %s' "$1" "$AGENTS_CLOUD_BACKUP_NAME" "$AGENTS_CLOUD_BACKUP_SEALED" > `+seen+`; echo secret-destination-output`)
+	t.Setenv("SHAPEBOX_TEST_JOB_ONLY", "1")
+	ok := script("ok", `[ -z "$SHAPEBOX_TEST_JOB_ONLY" ] || exit 9; printf '%s %s %s' "$1" "$AGENTS_CLOUD_BACKUP_NAME" "$AGENTS_CLOUD_BACKUP_SEALED" > `+seen+`; echo secret-destination-output`)
 	bad := script("bad", "exit 3")
 	slow := script("slow", "exec sleep 30")
 	run := func(cmd string, timeout time.Duration) OffsiteStatus {

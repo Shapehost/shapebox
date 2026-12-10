@@ -25,7 +25,7 @@ var memoryDigestOnce sync.Once
 func artifactDigest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 func storeFixture(t *testing.T) (*Store, string, Manifest, Sources) {
 	t.Helper()
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	if parent != "" {
 		checked, err := Open(parent, testOwner())
 		if err != nil {
@@ -231,7 +231,7 @@ func TestStoreCancellationDuringCopyRemovesOwnedStaging(t *testing.T) {
 
 func TestStoreFixtureExplicitParentWithoutHome(t *testing.T) {
 	_, parent, _, _ := storeFixture(t)
-	t.Setenv("AGENTS_CHECKPOINT_TEST_PARENT", parent)
+	t.Setenv("SHAPEBOX_CHECKPOINT_TEST_PARENT", parent)
 	t.Setenv("HOME", "")
 	_, child, _, _ := storeFixture(t)
 	if filepath.Dir(child) != parent {

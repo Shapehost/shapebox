@@ -277,7 +277,7 @@ func TestOperationScanIndexesQuotedSchema(t *testing.T) {
 		t.Fatal(e)
 	}
 	schema := base + " Mixed-Case"
-	config, e := pgx.ParseConfig(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
+	config, e := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
 	if e != nil {
 		t.Fatal(e)
 	}

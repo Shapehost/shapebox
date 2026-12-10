@@ -237,7 +237,7 @@ type resumeDisposalChildInput struct {
 }
 
 func TestResumeDisposalCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_RESUME_DISPOSAL_CHILD")
+	path := os.Getenv("SHAPEBOX_RESUME_DISPOSAL_CHILD")
 	if path == "" {
 		t.Skip("subprocess-only crash child")
 	}
@@ -290,7 +290,7 @@ func TestResumeDisposalSubprocessCrashReplay(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			child := exec.CommandContext(ctx, binary, "-test.run=^TestResumeDisposalCrashChild$", "-test.v")
-			child.Env = append(os.Environ(), "AGENTS_RESUME_DISPOSAL_CHILD="+path)
+			child.Env = append(os.Environ(), "SHAPEBOX_RESUME_DISPOSAL_CHILD="+path)
 			output, err := child.CombinedOutput()
 			var status *exec.ExitError
 			if !errors.As(err, &status) || status.ExitCode() != 93 {

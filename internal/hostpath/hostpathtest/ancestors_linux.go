@@ -21,7 +21,7 @@ package hostpathtest
 // the copy is never opened or read: an accepted call then read the genuine
 // tree. A reader that loses and is listed in known (reader name to the
 // finding that records the loss) is skipped with that reason, unless
-// AGENTS_CLOUD_KNOWN_DEFECTS=fail; a race is not certain to lose in its
+// SHAPEBOX_KNOWN_DEFECTS=fail; a race is not certain to lose in its
 // window, so a listed reader that did not lose this run is only logged.
 
 import (
@@ -159,8 +159,8 @@ func RunAncestorRaces(t *testing.T, readers []Reader, known map[string]string) {
 						return
 					}
 					finding, listed := known[r.Name]
-					if listed && os.Getenv("AGENTS_CLOUD_KNOWN_DEFECTS") != "fail" {
-						t.Skipf("KNOWN DEFECT %s (set AGENTS_CLOUD_KNOWN_DEFECTS=fail to fail): %s lost the race on %s: %s", finding, r.Name, name, strings.Join(lost, "; "))
+					if listed && os.Getenv("SHAPEBOX_KNOWN_DEFECTS") != "fail" {
+						t.Skipf("KNOWN DEFECT %s (set SHAPEBOX_KNOWN_DEFECTS=fail to fail): %s lost the race on %s: %s", finding, r.Name, name, strings.Join(lost, "; "))
 					}
 					t.Errorf("%s: %s", name, strings.Join(lost, "; "))
 				})

@@ -22,7 +22,7 @@ func claimedRetirementFleetFixture(t *testing.T) (*PersistentFleet, CheckpointRe
 	if os.Geteuid() != 0 {
 		t.Skip("root protected runtime fixture")
 	}
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
 		parent = "/root"
 	}
@@ -205,7 +205,7 @@ type claimedRetirementChildInput struct {
 }
 
 func TestClaimedRetirementCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_CLAIMED_RETIREMENT_CHILD")
+	path := os.Getenv("SHAPEBOX_CLAIMED_RETIREMENT_CHILD")
 	if path == "" {
 		t.Skip("subprocess-only crash child")
 	}
@@ -258,7 +258,7 @@ func TestClaimedRetirementSubprocessCrashReplay(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			child := exec.CommandContext(ctx, binary, "-test.run=^TestClaimedRetirementCrashChild$", "-test.v")
-			child.Env = append(os.Environ(), "AGENTS_CLAIMED_RETIREMENT_CHILD="+path)
+			child.Env = append(os.Environ(), "SHAPEBOX_CLAIMED_RETIREMENT_CHILD="+path)
 			output, err := child.CombinedOutput()
 			var status *exec.ExitError
 			if !errors.As(err, &status) || status.ExitCode() != 93 {

@@ -108,7 +108,7 @@ drain first and install the reviewed version before GitHub's update deadline.
 ## Checkpoint test I/O
 
 The checkpoint job runs the full package with
-`AGENTS_CHECKPOINT_TEST_PARENT=/checkpoint-ci`, a root-owned, mode-0700 tmpfs
+`SHAPEBOX_CHECKPOINT_TEST_PARENT=/checkpoint-ci`, a root-owned, mode-0700 tmpfs
 capped at 2 GiB. These fixtures default to `HOME`, so the existing `/tmp` tmpfs
 alone did not move their 128 MiB artifacts off the lab's throttled disk. The job
 checks the mount and permissions before testing. The guest still has the same

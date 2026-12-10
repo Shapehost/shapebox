@@ -29,7 +29,7 @@ func samePool(t *testing.T, db *sql.DB) *sql.DB {
 	if err := db.QueryRow(`SELECT current_schema()`).Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := pgx.ParseConfig(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
+	cfg, err := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
 	}

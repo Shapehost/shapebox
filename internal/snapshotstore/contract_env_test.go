@@ -24,10 +24,10 @@ import (
 // and protection_integration_test.go). Two modes, documented in
 // docs/testing/s3-contract-suite.md:
 //
-//   - loopback (default): AGENTS_CLOUD_TEST_S3_ENDPOINT=http://127.0.0.1:<port>
+//   - loopback (default): SHAPEBOX_TEST_S3_ENDPOINT=http://127.0.0.1:<port>
 //     with _BUCKET, _ACCESS_KEY_ID and _SECRET_ACCESS_KEY. Unchanged from the
 //     original suite: a disposable local provider.
-//   - TLS: AGENTS_CLOUD_TEST_S3_TLS=1 with an https:// endpoint, _REGION,
+//   - TLS: SHAPEBOX_TEST_S3_TLS=1 with an https:// endpoint, _REGION,
 //     _CREDENTIALS_FILE (owner-only file; credentials never come from the
 //     environment in this mode) and optional _CA_FILE (replaces system roots).
 //     Certificates are always verified; there is no option to skip that. The
@@ -36,18 +36,18 @@ import (
 //
 // Errors name variables only; they never echo endpoint, file contents or keys.
 const (
-	envEndpoint        = "AGENTS_CLOUD_TEST_S3_ENDPOINT"
-	envBucket          = "AGENTS_CLOUD_TEST_S3_BUCKET"
-	envAccessKey       = "AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID"
-	envSecretKey       = "AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY"
-	envTLS             = "AGENTS_CLOUD_TEST_S3_TLS"
-	envRegion          = "AGENTS_CLOUD_TEST_S3_REGION"
-	envCredentialsFile = "AGENTS_CLOUD_TEST_S3_CREDENTIALS_FILE"
-	envCAFile          = "AGENTS_CLOUD_TEST_S3_CA_FILE"
+	envEndpoint        = "SHAPEBOX_TEST_S3_ENDPOINT"
+	envBucket          = "SHAPEBOX_TEST_S3_BUCKET"
+	envAccessKey       = "SHAPEBOX_TEST_S3_ACCESS_KEY_ID"
+	envSecretKey       = "SHAPEBOX_TEST_S3_SECRET_ACCESS_KEY"
+	envTLS             = "SHAPEBOX_TEST_S3_TLS"
+	envRegion          = "SHAPEBOX_TEST_S3_REGION"
+	envCredentialsFile = "SHAPEBOX_TEST_S3_CREDENTIALS_FILE"
+	envCAFile          = "SHAPEBOX_TEST_S3_CA_FILE"
 
 	// contractBucketMarker is the documented test marker. In TLS mode the
 	// contract refuses any bucket (named or self-created) without it.
-	contractBucketMarker = "agents-cloud-test-"
+	contractBucketMarker = "shapebox-test-"
 	// contractRetentionRoot is the namespace the retention contract writes
 	// under; a TLS bucket may hold nothing else.
 	contractRetentionRoot = "m4-retention-contract/"

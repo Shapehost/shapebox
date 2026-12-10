@@ -120,7 +120,7 @@ func (f cancelFixture) execution(t *testing.T) hostruntime.TransitionResumeExecu
 // fixture so that its pid is below every fixture backend.
 func foreignSession(t *testing.T) (*sql.Conn, int) {
 	t.Helper()
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("disposable PostgreSQL required")
 	}

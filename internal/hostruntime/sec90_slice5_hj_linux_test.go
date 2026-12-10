@@ -4,7 +4,7 @@ package hostruntime
 
 // SEC-90 slice 5a: the smoke operations journal as durable sequences of the
 // M5-05 journal fault matrices ("smoke-run" and "smoke-fence"), opt-in
-// (hjOptInSequences: they run only when AGENTS_HJ_SEQUENCES names them, so
+// (hjOptInSequences: they run only when SHAPEBOX_HJ_SEQUENCES names them, so
 // the CI lanes keep their partition). The control plane's lookup before a
 // retry is a durable scan of the journal (Lookup itself reads without
 // barriers, so a record it returns may still be only in the page cache). smoke-run runs a new operation in a journal that already
@@ -83,7 +83,7 @@ func hjSmokeFence(t *testing.T) *hjFixture {
 	}
 }
 
-// hjOptInSequences run only when AGENTS_HJ_SEQUENCES names them.
+// hjOptInSequences run only when SHAPEBOX_HJ_SEQUENCES names them.
 var hjOptInSequences = []hjSequence{
 	{"smoke-run", hjSmokeRun},
 	{"smoke-fence", hjSmokeFence},

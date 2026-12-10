@@ -25,9 +25,9 @@ import (
 // rotated) still valid, or an open recovery ticket refuses; a consumed or
 // expired ticket does not count.
 func TestDeadNodeQueryAgainstMigratedSchema(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set an isolated AGENTS_CLOUD_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
+		t.Skip("set an isolated SHAPEBOX_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
 	}
 	useInstall(t, InstallM5W5Abandon)
 	config, err := pgx.ParseConfig(dsn)

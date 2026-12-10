@@ -17,7 +17,7 @@ import (
 // Run each selected case in a fresh test-binary process; see the measurement doc.
 // This reports observations, never a performance or quota pass/fail threshold.
 func TestCompressedMemoryMeasurement(t *testing.T) {
-	scenario := os.Getenv("AGENTS_CLOUD_CODEC_MEMORY_CASE")
+	scenario := os.Getenv("SHAPEBOX_CODEC_MEMORY_CASE")
 	if scenario == "" {
 		t.Skip("opt-in memory observation")
 	}
@@ -129,7 +129,7 @@ func TestCompressedMemoryMeasurement(t *testing.T) {
 	mu.Lock()
 	a, h := peakAlloc, peakInuse
 	mu.Unlock()
-	result := map[string]any{"scenario": scenario, "source_revision": os.Getenv("AGENTS_CLOUD_CODEC_MEMORY_SOURCE"), "toolchain": runtime.Version(), "goos": runtime.GOOS, "goarch": runtime.GOARCH, "logical_chunk_bytes": ChunkBytes, "stored_bytes": storedBytes, "elapsed_nanoseconds": time.Since(start).Nanoseconds(), "baseline_heap_alloc": baseline.HeapAlloc, "baseline_heap_inuse": baseline.HeapInuse, "sampled_peak_heap_alloc": a, "sampled_peak_heap_inuse": h, "sampled_peaks_are_lower_bounds": true, "total_alloc_delta": end.TotalAlloc - baseline.TotalAlloc, "sampling_interval_nanoseconds": time.Millisecond.Nanoseconds(), "runtime_or_sdk_quota_qualification": false}
+	result := map[string]any{"scenario": scenario, "source_revision": os.Getenv("SHAPEBOX_CODEC_MEMORY_SOURCE"), "toolchain": runtime.Version(), "goos": runtime.GOOS, "goarch": runtime.GOARCH, "logical_chunk_bytes": ChunkBytes, "stored_bytes": storedBytes, "elapsed_nanoseconds": time.Since(start).Nanoseconds(), "baseline_heap_alloc": baseline.HeapAlloc, "baseline_heap_inuse": baseline.HeapInuse, "sampled_peak_heap_alloc": a, "sampled_peak_heap_inuse": h, "sampled_peaks_are_lower_bounds": true, "total_alloc_delta": end.TotalAlloc - baseline.TotalAlloc, "sampling_interval_nanoseconds": time.Millisecond.Nanoseconds(), "runtime_or_sdk_quota_qualification": false}
 	b, e := json.Marshal(result)
 	if e != nil {
 		t.Fatal(e)

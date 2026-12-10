@@ -22,7 +22,7 @@ import (
 
 // M7-03 kernel enforcement of the generated pool policy against a hostile guest.
 //
-// Opt-in only (AGENTS_CLOUD_NFT_KERNEL_TEST=1, root, nft and ip binaries). The
+// Opt-in only (SHAPEBOX_NFT_KERNEL_TEST=1, root, nft and ip binaries). The
 // parent re-executes the test binary in fresh mount and network namespaces, so
 // every named namespace, link, route, sysctl and nftables table created here
 // lives only inside that private child and disappears with it. It never touches
@@ -40,13 +40,13 @@ import (
 // Internet, including a routed 169.254.169.254 metadata stand-in as on a cloud
 // VM where the metadata service sits beyond the uplink.
 func TestPoolPolicyKernelHostileGuest(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_NFT_KERNEL_TEST") != "1" {
+	if os.Getenv("SHAPEBOX_NFT_KERNEL_TEST") != "1" {
 		t.Skip("explicit isolated nftables kernel test opt-in required")
 	}
 	if os.Geteuid() != 0 {
 		t.Fatal("kernel test requires root in a disposable runner")
 	}
-	if os.Getenv("AGENTS_CLOUD_NFT_KERNEL_CHILD") != "1" {
+	if os.Getenv("SHAPEBOX_NFT_KERNEL_CHILD") != "1" {
 		executable, e := os.Executable()
 		if e != nil {
 			t.Fatal(e)
@@ -54,7 +54,7 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, executable, "-test.run=^TestPoolPolicyKernelHostileGuest$", "-test.v", "-test.count=1")
-		cmd.Env = append(os.Environ(), "AGENTS_CLOUD_NFT_KERNEL_CHILD=1")
+		cmd.Env = append(os.Environ(), "SHAPEBOX_NFT_KERNEL_CHILD=1")
 		cmd.SysProcAttr = &syscall.SysProcAttr{Unshareflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWNET, Pdeathsig: syscall.SIGKILL}
 		out, e := cmd.CombinedOutput()
 		t.Log(string(out))

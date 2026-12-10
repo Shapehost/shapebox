@@ -18,7 +18,7 @@ func checkpointCleanupFileFixture(t *testing.T) (Profile, checkpoint.Manifest, s
 	if os.Geteuid() != 0 {
 		t.Skip("protected cleanup requires root")
 	}
-	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
 		var e error
 		parent, e = os.UserHomeDir()

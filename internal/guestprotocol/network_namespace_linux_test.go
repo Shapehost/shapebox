@@ -17,13 +17,13 @@ import (
 // inside the new anonymous namespace. Never call setns/unshare from a Go thread.
 // Resolver hooks deliberately exclude filesystem DNS publication from this proof.
 func TestNetworkRebindRealNamespace(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_TEST_NETWORK_NAMESPACE") != "1" {
+	if os.Getenv("SHAPEBOX_TEST_NETWORK_NAMESPACE") != "1" {
 		t.Skip("opt-in isolated kernel namespace test")
 	}
 	if os.Geteuid() != 0 {
 		t.Fatal("opt-in namespace test requires root")
 	}
-	const childKey = "AGENTS_CLOUD_NETWORK_NAMESPACE_PARENT"
+	const childKey = "SHAPEBOX_NETWORK_NAMESPACE_PARENT"
 	parent := os.Getenv(childKey)
 	if parent == "" {
 		current, e := os.Readlink("/proc/self/ns/net")

@@ -299,7 +299,12 @@ images branded from day one.
   `AGENTS_CLOUD_KNOWN_DEFECTS`, `AGENTS_CLOUD_UPDATE_GOLDEN`, …) and the guarded test DB name
   `agents_cloud_test` (the recovery tests refuse any other name). The hosted CI workflow and the
   labci runner set them. **Proposal: rename last (R10), after #1001**, in one PR with the
-  workflow; contributors see them once the repository is public.
+  workflow; contributors see them once the repository is public. **Done in R10:** both prefixes
+  (`AGENTS_CLOUD_` and `AGENTS_`) of the test, fixture and child-process variables became
+  `SHAPEBOX_` (`SHAPEBOX_TEST_DATABASE_URL`, `SHAPEBOX_KNOWN_DEFECTS`, …), the test database is
+  `shapebox_test` and the S3 contract bucket marker `shapebox-test-`, with no dual names (Q3).
+  The pinned lab tools and the lab hosts' own database `agents_cloud_test` keep their names
+  (`internal/docscheck/test_env_names_test.go` lists them); the operator variables are R8's.
 - Lab host names (`agents-cloud-m0-01`, `-m0-02`), the lab root `/opt/agents-cloud-lab`, lab
   container and image names: lab infrastructure, not product. Keep; rename only if the lab is
   rebuilt.
@@ -346,7 +351,7 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
 | R7 | Metrics, alerts, dashboards, alert runbook anchors | Q2 | ~900 (packaging heavy) | promtool tests, unit |
 | R8 | On-host surface: units and their `Description=` lines, paths, accounts and the sysusers GECOS, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot) |
 | R9 | Guest-side names and image builders, new image pins | Q8, an image rebuild | ~150 + new pins | guestprotocol suites, image build and boot qualification on the lab host |
-| R10 | Test env vars and `agents_cloud_test` | #1001 (landed, `a6dd094b`); the coordinator agrees the `.github/` change | ~400 | full CI on the new names; labci runner update |
+| R10 | Test env vars and `agents_cloud_test` | #1001 (landed, `a6dd094b`); the coordinator agrees the `.github/` change | ~400 | full CI on the new names; labci runner update. **Done** (R10) |
 | R11 | Live-doc links and `SECURITY.md` URL to the new repository, the Dockerfile source label; the product-name guard refuses the old URL. **Done** (10 Dec 2026) | transfer done | ~500 | docscheck |
 
 R2 goes first, as asked. Q1 has fixed the path (`github.com/shapehost/shapebox`); R2 waits only

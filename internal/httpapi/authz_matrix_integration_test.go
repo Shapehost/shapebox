@@ -586,9 +586,9 @@ func authzUnknownAnswer(route authzRoute) authzResult {
 // scheduled but not fixed in the test change that found it. The entry matches
 // one route, the listed actor/variant cases and one exact wrong answer only,
 // so any other deviation on that route (for example a non-member of
-// {project} getting the same answer) still fails. Following the AGENTS_CLOUD_KNOWN_DEFECTS convention
+// {project} getting the same answer) still fails. Following the SHAPEBOX_KNOWN_DEFECTS convention
 // (docs/m5-transition-preflight-digest.md), a match is logged as KNOWN DEFECT
-// and does not fail, unless AGENTS_CLOUD_KNOWN_DEFECTS=fail. Unlike a
+// and does not fail, unless SHAPEBOX_KNOWN_DEFECTS=fail. Unlike a
 // whole-test skip, the rest of the matrix keeps running. An entry that no
 // longer reproduces in every listed case fails the test, so the fix removes it.
 var authzKnownDefects = map[string]struct {
@@ -603,11 +603,11 @@ var authzKnownDefects = map[string]struct {
 
 func authzKnownDefect(t *testing.T, id, format string, args ...any) {
 	t.Helper()
-	if os.Getenv("AGENTS_CLOUD_KNOWN_DEFECTS") == "fail" {
+	if os.Getenv("SHAPEBOX_KNOWN_DEFECTS") == "fail" {
 		t.Errorf("KNOWN DEFECT "+id+": "+format, args...)
 		return
 	}
-	t.Logf("KNOWN DEFECT "+id+" (set AGENTS_CLOUD_KNOWN_DEFECTS=fail to fail): "+format, args...)
+	t.Logf("KNOWN DEFECT "+id+" (set SHAPEBOX_KNOWN_DEFECTS=fail to fail): "+format, args...)
 }
 
 // authzDigest fingerprints every table in the test schema.

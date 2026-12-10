@@ -22,7 +22,7 @@ import (
 // services, /opt/agents-cloud-services, /etc/systemd/system, /run/agents-
 // cloud-helper, /var/lib/agents-cloud-node). They run only as root inside a
 // disposable container that names itself, and refuse any pre-existing path.
-const rootTestGate = "AGENTS_CLOUD_SERVICEINSTALL_ROOT_TEST"
+const rootTestGate = "SHAPEBOX_SERVICEINSTALL_ROOT_TEST"
 
 func requireDisposableRoot(t *testing.T, owned ...string) {
 	t.Helper()

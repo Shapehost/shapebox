@@ -22,12 +22,12 @@ import (
 )
 
 func TestOIDCMappingCLIActualPostgreSQL(t *testing.T) {
-	raw := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	raw := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("requires disposable loopback PostgreSQL")
 	}
 	if !guardedRecoveryTestDSN(raw) {
-		t.Fatal("requires effective loopback agents_cloud_test")
+		t.Fatal("requires effective loopback shapebox_test")
 	}
 	u, e := url.Parse(raw)
 	if e != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" {

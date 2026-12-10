@@ -20,7 +20,7 @@ import (
 // ... SET default_transaction_read_only=on applies at session start, without
 // changing cluster-wide role or database state shared with other tests.
 func TestReadyRefusesReadOnlyDefaultTransactions(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires disposable PostgreSQL")
 	}

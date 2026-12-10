@@ -13,7 +13,7 @@
 #
 # Never run it against an installed control plane: it creates its own CAs,
 # keys, tickets and database rows, and assumes the database is disposable.
-# AGENTS_CLOUD_TEST_DATABASE_URL must name that disposable database.
+# SHAPEBOX_TEST_DATABASE_URL must name that disposable database.
 # OPS36_OVERLAP_WAIT (seconds, default 330) is how long the drop-off check
 # waits after a forced rotation; OPS36_SKIP_CLIFF=1 skips the cliff phase.
 # The last phase drills the rolling rotation of OPS-05 K2b cutover and K3 on
@@ -24,7 +24,7 @@
 set -uo pipefail
 umask 077
 
-DSN=${AGENTS_CLOUD_TEST_DATABASE_URL:?disposable database required}
+DSN=${SHAPEBOX_TEST_DATABASE_URL:?disposable database required}
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 D=${OPS36_DIR:-/tmp/ops36-drill}
 TDB=${OPS36_RESTORED_DB:-ops36_restored}

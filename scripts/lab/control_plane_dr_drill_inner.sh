@@ -5,7 +5,7 @@
 set -euo pipefail
 umask 077
 # The paths are fixed in the runner; the overrides exist for the unit test only.
-d=${AGENTS_DR_DRILL_DIR:-/drill}; bin=${AGENTS_DR_BIN:-/opt/acdr/bin}; pg=${AGENTS_DR_PG_BIN:-/usr/lib/postgresql/16/bin}
+d=${SHAPEBOX_DR_DRILL_DIR:-/drill}; bin=${SHAPEBOX_DR_BIN:-/opt/acdr/bin}; pg=${SHAPEBOX_DR_PG_BIN:-/usr/lib/postgresql/16/bin}
 ts() { date +%s.%N; }
 # One field of the backup's top-level "database" object in inventory.json
 # (written by MarshalIndent, so the object's keys sit at four spaces), refused
@@ -19,7 +19,7 @@ dbfield() { # name
 since() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.3f", b - a }'; }
 
 # Target server credentials reach psql only through its environment.
-[[ $AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL =~ ^postgres://([^:]+):([^@]+)@([^:/]+):([0-9]+)/ ]]
+[[ $SHAPEBOX_TEST_RESTORE_DATABASE_URL =~ ^postgres://([^:]+):([^@]+)@([^:/]+):([0-9]+)/ ]]
 export PGUSER=${BASH_REMATCH[1]} PGPASSWORD=${BASH_REMATCH[2]} PGHOST=${BASH_REMATCH[3]} PGPORT=${BASH_REMATCH[4]} PGSSLMODE=disable PGPASSFILE=/dev/null
 schema=$(sed -n 's/^ *"schema": "\([a-z0-9_]*\)".*/\1/p' $d/seed.json)
 q() { $pg/psql -X -qAt -v ON_ERROR_STOP=1 -d agents_cloud_restored -c "SET search_path=$schema" -c "$1"; }

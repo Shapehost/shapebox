@@ -685,7 +685,7 @@ func hjFleetRouteRetire(t *testing.T) (*hjFixture, fleetRouteRetireCrashInput) {
 }
 
 func TestFleetRouteRetireCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_FLEET_ROUTE_RETIRE_CRASH")
+	path := os.Getenv("SHAPEBOX_FLEET_ROUTE_RETIRE_CRASH")
 	if path == "" {
 		t.Skip("subprocess-only child")
 	}

@@ -26,7 +26,7 @@ import (
 // inspect authoritative state while the CP-side pool is cut off.
 func proxiedDB(t *testing.T, ctx context.Context, db *sql.DB) (*sql.DB, *faultnet.Proxy) {
 	t.Helper()
-	cfg, e := pgx.ParseConfig(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
+	cfg, e := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
 	if e != nil {
 		t.Fatal("invalid database configuration")
 	}

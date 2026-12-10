@@ -24,7 +24,7 @@ type transitionAmbiguousCrashInput struct {
 }
 
 func TestTransitionAmbiguousCrashChild(t *testing.T) {
-	path := os.Getenv("AGENTS_TRANSITION_AMBIGUOUS_CRASH")
+	path := os.Getenv("SHAPEBOX_TRANSITION_AMBIGUOUS_CRASH")
 	if path == "" {
 		t.Skip("subprocess-only child")
 	}
@@ -95,7 +95,7 @@ func TestTransitionAmbiguousSubprocessCrashReplay(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 				defer cancel()
 				child := exec.CommandContext(ctx, binary, "-test.run=^TestTransitionAmbiguousCrashChild$", "-test.v")
-				child.Env = append(os.Environ(), "AGENTS_TRANSITION_AMBIGUOUS_CRASH="+path)
+				child.Env = append(os.Environ(), "SHAPEBOX_TRANSITION_AMBIGUOUS_CRASH="+path)
 				output, err := child.CombinedOutput()
 				var exit *exec.ExitError
 				if !errors.As(err, &exit) || exit.ExitCode() != 93 {

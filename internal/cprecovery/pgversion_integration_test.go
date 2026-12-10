@@ -41,7 +41,7 @@ func toolDir(t *testing.T, real, dumpVersion, restoreVersion string) string {
 // any output, scratch database or dump exists.
 func TestClientMajorPreflight(t *testing.T) {
 	serverConfig, admin, _ := scheduleSource(t)
-	pgBin := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")
+	pgBin := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
 	ctx := context.Background()
 	var major int
 	var serverText string
@@ -85,7 +85,7 @@ func TestClientMajorPreflight(t *testing.T) {
 	// Verify-restore: pg_restore must equal the scratch server's major.
 	secrets := privateDir(t)
 	verifyURL := filepath.Join(secrets, "verify.url")
-	writeSecret(t, verifyURL, []byte(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")+"\n"))
+	writeSecret(t, verifyURL, []byte(os.Getenv("SHAPEBOX_TEST_DATABASE_URL")+"\n"))
 	before := scratchDatabases(t, admin)
 	for _, c := range []struct{ version, against string }{{newer, "server"}, {older, "backup"}} {
 		_, err = VerifyRestore(ctx, RestoreCheckOptions{Backup: backup, DatabaseURLFile: verifyURL, PostgresBin: toolDir(t, pgBin, "", c.version)})
@@ -129,9 +129,9 @@ func TestClientMajorPreflight(t *testing.T) {
 	// postgresql-client-17 beside a 16 server): their pg_dump backs up the
 	// older server, the matching pg_restore cannot read that archive, and
 	// their pg_restore is refused against the older server.
-	other := os.Getenv("AGENTS_CLOUD_TEST_NEWER_POSTGRES_BIN")
+	other := os.Getenv("SHAPEBOX_TEST_NEWER_POSTGRES_BIN")
 	if other == "" {
-		t.Log("AGENTS_CLOUD_TEST_NEWER_POSTGRES_BIN unset; real newer-major tools not exercised")
+		t.Log("SHAPEBOX_TEST_NEWER_POSTGRES_BIN unset; real newer-major tools not exercised")
 		return
 	}
 	newerMan, err := Backup(ctx, BackupOptions{Config: cfg, Output: filepath.Join(out, "newer"), PostgresBin: other})

@@ -80,7 +80,7 @@ func hostruntimeTestEnvironmentProblems() []string {
 
 // fixtureParent is a directory fixtures are created under. tmpfile marks the
 // t.TempDir parents (GOTMPDIR, TMPDIR): the journal fixtures that need
-// O_TMPFILE live there. The HOME and AGENTS_CHECKPOINT_TEST_PARENT fixtures
+// O_TMPFILE live there. The HOME and SHAPEBOX_CHECKPOINT_TEST_PARENT fixtures
 // do not use O_TMPFILE; a root run of every one of them with HOME on overlayfs
 // gave the same results as on tmpfs, so requiring it there would refuse a
 // working environment.
@@ -94,7 +94,7 @@ type fixtureParent struct {
 //     os.MkdirTemp(os.Getenv("GOTMPDIR"), ...)) and os.TempDir (TMPDIR)
 //     otherwise; some fixtures use os.TempDir directly;
 //   - the checkpoint projection, backend, cleanup and disposal fixtures use
-//     AGENTS_CHECKPOINT_TEST_PARENT, or the home directory when it is unset;
+//     SHAPEBOX_CHECKPOINT_TEST_PARENT, or the home directory when it is unset;
 //   - the qualification provenance fixture always uses the home directory.
 func fixtureParents() []fixtureParent {
 	var out []fixtureParent
@@ -109,8 +109,8 @@ func fixtureParents() []fixtureParent {
 		add("GOTMPDIR", v, true)
 	}
 	add("TMPDIR", os.TempDir(), true)
-	if v := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT"); v != "" {
-		add("AGENTS_CHECKPOINT_TEST_PARENT", v, false)
+	if v := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT"); v != "" {
+		add("SHAPEBOX_CHECKPOINT_TEST_PARENT", v, false)
 	}
 	if home, e := os.UserHomeDir(); e != nil {
 		out = append(out, fixtureParent{"HOME", "", false})

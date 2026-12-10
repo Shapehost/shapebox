@@ -125,7 +125,7 @@ route refusal, route-commit/lost-reply, DOWN refusal, foreign-link refusal and
 retained non-replayable intent with explicit cleanup.
 
 `TestRestoreRouteKernelOrdering` is an opt-in actual Linux test. With
-`AGENTS_CLOUD_ROUTE_KERNEL_TEST=1`, it launches the same test binary under
+`SHAPEBOX_ROUTE_KERNEL_TEST=1`, it launches the same test binary under
 `unshare --net`, verifies the child namespace differs from the parent, creates
 only an anonymous namespace-local veth pair and reproduces the DOWN-route failure.
 It then exercises the production link-up/route-add and close/remove helpers,

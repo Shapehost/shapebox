@@ -223,9 +223,9 @@ func TestRebootInventoryAcceptsCheckpointDeletedOwner(t *testing.T) {
 				}
 			}
 			// The published records the control plane binds (CKP-102 CD1
-			// cross-package digest test): with AGENTS_CLOUD_C102_FIXTURE set,
+			// cross-package digest test): with SHAPEBOX_C102_FIXTURE set,
 			// print the writer's exact bytes for internal/machines/testdata.
-			if os.Getenv("AGENTS_CLOUD_C102_FIXTURE") != "" {
+			if os.Getenv("SHAPEBOX_C102_FIXTURE") != "" {
 				for _, name := range []string{"intent.json", "completed.json"} {
 					raw, e := os.ReadFile(filepath.Join(f.base(), checkpointCleanupFamily, name))
 					if e != nil {

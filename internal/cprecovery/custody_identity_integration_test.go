@@ -22,10 +22,10 @@ import (
 // a run without the setting keeps the status file free of the check.
 func TestScheduledBackupKeyIdentityCheck(t *testing.T) {
 	serverConfig, _, _ := scheduleSource(t)
-	pgBin := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")
+	pgBin := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
 	secrets := privateDir(t)
 	verifyURL := filepath.Join(secrets, "verify.url")
-	writeSecret(t, verifyURL, []byte(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")+"\n"))
+	writeSecret(t, verifyURL, []byte(os.Getenv("SHAPEBOX_TEST_DATABASE_URL")+"\n"))
 	cfg, err := config.Load(serverConfig)
 	if err != nil {
 		t.Fatal(err)

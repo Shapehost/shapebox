@@ -204,7 +204,7 @@ func hjDedupeRoots(roots []string) []string {
 }
 
 func hjSelected(t *testing.T) []hjSequence {
-	want := os.Getenv("AGENTS_HJ_SEQUENCES")
+	want := os.Getenv("SHAPEBOX_HJ_SEQUENCES")
 	if want == "" {
 		return hjSequences
 	}
@@ -270,7 +270,7 @@ func hjFaults(ops []durableOp) []hjFault {
 
 func TestHostruntimeTransferIOErrorInjectionAtEveryDurableBoundary(t *testing.T) {
 	stride := 1
-	if s, err := strconv.Atoi(os.Getenv("AGENTS_HJ_STRIDE")); err == nil && s > 1 {
+	if s, err := strconv.Atoi(os.Getenv("SHAPEBOX_HJ_STRIDE")); err == nil && s > 1 {
 		stride = s
 	}
 	for _, seq := range hjSelected(t) {

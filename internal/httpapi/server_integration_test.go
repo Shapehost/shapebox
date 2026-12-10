@@ -29,7 +29,7 @@ import (
 
 func httpDatabase(t *testing.T) (*sql.DB, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}
@@ -105,7 +105,7 @@ func dropHTTPTestSchema(ctx context.Context, admin *sql.DB, schema string) error
 }
 
 func TestHTTPTestSchemaDropTerminatesStragglingPoolTransactions(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}

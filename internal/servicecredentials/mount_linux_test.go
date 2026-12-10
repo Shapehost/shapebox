@@ -15,12 +15,12 @@ import (
 
 // Run in a child mount namespace; never mount over the real service credential directory.
 func TestCredentialReadOnlyMount(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_CREDENTIAL_MOUNT_CHILD") != "1" {
+	if os.Getenv("SHAPEBOX_CREDENTIAL_MOUNT_CHILD") != "1" {
 		if os.Geteuid() != 0 {
 			t.Skip("requires Linux root and mount capability")
 		}
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCredentialReadOnlyMount$", "-test.v")
-		cmd.Env = append(os.Environ(), "AGENTS_CLOUD_CREDENTIAL_MOUNT_CHILD=1")
+		cmd.Env = append(os.Environ(), "SHAPEBOX_CREDENTIAL_MOUNT_CHILD=1")
 		out, e := cmd.CombinedOutput()
 		if e != nil {
 			t.Fatalf("isolated mount test: %v: %s", e, out)

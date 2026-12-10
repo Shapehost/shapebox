@@ -177,7 +177,7 @@ func TestTransitionLifecycleMonotonicIdentityRefusals(t *testing.T) {
 }
 func TestTransitionCollectionProcessCrashReplay(t *testing.T) {
 	type invocation struct{ Root, ID, Pin, OwnerSHA, Boundary string }
-	const envKey = "AGENTS_TRANSITION_COLLECTION_CRASH"
+	const envKey = "SHAPEBOX_TRANSITION_COLLECTION_CRASH"
 	if raw := os.Getenv(envKey); raw != "" {
 		var in invocation
 		if json.Unmarshal([]byte(raw), &in) != nil {

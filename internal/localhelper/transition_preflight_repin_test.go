@@ -33,7 +33,7 @@ import (
 // reproduction (TestKnownDefectW4HandoffPreflightRepinRefusesTransitionDiff)
 // with the fix applied as #583 prescribed: it passes A2 for the source config
 // and B2 for the target to preflightPolicy, requires equal digests, and has no
-// knownDefect skip (AGENTS_CLOUD_KNOWN_DEFECTS no longer affects it).
+// knownDefect skip (SHAPEBOX_KNOWN_DEFECTS no longer affects it).
 
 // W4/W5 values (docs/reports/m5-lab02-w4-2026-11-22.md H.1,
 // docs/reports/m5-lab02-w5-2026-11-23.md I.1).

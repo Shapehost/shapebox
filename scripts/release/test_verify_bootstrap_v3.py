@@ -4,7 +4,7 @@ Run with python3.11 or /usr/bin/python3 (3.9), from any directory:
     python3 -I -B scripts/release/test_verify_bootstrap_v3.py
 
 The unit tests mock OpenSSL. The interoperability tests sign with a real OpenSSL
-that supports Ed25519 (AGENTS_CLOUD_TEST_OPENSSL, else Homebrew openssl@3, else
+that supports Ed25519 (SHAPEBOX_TEST_OPENSSL, else Homebrew openssl@3, else
 /usr/bin/openssl) and skip when there is none; macOS /usr/bin/openssl is LibreSSL
 and cannot. The real-release tests check the M5 REV_S5 releases (A5 209328d6, B5
 5047af9b) and every other lab release left in ~/.local/share/agents-cloud-tools
@@ -205,7 +205,7 @@ class MockedOpenSSL(unittest.TestCase):
 
 
 def find_openssl():
-    candidates = [os.environ.get('AGENTS_CLOUD_TEST_OPENSSL', ''), '/opt/homebrew/opt/openssl@3/bin/openssl',
+    candidates = [os.environ.get('SHAPEBOX_TEST_OPENSSL', ''), '/opt/homebrew/opt/openssl@3/bin/openssl',
                   '/usr/local/opt/openssl@3/bin/openssl', '/usr/bin/openssl']
     for c in candidates:
         if not c or not os.path.isabs(c) or not os.access(c, os.X_OK):
@@ -227,7 +227,7 @@ def run_helper(helper, openssl, key, manifest_path, signature, companion, versio
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
 
 
-@unittest.skipIf(OPENSSL is None, 'no OpenSSL with Ed25519 (set AGENTS_CLOUD_TEST_OPENSSL)')
+@unittest.skipIf(OPENSSL is None, 'no OpenSSL with Ed25519 (set SHAPEBOX_TEST_OPENSSL)')
 class RealOpenSSL(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=str(Path.home()), prefix='.bootstrap-v3-test-')
@@ -314,7 +314,7 @@ def lab_releases():
     return found
 
 
-@unittest.skipIf(OPENSSL is None, 'no OpenSSL with Ed25519 (set AGENTS_CLOUD_TEST_OPENSSL)')
+@unittest.skipIf(OPENSSL is None, 'no OpenSSL with Ed25519 (set SHAPEBOX_TEST_OPENSSL)')
 class RealLabReleases(unittest.TestCase):
     def check(self, rev, version, key, mp, sp, companion):
         receipts = []

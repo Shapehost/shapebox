@@ -13,7 +13,7 @@ Run integration tests only on the isolated lab after stopping its helper and
 confirming no live fixture is active. Tests use the real `NewPersistentFleet`
 global identity lock; they do not bypass that lock or run guests.
 
-Set `AGENTS_CLOUD_ADMISSION_TEST_PROFILE` to a protected, stable test profile whose
+Set `SHAPEBOX_ADMISSION_TEST_PROFILE` to a protected, stable test profile whose
 artifact paths point at the lab's pinned Firecracker/jailer, kernel, root/data
 images and initrd. Do not use a transient live-fixture profile that cleanup removes.
 The profile must pass normal `LoadProfile` validation. Its workspace is replaced
@@ -21,7 +21,7 @@ with a fresh private directory for each test. The tests use reserved UID base
 710000 and GID base720000, validated by the normal fleet constructor against local
 accounts, and require capacity for two instances of the supplied runtime shape.
 
-Set `AGENTS_CLOUD_ALLOCATION_TEST_ROOT` to a root-owned0700 directory on the actual
+Set `SHAPEBOX_ALLOCATION_TEST_ROOT` to a root-owned0700 directory on the actual
 lab data filesystem. The test creates and removes its own private child directories.
 
 Run the focused tests:
@@ -70,8 +70,8 @@ three atomic boundaries, with resume and abort. Resume independently hashes the
 complete 4 KiB-per-disk fixture after public Seal replay. Both matrices require the
 exact lab VM, protected stable profile, captured tmpfs readiness, a changed boot ID,
 and scoped cleanup. Build and sync the executable and setup before resetting.
-Use the test-only `AGENTS_CLOUD_ADMISSION_RESET_` or
-`AGENTS_CLOUD_PREPARED_RESET_` variables with `ACTION`, `DIRECTORY`, `BOUNDARY`,
+Use the test-only `SHAPEBOX_ADMISSION_RESET_` or
+`SHAPEBOX_PREPARED_RESET_` variables with `ACTION`, `DIRECTORY`, `BOUNDARY`,
 `RECOVERY`, and `PROFILE`; recovery also requires captured `READY_B64`. Require the
 respective recovered output marker and receipt. The test does not itself reset a VM.
 

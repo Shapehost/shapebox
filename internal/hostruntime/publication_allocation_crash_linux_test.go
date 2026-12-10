@@ -25,7 +25,7 @@ import (
 
 func snapshotBytesHash(raw []byte) string { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }
 
-const allocationCrashChildEnv = "AGENTS_CLOUD_ALLOCATION_CRASH_CHILD"
+const allocationCrashChildEnv = "SHAPEBOX_ALLOCATION_CRASH_CHILD"
 
 type allocationCrashInput struct {
 	Profile            Profile
@@ -73,7 +73,7 @@ func allocationCrashTemp(t *testing.T) string {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned namespace required")
 	}
-	parent := os.Getenv("AGENTS_CLOUD_ALLOCATION_TEST_ROOT")
+	parent := os.Getenv("SHAPEBOX_ALLOCATION_TEST_ROOT")
 	var dir string
 	if parent == "" {
 		dir = snapshotProtectedTemp(t)

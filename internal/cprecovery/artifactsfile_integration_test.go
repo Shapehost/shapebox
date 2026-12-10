@@ -20,7 +20,7 @@ import (
 // status file and metrics textfile and keeps no verified backup.
 func TestBackupFailsWhenArtifactsDoNotReadBack(t *testing.T) {
 	serverConfig, _, _ := scheduleSource(t)
-	pgBin := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")
+	pgBin := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
 	damage := func(p string) {
 		if err := os.Truncate(p, 7); err != nil {
 			t.Fatal(err)
@@ -45,7 +45,7 @@ func TestBackupFailsWhenArtifactsDoNotReadBack(t *testing.T) {
 
 	secrets := privateDir(t)
 	verifyURL := filepath.Join(secrets, "verify.url")
-	writeSecret(t, verifyURL, []byte(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")+"\n"))
+	writeSecret(t, verifyURL, []byte(os.Getenv("SHAPEBOX_TEST_DATABASE_URL")+"\n"))
 	root, metricsDir := privateDir(t), privateDir(t)
 	textfile := filepath.Join(metricsDir, "agents_cloud_backup.prom")
 	sc := ScheduleConfig{Version: 1, ServerConfig: serverConfig, BackupRoot: root, PostgresBin: pgBin, VerifyDatabaseURLFile: verifyURL,
@@ -91,7 +91,7 @@ func TestBackupRefusesOversizedArtifactsBeforeDump(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(privateDir(t), "backup")
-	_, err = Backup(context.Background(), BackupOptions{Config: cfg, Output: out, PostgresBin: os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN"), Timeout: 10 * time.Minute})
+	_, err = Backup(context.Background(), BackupOptions{Config: cfg, Output: out, PostgresBin: os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN"), Timeout: 10 * time.Minute})
 	var tooLarge *DocumentTooLargeError
 	if !errors.Is(err, ErrRefused) || !errors.As(err, &tooLarge) || tooLarge.Limit != 8 || !strings.Contains(err.Error(), "artifact_manifest: artifacts.json is too large") {
 		t.Fatalf("backup with an oversized artifact manifest: %v", err)

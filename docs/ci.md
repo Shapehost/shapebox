@@ -95,7 +95,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (httpapi) | `go test -tags integration ./internal/httpapi` | 139 s | 5 min 59 s |
 | `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 2 min 25 s |
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
-| `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `AGENTS_CLOUD_TEST_DATABASE_URL`, found at run time (the job prints the list and fails if it is empty). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |
+| `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `SHAPEBOX_TEST_DATABASE_URL`, found at run time (the job prints the list and fails if it is empty). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
@@ -108,7 +108,7 @@ restore the module and build caches. The lab column is older (lab-host runner,
 runs share the host, so it is far slower than the hosted job.
 
 Each `postgres` job gets its own PostgreSQL 16 service container
-(`AGENTS_CLOUD_TEST_DATABASE_URL`); the tests create and drop their own random
+(`SHAPEBOX_TEST_DATABASE_URL`); the tests create and drop their own random
 schemas.
 
 ### Why `cmd/shapebox` has its own job
@@ -116,8 +116,8 @@ schemas.
 `cmd/shapebox`'s database tests (`TestOIDCMappingCLIActualPostgreSQL`,
 `TestLocalRecoveryCommandPostgreSQL`, `TestDiagnosticsPostgreSQLExcludesTenantData`,
 `TestAuditVerifyCommandPostgreSQL`)
-refuse any `AGENTS_CLOUD_TEST_DATABASE_URL` that does not name
-`agents_cloud_test` on a literal loopback address (`guardedRecoveryTestDSN`),
+refuse any `SHAPEBOX_TEST_DATABASE_URL` that does not name
+`shapebox_test` on a literal loopback address (`guardedRecoveryTestDSN`),
 so a mistyped URL can never point a recovery command at a real database. In a
 container job the service is reached as `postgres:5432`, and the container's
 own `127.0.0.1` has no server. `postgres-vmctl` therefore runs on the runner:
@@ -138,7 +138,7 @@ coordinator runs in its own PRs, so a PR that adds a register row edits no
 shared line. Row errors still fail: a table row under "## Register" that is
 not a finding row (a lost anchor, a malformed ID), cell count, severity,
 status, category, anchor, ID width, duplicate ID and group. `register_counts.py --check`, or docscheck
-with `AGENTS_CLOUD_REGISTER_COUNTS_STRICT=1`, also fails on stale counters
+with `SHAPEBOX_REGISTER_COUNTS_STRICT=1`, also fails on stale counters
 ([scripts/ci/README.md](../scripts/ci/README.md#register_countspy)).
 
 ### The hostruntime guard selection
@@ -168,9 +168,9 @@ otherwise add its name to `GUARD_PATTERN`.
 | --- | --- | --- |
 | The rest of `internal/hostruntime` | The whole package runs for more than 100 minutes, its power-loss and I/O fault matrices alone for more than 30, and its root fixtures need `--privileged` (protected namespaces owned by uid 0, `/run` locks) | Lab host or Colima, by `-run` pattern, as in [the hostruntime test environment](testing/hostruntime-test-environment.md) |
 | `internal/m3purge` `TestInventoryRefuses/nested_mount` | It mounts a tmpfs with `mount(2)`, which needs `CAP_SYS_ADMIN`; an unprivileged container gets `EPERM` (`operation not permitted`). The other four refusal cases of the same test run | A privileged container |
-| `TestControlPlaneDisasterRecovery` and `TestControlPlaneDisasterRecoveryDrillSeed` (`internal/machines`) | They need `AGENTS_CLOUD_TEST_POSTGRES_BIN` (PostgreSQL client tools, which the Go image does not have) and a second server in `AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL`; unset, they skip | The local DR drill (`scripts/lab/control_plane_dr_drill.sh`) |
+| `TestControlPlaneDisasterRecovery` and `TestControlPlaneDisasterRecoveryDrillSeed` (`internal/machines`) | They need `SHAPEBOX_TEST_POSTGRES_BIN` (PostgreSQL client tools, which the Go image does not have) and a second server in `SHAPEBOX_TEST_RESTORE_DATABASE_URL`; unset, they skip | The local DR drill (`scripts/lab/control_plane_dr_drill.sh`) |
 | `internal/qualificationtest` with `-tags integration` | It has no test files | — |
-| `internal/nodeclient` `TestPublicationWorkerStorageFullOnRealS3` (integration-tagged) | It fills an S3-compatible store and needs `AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1` and a loopback store; unset, it skips | Lab host with the S3 sidecar ([S3 contract suite](testing/s3-contract-suite.md)) |
+| `internal/nodeclient` `TestPublicationWorkerStorageFullOnRealS3` (integration-tagged) | It fills an S3-compatible store and needs `SHAPEBOX_TEST_S3_STORAGE_FULL=1` and a loopback store; unset, it skips | Lab host with the S3 sidecar ([S3 contract suite](testing/s3-contract-suite.md)) |
 | The `artifactscale` tests (`internal/cprecovery`, OPS-18) | An opt-in measurement harness, not a pass/fail contract: it needs a loopback S3 store and a tier plan. `lint` compiles and vets it | Lab host, as in the OPS-18 report |
 | `scripts/ci/privileged-transition-guard.sh` (CKP-108 D3, `TestTransitionSpawnGuardRefusalSettlesOnRealBoot`) | It needs `--privileged` (cgroup v2 delegation, a loop XFS mount) | A disposable privileged container (Colima or the lab privileged runner) |
 | `internal/hostruntime` `checkpoint_transition_validation_race_test.go` (`//go:build race`) | Only built with `-race` | Lab host |

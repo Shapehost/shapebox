@@ -418,7 +418,7 @@ after which the real control plane is started and the startup gate is probed
 with impersonating origin, wrong execution key, the source's keys, tampered
 receipt and missing receipt. The key bundle is checked with
 `verify-key-bundle` on the custody side and is not given to the restore. `... test WORKDIR` runs the integration test with negative cases.
-Set `AGENTS_DR_GO` to the pinned Go 1.27.3 binary.
+Set `SHAPEBOX_DR_GO` to the pinned Go 1.27.3 binary.
 
 ## Remaining gates
 

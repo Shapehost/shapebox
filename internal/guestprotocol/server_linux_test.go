@@ -51,9 +51,9 @@ func TestExecDropsIdentityAndDoesNotInheritEnvironment(t *testing.T) {
 	if os.Getuid() != 0 {
 		t.Skip("credential-switch test requires root lab")
 	}
-	t.Setenv("AGENTS_CLOUD_TEST_SECRET", "must-not-inherit")
+	t.Setenv("SHAPEBOX_TEST_SECRET", "must-not-inherit")
 	uid, gid := uint32(65534), uint32(65534)
-	r := testExec("/bin/sh", "-c", "id -u; id -g; id -G; printf '%s' \"${AGENTS_CLOUD_TEST_SECRET-unset}\"")
+	r := testExec("/bin/sh", "-c", "id -u; id -g; id -G; printf '%s' \"${SHAPEBOX_TEST_SECRET-unset}\"")
 	r.UID = &uid
 	r.GID = &gid
 	r.Env = []string{"PATH=/usr/bin:/bin"}

@@ -60,9 +60,9 @@ func TestDrainDispatchesTransitionCleanup(t *testing.T) {
 // an owner that ended in a typed transition cleanup. The drain accepts the
 // whole workspace, and still refuses a look-alike in either owner.
 func TestTwoOwnerDrainFixture(t *testing.T) {
-	root := os.Getenv("AGENTS_CLOUD_TWO_OWNER_DRAIN_ROOT")
-	ordinary := os.Getenv("AGENTS_CLOUD_TWO_OWNER_DRAIN_ORDINARY")
-	transition := os.Getenv("AGENTS_CLOUD_TWO_OWNER_DRAIN_TRANSITION")
+	root := os.Getenv("SHAPEBOX_TWO_OWNER_DRAIN_ROOT")
+	ordinary := os.Getenv("SHAPEBOX_TWO_OWNER_DRAIN_ORDINARY")
+	transition := os.Getenv("SHAPEBOX_TWO_OWNER_DRAIN_TRANSITION")
 	if root == "" {
 		t.Skip("requires protected hostruntime fixture")
 	}

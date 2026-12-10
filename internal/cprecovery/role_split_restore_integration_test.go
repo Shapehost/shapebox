@@ -52,7 +52,7 @@ func recordEvents(t *testing.T, ctx context.Context, db *sql.DB, from, n int) {
 // it, and the restore check still runs as a CREATEDB non-superuser.
 func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	s := testServer(t)
-	pgBin := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")
+	pgBin := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
 	ctx := context.Background()
 
 	// Source: owner migrates the public schema of its database and grants.

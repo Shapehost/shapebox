@@ -69,7 +69,7 @@ func TestForwardingDrainCheckpointHistoryCannotBeSkippedByName(t *testing.T) {
 // Called by the protected hostruntime fixture before its inode-bound evidence is
 // removed. This exercises the installed teardown consumer without copying state.
 func TestOrdinaryCleanupDrainFixture(t *testing.T) {
-	workspace := os.Getenv("AGENTS_CLOUD_DRAIN_FIXTURE_WORKSPACE")
+	workspace := os.Getenv("SHAPEBOX_DRAIN_FIXTURE_WORKSPACE")
 	if workspace == "" {
 		t.Skip("requires protected hostruntime fixture")
 	}

@@ -19,7 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const allocationResetPrefix = "AGENTS_CLOUD_ALLOCATION_RESET_"
+const allocationResetPrefix = "SHAPEBOX_ALLOCATION_RESET_"
 const allocationResetParent = "/var/lib/agents-cloud/runs"
 const allocationResetReadyParent = "/run/agents-cloud-allocation-reset"
 

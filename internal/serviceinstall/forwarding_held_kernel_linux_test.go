@@ -16,7 +16,7 @@ import (
 
 // TestForwardingExceptHeldOnTheKernel is the real-host test of the M5 r4
 // w3pp-e4 held-network exemption. In a throwaway privileged network namespace
-// (AGENTS_CLOUD_TEST_PRIVILEGED_NETWORK=1, root, iproute2 and nftables; the
+// (SHAPEBOX_TEST_PRIVILEGED_NETWORK=1, root, iproute2 and nftables; the
 // Mac's Colima only, one --privileged container) it prepares forwarding with
 // the product's own enableForwarding and journal records, creates one
 // restricted_ipv4_egress session network exactly as the product does ("ip
@@ -38,8 +38,8 @@ import (
 // The checks' reads are observed to change nothing: the forwarding snapshot
 // and the nftables ruleset are the same before and after each check.
 func TestForwardingExceptHeldOnTheKernel(t *testing.T) {
-	if os.Getenv("AGENTS_CLOUD_TEST_PRIVILEGED_NETWORK") != "1" {
-		t.Skip("set AGENTS_CLOUD_TEST_PRIVILEGED_NETWORK=1 in a throwaway --privileged container (it creates network namespaces, links, routes and nftables tables)")
+	if os.Getenv("SHAPEBOX_TEST_PRIVILEGED_NETWORK") != "1" {
+		t.Skip("set SHAPEBOX_TEST_PRIVILEGED_NETWORK=1 in a throwaway --privileged container (it creates network namespaces, links, routes and nftables tables)")
 	}
 	if os.Geteuid() != 0 {
 		t.Skip("root required")

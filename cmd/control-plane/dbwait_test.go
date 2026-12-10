@@ -237,7 +237,7 @@ func TestDatabaseNotReadyRealRefusal(t *testing.T) {
 // A real server's authentication and missing-database answers are
 // configuration faults and end the wait at once.
 func TestDatabaseWaitRealConfigurationFaults(t *testing.T) {
-	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("disposable PostgreSQL required")
 	}
