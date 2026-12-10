@@ -51,7 +51,6 @@ var productNameAllowed = map[string]map[string]bool{
 	// the lab (§4.6).
 	"deploy/ci-runner/install-guest.sh": {"isolated CPU runner": true},
 	"deploy/ci-runner/provision-lab.sh": {"CI VM": true},
-	"docs/ci-lab-hetzner.md":            {"development VM. Resource bounds:": true},
 	// The M3 teardown runbook records the GECOS of a real lab install.
 	"docs/runbooks/m3-lab02-teardown.md": {"control plane": true},
 }
