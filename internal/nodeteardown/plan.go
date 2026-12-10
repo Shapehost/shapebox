@@ -9,7 +9,7 @@
 // anchor per filesystem, and a receipt is written. Nothing is ever deleted,
 // no kernel object is touched (T4/T7), and the account is retained (Q3). The
 // control-plane step is a reviewed decision record that is accepted only for
-// lab use until human question Q4 is decided; the receipt reports
+// lab use (Q4, decided 2026-12-05, U3: production use is a later code slice); the receipt reports
 // cp_unverified. It never acts on a pattern: names are matched by pattern
 // only to refuse them.
 //
