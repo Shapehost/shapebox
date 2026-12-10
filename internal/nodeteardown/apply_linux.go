@@ -90,8 +90,8 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 	if plan.CP.Binding == BindingUnbound || plan.CP.DecisionSHA256 == "" {
 		return res, refused(RefusalCPUnbound, "")
 	}
-	// T3 is lab-only until Q4: a plan must carry the lab-drill decision
-	// binding and report cp_unverified.
+	// T3 accepts only the lab drill: production use (Q4, decided 2026-12-05,
+	// U3) is a later code slice. A plan must carry the lab-drill decision binding and report cp_unverified.
 	if plan.CP.Use != UseLabDrill || plan.CP.Verification != VerificationCPUnverified {
 		return res, refused(RefusalDecisionProductionUse, "")
 	}

@@ -223,6 +223,13 @@ func TestCallWriteFailureIsNotUnsent(t *testing.T) {
 	p.mu.Lock()
 	p.conn = closed
 	p.mu.Unlock()
+	// The peer is still serving, so the error below is the failed write, not
+	// the return for a connection that ended while the call waited.
+	select {
+	case <-p.done:
+		t.Fatal("peer ended before the call")
+	default:
+	}
 	_, _, e := b.Call(ctx, "node-0", Request{Close: fmt.Sprintf("b%031x", 0)})
 	if e == nil || Unsent(e) || !errors.Is(e, noderelay.ErrReconnecting) {
 		t.Fatal("failed write", e)

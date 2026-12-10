@@ -4,7 +4,7 @@ Status: DRAFT. CKP-02 slices T0–T2 of the
 [failed-installation teardown design](../design/failed-installation-teardown.md).
 **This command changes nothing on the host.** Slice T3 adds
 [teardown apply and verify](node-teardown-apply.md), which apply a reviewed plan
-**in lab drills only**: the code refuses other use (human question Q4). On production nodes, take
+**in lab drills only**: the code refuses other use (Q4 was decided 2026-12-05, but production use is not built). On production nodes, take
 a node out of service as [uninstall and teardown](uninstall.md) describes. The plan
 tells you which objects a teardown acts on and why.
 
