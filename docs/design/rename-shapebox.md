@@ -1,9 +1,10 @@
 # Rename to Shapebox (design, D-03)
 
 Status: **Accepted** for Q1–Q8 (the owner's answers of 7 Dec 2026 are in §8). This is a plan
-only: nothing is renamed by this document. **Q9** (name clearance) is still open: it is an owner
-action and it blocks R2, the module-path PR. Sections marked **HUMAN** name the question that
-decided them.
+only: nothing is renamed by this document. **Q9** (name clearance) is done: the owner confirmed
+the trademark and name clearance on 9 Dec 2026. The repository was transferred to
+`github.com/Shapehost/shapebox` and made public on 10 Dec 2026, before R8–R10 (the owner's choice,
+§6). Sections marked **HUMAN** name the question that decided them.
 
 Base: integration branch `codex/network-retention-integration` at `47b6e082` (7 Dec 2026). All
 counts below are `git grep` counts over tracked files at that commit. Since then #1001 (`a6dd094b`)
@@ -147,7 +148,7 @@ pinned binaries are built from their pinned commits, which this does not change.
   `packaging/control-plane/Dockerfile` (title and source URL). The `Description=` lines and the
   GECOS field moved to R8 (coordinator, 9 Dec 2026): the LW1 release-N install pins
   (`scripts/lab/test_release_n_install_pins.py`) hold the shipped control-plane unit and sysusers
-  file at their M5/G3 digests, and R8 renames those files anyway. The source URL moves with R11.
+  file at their M5/G3 digests, and R8 renames those files anyway. The source URL moved with R11.
 - `LICENSE` has no project name. Nothing to do.
 
 **Proposal: rename now** (R4). No format impact.
@@ -307,12 +308,12 @@ images branded from day one.
 
 | Item | Today | Action |
 |---|---|---|
-| Repository | `github.com/ccycv/agents-cloud`, private | Owner creates the Shape.host org and transfers the repository with its name set to the slug from Q1. GitHub keeps issues, PRs and history and redirects the old URL while no new repository takes the old path |
-| PR and blob links | 3,010 `…/agents-cloud/pull/N` links, most in historical reports | Keep in historical docs (the redirect serves them). Rewrite in live docs after the transfer (R11), mechanical |
+| Repository | `github.com/ccycv/agents-cloud`, private | Owner creates the Shape.host org and transfers the repository with its name set to the slug from Q1. GitHub keeps issues, PRs and history and redirects the old URL while no new repository takes the old path. **Done 10 Dec 2026:** `github.com/Shapehost/shapebox`, public |
+| PR and blob links | 3,010 `…/agents-cloud/pull/N` links, most in historical reports | Keep in historical docs (the redirect serves them). Rewrite in live docs after the transfer (R11), mechanical. **Done in R11**; the findings register keeps its rows' `/pull/N` links (they redirect), and the product-name guard refuses the old URL everywhere else outside §5 |
 | Go module | see §4.1 | No redirect needed |
 | Container images | built locally; compose takes the image from `AGENTS_CONTROL_PLANE_IMAGE` | When images are published: `ghcr.io/<org>/shapebox-control-plane`. The Dockerfile source label changes with the repository URL in R11 |
 | Domains | none owned for the product; the preview domain (N4) is still open | Owner checks the domains in §9; N4 may now take a Shape.host name |
-| `SECURITY.md` reporting URL | names the repository | R11, after the transfer |
+| `SECURITY.md` reporting URL | names the repository | R11, after the transfer. **Done in R11** |
 
 ## 5. What stays (historical)
 
@@ -346,7 +347,7 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
 | R8 | On-host surface: units and their `Description=` lines, paths, accounts and the sysusers GECOS, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot) |
 | R9 | Guest-side names and image builders, new image pins | Q8, an image rebuild | ~150 + new pins | guestprotocol suites, image build and boot qualification on the lab host |
 | R10 | Test env vars and `agents_cloud_test` | #1001 (landed, `a6dd094b`); the coordinator agrees the `.github/` change | ~400 | full CI on the new names; labci runner update |
-| R11 | Live-doc links and `SECURITY.md` URL to the new repository | transfer done | ~500 | docscheck |
+| R11 | Live-doc links and `SECURITY.md` URL to the new repository, the Dockerfile source label; the product-name guard refuses the old URL. **Done** (10 Dec 2026) | transfer done | ~500 | docscheck |
 
 R2 goes first, as asked. Q1 has fixed the path (`github.com/shapehost/shapebox`); R2 waits only
 for the owner's Q9 checks, because a clearance problem found after R2 would change the module path
@@ -354,8 +355,13 @@ twice, the one cost this plan can avoid. R1 can land before Q1. R5–R7 are inde
 the only slice that needs a lab slot (and the lab host is dual-boot: the owner agrees the window
 first).
 
-Make the repository public only after R2–R8 and R11 have landed, the transfer is done, and the G2
-secrets scan has been re-run on the final history.
+The plan was to make the repository public only after R2–R8 and R11 had landed, the transfer was
+done, and the G2 secrets scan had been re-run on the final history. **Order changed (owner, 10 Dec
+2026):** the owner chose to go public before R8–R10. R1–R7 had landed (#1005, #1011, #1016,
+#1019, #1020, #1021, #1018); the G2 scan was re-run over all refs before publishing (no secret
+found); the repository was transferred and made public on 10 Dec 2026; R11 followed. R8–R10
+land on the public repository, so the on-host names, guest-side names and test variables keep
+`agents-cloud` in the published tree until then.
 
 ## 7. Risks
 
@@ -406,8 +412,9 @@ Summary) replaced them, and the answers below are the current ones.
    `vmctl` becomes `shapebox`.
 8. **Q8. Guest-visible names.** "Accept all (Recommended)": rename them at the next planned image
    rebuild (R9).
-9. **Q9. Name clearance before R2.** **Open: owner action.** The owner completes the trademark,
-   domain and organisation checks in §9 before the module path changes.
+9. **Q9. Name clearance before R2.** **Done.** The owner confirmed the trademark and name
+   clearance on 9 Dec 2026. The repository was transferred to `Shapehost/shapebox` and made public
+   on 10 Dec 2026.
 
 ## 9. Owner actions
 
@@ -419,5 +426,8 @@ Summary) replaced them, and the answers below are the current ones.
   or the N4 preview domain) and register it.
 - Transfer `ccycv/agents-cloud` into the organisation after R2 (any time before going public);
   re-enable branch protection and private vulnerability reporting on the new repository (G1, G5),
-  and re-point the self-hosted runners from #1001.
-- Q1–Q8 are answered (7 Dec 2026) and recorded in the brief (G6). Confirm Q9 before R2.
+  and re-point the self-hosted runners from #1001. **Done 10 Dec 2026** (transfer, public,
+  private vulnerability reporting on, fork pull request approval for all external contributors;
+  CI on GitHub-hosted runners, [docs/ci.md](../ci.md#public-repository)). Branch protection is
+  still off.
+- Q1–Q8 are answered (7 Dec 2026) and recorded in the brief (G6). Q9 is done (9 Dec 2026).
