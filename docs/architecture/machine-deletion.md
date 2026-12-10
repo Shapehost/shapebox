@@ -1,6 +1,6 @@
 # Machine deletion and reservation release — draft contract
 
-Branch `codex/machine-deletion` builds on [PR #33](https://github.com/ccycv/agents-cloud/pull/33), merged `1ac16cb`, reviewed `6669943`. The bounded stopped-only deletion contract passed final live verification; PR #34 merged `1b46c1efe2efb0977a915b9f72caa5c97a9e6fd3`, reviewed `f57deeab2a8f246c46ade12147d4ea7f5aef7b4e`. It does not authorize deletion of ambiguous runtimes or unrelated resources.
+Branch `codex/machine-deletion` builds on [PR #33](https://github.com/Shapehost/shapebox/pull/33), merged `1ac16cb`, reviewed `6669943`. The bounded stopped-only deletion contract passed final live verification; PR #34 merged `1b46c1efe2efb0977a915b9f72caa5c97a9e6fd3`, reviewed `f57deeab2a8f246c46ade12147d4ea7f5aef7b4e`. It does not authorize deletion of ambiguous runtimes or unrelated resources.
 
 An authorized project request records desired state `deleted` and a distinct durable delete operation. Delete authorization/grants are separate from start grants and bind the exact node, machine, assignment epoch, generation, command identity and deletion operation. Replaying a request must preserve the original operation; conflicting identities cannot reuse its grant.
 

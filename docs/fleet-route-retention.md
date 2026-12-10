@@ -556,7 +556,7 @@ plane has a deleted-owner registration class
 [CKP-98](security/findings-register.md#ckp-98), [CKP-99](security/findings-register.md#ckp-99)).
 *Follow-up (2026-11-30):* `persistent-deletions` is inventoried too, as the
 exact closure of one completed delete
-([#821](https://github.com/ccycv/agents-cloud/pull/821),
+([#821](https://github.com/Shapehost/shapebox/pull/821),
 [reboot-deleted-owner-registration.md](reboot-deleted-owner-registration.md);
 CKP-99 fixed in source). Both families are now in `inventorySupportedFamily`.
 

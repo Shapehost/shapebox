@@ -756,7 +756,7 @@ them.
 ## 6. Rollout
 
 Migration numbers are assigned at implementation time. `0076` was the next free number at
-`0e94fbd9`; OPS-05 K2a ([#700](https://github.com/ccycv/agents-cloud/pull/700)) has since taken it, so S1 takes the next free number when it is built. Every slice is its own reviewed PR. None changes the node protocol. New
+`0e94fbd9`; OPS-05 K2a ([#700](https://github.com/Shapehost/shapebox/pull/700)) has since taken it, so S1 takes the next free number when it is built. Every slice is its own reviewed PR. None changes the node protocol. New
 configuration keys (`audit_signing_key_file`, `audit_mac_key_file`, `audit_anchor`) are
 optional; with none set the CP chains unsigned and reports so. A REV_S3 node agent talks to
 a CP with any of these slices unchanged. The REV_S3 freeze is not reopened: these slices ship
@@ -826,7 +826,7 @@ operational.
 
 ## 8. Implementation status
 
-Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
+Built by [#715](https://github.com/Shapehost/shapebox/pull/715) (base
 `codex/network-retention-integration`). These parts need no answer to §7:
 
 - **Schema** (`migrations/0078_audit_events.sql`). It adds the `audit_events` table with the
@@ -892,7 +892,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   after `RecordAndCommit`.
 
 - **S1b producers**, built by
-  [#750](https://github.com/ccycv/agents-cloud/pull/750). Each is written in its action's
+  [#750](https://github.com/Shapehost/shapebox/pull/750). Each is written in its action's
   transaction by `RecordAndCommit`, after the action's own locks. Replays and refusals
   record nothing.
   - **The user cancels and aborts.** `checkpoint.discovery.cancel` is synchronous, so its
@@ -940,7 +940,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     action is a variable maps to `a|b|…`.
 
 - **S3 node-identity producers**, built by
-  [#807](https://github.com/ccycv/agents-cloud/pull/807). Each is written in its action's
+  [#807](https://github.com/Shapehost/shapebox/pull/807). Each is written in its action's
   transaction by `RecordAndCommit`; replays and refusals record nothing.
   - `certificate.rotate`: the node is the actor under the certificate it presented. The
     details are the new certificate's fingerprint, the CSR digest and the SHA-256 of the
@@ -962,7 +962,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   for design review.
 
 - **S3 account and registration producers**, built by
-  [#811](https://github.com/ccycv/agents-cloud/pull/811). Each is written by
+  [#811](https://github.com/Shapehost/shapebox/pull/811). Each is written by
   `RecordAndCommit` as the last step of its action's transaction, after the action's own
   locks. Replays, refusals and no-op repeats record nothing.
   - `auth.password.change`: the user, under the auth session that authorized the
@@ -1005,7 +1005,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   holds, and the change can be repeated.
 
 - **S4 suspend, resume and completions**, built by
-  [#836](https://github.com/ccycv/agents-cloud/pull/836). Each event is written by
+  [#836](https://github.com/Shapehost/shapebox/pull/836). Each event is written by
   `RecordAndCommit` as the last step of its action's transaction, after the action's
   own locks: idle lock, membership, request lock, quota, node capacity, then the
   head. Replays, refusals and conflicts record nothing.
@@ -1039,7 +1039,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   next tick. The candidate has already been rotated to the back of the page.
 
 - **S4 publication retention and restore**, built by
-  [#931](https://github.com/ccycv/agents-cloud/pull/931). Each event is written by
+  [#931](https://github.com/Shapehost/shapebox/pull/931). Each event is written by
   `RecordAndCommit` as the last step of its action's transaction, after the action's own
   locks (membership, the publication project lock, node rows, publication and tombstone
   rows), then the head. Every event
@@ -1067,7 +1067,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   nothing commits: the routes answer `503 temporarily_unavailable`, and the browser's retry
   with the same key commits once.
 
-- **S4 administrator paths, fail closed**, built by [#961](https://github.com/ccycv/agents-cloud/pull/961) (SEC-07, after the owner's
+- **S4 administrator paths, fail closed**, built by [#961](https://github.com/Shapehost/shapebox/pull/961) (SEC-07, after the owner's
   K8 decision of 2026-12-05). Every platform-administrator path in the CP now records its
   event, as the last step of its transaction, or is listed as a read. Each event below is
   written by `RecordAndCommit` after the action's own locks. Replays, refusals and
@@ -1133,7 +1133,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   15 of 15 more, including a held-head observation that returns its signed grant (now
   asserted) and the flag guard narrowed back to `platform_admin AND`.
 
-- **Database role split** (Q12, K8), built by [#980](https://github.com/ccycv/agents-cloud/pull/980) (migration `0092`,
+- **Database role split** (Q12, K8), built by [#980](https://github.com/Shapehost/shapebox/pull/980) (migration `0092`,
   `migrations/runtime_role.go`, `shapebox db migrate`, `cmd/control-plane/database_role.go`;
   operator page [audit log](../operator/audit.md#database-role-split)).
   - **Roles.** The owner (migration) role owns the schema and every object in it and

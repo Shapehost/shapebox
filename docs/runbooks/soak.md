@@ -597,9 +597,9 @@ The report also contains:
    does. A node that goes `Validating` with `qualification challenge refused
    by control plane (HTTP 409)` in its journal ends the run as invalid.
    The fix merged for the next release: CP retention
-   ([#632](https://github.com/ccycv/agents-cloud/pull/632), migration 0069)
+   ([#632](https://github.com/Shapehost/shapebox/pull/632), migration 0069)
    and node archive retention
-   ([#633](https://github.com/ccycv/agents-cloud/pull/633)), which ship
+   ([#633](https://github.com/Shapehost/shapebox/pull/633)), which ship
    together. On a release that contains both, the node-age limit does not
    apply. A node whose journal shows `control-plane qualification history
    full` still ends the run as invalid: accepted anchors are kept, one per

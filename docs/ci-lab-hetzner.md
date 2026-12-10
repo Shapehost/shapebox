@@ -8,7 +8,35 @@ virtualization devices. Runner-level Docker jobs perform the guard inside the
 same container as their tests; GitHub-hosted VMs can expose virtual DRM on the
 outer host, which is not passed into those containers.
 
-## Routing and cost bounds
+## Status: GitHub-hosted routing (2026-12-10)
+
+The repository became public on 2026-12-10, and `AGENTS_CLOUD_CI_PILOT_ENABLED`
+is `false`. Every regular CI job runs on a GitHub-hosted `ubuntu-24.04` runner,
+free for a public repository ([where it runs](ci.md#where-it-runs)).
+
+- No regular job carries the self-hosted labels. Only the dispatch-only
+  `CI infrastructure acceptance` job (`pilot-acceptance`) still names them: a
+  manual dispatch by the owner with `pilot_check` other than `normal`, on the
+  lab runner (`agents-cloud-lab` label) or, with `pilot_target=cloud`, on a
+  cloud worker (`agents-cloud-pilot-cloud`).
+- The variable changes only the workflow's routing. It does not stop the
+  overflow controller, which still watches this repository and starts a cloud
+  worker for a queued job that names its labels. A worker started before the
+  switch stays registered and idle until the janitor deletes it (90 minutes at
+  most); on 2026-12-10 one such worker was online after the switch, and
+  `agents-cloud-lab-1` was not registered.
+- Workflow files are part of a pull request: a pull request run uses the
+  workflow as changed by that pull request, so a changed `runs-on` can name the
+  self-hosted labels. A fork's run waits for a maintainer's approval
+  ([public repository settings](ci.md#public-repository)); approving it runs
+  its code on whatever runner it names. Self-hosted runners reach no job of a
+  fork only once the controller stops watching this repository and no runner
+  is registered with it (owner actions).
+
+The rest of this page describes the pilot as built. Its routing applies again
+only if the owner sets the variable back to `true`.
+
+## Routing and cost bounds (pilot enabled)
 
 Set `AGENTS_CLOUD_CI_PILOT_ENABLED=true` only after acceptance. Jobs authored and
 triggered by `ccycv`, with same-repository code, use `agents-cloud-cpu-pilot`.
@@ -71,7 +99,7 @@ these hard limits remain in force regardless of expected scheduling patterns.
 
 Use the trusted parent's QEMU guest agent, pinned to the new domain UUID, to
 run `deploy/ci-runner/install-guest.sh` inside the guest. Supply a short-lived
-registration token for **ccycv/agents-cloud** on stdin. The script refuses to
+registration token for **Shapehost/shapebox** on stdin. The script refuses to
 replace an existing runner, verifies the runner archive SHA256 and registers
 only `agents-cloud-cpu-pilot` and `agents-cloud-lab`. Never copy a long-lived PAT
 or the shared SSH private key into the guest. Runner updates are deliberate:

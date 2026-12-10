@@ -98,7 +98,7 @@ recorded below.
 
 ## Actual lab recovery
 
-PR [#195](https://github.com/ccycv/agents-cloud/pull/195) merged as
+PR [#195](https://github.com/Shapehost/shapebox/pull/195) merged as
 `c83a9a7` after coordinator review of final source `098152d` with no blocking
 findings. The executable code remains `a640c78`. The coordinator ran all eight
 focused tests on actual Linux (PASS, 0.074 seconds), plus a kernel

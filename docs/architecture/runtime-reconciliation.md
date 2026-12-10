@@ -1,6 +1,6 @@
 # Runtime observation reconciliation — pending verification
 
-This increment builds on persistent runtime [PR #32](https://github.com/ccycv/agents-cloud/pull/32), merged `d0b07244edae38b3978f934dd717ee5e9bd32b80`, reviewed `44513466459feaa8e85cd1b56d5b76a182613ac8`. Final source-bound reconciliation run `service-split-eb9c81f5efd9` passed cleanup with 205 matching hashes; PR #33 merged `1ac16cb`, reviewed `6669943`.
+This increment builds on persistent runtime [PR #32](https://github.com/Shapehost/shapebox/pull/32), merged `d0b07244edae38b3978f934dd717ee5e9bd32b80`, reviewed `44513466459feaa8e85cd1b56d5b76a182613ac8`. Final source-bound reconciliation run `service-split-eb9c81f5efd9` passed cleanup with 205 matching hashes; PR #33 merged `1ac16cb`, reviewed `6669943`.
 
 Node reports must originate from actual helper status bound to the immutable command digest, machine/operation/assignment, node identity, assignment epoch and machine generation. A successful historical startup receipt proves that launch once succeeded; it does not prove current liveness after helper restart. Unknown or uncertain ownership cannot be reported as a currently running child.
 

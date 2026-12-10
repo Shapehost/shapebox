@@ -1,6 +1,6 @@
 # Bounded snapshot publication proposal
 
-Status: the bounded format, publication engine, S3 adapter and same-VM fixture are implemented and verified in [PR #67](https://github.com/ccycv/agents-cloud/pull/67); see the [acceptance report](reports/m4-snapshot-publication-engine-2026-11-13.md). Local paired snapshots passed bounded actual acceptance in PR #65. Durable admission and source-reference accounting are the current implementation work. Worker/helper integration remains proposed below; no snapshot is marked off-host durable. P0-11 still lacks a qualified independent namespace. This proposal authorizes no purchase, production deployment or use of unrelated storage.
+Status: the bounded format, publication engine, S3 adapter and same-VM fixture are implemented and verified in [PR #67](https://github.com/Shapehost/shapebox/pull/67); see the [acceptance report](reports/m4-snapshot-publication-engine-2026-11-13.md). Local paired snapshots passed bounded actual acceptance in PR #65. Durable admission and source-reference accounting are the current implementation work. Worker/helper integration remains proposed below; no snapshot is marked off-host durable. P0-11 still lacks a qualified independent namespace. This proposal authorizes no purchase, production deployment or use of unrelated storage.
 
 ## Source boundary and first deliverable
 

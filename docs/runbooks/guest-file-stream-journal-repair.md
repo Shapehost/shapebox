@@ -10,7 +10,7 @@ The repair never deletes anything. It moves exactly the entry, or the whole
 transfer, that the guest reports into the guest's quarantine, after it has
 written durable evidence of what it moved. The guest prunes the quarantine 7
 days after the transfer is finished (`QuarantineRetention`, from
-[#897](https://github.com/ccycv/agents-cloud/pull/897)).
+[#897](https://github.com/Shapehost/shapebox/pull/897)).
 
 ## What blocks a machine, and what does not
 

@@ -19,12 +19,32 @@ are never cancelled or replaced: GitHub replaces a *pending* run in a shared
 group even without `cancel-in-progress`, so one group per branch would drop the
 run of a commit pushed while an earlier run was still going.
 
+## Where it runs
+
+Every regular job runs on a GitHub-hosted `ubuntu-24.04` runner. The repository
+is public (since 2026-12-10), so these runners cost no Actions minutes, and
+the twelve jobs of a run start in parallel; a run takes about 25 minutes,
+set by its two longest jobs.
+
+The repository variable `AGENTS_CLOUD_CI_PILOT_ENABLED` is `false`, so no
+regular job is routed to the self-hosted [lab-first pilot](ci-lab-hetzner.md).
+Only the dispatch-only `CI infrastructure acceptance` job (`pilot-acceptance`)
+still names self-hosted labels; it runs only for a manual dispatch by the owner
+with `pilot_check` other than `normal`. The self-hosted runners are not
+detached, though: the overflow controller still watches this repository, and a
+pull request that changes the workflow's `runs-on` can name their labels
+([status](ci-lab-hetzner.md#status-github-hosted-routing-2026-12-10)). For a
+fork, that run waits for a maintainer's approval
+([public repository](#public-repository)).
+
 ## Ground rules
 
 - `permissions: contents: read` for the whole workflow. No job gets a token
   with write scope, and checkout does not keep its credentials
   (`persist-credentials: false`).
-- No secrets, no deploy, publish or release steps, with [bounded lab-first runners](ci-lab-hetzner.md) for trusted-owner jobs.
+- No secrets, no deploy, publish or release steps. Regular jobs run on
+  GitHub-hosted runners; only the dispatch-only acceptance job names the
+  [self-hosted labels](ci-lab-hetzner.md) ([where it runs](#where-it-runs)).
   The PostgreSQL password in the workflow is a fixed value for a throwaway
   service container that exists only for one job; it is not a secret.
 - Every action is pinned by commit SHA (the tag is in a comment), and every
@@ -59,8 +79,8 @@ commands passed on the lab host:
 
 ## Jobs
 
-The jobs may run in parallel when capacity is available; the single isolated lab
-slot serializes its jobs, with bounded cloud overflow. The lab times below are from the lab-host runner
+All jobs run in parallel on GitHub-hosted runners ([where it runs](#where-it-runs)).
+The lab times below are from the lab-host runner
 with `GOMAXPROCS=2` and `-p 2`, close to a 2-vCPU hosted runner, with a warm
 build cache. The hosted times are wall times of the whole job on
 `ubuntu-24.04`, including container start, checkout, cache restore and the build.
@@ -80,7 +100,7 @@ build cache. The hosted times are wall times of the whole job on
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
 
-The hosted column is run [47680906258](https://github.com/ccycv/agents-cloud/actions/runs/47680906258)
+The hosted column is run [47680906258](https://github.com/Shapehost/shapebox/actions/runs/47680906258)
 on `6cca0d4d` (after the base merge of 2026-12-06), with cold caches: about 25
 minutes of wall time, set by `checkpoint` and `postgres` (machines). Later runs
 restore the module and build caches. The lab column is older (lab-host runner,
@@ -178,12 +198,28 @@ LABCI_PG=1 labci-run.sh ci-pg 'export GOTOOLCHAIN=local; go test -tags integrati
 docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color .github/workflows/ci.yml
 ```
 
+## Public repository
+
+The repository moved to `Shapehost/shapebox` and became public on 2026-12-10.
+These repository settings are on since then:
+
+| Setting | Value | Effect |
+| --- | --- | --- |
+| Private vulnerability reporting | enabled | The channel [SECURITY.md](../SECURITY.md) names: the **Report a vulnerability** button on the Security tab |
+| Actions: approval for fork pull request workflows | `all_external_contributors` | A workflow run for a pull request from any outside contributor waits for a maintainer's approval, not only a first-time contributor's |
+
+A fork pull request's run gets a read-only token and no secrets; this workflow
+uses none in any case. Approving a fork's run runs its code, including any
+change it makes to the workflow and its `runs-on` labels: read the workflow
+diff before approving. Run logs and artifacts are public too: a test must
+never print a secret, a credential path's contents or private evidence.
+
 ## Enabling required checks and branch protection (human step)
 
 The workflow runs as soon as it is on a base branch, but nothing requires it,
 and both base branches are unprotected. These are repository settings that only
-an owner or admin can change. The repository is private, so hosted runs use the
-account's Actions minutes: one run is twelve jobs.
+an owner or admin can change. The repository is public, so hosted runs use no
+Actions minutes; one run is twelve jobs.
 
 The owner decided on 2026-12-05 (decisions brief G1, GOV-01): the fast jobs are
 required, the long jobs stay optional, and `main` and the integration branch
@@ -244,10 +280,10 @@ With the CLI (an admin token is needed; classic protection, example for the
 integration branch; a ruleset is the better fit because of the bypass list):
 
 ```sh
-gh api -X PUT repos/ccycv/agents-cloud/branches/codex%2Fnetwork-retention-integration/protection \
+gh api -X PUT repos/Shapehost/shapebox/branches/codex%2Fnetwork-retention-integration/protection \
   --input protection.json   # required_status_checks.contexts = the five required checks
 ```
 
 Turning this on does not by itself review the roughly one thousand commits
-already on the integration branch ([#138](https://github.com/ccycv/agents-cloud/pull/138));
+already on the integration branch ([#138](https://github.com/Shapehost/shapebox/pull/138));
 that review is the other half of GOV-01.

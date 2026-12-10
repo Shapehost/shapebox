@@ -1,6 +1,6 @@
 # Persistent Linux runtime lifecycle — integration contract
 
-Current branch `codex/persistent-linux-runtime` builds on merged [PR #31](https://github.com/ccycv/agents-cloud/pull/31), commit `f2c5fd8d1844e5c290b262f50e0d7abf09657312`, reviewed `f74543d9a256b79e15eeda9d4e3ed1f726d7281f`. Final run `service-split-c07c74805135` passed with cleanup and 196 matching hashes; PR #32 merged `d0b07244edae38b3978f934dd717ee5e9bd32b80`, reviewed `44513466459feaa8e85cd1b56d5b76a182613ac8`. Durable command receipt does not mean execution.
+Current branch `codex/persistent-linux-runtime` builds on merged [PR #31](https://github.com/Shapehost/shapebox/pull/31), commit `f2c5fd8d1844e5c290b262f50e0d7abf09657312`, reviewed `f74543d9a256b79e15eeda9d4e3ed1f726d7281f`. Final run `service-split-c07c74805135` passed with cleanup and 196 matching hashes; PR #32 merged `d0b07244edae38b3978f934dd717ee5e9bd32b80`, reviewed `44513466459feaa8e85cd1b56d5b76a182613ac8`. Durable command receipt does not mean execution.
 
 ## Existing boundaries and refactor points
 

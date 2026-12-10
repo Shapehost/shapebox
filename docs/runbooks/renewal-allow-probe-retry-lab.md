@@ -76,6 +76,6 @@ is **not** part of this item; it needs its own runbook decision.
 ## Related
 
 - [SEC-59](../security/findings-register.md#sec-59) (shared deny counters)
-  is fixed in source by [#894](https://github.com/ccycv/agents-cloud/pull/894)
+  is fixed in source by [#894](https://github.com/Shapehost/shapebox/pull/894)
   on the integration branch, not in REV_S5; this item bounds how often the
   retry is usable, not that residual.

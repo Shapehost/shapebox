@@ -79,7 +79,7 @@ major version. Every command checks the majors before it writes anything
 | Command | Rule | Why (measured: PG 16.16 server, pgdg 16.16 and 17.12 tools) |
 |---|---|---|
 | `backup` | `pg_dump` major ≥ source server major | `pg_dump` refuses a newer server. A newer `pg_dump` dumps an older server, but its archive (format 1.16 from 17) is unreadable by an older `pg_restore` |
-| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major = target (or scratch) server major | `pg_restore` 17 into a 16 server stops at `SET transaction_timeout` ([#710](https://github.com/ccycv/agents-cloud/pull/710) review) |
+| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major = target (or scratch) server major | `pg_restore` 17 into a 16 server stops at `SET transaction_timeout` ([#710](https://github.com/Shapehost/shapebox/pull/710) review) |
 | `restore`, `verify-restore`, scheduled restore check | `pg_restore` major ≥ the major of the `pg_dump` that wrote the backup (`pg_dump_version` in the manifest) | `pg_restore` 16 refuses a 17 archive ("unsupported version (1.16) in file header") |
 
 So use the source server's major for backups: a backup written by a newer

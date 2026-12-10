@@ -18,7 +18,7 @@ The [dispatched cancellation qualifier](reports/m4-publication-cancellation-2026
 
 ## Managed restore acceptance
 
-[PR #73](https://github.com/ccycv/agents-cloud/pull/73) passed the [managed restore trace](reports/m4-publication-managed-restore-2026-11-14.md): normal API restore booted after local source deletion, reset identity and retained it across cold restart without reimport. Run `c61e0da5391d` passed at `f940396` with cleanup and 583 matching source hashes. This uses the same local fixture and does not qualify independent storage.
+[PR #73](https://github.com/Shapehost/shapebox/pull/73) passed the [managed restore trace](reports/m4-publication-managed-restore-2026-11-14.md): normal API restore booted after local source deletion, reset identity and retained it across cold restart without reimport. Run `c61e0da5391d` passed at `f940396` with cleanup and 583 matching source hashes. This uses the same local fixture and does not qualify independent storage.
 
 [Import abort/drain](reports/m4-publication-import-abort-2026-11-14.md), PR #74, passed run `4cb9df1b2f5f` at `6cdb67c`. Abort preserved the original publication and remote charge; a later separate full reconstruction and exact 41-object fixture cleanup passed. This does not add product GC or independent storage qualification.
 

@@ -42,7 +42,7 @@ The separate 08:14:09Z parent observation preserved eight baseline container ide
 
 ## Explicit recovery increment — verified, review pending
 
-The read-only lookup prerequisite merged in [PR #27](https://github.com/ccycv/agents-cloud/pull/27) as `7fd7ea0fec92a7ea0890915cc4f6018b5eec7f8d`. The mutation contract passed final source-bound verification in `service-split-5505895f4a3a` with cleanup and 162 matching source hashes; [report](../reports/m1-qualification-recovery-2026-11-07.md). Review and merge remain pending.
+The read-only lookup prerequisite merged in [PR #27](https://github.com/Shapehost/shapebox/pull/27) as `7fd7ea0fec92a7ea0890915cc4f6018b5eec7f8d`. The mutation contract passed final source-bound verification in `service-split-5505895f4a3a` with cleanup and 162 matching source hashes; [report](../reports/m1-qualification-recovery-2026-11-07.md). Review and merge remain pending.
 
 The control plane accepts an authenticated status POST containing `{key}` and returns `found`, the original `challenge`, optional `accepted`, and `retired_at`/`retirement_key`. Retirement POST contains `{key, retirement_key, challenge_id, epoch, generation_sha256}`. It performs historical compare-and-swap under the certificate/node lock; exact retirement-key replay is immutable. Retirement clears a matching current qualification pointer and denies late acceptance. A generation change does not permit rewriting historical challenge identity.
 
@@ -70,7 +70,7 @@ Retirement/history now includes a separately verified missing-operation fence. A
 
 ## Missing-operation fence increment — verified, review pending
 
-Explicit recovery merged in [PR #28](https://github.com/ccycv/agents-cloud/pull/28) as `3d9c173c03712ab58ab59ef55f0b6c755047fbba`. The next increment handles a started local operation whose helper journal has no operation record. Final run `service-split-c4390aa3e763` passed with cleanup and 167 matching hashes; [report](../reports/m1-qualification-fencing-2026-11-07.md). Review and merge remain pending.
+Explicit recovery merged in [PR #28](https://github.com/Shapehost/shapebox/pull/28) as `3d9c173c03712ab58ab59ef55f0b6c755047fbba`. The next increment handles a started local operation whose helper journal has no operation record. Final run `service-split-c4390aa3e763` passed with cleanup and 167 matching hashes; [report](../reports/m1-qualification-fencing-2026-11-07.md). Review and merge remain pending.
 
 The helper will write a durable `.fence.json` for an exact missing operation under the same workspace lock used by launch and history. It must first verify absence of intent/receipt and owned runtime residue. The fence makes a delayed launch of that ID fail rather than treating absence as permission to start. Existing operations, uncertain residue, inconsistent journals and invalid ownership must refuse fencing. A receipt may be inspected through existing history, not overwritten by a fence.
 

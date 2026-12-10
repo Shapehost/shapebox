@@ -104,30 +104,30 @@ which the review gives input but does not decide.
 
 No human security review has taken place, so there is no reviewed baseline.
 The closest baseline is the threat model's last source sync, PR
-[#732](https://github.com/ccycv/agents-cloud/pull/732) (`2470503b`,
+[#732](https://github.com/Shapehost/shapebox/pull/732) (`2470503b`,
 28 Nov 2026). The changes since then are in threat model §9.1. In short:
 
 - **Audit** ([SEC-07](findings-register.md#sec-07), partial): new audit events
   for certificate rotation and recovery and for artifact-policy create
-  ([#807](https://github.com/ccycv/agents-cloud/pull/807)), and for password
+  ([#807](https://github.com/Shapehost/shapebox/pull/807)), and for password
   change, OIDC unbind, session revoke-all, transition policies and template
-  registration ([#811](https://github.com/ccycv/agents-cloud/pull/811)).
+  registration ([#811](https://github.com/Shapehost/shapebox/pull/811)).
   Threat model §5 item 11 is rewritten.
 - **Key custody** ([OPS-05](findings-register.md#ops-05), partial): a public
   custody identity for exported key bundles, checked by the scheduled backup
-  ([#804](https://github.com/ccycv/agents-cloud/pull/804)). §5 item 4 is
+  ([#804](https://github.com/Shapehost/shapebox/pull/804)). §5 item 4 is
   rewritten.
 - **Reboot inventory** ([CKP-06](findings-register.md#ckp-06), partial): four more
   record families are accepted in their writers' closed forms
-  ([#806](https://github.com/ccycv/agents-cloud/pull/806),
-  [#813](https://github.com/ccycv/agents-cloud/pull/813),
-  [#817](https://github.com/ccycv/agents-cloud/pull/817),
-  [#821](https://github.com/ccycv/agents-cloud/pull/821), which fixes CKP-99 and
+  ([#806](https://github.com/Shapehost/shapebox/pull/806),
+  [#813](https://github.com/Shapehost/shapebox/pull/813),
+  [#817](https://github.com/Shapehost/shapebox/pull/817),
+  [#821](https://github.com/Shapehost/shapebox/pull/821), which fixes CKP-99 and
   records the follow-up CKP-106). These are in the new §9.2.
 - **Test strength**: SEC-15 part 4 mutants R06, R08 and R10 are killed
-  ([#809](https://github.com/ccycv/agents-cloud/pull/809)), and the host-path
+  ([#809](https://github.com/Shapehost/shapebox/pull/809)), and the host-path
   inventory classifies the `cprecovery` `.git` probe joins
-  ([#808](https://github.com/ccycv/agents-cloud/pull/808)).
+  ([#808](https://github.com/Shapehost/shapebox/pull/808)).
 - **Lab tooling only**: the M5 lab teardown routes (#802, #810, #814, #816,
   #820) and purge binding (#823). #802 adds two read-only helpers to product
   packages whose only caller is the lab teardown
@@ -139,13 +139,13 @@ Two changes are pending in other PRs:
 
 - **Privileged Android container.** Audit slice M6-S4 adds the B10 threat-model
   row, the register row SEC-84 and the `M6-05.privilege_inside_microvm` checks
-  in open PR [#852](https://github.com/ccycv/agents-cloud/pull/852). Until it is
+  in open PR [#852](https://github.com/Shapehost/shapebox/pull/852). Until it is
   merged, read threat model §9.3, #852's B10 row and audit G6.4
   ([audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md)).
 - **Open security PRs** at the base: SEC-07 S4, audit events for suspend and
-  resume ([#836](https://github.com/ccycv/agents-cloud/pull/836)).
+  resume ([#836](https://github.com/Shapehost/shapebox/pull/836)).
   BRW-31 is fixed in source by a per-session systemd scope that kills escaped
-  PTY descendants ([#772](https://github.com/ccycv/agents-cloud/pull/772)).
+  PTY descendants ([#772](https://github.com/Shapehost/shapebox/pull/772)).
 
 For the full history before the sync, the register keeps every fix found in
 review ([Findings fixed during review](findings-register.md#findings-fixed-during-review)).
@@ -199,7 +199,7 @@ The brief's N2 (SEC-59, SEC-75; `docs/decisions-brief.md:288-290`) is not marked
 changes deny-probe evidence and guest flow limits. The threat model lists
 SEC-59 as §5 item 19. SEC-59 no longer waits on an accept-or-`icmp_error_drops`
 decision: the coordinator chose option B on 3 December 2026 and
-[#894](https://github.com/ccycv/agents-cloud/pull/894) fixed it in source on
+[#894](https://github.com/Shapehost/shapebox/pull/894) fixed it in source on
 the integration branch without a policy or fingerprint change. REV_S5 does not
 contain the fix and keeps the earlier guidance (the allow-probe retry opt-in
 stays off).
@@ -209,7 +209,7 @@ stays off).
 On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 (decisions brief batches B and C); they now have the status `accepted-risk`.
 [BRW-31](findings-register.md#brw-31) was fixed by
-[#772](https://github.com/ccycv/agents-cloud/pull/772) instead (now `fixed`), and
+[#772](https://github.com/Shapehost/shapebox/pull/772) instead (now `fixed`), and
 [CKP-37](findings-register.md#ckp-37) is not an acceptance item, so it stays
 `accepted-risk-proposed`. The owner also accepted the open rows
 [SEC-87](findings-register.md#sec-87) and [SEC-88](findings-register.md#sec-88)
@@ -219,8 +219,8 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 (`docs/security/findings-register.md:207`) and the decisions brief
 (`docs/decisions-brief.md:499`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
-([#761](https://github.com/ccycv/agents-cloud/pull/761),
-[#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
+([#761](https://github.com/Shapehost/shapebox/pull/761),
+[#762](https://github.com/Shapehost/shapebox/pull/762)) instead of accepted,
 and this PR corrected both figures from the rows. The groups and
 recommendations below are the brief's (`docs/decisions-brief.md:497-514`).
 
@@ -231,7 +231,7 @@ recommendations below are the brief's (`docs/decisions-brief.md:497-514`).
 | Revocation latency | [SEC-34](findings-register.md#sec-34) | Accept the bounded intervals |
 | Design confirmations | [SEC-35](findings-register.md#sec-35), [SEC-36](findings-register.md#sec-36), [SEC-37](findings-register.md#sec-37), [BRW-41](findings-register.md#brw-41), [REL-13](findings-register.md#rel-13), [LNX-06](findings-register.md#lnx-06), [LNX-07](findings-register.md#lnx-07), [SNP-36](findings-register.md#snp-36), [SNP-37](findings-register.md#snp-37), [AND-05](findings-register.md#and-05), [OPS-23](findings-register.md#ops-23), [OPS-24](findings-register.md#ops-24), [INS-21](findings-register.md#ins-21), [INS-22](findings-register.md#ins-22) | Confirm as designed |
 | Tenant-visible residuals | [BRW-30](findings-register.md#brw-30), [SNP-34](findings-register.md#snp-34), [BRW-32](findings-register.md#brw-32), [BRW-33](findings-register.md#brw-33), [BRW-35](findings-register.md#brw-35), [BRW-36](findings-register.md#brw-36), [BRW-37](findings-register.md#brw-37), [BRW-38](findings-register.md#brw-38), [BRW-39](findings-register.md#brw-39) | Accept and add a tenant-facing limitations page |
-| Needs a small action | [BRW-31](findings-register.md#brw-31) | Fixed instead of accepted ([#772](https://github.com/ccycv/agents-cloud/pull/772), per-session systemd scope); in-guest check pending |
+| Needs a small action | [BRW-31](findings-register.md#brw-31) | Fixed instead of accepted ([#772](https://github.com/Shapehost/shapebox/pull/772), per-session systemd scope); in-guest check pending |
 | Other | [SNP-33](findings-register.md#snp-33), [SNP-35](findings-register.md#snp-35), [CKP-29](findings-register.md#ckp-29), [CKP-38](findings-register.md#ckp-38), [BRW-28](findings-register.md#brw-28), [OPS-22](findings-register.md#ops-22), [LAB-26](findings-register.md#lab-26), [LAB-28](findings-register.md#lab-28), [LAB-29](findings-register.md#lab-29), [SEC-89](findings-register.md#sec-89), [CKP-116](findings-register.md#ckp-116) | Per brief S6, S7, A2 and O4; the LAB rows are lab-only; SEC-89 accepted as is (members-visible); CKP-116 accepted as not reachable |
 | Not an acceptance item | [CKP-37](findings-register.md#ckp-37) | Needs a fresh installed transition acceptance; not accepted |
 

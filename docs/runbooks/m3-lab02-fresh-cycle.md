@@ -37,10 +37,10 @@ with `git merge-base --is-ancestor <merge> $REV` for each one:
 | #440 typed close reasons | `74fb93ca` | every desktop, terminal and file-stream close carries a code and reason (rerun 8 failed with an untyped close) |
 | #442 relay fair shares | `d8d94835` | node `relay_project_percent` (default 50); typed `4429 capacity` |
 | #444 lock-free relay identity | `0ef22cd9` | terminal relay no longer waits for `c.mu` per request (rerun-8 cause) |
-| #451 node-agent lock holds (F3, F4: `Heartbeat` held `c.mu` across `qualifyLocked`) | `f2c45c73` (PR [#451](https://github.com/ccycv/agents-cloud/pull/451), merged after its independent review) | removes the remaining ≤150 s client-lock stall during qualification renewal ([observation](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)); also fixes a #407 regression: the terminal relay did not reconnect after a gateway drop until the next rotation, so without it the B restarts (`m1-restart-cp.sh`) would leave terminals down |
+| #451 node-agent lock holds (F3, F4: `Heartbeat` held `c.mu` across `qualifyLocked`) | `f2c45c73` (PR [#451](https://github.com/Shapehost/shapebox/pull/451), merged after its independent review) | removes the remaining ≤150 s client-lock stall during qualification renewal ([observation](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)); also fixes a #407 regression: the terminal relay did not reconnect after a gateway drop until the next rotation, so without it the B restarts (`m1-restart-cp.sh`) would leave terminals down |
 
 The teardown cgroup fix (P-2b) was reviewed and merged as
-`fefb13505019fdd87b7539386129ed80f993a8a8` (PR [#460](https://github.com/ccycv/agents-cloud/pull/460), head
+`fefb13505019fdd87b7539386129ed80f993a8a8` (PR [#460](https://github.com/Shapehost/shapebox/pull/460), head
 `f813b25f` after its review fixes). Its pins PR filled the r2 binary pin in B.1
 (`2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e`, two byte-identical builds of that merge
 commit) and the changed file rows.
@@ -132,7 +132,7 @@ generation_mismatch`.
 
 | ID | Prerequisite | Who |
 | --- | --- | --- |
-| P-1 | Node-agent lock fix PR [#451](https://github.com/ccycv/agents-cloud/pull/451) reviewed and merged (done: `f2c45c73`) | independent review, then merge |
+| P-1 | Node-agent lock fix PR [#451](https://github.com/Shapehost/shapebox/pull/451) reviewed and merged (done: `f2c45c73`) | independent review, then merge |
 | P-2 | This runbook's PR merged, and a pins PR that replaces each `<pinned at merge>` in [the pin table](#pins-of-the-committed-fresh-cycle-files) with the merged file's SHA-256 (done: PR #454, merge `d717e0a3`) | review, then delegate |
 | P-2b | The teardown cgroup fix ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#cause-from-source)) merged as `fefb13505019fdd87b7539386129ed80f993a8a8`, and its pins PR (done): the r2 binary SHA-256 built from that merge commit replaces `<pinned at merge>` in `TEARDOWN_SHA=` of `teardown-stage.sh` and `teardown-run.sh`, in [B.1](#b1-build-the-teardown-binary-mac-docker) and in [the teardown runbook](m3-lab02-teardown.md#procedure-for-the-reviewed-lab-run); then the file rows of the pin tables (here and the `observe-service-cgroups.sh` row in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)) | independent review, then delegate |
 | P-2c | The object-store observation fix ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#object-store-provenance-and-the-corrected-observation)) merged as `19c343e865113946a0c1fd152bb836ef6075d53a` (PR #463): `observe-service-cgroups.sh` counts only the r2 tool's `ownedCgroups` and prints the object store separately ([B.2r step 2](#b2r-rerun-after-the-refused-19-november-plan)); then a pins PR (done) that replaces `<pinned at merge>` in its row (`53d38607…`) and the operator test file's row (`3f3b61d1…`) in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins). The teardown binary is unchanged (r2, `2c67f6f2…`) | independent review, then delegate |
@@ -187,7 +187,7 @@ when any of these happens:
 Never retry a mutating payload, never delete a path to make a step pass and
 never send a payload that is not committed and pinned.
 
-**Allowance: another project's parent change (from the [#469](https://github.com/ccycv/agents-cloud/pull/469)
+**Allowance: another project's parent change (from the [#469](https://github.com/Shapehost/shapebox/pull/469)
 review).** Other projects run Docker work on the parent. In phase D's
 comparison, another project's `askio-close06-f3-{h,i}-pg` containers appeared
 and the firewall hash changed with them; the operator continued, and the

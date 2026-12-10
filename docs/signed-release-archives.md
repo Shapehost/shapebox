@@ -72,7 +72,7 @@ Known limits:
 - noVNC's `LICENSE.txt` mixes MPL-2.0 (core JS, which is what is embedded) with other licenses for assets that are not shipped; it is carried verbatim. MPL-2.0 source availability for the (locally patched) `core/rfb.js` is met by publishing the source commit named in the manifest on public GitHub (owner decision G4, 2026-12-05; [NOTICE](../NOTICE) records the obligation). **The repository is still private**, so the obligation is not met until it is published. No source archive is produced by `release-build` yet.
 - SBOMs describe what the binaries link, not the guest images, Compose images, PostgreSQL, Firecracker or kernel artifacts; those are out of scope here.
 - SBOMs and notices are unsigned beyond the manifest: they are authenticated only as archive entries after verification, and there is no standalone detached SBOM signature or attestation format (REL-02/REL-11 remainder). Format 2 binds each SBOM to its binary, but it does not check that the listed components are complete or true.
-- Vulnerability reporting ([SECURITY.md](../SECURITY.md): GitHub private vulnerability reporting, live once the repository is public and reporting is enabled) is decided; the [supported-versions policy](supported-versions.md) is still a draft with owner-decision placeholders.
+- Vulnerability reporting ([SECURITY.md](../SECURITY.md): GitHub private vulnerability reporting, live since 2026-12-10) is decided; the [supported-versions policy](supported-versions.md) is still a draft with owner-decision placeholders.
 
 ## Operator sequence
 

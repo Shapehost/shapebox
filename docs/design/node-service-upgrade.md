@@ -1023,7 +1023,7 @@ it is a mutable state row.
 ### 5.1 Slices
 
 Each slice that adds a migration takes the next free number at its own implementation
-time. This design reserves no number. OPS-05 K2a ([#700](https://github.com/ccycv/agents-cloud/pull/700)) took `0076`, and the
+time. This design reserves no number. OPS-05 K2a ([#700](https://github.com/Shapehost/shapebox/pull/700)) took `0076`, and the
 SEC-07 S1 slice (`docs/design/audit-log.md` §6) follows the same next-free-number rule, so
 no number needs settling now. Whichever slice lands later takes the next free number then.
 `00NN` below is a placeholder. Every slice is its own reviewed PR.
@@ -1169,10 +1169,10 @@ Status: **Proposed.** Design only, like the rest of this document. It amends §2
 §3.3, §7.1). Code citations in this section are against `codex/network-retention-integration`
 at `52e1c54b` (after #757). The citations above §7 keep their own base.
 
-Why now. K2a and K2b ([#700](https://github.com/ccycv/agents-cloud/pull/700),
-[#725](https://github.com/ccycv/agents-cloud/pull/725)) built the CP half of a CA rotation.
+Why now. K2a and K2b ([#700](https://github.com/Shapehost/shapebox/pull/700),
+[#725](https://github.com/Shapehost/shapebox/pull/725)) built the CP half of a CA rotation.
 `cutover` stays refused (`internal/enrollment/node_ca_rotation.go:67` at `c6fdae096`) because no node can
-hold two CAs. The interim procedure ([#720](https://github.com/ccycv/agents-cloud/pull/720),
+hold two CAs. The interim procedure ([#720](https://github.com/Shapehost/shapebox/pull/720),
 `docs/runbooks/node-ca-replacement.md`) is the only path. It takes every node out of service
 at the switch. With this amendment, a trust change on an installed node needs neither a drain
 nor a new release.

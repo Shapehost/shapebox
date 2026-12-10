@@ -4,7 +4,7 @@ Status: **Proposed.** Decisions that belong to the human owner are in §6, and e
 section that depends on one is marked **HUMAN**.
 
 Implementation: slices A0–A3 (§4), which need no decision, are implemented in
-[#751](https://github.com/ccycv/agents-cloud/pull/751), report only. `compat.json` version
+[#751](https://github.com/Shapehost/shapebox/pull/751), report only. `compat.json` version
 2, `internal/securityepoch`, the build epoch check and `--min-security-epoch` (A1); the node
 `security-floor.json` and the `security_epoch` heartbeat report (A2); migration 0083, the
 start raise, the gauges and the diagnostics field (A3). No start refuses yet: that is A4,

@@ -8,7 +8,7 @@ Deployed and verified on 15 November 2026 following explicit user authorization 
 | Project | `16433854`, existing isolated test project; initially zero servers |
 | Location and type | Helsinki `hel1`, CPX02: 1 shared vCPU, 1 GiB RAM, 20 GiB disk |
 | Image | Ubuntu 24.04.4 LTS, x86_64 |
-| Endpoint | `http://204.168.188.82/v1/exchange` |
+| Endpoint | `http://<server primary IPv4>/v1/exchange` (plain HTTP on port 80; the address is not published in this repository) |
 | SSH | `ssh agents-cloud-network-test` on the operator Mac |
 | Firewall | ID `12065988`; TCP 22/80 only from the verified lab/operator public IPv4 |
 | Primary IPv4 | ID `162814919`, provider `auto_delete=true` |

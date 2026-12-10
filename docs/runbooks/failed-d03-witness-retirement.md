@@ -116,7 +116,7 @@ matches every pin at sequence 8249 and that no `failed-d03…` target exists.
 
 No merged tool can produce `cp_acceptance` while the restricted CP is stopped.
 The read-only `d03-cp-observe` for that is in review in
-[PR #347](https://github.com/ccycv/agents-cloud/pull/347). Until it merges, do
+[PR #347](https://github.com/Shapehost/shapebox/pull/347). Until it merges, do
 not assemble `observation.json` and do not run the collector or planner.
 
 The plan also records three preparation needs:
@@ -131,7 +131,7 @@ The plan lists exactly what the execution review must check.
 Nothing in this section has been executed. It records the review of phase 1 and
 the coordinator's decisions for phase 2, which collects evidence and plans only.
 
-**CP observer.** [PR #347](https://github.com/ccycv/agents-cloud/pull/347) was
+**CP observer.** [PR #347](https://github.com/Shapehost/shapebox/pull/347) was
 reviewed and merged at `2a27a7370c1744e2d7f26721f881b85d9f2d70ed`. Build
 `./scripts/lab/d03-cp-observe` from exactly that revision with `golang:1.27.3`
 and `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath`. The expected

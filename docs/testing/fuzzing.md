@@ -139,7 +139,7 @@ first input.
   must give its decode refusal to that seed plus an unknown member.
 - Two harness defects in `FuzzCPRouteDecoders` were found by its first lab
   runs and fixed in the target, not the product
-  ([#722](https://github.com/ccycv/agents-cloud/pull/722)). An exact-mode
+  ([#722](https://github.com/Shapehost/shapebox/pull/722)). An exact-mode
   body longer than the bound is declared over it, so the reboot decoders
   rightly answer 413 before reading. And a body with a syntax error before
   the bound that streams past it (`,` followed by unbounded whitespace) may
@@ -152,7 +152,7 @@ Lab host (8 CPU, 12 GB, golang:1.27.3, `-parallel 4`): `FuzzHelperRoutes`
 1,207,336 executions in 90 s; `FuzzCPRouteDecoders` 1,092,210 executions in
 120 s. Neither found a crash, panic or unbounded allocation.
 
-Part 2 ([#728](https://github.com/ccycv/agents-cloud/pull/728)), lab host
+Part 2 ([#728](https://github.com/Shapehost/shapebox/pull/728)), lab host
 (8 CPU, 12 GB, golang:1.27.3, unprivileged, `-parallel 6`,
 `-fuzzminimizetime 100x`, 75 s each): `FuzzHelperRoutes` 1,138,527
 executions (105 routes); `FuzzGuestResultValidators` 9,829,331;

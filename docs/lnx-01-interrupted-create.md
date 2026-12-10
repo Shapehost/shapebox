@@ -114,7 +114,7 @@ drain checks by `(dev, inode)` name the same namespace.
 
 Owner decision N3, 5 December 2026 ([decisions brief](decisions-brief.md),
 N3): both LNX-18 options, and the LNX-19 candidate rule. The code is
-[PR #865](https://github.com/ccycv/agents-cloud/pull/865); every rule is one
+[PR #865](https://github.com/Shapehost/shapebox/pull/865); every rule is one
 field of `interruptedCreateRules` in
 `internal/hostruntime/interrupted_create_n3.go`, and `n3Rules` holds the
 decided set.

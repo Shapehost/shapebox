@@ -33,7 +33,7 @@ The region is `us-east-1`. Setting any TLS-mode variable below without
 For a real provider's HTTPS listener, such as the provider VM in the
 object-store provider acceptance runbook
 (`docs/runbooks/object-store-provider-acceptance.md`, proposed in
-[#763](https://github.com/ccycv/agents-cloud/pull/763)).
+[#763](https://github.com/Shapehost/shapebox/pull/763)).
 
 | Variable | Value |
 | --- | --- |

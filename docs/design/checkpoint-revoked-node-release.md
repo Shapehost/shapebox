@@ -5,8 +5,8 @@ revoke gate; §6 records the decision and the build. The rest of this page is th
 written. C7 of the [M5 exit-gate audit](../reports/m5-exit-gate-audit-2026-11-30.md)
 asks for the CKP-104 release path to be written down. This page does that. One part needs no owner
 decision and is built: checkpoint admissions that only a node receipt can complete are refused for
-a machine on a revoked node (§3; the resume disposal in [#851](https://github.com/ccycv/agents-cloud/pull/851),
-seven admissions in [#898](https://github.com/ccycv/agents-cloud/pull/898), the recovery, repair,
+a machine on a revoked node (§3; the resume disposal in [#851](https://github.com/Shapehost/shapebox/pull/851),
+seven admissions in [#898](https://github.com/Shapehost/shapebox/pull/898), the recovery, repair,
 cleanup and transition admissions after it). Every other part below waits for the owner (§5).
 
 Base: `codex/network-retention-integration` at `65500b6f` (§3 updated at `35b915d0` and `9f1ef4db`).
@@ -38,7 +38,7 @@ covers it. A production control plane outlives its nodes.
 
 ## 3. Built: refuse admissions that can never complete
 
-[#851](https://github.com/ccycv/agents-cloud/pull/851) found that `DisposeCheckpointResume` locked
+[#851](https://github.com/Shapehost/shapebox/pull/851) found that `DisposeCheckpointResume` locked
 the node row but did not check its state, so it admitted a disposal that a revoked node could never
 deliver. It now refuses with `ErrConflict` (HTTP 409) (test `TestResumeDisposalRefusedOnRevokedNode`).
 
@@ -73,7 +73,7 @@ nothing. With the revoke undone, the same request (same key) is admitted.
 
 ### Second slice: the admissions the first review did not cover
 
-[#898](https://github.com/ccycv/agents-cloud/pull/898) and its review listed thirteen more admission
+[#898](https://github.com/Shapehost/shapebox/pull/898) and its review listed thirteen more admission
 files that lock the node row with no revocation check in the file. Each was read for one question:
 can the operation it creates ever complete without a receipt from the node?
 

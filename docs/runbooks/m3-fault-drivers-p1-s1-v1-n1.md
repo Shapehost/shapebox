@@ -338,7 +338,7 @@ runs.
 
 These come from the source and from the unit and harness runs. None of them
 is lab evidence. The review of
-[#868](https://github.com/ccycv/agents-cloud/pull/868) triaged them as
+[#868](https://github.com/Shapehost/shapebox/pull/868) triaged them as
 follows.
 
 - **S1 bound was per node: register row [BRW-81](../security/findings-register.md#brw-81)

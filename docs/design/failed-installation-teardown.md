@@ -1,7 +1,7 @@
 # Typed teardown of failed node installations (design, CKP-02)
 
-Status: **Proposed; slices T0–T2 implemented** ([#746](https://github.com/ccycv/agents-cloud/pull/746));
-**slice T3 code and local tests implemented ([#760](https://github.com/ccycv/agents-cloud/pull/760)), lab drill pending.**
+Status: **Proposed; slices T0–T2 implemented** ([#746](https://github.com/Shapehost/shapebox/pull/746));
+**slice T3 code and local tests implemented ([#760](https://github.com/Shapehost/shapebox/pull/760)), lab drill pending.**
 The design was merged as Proposed in #741 and the text below is unchanged. #746 adds the
 T0 fact tests, the read-only planner `internal/nodeteardown` and
 `shapebox node teardown-plan` (J, P, D and R attribution). #760 adds `teardown-apply` and
@@ -521,7 +521,7 @@ Items marked **[security design]** decide security properties. The others are op
    **Decided 2026-12-05 (decisions brief N3): both.** Option (a) for new creates, and the
    §5 conditions with an operator evidence record for hosts that already have the window;
    condition 5 is accepted as an attestation. The helper's explicit recovery implements the
-   rule in [#865](https://github.com/ccycv/agents-cloud/pull/865)
+   rule in [#865](https://github.com/Shapehost/shapebox/pull/865)
    ([LNX-01 doc](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3)): the
    record is `UnpinnedCreateEvidence`, drafted read-only by
    `shapebox node runtime-recover-evidence`. T7 can bind the same record into a plan.

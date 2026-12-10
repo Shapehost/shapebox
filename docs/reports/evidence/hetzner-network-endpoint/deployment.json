@@ -1,7 +1,7 @@
 {
   "observed_at": "2026-11-15T12:03:47.095734+00:00",
   "server_id": 176202380,
-  "ipv4": "204.168.188.82",
+  "ipv4": "<server primary IPv4, redacted 2026-12-10>",
   "source_commit": "39659e7addb8042bea58acf8f1b5a29d0a657cc2",
   "binary_sha256": "edf86c5278bb06af97fa8ecee76a8a8bb59e7b7d6dfa939c34e0bfc9c33c4194",
   "validation_run_id": "aa03f8377654d6fe0907cf70ae66bec0",
