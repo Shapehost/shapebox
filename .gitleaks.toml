@@ -118,6 +118,9 @@ paths = ['''(?:^|/)internal/snapshotstore/contract_env_unit_test\.go$''']
 # A real key pasted BETWEEN two header literals is not seen by the private-key rule at all: the
 # lazy match ends at the pasted key's own header, so its body is in no match. The custom
 # private-key-body rule below reports it; this allowlist does not apply to that rule.
+# Path entries keep every path the file ever had: history and blob scans still see the old one.
+# cmd/vmctl/ is the pre-rename path (rename slice R3, commit 74e74699, renamed it to
+# cmd/shapebox/; the 2026-12-10 all-refs scan reported the old path again).
 [[allowlists]]
 description = "B4 PEM header literals without key material in tests"
 targetRules = ["private-key"]
@@ -126,6 +129,7 @@ regexTarget = "secret"
 regexes = ['''^(?:[A-Za-z0-9+/=]{0,56}[^A-Za-z0-9+/=])*[A-Za-z0-9+/=]{0,56}[(){}](?:[A-Za-z0-9+/=]{0,56}[^A-Za-z0-9+/=])*[A-Za-z0-9+/=]{0,56}$''']
 paths = [
   '''(?:^|/)cmd/shapebox/execution_key_test\.go$''',
+  '''(?:^|/)cmd/vmctl/execution_key_test\.go$''',
   '''(?:^|/)scripts/lab/test_release_n_build\.py$''',
 ]
 
@@ -157,12 +161,15 @@ regexTarget = "secret"
 regexes = ['''^[a-z]+(?:[/-][a-z]+)*$''']
 paths = ['''(?:^|/)docs/reports/m3-private-preview-authority-2026-11-14\.md$''']
 
-# D1. This scan's own report as first committed: its prose quoted two PEM private-key header
-# strings, which the private-key rule matched across (no key material). Later revisions name the
-# headers without dashes. Scoped to that one commit, file and rule.
+# D1. This scan's own report in its first two revisions: their prose quoted two PEM private-key
+# header strings, which the private-key rule matched across (no key material). d0960480 first
+# committed the report; 0f9db786 (the allowlist review fix) still had the quoted headers. Later
+# revisions name the headers without dashes. Scoped to those commits, that file and that rule.
+# Commit-scoped entries apply only to history scans (gitleaks git): a dir scan of those old
+# report blobs carries no commit and still reports them (2026-12-10 all-refs scan, pass D).
 [[allowlists]]
-description = "D1 PEM header strings quoted in the first G2 report commit"
+description = "D1 PEM header strings quoted in the first G2 report revisions"
 targetRules = ["private-key"]
 condition = "AND"
-commits = ["d09604802bcff4771dcbaa6995dd745d942912ae"]
+commits = ["d09604802bcff4771dcbaa6995dd745d942912ae", "0f9db786406a3dffc5ddb5a8684f76b13844c2a2"]
 paths = ['''(?:^|/)docs/reports/g2-secrets-scan-2026-12-06\.md$''']
