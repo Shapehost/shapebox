@@ -3,7 +3,7 @@
   "config_path": "/opt/agents-cloud-lab/network-acceptance-a0c6b500a5ea/private/network-config.json",
   "provenance": {
     "version": 1,
-    "endpoint": "http://204.168.188.82",
+    "endpoint": "http://<server primary IPv4, redacted 2026-12-10>",
     "run_id": "5ad656aafa6c8b5a0960ae1d41f24a7a",
     "source_commit": "a0c6b500a5eac350545a9ffa82179af7d36b6567",
     "binary_sha256": {
