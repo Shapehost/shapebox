@@ -166,7 +166,7 @@ Blockers 9–11 (DR, soak, capacity) are operational.
 | 4 | [SEC-02](findings-register.md#sec-02) | needs-lab-evidence (LW6) | §5 item 3; the limit defaults |
 | 5 | [SEC-03](findings-register.md#sec-03) | open (D-05; S1 decided 2026-12-05: a trust statement for beta) | Whether a trust statement is acceptable for beta (brief S1) |
 | 6 | [REL-02](findings-register.md#rel-02) | open (K1 decided 2026-12-05; no key yet) | Custody review (brief K1) |
-| 7 | [REL-01](findings-register.md#rel-01) | open (G5 decided 2026-12-05; `SECURITY.md` not yet filled in) | None beyond checking `SECURITY.md` once it is filled in |
+| 7 | [REL-01](findings-register.md#rel-01) | fixed (G5 policy in `SECURITY.md`; private vulnerability reporting enabled on the public repository 2026-12-10) | None beyond checking `SECURITY.md` |
 | 8 | [INS-01](findings-register.md#ins-01) | open (brief #4, U1 decided 2026-12-05) | The upgrade authorization questions (brief U1) |
 
 **[SEC] decisions in the decisions brief.** The owner decides them. Reviewer
