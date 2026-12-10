@@ -81,9 +81,11 @@ var (
 const productRepoURL = "github.com/Shapehost/shapebox"
 
 // productOldRepoRE matches the pre-transfer repository URL in any case
-// (GitHub owner and repository names are case-insensitive); group 1 is a
-// pull-request path. The pattern is split so this file never names the URL.
-var productOldRepoRE = regexp.MustCompile(`(?i)github\.com/ccycv/` + `agents-cloud(/pull/[0-9]+)?`)
+// (GitHub owner and repository names are case-insensitive), with any scheme,
+// as an SSH remote (github.com:owner/repo) and as a REST API path
+// (api.github.com/repos/owner/repo); group 1 is a pull-request path. The
+// pattern is split so this file never names the URL.
+var productOldRepoRE = regexp.MustCompile(`(?i)github\.com[/:](?:repos/)?ccycv/` + `agents-cloud(/pull/[0-9]+)?`)
 
 // productOldRepoPullAllowed are the live files that keep pull-request links
 // to the old URL. The findings register cites the PR of each row; its rows
@@ -291,6 +293,8 @@ func TestProductNameGuardRefuses(t *testing.T) {
 		"old url in live doc": {base(map[string]string{"docs/operator/x.md": "See https://" + oldRepo + "/blob/main/README.md.\n"}), "docs/operator/x.md:1: " + oldRepo + ": the repository is"},
 		"old pull elsewhere":  {base(map[string]string{"docs/implementation-tracker.md": "[#3](https://" + oldRepo + "/pull/3)\n"}), "docs/implementation-tracker.md:1: " + oldRepo + "/pull/3: the repository is"},
 		"old url mixed case":  {base(map[string]string{"deploy/ci-runner/x.sh": "--url https://GitHub.com/CCYCV/" + "Agents-Cloud\n"}), "deploy/ci-runner/x.sh:1: GitHub.com/CCYCV/" + "Agents-Cloud: the repository is"},
+		"old ssh remote":      {base(map[string]string{"docs/operator/y.md": "git clone git@github.com:ccycv/" + "agents-cloud.git\n"}), "docs/operator/y.md:1: github.com:ccycv/" + "agents-cloud: the repository is"},
+		"old api path":        {base(map[string]string{"scripts/ci/x.sh": "curl https://api.github.com/repos/ccycv/" + "agents-cloud/pulls\n"}), "scripts/ci/x.sh:1: github.com/repos/ccycv/" + "agents-cloud: the repository is"},
 		"old url in register": {base(map[string]string{"docs/security/findings-register.md": "`#N` is a PR in https://" + oldRepo + ".\n"}), "docs/security/findings-register.md:2: " + oldRepo + ": the repository is"},
 		"register pulls gone": {func() map[string]string {
 			f := base(nil)
