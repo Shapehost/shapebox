@@ -39,7 +39,8 @@ import (
 )
 
 // persistentShutdownFamily is the shutdown journal below a workspace: each
-// start's intent, request, complete and fallback records.
+// start's intent, request and fallback records (recordShutdown writes no
+// other phase; the absence probes also refuse a legacy complete record).
 const persistentShutdownFamily = "persistent-shutdown"
 
 // persistentShutdownEntries bounds the drain's listing of the shutdown
