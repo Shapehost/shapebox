@@ -30,7 +30,8 @@ notes for each subsystem are in [docs/architecture](docs/architecture/) and
   gate progress) and the evidence for each task. The
   [milestone execution order](docs/runbooks/milestone-execution-order.md) lists the
   [remaining full-scope gates](docs/runbooks/milestone-execution-order.md#remaining-full-scope-gates).
-- Runtime evidence so far comes from lab VMs on a single parent machine. There is
+- Firecracker runtime evidence so far comes from lab VMs on a single parent
+  machine. There is
   no independent second host yet, and the two-host compatibility matrix is open
   ([supported versions](docs/supported-versions.md)).
 - The M5 (suspend/resume) lab track, execution-order step 5, is complete; the M5
@@ -71,7 +72,9 @@ lab hosts. They are not product procedures and are not in the release archive.
 ## Requirements
 
 For a compute node, as pinned in [supported versions](docs/supported-versions.md)
-(a draft policy) and checked by the node installer's preflight:
+(a draft policy). The node installer's preflight refuses a host that misses the
+OS, KVM, cgroup v2 or XFS requirements
+([preflight statuses](docs/operator/install.md#preflight-statuses)).
 
 | Component | Pin |
 | --- | --- |
@@ -131,9 +134,10 @@ The tests create and drop their own random schemas. Never point them at a shared
 or production database. Without the variable they skip. [CI](docs/ci.md) lists
 every PostgreSQL job and the packages it covers.
 
-**macOS.** A Mac checkout is for editing and source checks: the tree builds and
-vets for `darwin`. KVM, Firecracker, guests, the root helper and installed-host
-tests need a Linux KVM host. CI runs every test on Linux.
+**macOS.** A Mac checkout is for editing and source checks. `go build ./...` and
+`go vet ./...` pass with `GOOS=darwin`, but CI does not check that, and many
+packages are Linux-only at run time. KVM, Firecracker, guests, the root helper and
+installed-host tests need a Linux KVM host. CI runs every test on Linux.
 
 ## Installing
 
