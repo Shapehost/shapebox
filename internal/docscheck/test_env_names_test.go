@@ -223,6 +223,8 @@ func TestTestEnvNameGuardRefuses(t *testing.T) {
 		"known defects":       {base(wireFile{"internal/hostpath/hostpathtest/ancestors_linux.go", []byte(`os.Getenv("AGENTS_CLOUD_KNOWN_DEFECTS") != "fail"`)}), "AGENTS_CLOUD_KNOWN_DEFECTS"},
 		"short prefix":        {base(wireFile{"internal/hostruntime/x_test.go", []byte(`os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")`)}), "AGENTS_CHECKPOINT_TEST_PARENT"},
 		"built prefix":        {base(wireFile{"internal/hostruntime/x_test.go", []byte(`"AGENTS_CLOUD_ALLOCATION_RESET_" + k`)}), "AGENTS_CLOUD_ALLOCATION_RESET_"},
+		"bare prefix":         {base(wireFile{"internal/hostruntime/x_test.go", []byte(`os.Getenv("AGENTS_" + k)`)}), `"AGENTS_" is an old environment variable`},
+		"operator lookalike":  {base(wireFile{"internal/telemetry/x_test.go", []byte(`os.Getenv("AGENTS_CLOUD_LOG_FORMAT_TEST")`)}), "AGENTS_CLOUD_LOG_FORMAT_TEST"},
 		"shell":               {base(wireFile{"scripts/ci/x.sh", []byte(`exec env AGENTS_CLOUD_TRANSITION_GUARD_KERNEL_TEST=1 go test`)}), "AGENTS_CLOUD_TRANSITION_GUARD_KERNEL_TEST"},
 		"doc prefix":          {base(wireFile{"docs/operator/x.md", []byte("the `AGENTS_CLOUD_TEST_S3_*` endpoint")}), "AGENTS_CLOUD_TEST_S3_"},
 		"lab tool":            {base(wireFile{"scripts/lab/new_tool.py", []byte(`os.environ['AGENTS_CLOUD_TEST_DATABASE_URL']`)}), "scripts/lab/new_tool.py:1"},
