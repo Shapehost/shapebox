@@ -4,7 +4,7 @@ This increment introduces a fixed image-bound Android host boot profile and expl
 resource admission calculations. It does not run a managed Android acceptance test.
 When it was written, the branch lacked the historical-store collection and execution-retirement
 dependencies of PR #123's stack. That stack has since landed (#123 closed as contained on
-17 November); the two/100-cycle controller is still not wired, and nothing is duplicated here.
+17 November) and a lab controller exists (`scripts/lab/android_managed_fixture.py`); the managed two/100-cycle acceptance is still open.
 
 ## Boot compatibility
 
