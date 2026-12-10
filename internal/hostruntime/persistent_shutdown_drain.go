@@ -2,7 +2,6 @@ package hostruntime
 
 import (
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -68,34 +67,38 @@ func verifyCompletedShutdownSettledSuspends(ctx context.Context, workspace strin
 }
 
 // The supplied history is produced by full collected-graph verification above.
+//
+// SEC-90 slice 5c: the journal and the terminals are checked, listed and
+// read below the workspace pinned once (persistent_shutdown_journal.go).
 func verifyCompletedShutdownHistory(ctx context.Context, workspace string, checkpointHistory *CheckpointDrainHistory) error {
-	dir := filepath.Join(workspace, "persistent-shutdown")
-	if e := trusted(dir, true); e != nil {
-		return e
-	}
-	f, e := os.Open(dir)
+	root, e := pinShutdownDrainWorkspace(workspace)
 	if e != nil {
 		return e
 	}
-	entries, e := f.ReadDir(2049)
-	f.Close()
-	if e != nil && e != io.EOF {
+	defer root.Close()
+	dir, e := openShutdownDrainJournal(root, persistentShutdownFamily)
+	if e != nil {
 		return e
 	}
-	if len(entries) > 2048 {
+	defer dir.Close()
+	names, e := listJournalAt(dir, persistentShutdownEntries+1)
+	if e != nil {
+		return e
+	}
+	if len(names) > persistentShutdownEntries {
 		return ErrRecoveryRequired
 	}
 	phases := map[string]map[string]shutdownRecord{}
-	for _, entry := range entries {
+	for _, name := range names {
 		if e = ctx.Err(); e != nil {
 			return e
 		}
-		parts := strings.Split(entry.Name(), ".")
+		parts := strings.Split(name, ".")
 		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || (parts[1] != "intent" && parts[1] != "request") {
 			return ErrRecoveryRequired
 		}
 		var record shutdownRecord
-		if e = execRead(filepath.Join(dir, entry.Name()), &record); e != nil {
+		if e = execReadAt(dir, name, &record); e != nil {
 			return e
 		}
 		if record.Version != 1 || record.Phase != parts[1] {
@@ -106,9 +109,20 @@ func verifyCompletedShutdownHistory(ctx context.Context, workspace string, check
 		}
 		phases[parts[0]][parts[1]] = record
 	}
-	if len(phases) > 1024 {
+	if len(phases) > persistentShutdownStarts {
 		return ErrRecoveryRequired
 	}
+	// Each terminal journal (the lifecycle journal, or the checkpoint
+	// journal for a checkpoint-resumed start) is opened and checked below
+	// the pinned workspace the first time a start needs it.
+	var lifecycle, checkpoints *os.File
+	defer func() {
+		for _, d := range []*os.File{lifecycle, checkpoints} {
+			if d != nil {
+				d.Close()
+			}
+		}
+	}()
 	for id, records := range phases {
 		if e = ctx.Err(); e != nil {
 			return e
@@ -116,20 +130,29 @@ func verifyCompletedShutdownHistory(ctx context.Context, workspace string, check
 		if len(records) != 2 {
 			return ErrRecoveryRequired
 		}
-		terminal := filepath.Join(workspace, "persistent", id+".stopped.json")
+		resumed := false
 		if checkpointHistory != nil {
 			if _, ok := checkpointHistory.Operations[id]; !ok {
 				return ErrRecoveryRequired
 			}
-			if checkpointHistory.CheckpointResumed[id] {
-				terminal = filepath.Join(workspace, "persistent-checkpoints", id+".checkpoint-stopped.json")
-			}
+			resumed = checkpointHistory.CheckpointResumed[id]
 		}
-		if e = trusted(filepath.Dir(terminal), true); e != nil {
-			return e
+		terminals, terminal := lifecycle, id+".stopped.json"
+		if resumed {
+			if checkpoints == nil {
+				if checkpoints, e = openShutdownDrainJournal(root, checkpointJournalName); e != nil {
+					return e
+				}
+			}
+			terminals, terminal = checkpoints, id+".checkpoint-stopped.json"
+		} else if lifecycle == nil {
+			if lifecycle, e = openShutdownDrainJournal(root, persistentJournalName); e != nil {
+				return e
+			}
+			terminals = lifecycle
 		}
 		var stopped PersistentStatus
-		if e = execRead(terminal, &stopped); e != nil {
+		if e = execReadAt(terminals, terminal, &stopped); e != nil {
 			return e
 		}
 		if !stopped.ValidObservation() || stopped.OperationID != id || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.Shutdown == nil || stopped.Shutdown.Outcome != "guest_shutdown_observed" {

@@ -1671,6 +1671,48 @@ func TestSEC90Slice5bJournalPathPrimitivesGuard(t *testing.T) {
 // A function this misses can only take the journal through another
 // argument (the profile, a descriptor): the move-away tests cover those.
 func sec90Slice5bGuardViolations(fset *token.FileSet, f *ast.File, names map[string]bool) (int, []string) {
+	return sec90JournalGuardViolations(fset, f, names, sec90Slice5bGuardRules())
+}
+
+// sec90GuardRules are the journals and helpers one slice's guard knows
+// (sec90JournalGuardViolations).
+type sec90GuardRules struct {
+	// journals are the journal names, as identifiers and as literals.
+	journals map[string]string
+	// descriptorJournal are the functions that open or create a journal
+	// below a pinned workspace: a journal name may be their argument.
+	descriptorJournal map[string]bool
+	// workspaceCallees may be given the workspace path; extraWorkspaceCallees
+	// only in the function named.
+	workspaceCallees      map[string]bool
+	extraWorkspaceCallees map[string]map[string]bool
+	// allowedBanned are the path primitives the function named may use.
+	allowedBanned map[string]map[string]bool
+}
+
+// sec90Slice5bGuardRules are slice 5b's: the lifecycle and deletion
+// journals.
+func sec90Slice5bGuardRules() sec90GuardRules {
+	return sec90GuardRules{
+		journals:          map[string]string{"persistentJournalName": persistentJournalName, "persistentDeletionFamily": persistentDeletionFamily},
+		descriptorJournal: map[string]bool{"openPersistentJournal": true, "openPersistentJournalIfExists": true, "ensurePersistentJournal": true, "mkdirJournalAt": true, "sameJournalEntry": true},
+		workspaceCallees: map[string]bool{
+			"pinPersistentWorkspace": true, "missingPersistentJournal": true,
+			"checkpointLifecycleFence": true, "checkpointRetirementFence": true,
+			"readRestartLineage": true, "writeRestartPhase": true, "retiredRestartCount": true,
+			"persistentDeletedAbsent": true, "persistentChainAbsent": true, "removePersistentChain": true,
+			"checkColdOrigin": true, "coldRestartRoot": true,
+		},
+		// pinPersistentWorkspace is the one function that opens the
+		// workspace by path (when the caller holds no lock).
+		extraWorkspaceCallees: map[string]map[string]bool{"pinPersistentWorkspace": {"openJournalRoot": true, "os.NewFile": true}},
+		allowedBanned:         map[string]map[string]bool{"pinPersistentWorkspace": {"openJournalRoot": true}},
+	}
+}
+
+// sec90JournalGuardViolations is the guard of sec90Slice5bGuardViolations
+// with the journals and helpers of rules.
+func sec90JournalGuardViolations(fset *token.FileSet, f *ast.File, names map[string]bool, rules sec90GuardRules) (int, []string) {
 	var bad []string
 	for _, imp := range f.Imports {
 		switch imp.Path.Value {
@@ -1702,18 +1744,8 @@ func sec90Slice5bGuardViolations(fset *token.FileSet, f *ast.File, names map[str
 	for _, n := range []string{"Walk", "WalkDir", "Glob", "EvalSymlinks"} {
 		banned["filepath."+n] = true
 	}
-	descriptorJournal := map[string]bool{"openPersistentJournal": true, "openPersistentJournalIfExists": true, "ensurePersistentJournal": true, "mkdirJournalAt": true, "sameJournalEntry": true}
-	workspaceCallees := map[string]bool{
-		"pinPersistentWorkspace": true, "missingPersistentJournal": true,
-		"checkpointLifecycleFence": true, "checkpointRetirementFence": true,
-		"readRestartLineage": true, "writeRestartPhase": true, "retiredRestartCount": true,
-		"persistentDeletedAbsent": true, "persistentChainAbsent": true, "removePersistentChain": true,
-		"checkColdOrigin": true, "coldRestartRoot": true,
-	}
-	// pinPersistentWorkspace is the one function that opens the workspace
-	// by path (when the caller holds no lock).
-	extraWorkspaceCallees := map[string]map[string]bool{"pinPersistentWorkspace": {"openJournalRoot": true, "os.NewFile": true}}
-	allowedBanned := map[string]map[string]bool{"pinPersistentWorkspace": {"openJournalRoot": true}}
+	descriptorJournal, workspaceCallees := rules.descriptorJournal, rules.workspaceCallees
+	extraWorkspaceCallees, allowedBanned := rules.extraWorkspaceCallees, rules.allowedBanned
 	callee := func(e ast.Expr) string {
 		switch fun := e.(type) {
 		case *ast.Ident:
@@ -1728,13 +1760,21 @@ func sec90Slice5bGuardViolations(fset *token.FileSet, f *ast.File, names map[str
 	journalName := func(n ast.Node) bool {
 		switch v := n.(type) {
 		case *ast.Ident:
-			return v.Name == "persistentJournalName" || v.Name == "persistentDeletionFamily"
+			_, ok := rules.journals[v.Name]
+			return ok
 		case *ast.BasicLit:
 			if v.Kind != token.STRING {
 				return false
 			}
 			s, err := strconv.Unquote(v.Value)
-			return err == nil && (s == persistentJournalName || s == persistentDeletionFamily || strings.HasPrefix(s, persistentJournalName+"/") || strings.HasPrefix(s, persistentDeletionFamily+"/"))
+			if err != nil {
+				return false
+			}
+			for _, j := range rules.journals {
+				if s == j || strings.HasPrefix(s, j+"/") {
+					return true
+				}
+			}
 		}
 		return false
 	}

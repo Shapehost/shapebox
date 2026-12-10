@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/shapehost/shapebox/internal/guestprotocol"
 	"os"
-	"path/filepath"
 	"reflect"
 )
 
@@ -93,20 +92,17 @@ func (m *PersistentManager) recordShutdown(phase string, evidence ShutdownEviden
 	if phase != "intent" && phase != "request" && phase != "fallback" {
 		return ErrInvalid
 	}
-	dir := filepath.Join(m.p.Workspace, "persistent-shutdown")
-	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+	// SEC-90 slice 5c: the record is read and created below the shutdown
+	// journal opened beneath the workspace the owner lock holds
+	// (persistent_shutdown_journal.go).
+	dir, e := m.shutdownJournal()
+	if e != nil {
 		return e
 	}
-	st, e := os.Lstat(dir)
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return ErrRecoveryRequired
-	}
-	if e = syncDir(m.p.Workspace); e != nil {
-		return e
-	}
+	defer dir.Close()
 	record := shutdownRecord{Version: 1, Phase: phase, Evidence: evidence}
 	name := evidence.StartOperationID + "." + phase + ".json"
-	if raw, e := readJournalMode(filepath.Join(dir, name), true); e == nil {
+	if raw, e := readJournalModeAt(dir, name, true); e == nil {
 		var prior shutdownRecord
 		if decode(raw, &prior) != nil || !reflect.DeepEqual(prior, record) {
 			return ErrRecoveryRequired
@@ -115,7 +111,7 @@ func (m *PersistentManager) recordShutdown(phase string, evidence ShutdownEviden
 	} else if !os.IsNotExist(e) {
 		return e
 	}
-	return writeExclusive(dir, name, record)
+	return writeExclusiveAt(dir, name, record)
 }
 
 // StopAuthorized is entered only after the helper verifies an exact signed stop
@@ -138,7 +134,9 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 			return PersistentStatus{}, e
 		}
 		defer lock.Close()
-		records, e := m.history()
+		// SEC-90 slice 5c: the history is read below the workspace this
+		// lock holds, not one pinned again by path.
+		records, e := m.historyLocked(lock, "")
 		if e != nil {
 			return PersistentStatus{}, e
 		}

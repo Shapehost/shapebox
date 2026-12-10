@@ -32,7 +32,6 @@ import (
 // (another path finished the stop), a missing, extra or differing phase, and
 // any other name. The adapter reads records only; it neither replays a stop
 // nor infers guest or filesystem state beyond what S already records.
-const persistentShutdownFamily = "persistent-shutdown"
 
 // shutdownRecordBound bounds one record; ShutdownEvidence with both
 // filesystem proofs encodes to well under 4 KiB.
