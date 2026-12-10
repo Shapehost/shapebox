@@ -1,6 +1,6 @@
 # Project machine discovery and lifecycle UI
 
-Branch `codex/project-machine-ui` follows concurrent-runtime [PR #38](https://github.com/ccycv/agents-cloud/pull/38), merged `5f8f427bc7c097abf71aceae267e9aaca04d1e43`, reviewed `c4f9ac636c9f332f280d700aa86be7dbdd7a60e8`. Final run9cf7909a5d43 passed with cleanup and254 matching hashes; [report](../reports/m2-project-machine-ui-2026-11-11.md). This slice advances source-plan M2 machine management without claiming full M2 or M3 browser access.
+Branch `codex/project-machine-ui` follows concurrent-runtime [PR #38](https://github.com/Shapehost/shapebox/pull/38), merged `5f8f427bc7c097abf71aceae267e9aaca04d1e43`, reviewed `c4f9ac636c9f332f280d700aa86be7dbdd7a60e8`. Final run9cf7909a5d43 passed with cleanup and254 matching hashes; [report](../reports/m2-project-machine-ui-2026-11-11.md). This slice advances source-plan M2 machine management without claiming full M2 or M3 browser access.
 
 Project-scoped template discovery exposes eligible qualified templates and a server-derived `can_manage` capability. Discovery must respect membership, quota pool and active artifact policy; templates are choices, not a promise that capacity remains available. Lifecycle mutations still authorize independently. Viewer UI restrictions are convenience, not the authorization boundary.
 

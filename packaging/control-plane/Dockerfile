@@ -36,7 +36,7 @@ FROM scratch
 ARG REVISION
 LABEL org.opencontainers.image.title="Shapebox control plane" \
       org.opencontainers.image.description="Unprivileged control plane, operator CLI and explicit development initializer; no node helper or KVM runtime" \
-      org.opencontainers.image.source="https://github.com/ccycv/agents-cloud" \
+      org.opencontainers.image.source="https://github.com/Shapehost/shapebox" \
       org.opencontainers.image.revision="${REVISION}"
 # Preserve explicitly constructed directory and file modes independently. Applying
 # COPY --chmod to a nested file can also leave non-traversable parent directories.

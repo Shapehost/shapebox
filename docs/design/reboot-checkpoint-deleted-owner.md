@@ -1,8 +1,8 @@
 # Reboot registration of a checkpoint-deleted owner (design, CKP-102)
 
 Status: **Accepted; CD0, CD1 and CD2 implemented** (version 1 scope, §10). Q1 (§9) was
-decided by the owner on 2026-12-05: option (a). CD0 is [#918](https://github.com/ccycv/agents-cloud/pull/918);
-CD1 and CD2 are [#999](https://github.com/ccycv/agents-cloud/pull/999) (migration 0098). The rest of this note is the design as
+decided by the owner on 2026-12-05: option (a). CD0 is [#918](https://github.com/Shapehost/shapebox/pull/918);
+CD1 and CD2 are [#999](https://github.com/Shapehost/shapebox/pull/999) (migration 0098). The rest of this note is the design as
 reviewed; §10 records what the implementation narrowed.
 This is the decision B extension that the
 [remaining-families design](reboot-inventory-remaining-families.md) §3.5 asks for
@@ -216,7 +216,7 @@ order (§4.3). The owner is accepted only if every rule holds:
    - there is no cold field.
 6. **Current operation.** `m.current_operation_id = checkpointCleanupCurrentOperation(c)`
    (F5). The retryable variant failed this rule (F6) until CD0:
-   [#918](https://github.com/ccycv/agents-cloud/pull/918)
+   [#918](https://github.com/Shapehost/shapebox/pull/918)
    ([CKP-112](../security/findings-register.md#ckp-112)) binds the completion through
    the anchor with `checkpointCleanupMachineCommand(A, c)`. For the retryable variant
    that is the anchor's failed attempt; for every other variant it equals
@@ -430,7 +430,7 @@ that lands, rule 6 refuses the owner `checkpoint_deletion_pending`.
 
 | Slice | Content | Gate |
 |---|---|---|
-| CD0 | Fix F6, so that a retryable-variant checkpoint delete leaves `observed_state='deleted'`. This is separate work, already in progress when this note was reviewed; this note does not specify the fix and only depends on its result. Done in [#918](https://github.com/ccycv/agents-cloud/pull/918) (CKP-112, rule 6 above) | §7.1 result |
+| CD0 | Fix F6, so that a retryable-variant checkpoint delete leaves `observed_state='deleted'`. This is separate work, already in progress when this note was reviewed; this note does not specify the fix and only depends on its result. Done in [#918](https://github.com/Shapehost/shapebox/pull/918) (CKP-112, rule 6 above) | §7.1 result |
 | CD1 | Registration: host adapter (§3), the restored `ValidateDamagedCollectionSnapshot`, the CP class (§4), the closure field, the immutability migration, typed reasons, and the tests of §7.2–7.3 | #874 merged (it reuses D2's composition and allowlist) |
 | CD2 | Storage-only collection (§5) and its migration, executor variant and matrix sequence | CD1, and §9 Q1 for the abort-evidence owner |
 | CD3 | Docs: reader doc rows, register rows CKP-102 (remainder 2), CKP-06, CKP-07 (new trigger), and `docs/operator/upgrade.md` (upgrade the CP first, as for D1 and D2) | with CD1 and CD2 |
@@ -478,7 +478,7 @@ owner reaches `rebootCleanedOwner` and is refused.
 
 ## 10. Implementation (CD1 and CD2, version 1)
 
-Implemented in [#999](https://github.com/ccycv/agents-cloud/pull/999) with migration `0098_reboot_checkpoint_deleted_owner.sql`. Where it
+Implemented in [#999](https://github.com/Shapehost/shapebox/pull/999) with migration `0098_reboot_checkpoint_deleted_owner.sql`. Where it
 differs from §2–§5 it is narrower, and every excluded shape fails closed with a typed
 reason:
 

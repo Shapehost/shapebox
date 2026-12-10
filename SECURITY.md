@@ -4,7 +4,7 @@ Status: policy decided by the owner on 2026-12-05 (decisions brief G5). The chan
 
 ## Reporting a vulnerability
 
-Report privately through **GitHub private vulnerability reporting** for this repository: open the repository's **Security** tab and choose **Report a vulnerability** (`https://github.com/ccycv/agents-cloud/security/advisories/new`). The report and the discussion stay private between you and the maintainers until an advisory is published.
+Report privately through **GitHub private vulnerability reporting** for this repository: open the repository's **Security** tab and choose **Report a vulnerability** (`https://github.com/Shapehost/shapebox/security/advisories/new`). The report and the discussion stay private between you and the maintainers until an advisory is published.
 
 - **Acknowledgement:** within **5 business days** of your report.
 - **Disclosure window:** **90 days** from the report. We aim to ship a fix and publish an advisory within that window. If a fix needs longer, we agree a date with you before the 90 days end. If a fix ships sooner, we coordinate the advisory date with you.

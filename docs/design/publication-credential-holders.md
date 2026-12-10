@@ -1,17 +1,17 @@
 # Publication credential holders (design, SNP-06 / SNP-13 / SEC-04)
 
 Status: **Proposed; slices S1 to S5 implemented**. S1 and S2 by
-[#747](https://github.com/ccycv/agents-cloud/pull/747) (migration `0081`, the holder table,
+[#747](https://github.com/Shapehost/shapebox/pull/747) (migration `0081`, the holder table,
 `shapebox user publication-holder list|grant|revoke`, holder evidence in
 `publication-retention`, the optional backend-file `role` sent as `credential_role`, and the
 publisher sweep skip; see [publications](../operator/publications.md#credential-holders)).
-S3 by [#943](https://github.com/ccycv/agents-cloud/pull/943): the opt-in
+S3 by [#943](https://github.com/Shapehost/shapebox/pull/943): the opt-in
 `publication_collector_holders` setting (default `"off"`), eligibility in hand-out, in-flight
 requests and reassignment, the three holder stranded reasons, the alert runbook and the
 deployable order in [bucket protection](../operator/bucket-protection.md#least-privilege-proposal)
 (see [enforcement](../operator/publications.md#enforcement)). S4 by
-[#944](https://github.com/ccycv/agents-cloud/pull/944): the initial collector pick under
-`"enforce"`. S5 by [#948](https://github.com/ccycv/agents-cloud/pull/948): the
+[#944](https://github.com/Shapehost/shapebox/pull/944): the initial collector pick under
+`"enforce"`. S5 by [#948](https://github.com/Shapehost/shapebox/pull/948): the
 administrator-only rotation report and `rotated` command (§3.3, coordinator decision on its
 placement). With `"off"` selection, reassignment and the initial collector are unchanged.
 The installer is not implemented. Decisions that belong to the human owner are in §7, and every section that

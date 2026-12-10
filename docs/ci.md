@@ -80,7 +80,7 @@ build cache. The hosted times are wall times of the whole job on
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
 
-The hosted column is run [47680906258](https://github.com/ccycv/agents-cloud/actions/runs/47680906258)
+The hosted column is run [47680906258](https://github.com/Shapehost/shapebox/actions/runs/47680906258)
 on `6cca0d4d` (after the base merge of 2026-12-06), with cold caches: about 25
 minutes of wall time, set by `checkpoint` and `postgres` (machines). Later runs
 restore the module and build caches. The lab column is older (lab-host runner,
@@ -244,10 +244,10 @@ With the CLI (an admin token is needed; classic protection, example for the
 integration branch; a ruleset is the better fit because of the bypass list):
 
 ```sh
-gh api -X PUT repos/ccycv/agents-cloud/branches/codex%2Fnetwork-retention-integration/protection \
+gh api -X PUT repos/Shapehost/shapebox/branches/codex%2Fnetwork-retention-integration/protection \
   --input protection.json   # required_status_checks.contexts = the five required checks
 ```
 
 Turning this on does not by itself review the roughly one thousand commits
-already on the integration branch ([#138](https://github.com/ccycv/agents-cloud/pull/138));
+already on the integration branch ([#138](https://github.com/Shapehost/shapebox/pull/138));
 that review is the other half of GOV-01.

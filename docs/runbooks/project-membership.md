@@ -117,7 +117,7 @@ existing authorization checks and have not been weakened by this slice.
 ### Revision-bound test evidence
 
 Implementation `2d8a3e6ff349a0f00b0c9752063e2516743ec596`,
-[PR181](https://github.com/ccycv/agents-cloud/pull/181): focused native race tests
+[PR181](https://github.com/Shapehost/shapebox/pull/181): focused native race tests
 passed; full affected native package tests and `go vet` passed. The implementing
 agent reviewed that exact source for strict metadata, current authorization,
 secret handling, last-owner serialization and operation/outbox isolation with no

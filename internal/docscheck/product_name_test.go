@@ -21,9 +21,15 @@ import (
 // file, so neither a lost nor an added occurrence passes. The hyphenated,
 // underscored and run-together forms are identifiers (headers, cookies, units,
 // paths, metrics, alert names, env vars): their own slices rename them.
-// README.md, SECURITY.md and NOTICE carry no form of the old name at all
-// except the GitHub repository URL (moved by R11), and NOTICE no longer names
-// bothy.
+// README.md, SECURITY.md and NOTICE carry no form of the old name at all,
+// and NOTICE no longer names bothy.
+//
+// The repository is github.com/Shapehost/shapebox since its transfer on
+// 2026-12-10 (rename slice R11). Live files link to it: the old repository URL
+// is refused outside the skipped records, except the pull-request links of
+// the files in productOldRepoPullAllowed (GitHub redirects them). SECURITY.md
+// names the new reporting URL and the control-plane image names the new
+// source (productRepoURLRequired).
 var productNameAllowed = map[string]map[string]bool{
 	// Unit Description= and sysusers GECOS text moved from R4 to R8 (rename
 	// slice R4, coordinator decision of 2026-12-09): the LW1 release-N install
@@ -72,7 +78,27 @@ var (
 	bothyRE           = regexp.MustCompile(`(?i)\bbothy\b`)
 )
 
-const productRepoURL = "github.com/ccycv/agents-cloud"
+const productRepoURL = "github.com/Shapehost/shapebox"
+
+// productOldRepoRE matches the pre-transfer repository URL in any case
+// (GitHub owner and repository names are case-insensitive); group 1 is a
+// pull-request path. The pattern is split so this file never names the URL.
+var productOldRepoRE = regexp.MustCompile(`(?i)github\.com/ccycv/` + `agents-cloud(/pull/[0-9]+)?`)
+
+// productOldRepoPullAllowed are the live files that keep pull-request links
+// to the old URL. The findings register cites the PR of each row; its rows
+// keep those links (GitHub redirects them) so that the transfer rewrites no
+// register row. Each file must still hold at least one such link.
+var productOldRepoPullAllowed = map[string]bool{
+	"docs/security/findings-register.md": true,
+}
+
+// productRepoURLRequired: files that must name the new repository URL, with
+// the exact text.
+var productRepoURLRequired = map[string]string{
+	"SECURITY.md":                        "`https://" + productRepoURL + "/security/advisories/new`",
+	"packaging/control-plane/Dockerfile": `org.opencontainers.image.source="https://` + productRepoURL + `"`,
+}
 
 var productHeadlineFiles = []string{"README.md", "SECURITY.md", "NOTICE"}
 
@@ -111,8 +137,32 @@ func checkProductName(files map[string]string) []string {
 			out = append(out, file+": missing")
 			continue
 		}
-		if productHeadlineRE.MatchString(strings.ReplaceAll(text, productRepoURL, "")) {
-			out = append(out, file+": names the old product; only the repository URL "+productRepoURL+" may stay until R11")
+		if productHeadlineRE.MatchString(text) {
+			out = append(out, file+": names the old product")
+		}
+	}
+	pullSeen := map[string]bool{}
+	for file, text := range files {
+		if productNameSkip(file) {
+			continue
+		}
+		for _, m := range productOldRepoRE.FindAllStringSubmatchIndex(text, -1) {
+			if m[2] >= 0 && productOldRepoPullAllowed[file] {
+				pullSeen[file] = true
+				continue
+			}
+			line := strconv.Itoa(strings.Count(text[:m[0]], "\n") + 1)
+			out = append(out, file+":"+line+": "+text[m[0]:m[1]]+": the repository is "+productRepoURL+" (only the pull-request links of productOldRepoPullAllowed keep the old URL)")
+		}
+	}
+	for file := range productOldRepoPullAllowed {
+		if !pullSeen[file] {
+			out = append(out, file+": holds no old pull-request link; remove it from productOldRepoPullAllowed")
+		}
+	}
+	for file, want := range productRepoURLRequired {
+		if !strings.Contains(files[file], want) {
+			out = append(out, file+": must name "+want)
 		}
 	}
 	if text := files["NOTICE"]; !strings.HasPrefix(text, productNotice) || bothyRE.MatchString(text) {
@@ -161,11 +211,16 @@ func TestProductNameIsShapebox(t *testing.T) {
 // TestProductNameGuardRefuses runs the guard over planted files.
 func TestProductNameGuardRefuses(t *testing.T) {
 	old := "Agents" + " Cloud"
+	oldRepo := "github.com/ccycv/" + "agents-cloud"
 	base := func(extra map[string]string) map[string]string {
 		files := map[string]string{
 			"README.md":   "# Shapebox\n",
-			"SECURITY.md": "Report at `https://" + productRepoURL + "/security/advisories/new`.\n",
+			"SECURITY.md": "Report at " + productRepoURLRequired["SECURITY.md"] + ".\n",
 			"NOTICE":      productNotice + "\nThis product is licensed under the Apache License.\n",
+			"packaging/control-plane/Dockerfile": "LABEL " + productRepoURLRequired["packaging/control-plane/Dockerfile"] + "\n",
+		}
+		for file := range productOldRepoPullAllowed {
+			files[file] += "[#1](https://" + oldRepo + "/pull/1)\n"
 		}
 		for file, phrases := range productNameAllowed {
 			for p := range phrases {
@@ -185,6 +240,10 @@ func TestProductNameGuardRefuses(t *testing.T) {
 		"internal/m3teardown/spec.go":       `"` + old + ` control plane"` + "\n",
 		"docs/design/rename-shapebox.md":    old + " becomes Shapebox\n",
 		"internal/httpapi/x.go":             "agents-cloud-terminal-v1 X-Agents-Cloud-Request AgentsCloudX\n",
+		"docs/reports/y-2026-12-01.md":      "https://" + oldRepo + "/blob/main/x.go\n",
+		"docs/runbooks/m5-lab02-y.md":       "https://" + oldRepo + "\n",
+		"internal/m3teardown/testdata/x.go": `"` + oldRepo + `/internal/x"` + "\n",
+		"docs/security/findings-register.md": "[#2](https://" + strings.ToUpper(oldRepo) + "/pull/2)\n",
 	})); len(p) != 0 {
 		t.Fatalf("a skipped, allowed or identifier form was refused: %v", p)
 	}
@@ -218,6 +277,26 @@ func TestProductNameGuardRefuses(t *testing.T) {
 			return f
 		}(), "NOTICE: must start"},
 		"stale allowlist": {map[string]string{"README.md": "# Shapebox\n", "SECURITY.md": "", "NOTICE": productNotice}, "is gone"},
+		"security old url": {base(map[string]string{"SECURITY.md": "Or `https://" + oldRepo + "/security/advisories/new`.\n"}), "SECURITY.md: names the old product"},
+		"security url gone": {func() map[string]string {
+			f := base(nil)
+			f["SECURITY.md"] = "Report through the Security tab.\n"
+			return f
+		}(), "SECURITY.md: must name `https://" + productRepoURL},
+		"image source old": {func() map[string]string {
+			f := base(nil)
+			f["packaging/control-plane/Dockerfile"] = `LABEL org.opencontainers.image.source="https://` + oldRepo + `"` + "\n"
+			return f
+		}(), "packaging/control-plane/Dockerfile:1: " + oldRepo + ": the repository is"},
+		"old url in live doc": {base(map[string]string{"docs/operator/x.md": "See https://" + oldRepo + "/blob/main/README.md.\n"}), "docs/operator/x.md:1: " + oldRepo + ": the repository is"},
+		"old pull elsewhere":  {base(map[string]string{"docs/implementation-tracker.md": "[#3](https://" + oldRepo + "/pull/3)\n"}), "docs/implementation-tracker.md:1: " + oldRepo + "/pull/3: the repository is"},
+		"old url mixed case":  {base(map[string]string{"deploy/ci-runner/x.sh": "--url https://GitHub.com/CCYCV/" + "Agents-Cloud\n"}), "deploy/ci-runner/x.sh:1: GitHub.com/CCYCV/" + "Agents-Cloud: the repository is"},
+		"old url in register": {base(map[string]string{"docs/security/findings-register.md": "`#N` is a PR in https://" + oldRepo + ".\n"}), "docs/security/findings-register.md:2: " + oldRepo + ": the repository is"},
+		"register pulls gone": {func() map[string]string {
+			f := base(nil)
+			f["docs/security/findings-register.md"] = "[#1](https://" + productRepoURL + "/pull/1)\n"
+			return f
+		}(), "docs/security/findings-register.md: holds no old pull-request link"},
 	} {
 		if p := checkProductName(c.files); len(p) == 0 || !strings.Contains(strings.Join(p, "\n"), c.want) {
 			t.Errorf("%s: got %v, want a refusal containing %q", name, p, c.want)

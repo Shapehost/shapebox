@@ -20,7 +20,7 @@ printf '%s  /root/ci-runner.tar.gz\n' baebf204307bac6193480852732f0aba2ae97b6c55
 tar -xzf /root/ci-runner.tar.gz
 ./bin/installdependencies.sh
 chown -R runner:runner /opt/actions-runner
-runuser -u runner -- ./config.sh --unattended --url https://github.com/ccycv/agents-cloud \
+runuser -u runner -- ./config.sh --unattended --url https://github.com/Shapehost/shapebox \
   --token "$registration" --name agents-cloud-lab-1 \
   --labels agents-cloud-cpu-pilot,agents-cloud-lab --work _work --disableupdate
 unset registration

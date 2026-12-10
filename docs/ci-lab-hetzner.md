@@ -71,7 +71,7 @@ these hard limits remain in force regardless of expected scheduling patterns.
 
 Use the trusted parent's QEMU guest agent, pinned to the new domain UUID, to
 run `deploy/ci-runner/install-guest.sh` inside the guest. Supply a short-lived
-registration token for **ccycv/agents-cloud** on stdin. The script refuses to
+registration token for **Shapehost/shapebox** on stdin. The script refuses to
 replace an existing runner, verifies the runner archive SHA256 and registers
 only `agents-cloud-cpu-pilot` and `agents-cloud-lab`. Never copy a long-lived PAT
 or the shared SSH private key into the guest. Runner updates are deliberate:

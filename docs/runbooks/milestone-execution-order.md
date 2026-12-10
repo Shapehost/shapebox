@@ -25,11 +25,11 @@ status. Recheck the original owned handles and exact revisions before acting.
   [APT-index-preserving builder](../reports/desktop-apt-index-retention-2026-11-17.md),
   not the older builder inside the frozen `c6` runtime archive. No new desktop
   image, persistent installation or ordinary-user workflow is accepted yet.
-- [PR #286](https://github.com/ccycv/agents-cloud/pull/286) composed reviewed
+- [PR #286](https://github.com/Shapehost/shapebox/pull/286) composed reviewed
   transition/toolkit source into network integration at `310fc111`, including
   the source previously isolated on the transition dependency branch and main's
-  Android storage-validation evidence. [PR #287](https://github.com/ccycv/agents-cloud/pull/287)
-  adds sanitized resume diagnostics; [PR #288](https://github.com/ccycv/agents-cloud/pull/288)
+  Android storage-validation evidence. [PR #287](https://github.com/Shapehost/shapebox/pull/287)
+  adds sanitized resume diagnostics; [PR #288](https://github.com/Shapehost/shapebox/pull/288)
   adds current-helper never-launched retirement, reaching `e296ba79`. The actual
   failed attempt has prepared/launched records and is outside that retirement
   contract. Reviewed source now includes ordinary launched-without-completion
@@ -131,7 +131,7 @@ schema does not make concurrent installations safe.
    **Step 3 status:** the ordinary-user workflow has **not run**, because the
    browser executor's guardian refuses a Docker 29 diagnostic during cleanup
    ([report](../reports/m3-lab02-step3-2026-11-18.md)); the fix is in
-   [PR #384](https://github.com/ccycv/agents-cloud/pull/384).
+   [PR #384](https://github.com/Shapehost/shapebox/pull/384).
    [Persistent M1](../reports/m3-lab02-persistent-m1-2026-11-18.md) outcomes so far:
    - clean plan/apply: pass;
    - completed-plan replay: pass;

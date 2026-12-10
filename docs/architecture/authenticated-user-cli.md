@@ -1,6 +1,6 @@
 # Authenticated user CLI — acceptance pending
 
-Branch `codex/authenticated-user-cli` follows UI [PR #39](https://github.com/ccycv/agents-cloud/pull/39), merged `421e8893982277c2e8436d5d43077051c78f86fb`, reviewed `a423fca700501f9223a07587e987935dd86b60fc`. Final run12e4e511fc13 passed cleanup and 260 matching hashes, including the full two-guest CLI lifecycle and exact lost-response replay; see the [report](../reports/m2-authenticated-user-cli-2026-11-11.md).
+Branch `codex/authenticated-user-cli` follows UI [PR #39](https://github.com/Shapehost/shapebox/pull/39), merged `421e8893982277c2e8436d5d43077051c78f86fb`, reviewed `a423fca700501f9223a07587e987935dd86b60fc`. Final run12e4e511fc13 passed cleanup and 260 matching hashes, including the full two-guest CLI lifecycle and exact lost-response replay; see the [report](../reports/m2-authenticated-user-cli-2026-11-11.md).
 
 `shapebox user` uses the same authenticated user HTTP contracts as the browser for login/session/logout, project/template/machine discovery, create/start/stop/delete and operation watching. It does not bypass authorization through the database, node mTLS or privileged helper. User state is separate from installation configuration. Password input is redirected stdin, not arguments or retained credentials; private session storage and TLS verification remain mandatory.
 

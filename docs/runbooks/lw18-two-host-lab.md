@@ -28,7 +28,7 @@ It covers:
 
 Durable suspend and fenced recovery have their own design: M5-06,
 [`docs/design/m5-06-durable-suspend-fenced-recovery.md`](../design/m5-06-durable-suspend-fenced-recovery.md)
-(status Proposed, merged in [PR #842](https://github.com/ccycv/agents-cloud/pull/842)).
+(status Proposed, merged in [PR #842](https://github.com/Shapehost/shapebox/pull/842)).
 Its source slices S0–S9 are not implemented yet. This page does not
 repeat that design. It prepares the hosts, the fence targets and the
 fingerprints that design's §9 lab plan assumes, and it points to the design
@@ -320,7 +320,7 @@ and fill it as follows:
 | Exact dependency matrix | §1.2 for both hosts. This adds the Host B column to the [baseline report](../reports/m0-baseline-and-compatibility-2026-11-17.md), plus the facts that report lists as not recorded |
 | 100 Linux cycles | [Release-N Linux 100-cycle](release-n-linux-100-cycle.md) on host B (and on host A in tier 2), in the pre-install slot of §3 step 4, after the §2 pin |
 | 100 Android cycles | [Android managed acceptance](android-managed-acceptance.md) on host B: cold run, then 2 cycles, then 100. Host B must pass `admit()` of `scripts/lab/android_managed_contract.py` |
-| Latency and resource measurements | The [M0 baseline measurement tools](m0-baseline-measurement-tools.md) (merged in [PR #854](https://github.com/ccycv/agents-cloud/pull/854), NOT DRILLED): cold and cached boot timing per image, and terminal and desktop latency through the product route. Both need the §2 pin to run on host B. Record the §4 link numbers beside them |
+| Latency and resource measurements | The [M0 baseline measurement tools](m0-baseline-measurement-tools.md) (merged in [PR #854](https://github.com/Shapehost/shapebox/pull/854), NOT DRILLED): cold and cached boot timing per image, and terminal and desktop latency through the product route. Both need the §2 pin to run on host B. Record the §4 link numbers beside them |
 | Failure analysis | Every failed run kept and diagnosed before a rerun (M0 gate: "without unexplained state loss") |
 | Reviewer disposition | M0-12, with the owner's sign-off |
 

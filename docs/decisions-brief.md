@@ -29,49 +29,49 @@ promise.
 
 **The M5 lab track is complete.** The `REV_S5` cycle closed it:
 
-- **W6 passed** on 6 Dec ([#935](https://github.com/ccycv/agents-cloud/pull/935), merged `f0728e1f`, [report](reports/m5-lab02-w6-2026-12-04.md)). It stopped at M.3 on 4 Dec after its one M5-H7 revoke of node `4ba417f7…`: r4's drain verifier refused the transition-cleaned store (diagnosis [#937](https://github.com/ccycv/agents-cloud/pull/937), fixed by [#940](https://github.com/ccycv/agents-cloud/pull/940)). It resumed with r4 `ba8a55d6…` and a staged, pinned vmctl `512132de…` ([#939](https://github.com/ccycv/agents-cloud/pull/939), pins [#962](https://github.com/ccycv/agents-cloud/pull/962)), with no second revoke. Manifest `c2154589…`, receipt `56f17533…`, M.6 `absent_failures=0`.
-- **The final purge (step 15) passed** on 6 Dec ([#972](https://github.com/ccycv/agents-cloud/pull/972), merged `4b79667b`). The `w6` binding is [#967](https://github.com/ccycv/agents-cloud/pull/967) and its pins [#971](https://github.com/ccycv/agents-cloud/pull/971) (`PURGE_SHA` `84ba2c5e…`). Part L on lab02: plan `a7e1bc94…`, receipt `99d18b11…`, [report](reports/m5-lab02-purge-l-w6-2026-12-06.md). Part M on the Mac: plan `ea37d82d…`, receipt `8715d5a4…`, [report](reports/m5-lab02-mac-purge-m-w6-2026-12-06.md). Both read `secret_matches=0`.
+- **W6 passed** on 6 Dec ([#935](https://github.com/Shapehost/shapebox/pull/935), merged `f0728e1f`, [report](reports/m5-lab02-w6-2026-12-04.md)). It stopped at M.3 on 4 Dec after its one M5-H7 revoke of node `4ba417f7…`: r4's drain verifier refused the transition-cleaned store (diagnosis [#937](https://github.com/Shapehost/shapebox/pull/937), fixed by [#940](https://github.com/Shapehost/shapebox/pull/940)). It resumed with r4 `ba8a55d6…` and a staged, pinned vmctl `512132de…` ([#939](https://github.com/Shapehost/shapebox/pull/939), pins [#962](https://github.com/Shapehost/shapebox/pull/962)), with no second revoke. Manifest `c2154589…`, receipt `56f17533…`, M.6 `absent_failures=0`.
+- **The final purge (step 15) passed** on 6 Dec ([#972](https://github.com/Shapehost/shapebox/pull/972), merged `4b79667b`). The `w6` binding is [#967](https://github.com/Shapehost/shapebox/pull/967) and its pins [#971](https://github.com/Shapehost/shapebox/pull/971) (`PURGE_SHA` `84ba2c5e…`). Part L on lab02: plan `a7e1bc94…`, receipt `99d18b11…`, [report](reports/m5-lab02-purge-l-w6-2026-12-06.md). Part M on the Mac: plan `ea37d82d…`, receipt `8715d5a4…`, [report](reports/m5-lab02-mac-purge-m-w6-2026-12-06.md). Both read `secret_matches=0`.
 - lab02 stays torn down and lab01 stays off. The M5 runbook and its pinned scripts are now historical records.
 - Next, as decided: the G2 integration-branch review ("after W6"), and the soak and the DR and CA drills, only in a slot the owner agrees (O2, M6).
 - **Still the user's to do:** run `sudo pmset -a disablesleep 0`. The last lab window ended on 6 Dec (W6 and step 15), and the coordinator reminded the user on 2026-12-06. It stays listed here until the user confirms it is done.
 
-Earlier (30 Nov), the REV_S4 cycle ([#785](https://github.com/ccycv/agents-cloud/pull/785), merged `c177c6b3`):
+Earlier (30 Nov), the REV_S4 cycle ([#785](https://github.com/Shapehost/shapebox/pull/785), merged `c177c6b3`):
 
-- **W1‴ passed** ([#794](https://github.com/ccycv/agents-cloud/pull/794),
+- **W1‴ passed** ([#794](https://github.com/Shapehost/shapebox/pull/794),
   [report](reports/m5-lab02-w1ppp-2026-11-27.md)). B.2 passed on the Mac on 27 Nov. C.2 passed on lab02 on
   30 Nov, on the coordinator-accepted boot `c1613882…`. A4 `bin/node-agent` = `HELPER_A4` `e126d95e…`, and B4
   `bin/node-agent` = `HELPER_B4` `189d7110…`.
-- **M-C done, through MC-R r4** ([#798](https://github.com/ccycv/agents-cloud/pull/798),
+- **M-C done, through MC-R r4** ([#798](https://github.com/Shapehost/shapebox/pull/798),
   [report](reports/m5-lab02-mc-2026-11-28.md#mc-r-r4-pass-accept-loss-teardown-applied-30-november)).
   M-C r1 and r2 and MC-R r1 to r3 stopped. MC-R r4 passed MC-R.1–MC-R.7 on 30 Nov, on the accept-loss
   route ([decided](#decided-since-the-27-nov-brief), item 4).
-- **m-c part L passed** ([#826](https://github.com/ccycv/agents-cloud/pull/826),
+- **m-c part L passed** ([#826](https://github.com/Shapehost/shapebox/pull/826),
   [report](reports/m5-lab02-purge-l-mc-2026-11-30.md)): plan `e485c54e…`, receipt `c773b181…`,
   `secret_matches=0`.
-- **W2‴ passed** ([#827](https://github.com/ccycv/agents-cloud/pull/827),
+- **W2‴ passed** ([#827](https://github.com/Shapehost/shapebox/pull/827),
   [report](reports/m5-lab02-w2ppp-2026-11-30.md)). It was a fresh A4 install on lab02. Node `e3165992…` was Ready at 2026-11-30T15:39:45Z. A.P passed
   under the extended M5-H5 lab01 exclusion, with an approved margin of 198.56 GiB.
 - **W3‴ is running.** There is no report yet.
 
 Earlier (27 Nov):
 
-- **W1″ passed** ([#768](https://github.com/ccycv/agents-cloud/pull/768),
+- **W1″ passed** ([#768](https://github.com/Shapehost/shapebox/pull/768),
   [report](reports/m5-lab02-w1pp-2026-11-27.md)). C.2 passed in re-run r3 on lab02 boot `462f4777…`.
 - **Step 6b merged.** The G3 value re-pins for release A3 are
-  [#623](https://github.com/ccycv/agents-cloud/pull/623), and its pins PR is
-  [#776](https://github.com/ccycv/agents-cloud/pull/776).
-- **W2″ passed** ([#777](https://github.com/ccycv/agents-cloud/pull/777),
+  [#623](https://github.com/Shapehost/shapebox/pull/623), and its pins PR is
+  [#776](https://github.com/Shapehost/shapebox/pull/776).
+- **W2″ passed** ([#777](https://github.com/Shapehost/shapebox/pull/777),
   [report](reports/m5-lab02-w2pp-2026-11-27.md)). It was a fresh REV_S3 install from A3. Node `0eabb6ed…`
   was Ready at 2026-11-27T16:14:37Z. A.P passed under the M5-H5 lab01-exclusion approval (approved margin
   41.6 GiB).
-- **Step 8b part M passed** ([#781](https://github.com/ccycv/agents-cloud/pull/781),
+- **Step 8b part M passed** ([#781](https://github.com/Shapehost/shapebox/pull/781),
   [report](reports/m5-lab02-mac-purge-m-b-2026-11-27.md)). It was the Mac purge of the W2′ install's
   `private` folder: plan `6b7c10db…`, receipt `4b0d405c…`, `secret_matches=0`.
-- **W3″ stopped at E.4 with a product bug** ([#782](https://github.com/ccycv/agents-cloud/pull/782),
+- **W3″ stopped at E.4 with a product bug** ([#782](https://github.com/Shapehost/shapebox/pull/782),
   [report](reports/m5-lab02-w3pp-2026-11-27.md)). The suspend of checkpoint `1189de3d…` stayed
   `suspending`. The cause is the 2 s Firecracker per-call bound, which cut `PUT /snapshot/create` after
   Pause ([CKP-105](security/findings-register.md#ckp-105)). The fix is
-  [#784](https://github.com/ccycv/agents-cloud/pull/784), merged into the integration branch.
+  [#784](https://github.com/Shapehost/shapebox/pull/784), merged into the integration branch.
 - **Diagnosis confirmed.** In the read-only window m5-obs-e4,
   [`observe-suspend.sh`](reports/m5-lab02-w3pp-2026-11-27.md#read-only-diagnosis-window-m5-obs-e4) matched
   all six predicted values, and lab02's boot was unchanged.
@@ -87,8 +87,8 @@ Each row is the user's choice, quoted verbatim, and where it is recorded. Record
 | Decision | Date | The user's choice | Recorded in |
 |---|---|---|---|
 | M5-H5 lab01 exclusion at A.P, for W2″ and for the A.P before W3″ | 2026-11-27 | "Approve lab01 exclusion (Recommended)". The option text was: "One-off approval for W2″, and for the check before W3″: lab01 stays off and its disks are left out of the growth count, the flag for the off VM is accepted, and the 30 GiB threshold stays. The operator checks that lab01 is still off with autostart disabled at the start and end of the window. Nothing is deleted. If the disk fills anyway, lab02 pauses rather than corrupting data, but that ends the window." | [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md#approval-for-r3-m5-h5-lab01-exclusion-at-ap-verbatim) (#777); also used at the W3″ A.P ([report](reports/m5-lab02-w3pp-2026-11-27.md)) |
-| Re-freeze to REV_S4 after the W3″ E.4 stop | 2026-11-27 | "Re-freeze REV_S4 with fix (Recommended)" | [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) (#782); the "Re-freeze revision (27 November)" section of [#785](https://github.com/ccycv/agents-cloud/pull/785) (merged `c177c6b3`) |
-| D4: REV_S4 as a backport onto REV_S3 | 2026-11-27 | "Backport onto REV_S3 (Recommended)". REV_S4 = `3cadf7d1` plus the minimal snapshot-create timeout fix, on its own release branch. REV_T4 = that plus the marker-only commit. #784 stays on the integration branch for later releases | [#785](https://github.com/ccycv/agents-cloud/pull/785), its owner-decisions table (merged `c177c6b3`); [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) |
+| Re-freeze to REV_S4 after the W3″ E.4 stop | 2026-11-27 | "Re-freeze REV_S4 with fix (Recommended)" | [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) (#782); the "Re-freeze revision (27 November)" section of [#785](https://github.com/Shapehost/shapebox/pull/785) (merged `c177c6b3`) |
+| D4: REV_S4 as a backport onto REV_S3 | 2026-11-27 | "Backport onto REV_S3 (Recommended)". REV_S4 = `3cadf7d1` plus the minimal snapshot-create timeout fix, on its own release branch. REV_T4 = that plus the marker-only commit. #784 stays on the integration branch for later releases | [#785](https://github.com/Shapehost/shapebox/pull/785), its owner-decisions table (merged `c177c6b3`); [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) |
 | A.1 deviation for the 27 Nov windows | 2026-11-27 | The user ran `sudo pmset -a disablesleep 1`, the alternative the runbook leaves to the user. A.1 then requires SleepDisabled = 1. Extended to the REV_S4 windows by D6 (next rows). **Still the user's to do:** run `sudo pmset -a disablesleep 0` to revert it after the last lab window. No delegate runs it. The last window ended on 6 Dec; the coordinator reminded the user on 2026-12-06, and it stays listed until the user confirms | [W1″ report](reports/m5-lab02-w1pp-2026-11-27.md) r3, [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md) r3, [W3″ report](reports/m5-lab02-w3pp-2026-11-27.md) (each quotes it) |
 | D2: M5-H5 lab01 exclusion at A.P, extended to M-C, W2‴ and W3‴ (REV_S4 approvals item 1; M2 below) | 2026-11-28 (recorded by the coordinator at 07:07:49Z) | "Extend to M-C, W2‴, W3‴ (Recommended)". The option text: "The same approval text and conditions as W2″/W3″, for these three windows' A.P checks. Nothing is deleted. If lab01's state changes, or the margin falls below 30 GiB even with lab01 excluded, the window stops before changing anything." The conditions (a)–(f) and the disk-monitoring rule of the W2″/W3″ approval (first row) apply unchanged | [M-C report](reports/m5-lab02-mc-2026-11-28.md#m5-h5-window-approval-including-ap) (#798); [W2‴ report](reports/m5-lab02-w2ppp-2026-11-30.md#m5-h5-for-ap-d2-the-lab01-exclusion-extended-revs4-user-approvalstxt-item-1-verbatim) (#827) |
 | D6: the A.1 `disablesleep` deviation, kept for the REV_S4 windows (approvals item 2; M5 below) | 2026-11-28 (recorded by the coordinator at 07:07:49Z) | "Yes, keep disablesleep (Recommended)". The option text: "Use the same A.1 deviation for the REV_S4 windows. You turn it back off (`sudo pmset -a disablesleep 0`) after the last lab window; I won't." The windows covered: M-C, W1‴ C.2, W2‴, W3‴–W5‴ (and W6). **Still the user's to do:** `sudo pmset -a disablesleep 0` after the last window (reminded 2026-12-06; listed until the user confirms) | [M-C report](reports/m5-lab02-mc-2026-11-28.md#a1-the-users-d6-deviation) (#798); [W1‴ report](reports/m5-lab02-w1ppp-2026-11-27.md) (#794) |
@@ -96,7 +96,7 @@ Each row is the user's choice, quoted verbatim, and where it is recorded. Record
 | The lab-XFS image of the stuck W2″ install: ACCEPT LOSS (approvals item 4) | 2026-11-30 (recorded by the coordinator at 06:45:34Z) | "Accept losing it (Recommended)". The option text: "A reviewed decision: r4 removes the 64 GiB image without mounting it or archiving from it. It still dumps and drops the database, keeps all evidence outside the image, and gets the detach-timing fix. This is the simplest r4 revision and the fastest path to the A4 reinstall." It answers the runbook's "or a separate reviewed decision accepts losing it" | [M-C report](reports/m5-lab02-mc-2026-11-28.md#the-loss-decision-approvals-item-4) (#798), with the question; [runbook, accept-loss route](runbooks/m5-lab02-installed-transition.md#the-accept-loss-route-of-w3pp-e4-cold) |
 | The lab-host resets of 2026-11-28 were power outages; resume | 2026-11-29 | "we hade power outage, resume the tasks" (verbatim). The reports record it as "The user confirmed both were power outages." The boot acceptance that followed is the coordinator's, not the user's | [M-C report](reports/m5-lab02-mc-2026-11-28.md#the-boot-acceptance-mc-r1) (#798); the runbook's "Accepted-boot revision (29 November, after the second power loss)" |
 | Batch A: the cheap items G1, G5, O1, K3, K4, K5, K9, S2 (with SNP-06/13 Q3 and Q6), S3, S4 (with CKP-101), S6, S7, N2, N5, U1, U2, U3, A2, O4 | 2026-12-05 | "Accept all (Recommended)": every recommendation as written in this brief (base `ce07c76e` plus `d5f993d2`) | Each entry below; [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-04, D-05, alert channel, SSH gateway rows; GOV-01, GOV-02, CKP-10, CKP-101, CKP-103, CKP-104 rows); [tracker](implementation-tracker.md#decisions-and-blockers) |
-| Batch B: the 51 `accepted-risk-proposed` rows, as grouped in the [table below](#accepted-risk-proposals-awaiting-acceptance) | 2026-12-05 | "Accept all (Recommended)". BRW-31 is fixed through [#772](https://github.com/ccycv/agents-cloud/pull/772) instead; CKP-37 needs a lab acceptance, not a decision | Register: 49 rows now `accepted-risk` ("accepted by the owner 2026-12-05"); BRW-31 is `fixed` (#772); CKP-37 stays `accepted-risk-proposed` |
+| Batch B: the 51 `accepted-risk-proposed` rows, as grouped in the [table below](#accepted-risk-proposals-awaiting-acceptance) | 2026-12-05 | "Accept all (Recommended)". BRW-31 is fixed through [#772](https://github.com/Shapehost/shapebox/pull/772) instead; CKP-37 needs a lab acceptance, not a decision | Register: 49 rows now `accepted-risk` ("accepted by the owner 2026-12-05"); BRW-31 is `fixed` (#772); CKP-37 stays `accepted-risk-proposed` |
 | Batch C: the register residuals | 2026-12-05 | "Accept all (Recommended)": SEC-87/SEC-88 document one CP process for beta, revisit with HA; SEC-89 accept (members-visible); CKP-116 accept as not reachable; SNP-56(a) typed terminal failure only for `integrity_mismatch`/`store_missing` after about 5 attempts, released through the abort path; CKP-104 option B (accept and document the holds for beta, no CP release on a node-root claim; deletes on a revoked node stay admitted); BRW-80 an uncertain PUT holds only its own transfer, plus an operator repair command; #913 Q1 yes (collect host evidence on a D1 integrity abort); CKP-10 Q6 no old-boot recovery until the reboot contract review; CKP-103 abandon (a) teardown-only as an accepted risk for beta, (b) a fenced abandon with a 30-day hold and two administrators before GA; close as recorded TST-024, LAB-10, LAB-19, TST-016, TST-026, TST-028; CKP-11 closed, superseded by managed forwarding (`87db3d46`); LAB-24 scheduled into a lab window | Register: each named row |
 | Batch D: the rest | 2026-12-05 | "Ask me one by one now (Recommended)". The answers are the next rows | — |
 | K1 release signing key | 2026-12-05 | "Offline token/air-gapped (Recommended)": an Ed25519 key on a hardware token or air-gapped host held by the owner, one sealed backup, never on the CP or in CI | [K1](#keys-and-custody); [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-04, release-key row) |
@@ -115,13 +115,13 @@ Each row is the user's choice, quoted verbatim, and where it is recorded. Record
 | Soak and the DR and CA drills (O2) | 2026-12-05 | "Right after W6 (Recommended)", but see M6: the user must be told in advance, and it cannot happen now | [O2](#operations-and-on-call); [register](security/findings-register.md#human-only-decisions-blocking-closure) (soak row) |
 | M6 UPS | 2026-12-05 | Verbatim: "when the 72 windows is needed, you need to inform me, right now we ca not do this, this lab is a dual boot, so i need to also boot in windows for different task". The lab host is dual-boot. Never book a long window without asking first. **The UPS itself is not decided** | [M6](#m5-lab-track) |
 | M7 lab01 | 2026-12-05 | "Keep it off as is (Recommended)" | [M7](#m5-lab-track) |
-| A new OPS defect: the `artifacts.json` 64 MiB read cap against the 100k-reference backup limit | 2026-12-05 | "Align the caps + warn (Recommended)": raise the read cap to fit the backup limit's worst case (recovery tool memory only), and the backup self-verifies the `artifacts.json` it wrote, failing loudly if it is unreadable | Register [OPS-40](security/findings-register.md#ops-40) (added by [#953](https://github.com/ccycv/agents-cloud/pull/953)); its next step records this choice |
+| A new OPS defect: the `artifacts.json` 64 MiB read cap against the 100k-reference backup limit | 2026-12-05 | "Align the caps + warn (Recommended)": raise the read cap to fit the backup limit's worst case (recovery tool memory only), and the backup self-verifies the `artifacts.json` it wrote, failing loudly if it is unreadable | Register [OPS-40](security/findings-register.md#ops-40) (added by [#953](https://github.com/Shapehost/shapebox/pull/953)); its next step records this choice |
 | Follow-up: #913 Q1 | 2026-12-05 | "(a) Collect it (Recommended)": collect a D1-integrity-abort owner like any checkpoint-deleted owner; the CP's immutable rows are the retained evidence. This settles the batch C answer "yes (collect host evidence on D1 integrity abort)" as option (a) of [the design's](design/reboot-checkpoint-deleted-owner.md) §9 Q1 | [Register CKP-102](security/findings-register.md#ckp-102) |
-| Follow-up: CKP-104 revoke gate | 2026-12-05 | "Gate with override (Recommended)": `node-revoke` refuses while checkpoint holds remain unless an explicit, recorded override flag is passed (for example `--accept-checkpoint-hold-leak`); a compromised-node revoke is exempt. This is build work; built in [#957](https://github.com/ccycv/agents-cloud/pull/957) | [S6](#storage-and-retention); [register CKP-104](security/findings-register.md#ckp-104) |
+| Follow-up: CKP-104 revoke gate | 2026-12-05 | "Gate with override (Recommended)": `node-revoke` refuses while checkpoint holds remain unless an explicit, recorded override flag is passed (for example `--accept-checkpoint-hold-leak`); a compromised-node revoke is exempt. This is build work; built in [#957](https://github.com/Shapehost/shapebox/pull/957) | [S6](#storage-and-retention); [register CKP-104](security/findings-register.md#ckp-104) |
 | Follow-up: M4 Q6, second part | 2026-12-05 | "Delete only (Recommended)": after the R4 residue disposal, the `recovery_required` machine leaves service only by delete (the tenant recreates it) | [M4](#m5-lab-track); [register CKP-105](security/findings-register.md#ckp-105) |
 | Follow-up: SEC-87 and SEC-88 | 2026-12-05 | "Accepted-risk (Recommended)" for the single-CP beta; reopen when HA is planned. Confirms the batch C reading | [Register](security/findings-register.md#sec-87) (SEC-87, SEC-88) |
 | G2 rule for the merge into `main` | 2026-12-06 | "Don't block main (Recommended)": merge the integration branch into `main` after the 8-area review passes; open beta blockers stay tracked for the beta and GA gates, not for `main` | [G2](#process-and-governance); register GOV-01 |
-| Release manifest format 3 default (#959) | 2026-12-06 | "After M5 closes (Recommended)": the bootstrap helper change and its re-pin come in the first release after M5; no M5 pins now. [#959](https://github.com/ccycv/agents-cloud/pull/959) kept format 1 as the producer default because the M5-pinned `verify-bootstrap.py` accepts only format 1. Built after the M5 lab track closed: [#975](https://github.com/ccycv/agents-cloud/pull/975) (merged `7b3b1bce`) makes format 3 the default and adds `verify-bootstrap-v3.py`; the M5-pinned `verify-bootstrap.py` is unchanged | REL-04; [#959](https://github.com/ccycv/agents-cloud/pull/959), [#975](https://github.com/ccycv/agents-cloud/pull/975) |
+| Release manifest format 3 default (#959) | 2026-12-06 | "After M5 closes (Recommended)": the bootstrap helper change and its re-pin come in the first release after M5; no M5 pins now. [#959](https://github.com/Shapehost/shapebox/pull/959) kept format 1 as the producer default because the M5-pinned `verify-bootstrap.py` accepts only format 1. Built after the M5 lab track closed: [#975](https://github.com/Shapehost/shapebox/pull/975) (merged `7b3b1bce`) makes format 3 the default and adds `verify-bootstrap-v3.py`; the M5-pinned `verify-bootstrap.py` is unchanged | REL-04; [#959](https://github.com/Shapehost/shapebox/pull/959), [#975](https://github.com/Shapehost/shapebox/pull/975) |
 | CKP-10 S5 security questions (Q3, Q5, Q8) | 2026-12-06 | "Accept all three (Recommended)": Q3 a second administrator must confirm the destructive D4/D7 actions; Q5 a damaged checkpoint opens an incident with maintenance mode, but a cold restart from the source pair is still allowed; Q8 a content match is enough for existing checkpoints, a disk-seal digest for new ones in a later slice | [S5](#storage-and-retention); [design §6](design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner); [register](security/findings-register.md#ckp-10) (CKP-10, CKP-101) |
 | CKP-10 D5 persistence (Q4e) | 2026-12-06 | "3 diagnoses, 10 min apart (Recommended)"; also the configuration default | [S4](#storage-and-retention); [design §6](design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner); [checkpoint damage](operator/checkpoint-damage.md#configuration) |
 | G4 name superseded: Shape Kiln (itself replaced by Shapebox the same day, two rows down) | 2026-12-07 | Relayed by the coordinator: the project is rebranded to **Shape Kiln** (a Shape.host project): product name "Shape Kiln", CLI `kiln`, Go module and repository under the Shape.host GitHub organisation, renamed before the repository goes public. Supersedes `bothy`; Apache-2.0 and public GitHub source stand. The M5 runbooks, pinned lab scripts and dated reports stay as historical records | [G6](#shapebox-rename-7-dec); [rename design](design/rename-shapebox.md) |
@@ -190,7 +190,7 @@ Blocks: OPS-05 slices past K2a; SEC-07 S2; OPS-36 drill; OPS-03 (manual `export-
   rotation §4.4). Plan (ii) for production. The design works with (i)
   (`docs/design/authority-key-rotation.md` §8 Q1). Keep Ed25519 (Q2).
 
-**K3. Node CA lifetime and OPS-36 interim path** (OPS-05 Q3, OPS-36) **[SEC]**, cheap. **Decided 2026-12-05: the interim procedure, owner as tracker (batch A). The three-year default is built** ([#974](https://github.com/ccycv/agents-cloud/pull/974)): new CAs from `shapebox node-ca-init` (`--validity-years` 1 to 3), a fenced restore and the Compose initializer last three years; existing CAs keep their date; the 60/14-day alerts are unchanged. The lab drill of the runbook's host half is still to book.
+**K3. Node CA lifetime and OPS-36 interim path** (OPS-05 Q3, OPS-36) **[SEC]**, cheap. **Decided 2026-12-05: the interim procedure, owner as tracker (batch A). The three-year default is built** ([#974](https://github.com/Shapehost/shapebox/pull/974)): new CAs from `shapebox node-ca-init` (`--validity-years` 1 to 3), a fenced restore and the Compose initializer last three years; existing CAs keep their date; the 60/14-day alerts are unchanged. The lab drill of the runbook's host half is still to book.
 Is the one-year CA, followed by a new CA, revoke and re-enrollment before expiry, the accepted interim procedure? Who tracks each installation's expiry date?
 Blocks: OPS-36 (high).
 - Accept the interim procedure and name a tracker: no code, and an outage at the switch (capacity reaches zero).
@@ -200,12 +200,12 @@ Blocks: OPS-36 (high).
   [runbook](runbooks/node-ca-replacement.md) lab drill, and raise the default lifetime to 3
   years in a later slice.
 
-**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap. **Decided 2026-12-05: as recommended (batch A). Q4 and Q7 are built for the node CA** ([#1000](https://github.com/ccycv/agents-cloud/pull/1000)): `shapebox node trust-stage` delivers a new CA to a node, and `node-ca-rotation cutover` refuses until every non-revoked node reports it, except `--exclude` nodes recorded with the cut-over. Q6 waits for K6's `rotation_due`.
+**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap. **Decided 2026-12-05: as recommended (batch A). Q4 and Q7 are built for the node CA** ([#1000](https://github.com/Shapehost/shapebox/pull/1000)): `shapebox node trust-stage` delivers a new CA to a node, and `node-ca-rotation cutover` refuses until every non-revoked node reports it, except `--exclude` nodes recorded with the cut-over. Q6 waits for K6's `rotation_due`.
 - Q4, new CA delivery: node-local operator command (proposed), or CP-delivered signed by the old CA. **Recommend node-local.** It keeps "never fetch trust roots".
 - Q6, takeover follow-up: enforced deadline, or alert only. **Recommend alert only** for beta (proposed).
 - Q7, laggards: refuse cut-over until every node reports, or sign per node. **Recommend refuse, with named exclusions** (proposed).
 
-**K5. Fenced restore key disposition** (OPS-05 Q5, Q5a, Q5b) **[SEC]**, cheap. **Decided 2026-12-05: as recommended (batch A). Q5a is built** ([#974](https://github.com/ccycv/agents-cloud/pull/974)): `restore --mode fenced` refuses without `--source-execution-key retained|compromised` and names both choices. Q5b stays a later slice.
+**K5. Fenced restore key disposition** (OPS-05 Q5, Q5a, Q5b) **[SEC]**, cheap. **Decided 2026-12-05: as recommended (batch A). Q5a is built** ([#974](https://github.com/Shapehost/shapebox/pull/974)): `restore --mode fenced` refuses without `--source-execution-key retained|compromised` and names both choices. Q5b stays a later slice.
 - Q5 base: verify the bundle in custody (`verify-key-bundle`) instead of opening it on the target. **Recommend accept.** #698 already does this.
 - Q5a: `--source-execution-key` defaults to `retained`. Options: default `compromised`, or require the flag. **Recommend requiring the flag.** Forgetting it after a compromise silently keeps the old key as verify-only.
 - Q5b: a supported way to change the disposition later. **Recommend yes, as a later slice;** today it needs a hand edit of a protected receipt.
@@ -260,7 +260,7 @@ Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy;
 
 **S6. Checkpoint accounting residuals** (CKP-38, CKP-104, CKP-02 Q6, CKP-103, CKP-29), cheap. **Decided 2026-12-05: as recommended (batches A, B, C): CKP-104 option B, CKP-103 abandon (a) for beta and (b) before GA.**
 - CKP-38: **option 1** (#601). The completed delete receipt is the storage release, and `disk_released_at` stays NULL.
-- CKP-104 and CKP-02 Q6: **accept and document for beta.** Holds stay counted. A CP release based on a node-root claim is new authority. **Follow-up decided 2026-12-05: gate the revoke; built in [#957](https://github.com/ccycv/agents-cloud/pull/957).** `shapebox user node-revoke` refuses (`checkpoint_holds_remain`, naming the count) while the node holds checkpoint storage, unless `--accept-checkpoint-hold-leak` is passed, which is recorded with the revoke and in `node.revoke`; `--reason compromised` is never refused. Deletes on a revoked node stay admitted ([nodes](operator/nodes.md#checkpoint-holds-block-the-revoke), [design §6](design/checkpoint-revoked-node-release.md#6-decided-option-b-with-a-revoke-gate-5-december-2026)).
+- CKP-104 and CKP-02 Q6: **accept and document for beta.** Holds stay counted. A CP release based on a node-root claim is new authority. **Follow-up decided 2026-12-05: gate the revoke; built in [#957](https://github.com/Shapehost/shapebox/pull/957).** `shapebox user node-revoke` refuses (`checkpoint_holds_remain`, naming the count) while the node holds checkpoint storage, unless `--accept-checkpoint-hold-leak` is passed, which is recorded with the revoke and in `node.revoke`; `--reason compromised` is never refused. Deletes on a revoked node stay admitted ([nodes](operator/nodes.md#checkpoint-holds-block-the-revoke), [design §6](design/checkpoint-revoked-node-release.md#6-decided-option-b-with-a-revoke-gate-5-december-2026)).
 - CKP-103: no helper-refusal settlement once an execution row exists (it rests on the CP's never-granted fact). No destructive abandon for beta. The [abandon design](design/checkpoint-resume-retirement-abandon.md) (Proposed, Q1–Q8) found that typing the listed permanent failures gives them no exit. A refusal only settles back to `resuming`. Every retirement of the same attempt then fails the same way, because the cause is the helper's configuration or build, or the immutable resume command (compatibility, which includes a reboot, or network residue). The one exception is a wrong version 2 provenance digest. **So the real question is the abandon** (Q2: recommend (a), teardown-only as an accepted risk for beta, and (b), a fenced abandon with a 30-day forensic hold and two administrators, before GA). Type only that digest case (Q8).
 - CKP-29: **accept the bounded 409 residual.** Nothing is lost or applied twice.
 
@@ -269,7 +269,7 @@ Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy;
 
 **S8. Restore of a corrupt publication** (SNP-56 (a), LW9 Q4), cheap. **Decided 2026-12-05** (batch C): a
 typed terminal failure only for `integrity_mismatch` and `store_missing`, after about 5 attempts, released
-through the abort path. **Built** ([#963](https://github.com/ccycv/agents-cloud/pull/963), see [SNP-56](security/findings-register.md#snp-56)): the node reports
+through the abort path. **Built** ([#963](https://github.com/Shapehost/shapebox/pull/963), see [SNP-56](security/findings-register.md#snp-56)): the node reports
 each failed import; the control plane counts consecutive terminal-class failures (other classes neither count
 nor reset) in `publication_restore_failures` (migration 0089); the fifth requests the ordinary publication
 restore abort, whose drain, helper receipt and completion release the holds, and the restore operation ends
@@ -286,7 +286,7 @@ written and pinned, not yet run on lab02 (runbook prerequisite F-6, `lw9-store-p
 - **Recommend (a)/(a) for a capped beta.** Per-guest packet and flow limits already bound tunnel bandwidth (#410, #705). Choose (b) before an open beta. Changing it later changes policy fingerprints, so that later change is costly.
 
 **N2. Smoke and limiter residuals** (SEC-59, SEC-75), cheap if accepted. **Decided 2026-12-05: as recommended (batch A).**
-- SEC-59: **decided (coordinator, 3 December 2026): option B, no policy change.** Fixed in source on the integration branch by [#894](https://github.com/ccycv/agents-cloud/pull/894): each deny probe also proves its own flow reached the claim chain that drops it, counted by a deny-phase-only table; policy fingerprints are unchanged and `icmp_error_drops` is not needed (threat model §5 item 19). A release built from a base with the fix may set `qualification_allow_probe_retry`. REV_S5 does not contain the fix: there, keep the opt-in off.
+- SEC-59: **decided (coordinator, 3 December 2026): option B, no policy change.** Fixed in source on the integration branch by [#894](https://github.com/Shapehost/shapebox/pull/894): each deny probe also proves its own flow reached the claim chain that drops it, counted by a deny-phase-only table; policy fingerprints are unchanged and `icmp_error_drops` is not needed (threat model §5 item 19). A release built from a base with the fix may set `qualification_allow_probe_retry`. REV_S5 does not contain the fix: there, keep the opt-in off.
 - SEC-75: **keep one-way UDP held to `new_connections_per_second`** for beta. First-packet charging changes every `namespace_policy_sha256` and needs a migration (costly).
 
 **N3. Interrupted-create safety rules** (LNX-18, LNX-19, CKP-02 Q2) **[SEC]**, rank 12. **Decided 2026-12-05: both (a) and (b), and the LNX-19 candidate rule.**
@@ -365,13 +365,13 @@ Blocks: OPS-04 (high, conditional blocker).
 **O2. Lab windows and physical acts** (OPS-19 DR drill, OPS-36 CA drill, INS-01 U5 reboot, D-01 Hetzner token, TST-027), cheap. **Decided 2026-12-05: in part:** the DR and CA drills and the soak go right after W6, only in a slot the owner agrees in advance (M6). **The Hetzner token and TST-027 stay open.**
 **Recommend** booking the DR and CA drills together after M5 W6. Send the Hetzner API token through a secret prompt, not chat. Use a dedicated Colima profile for TST-027.
 Closed: the W1″ C.2 Mac lid. C.2 passed under the user's `disablesleep 1` deviation
-([#768](https://github.com/ccycv/agents-cloud/pull/768); see [decided](#decided-since-the-27-nov-brief)).
+([#768](https://github.com/Shapehost/shapebox/pull/768); see [decided](#decided-since-the-27-nov-brief)).
 The ‴ windows are M5 below.
 
 ### M5 lab track
 
 These come from the owner-decisions list of the REV_S4 plan,
-[#785](https://github.com/ccycv/agents-cloud/pull/785) (merged `c177c6b3`; its D1–D6). D1, D2, D4 and D6
+[#785](https://github.com/Shapehost/shapebox/pull/785) (merged `c177c6b3`; its D1–D6). D1, D2, D4 and D6
 are [decided](#decided-since-the-27-nov-brief). D3 was resolved by the recovered free space, not by a
 decision. D5 (M4) was decided on 2026-12-05. M6 and M7 are lab-infrastructure items that are not in #785.
 
@@ -389,7 +389,7 @@ needed now.
 
 **M4. Typed recovery for a suspend that fails after Pause** (#785 D5; [CKP-105](security/findings-register.md#ckp-105) follow-up), costly: CP state and wire. **Decided 2026-12-05: "Accept design proposals (Recommended)".** The design proposes Q1 and Q3; the answers to Q2, the Q3 evidence rule, Q4, Q5 and Q6 are the coordinator's recommendations, accepted as worded (the user was told and may override): Q1 a project writer; Q2 a tenant-visible reason; Q3 cgroup `io.max`, fallback `-tags ckp105fault`, with fault-build evidence counting only for S0; Q4 R3 rolls forward, R2 goes to the CKP-10 disposal; Q5 the tenant re-issues; Q6 the R4 disposal is the platform operator's only. Q6, second part (follow-up, 2026-12-05): "Delete only (Recommended)": after the R4 disposal the `recovery_required` machine leaves service only by delete, and the tenant recreates it.
 The design is [`checkpoint-post-pause-recovery.md`](design/checkpoint-post-pause-recovery.md)
-([#791](https://github.com/ccycv/agents-cloud/pull/791), merged, status Proposed). It proposes option B (a typed
+([#791](https://github.com/Shapehost/shapebox/pull/791), merged, status Proposed). It proposes option B (a typed
 abort commanded by the CP) carried out as A (the helper resumes from paused), with D (`recovery_required`)
 as the fallback. Slices S0–S5 need no human decision except Q3, and Q6 for S5. S6 is human only.
 Blocks: nothing in `REV_S4`. Until it ships, an S3 stop means an abandon teardown and a reinstall, as M-C did.
@@ -498,7 +498,7 @@ the G2 secrets scan.
 
 51 rows were `accepted-risk-proposed`. **Decided 2026-12-05 (batches B and C): accept all as recommended.**
 49 rows are now `accepted-risk` in the register ("accepted by the owner 2026-12-05"); BRW-31 is fixed through
-[#772](https://github.com/ccycv/agents-cloud/pull/772) instead, and CKP-37 is not an acceptance item. SEC-89
+[#772](https://github.com/Shapehost/shapebox/pull/772) instead, and CKP-37 is not an acceptance item. SEC-89
 is accepted as is (members-visible) and CKP-116 as not reachable. Each can be reopened. The G3 review
 (the owner's) can still reopen any of them.
 
@@ -509,7 +509,7 @@ is accepted as is (members-visible) and CKP-116 as not reachable. Each can be re
 | Revocation latency | SEC-34 | Accept the bounded intervals, and do not shorten them until soak data exists |
 | Design confirmations | SEC-35, SEC-36, SEC-37, BRW-41, REL-13, LNX-06, LNX-07, SNP-36, SNP-37, AND-05, OPS-23, OPS-24, INS-21 (dev only), INS-22 | Confirm as designed |
 | Tenant-visible residuals | BRW-30, SNP-34, BRW-32, BRW-33, BRW-35, BRW-36, BRW-37, BRW-38, BRW-39 | Accept and add one tenant-facing limitations page |
-| Needs a small action, not acceptance | BRW-31 (escaped PTY descendants) | Fix BRW-31 with cgroup cleanup. Done in [#772](https://github.com/ccycv/agents-cloud/pull/772): each PTY session runs in its own transient systemd scope (`agents-cloud-pty.slice`), killed through `cgroup.kill` on close, natural exit and agent restart. The coordinator chose a scope over the draft's `Delegate=yes` unit change (2026-12-06), so no rootfs builder or frozen builder pin changes; the guest-root residual stays under BRW-38. BRW-34 (epoch rotation on recreation, [#761](https://github.com/ccycv/agents-cloud/pull/761)) and BRW-40 (archive packages, [#762](https://github.com/ccycv/agents-cloud/pull/762)) were fixed instead of accepted and left this table |
+| Needs a small action, not acceptance | BRW-31 (escaped PTY descendants) | Fix BRW-31 with cgroup cleanup. Done in [#772](https://github.com/Shapehost/shapebox/pull/772): each PTY session runs in its own transient systemd scope (`agents-cloud-pty.slice`), killed through `cgroup.kill` on close, natural exit and agent restart. The coordinator chose a scope over the draft's `Delegate=yes` unit change (2026-12-06), so no rootfs builder or frozen builder pin changes; the guest-root residual stays under BRW-38. BRW-34 (epoch rotation on recreation, [#761](https://github.com/Shapehost/shapebox/pull/761)) and BRW-40 (archive packages, [#762](https://github.com/Shapehost/shapebox/pull/762)) were fixed instead of accepted and left this table |
 | Other | SNP-33, SNP-35, CKP-29, CKP-38, BRW-28, OPS-22, LAB-26, LAB-28, LAB-29, SEC-89, CKP-116 | See S6, S7, A2 and O4. SNP-35 needs a product node-lost state later. The LAB rows are lab-only: accept. SEC-89 (member-visible collector pick under `"enforce"`): accept, or restrict to platform administrators; the register row gives both. CKP-116 (the drain refuses an ordinary-cleaned owner's shutdown records, a shape the product cannot produce): accept as not reachable, or add the verifier dispatch now |
 | Not an acceptance item | CKP-37 | Needs a fresh installed transition acceptance, not a decision |
 

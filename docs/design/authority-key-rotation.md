@@ -8,15 +8,15 @@ and never opens it. K1 deviates from §4.3 in two places. The source execution k
 verify-only history through the receipt (the CP adds it to its retired keys at startup),
 not through an edit of the target configuration. Operator-supplied pre-generated target
 keys (`--node-ca-dir`, `--execution-key-file`) are not built. K0 (CA-expiry detection,
-[#696](https://github.com/ccycv/agents-cloud/pull/696)) is also implemented. **K2 is in part
-implemented** (K2a, [#700](https://github.com/ccycv/agents-cloud/pull/700)): the CP-side trust set of §2.3. `node_ca_verify_cert_files` holds at
+[#696](https://github.com/Shapehost/shapebox/pull/696)) is also implemented. **K2 is in part
+implemented** (K2a, [#700](https://github.com/Shapehost/shapebox/pull/700)): the CP-side trust set of §2.3. `node_ca_verify_cert_files` holds at
 most one verify-only CA, with no key and no default. TLS `ClientCAs` is the active and the
 verify-only CA, and only the active CA signs; the enrollment store also refuses a leaf that the
 active CA did not sign. `node_certificates.issuer_sha256` (migration 0076) is set at every
 insert, is never backfilled, and cannot be changed later. The restored-installation CA pin is
 rotation-aware: the receipt's CA must be exactly one member of the set, and after a fenced
 restore no member may be the source's CA. **K2b is built**
-([#725](https://github.com/ccycv/agents-cloud/pull/725)), except `cutover`:
+([#725](https://github.com/Shapehost/shapebox/pull/725)), except `cutover`:
 - Migration 0079 adds a durable rotation row (`steady`, `staged`, `cut_over`, with a
   compare-and-set generation) and an append-only list of retired CAs keyed by SPKI.
 - `shapebox user node-ca-rotation status|stage|retire` drive it.
@@ -104,14 +104,14 @@ It deviates from the design in five places:
   `node-ca.pem` byte for byte (operator `nodes.md`, "Node trust set").
 
 The rotation is rolling only for nodes that run a K3 agent. **The
-identity part of K6 is built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `KeyIdentity` records the node CA's public-key identity
+identity part of K6 is built** ([#710](https://github.com/Shapehost/shapebox/pull/710)): `KeyIdentity` records the node CA's public-key identity
 (`node_ca_spki_sha256`, SHA-256 of the SubjectPublicKeyInfo re-encoded from the parsed key) in manifests, bundle headers and
 receipts, and after a fenced restore the startup gate refuses any loaded CA, active or
 verify-only, that has the source CA's key. A receipt without the field (older restore, or a
 backup from an older release) keeps the certificate-hash comparison, so a CA re-signed with the
 source key still passes there. K0's last pin, the helper reading its runtime trust once, is
 added too. **The custody-identity part of K6 is built**
-([#804](https://github.com/ccycv/agents-cloud/pull/804)): `export-keys --identity-output` writes the public
+([#804](https://github.com/Shapehost/shapebox/pull/804)): `export-keys --identity-output` writes the public
 `custody-identity.json` of the bundle (§4.4, "Unexported identity"), and the scheduled backup's
 optional `custody_identity_file` compares each verified entry's recorded keys with it, using the
 takeover's own bundle comparison. It reports `key_identity` in `status.json`, exits non-zero and
@@ -128,8 +128,8 @@ citation is against that commit. On 2026-12-06 its `path:line` citations were re
 Finding: [OPS-05](../security/findings-register.md#ops-05), "No node CA rotation; restored
 installations share CA and execution keys" (high). Sources: `docs/operator/known-gaps.md:55-56`,
 `docs/implementation-tracker.md:551` (M7-01), `:583` (D-04), `:608`, the bodies of
-[#332](https://github.com/ccycv/agents-cloud/pull/332) ("Open: Key custody D-04, including a
-CA/execution-key rotation feature") and [#367](https://github.com/ccycv/agents-cloud/pull/367)
+[#332](https://github.com/Shapehost/shapebox/pull/332) ("Open: Key custody D-04, including a
+CA/execution-key rotation feature") and [#367](https://github.com/Shapehost/shapebox/pull/367)
 ("no execution-key or node-CA rotation command"), and
 `docs/reports/m7-disaster-recovery-local-drill-2026-11-17.md:110-111`. Also read:
 `docs/runbooks/disaster-recovery.md`, `docs/runbooks/control-plane-backup-schedule.md` (#682),
@@ -791,11 +791,11 @@ only registered metrics.
 |---|---|---|---|
 | K0 | Tests pinning §1 facts (CA lifetime, single pin, state binding, issuer cliff, trust read once). CA-remaining gauge and alert | no | — |
 | K1 | Fresh authority on fenced restore, receipt v2, `verify-key-bundle` | no | Q5 |
-| K2 | CP verify-only CA, `issuer_sha256` migration (next free number at merge; K2a took `0076`, so SEC-07 S1 takes a later one), rotation state, `node-ca-rotation` commands, audit events. **K2a built** ([#700](https://github.com/ccycv/agents-cloud/pull/700)): verify-only CA, trust set, migration 0076, rotation-aware receipt CA pin. **K2b built** ([#725](https://github.com/ccycv/agents-cloud/pull/725)), **its `cutover` built with K3** (migration 0097, Q7 decided) | no | SEC-07 S1 for audit; K2b `cutover` also needs K3's report and Q7 |
+| K2 | CP verify-only CA, `issuer_sha256` migration (next free number at merge; K2a took `0076`, so SEC-07 S1 takes a later one), rotation state, `node-ca-rotation` commands, audit events. **K2a built** ([#700](https://github.com/Shapehost/shapebox/pull/700)): verify-only CA, trust set, migration 0076, rotation-aware receipt CA pin. **K2b built** ([#725](https://github.com/Shapehost/shapebox/pull/725)), **its `cutover` built with K3** (migration 0097, Q7 decided) | no | SEC-07 S1 for audit; K2b `cutover` also needs K3's report and Q7 |
 | K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool. **Built with K2b `cutover`**, except the INS-01 journal integration (see the status section) | yes | INS-01 U3a (journal, chain and class (i)) to integrate with the installer on installed nodes; the INS-01 amendment for class (i-T), proposed as INS-01 §7.3 (§2.4); Q4 (decided 2026-12-05: node-local) |
 | K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3a; the INS-01 amendment for the reload-only class (i-R), proposed as INS-01 §7.4 (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |
-| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** ([#804](https://github.com/ccycv/agents-cloud/pull/804): `export-keys --identity-output`, `custody_identity_file`, `ShapeboxBackupKeyIdentityUnexported`) | no | K2 |
+| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/Shapehost/shapebox/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** ([#804](https://github.com/Shapehost/shapebox/pull/804): `export-keys --identity-output`, `custody_identity_file`, `ShapeboxBackupKeyIdentityUnexported`) | no | K2 |
 | K7 | Successor key and promotion statement (optional) | yes | Q8, D-04 |
 | K8 | Lab drills on lab02: CA rotation R0–R4 with one node offline across R2; execution rotation E0–E4 with a suspended checkpoint and an in-flight transition; fenced restore with fresh authority | — | K1–K5 |
 

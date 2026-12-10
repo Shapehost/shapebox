@@ -47,7 +47,7 @@ The delegate records each answer verbatim and stops if one is missing.
   `internal/snapshotstore/protection_integration_test.go:33`;
   `internal/snapshotstore/contract_env_test.go:134-141`). By default only an
   `http://127.0.0.1:` endpoint is accepted (`:144-147`). Since
-  [#769](https://github.com/ccycv/agents-cloud/pull/769) a TLS mode
+  [#769](https://github.com/Shapehost/shapebox/pull/769) a TLS mode
   (`AGENTS_CLOUD_TEST_S3_TLS=1`) takes a bare `https://` endpoint, a region,
   an owner-only credentials file and an optional
   `AGENTS_CLOUD_TEST_S3_CA_FILE` (`:160-195`), and refuses a retention bucket
@@ -210,7 +210,7 @@ tests on a fake tree only; none has run on any host:
   Before (a), the machine stays `pending` until `publication-restore-abort`.
   See owner question Q4 and [SNP-56](../security/findings-register.md#snp-56).
   Four consequences shape A6 and A8b. Each names the node agent's behaviour
-  since [#932](https://github.com/ccycv/agents-cloud/pull/932) (SNP-56 (b)
+  since [#932](https://github.com/Shapehost/shapebox/pull/932) (SNP-56 (b)
   and (c)) or since SNP-56 (a); a node built before it behaves as the
   "Before" note says:
   - The cause is logged once, typed and without error text. Each failed pass

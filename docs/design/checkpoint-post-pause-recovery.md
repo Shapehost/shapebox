@@ -1,10 +1,10 @@
 # Recovery from a suspend that fails after Pause (design, CKP-105 follow-up)
 
 Status: **Accepted (owner decisions of 2026-12-05, recorded in §8). Slices S0 and S1
-implemented in [#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged); S2
-implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2); S3 implemented in
-[#982](https://github.com/ccycv/agents-cloud/pull/982) (§10.3, merged); S5 split, its first part S5a (host
-recognition of a settled abort) implemented in [#986](https://github.com/ccycv/agents-cloud/pull/986) (§10.4), its second part S5b (the
+implemented in [#850](https://github.com/Shapehost/shapebox/pull/850) (reviewed, merged); S2
+implemented in [#964](https://github.com/Shapehost/shapebox/pull/964) (§10.2); S3 implemented in
+[#982](https://github.com/Shapehost/shapebox/pull/982) (§10.3, merged); S5 split, its first part S5a (host
+recognition of a settled abort) implemented in [#986](https://github.com/Shapehost/shapebox/pull/986) (§10.4), its second part S5b (the
 platform operator's R4 residue disposal, delete only afterwards) in §10.5. S4 (the control-plane abort)
 implemented in §10.6, **disabled by default** behind `checkpoint_suspend_abort` until the S0(a)
 real-Firecracker evidence has run in a lab window.** S6 is not implemented.
@@ -767,7 +767,7 @@ The questions as they were asked:
 
 ### 10.1 S0 and S1
 
-[#850](https://github.com/ccycv/agents-cloud/pull/850) builds S0 and S1 on
+[#850](https://github.com/Shapehost/shapebox/pull/850) builds S0 and S1 on
 `codex/network-retention-integration` at `b70c904d`. It decides none of Q1–Q6.
 
 **S0** (test-only; nothing calls it):
@@ -824,7 +824,7 @@ The questions as they were asked:
 
 ### 10.2 S2
 
-[#964](https://github.com/ccycv/agents-cloud/pull/964) builds S2 on `codex/network-retention-integration` at `d5f993d2` (merged with `ca91ab36`), after the
+[#964](https://github.com/Shapehost/shapebox/pull/964) builds S2 on `codex/network-retention-integration` at `d5f993d2` (merged with `ca91ab36`), after the
 owner decisions of §8. It changes no guest and releases nothing.
 
 - **Helper.** `PersistentFleet.ProbeSuspendRecovery` (`internal/hostruntime/checkpoint_suspend_recovery_probe.go`)
@@ -886,7 +886,7 @@ owner decisions of §8. It changes no guest and releases nothing.
 
 ### 10.3 S3
 
-[#982](https://github.com/ccycv/agents-cloud/pull/982) builds S3 on
+[#982](https://github.com/Shapehost/shapebox/pull/982) builds S3 on
 `codex/network-retention-integration` at `4b79667b`. It is host-only, as §7 says: no migration,
 no CP route and no node delivery. Until S4 issues the command nothing reaches the abort, so the
 slice changes no running system.
@@ -953,7 +953,7 @@ acceptance of settled records. That is more than one reviewable PR, and only the
 blocks S4: until it lands, the reboot inventory, the teardown tools and older helpers all refuse an
 owner with a completed abort (§10.3). So S5 is split:
 
-- **S5a** ([#986](https://github.com/ccycv/agents-cloud/pull/986), this section): host recognition of a **settled abort** (intent, abort intent,
+- **S5a** ([#986](https://github.com/Shapehost/shapebox/pull/986), this section): host recognition of a **settled abort** (intent, abort intent,
   abort receipt) and the typed refusal of every unsettled suspend. It must land before or with S4.
 - **S5b** (§10.5): the R4 disposal `suspend-residue-dispose` and `.suspend-failed.json`, its
   platform-operator admission, audit, grant scope, migration and node delivery; delete accepting a
@@ -1022,9 +1022,9 @@ abort beside a collected history accepted by the collected verifier and refused 
 
 ### 10.5 S5b
 
-S5b ([#989](https://github.com/ccycv/agents-cloud/pull/989), this section) builds the second half of S5 as §10.4
-split it, on `codex/network-retention-integration` after S5a ([#986](https://github.com/ccycv/agents-cloud/pull/986)) and CKP-10 S1
-([#988](https://github.com/ccycv/agents-cloud/pull/988), migration `0093`) merged: the R4 residue disposal end to end, its
+S5b ([#989](https://github.com/Shapehost/shapebox/pull/989), this section) builds the second half of S5 as §10.4
+split it, on `codex/network-retention-integration` after S5a ([#986](https://github.com/Shapehost/shapebox/pull/986)) and CKP-10 S1
+([#988](https://github.com/Shapehost/shapebox/pull/988), migration `0093`) merged: the R4 residue disposal end to end, its
 platform-operator admission (Q6), and the recognition of a **settled failure** by the three
 consumers S5a taught the settled abort. Nothing returns the machine to service: it leaves by delete
 only.
@@ -1133,7 +1133,7 @@ only.
 
 ### 10.6 S4
 
-S4 ([#990](https://github.com/ccycv/agents-cloud/pull/990)) builds the control-plane abort of §4.1 and §4.3 on `codex/network-retention-integration` at
+S4 ([#990](https://github.com/Shapehost/shapebox/pull/990)) builds the control-plane abort of §4.1 and §4.3 on `codex/network-retention-integration` at
 `e4043325` (#986 merged), merged with the base at `e65da236` (#988). The owner decisions apply as worded: a project writer admits it (Q1);
 the failed suspend operation carries the tenant-visible reason (Q2); the tenant re-issues the
 suspend (Q5).
@@ -1150,7 +1150,7 @@ The tests enable it. An abort admitted while it was on stays `suspend_aborting`,
 if it is turned off; a receipt or refusal the node already holds is still accepted.
 
 - **Migration** `0094_checkpoint_suspend_abort.sql`: the next contiguous number at commit time,
-  after #988 took 0093 (proposed as 0093). S5b ([#989](https://github.com/ccycv/agents-cloud/pull/989))
+  after #988 took 0093 (proposed as 0093). S5b ([#989](https://github.com/Shapehost/shapebox/pull/989))
   also claims 0094; whichever merges second renumbers. States
   `suspend_aborting` (in `machine_checkpoint_active`) and `suspend_aborted` (terminal, not in it);
   columns `suspend_abort_operation_id` (unique, references `operations`), `suspend_abort_command`,
@@ -1226,7 +1226,7 @@ if it is turned off; a receipt or refusal the node already holds is still accept
   Review of #990: this fails closed (every hold stays, alert `ShapeboxCheckpointSuspendRecoveryRequired`)
   but leaves the checkpoint without a product exit, for every refusal class: the recorded observation
   stays the abortable one, so the probe is not issued again (it needs `suspending`) and the R4 disposal
-  of S5b ([#989](https://github.com/ccycv/agents-cloud/pull/989)), which admits an `owner_lost`
+  of S5b ([#989](https://github.com/Shapehost/shapebox/pull/989)), which admits an `owner_lost`
   observation only, does not take it. Accepted for a feature that is off by default and lab-only; S5b
   or S6 must admit a refused abort (at least `owner_lost`) before the key is turned on outside a lab.
   An admitted abort whose node is revoked or reports another generation before it settles is stuck

@@ -40,7 +40,7 @@ From the [plan, LW4 row](../lab-evidence-plan.md#group-a-release-n-on-lab02):
 
 **Do not open the LNX-18 or LNX-19 windows** (plan, LW4 prerequisites).
 A release without the N3 rules (owner decision 5 December 2026,
-[PR #865](https://github.com/ccycv/agents-cloud/pull/865)) refuses both, and
+[PR #865](https://github.com/Shapehost/shapebox/pull/865)) refuses both, and
 the host then stays fenced
 ([LNX-01, windows W1 and W2](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3)).
 Opening them on purpose on a release with N3 is a separate, later LW4

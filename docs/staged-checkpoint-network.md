@@ -77,7 +77,7 @@ The second phase integrates the trusted guest rebind and lifecycle receipts, inc
 
 The third phase validates real Linux namespaces and link gating on an isolated test target, then boots and restores a networked microVM. It must show that traffic cannot escape before rebind, a forced new slot is applied, peer/host/private denial still holds, guest RAM/process/boot identity persists, and every failure path drains only owned resources. Local host-gate tests alone do not establish these properties.
 
-The final sustained-network qualification uses an explicitly authorized isolated public endpoint and the [controlled network I/O fixture](network-io-fixture.md). Verify acknowledged payload continuity, expected reconnection, repeated checkpoint cycles, normal cleanup and unrelated application preservation. The endpoint prerequisite was delivered separately in [PR #125](https://github.com/ccycv/agents-cloud/pull/125): an isolated Hetzner witness passed outer-lab connectivity. That deployment does not provide microVM checkpoint evidence.
+The final sustained-network qualification uses an explicitly authorized isolated public endpoint and the [controlled network I/O fixture](network-io-fixture.md). Verify acknowledged payload continuity, expected reconnection, repeated checkpoint cycles, normal cleanup and unrelated application preservation. The endpoint prerequisite was delivered separately in [PR #125](https://github.com/Shapehost/shapebox/pull/125): an isolated Hetzner witness passed outer-lab connectivity. That deployment does not provide microVM checkpoint evidence.
 
 Initial validation, reported by the root coordinator on 15 November 2026:
 

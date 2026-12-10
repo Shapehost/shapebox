@@ -542,7 +542,7 @@ or unexplained guest traffic, not an internet blip. **Inspect the host first**
 run `qualification-recover` only once you know the cause. The stray-drop
 residual this retry made more likely is
 [SEC-59](../security/findings-register.md#sec-59), fixed in releases built
-from the integration branch after [#894](https://github.com/ccycv/agents-cloud/pull/894)
+from the integration branch after [#894](https://github.com/Shapehost/shapebox/pull/894)
 (each deny probe proves its own drop); REV_S5 still has it, so keep the
 opt-in off there.
 
@@ -1008,7 +1008,7 @@ start limit:
 - for a refusal, with `node agent failed: control-plane request failed`;
 - for an unusable receipt, with `node agent failed: invalid persisted
   qualification progress` on the same generation. After a generation change,
-  a release with [PR #596](https://github.com/ccycv/agents-cloud/pull/596)
+  a release with [PR #596](https://github.com/Shapehost/shapebox/pull/596)
   reports the previous-generation reason and stays up;
 - for a malformed challenge (REV_S3 too), with `node agent failed: invalid
   persisted qualification progress`. If the same process saved any other state
@@ -1064,7 +1064,7 @@ New placements skip the node (`internal/machines/admission.go`). Suspend
 (`internal/machines/checkpoint.go`), checkpoint resume and cold checkpoint
 recovery also refuse a node in maintenance.
 A drain-only mode exists in source since
-[PR #368](https://github.com/ccycv/agents-cloud/pull/368) (migration
+[PR #368](https://github.com/Shapehost/shapebox/pull/368) (migration
 `0061_node_drain_mode`): `shapebox user node-maintenance-set --node N --from X --to Y`
 moves a node `active→draining`, `active→cordoned`, `draining→cordoned` or
 `cordoned→draining`. While `draining`, machines already on the node can still
@@ -1318,7 +1318,7 @@ the original file back while the node is revoked. The same holds for a
 - Execution signing key: the control plane signs runtime grants with
   `execution_signing_key_file`. Each node's runtime trust document pins one
   current public key and, since
-  [PR #368](https://github.com/ccycv/agents-cloud/pull/368), up to four
+  [PR #368](https://github.com/Shapehost/shapebox/pull/368), up to four
   `retired_public_keys` for verification only, selected by the grant's `key_id`. After a *scheduled* replacement, list the replaced public
   key in the control-plane field `execution_retired_public_keys` (unpadded
   base64url Ed25519, at most four, distinct from the current key). Those keys

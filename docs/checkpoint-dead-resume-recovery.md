@@ -55,7 +55,7 @@ At that historical checkpoint these broader gates were open. Bounded idle/wake a
 
 ## Validation ledger
 
-[PR110](https://github.com/ccycv/agents-cloud/pull/110) is a draft stacked on PR109. Source `19d942` received exact-source review with no blocking findings; this is not runtime qualification. Linux delivery verified 1064 source hashes. Actual checkpoint race tests passed in 15.941s and localhelper tests passed in 7.033s.
+[PR110](https://github.com/Shapehost/shapebox/pull/110) is a draft stacked on PR109. Source `19d942` received exact-source review with no blocking findings; this is not runtime qualification. Linux delivery verified 1064 source hashes. Actual checkpoint race tests passed in 15.941s and localhelper tests passed in 7.033s.
 
 The full Linux hostruntime run failed after 29.271s: three new recovery fixture cases lacked required protected artifacts, and three existing cases selected a fixture parent through HOME in the HOME-less execution environment. These failed cases remain evidence; fixture corrections are in progress without weakening production ownership checks. No binary build or maintenance execution followed this failed preflight. At that checkpoint corrected Linux validation and maintenance were pending; their later results follow. Fresh ACK-fault acceptance remains pending.
 

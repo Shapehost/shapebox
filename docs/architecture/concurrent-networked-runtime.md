@@ -1,6 +1,6 @@
 # Concurrent persistent networked runtimes — acceptance contract
 
-Branch `codex/concurrent-networked-runtime` follows [PR #37](https://github.com/ccycv/agents-cloud/pull/37), merged `b15ba0b`, reviewed `d11612c`. The target is two concurrent persistent Linux guests with restricted networking. Final product-path run `service-split-d8c326387dbc` passed cleanup and249 matching hashes; the [report](../reports/m2-concurrent-networked-runtime-2026-11-11.md) records the bounded two-guest qualification.
+Branch `codex/concurrent-networked-runtime` follows [PR #37](https://github.com/Shapehost/shapebox/pull/37), merged `b15ba0b`, reviewed `d11612c`. The target is two concurrent persistent Linux guests with restricted networking. Final product-path run `service-split-d8c326387dbc` passed cleanup and249 matching hashes; the [report](../reports/m2-concurrent-networked-runtime-2026-11-11.md) records the bounded two-guest qualification.
 
 ## Allocation and authority
 

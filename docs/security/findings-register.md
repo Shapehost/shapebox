@@ -532,7 +532,7 @@ or authority defects caught in review:
 Grouped by milestone and component. Within a group, rows are ordered by status
 (open, needs-lab-evidence, accepted-risk-proposed, fixed), then by severity; rows accepted or closed on 2026-12-05 keep their earlier place.
 Evidence paths are relative to the repository root; `#N` is a PR in
-`ccycv/agents-cloud`.
+`Shapehost/shapebox` (formerly `ccycv/agents-cloud`; the old `/pull/N` links redirect).
 
 ### SEC — M7-03 security: threat model, authorization, limits, guest isolation
 
