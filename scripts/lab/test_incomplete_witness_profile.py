@@ -152,4 +152,22 @@ class ProfileTests(unittest.TestCase):
                 with patch.object(prepare.secrets,'token_hex') as random,self.assertRaises(ValueError):run(root/'refused')
                 random.assert_not_called();self.assertFalse((root/'refused').exists())
 
+class OriginalDirectoryTests(unittest.TestCase):
+    """The registry stores no account name: the directory is resolved under the invoking account's home."""
+    REGISTRY=Path(__file__).with_name('network_incomplete_profiles.json')
+    def test_directory_resolves_under_password_database_home_not_environment(self):
+        import pwd
+        home=Path(pwd.getpwuid(os.geteuid()).pw_dir)
+        with patch.dict(os.environ,{'HOME':'/nonexistent/environment-home'}):p=load('7d0')
+        self.assertEqual(p.data['original_directory'],str(home/'.local/share/agents-cloud-network-run-7d0b22c6'))
+        self.assertEqual(json.loads(self.REGISTRY.read_bytes())['7d0']['original_directory'],'$HOME/.local/share/agents-cloud-network-run-7d0b22c6')
+        from types import SimpleNamespace
+        with patch('network_incomplete_profile.pwd.getpwuid',return_value=SimpleNamespace(pw_dir='/srv/operator')):q=load('7d0')
+        self.assertEqual(q.data['original_directory'],'/srv/operator/.local/share/agents-cloud-network-run-7d0b22c6')
+    def test_registry_directory_must_be_home_relative(self):
+        raw=json.loads(self.REGISTRY.read_bytes())
+        for bad in ('/srv/operator/.local/share/run','$HOME','$HOME/','$HOME/../x','$HOME/a/../b','~/x','relative/x','$HOME/a b',7):
+            value=copy.deepcopy(raw);value['7d0']['original_directory']=bad
+            with self.subTest(bad=bad),patch.object(Path,'read_bytes',return_value=json.dumps(value).encode()),self.assertRaises(ValueError):load('7d0')
+
 if __name__=='__main__':unittest.main()

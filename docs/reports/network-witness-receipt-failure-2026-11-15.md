@@ -8,7 +8,7 @@ zero completed network/disk cycles. Root separately reported141 witness exchange
 This is traffic evidence only; no checkpoint/restore cycle is credited.
 
 The immutable original report is retained at
-`/Users/cristian/.local/share/agents-cloud-network-final-b31c215-mlzbjblb/result-e604b665fb5a.json`,
+`/Users/<user>/.local/share/agents-cloud-network-final-b31c215-mlzbjblb/result-e604b665fb5a.json`,
 SHA256 `a8f0a4adb5462b062096cc59b7f13b3ae1c254287370d931dbbe1fcfddc19bc0`.
 Its final CP capture is complete. `cleanup_verified=false` and
 `retained_for_recovery=true`; cleanup failed separately with

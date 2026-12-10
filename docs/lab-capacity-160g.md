@@ -35,7 +35,7 @@ service fixture's complete pre-provisioning checks passed. Parent running
 containers, running services, normalized firewall and VM UUID matched the
 pre-run baseline. Retained disks and recovery roots were not removed.
 
-Private evidence: `/Users/cristian/.local/share/agents-cloud-lab-grow-160g-t8volbg6`,
+Private evidence: `$HOME/.local/share/agents-cloud-lab-grow-160g-t8volbg6`,
 including the capacity plan, original domain XML, parent/guest command results
 and preservation comparison. No credentials are stored in this document.
 

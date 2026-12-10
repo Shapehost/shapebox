@@ -51,7 +51,7 @@ top-level tests without skips, including the complete captured mount table and
 identity-refusal readiness paths. The executed test binary SHA-256 was
 `f345e104577f801155989e580d7c211e7f332e7ef73b8e5191c542e7c3dc85cc`.
 Private evidence is retained at
-`/Users/cristian/.local/share/agents-cloud-readiness-2180259-6xe8t_33`
+`$HOME/.local/share/agents-cloud-readiness-2180259-6xe8t_33`
 (`linux-root.log` and `result.json`); the result records exit 0, removal of the
 owned test container and preservation of the original containers. This supersedes
 the pending Linux regression statement above. It does not qualify an actual
@@ -65,7 +65,7 @@ terminated with exit 1 and `Product Android readiness deadline exceeded` after
 1034.960953 seconds. Its harness reports `passed=false` and
 `cleanup_verified=true`; parent containers, services, firewall hash/normalization
 and VM UUID matched the pre-run baseline. Private evidence is retained at
-`/Users/cristian/.local/share/agents-cloud-android-cold-6bf8778-kphp_obf`, including
+`$HOME/.local/share/agents-cloud-android-cold-6bf8778-kphp_obf`, including
 `qga-state.json`, `terminal-report.log`, `startup-followup.log`,
 `live-startup-observation.json` and the parent before/after records.
 

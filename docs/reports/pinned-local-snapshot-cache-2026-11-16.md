@@ -41,6 +41,6 @@ passed with an advertised but unavailable compressed alternative. The fixture us
 an isolated dpkg database to avoid native-architecture package dependencies.
 
 Private observed-output transcription, exact command and tested source hashes:
-`/Users/cristian/.local/share/agents-cloud-tools/local-snapshot-apt-validation-frz387no`. The transcription references tool result32198c and is not
+`/Users/<user>/.local/share/agents-cloud-tools/local-snapshot-apt-validation-frz387no`. The transcription references tool result32198c and is not
 misrepresented as a second execution. No new remote action was performed by this
 source task. Ubuntu Base still uses its unchanged online authenticated acquisition.

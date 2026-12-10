@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime,timezone
 from pathlib import Path
 from types import MappingProxyType
-import os
+import os,pwd
 import re
 import stat
 import plan_failed_network_witness_retirement as legacy
@@ -143,7 +143,7 @@ def load(name):
     require(legacy.hexvalue(p['run_id'],32) and legacy.hexvalue(p['report_sha256'],64) and legacy.hexvalue(p['endpoint_unit_sha256'],64))
     require(re.fullmatch('service-split-[0-9a-f]{12}',p['report_id']) is not None)
     require(all(type(p[k]) is int and p[k]>0 for k in ('qga_pid','runner_pid','minimum_sequence')))
-    require(0<p['minimum_sequence']<=200000 and Path(p['original_directory']).is_absolute())
+    home,rel=Path(pwd.getpwuid(os.geteuid()).pw_dir),p['original_directory'];require(type(rel) is str and re.fullmatch(r'\$HOME(/[A-Za-z0-9._-]+)+',rel) is not None and '..' not in Path(rel).parts and home.is_absolute());p['original_directory']=str(home/rel[6:]);require(0<p['minimum_sequence']<=200000 and Path(p['original_directory']).is_absolute())  # Under the invoking account's home (password database, never $HOME from the environment).
     require(p['absent']==['controller/acceptance.json','controller/failure.json','controller/clocks-after.json','controller/clock-error.json','controller/clock-final-error.json','controller-exit.json'])
     require(p['name']==name and p['controller_outcome']=='incomplete_no_final_receipt')
     require(len(p['artifacts'])==16 and len({a['name'] for a in p['artifacts']})==16)

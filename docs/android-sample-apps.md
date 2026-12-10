@@ -99,10 +99,10 @@ archives added and pinned by hash. That image is not part of this change.
 
 ```sh
 python3 scripts/lab/build_android_sample_apks.py \
-  --sdk /Users/cristian/Library/Android/sdk \
-  --jdk /Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10 \
-  --ndk /Users/cristian/Library/Android/sdk/ndk/27.1.12297006 \
-  --kotlinc /Users/cristian/.local/share/kotlinc-2.4.21/kotlinc \
+  --sdk $HOME/Library/Android/sdk \
+  --jdk $HOME/.local/share/mise/installs/java/temurin-17.0.19+10 \
+  --ndk $HOME/Library/Android/sdk/ndk/27.1.12297006 \
+  --kotlinc $HOME/.local/share/kotlinc-2.4.21/kotlinc \
   --output <new-private-output-directory>
 (cd scripts/lab && python3 -m unittest -v test_build_android_sample_apks.py)
 ```
@@ -119,7 +119,7 @@ earlier fixtures, each build signs with a new disposable key, so the signed
 A later build cannot update an earlier installation.
 
 Two builds of builder `006f293c…` (`build-a` and `build-b`), retained under
-`/Users/cristian/.local/share/agents-cloud-m6-samples/`, had identical
+`$HOME/.local/share/agents-cloud-m6-samples/`, had identical
 payloads. `build-a` is the pinned set:
 
 | APK | Bytes | Signed APK SHA-256 (build-a, pinned) | Payload SHA-256 (both builds) |
