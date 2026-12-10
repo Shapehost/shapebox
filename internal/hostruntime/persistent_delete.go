@@ -203,9 +203,10 @@ func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, comman
 // retainedCount releases admission headroom only for durable, validated deletion
 // receipts. An interrupted deletion must be explicitly resumed before new starts.
 // The deletion journal is read below the workspace pinned by path (SEC-90
-// slice 5b): the operations that hold the owner lock (Start, Restart) call
-// retainedCountAt below the workspace they pinned from it, and the only
-// other product caller (fleetLegacyClear) holds no lock.
+// slice 5b). The product callers read below a workspace they pinned
+// themselves (retainedCountAt): Start and Restart from the owner lock they
+// hold, fleetLegacyClear from the one its caller holds (or by path, once,
+// in NewPersistentFleet).
 func (m *PersistentManager) retainedCount(history map[string]PersistentStatus) (int, error) {
 	root, e := pinPersistentWorkspace(nil, m.p.Workspace)
 	if os.IsNotExist(e) {
