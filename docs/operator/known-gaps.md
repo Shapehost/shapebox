@@ -52,7 +52,7 @@ record.
 | Gap | Evidence |
 | --- | --- |
 | Execution-key rotation is unqualified. Since [PR #368](https://github.com/Shapehost/shapebox/pull/368) (`15f485d3`), the helper runtime trust accepts `retired_public_keys` (at most four, verification only) and picks the key named by each grant's `key_id`, so the cut-over itself needs no helper restart. Staging the retired key still needs one helper restart before the rotation, side-effecting helper operations re-verify retained records only under the current request's key (mixed-key history fails closed), no product command performs the rotation, and the rotation drill has not run on an installed node. | `internal/serviceinstall/runtime_config.go`, `internal/machines/execution_key_rotation.go`, [resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation) |
-| No node CA or execution-key rotation feature ([OPS-05](../security/findings-register.md#ops-05) K2–K8). A fenced restore now gives the target fresh keys (K1); after a takeover the restored installation still holds the source's keys. Before a node CA expires, the only path is the interim, undrilled [node CA replacement](../runbooks/node-ca-replacement.md) (OPS-36): re-enroll every node under a new CA. | [disaster recovery](../runbooks/disaster-recovery.md#identity-fencing-and-nodes) |
+| Authority-key rotation is incomplete ([OPS-05](../security/findings-register.md#ops-05)). A rolling node CA rotation exists for nodes that run a K3 agent (`shapebox node trust-stage`, then `shapebox user node-ca-rotation stage`, `cutover` and `retire`; [node CA rotation](nodes.md#node-ca-rotation)), but it has not been drilled on installed nodes, the installer does not record a staged trust set (INS-01 U3a), and pre-K3 nodes block the cut-over until they are upgraded, excluded or revoked. For those, and for a CA that expires before its nodes run a K3 agent, the path is the interim [node CA replacement](../runbooks/node-ca-replacement.md) (OPS-36): re-enroll every node under a new CA. No command rotates the execution signing key (row above). A fenced restore gives the target fresh keys (K1); after a takeover the restored installation still holds the source's keys. | [disaster recovery](../runbooks/disaster-recovery.md#identity-fencing-and-nodes), [nodes](nodes.md#node-ca-rotation) |
 | Development TLS certificates (30 days) are not rotated, and the initializer cannot renew them. | [Compose](../control-plane-compose.md) |
 
 ## Uninstall
@@ -61,7 +61,7 @@ record.
 | --- | --- |
 | No product uninstall for either installer front end. It does not remove units, configuration, releases, journals or node state. | [uninstall](uninstall.md) |
 | Forwarding rollback (`network-recover`) works only within the same boot. | [managed forwarding](../architecture/managed-ipv4-forwarding.md) |
-| The only teardown tools that exist are one-run lab tools pinned to specific hosts. | [d03d teardown](../runbooks/retained-d03-installation-teardown.md) |
+| Besides the read-only [`shapebox node teardown-plan`](node-teardown-plan.md) and [`teardown-apply`](node-teardown-apply.md), which is refused for anything but a lab drill until human question Q4 is decided, the teardown tools that exist are one-run lab tools pinned to specific hosts. | [d03d teardown](../runbooks/retained-d03-installation-teardown.md) |
 
 ## Snapshot publications
 

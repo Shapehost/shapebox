@@ -2,9 +2,9 @@
 
 Status: DRAFT. This is CKP-02 slice T3 of the
 [failed-installation teardown design](../design/failed-installation-teardown.md).
-**Lab drills only.** Human question Q4 is not decided yet: may a reviewed decision
-record stand in for a control-plane readiness statement on production nodes? Until
-it is, `teardown-apply` takes only a decision record with `"use": "lab_drill"`. It
+**Lab drills only.** Human question Q4 asks whether a reviewed decision record may stand in for
+a control-plane readiness statement on production nodes. The owner took the proposal on 2026-12-05
+([decisions brief](../decisions-brief.md) U3), but the code still takes only `"use": "lab_drill"`. It
 refuses every other value with `decision_production_use_refused`, and every receipt
 reports `cp_unverified`. The command cannot tell a lab host from a production host:
 `"use": "lab_drill"` is the operator's attestation in the reviewed record, so writing it

@@ -6,8 +6,8 @@ anything, on success or on failure. This page states what exists so an operator
 can take a node out of service without stranding tenant state.
 The read-only [node teardown plan](node-teardown-plan.md) lists what a teardown
 of one installation acts on. [Teardown apply](node-teardown-apply.md) archives a
-drained failed installation from a reviewed plan, but for **lab drills only** until
-human question Q4 is decided. It is not a production uninstall.
+drained failed installation from a reviewed plan, but the code accepts **lab drills only**
+(human question Q4, [apply](node-teardown-apply.md)). It is not a production uninstall.
 
 ## Order: typed workload teardown first
 
