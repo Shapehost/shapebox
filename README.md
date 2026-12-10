@@ -255,8 +255,9 @@ manifest (`.manifest.json`), a raw Ed25519 signature (`.manifest.sig`) and a
 standalone copy of the CLI (`.shapebox`). The manifest uses **format 4** (product
 `shapebox`, signature domain `shapebox/release-manifest/v1`) and lists every file
 with its size and SHA-256: five binaries, one SPDX SBOM per binary, `LICENSE`,
-`NOTICE`, `THIRD_PARTY_NOTICES`, and the control-plane service unit and account
-file.
+`NOTICE`, `THIRD_PARTY_NOTICES`, and four reviewed text files for the control
+plane: its service unit, the scheduled-backup service and timer units, and the
+account file. A release can also carry a compatibility record.
 
 Verification has two steps (shown under [Installing](#installing)):
 
