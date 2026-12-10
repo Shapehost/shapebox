@@ -8,7 +8,24 @@ virtualization devices. Runner-level Docker jobs perform the guard inside the
 same container as their tests; GitHub-hosted VMs can expose virtual DRM on the
 outer host, which is not passed into those containers.
 
-## Routing and cost bounds
+## Status: GitHub-hosted routing (2026-12-10)
+
+The repository became public on 2026-12-10, and `AGENTS_CLOUD_CI_PILOT_ENABLED`
+is `false`. Every regular CI job runs on a GitHub-hosted `ubuntu-24.04` runner,
+free for a public repository ([where it runs](ci.md#where-it-runs)).
+
+- The lab runner `agents-cloud-lab-1` serves only the dispatch-only
+  `CI infrastructure acceptance` job (`pilot-acceptance`, below). Only a manual
+  dispatch by the owner with `pilot_check` other than `normal` starts it; no
+  pull request, push or fork reaches the lab.
+- The Hetzner overflow no longer receives jobs. No regular job carries the
+  self-hosted labels, and the forced-cloud acceptance (`pilot_target=cloud`)
+  is not used.
+
+The rest of this page describes the pilot as built. Its routing applies again
+only if the owner sets the variable back to `true`.
+
+## Routing and cost bounds (pilot enabled)
 
 Set `AGENTS_CLOUD_CI_PILOT_ENABLED=true` only after acceptance. Jobs authored and
 triggered by `ccycv`, with same-repository code, use `agents-cloud-cpu-pilot`.

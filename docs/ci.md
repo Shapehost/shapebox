@@ -19,12 +19,28 @@ are never cancelled or replaced: GitHub replaces a *pending* run in a shared
 group even without `cancel-in-progress`, so one group per branch would drop the
 run of a commit pushed while an earlier run was still going.
 
+## Where it runs
+
+Every regular job runs on a GitHub-hosted `ubuntu-24.04` runner. The repository
+is public (since 2026-12-10), so these runners cost no Actions minutes, and
+the twelve jobs of a run start in parallel; a run takes about 25 minutes,
+set by its two longest jobs.
+
+The repository variable `AGENTS_CLOUD_CI_PILOT_ENABLED` is `false`, so no
+regular job is routed to the self-hosted [lab-first pilot](ci-lab-hetzner.md).
+The lab runner serves only the dispatch-only `CI infrastructure acceptance`
+job (`pilot-acceptance`), which runs only for a manual dispatch with
+`pilot_check` other than `normal`, started by the owner; a pull request, a push
+or a fork cannot reach it. The Hetzner overflow workers no longer receive jobs.
+
 ## Ground rules
 
 - `permissions: contents: read` for the whole workflow. No job gets a token
   with write scope, and checkout does not keep its credentials
   (`persist-credentials: false`).
-- No secrets, no deploy, publish or release steps, with [bounded lab-first runners](ci-lab-hetzner.md) for trusted-owner jobs.
+- No secrets, no deploy, publish or release steps. Regular jobs run on
+  GitHub-hosted runners; only the dispatch-only acceptance job uses the
+  [lab runner](ci-lab-hetzner.md) ([where it runs](#where-it-runs)).
   The PostgreSQL password in the workflow is a fixed value for a throwaway
   service container that exists only for one job; it is not a secret.
 - Every action is pinned by commit SHA (the tag is in a comment), and every
@@ -59,8 +75,8 @@ commands passed on the lab host:
 
 ## Jobs
 
-The jobs may run in parallel when capacity is available; the single isolated lab
-slot serializes its jobs, with bounded cloud overflow. The lab times below are from the lab-host runner
+All jobs run in parallel on GitHub-hosted runners ([where it runs](#where-it-runs)).
+The lab times below are from the lab-host runner
 with `GOMAXPROCS=2` and `-p 2`, close to a 2-vCPU hosted runner, with a warm
 build cache. The hosted times are wall times of the whole job on
 `ubuntu-24.04`, including container start, checkout, cache restore and the build.
@@ -178,12 +194,26 @@ LABCI_PG=1 labci-run.sh ci-pg 'export GOTOOLCHAIN=local; go test -tags integrati
 docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color .github/workflows/ci.yml
 ```
 
+## Public repository
+
+The repository moved to `Shapehost/shapebox` and became public on 2026-12-10.
+These repository settings are on since then:
+
+| Setting | Value | Effect |
+| --- | --- | --- |
+| Private vulnerability reporting | enabled | The channel [SECURITY.md](../SECURITY.md) names: the **Report a vulnerability** button on the Security tab |
+| Actions: approval for fork pull request workflows | `all_external_contributors` | A workflow run for a pull request from any outside contributor waits for a maintainer's approval, not only a first-time contributor's |
+
+A fork pull request's run gets a read-only token and no secrets; this workflow
+uses none in any case. Run logs and artifacts are public too: a test must
+never print a secret, a credential path's contents or private evidence.
+
 ## Enabling required checks and branch protection (human step)
 
 The workflow runs as soon as it is on a base branch, but nothing requires it,
 and both base branches are unprotected. These are repository settings that only
-an owner or admin can change. The repository is private, so hosted runs use the
-account's Actions minutes: one run is twelve jobs.
+an owner or admin can change. The repository is public, so hosted runs use no
+Actions minutes; one run is twelve jobs.
 
 The owner decided on 2026-12-05 (decisions brief G1, GOV-01): the fast jobs are
 required, the long jobs stay optional, and `main` and the integration branch
