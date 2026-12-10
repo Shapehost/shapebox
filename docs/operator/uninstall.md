@@ -6,8 +6,8 @@ anything, on success or on failure. This page states what exists so an operator
 can take a node out of service without stranding tenant state.
 The read-only [node teardown plan](node-teardown-plan.md) lists what a teardown
 of one installation acts on. [Teardown apply](node-teardown-apply.md) archives a
-drained failed installation from a reviewed plan, but for **lab drills only** until
-human question Q4 is decided. It is not a production uninstall.
+drained failed installation from a reviewed plan, but the code accepts **lab drills only**
+(human question Q4, [apply](node-teardown-apply.md)). It is not a production uninstall.
 
 ## Order: typed workload teardown first
 
@@ -79,7 +79,7 @@ teardowns that have run did not delete anything. They are one-run, host-pinned
 tools that archive every path into root-only anchors with
 `renameat2(RENAME_NOREPLACE)` and keep inodes and bytes. Examples are
 [retained d03d installation teardown](../runbooks/retained-d03-installation-teardown.md),
-[lab02 M3 installation teardown](../runbooks/m3-lab02-teardown.md) (reviewed, not yet run)
+[lab02 M3 installation teardown](../runbooks/m3-lab02-teardown.md) (applied 19 Nov., [report](../reports/m3-lab02-fresh-teardown-2026-11-19.md))
 and [e604 archive recovery](../retained-e604-archive-recovery.md). They show the
 safety checks a product uninstall would need: drained workspace, forwarding
 rolled back, no owned processes, mounts or firewall rules, an exact allowlist, and

@@ -1,6 +1,6 @@
 # Opt-in managed IPv4 forwarding
 
-Implementation is pending validation. No installation, reboot or networking result is claimed by this document.
+Implemented in `internal/serviceinstall/forwarding.go` (PR #49). Run `service-split-d48583222529` passed opt-in apply/replay, isolated-VM reboot, restricted guest networking and explicit recovery ([report](../reports/m1-managed-ipv4-forwarding-2026-11-13.md)); that is a bounded nested-lab result, not production acceptance.
 
 Split-service configuration accepts `managed_ipv4_forwarding: true`; omission/false keeps existing plan fields and unit rendering unchanged and performs no network mutation. The opt-in plan captures the current boot, network namespace, interface identities and bounded IPv4 configuration values. Apply rechecks that snapshot before writing installation files and refuses foreign network units, drop-ins or journal paths.
 

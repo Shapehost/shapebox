@@ -78,7 +78,7 @@ Never stop or recreate another project's active runner.
 Run `deploy/ci-runner/provision-lab.sh` as root on that verified parent. It
 refuses existing VM names/directories, checks the pinned pristine Ubuntu image,
 and reserves a full 64 GiB disk while retaining at least 100 GiB free. It never
-modifies either existing Agents Cloud development VM. Resource bounds:
+modifies the existing lab VMs (`agents-cloud-m0-01`, `agents-cloud-m0-02`). Resource bounds:
 
 - 4 vCPUs, a four-CPU quota and CPU shares 256.
 - 8 GiB guest RAM, no guest swap; 9 GiB parent hard limit including QEMU

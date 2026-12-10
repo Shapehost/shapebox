@@ -1,6 +1,6 @@
 # Inventory agent and root helper service separation
 
-This increment is in implementation. Service behavior is not yet qualified by an installed-system runtime test. It extends fresh installation only; migration of the earlier root inventory service is a separate workflow.
+Implemented in `internal/serviceinstall` (`shapebox node service-plan` / `service-apply`) and used for the lab02 installations of M3 and M5 ([tracker](../implementation-tracker.md)); no production installation is qualified. It extends fresh installation only; migration of the earlier root inventory service is a separate workflow.
 
 The installer targets a preprovisioned `agents-cloud` account with UID/GID 61002 and uses an owned install journal to install two units. The inventory agent runs unprivileged; the helper remains root and authenticates the exact configured peer UID. Account provisioning is a prerequisite, not implicit permission to reuse or modify an existing account. The isolated lab may create its scoped account only after checking absence and conflicts.
 

@@ -443,8 +443,8 @@ typed refusal (`POST /v1/nodes/publications/cancellation-refused`, reason
 - A plan names at most 1,024 other publications in the project (as before);
   a larger project keeps its tombstones uncollected.
 - The control plane records which nodes hold which destination credentials
-  ([credential holders](#credential-holders)), but does not yet enforce the
-  record: the target node's report at hand-out is still the only check.
+  ([credential holders](#credential-holders)). It enforces the record only with
+  the opt-in `"enforce"` ([enforcement](#enforcement)); by default the node's report is the only check.
 - Lifetime counts (SNP-33): the control plane admits at most 1,024
   publications per node and per project, counting every row ever admitted,
   and the node helper keeps at most 1,024 export references, released ones

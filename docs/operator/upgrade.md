@@ -645,10 +645,10 @@ adds the helper routes `checkpoints/suspend-abort` and
 `linux_checkpoint_suspend_abort`, and two helper journal records beside a
 retained suspend intent, `<suspend>.suspend-abort-intent.json` and
 `<suspend>.suspend-aborted.json`. No migration and no control-plane change:
-until slice S4 no control plane issues the command, so an upgraded helper
-behaves as before. Downgrade: once a helper has written either record, an
-older helper refuses that owner's checkpoint journal (it knows neither name),
-and so does the reboot inventory until slice S5a accepts the settled records.
+only an S4 control plane with `checkpoint_suspend_abort` on issues the command
+(below), so otherwise an upgraded helper behaves as before. Downgrade: once a helper has
+written either record, an older helper refuses that owner's checkpoint journal (it knows
+neither name), and so does a reboot inventory older than slice S5a, which accepts the settled records.
 
 Migration `0093` (checkpoint damage diagnosis, register
 [CKP-10](../security/findings-register.md#ckp-10) slice S1,
