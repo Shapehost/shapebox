@@ -61,7 +61,7 @@ record.
 | --- | --- |
 | No product uninstall for either installer front end. It does not remove units, configuration, releases, journals or node state. | [uninstall](uninstall.md) |
 | Forwarding rollback (`network-recover`) works only within the same boot. | [managed forwarding](../architecture/managed-ipv4-forwarding.md) |
-| Besides the read-only [`shapebox node teardown-plan`](node-teardown-plan.md) and [`teardown-apply`](node-teardown-apply.md), which is refused for anything but a lab drill until human question Q4 is decided, the teardown tools that exist are one-run lab tools pinned to specific hosts. | [d03d teardown](../runbooks/retained-d03-installation-teardown.md) |
+| Besides the read-only [`shapebox node teardown-plan`](node-teardown-plan.md) and [`teardown-apply`](node-teardown-apply.md), which the code refuses for anything but a lab drill (human question Q4 is answered, but production use is not built), the teardown tools that exist are one-run lab tools pinned to specific hosts. | [d03d teardown](../runbooks/retained-d03-installation-teardown.md) |
 
 ## Snapshot publications
 
