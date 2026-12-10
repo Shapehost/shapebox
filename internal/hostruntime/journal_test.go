@@ -21,6 +21,11 @@ func (f *fakeRunner) Run(context.Context, Profile, string) (Evidence, error) {
 }
 func fixture(t *testing.T) (Profile, *fakeRunner) {
 	t.Helper()
+	// SEC-90 slice 5a: the operations journal checks its pinned workspace on
+	// the descriptor as validateProfile checks it by path (root-owned).
+	if os.Geteuid() != 0 {
+		t.Skip("the smoke operations journal requires a root-owned workspace")
+	}
 	p := Profile{Version: 1, Workspace: t.TempDir(), UID: 61001, GID: 61001}
 	for _, a := range []*Artifact{&p.Firecracker, &p.Jailer, &p.Kernel, &p.RootFS, &p.DataDisk} {
 		a.SHA256 = profileHash(Profile{})

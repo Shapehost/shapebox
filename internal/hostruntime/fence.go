@@ -56,19 +56,29 @@ func fence(ctx context.Context, p Profile, id string, residue func(Profile) erro
 	if e := recoveryAdmissionFence(p); e != nil {
 		return empty, e
 	}
-	dir := filepath.Join(p.Workspace, "operations")
-	_, e = os.Lstat(dir)
+	if operationsWorkspaceLockedHook != nil {
+		operationsWorkspaceLockedHook()
+	}
+	// SEC-90: the journal is checked, read, created and written below the
+	// workspace this call pinned and locked (operations_journal.go).
+	root, e := pinOperationsWorkspace(fd, p.Workspace)
+	if e != nil {
+		return empty, e
+	}
+	defer root.Close()
+	dir, e := openOperationsJournal(root)
 	missing := os.IsNotExist(e)
 	if e != nil && !missing {
 		return empty, ErrRecoveryRequired
 	}
 	if !missing {
-		journal, e := scanJournal(ctx, dir, false, true, journalScopeOf(p))
+		defer dir.Close()
+		journal, e := scanJournalAt(ctx, dir, false, true, journalScopeOf(p))
 		if e != nil {
 			return empty, e
 		}
 		if f, ok := journal.Fences[id]; ok {
-			if e = syncDir(dir); e != nil {
+			if e = syncJournalDir(dir); e != nil {
 				return empty, e
 			}
 			return f, nil
@@ -84,15 +94,19 @@ func fence(ctx context.Context, p Profile, id string, residue func(Profile) erro
 		return empty, e
 	}
 	if missing {
-		if e = os.Mkdir(dir, 0700); e != nil {
+		if e = mkdirJournalAt(root, operationsJournalName); e != nil {
 			return empty, e
 		}
-		if e = syncDir(p.Workspace); e != nil {
+		if e = syncJournalDir(root); e != nil {
 			return empty, e
 		}
+		if dir, e = openOperationsJournal(root); e != nil {
+			return empty, ErrRecoveryRequired
+		}
+		defer dir.Close()
 	}
 	f := FenceReceipt{Version: 1, Scope: "linux_smoke_fence", OperationID: id, ProfileSHA256: profileHash(p), CreatedAt: time.Now().UTC()}
-	if e = writeExclusive(dir, id+".fence.json", f); e != nil {
+	if e = writeExclusiveAt(dir, id+".fence.json", f); e != nil {
 		return empty, e
 	}
 	return f, nil

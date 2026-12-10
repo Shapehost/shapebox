@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -65,17 +64,28 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 		return empty, ErrInvalid
 	}
 	generationHash := generation.hash()
-	dir := filepath.Join(p.Workspace, "operations")
+	// SEC-90: the journal is created, read and written below the workspace
+	// this call pinned and locked (operations_journal.go).
+	root, e := pinOperationsWorkspace(fd, p.Workspace)
+	if e != nil {
+		return empty, e
+	}
+	defer root.Close()
 	created := false
-	if e = os.Mkdir(dir, 0700); e == nil {
+	if e = mkdirJournalAt(root, operationsJournalName); e == nil {
 		created = true
-		if e = syncDir(p.Workspace); e != nil {
+		if e = syncJournalDir(root); e != nil {
 			return empty, e
 		}
 	} else if !os.IsExist(e) {
 		return empty, e
 	}
-	journal, e := scanJournal(ctx, dir, created, true, journalScopeOf(p))
+	dir, e := openOperationsJournal(root)
+	if e != nil {
+		return empty, ErrRecoveryRequired
+	}
+	defer dir.Close()
+	journal, e := scanJournalAt(ctx, dir, created, true, journalScopeOf(p))
 	if e != nil {
 		return empty, e
 	}
@@ -90,13 +100,13 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 		if r.Version != 2 || r.GenerationSHA256 != generationHash {
 			return empty, ErrGenerationConflict
 		}
-		if e = syncDir(dir); e != nil {
+		if e = syncJournalDir(dir); e != nil {
 			return empty, e
 		}
 		return r, nil
 	}
 	i := intent{OperationID: id, ProfileSHA256: hash, StartedAt: time.Now().UTC(), GenerationSHA256: generationHash}
-	if e = writeExclusive(dir, id+".intent.json", i); e != nil {
+	if e = writeExclusiveAt(dir, id+".intent.json", i); e != nil {
 		return empty, e
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -115,7 +125,7 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 	if !evidence.CleanupVerified {
 		return r, ErrRecoveryRequired
 	}
-	if e = writeExclusive(dir, id+".receipt.json", r); e != nil {
+	if e = writeExclusiveAt(dir, id+".receipt.json", r); e != nil {
 		return r, e
 	}
 	return r, nil
@@ -289,95 +299,4 @@ func journalScopeOf(p Profile) journalScope {
 		return laneJournal
 	}
 	return smokeJournal
-}
-
-func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool, scope journalScope) (*journalRecords, error) {
-	st, e := os.Lstat(dir)
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return nil, ErrRecoveryRequired
-	}
-	entries, e := os.ReadDir(dir)
-	if e != nil {
-		return nil, e
-	}
-	if (!allowEmpty && len(entries) == 0) || len(entries) > 2048 {
-		return nil, ErrRecoveryRequired
-	}
-	receipts := map[string]Receipt{}
-	fences := map[string]FenceReceipt{}
-	intents := map[string]intent{}
-	for _, entry := range entries {
-		if e := ctx.Err(); e != nil {
-			return nil, e
-		}
-		name := entry.Name()
-		var key string
-		if strings.HasSuffix(name, ".fence.json") {
-			key = strings.TrimSuffix(name, ".fence.json")
-			var f FenceReceipt
-			b, e := readJournalFile(filepath.Join(dir, name), durable)
-			if e != nil || decode(b, &f) != nil || !f.Valid() || f.OperationID != key {
-				return nil, ErrRecoveryRequired
-			}
-			fences[key] = f
-		} else if strings.HasSuffix(name, ".intent.json") {
-			key = strings.TrimSuffix(name, ".intent.json")
-			var i intent
-			b, e := readJournalFile(filepath.Join(dir, name), durable)
-			if e != nil || decode(b, &i) != nil || i.OperationID != key || !operationPattern.MatchString(key) || !digestPattern.MatchString(i.ProfileSHA256) || i.StartedAt.IsZero() {
-				return nil, ErrRecoveryRequired
-			}
-			intents[key] = i
-		} else if strings.HasSuffix(name, ".receipt.json") {
-			key = strings.TrimSuffix(name, ".receipt.json")
-			var r Receipt
-			b, e := readJournalFile(filepath.Join(dir, name), durable)
-			if e != nil || decode(b, &r) != nil || r.OperationID != key || !operationPattern.MatchString(key) || (r.Version != 1 && r.Version != 2) || r.Scope != "linux_smoke_only" || r.Ready || !r.Evidence.CleanupVerified || !digestPattern.MatchString(r.ProfileSHA256) || r.StartedAt.IsZero() || !r.CompletedAt.After(r.StartedAt) {
-				return nil, ErrRecoveryRequired
-			}
-			if r.Version == 2 && (r.HostGeneration == nil || !r.HostGeneration.valid() || r.GenerationSHA256 != r.HostGeneration.hash() || r.ProfileSHA256 != r.HostGeneration.ProfileSHA256) {
-				return nil, ErrRecoveryRequired
-			}
-			if r.Version == 1 && (r.HostGeneration != nil || r.GenerationSHA256 != "") {
-				return nil, ErrRecoveryRequired
-			}
-			receipts[key] = r
-		} else {
-			return nil, ErrRecoveryRequired
-		}
-	}
-	// A durable scan fsyncs each record as it reads it and then the directory
-	// once, after every name it vouches for was read: the same guarantee as
-	// readJournalMode per record, without one directory fsync per record (on
-	// ext4 every directory fsync forces a full journal commit).
-	if durable && len(entries) > 0 {
-		if e := syncDir(dir); e != nil {
-			return nil, e
-		}
-	}
-	for key, i := range intents {
-		r, ok := receipts[key]
-		if !ok || r.ProfileSHA256 != i.ProfileSHA256 || !r.StartedAt.Equal(i.StartedAt) || r.GenerationSHA256 != i.GenerationSHA256 {
-			return nil, ErrRecoveryRequired
-		}
-	}
-	retiring := map[string]bool{}
-	for key := range receipts {
-		if _, ok := intents[key]; !ok {
-			if scope != laneJournal {
-				return nil, ErrRecoveryRequired
-			}
-			retiring[key] = true
-		}
-	}
-
-	for key := range fences {
-		if _, ok := intents[key]; ok {
-			return nil, ErrRecoveryRequired
-		}
-		if _, ok := receipts[key]; ok {
-			return nil, ErrRecoveryRequired
-		}
-	}
-	return &journalRecords{receipts, fences, retiring}, nil
 }

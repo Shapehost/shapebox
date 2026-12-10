@@ -30,12 +30,15 @@ func lstatJournalAt(*os.File, string) (unix.Stat_t, error) {
 }
 func openJournalRoot(string) (*os.File, error)                { return nil, errJournalRequiresLinux }
 func openCheckpointJournalBeneath(*os.File) (*os.File, error) { return nil, errJournalRequiresLinux }
-func dupJournalRoot(int) (int, error)                         { return -1, errJournalRequiresLinux }
-func mkdirJournalAt(*os.File, string) error                   { return errJournalRequiresLinux }
-func sameJournalEntry(*os.File, string, *os.File) error       { return errJournalRequiresLinux }
-func listJournalAt(*os.File, int) ([]string, error)           { return nil, errJournalRequiresLinux }
-func renameJournalAt(*os.File, string, string) error          { return errJournalRequiresLinux }
-func journalStat(*os.File) (unix.Stat_t, error)               { return unix.Stat_t{}, errJournalRequiresLinux }
-func journalTrustedDirectory(unix.Stat_t) bool                { return false }
-func journalPrivateDirectory(unix.Stat_t) bool                { return false }
-func journalLinkRefused(error) bool                           { return false }
+func openPrivateJournalBeneath(*os.File, string) (*os.File, error) {
+	return nil, errJournalRequiresLinux
+}
+func dupJournalRoot(int) (int, error)                   { return -1, errJournalRequiresLinux }
+func mkdirJournalAt(*os.File, string) error             { return errJournalRequiresLinux }
+func sameJournalEntry(*os.File, string, *os.File) error { return errJournalRequiresLinux }
+func listJournalAt(*os.File, int) ([]string, error)     { return nil, errJournalRequiresLinux }
+func renameJournalAt(*os.File, string, string) error    { return errJournalRequiresLinux }
+func journalStat(*os.File) (unix.Stat_t, error)         { return unix.Stat_t{}, errJournalRequiresLinux }
+func journalTrustedDirectory(unix.Stat_t) bool          { return false }
+func journalPrivateDirectory(unix.Stat_t) bool          { return false }
+func journalLinkRefused(error) bool                     { return false }

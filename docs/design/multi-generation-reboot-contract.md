@@ -262,7 +262,7 @@ handed out.
 
 **F6. Executor journal writes are create-write-fsync, not rename.** `writeExclusive` does
 `O_CREATE|O_EXCL`, write, `fsync`, then fsyncs the directory
-(`internal/hostruntime/journal.go:215-251`). The executor's first record is written this way
+(`internal/hostruntime/journal.go:225-261`). The executor's first record is written this way
 (`internal/hostruntime/checkpoint_transition_launch_linux.go:296`). A crash can leave an
 empty or truncated record under the final name. **A partial record is a present record,
 never absence.**

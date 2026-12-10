@@ -49,13 +49,16 @@ func laneJournalClean(ctx context.Context, p Profile) error {
 	} else if !os.IsNotExist(e) {
 		return ErrRecoveryRequired
 	}
-	dir := filepath.Join(p.Workspace, "operations")
-	if _, e := os.Lstat(dir); os.IsNotExist(e) {
+	// SEC-90: the journal is read below the workspace pinned once
+	// (operations_journal.go).
+	dir, e := openOperationsJournalIn(p.Workspace)
+	if os.IsNotExist(e) {
 		return nil
 	} else if e != nil {
 		return ErrRecoveryRequired
 	}
-	_, e := scanJournal(ctx, dir, false, true, journalScopeOf(p))
+	defer dir.Close()
+	_, e = scanJournalAt(ctx, dir, false, true, journalScopeOf(p))
 	return e
 }
 func qualificationLaneProfile(p Profile) Profile {
@@ -276,13 +279,16 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 // exclusion lease are held. Completed legacy receipts remain recoverable, never
 // valid for the new lane generation; unfinished legacy history is never hidden.
 func (f *PersistentFleet) legacyQualification(id string) (*Receipt, error) {
-	dir := filepath.Join(f.p.Workspace, "operations")
-	if _, e := os.Lstat(dir); os.IsNotExist(e) {
+	// SEC-90: the journal is read below the workspace pinned once
+	// (operations_journal.go).
+	dir, e := openOperationsJournalIn(f.p.Workspace)
+	if os.IsNotExist(e) {
 		return nil, nil
 	} else if e != nil {
 		return nil, e
 	}
-	journal, e := scanJournal(f.ctx, dir, false, true, smokeJournal)
+	defer dir.Close()
+	journal, e := scanJournalAt(f.ctx, dir, false, true, smokeJournal)
 	if e != nil {
 		return nil, e
 	}

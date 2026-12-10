@@ -14,7 +14,8 @@ import (
 // Source-scan guards for tenant network pool retention (design §3.6).
 
 // tenantPoolReaders lists every non-test function in the module that reads
-// the shared network pool (readPool, readPoolRecords, readPoolRecordBytes)
+// the shared network pool (readPool, readPoolRecords, readPoolRecordBytes,
+// readPoolRecordBytesAt)
 // or names its directory ("persistent-network"), with its reader class from
 // the design's §1 table. A new reader fails the guard until it is classified
 // here: like #557, a reader outside the fleet lock must take the pool lock,
@@ -24,6 +25,7 @@ var tenantPoolReaders = map[string]string{
 	"internal/hostruntime/network_pool_linux.go:openPoolBeneath":                                                            "R1 pool directory primitive (createPoolJournal for writePool, openPoolJournal for readPoolRecordBytes): opens and checks the pool directory below the pinned workspace descriptor (SEC-86, SEC-90)",
 	"internal/hostruntime/network_pool_linux.go:readPool":                                                                   "R1 readPool: midpoints through poolRetiring",
 	"internal/hostruntime/network_pool_linux.go:readPoolRecords":                                                            "R1 readPoolRecords: wrapper of readPoolRecordBytes",
+	"internal/hostruntime/network_pool_linux.go:readPoolRecordBytes":                                                        "R1 readPoolRecordBytes: opens the pool (openPoolJournal) and reads it through readPoolRecordBytesAt",
 	"internal/hostruntime/network_pool_linux.go:PersistentNetwork.setup":                                                    "R2 setup reuse/capacity guard, plus the tombstone guard (pool lock)",
 	"internal/hostruntime/network_pool_linux.go:PersistentNetwork.Close":                                                    "R4 its own unreleased entry (pool lock)",
 	"internal/hostruntime/network_pool_restore_linux.go:PersistentNetwork.verifyRestoreKernel":                              "R7 live restore's own staged entry (pool lock)",
@@ -45,7 +47,8 @@ var tenantPoolReaders = map[string]string{
 	"internal/hostruntime/checkpoint_transition_never_linux.go:transitionNeverNetworkAbsent":                                "R8 absent or released (pool lock)",
 	"internal/hostruntime/qualification_lane_linux.go:qualificationFenceResidue":                                            "R18 qualification IDs only",
 	"internal/hostruntime/qualification_lane_linux.go:qualificationIdleResidue":                                             "R18 qualification IDs only (through readPool)",
-	"internal/hostruntime/qualification_history_retention_linux.go:pruneQualificationHistory":                               "R22 history prune: tenant midpoints read as released",
+	"internal/hostruntime/qualification_history_retention_linux.go:openQualificationHistoryPool":                            "R22 history prune pool directory (SEC-90 slice 5a): opened and checked below the pinned network workspace as openPoolJournal does, plus exact mode 0700",
+	"internal/hostruntime/qualification_history_retention_linux.go:pruneQualificationHistory":                               "R22 history prune: tenant midpoints read as released (readPoolRecordBytesAt below the pool descriptor it removes from)",
 	"internal/hostruntime/tenant_network_retention_linux.go:PersistentFleet.pruneTenantNetworkHistoryLocked":                "the tenant prune itself (pool lock)",
 	"internal/hostruntime/reboot_retirement.go:RecoveryGraph.wellFormed":                                                    "R14 graph: network directory identity",
 	"internal/hostruntime/reboot_retirement.go:qualificationPoolRecordPath":                                                 "R18 qualification graph classifier",
@@ -163,7 +166,7 @@ func TestTenantNetworkPoolReadersAreClassified(t *testing.T) {
 		case *ast.CallExpr:
 			if id, ok := x.Fun.(*ast.Ident); ok {
 				switch id.Name {
-				case "readPool", "readPoolRecords", "readPoolRecordBytes":
+				case "readPool", "readPoolRecords", "readPoolRecordBytes", "readPoolRecordBytesAt":
 					return true
 				}
 			}

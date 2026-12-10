@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -208,7 +209,7 @@ func hjSelected(t *testing.T) []hjSequence {
 		return hjSequences
 	}
 	var out []hjSequence
-	for _, s := range hjSequences {
+	for _, s := range append(slices.Clone(hjSequences), hjOptInSequences...) {
 		for _, w := range strings.Split(want, ",") {
 			if s.name == w {
 				out = append(out, s)

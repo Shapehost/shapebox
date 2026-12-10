@@ -71,7 +71,7 @@ Readers were found by grepping `f.entries()`, `entries[`,
 
 ### 1.1 Writers (class W)
 
-Each writer creates the route with `writeExclusive` (`internal/hostruntime/journal.go:215`). That
+Each writer creates the route with `writeExclusive` (`internal/hostruntime/journal.go:225`). That
 call creates the final name before writing, so the route's absence from
 `f.entries()` is the only thing that prevents a second write.
 
@@ -102,7 +102,7 @@ and W6 create non-owner routes, the only possible victims.
 | R7 | Pending-alias loops: `checkpointPrelaunchManagerWith` (`checkpoint_abort_manager.go:325-329`), `CleanupCheckpoint` (`checkpoint_cleanup_manager.go:465-472`) | Live routes for which `checkpointRoutePending` holds (`fleet_checkpoint.go:281`). | Yes. A victim is never pending, because it has terminal evidence (D2). |
 | R8 | UID allocation (`fleet.go:539-550`, `checkpoint_cold_manager.go:242-251`, `persistent_snapshot_restore.go:187-196`, `publication_import.go:131-140`) | The highest UID among live routes. | Yes, because owner routes are never retired and every route of `O` carries `O`'s UID (`fleet.go:200`). **Mutation: retiring an owner route must be killed.** It would lower the high-water mark and reuse a UID. |
 | R9 | **Accounting**, `resourceUsage` (`fleet.go:260-437`) and `admission` (`:456-470`) | Per route: the cold receipts by owner (`:299-328`), the checkpoint graph by owner (`:329-397`), the **delete receipt `persistent-deletions/<v.OperationID>.receipt.json`** (`:398-406`), or `Inspect(v.OperationID)` (`:410-423`). | Partly. A retired stopped route adds nothing today. **The route that a delete receipt is keyed by must not be retired.** Without it the owner is no longer marked deleted, and its disk is reserved again (§8 item 2). |
-| R10 | `NewPersistentFleet`, `releaseIdle`, `qualification_lane.go:211`, export admission (`persistent_snapshot_export.go:330`), `qualification_provenance_retention.go:357`, `retained_recovery_fleet.go:116`, `workspace_profile.go:48-59` | Live routes for accounting, owner workspaces, or an empty fleet at bind time. | Yes. |
+| R10 | `NewPersistentFleet`, `releaseIdle`, `qualification_lane.go:214`, export admission (`persistent_snapshot_export.go:330`), `qualification_provenance_retention.go:357`, `retained_recovery_fleet.go:116`, `workspace_profile.go:48-59` | Live routes for accounting, owner workspaces, or an empty fleet at bind time. | Yes. |
 
 ### 1.3 Reboot inventory, graph, CP and collection
 
@@ -160,7 +160,7 @@ hold. Each is checked under the locks in §2.1.
 
 The prune runs under `f.mu`, inside the renewal's retention pass, after
 #557's history prune and in the same per-owner loop as #592's tenant prune
-(`qualification_lane.go:225-238`). Lock order matches `Start` → `Setup`
+(`qualification_lane.go:228-241`). Lock order matches `Start` → `Setup`
 (`m.mu` → workspace → pool):
 
 1. `f.mu`, held by the renewal. The process also holds the exclusive fleet
@@ -522,7 +522,7 @@ A restricted ordinary launch that the CP later stops leaves at least:
   `persistent_shutdown_linux.go:90`, `:183`). The helper's stop handler
   always takes `StopAuthorized` (`internal/localhelper/runtime_stop.go:59`);
 - 3 pool records (`.intent`, `.active`, `.released`;
-  `network_pool_linux.go:991`, `:1095`, `:1373`), or 1 #592 tombstone.
+  `network_pool_linux.go:999`, `:1103`, `:1381`), or 1 #592 tombstone.
 
 An `isolated_no_nic` launch has no pool records. A restart adds 5 lineage
 records. A suspend or resume adds checkpoint records. That makes about

@@ -66,7 +66,7 @@ brief that the code rules out are marked.
 | H5 | OOM kill under the node unit's `MemoryMax` (256 MiB, `MemorySwapMax=0`, `internal/serviceinstall/units.go:81-83`; `scripts/lab/m5_lab02_install.py:230`) | none; systemd `killed by the OOM killer`, result `oom-kill` | depends |
 | — | revocation (#472): `node_revoked` → exit 77, `RestartPreventExitStatus` | `node revoked by control plane; stopping` | **ruled out**: CP `revoked_at` empty; 77 neither restarts nor fails the unit |
 | — | helper probe/relay errors, generation-probe errors (#471 coalescing), a smoke helper error (409, `localhelper/smoke.go:54-56`), an expired challenge | — | **never exit**: all are `Retryable` or `errQualificationExpired`, so `QualificationDeferred` (`internal/nodeclient/client.go:686-692,714`; `internal/nodeclient/qualification.go:205,209,217`) |
-| — | lane-journal ceiling, disk space, capture-retention prune (#554, `qualification_lane.go:216`) | — | **never exit** by themselves: a helper-side refusal is a 409, so retryable. A full or failing workspace can only reach the node as a failed storage or network probe inside a clean receipt, which is H1 |
+| — | lane-journal ceiling, disk space, capture-retention prune (#554, `qualification_lane.go:219`) | — | **never exit** by themselves: a helper-side refusal is a 409, so retryable. A full or failing workspace can only reach the node as a failed storage or network probe inside a clean receipt, which is H1 |
 | — | the expired W5 transition policy `b48da138…` | — | **ruled out**: it expired at 12:56:04Z, after the crash, and no node path reads it |
 | — | rotation or enrollment failure, a start failure (credentials, `216/GROUP`) | — | **ruled out**: those come before the heartbeat, but the restart started at 10:13:52Z heartbeated at 10:13:53.87Z |
 
@@ -129,7 +129,7 @@ This sequence matches the observed `NRestarts=6` and the 10:13:52Z start.
    - The helper returns 200 with a receipt in two cases. One: the receipt is
      clean but `!ValidQualificationEvidence()`. Then it skips the capture
      (`hostruntime/qualification_provenance.go:103-106`), and `run` has already written the
-     receipt (`hostruntime/journal.go:110-120`). Two: the receipt is valid **and** the
+     receipt (`hostruntime/journal.go:120-130`). Two: the receipt is valid **and** the
      capture was written (`hostruntime/qualification_provenance.go:125-128`). The second
      case would have left a capture.
    - The generation is unchanged. The node's progress and the CP's
@@ -143,9 +143,9 @@ This sequence matches the observed `NRestarts=6` and the 10:13:52Z start.
    - `wget -T 2 http://example.com`;
    - `nc -w 1 1.1.1.1 443`
 
-   (`network_pool_linux.go:1177` at `a10be53c`, the same in `hostruntime/network_linux.go:316-324`). Any
+   (`network_pool_linux.go:1185` at `a10be53c`, the same in `hostruntime/network_linux.go:316-324`). Any
    one failure sets `network.failed_stage` and `success=false`
-   (`hostruntime/journal.go:110`). The whole smoke took 16.6 s at 09:58. A probe that fails
+   (`hostruntime/journal.go:120`). The whole smoke took 16.6 s at 09:58. A probe that fails
    early fits the shorter run that the 10:13:52Z start implies (about 10 s).
 
    **Follow-up (the release after REV_S3):** a smoke profile with
@@ -156,7 +156,7 @@ This sequence matches the observed `NRestarts=6` and the 10:13:52Z start.
 
    **Other sub-causes**, told apart by the receipt's fields:
    - `ErrGenerationConflict` folded into `runErr`
-     (`hostruntime/journal.go:104-106`): every evidence flag passes but `success=no`;
+     (`hostruntime/journal.go:114-116`): every evidence flag passes but `success=no`;
    - guest boot or VM state;
    - the storage probe;
    - a cgroup-limit mismatch.
