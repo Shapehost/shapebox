@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,19 +44,29 @@ func tenantNetworkTombstoneClaim(id string, raw []byte) (poolClaim, error) {
 // readTenantNetworkTombstone reads one tombstone of the owner workspace
 // durably (data and directory barrier). A missing tombstone is returned as
 // the os error; any other unexpected state is ErrRecoveryRequired.
-func readTenantNetworkTombstone(ownerWorkspace, id string) ([]byte, poolClaim, error) {
+//
+// SEC-90 slice 5d: the workspace is pinned without following a final
+// symlink, the tombstone directory opened below it and checked on its
+// descriptor as the path form checked it (the helper's directory, mode bits
+// 0700), and the tombstone read and the directory fsynced below it.
+func readTenantNetworkTombstone(workspace, id string) ([]byte, poolClaim, error) {
 	if !operationPattern.MatchString(id) {
 		return nil, poolClaim{}, ErrInvalid
 	}
-	dir := filepath.Join(ownerWorkspace, tenantNetworkReleasedFamily)
-	st, e := os.Lstat(dir)
+	ws, e := pinTenantWorkspace(workspace)
 	if e != nil {
 		return nil, poolClaim{}, e
 	}
-	if !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+	defer ws.Close()
+	dir, e := openTenantOwnerDir(ws, tenantNetworkReleasedFamily)
+	if e != nil {
+		return nil, poolClaim{}, e
+	}
+	defer dir.Close()
+	if st, e := journalStat(dir); e != nil || !journalPrivateDirectory(st) {
 		return nil, poolClaim{}, ErrRecoveryRequired
 	}
-	raw, e := readJournalMode(filepath.Join(dir, id+".json"), true)
+	raw, e := readJournalModeAt(dir, id+".json", true)
 	if e != nil {
 		return nil, poolClaim{}, e
 	}
@@ -71,10 +82,31 @@ func readTenantNetworkTombstone(ownerWorkspace, id string) ([]byte, poolClaim, e
 // tombstone directory holds id. Setup uses it as defense in depth (design
 // R2); the owner's persistent history and the exclusive route write are the
 // primary reuse guards. An ID without a route (qualification) has none.
+//
+// SEC-90 slice 5d: the workspace is pinned without following a final
+// symlink, and the fleet directory, the owner workspace and its tombstone
+// directory are each opened below the one before (none was checked by the
+// path form); the route is read and the tombstone looked up below them. A
+// missing directory on the way is a missing tombstone, as it was.
 func tenantNetworkTombstoned(workspace, id string) (bool, error) {
-	route := filepath.Join(workspace, "fleet", id+".json")
+	root, e := pinTenantWorkspace(workspace)
+	if os.IsNotExist(e) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	defer root.Close()
+	fleet, e := openTenantOwnerDir(root, "fleet")
+	if os.IsNotExist(e) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	defer fleet.Close()
 	// A plain read: the guard refuses, it never authorizes a removal.
-	raw, e := readJournalMode(route, false)
+	raw, e := readJournalModeAt(fleet, id+".json", false)
 	if os.IsNotExist(e) {
 		return false, nil
 	}
@@ -85,7 +117,23 @@ func tenantNetworkTombstoned(workspace, id string) (bool, error) {
 	if decode(raw, &v) != nil || v.OperationID != id || !operationPattern.MatchString(v.Owner) {
 		return false, ErrRecoveryRequired
 	}
-	_, e = os.Lstat(filepath.Join(workspace, "fleet", v.Owner, tenantNetworkReleasedFamily, id+".json"))
+	owner, e := openTenantOwnerDir(fleet, v.Owner)
+	if os.IsNotExist(e) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	defer owner.Close()
+	dir, e := openTenantOwnerDir(owner, tenantNetworkReleasedFamily)
+	if os.IsNotExist(e) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	defer dir.Close()
+	_, e = lstatJournalAt(dir, id+".json")
 	if e == nil {
 		return true, nil
 	}
@@ -100,8 +148,12 @@ func tenantNetworkTombstoned(workspace, id string) (bool, error) {
 // No partial tombstone is ever visible under its name (unlike writeExclusive,
 // which creates the name first). The link goes through /proc/self/fd with
 // AT_SYMLINK_FOLLOW, which (unlike AT_EMPTY_PATH) needs no
-// CAP_DAC_READ_SEARCH. The caller fsyncs the directory.
-func writeTenantNetworkTombstone(dirfd int, name string, raw []byte) error {
+// CAP_DAC_READ_SEARCH. The caller fsyncs the directory. dir is the tombstone
+// directory the prune opened below the pinned owner workspace (SEC-90 slice
+// 5d): the inode is created in, and linked into, that directory.
+func writeTenantNetworkTombstone(dir *os.File, name string, raw []byte) error {
+	dirfd := int(dir.Fd())
+	defer runtime.KeepAlive(dir)
 	fd, e := unix.Openat(dirfd, ".", unix.O_TMPFILE|unix.O_RDWR|unix.O_CLOEXEC, 0600)
 	if e != nil {
 		return e
@@ -126,8 +178,8 @@ func writeTenantNetworkTombstone(dirfd int, name string, raw []byte) error {
 
 // tenantNetworkOwner is one owner the prune holds while it runs.
 type tenantNetworkOwner struct {
-	id, workspace string
-	route         fleetEntry
+	id, wsPath string
+	route      fleetEntry
 	// kept, when set, keeps every allocation of the owner (a fixed reason).
 	kept string
 	// err, when set, failed the owner: its allocations are kept and the
@@ -137,7 +189,10 @@ type tenantNetworkOwner struct {
 	stopped    map[string]PersistentStatus
 	recovering map[string]bool
 	tombstones map[string][]byte
-	wsfd, tdir int
+	// ws is the owner workspace pinned from the owner lock, tdir its
+	// tombstone directory and journal its lifecycle journal, each opened
+	// below ws (SEC-90 slice 5d); nil until opened.
+	ws, tdir, journal *os.File
 }
 
 func (o *tenantNetworkOwner) usable() bool { return o.kept == "" && o.err == nil }
@@ -198,10 +253,7 @@ func (f *PersistentFleet) pruneTenantNetworkHistoryLocked(ctx context.Context) (
 	if f.tenantNetworkSessionsInFlight() {
 		return result, errQualificationPruneDeferred
 	}
-	poolDir := filepath.Join(f.p.Workspace, "persistent-network")
-	if _, e := os.Lstat(poolDir); os.IsNotExist(e) {
-		return result, nil
-	} else if e != nil {
+	if present, e := tenantNetworkPoolPresent(f.p.Workspace); e != nil || !present {
 		return result, e
 	}
 	routes, e := f.entries()
@@ -213,16 +265,15 @@ func (f *PersistentFleet) pruneTenantNetworkHistoryLocked(ctx context.Context) (
 		return result, e
 	}
 	defer lock.Close()
-	pfd, e := openQualificationHistoryDir(poolDir)
+	// SEC-90 slice 5d: the pool is read and edited below one descriptor,
+	// opened and checked beneath the pinned network workspace.
+	pool, e := openQualificationHistoryPool(f.p.Workspace)
 	if e != nil {
 		return result, e
 	}
-	defer unix.Close(pfd)
-	entries, present, raws, e := readPoolRecordBytes(f.p.Workspace)
+	defer pool.Close()
+	entries, present, raws, e := readPoolRecordBytesAt(pool)
 	if e != nil {
-		return result, e
-	}
-	if e = sameQualificationHistoryDir(pfd, poolDir); e != nil {
 		return result, e
 	}
 	result.Occupancy = TenantNetworkPoolOccupancy{Observed: true, Allocations: len(entries), Limit: persistentNetworkRecords}
@@ -249,14 +300,8 @@ func (f *PersistentFleet) pruneTenantNetworkHistoryLocked(ctx context.Context) (
 	// The same rule as snapshotOwnerPending, read once for every owner.
 	pending := map[string]bool{}
 	if len(byOwner) != 0 {
-		states, e := readSnapshots(filepath.Join(f.p.Workspace, "paired-snapshots"))
-		if e != nil {
+		if pending, e = tenantNetworkSnapshotsPending(f.p.Workspace); e != nil {
 			return result, e
-		}
-		for _, s := range states {
-			if !s.Ready && !s.Deleted {
-				pending[s.Intent.Command.DiskOwnerOperationID] = true
-			}
 		}
 	}
 	ownerIDs := make([]string, 0, len(byOwner))
@@ -270,16 +315,15 @@ func (f *PersistentFleet) pruneTenantNetworkHistoryLocked(ctx context.Context) (
 	owners := map[string]*tenantNetworkOwner{}
 	defer func() {
 		for _, o := range owners {
-			if o.tdir >= 0 {
-				unix.Close(o.tdir)
-			}
-			if o.wsfd >= 0 {
-				unix.Close(o.wsfd)
+			for _, d := range []*os.File{o.journal, o.tdir, o.ws} {
+				if d != nil {
+					d.Close()
+				}
 			}
 		}
 	}()
 	for _, id := range ownerIDs {
-		o := &tenantNetworkOwner{id: id, workspace: filepath.Join(f.dir, id), wsfd: -1, tdir: -1}
+		o := &tenantNetworkOwner{id: id, wsPath: filepath.Join(f.dir, id)}
 		owners[id] = o
 		route, ok := routes[id]
 		if !ok || route.Owner != id {
@@ -382,19 +426,23 @@ func (f *PersistentFleet) pruneTenantNetworkHistoryLocked(ctx context.Context) (
 	}
 	// D3 durably: each victim's stopped record (data, then one barrier per
 	// owner history directory) before anything it authorizes changes. A
-	// stop only the page cache knows must never authorize a removal.
+	// stop only the page cache knows must never authorize a removal. The
+	// records are read below the lifecycle journal opened beneath the owner
+	// workspace the prune pinned (SEC-90 slice 5d).
 	synced := map[string]bool{}
 	for _, id := range victims {
 		o := owners[routes[id].Owner]
-		dir := filepath.Join(o.workspace, "persistent")
-		if _, err := readJournalFile(filepath.Join(dir, id+".stopped.json"), true); err != nil {
+		if o.journal == nil {
+			return result, ErrRecoveryRequired
+		}
+		if _, err := readJournalAt(o.journal, id+".stopped.json", true); err != nil {
 			return result, err
 		}
-		if !synced[dir] {
-			if err := syncDir(dir); err != nil {
+		if !synced[o.id] {
+			if err := syncJournalDir(o.journal); err != nil {
 				return result, err
 			}
-			synced[dir] = true
+			synced[o.id] = true
 		}
 	}
 	// The last cancellation point. Once the first tombstone is written the
@@ -428,11 +476,11 @@ func (f *PersistentFleet) pruneTenantNetworkHistoryLocked(ctx context.Context) (
 	// owner workspace (a directory an interrupted prune created may not
 	// be durable yet), before any pool record goes.
 	for _, id := range ownerIDs {
-		if o := owners[id]; victimOwners[id] && o.tdir >= 0 {
-			if e = durableSyncDir(o.tdir, "tenant-network-tombstone"); e != nil {
+		if o := owners[id]; victimOwners[id] && o.tdir != nil {
+			if e = durableSyncDirFile(o.tdir, "tenant-network-tombstone"); e != nil {
 				return result, e
 			}
-			if e = durableSyncDir(o.wsfd, "tenant-network-tombstone-dir"); e != nil {
+			if e = durableSyncDirFile(o.ws, "tenant-network-tombstone-dir"); e != nil {
 				return result, e
 			}
 		}
@@ -442,12 +490,12 @@ func (f *PersistentFleet) pruneTenantNetworkHistoryLocked(ctx context.Context) (
 			return nil
 		}
 		for _, name := range names {
-			if err := durableNamespace("unlink", label+":"+name, func() error { return unix.Unlinkat(pfd, name, 0) }); err != nil {
+			if err := durableNamespace("unlink", label+":"+name, func() error { return unlinkJournalAt(pool, name) }); err != nil {
 				return err
 			}
 			result.Unlinked++
 		}
-		return durableSyncDir(pfd, label)
+		return durableSyncDirFile(pool, label)
 	}
 	if e = step("tenant-network-pool", early); e != nil {
 		return result, e
@@ -506,6 +554,12 @@ func tenantNetworkKeep(o *tenantNetworkOwner, entry poolEntry, id string, raw ma
 // persistentProfileLock, or the live session's). It then reads the owner's
 // stopped history, open stopped recoveries and tombstones. The returned
 // function releases what was taken.
+//
+// SEC-90 slice 5d: after the D4 checks that need no owner journal, the owner
+// workspace is pinned once from the lock held (pinPersistentWorkspace), and
+// the restart and recovery journals, the history and the tombstones are
+// read below that pin; o.ws keeps it for the tombstone writes and o.journal
+// the lifecycle journal for the stopped records' durable read.
 func (f *PersistentFleet) holdTenantNetworkOwner(o *tenantNetworkOwner, snapshotPending bool) (func(), error) {
 	var release []func()
 	unlock := func() {
@@ -527,12 +581,14 @@ func (f *PersistentFleet) holdTenantNetworkOwner(o *tenantNetworkOwner, snapshot
 	}
 	p := f.ownerProfile(o.route)
 	reader := m
+	var held *os.File
 	if m != nil && m.session != nil {
 		// The live session holds the workspace lock in this process, and
 		// every owner mutation runs under m.mu, which is held here.
 		if m.lock == nil {
 			return unlock, ErrRecoveryRequired
 		}
+		held = m.lock
 		o.live = m.active.OperationID
 	} else {
 		lock, err := persistentProfileLock(p)
@@ -544,6 +600,7 @@ func (f *PersistentFleet) holdTenantNetworkOwner(o *tenantNetworkOwner, snapshot
 			return unlock, err
 		}
 		release = append(release, func() { lock.Close() })
+		held = lock
 		if reader == nil {
 			reader = &PersistentManager{p: p}
 		}
@@ -553,29 +610,35 @@ func (f *PersistentFleet) holdTenantNetworkOwner(o *tenantNetworkOwner, snapshot
 		o.kept = tenantKeptOwnerBusy
 		return unlock, nil
 	}
-	if checkpointLifecycleFence(o.workspace) != nil {
+	if checkpointLifecycleFence(o.wsPath) != nil {
 		o.kept = tenantKeptOwnerFenced
 		return unlock, nil
 	}
-	if restarts, err := os.ReadDir(filepath.Join(o.workspace, "persistent-restarts")); err == nil && len(restarts) != 0 {
-		o.kept = tenantKeptOwnerFenced
-		return unlock, nil
-	} else if err != nil && !os.IsNotExist(err) {
+	ws, err := pinPersistentWorkspace(held, o.wsPath)
+	if err != nil {
 		return unlock, err
 	}
-	stopped, err := reader.history()
+	o.ws = ws
+	if empty, err := tenantOwnerDirEmpty(ws, tenantNetworkRestartsName); err != nil {
+		return unlock, err
+	} else if !empty {
+		o.kept = tenantKeptOwnerFenced
+		return unlock, nil
+	}
+	// The history is read below the lifecycle journal opened here, which
+	// the prune keeps: the stopped records that authorize a removal are
+	// read again, durably, below the journal they were judged in.
+	if o.journal, err = openPersistentJournalIfExists(ws, persistentJournalName); err != nil {
+		return unlock, err
+	}
+	stopped, err := reader.historyAt(o.journal, "")
 	if err != nil {
 		return unlock, err
 	}
 	o.stopped = stopped
-	if o.recovering, err = tenantNetworkOpenRecoveries(o.workspace); err != nil {
+	if o.recovering, err = tenantNetworkOpenRecoveries(ws); err != nil {
 		return unlock, err
 	}
-	fd, err := unix.Open(o.workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return unlock, err
-	}
-	o.wsfd = fd
 	o.tombstones, err = o.readTombstones()
 	return unlock, err
 }
@@ -598,19 +661,24 @@ func (f *PersistentFleet) ownerProfile(v fleetEntry) Profile {
 // recovery intent and no receipt (persistent-recovery). recoverStopped runs
 // cleanup in that state without checking for a stopped record, so those
 // operations are never victims (design §3.6: a caller that cannot be pinned
-// keeps its operations out of the victim set).
-func tenantNetworkOpenRecoveries(workspace string) (map[string]bool, error) {
+// keeps its operations out of the victim set). The journal is listed below
+// the pinned owner workspace ws (SEC-90 slice 5d).
+func tenantNetworkOpenRecoveries(ws *os.File) (map[string]bool, error) {
 	out := map[string]bool{}
-	names, err := os.ReadDir(filepath.Join(workspace, "persistent-recovery"))
+	dir, err := openTenantOwnerDir(ws, tenantNetworkRecoveryName)
 	if os.IsNotExist(err) {
 		return out, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	defer dir.Close()
+	names, err := listJournalAt(dir, -1)
+	if err != nil {
+		return nil, err
+	}
 	receipts := map[string]bool{}
-	for _, entry := range names {
-		name := entry.Name()
+	for _, name := range names {
 		switch {
 		case strings.HasSuffix(name, ".intent.json"):
 			out[strings.TrimSuffix(name, ".intent.json")] = true
@@ -626,25 +694,22 @@ func tenantNetworkOpenRecoveries(workspace string) (map[string]bool, error) {
 
 // readTombstones reads every tombstone of the owner durably: each record's
 // data is fsynced, then one directory barrier. Each must be a canonical
-// active- or stage-shaped claim of a route of this owner.
+// active- or stage-shaped claim of a route of this owner. The tombstone
+// directory is opened below the pinned owner workspace and kept for the
+// prune's writes; it must still be the directory at its name when the read
+// ends (SEC-90 slice 5d).
 func (o *tenantNetworkOwner) readTombstones() (map[string][]byte, error) {
 	out := map[string][]byte{}
-	dir := filepath.Join(o.workspace, tenantNetworkReleasedFamily)
-	fd, err := openQualificationHistoryDir(dir)
-	if err == unix.ENOENT {
+	dir, err := openTenantTombstones(o.ws)
+	if os.IsNotExist(err) {
 		return out, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	o.tdir = fd
-	f, err := os.Open(dir)
+	o.tdir = dir
+	names, err := listJournalAt(dir, persistentNetworkRecords+1)
 	if err != nil {
-		return nil, err
-	}
-	names, err := f.Readdirnames(persistentNetworkRecords + 1)
-	f.Close()
-	if err != nil && err != io.EOF {
 		return nil, err
 	}
 	if len(names) > persistentNetworkRecords {
@@ -655,7 +720,7 @@ func (o *tenantNetworkOwner) readTombstones() (map[string][]byte, error) {
 		if name != id+".json" || !operationPattern.MatchString(id) {
 			return nil, ErrRecoveryRequired
 		}
-		raw, err := readJournalFile(filepath.Join(dir, name), true)
+		raw, err := readJournalAt(dir, name, true)
 		if err != nil {
 			return nil, err
 		}
@@ -665,33 +730,63 @@ func (o *tenantNetworkOwner) readTombstones() (map[string][]byte, error) {
 		out[id] = raw
 	}
 	if len(out) != 0 {
-		if err = syncDir(dir); err != nil {
+		if err = syncJournalDir(dir); err != nil {
 			return nil, err
 		}
 	}
-	if err = sameQualificationHistoryDir(fd, dir); err != nil {
+	if err = sameJournalEntry(o.ws, tenantNetworkReleasedFamily, dir); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
 // ensureTombstoneDirectory creates the owner's tombstone directory (0700)
-// if absent and makes its name durable in the owner workspace.
+// if absent and makes its name durable in the owner workspace, both below
+// the pinned owner workspace, and opens it below it.
 func (o *tenantNetworkOwner) ensureTombstoneDirectory() error {
-	if o.tdir >= 0 {
+	if o.tdir != nil {
 		return nil
 	}
-	err := durableNamespace("mkdir", "tenant-network-tombstone-dir", func() error { return unix.Mkdirat(o.wsfd, tenantNetworkReleasedFamily, 0700) })
-	if err != nil && !errors.Is(err, unix.EEXIST) {
+	err := durableNamespace("mkdir", "tenant-network-tombstone-dir", func() error { return mkdirJournalAt(o.ws, tenantNetworkReleasedFamily) })
+	if err != nil && !os.IsExist(err) {
 		return err
 	}
-	if err = durableSyncDir(o.wsfd, "tenant-network-tombstone-dir"); err != nil {
+	if err = durableSyncDirFile(o.ws, "tenant-network-tombstone-dir"); err != nil {
 		return err
 	}
-	fd, err := openQualificationHistoryDir(filepath.Join(o.workspace, tenantNetworkReleasedFamily))
+	dir, err := openTenantTombstones(o.ws)
 	if err != nil {
 		return err
 	}
-	o.tdir = fd
+	o.tdir = dir
 	return nil
+}
+
+// tenantNetworkPoolPresent reports whether the network workspace has a pool
+// directory: an existence check only, before the prune takes any lock. The
+// pool is opened below the pinned network workspace after the pool lock
+// (openQualificationHistoryPool).
+func tenantNetworkPoolPresent(network string) (bool, error) {
+	_, e := os.Lstat(filepath.Join(network, "persistent-network"))
+	if os.IsNotExist(e) {
+		return false, nil
+	}
+	return e == nil, e
+}
+
+// tenantNetworkSnapshotsPending is the same rule as snapshotOwnerPending,
+// read once for every owner: the owners with a paired snapshot neither
+// ready nor deleted (the paired snapshot family, read as before).
+func tenantNetworkSnapshotsPending(network string) (map[string]bool, error) {
+	states, e := readSnapshots(filepath.Join(network, "paired-snapshots"))
+	if e != nil {
+		return nil, e
+	}
+	pending := map[string]bool{}
+	for _, s := range states {
+		if !s.Ready && !s.Deleted {
+			pending[s.Intent.Command.DiskOwnerOperationID] = true
+		}
+	}
+	return pending, nil
 }
