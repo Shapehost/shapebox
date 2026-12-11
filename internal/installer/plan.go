@@ -48,6 +48,9 @@ func BuildPlan(c Config, s Snapshot) (Plan, error) {
 	if s.MachineIDHash != "" && !validDigest(s.MachineIDHash) {
 		return Plan{}, errors.New("invalid machine identity hash")
 	}
+	if !validHostIdentity(s) {
+		return Plan{}, errors.New("invalid boot or filesystem identity")
+	}
 	if s.Status == "PreflightPassed" {
 		if !validDigest(s.MachineIDHash) || s.MountID == "" || s.DataInode == 0 || len(s.Artifacts) != len(c.Artifacts) {
 			return Plan{}, errors.New("incomplete passed snapshot")

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/shapehost/shapebox/internal/hostpath"
+	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
@@ -215,8 +216,9 @@ func (a *applier) fault(point string) error {
 	return a.env.Fault(point)
 }
 
-// checkHost re-observes the host: same machine, DATA filesystem, mount and
-// hostname; the same boot whenever the plan rolls back forwarding.
+// checkHost re-observes the host: same machine, DATA filesystem and
+// hostname, and the same mount in the plan's boot; the same boot whenever
+// the plan rolls back forwarding.
 func (a *applier) checkHost() error {
 	facts, err := a.env.Facts(a.ctx, a.ip)
 	if err != nil {
@@ -232,8 +234,12 @@ func (a *applier) checkHost() error {
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != a.env.RootUID || st.Mode&07777 != 0700 {
 		return refused(RefusalUnsafeDataDirectory, h.DataDir)
 	}
-	if facts.MachineIDHash != h.MachineIDHash || facts.MountID != h.MountID || facts.Hostname != h.Hostname || uint64(st.Dev) != h.DataDevice || st.Ino != h.DataInode {
-		return refused(RefusalHostChanged, "")
+	now := Host{MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, MountID: facts.MountID, FilesystemUUID: facts.FilesystemUUID, DataDevice: uint64(st.Dev), DataInode: st.Ino}
+	if err = hostRefusal(installer.CompareDataIdentity(h.dataIdentity(), now.dataIdentity())); err != nil {
+		return err
+	}
+	if facts.Hostname != h.Hostname {
+		return refused(RefusalHostChanged, "hostname")
 	}
 	if hasAction(a.plan, ActionForwardingRollback) && facts.BootID != h.BootID {
 		return refused(RefusalHostChanged, "boot")

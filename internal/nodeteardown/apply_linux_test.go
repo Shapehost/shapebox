@@ -445,7 +445,7 @@ func TestApplyRefusals(t *testing.T) {
 }
 
 func (f *applyFixture) facts(edit func(*HostFacts)) {
-	h := HostFacts{MachineIDHash: fxMachine, BootID: fxBoot, Hostname: "td-host", MountID: "42"}
+	h := HostFacts{MachineIDHash: fxMachine, BootID: fxBoot, Hostname: "td-host", MountID: "42", FilesystemUUID: fxFSUUID}
 	edit(&h)
 	f.env.Facts = func(context.Context, serviceinstall.Plan) (HostFacts, error) { return h, nil }
 }
