@@ -178,7 +178,7 @@ one same-boot transition on installed lab02 services:
 
 | Piece | Where | What it gives an upgrade |
 |---|---|---|
-| Release verification | `shapebox release verify\|extract` (`cmd/shapebox/release.go:22-89`); `internal/release/archive.go:81`, `:224` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
+| Release verification | `shapebox release verify\|extract` (`cmd/shapebox/release.go:22-89`); `internal/release/archive.go:81`, `:224` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No automatic anti-rollback check. An operator can assert a floor with `--min-security-epoch N`. Node and CP floors are reported, not enforced (REL-05 A0–A3) (`docs/supported-versions.md:27`; `cmd/shapebox/release.go:35-39`) |
 | Trust bootstrap | `scripts/release/verify-bootstrap-v4.py` (format 4, the shapebox release; `verify-bootstrap-v3.py`, formats 1–3, and `verify-bootstrap.py`, format 1 only, are kept for pre-rename releases); `docs/signed-release-archives.md:105` | Authenticates the `shapebox` companion before it runs |
 | Installer lock | `internal/serviceinstall/platform_linux.go:53-64` | Excludes a concurrent install, sanction or disarm |
 | Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:256-312` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
@@ -1184,7 +1184,7 @@ nor a new release.
 | The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:387-393`; `:523-524` |
 | `identity.json` binds the SHA-256 of the exact `node-ca.pem` bytes. Any other bytes stop the agent with `node state trust mismatch` | `internal/nodeclient/client.go:361` at `52e1c54b`, `:376` at `52e1c54b`, `:391-392` at `52e1c54b` |
 | Enrollment and rotation accept a returned `ca_pem` only if its first PEM block equals the first block of the pin. The leaf then verifies under a pool of **every** certificate in the file | `internal/nodeclient/client.go:714-717` at `52e1c54b`, `:728` at `52e1c54b`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`, `:122-126` at `52e1c54b` |
-| Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:913`; `internal/nodeclient/rotation.go:109-113`; `internal/nodeclient/client.go:478` |
+| Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:913`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`; `internal/nodeclient/client.go:478` |
 | Expired-certificate recovery requires the pinned CA to be currently valid, and the replacement's `ca_pem` to equal the whole file | `internal/nodeclient/certificate_recovery.go:80-81` at `52e1c54b`, `:199-200` at `52e1c54b` |
 | The node unit receives `node-ca.pem` as a systemd credential. A changed file reaches the agent only through a node-unit restart | `internal/serviceinstall/units.go:27` |
 | The helper loads runtime trust once, in `Serve`, and copies it by value into the runtime handler. The reboot-recovery policy copies `PublicKey` again | `internal/localhelper/server.go:83-84`, `:130`, `:137`, `:141`; `internal/localhelper/runtime.go:96` |
@@ -1240,7 +1240,7 @@ is historical.
 - Why JSON and not PEM headers: a REV_S3 or pre-K3 agent ignores PEM headers and would
   treat a `recovery_only` member as a full root (`internal/nodeclient/rotation.go:122-126` at `52e1c54b`).
   A JSON document is not PEM, so such an agent fails closed at its first pin comparison
-  (`internal/nodeclient/client.go:731-734`; `internal/nodeclient/rotation.go:109-113`).
+  (`internal/nodeclient/client.go:714-717` at `52e1c54b`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`).
   That holds because a JSON string cannot carry a raw newline, so no `-----BEGIN` line in the
   document ends a PEM header line and `pem.Decode` finds no block. The K3 writer emits the
   canonical compact form, and a K3 test pins `pem.Decode` returning nil on it (§7.8).

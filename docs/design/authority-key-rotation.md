@@ -148,7 +148,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   year**. (Since the K3 lifetime decision of 2026-12-05 a new CA lasts three years by
   default, `internal/nodepki/pki.go:129`; an existing CA keeps its own date, so the cliff
   below still applies to it, only later for new CAs.) The issuer refuses once the CA cannot cover a
-  one-hour leaf (`internal/nodepki/pki.go:207-209`). About one year after an installation's CA was made,
+  one-hour leaf (`internal/nodepki/pki.go:211-212`). About one year after an installation's CA was made,
   enrollment, rotation and certificate recovery all stop, and every node's certificate
   expires within the following hour. No metric or alert covers the CA's own expiry
   (§1.5). Once that happens, no product path installs a new CA on a node, so every node
@@ -157,7 +157,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   [OPS-36](../security/findings-register.md#ops-36) (high, open).
 - **Restored installations.** A fenced restore installs the **source's private keys** on the
   target (`internal/cprecovery/restore.go:396-404` at `9da8dd7f`), and the startup gate requires the loaded
-  keys to equal them (`internal/cprecovery/receipt.go:199-218`). The two installations then
+  keys to equal them (`internal/cprecovery/receipt.go:121-133` at `9da8dd7f`). The two installations then
   share both authorities for as long as both exist. The node CA copy is the lesser risk: the
   CP also requires each certificate's fingerprint and serial in its own database
   (`internal/enrollment/rotation.go:31`). The execution key copy is the sharper one: a helper
@@ -323,7 +323,7 @@ This bounds the risk honestly, so the proposal is not oversold.
    existing rotation (`internal/enrollment/rotation.go:119`). The CP simply signs with the
    new issuer and returns the new CA as `ca_pem`.
 4. **Trust roots stay operator inputs.** Nodes do not fetch CAs from the CP. This keeps the
-   rule at `internal/nodeclient/client.go:360`. A CP-delivered alternative is **HUMAN** (Q4).
+   rule at `internal/nodeclient/client.go:387`. A CP-delivered alternative is **HUMAN** (Q4).
 5. **Every step is explicit.** No timer moves a rotation forward. A command checks the
    precondition of the next phase and refuses if it is not met.
 
@@ -356,7 +356,7 @@ within a deadline is **HUMAN** (Q3).
   non-CA certificate. At most one is allowed because two live predecessors would mean a
   rotation started before the last one finished.
 - **Startup.** `ClientCAs` becomes {active, verify-only} (`cmd/control-plane/main.go:128-130` at `9da8dd7f`).
-  Only the active CA signs (`cmd/control-plane/main.go:132`, `:139`).
+  Only the active CA signs (`cmd/control-plane/main.go:120` at `9da8dd7f`, `:127` at `9da8dd7f`).
 - **Issuer per certificate.** `node_certificates` gains a nullable `issuer_sha256`, the
   SHA-256 of the issuing CA certificate's DER. It is set at every insert (enrollment,
   rotation, recovery) from the CA the CP signed with. The migration does **not** backfill it.
@@ -609,7 +609,7 @@ is the same case without a receipt.
 |---|---|---|---|
 | **A. Fresh authority on fenced restore** (proposal) | `restore --mode fenced` generates a new node CA and execution key for the target, or takes operator-supplied ones that it checks differ from the source. It never decrypts the source's private keys. The source public identities are recorded as history | Shared private keys, for good. The key bundle and wrapping key no longer travel to drill targets | Re-enrolled hosts get the new CA and key at install, which re-enrollment already requires (`docs/runbooks/disaster-recovery.md:336-342`) |
 | B. Forced rotation after restore | The target starts with source keys, and a rotation (§2, §3) must finish within a deadline | Bounded sharing window | Fenced nodes are all revoked, so there is nothing to rotate *to*. The window has no purpose in fenced mode |
-| C. Installation identity binding | A random `installation_id` is put in grants or node state, and nodes refuse another installation's commands | An honest but misdirected CP | Nothing against key compromise: the key holder forges the field. A new grant field breaks REV_S3 helpers' strict decode. Nodes already bind `server_url` and both CA hashes (`internal/nodeclient/client.go:428`) |
+| C. Installation identity binding | A random `installation_id` is put in grants or node state, and nodes refuse another installation's commands | An honest but misdirected CP | Nothing against key compromise: the key holder forges the field. A new grant field breaks REV_S3 helpers' strict decode. Nodes already bind `server_url` and both CA hashes (`internal/nodeclient/client.go:428-434`) |
 
 **Proposal: A for fenced mode.** B only for takeover (§4.3). C is rejected as a security
 control. The distinct keys of option A *are* the installation binding. A non-secret
@@ -660,7 +660,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   receipt sets `rotation_due`. The CP exports a gauge, alerts, and shows the condition in the
   rotation `plan` until both rotations (§2, §3) complete. The deadline is **HUMAN** (Q6).
 - **Backups after a rotation.** A rotation changes the live key identity, so new manifests no
-  longer match the old bundle (`internal/cprecovery/keys.go:365-367`). Every phase that changes the active key
+  longer match the old bundle (`internal/cprecovery/keys.go:397-399`). Every phase that changes the active key
   (R2, E2) requires a fresh `export-keys`. A backup taken during an overlap must carry both
   active and verify-only identities. Proposal: `KeyIdentity` v2 holds the active and
   verify-only public identities, and the bundle v2 holds the active private keys only.
