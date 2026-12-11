@@ -70,6 +70,42 @@ func TestAuthorizedStopTakesCheckpointPathOnlyWhenCheckpointOwned(t *testing.T) 
 				}
 			}
 		}},
+		{name: "swapped", want: failClosed, err: ErrRecoveryRequired, arm: func(t *testing.T, ws, journal string) func(*os.File) {
+			// The journal the fence opened is replaced at its name by a
+			// copy of its records before the fence's last checks: the
+			// fence refuses it as damaged, not as an owner.
+			first := true
+			return func(*os.File) {
+				if !first {
+					return
+				}
+				first = false
+				moved := journal + ".moved"
+				if err := os.Rename(journal, moved); err != nil {
+					t.Error(err)
+					return
+				}
+				if err := os.Mkdir(journal, 0700); err != nil {
+					t.Error(err)
+					return
+				}
+				entries, err := os.ReadDir(moved)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				for _, e := range entries {
+					b, err := os.ReadFile(filepath.Join(moved, e.Name()))
+					if err == nil {
+						err = os.WriteFile(filepath.Join(journal, e.Name()), b, 0600)
+					}
+					if err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}
+		}},
 		{name: "recovery-required", want: failClosed, err: ErrRecoveryRequired, arm: func(t *testing.T, ws, journal string) func(*os.File) {
 			// An exec retirement directory that is not exactly the committed
 			// state: the exec retirement fence refuses.
@@ -193,5 +229,42 @@ func TestAuthorizedStopFailsClosedBesideSettledFailure(t *testing.T) {
 	after, _ := os.ReadDir(dir)
 	if !slices.EqualFunc(before, after, func(a, b os.DirEntry) bool { return a.Name() == b.Name() }) {
 		t.Fatal("refused stop changed the checkpoint journal")
+	}
+}
+
+// CKP-121: the fleet's authorized stop opens a checkpoint activity only for
+// a checkpoint-owned workspace. Any other fence refusal reaches the manager,
+// which fails closed with the fence's error, even when the call's context is
+// already done (a checkpoint activity would refuse it as busy first), and no
+// activity is left behind.
+func TestFleetAuthorizedStopFailsClosedWithoutCheckpointActivity(t *testing.T) {
+	f := fleetTestFixture(t)
+	v := fleetTestRoute(t, f, testID, testID)
+	ws := f.managers[testID].p.Workspace
+	dir := filepath.Join(ws, execRetirementFamily)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.pending.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if owned, err := checkpointStopFence(ws); owned || !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("exec retirement refusal", owned, err)
+	}
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, ctx := range []context.Context{context.Background(), done} {
+		_, err := f.StopAuthorized(ctx, testID, v.CommandSHA256, strings.Repeat("9", 32))
+		if !errors.Is(err, ErrRecoveryRequired) || errors.Is(err, ErrBusy) {
+			t.Fatalf("fleet stop beside an exec retirement refusal: %v", err)
+		}
+		if len(f.checkpointActivities) != 0 {
+			t.Fatal("refused stop left a checkpoint activity")
+		}
+	}
+	for _, family := range []string{persistentShutdownFamily, persistentJournalName} {
+		if _, err := os.Lstat(filepath.Join(ws, family)); !os.IsNotExist(err) {
+			t.Fatalf("refused stop created %s: %v", family, err)
+		}
 	}
 }

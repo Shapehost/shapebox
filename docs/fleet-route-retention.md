@@ -518,7 +518,7 @@ A restricted ordinary launch that the CP later stops leaves at least:
 - 2–3 `persistent-ownership/` records (`.prepared`, `.launched`, and
   `.containment` for contained starts only, `persistent_linux.go:330`);
 - 2–3 `persistent-shutdown/` records (`<op>.intent`, then `<op>.request`
-  and/or `<op>.fallback`; `persistent_shutdown.go:104`, `:162`,
+  and/or `<op>.fallback`; `persistent_shutdown.go:104`, `:167`,
   `persistent_shutdown_linux.go:90`, `:183`). The helper's stop handler
   always takes `StopAuthorized` (`internal/localhelper/runtime_stop.go:59`);
 - 3 pool records (`.intent`, `.active`, `.released`;
