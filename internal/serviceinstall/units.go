@@ -41,7 +41,7 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
-ProtectControlGroups=yes
+ProtectControlGroups=yes` + nodeUnitRunLines + `
 ` + nodeUnitOpenat2Note + `
 NoExecPaths=/ /var/lib/shapebox-node /tmp /var/tmp -/dev/shm -/dev/hugepages -/dev/mqueue
 ExecPaths=BINARY
@@ -155,6 +155,23 @@ func helperMemoryLimit(p Plan) (uint64, bool) {
 //     executes nothing else, and the release binary is static
 //     (CGO_ENABLED=0), so it needs no loader from a noexec mount.
 //
+// nodeUnitRunLines follow ProtectControlGroups=yes (INS-45).
+// ProtectKernelTunables= and ProtectControlGroups= imply MountAPIVFS=, and
+// with it systemd leaves /run (and /run/lock below it) read-write in the
+// unit's namespace even under ProtectSystem=strict (measured on systemd 255
+// and 257; MountAPIVFS=no does not override the implication). As UID 61002
+// the agent could then write wherever 61002 may write below /run, such as the
+// world-writable /run/lock. ReadOnlyPaths=/run makes all of /run read-only,
+// recursively. The agent writes nothing there: its state is below
+// /var/lib/shapebox-node, its credentials directory is read-only anyway and a
+// connect() to the helper's socket below /run/shapebox-helper works on a
+// read-only mount. TestNodeUnitRunIsReadOnly checks all three under a real
+// systemd.
+const nodeUnitRunLines = `
+# ReadOnlyPaths=/run (INS-45): ProtectKernelTunables= and ProtectControlGroups=
+# imply MountAPIVFS=, which keeps /run writable under ProtectSystem=strict.
+ReadOnlyPaths=/run`
+
 // TestNodeAgentUnitsAllowOpenat2, TestNodeAgentUnitsKeepOtherHardening and
 // the real-systemd tests in unit_openat2_systemd_linux_test.go keep this.
 const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with

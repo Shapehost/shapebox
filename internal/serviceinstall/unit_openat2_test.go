@@ -166,6 +166,7 @@ func TestNodeAgentUnitsKeepOtherHardening(t *testing.T) {
 		"PrivateTmp": "yes", "PrivateDevices": "yes", "ProtectKernelTunables": "yes", "ProtectKernelModules": "yes",
 		"ProtectKernelLogs": "yes", "ProtectControlGroups": "yes", "LockPersonality": "yes", "MemoryDenyWriteExecute": "yes",
 		"RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6", "CapabilityBoundingSet": "", "AmbientCapabilities": "",
+		"ReadOnlyPaths": "/run",
 	}
 	for _, u := range shippedUnits(t) {
 		if !strings.HasSuffix(u.name, "-node") && !strings.Contains(u.name, "-node-") {
@@ -217,9 +218,10 @@ func ins42NodeUnitLines(binary string) string {
 
 // preINS42NodeUnit is a split-service node unit as installers before INS-42
 // rendered it: RestrictSUIDSGID=yes where the comment and the exec
-// restriction now stand.
+// restriction now stand, and without the later INS-45 lines.
 func preINS42NodeUnit(t *testing.T, unit string) string {
 	t.Helper()
+	unit = preINS45NodeUnit(t, unit)
 	lines := ""
 	for _, d := range parseUnit(unit) {
 		if d.key == "ExecStart" {

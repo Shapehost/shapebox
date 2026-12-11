@@ -52,6 +52,7 @@ const (
 	ins42ProbeMarker = "INS42-PROBE "
 	ins42FdpassAddr  = "SHAPEBOX_INS42_FDPASS_ADDR"
 	ins42SelfPath    = "SHAPEBOX_INS42_SELF"
+	ins45RunSocket   = "SHAPEBOX_INS45_RUN_SOCKET"
 )
 
 // ins42NonSandboxKeys are the [Service] keys not passed to systemd-run: the
@@ -89,6 +90,8 @@ func TestINS42Openat2Probe(t *testing.T) {
 		ins42Recv()
 	case "mounts":
 		ins42Mounts()
+	case "run":
+		ins45Run()
 	case "selfwrite2":
 		ins42SelfWrite("after-memfd", os.Getenv(ins42SelfPath))
 		fmt.Printf("%smounts done\n", ins42ProbeMarker)
@@ -191,6 +194,7 @@ func ins42Mounts() {
 	// mountinfo line for the same point (the private /tmp over the host's)
 	// replaces the earlier one.
 	top := map[string]string{}
+	fstype := map[string]string{}
 	var order []string
 	mi, _ := os.ReadFile("/proc/self/mountinfo")
 	for _, l := range strings.Split(string(mi), "\n") {
@@ -202,8 +206,22 @@ func ins42Mounts() {
 			order = append(order, f[4])
 		}
 		top[f[4]] = f[5]
+		fstype[f[4]] = ""
+		for i := 6; i+1 < len(f); i++ {
+			if f[i] == "-" {
+				fstype[f[4]] = f[i+1]
+				break
+			}
+		}
 	}
 	for _, point := range order {
+		// An autofs mount is only a trigger point: nothing can create a
+		// file in it, and what the trigger mounts is its own mount. systemd
+		// 257 hosts show the binfmt_misc automount point read-write here,
+		// with or without the unit's other settings.
+		if fstype[point] == "autofs" {
+			continue
+		}
 		opts := "," + top[point] + ","
 		if strings.Contains(opts, ",rw,") && !strings.Contains(opts, ",noexec,") {
 			fmt.Printf("%swritable-exec %s %s\n", ins42ProbeMarker, point, top[point])

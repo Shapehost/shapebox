@@ -29,7 +29,9 @@ import (
 // unit with a comment, NoExecPaths=, ExecPaths= and BindReadOnlyPaths= for
 // the agent, and so changed both plans' bytes and digests and both node units
 // (their earlier values are the preINS42* constants in unit_openat2_test.go);
-// the helper unit and helper.json kept theirs.
+// the helper unit and helper.json kept theirs. INS-45 added ReadOnlyPaths=/run
+// to the node unit, with the same effect (earlier values: the preINS45*
+// constants in unit_run_readonly_test.go).
 const (
 	legacyPlanBytesSHA   = "ca7942b962b118e966cc9672d7fae0060697ea051881ab02017c34c83f4c0f4d"
 	legacyPlanDigest     = "d61b8484c11ca146225cb194aa84a9114604fb72e3edf2979bbbfd78072ffdd7"

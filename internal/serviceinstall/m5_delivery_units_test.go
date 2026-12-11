@@ -18,7 +18,7 @@ import (
 // digest. They are frozen with the M5 track: the installer now emits the
 // shapebox names, and this test checks that its units are the goldens with
 // exactly the R8 names changed and, in the node unit, RestrictSUIDSGID=yes
-// replaced by the INS-42 lines, and nothing else.
+// replaced by the INS-45 and INS-42 lines, and nothing else.
 const m5DeliveryUnitsDir = "../../scripts/lab/testdata/m5_delivery_units"
 
 // m5DeliveryUnitRenames maps the frozen M5 spelling to the live one, with the
@@ -81,7 +81,9 @@ func TestM5DeliveryUnitGoldensAreInstallerOutput(t *testing.T) {
 			if strings.Count(got, "\nRestrictSUIDSGID=yes\n") != 1 {
 				t.Fatalf("%s lost its frozen RestrictSUIDSGID=yes line", golden)
 			}
-			got = strings.Replace(got, "\nRestrictSUIDSGID=yes\n", ins42NodeUnitLines(releaseRoot+"/releases/"+p.Agent.SHA256+"/node-agent"), 1)
+			// INS-45 then put ReadOnlyPaths=/run, with its comment, in
+			// front of them.
+			got = strings.Replace(got, "\nRestrictSUIDSGID=yes\n", nodeUnitRunLines+ins42NodeUnitLines(releaseRoot+"/releases/"+p.Agent.SHA256+"/node-agent"), 1)
 		}
 		if got != want {
 			t.Fatalf("%s differs from the installer's %s beyond the R8 renames; the installer's units changed, so the M5 systemd test no longer covers them", golden, name)
