@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from network_incomplete_profile import load,Profile,freeze,file_bytes,ABSENCE
@@ -46,7 +47,7 @@ class ProfileTests(unittest.TestCase):
         # controller, launcher and sampler commands never inherit that exemption.
         for text in ('7870 1 unrelated-reused-pid',
                      '100 99 '+p.RUN,
-                     '100 99 '+p.data['original_directory'],
+                     '100 99 '+str(p.original_path()),
                      '100 99 python checkpoint_network_witness_controller.py',
                      '100 1 python checkpoint_network_two_cycle_launcher.py',
                      'badps','0 1 bad','1 x bad','1 0 a\n1 0 duplicate'):
@@ -55,9 +56,9 @@ class ProfileTests(unittest.TestCase):
     def test_required_missing_receipts_cannot_be_fabricated(self):
         p=load('7d0')
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d).resolve();(root/'controller').mkdir(mode=0o700)
-            data=dict(p.data);data['original_directory']=str(root);q=replace(p,data=freeze(data))
-            with patch('network_incomplete_profile.protected_package_path'):
+            home=Path(d).resolve();root=home/p.data['original_directory'][6:];(root/'controller').mkdir(mode=0o700,parents=True);q=p
+            with patch('network_incomplete_profile.protected_package_path'),patch('network_incomplete_profile.pwd.getpwuid',return_value=SimpleNamespace(pw_dir=str(home))):
+                with self.assertRaises(ValueError):q.missing(home)
                 q.missing(root)
                 for name in p.data['absent']:
                     path=root/name;path.write_bytes(b'{}')
@@ -153,17 +154,46 @@ class ProfileTests(unittest.TestCase):
                 random.assert_not_called();self.assertFalse((root/'refused').exists())
 
 class OriginalDirectoryTests(unittest.TestCase):
-    """The registry stores no account name: the directory is resolved under the invoking account's home."""
+    """The registry stores no account name. The directory is resolved under the invoking account's home only where it is read."""
     REGISTRY=Path(__file__).with_name('network_incomplete_profiles.json')
+    REL='.local/share/agents-cloud-network-run-7d0b22c6'
+    def account(self,home):return patch('network_incomplete_profile.pwd.getpwuid',return_value=SimpleNamespace(pw_dir=home))
+    def test_profile_and_digest_do_not_depend_on_the_account(self):
+        self.assertEqual(json.loads(self.REGISTRY.read_bytes())['7d0']['original_directory'],'$HOME/'+self.REL)
+        with self.account('/Users/OPERATOR'):mac=load('7d0')
+        with self.account('/root'):root=load('7d0')
+        self.assertEqual(mac.sha256,root.sha256);self.assertEqual(mac.data,root.data)
+        self.assertEqual(mac.data['original_directory'],'$HOME/'+self.REL)
+        self.assertEqual(mac.sha256,digest(json_bytes(json.loads(self.REGISTRY.read_bytes())['7d0'])))
+    def test_operator_evidence_from_one_account_is_accepted_under_another(self):
+        # The 7d0 chain: the Mac operator writes profile_sha256, root in the guest and on the lab host compares it.
+        now=datetime.now(timezone.utc)
+        with self.account('/Users/OPERATOR'):
+            p=load('7d0');op=dict(version=1,scope='incomplete_controller_terminal_observation',profile_sha256=p.sha256,run_id=p.RUN,observed_at=now.isoformat(),original_artifact_sha256=p.pins(),original_absent=list(p.data['absent']),collector_sha256=digest(Path(__file__).with_name('collect_incomplete_witness.py').read_bytes()),process_observation=dict(platform='darwin',boot_session='11111111-2222-3333-4444-555555555555',runner_pid=p.data['runner_pid'],runner_pid_absent=True,matching_processes_absent=True,snapshots=[dict(sha256='a'*64,count=2),dict(sha256='b'*64,count=3)],identity_basis='original_pid_plus_full_command_inventory_no_original_start_time'))
+            p.validate_operator(op,now)
+        with self.account('/root'):
+            q=load('7d0');q.validate_operator(json.loads(json_bytes(op)),now)
+            other=dict(op,profile_sha256='0'*64)
+            with self.assertRaises(ValueError):q.validate_operator(other,now)
     def test_directory_resolves_under_password_database_home_not_environment(self):
         import pwd
-        home=Path(pwd.getpwuid(os.geteuid()).pw_dir)
-        with patch.dict(os.environ,{'HOME':'/nonexistent/environment-home'}):p=load('7d0')
-        self.assertEqual(p.data['original_directory'],str(home/'.local/share/agents-cloud-network-run-7d0b22c6'))
-        self.assertEqual(json.loads(self.REGISTRY.read_bytes())['7d0']['original_directory'],'$HOME/.local/share/agents-cloud-network-run-7d0b22c6')
-        from types import SimpleNamespace
-        with patch('network_incomplete_profile.pwd.getpwuid',return_value=SimpleNamespace(pw_dir='/srv/operator')):q=load('7d0')
-        self.assertEqual(q.data['original_directory'],'/srv/operator/.local/share/agents-cloud-network-run-7d0b22c6')
+        p=load('7d0')
+        with patch.dict(os.environ,{'HOME':'/nonexistent/environment-home'}):self.assertEqual(p.original_path(),Path(pwd.getpwuid(os.geteuid()).pw_dir)/self.REL)
+        with self.account('/srv/operator'):self.assertEqual(p.original_path(),Path('/srv/operator')/self.REL)
+        with self.account('/root'):self.assertEqual(p.original_path(),Path('/root')/self.REL)
+        for home in ('relative/home','','.','/srv/../root'):
+            with self.subTest(home=home),self.account(home),self.assertRaises(ValueError):p.original_path()
+    def test_original_readers_refuse_another_directory(self):
+        p=load('7d0')
+        with self.account('/srv/operator'),patch('network_incomplete_profile.protected_package_path'):
+            for other in (Path('/srv/operator'),Path('/root')/self.REL,Path('$HOME')/self.REL):
+                with self.subTest(other=other),self.assertRaises(ValueError):p.missing(other)
+                with self.subTest(other=other,reader='artifacts'),self.assertRaises(ValueError):p.artifacts(other,original=True)
+            for text,ok in (('100 99 python x /srv/operator/'+self.REL+'/controller',False),('100 99 python x /root/'+self.REL,True)):
+                with self.subTest(text=text):
+                    if ok:self.assertEqual(command_snapshot((text+'\n').encode(),p,99)['count'],1)
+                    else:
+                        with self.assertRaises(ValueError):command_snapshot((text+'\n').encode(),p,99)
     def test_registry_directory_must_be_home_relative(self):
         raw=json.loads(self.REGISTRY.read_bytes())
         for bad in ('/srv/operator/.local/share/run','$HOME','$HOME/','$HOME/../x','$HOME/a/../b','~/x','relative/x','$HOME/a b',7):

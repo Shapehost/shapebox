@@ -40,11 +40,18 @@ import (
 // more match, one fewer, or a file that left the tree fails, so the list only
 // shrinks. Old commits keep the paths; this guard is about the current tree.
 //
-// The guard reads text, so it cannot see a path built from pieces
-// ("/Users/" + name). The home pattern needs a start that is not part of a
-// longer path or URL ("$ROOT/home/desktop", "example.test/home/x" are not home
-// directories), and does not match a placeholder such as /Users/<user> or
-// /Users/$USER.
+// The home pattern needs a start that is not part of a longer path or URL
+// ("$ROOT/home/desktop", "example.test/home/x" are not home directories), and
+// does not match a placeholder such as /Users/<user> or /Users/$USER.
+//
+// Known gaps. The guard reads text and does not refuse
+//   - a path built from pieces ("/Users/" + name);
+//   - a JSON-escaped path (\/Users\/name);
+//   - a Windows home (C:\Users\name);
+//   - the ~name form of a home directory;
+//   - a macOS per-user temporary directory (/var/folders/…/T/claude-…);
+//   - a bare account name outside a path;
+//   - anything under a private/ folder, which the walk never opens.
 var localPathPatterns = []struct {
 	class string
 	re    *regexp.Regexp
@@ -80,12 +87,11 @@ var localPathAllowed = map[string]map[string]int{
 	"docs/reports/evidence/m5-cold-owner-lifecycle/shared-native-validation.json":         {"home directory": 2},
 	"docs/reports/evidence/networked-checkpoint-debugger/debugger-attempt-1/gdb-mi.log":   {"home directory": 3},
 	"docs/reports/evidence/networked-checkpoint-debugger/debugger-attempt-2/gdb-mi.log":   {"home directory": 6},
-	// The M3 browser executor and its tools, pinned by the SHA-256 rows of
-	// docs/runbooks/m3-loopback-origin.md and by the M3 step 3 reports
-	// (memory_probe.py); they name the Docker client of the Mac they ran on.
+	// The M3 browser executor and its validator, pinned by the SHA-256 rows of
+	// docs/runbooks/m3-loopback-origin.md; they name the Docker client of the
+	// Mac they ran on.
 	"scripts/lab/m3_browser_executor/executor.py":     {"home directory": 1},
 	"scripts/lab/m3_browser_executor/validate.py":     {"home directory": 2},
-	"scripts/lab/m3_browser_executor/memory_probe.py": {"home directory": 1},
 	// The browser adapter's Playwright fallback path; its SHA-256 is in
 	// m3_browser_executor/stage.py, that runbook and the evidence source
 	// manifests of M1 to M5.
