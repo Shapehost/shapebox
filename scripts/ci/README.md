@@ -52,11 +52,12 @@ A new test file needs no entry. The lists at the top of the script hold the exce
 
 - `KNOWN_FAILURES`, one `path|test ids|reason` per line (ids comma-separated, as `unittest` prints them: `module.Class.method`). The file runs, and the set of its failing or erroring tests must be exactly the listed ids. Another failing test, a file that does not load, a crash or a timeout fails the script; so does a listed test that passes, and then its id has to go.
 - `MACOS_ONLY`, same format: tests of the operator Mac's tooling (bash 3.2, BSD `stat`). On macOS every test of these files must pass; elsewhere exactly the listed tests must fail.
+- `FLAKY`, `path|test ids|reason`: tests that fail now and then for a reason that is not a defect of the tree, in files that cannot be edited. When a file fails and every unlisted failure is one of its `FLAKY` ids, the file runs once more and the second run decides; the table prints `RETRIED once` with the ids, and the totals count the retries. Another unlisted failure, a listed test that did not fail, a crash or a timeout is never retried. Today it holds one test, `Qualification.test_captures_acceptances_and_newest` in `scripts/lab/test_m5_lab02_observe.py`: the fixture truncates its timestamps to whole seconds, so `age_s` can print 94 where the test expects 95 to 99 (about 1 run in 8 to 10 on a fast machine), and the file is digest-pinned by the M5 installed-transition runbook. A file may be in `FLAKY` and in `KNOWN_FAILURES` or `MACOS_ONLY`, but a test may not.
 - `NORUN`, `path|reason`: never started (needs root, a host or the network).
 - `SERIAL`, `path|reason`: runs alone after the parallel pass (timing tests).
 - `SHARED_TMP`, `path|reason`: runs with `TMPDIR=/tmp` instead of the private directory below.
 
-An entry that names no tracked test file, has no reason, names no test where the format asks for one, or appears twice also fails the script. Files under `internal/*/testdata/` are frozen copies that the Go tests read as data and are never started.
+The lists are plain lines: no comments, no indentation and no spaces around `|` (put notes in the comment above the list). `--list` and every run check each entry: the right number of fields for its list, no empty field, a tracked test file, and at most one entry per file across the lists other than `FLAKY`. A malformed entry fails the script. Files under `internal/*/testdata/` are frozen copies that the Go tests read as data and are never started.
 
 When a listed file fails, the output has one `UNLISTED FAILURE <id>` or `LISTED BUT DID NOT FAIL <id>` line per difference.
 

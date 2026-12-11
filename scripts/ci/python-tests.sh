@@ -16,6 +16,8 @@
 #              EXACTLY the test ids of the entry. Any other failure, a file
 #              that does not load, a crash or a timeout fails this script,
 #              and so does a listed test that passes (remove its id then)
+#              A file with a FLAKY entry runs once more when it fails only in
+#              the tests of that entry; the retry is printed
 #   norun      listed in NORUN below: never started here (it would need a host,
 #              a container engine or the network)
 #   archive    under internal/*/testdata/: frozen copies of old installers that
@@ -63,8 +65,8 @@ scripts/lab/test_idle_wake_fixture.py|test_idle_wake_fixture.IdleArgumentTests.t
 scripts/lab/test_prelaunch_refusal_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_prelaunch_refusal_fixture.PrelaunchFixtureTests.test_cold_status_bound_and_mode_isolation,test_prelaunch_refusal_fixture.PrelaunchFixtureTests.test_mode_requires_isolated_fresh_managed_candidate|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
 scripts/lab/test_preview_gateway_mode.py|test_preview_gateway_mode.GatewayModeTests.test_existing_gateway_mode_reaches_host_guard_and_rejects_mixed_modes|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
 scripts/lab/test_preview_idle_fixture.py|test_preview_idle_fixture.PreviewIdleTests.test_real_parser_isolated_mode|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_publication_memory_cancel_fixture.py|test_publication_memory_cancel_fixture.MemoryCancelFlags.test_mode_is_fresh_and_separate|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_publication_memory_fixture.py|test_publication_memory_fixture.PublicationMemoryFlagTests.test_only_fresh_publication_mode_reaches_host_guard|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_publication_memory_cancel_fixture.py|test_publication_memory_cancel_fixture.MemoryCancelFlags.test_mode_is_fresh_and_separate|asserts the old guard text (Wrong host) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_publication_memory_fixture.py|test_publication_memory_fixture.PublicationMemoryFlagTests.test_only_fresh_publication_mode_reaches_host_guard|asserts the old guard text (Wrong host) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
 scripts/lab/test_runtime_install_fixture.py|test_runtime_install_fixture.ResourceEnvelopeFlagTests.test_exact_mode_reaches_existing_host_guard|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
 scripts/lab/test_warm_file_cleanup_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_warm_file_cleanup_fixture.WarmFixtureTests.test_parser_accepts_isolated_mode_but_rejects_mixed_modes|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
 '
@@ -82,6 +84,16 @@ scripts/lab/test_m5_lab02_observe.py|test_m5_lab02_observe.Validation.test_paylo
 scripts/lab/test_m5_lab02_release_verify.py|test_m5_lab02_release_verify.Validation.test_parses_under_bash_3_2|asserts that /bin/bash is 3.2, the shell of the operator Mac
 '
 if [ "$(uname -s)" = Darwin ]; then LISTED=$KNOWN_FAILURES; else LISTED=$KNOWN_FAILURES$MACOS_ONLY; fi
+
+# path|test ids, comma-separated|reason. Tests known to fail now and then for
+# a reason that is not a defect of the tree, in files that cannot be edited.
+# When a file fails and its unlisted failures are all among these ids, the
+# file runs once more, and that second run decides. Any other unlisted
+# failure, a listed test that did not fail, a crash or a timeout is never
+# retried. A file may also be in KNOWN_FAILURES or MACOS_ONLY.
+FLAKY='
+scripts/lab/test_m5_lab02_observe.py|test_m5_lab02_observe.Qualification.test_captures_acceptances_and_newest|the fixture truncates its timestamps to whole seconds, so age_s can print 94 where the test expects 95 to 99 (about 1 run in 8 to 10 on a fast machine); the file is digest-pinned by the M5 installed-transition runbook, so it is not edited
+'
 
 # path|reason. The file is never started.
 NORUN='
@@ -136,18 +148,36 @@ class_of() {
 }
 
 # --one FILE LOGDIR: run one file, print
-# "rc<TAB>ran<TAB>listed failures<TAB>skipped<TAB>seconds<TAB>file".
+# "rc<TAB>ran<TAB>listed failures<TAB>skipped<TAB>seconds<TAB>file<TAB>retried ids or -".
 if [ "${1:-}" = "--one" ]; then
   file=$2
   if in_list "$SHARED_TMP" "$file"; then export TMPDIR=/tmp; fi
   ids=$(ids_of "$LISTED" "$file")
   log="$3/$(printf '%s' "$file" | tr '/' '_').log"
   start=$(date +%s)
-  rc=0
-  if command -v timeout >/dev/null 2>&1; then
-    timeout -k 10 "$FILE_TIMEOUT" "$PYTHON" -I -B -c "$LAUNCH" "$file" "$ids" >"$log" 2>&1 </dev/null || rc=$?
-  else
-    "$PYTHON" -I -B -c "$LAUNCH" "$file" "$ids" >"$log" 2>&1 </dev/null || rc=$?
+  attempt() {
+    rc=0
+    if command -v timeout >/dev/null 2>&1; then
+      timeout -k 10 "$FILE_TIMEOUT" "$PYTHON" -I -B -c "$LAUNCH" "$file" "$ids" >"$log" 2>&1 </dev/null || rc=$?
+    else
+      "$PYTHON" -I -B -c "$LAUNCH" "$file" "$ids" >"$log" 2>&1 </dev/null || rc=$?
+    fi
+  }
+  attempt
+  # One retry, only when the launcher reached its verdict (exit 1, not a
+  # crash or a timeout), every listed test failed, and each unlisted failure
+  # is a FLAKY id of this file.
+  retried=-
+  flaky=$(ids_of "$FLAKY" "$file")
+  if [ "$rc" -eq 1 ] && [ -n "$flaky" ] && grep -q '^SUMMARY .*verdict=bad$' "$log" &&
+    ! grep -qE '^(LISTED BUT DID NOT FAIL |no test ran)' "$log"; then
+    unlisted=$(sed -n 's/^UNLISTED FAILURE //p' "$log" | LC_ALL=C sort -u)
+    other=$(printf '%s\n' "$unlisted" | grep -vxF -f <(printf '%s\n' "$flaky" | tr ',' '\n') || true)
+    if [ -n "$unlisted" ] && [ -z "$other" ]; then
+      retried=$(printf '%s' "$unlisted" | tr '\n' ',')
+      mv "$log" "$log.first"
+      attempt
+    fi
   fi
   summary=$(grep -E '^SUMMARY ' "$log" | tail -n 1 || true)
   ran=$(printf '%s' "$summary" | sed -n 's/.*ran=\([0-9]*\).*/\1/p')
@@ -155,7 +185,7 @@ if [ "${1:-}" = "--one" ]; then
   known=$(printf '%s' "$summary" | sed -n 's/.*listed_failures=\([0-9]*\).*/\1/p')
   # Exit 0 alone is not a pass: the launcher must have reached its verdict.
   case "$summary" in *verdict=ok) ;; *) [ "$rc" -ne 0 ] || rc=70 ;; esac
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$rc" "${ran:-0}" "${known:-0}" "${skipped:-0}" "$(($(date +%s) - start))" "$file"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$rc" "${ran:-0}" "${known:-0}" "${skipped:-0}" "$(($(date +%s) - start))" "$file" "$retried"
   exit 0
 fi
 
@@ -169,25 +199,40 @@ if [ "${#FILES[@]}" -eq 0 ]; then echo "no Python test files found" >&2; exit 1;
 
 problems=()
 
-# The lists name only tracked test files, each once and in one list, with a
-# reason, and KNOWN_FAILURES and MACOS_ONLY entries name at least one test.
-while IFS='|' read -r entry ids reason extra; do
-  [ -n "$entry" ] || continue
-  if [ -z "$ids" ] || [ -z "$reason" ] || [ -n "$extra" ]; then
-    problems+=("entry must be path|test ids|reason: $entry")
-  fi
-done <<<"$KNOWN_FAILURES$MACOS_ONLY"
-for entry in $(list_names "$KNOWN_FAILURES$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP"); do
-  if ! printf '%s\n' "${FILES[@]}" | grep -qxF -- "$entry"; then
-    problems+=("listed file is not a tracked Python test file (remove the entry): $entry")
-  fi
-done
+# Every list line is path|reason or path|test ids|reason, with no empty field,
+# no indentation or padding and no comment; it names a tracked test file; and a
+# file is in at most one of the lists other than FLAKY, and once in FLAKY.
+check_list() { # NAME FIELDS LIST
+  local line path ids
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    path=${line%%|*}
+    if [ "$(printf '%s' "$line" | awk -F'|' '{ print NF }')" -ne "$2" ]; then
+      problems+=("$1 entry must have $2 fields separated by |: $line")
+    elif printf '%s' "$line" | grep -qE '(^|\|)[[:space:]]|[[:space:]](\||$)|\|\||^\||\|$'; then
+      problems+=("$1 entry has an empty field or space around a field: $line")
+    elif [ "$2" -eq 3 ] && { ids=${line#*|} && ids=${ids%%|*} && printf '%s' "$ids" | grep -qE '[[:space:]]|^,|,$|,,'; }; then
+      problems+=("$1 entry has a malformed test id list: $line")
+    elif ! printf '%s\n' "${FILES[@]}" | grep -qxF -- "$path"; then
+      problems+=("$1 entry does not name a tracked Python test file (remove it): $line")
+    fi
+  done <<<"$3"
+}
+check_list KNOWN_FAILURES 3 "$KNOWN_FAILURES"
+check_list MACOS_ONLY 3 "$MACOS_ONLY"
+check_list FLAKY 3 "$FLAKY"
+check_list NORUN 2 "$NORUN"
+check_list SERIAL 2 "$SERIAL"
+check_list SHARED_TMP 2 "$SHARED_TMP"
 dup=$(list_names "$KNOWN_FAILURES$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP" | LC_ALL=C sort | uniq -d)
 if [ -n "$dup" ]; then problems+=("listed more than once: $(echo $dup)"); fi
-for entry in $(list_names "$KNOWN_FAILURES$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP"); do
-  for list in "$KNOWN_FAILURES" "$MACOS_ONLY" "$NORUN" "$SERIAL" "$SHARED_TMP"; do
-    if in_list "$list" "$entry" && [ -z "$(reason_of "$list" "$entry")" ]; then
-      problems+=("entry has no reason: $entry")
+dup=$(list_names "$FLAKY" | LC_ALL=C sort | uniq -d)
+if [ -n "$dup" ]; then problems+=("listed more than once in FLAKY: $(echo $dup)"); fi
+for entry in $(list_names "$FLAKY"); do
+  if in_list "$NORUN" "$entry"; then problems+=("in FLAKY and NORUN: $entry"); fi
+  for id in $(ids_of "$FLAKY" "$entry" | tr ',' ' '); do
+    if ids_of "$KNOWN_FAILURES$MACOS_ONLY" "$entry" | tr ',' '\n' | grep -qxF -- "$id"; then
+      problems+=("test is in FLAKY and in a failure list: $id")
     fi
   done
 done
@@ -224,8 +269,9 @@ fi
 for f in ${serial[@]+"${serial[@]}"}; do bash "$0" --one "$f" "$logs" >>"$logs/results.tsv"; done
 
 files_passed=0 tests_ran=0 tests_skipped=0 files_listed=0 tests_listed=0
+retries=()
 printf '\n%-6s %5s %6s %4s %5s  %s\n' result tests listed skip secs file
-while IFS=$'\t' read -r rc ran known skipped secs file; do
+while IFS=$'\t' read -r rc ran known skipped secs file retried; do
   if [ "$rc" -eq 0 ]; then
     result=ok files_passed=$((files_passed + 1))
     tests_ran=$((tests_ran + ran)) tests_skipped=$((tests_skipped + skipped))
@@ -237,6 +283,11 @@ while IFS=$'\t' read -r rc ran known skipped secs file; do
     problems+=("failed (exit $rc): $file")
   fi
   printf '%-6s %5s %6s %4s %5s  %s\n' "$result" "$ran" "$known" "$skipped" "$secs" "$file"
+  if [ "$retried" != - ]; then
+    if [ "$rc" -eq 0 ]; then outcome="passed on the second run"; else outcome="FAILED again on the second run"; fi
+    retries+=("$file: first run failed only in FLAKY test(s) $retried; $outcome")
+    echo "       RETRIED once: first run failed only in FLAKY test(s) $retried; $outcome"
+  fi
   if [ "$rc" -ne 0 ]; then
     log="$logs/$(printf '%s' "$file" | tr '/' '_').log"
     echo "----- output of $file (last 80 lines) -----"
@@ -260,6 +311,9 @@ for f in "${FILES[@]}"; do
   fi
 done
 echo
+echo "Retried (FLAKY): ${#retries[@]}"
+for r in ${retries[@]+"${retries[@]}"}; do printf '  %s\n' "$r"; done
+echo
 echo "Never started:"
 for f in "${FILES[@]}"; do
   case "$(class_of "$f")" in
@@ -269,7 +323,7 @@ for f in "${FILES[@]}"; do
 done
 
 echo
-echo "Python test files: ${#FILES[@]} tracked; $files_passed passed ($tests_ran tests, of which $tests_skipped skipped and $tests_listed failed as listed, in $files_listed files)."
+echo "Python test files: ${#FILES[@]} tracked; $files_passed passed ($tests_ran tests, of which $tests_skipped skipped and $tests_listed failed as listed, in $files_listed files); ${#retries[@]} retried."
 if [ "${#problems[@]}" -gt 0 ]; then
   printf 'ERROR: %s\n' "${problems[@]}"
   exit 1

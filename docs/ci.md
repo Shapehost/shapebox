@@ -135,10 +135,27 @@ their own preconditions and 34 failed as listed, in 24 files.
 | Listed | Tests | Why |
 | --- | --- | --- |
 | `scripts/lab/test_m3_lab02_install.py`, `scripts/lab/test_m5_lab02_install.py` | 1 each | Pinned M3 and M5 install records. Each has one test that asserts a name R8 renamed, so it fails by design |
-| 15 lab fixture tests (`test_checkpoint_ack_fixture.py` and the tests that reuse its `ArgumentTests`) | 23 | They assert the old host guard text `Wrong host or user` and do not stub the SMBIOS UUID that `lab_identity.require_lab` reads first. That read fails for a non-root user on Linux and on macOS; as root the guard raises its new text. The files are recorded by digest in evidence source manifests under `docs/reports/evidence/`, so they are not edited |
+| 15 lab fixture tests (`test_checkpoint_ack_fixture.py` and the tests that reuse its `ArgumentTests`) | 23 | They assert the old host guard text (`Wrong host or user`; `Wrong host` in the two `test_publication_memory*` files) and do not stub the SMBIOS UUID that `lab_identity.require_lab` reads first. That read fails for a non-root user on Linux and on macOS; as root the guard raises its new text. The files are recorded by digest in evidence source manifests under `docs/reports/evidence/`, so they are not edited |
 | 7 tests of the operator Mac's tooling (`test_m3_lab02_fresh.py`, six `test_m5_*` files) | 9 | They assert that `/bin/bash` is 3.2 or run a script that reads modes with BSD `stat -f`. On macOS every test of these files must pass; on Linux exactly the listed tests must fail |
 | `scripts/lab/test_local_snapshot_apt.py` | — | A root-only fixture script, not a unittest file; never started |
 | 7 files under `internal/m3teardown/testdata/` | — | Frozen copies of old installers that the Go tests read as data; never started |
+
+One test is retried. `Qualification.test_captures_acceptances_and_newest` in
+`scripts/lab/test_m5_lab02_observe.py` fails about once in 8 to 10 runs on a
+fast machine: its fixture truncates timestamps to whole seconds, so the
+`age_s` it prints can be 94 where the test expects 95 to 99. The file is
+digest-pinned by the M5 installed-transition runbook, so it is not edited.
+The script's `FLAKY` list names that test: when a file fails and every
+unlisted failure is a `FLAKY` test of that file, the file runs once more and
+the second run decides. The output says `RETRIED once` with the test ids, and
+the totals count the retries. Any other failure is never retried.
+
+Four files pass with every test skipped on a hosted runner, so the job says
+nothing about them: `test_checkpoint_transition_handoff_systemd.py`,
+`test_lw5_dm_fsync_kernel.py`, `test_m5_delivery_systemd.py` and
+`test_ordinary_recovery_delivery_systemd.py` (all `scripts/lab/`). They are
+opt-in: each needs an environment variable that names an isolated systemd or
+a privileged container, and root; the job sets none. The `skip` column of the script's table shows them.
 
 The script sets `umask 022` (the tests assert the modes of files they create)
 and unsets every `PYTHON*` variable except its own `PYTHON`: `-I` makes the
