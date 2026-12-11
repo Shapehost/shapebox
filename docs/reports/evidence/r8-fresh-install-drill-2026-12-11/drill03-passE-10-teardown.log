@@ -85,10 +85,10 @@ verify rc=0
 /opt/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7
 /var/lib/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7
 /var/lib/shapebox/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7
-/etc/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 006-shapebox-services 007-shapebox-helper.service 008-shapebox-node.service 009-shapebox-helper.service 010-shapebox-node.service 
-/opt/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 011-shapebox-services 
-/var/lib/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 012-shapebox-node 
-/var/lib/shapebox/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 013-service-agent 014-service-install 
+/etc/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 006-shapebox-services 007-shapebox-helper.service 008-shapebox-node.service 009-shapebox-helper.service 010-shapebox-node.service
+/opt/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 011-shapebox-services
+/var/lib/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 012-shapebox-node
+/var/lib/shapebox/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 013-service-agent 014-service-install
 {"version":1,"kind":"shapebox-node-teardown-anchor","plan_sha256":"2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7","root":"/etc"}
 
 "kind": "shapebox-node-teardown-receipt"

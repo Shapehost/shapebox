@@ -18,4 +18,4 @@ inputs written; shape sha 0881026eb8e8
 -rw------- root root services.json
 -rw------- root root smoke-profile.json
 -rw------- root root ticket
-/etc/shapebox-input/node.json:0 /etc/shapebox-input/preflight.json:0 /etc/shapebox-input/runtime-trust.json:0 /etc/shapebox-input/services.json:0 /etc/shapebox-input/smoke-profile.json:0 
+/etc/shapebox-input/node.json:0 /etc/shapebox-input/preflight.json:0 /etc/shapebox-input/runtime-trust.json:0 /etc/shapebox-input/services.json:0 /etc/shapebox-input/smoke-profile.json:0

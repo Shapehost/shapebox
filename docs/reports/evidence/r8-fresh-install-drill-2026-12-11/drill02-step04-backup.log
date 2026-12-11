@@ -13,7 +13,7 @@ offsite-env-names.txt
 shapebox_backup.prom
 cp-20261211T095548Z
 status.json
-LANG LC_ALL PATH PWD SHAPEBOX_BACKUP_ENTRY SHAPEBOX_BACKUP_NAME SHAPEBOX_BACKUP_RECORD SHAPEBOX_BACKUP_SEALED 
+LANG LC_ALL PATH PWD SHAPEBOX_BACKUP_ENTRY SHAPEBOX_BACKUP_NAME SHAPEBOX_BACKUP_RECORD SHAPEBOX_BACKUP_SEALED
 ## old_names (must be empty):
 ## raw old-name strings (frozen tags expected):
       1 agents-cloud-control-plane-backup-status-v1

@@ -34,10 +34,10 @@ watch rc=0
 
 machine 769b7df239c7000b21d41e671740112c desired running observed running generation 1
 ## host objects while running 2026-12-11T09:59:08Z
-    link/ether <mac> brd <mac> promiscuity 0  allmulti 0 minmtu 68 maxmtu 65535 addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535 tso_max_size 65536 tso_max_segs 65535 gro_max_size 65536 parentbus virtio parentdev virtio0 
+    link/ether <mac> brd <mac> promiscuity 0  allmulti 0 minmtu 68 maxmtu 65535 addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535 tso_max_size 65536 tso_max_segs 65535 gro_max_size 65536 parentbus virtio parentdev virtio0
 6: acpo6d287336b9@if5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000
-    link/ether <mac> brd <mac> link-netns ac-persistent-6d287336b98a2f5a485bb527624fd892 promiscuity 0  allmulti 0 minmtu 68 maxmtu 65535 
-    veth addrgenmode eui64 numtxqueues 8 numrxqueues 8 gso_max_size 65536 gso_max_segs 65535 tso_max_size 524280 tso_max_segs 65535 gro_max_size 65536 
+    link/ether <mac> brd <mac> link-netns ac-persistent-6d287336b98a2f5a485bb527624fd892 promiscuity 0  allmulti 0 minmtu 68 maxmtu 65535
+    veth addrgenmode eui64 numtxqueues 8 numrxqueues 8 gso_max_size 65536 gso_max_segs 65535 tso_max_size 524280 tso_max_segs 65535 gro_max_size 65536
     alias shapebox:6d287336b98a2f5a485bb527624fd892
 -rw------- 1 root shapebox 0 Dec 11 09:57 /run/shapebox-fleet-identity.lock
 -rw------- 1 root shapebox 0 Dec 11 09:57 /run/shapebox-helper-network.lock

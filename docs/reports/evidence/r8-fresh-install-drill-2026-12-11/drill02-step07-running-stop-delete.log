@@ -9,14 +9,14 @@
 journal unfiltered count: 1
 find errors: 0
 4
-/dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/user/0 /run/credentials/shapebox-node.service /run/netns 
+/dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/user/0 /run/credentials/shapebox-node.service /run/netns
 ## content checks
 -- systemctl cat:
 -- data dir json/service files with an old name:
 ## netns content
-ac-persistent-6d287336b98a2f5a485bb527624fd892: lo               DOWN           <mac> <LOOPBACK> 
-ac-persistent-6d287336b98a2f5a485bb527624fd892: tap0             UP             <mac> <BROADCAST,MULTICAST,UP,LOWER_UP> 
-ac-persistent-6d287336b98a2f5a485bb527624fd892: acpi6d287336b9@if6 UP             <mac> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+ac-persistent-6d287336b98a2f5a485bb527624fd892: lo               DOWN           <mac> <LOOPBACK>
+ac-persistent-6d287336b98a2f5a485bb527624fd892: tap0             UP             <mac> <BROADCAST,MULTICAST,UP,LOWER_UP>
+ac-persistent-6d287336b98a2f5a485bb527624fd892: acpi6d287336b9@if6 UP             <mac> <BROADCAST,MULTICAST,UP,LOWER_UP>
 ac-persistent-6d287336b98a2f5a485bb527624fd892: table inet acpn_6d287336b98a
 ac-persistent-6d287336b98a2f5a485bb527624fd892: table arp acpn_6d287336b98a
 ## console tail while the machine exists

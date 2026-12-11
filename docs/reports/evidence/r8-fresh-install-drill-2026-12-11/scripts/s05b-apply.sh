@@ -12,7 +12,7 @@ nohup setsid sh -c 'echo $$ > /root/drill/nft-exec.pid; exec bpftrace /root/dril
 sleep 5; ps -o pid=,args= -p "$(cat "$D/nft-monitor.pid")" -p "$(cat "$D/nft-exec.pid")"
 head -1 "$D/nft-exec.log"
 echo "## preflight"
-/opt/shapebox/bin/shapebox node install --preflight --config /etc/shapebox-input/preflight.json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("status"), [f for f in d.get("findings",[]) if f.get("blocking")])' 
+/opt/shapebox/bin/shapebox node install --preflight --config /etc/shapebox-input/preflight.json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("status"), [f for f in d.get("findings",[]) if f.get("blocking")])'
 echo "## service-plan $(date -u +%FT%TZ)"
 /opt/shapebox/bin/shapebox node service-plan --config /etc/shapebox-input/services.json \
   --output /root/service-plan.json; echo plan rc=$?
