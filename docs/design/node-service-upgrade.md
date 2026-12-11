@@ -1318,7 +1318,7 @@ it.
 The record is **not** an authenticator. The agent's UID owns its state directory, so it can
 write the record, and it can already write `identity.json` itself. Neither gives it trust:
 `node-ca.pem` is root-owned, mode 0600 under the config root, and reaches the agent only as
-a systemd credential (`internal/serviceinstall/apply.go:365-366`;
+a systemd credential (`internal/serviceinstall/apply.go:419-420`;
 `internal/serviceinstall/units.go:27`). The rebind only decides whether the agent accepts a
 file that root put there. It is an anti-drift check, the same role the hash binding has
 today.
