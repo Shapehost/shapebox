@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync,existsSync} from 'node:fs';
 import {fileTransferSignals,transferOutcome} from './persistent_workflow_browser.mjs';
+import {PUBLISH_REFUSED} from '../../internal/httpapi/file_stream_controller.js';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const adapter=read('./persistent_workflow_browser.mjs');
@@ -60,7 +61,7 @@ test('connected-status prefixes are produced only by the connected states',()=>{
 });
 
 test('file panel success signal is the fresh-transfer completion text',()=>{
- const names=vm.runInNewContext('('+fileUI.match(/const names = (\{[\s\S]*?\n\});/)[1]+')');
+ const names=vm.runInNewContext('('+fileUI.match(/const names = (\{[\s\S]*?\n\});/)[1]+')',{PUBLISH_REFUSED});
  assert.equal(fileTransferSignals.success,names.complete);assert.equal(fileTransferSignals.idle,names.idle);
  assert.notEqual(fileTransferSignals.success,names.committed);
  assert(!/Upload committed/.test(code),'adapter must not wait for the status-check text');
