@@ -10,7 +10,7 @@ import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
-import {FileStreamController,frame} from '../../internal/httpapi/file_stream_controller.js';
+import {FileStreamController,frame,PUBLISH_REFUSED,REFUSED_BEFORE_OPEN,TRANSFER_CLOSE_MESSAGES} from '../../internal/httpapi/file_stream_controller.js';
 import {BrowserAdapter,transferOutcome,fileTransferSignals} from './persistent_workflow_browser.mjs';
 
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -33,7 +33,7 @@ function server(stored,fault){
  }
  function webSocket(url){
   const id=new URL(url).pathname.split('/').at(-2),r=records.get(id);const meta=v=>{const b=new TextEncoder().encode(JSON.stringify(v)),m=new Uint8Array(b.length+4);new DataView(m.buffer).setUint32(0,b.length);m.set(b,4);return m;};
-  const ws={protocol:'agents-cloud-file-stream-v2',readyState:1,bufferedAmount:0,sent:[],close(){this.readyState=3;},
+  const ws={protocol:'shapebox-file-stream-v2',readyState:1,bufferedAmount:0,sent:[],close(){this.readyState=3;},
    deliver(bytes){setTimeout(()=>ws.onmessage?.({data:bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}),0);},
    send(data){
     if(typeof data==='string'){assert.equal(JSON.parse(data).ticket,'ticket-'+id);if(r.input.action==='get'){for(let p=0;p<r.content.length;p+=65536){const f=frame(p,r.content.subarray(p,p+65536));ws.deliver(f.subarray(0,12));ws.deliver(f.subarray(12));}ws.deliver(frame(r.content.length));ws.deliver(meta({state:'streamed',descriptor:r.descriptor,command:r.command,receipt:receipt(r,'streamed')}));}return;}
@@ -51,7 +51,7 @@ async function dashboard(stored,fault){
  const el=id=>{if(!elements.has(id))elements.set(id,{id,value:'',files:[],disabled:false,hidden:id==='file-transfer-panel',textContent:'',listeners:{},addEventListener(k,f){this.listeners[k]=f;},removeEventListener(k,f){if(this.listeners[k]===f)delete this.listeners[k];}});return elements.get(id);};
  const fake=server(stored,fault);
  class Controller extends FileStreamController{constructor(o){super({...o,webSocket:fake.webSocket});}}
- const context={window:{},FileStreamController:Controller,Blob,crypto:{randomUUID:()=>randomBytes(16).toString('hex')},URL:{createObjectURL:b=>{const u='blob:'+blobs.size;blobs.set(u,b);return u;},revokeObjectURL:u=>blobs.delete(u)},document:{createElement:()=>({click(){saves.push(this);waiter?.(this);}})}};
+ const context={window:{},FileStreamController:Controller,PUBLISH_REFUSED,REFUSED_BEFORE_OPEN,TRANSFER_CLOSE_MESSAGES,Blob,crypto:{randomUUID:()=>randomBytes(16).toString('hex')},URL:{createObjectURL:b=>{const u='blob:'+blobs.size;blobs.set(u,b);return u;},revokeObjectURL:u=>blobs.delete(u)},document:{createElement:()=>({click(){saves.push(this);waiter?.(this);}})}};
  vm.runInNewContext(uiSource,context);
  const open=()=>{el('file-transfer-panel').hidden=false;new context.window.AgentsFileStreamUI({element:el,api:fake.api,project,machine});};
  const locator=selector=>{const id=selector.replace(/^#/,'');assert(/^#[a-z-]+$/.test(selector),'unsupported selector '+selector);const e=el(id);return {
