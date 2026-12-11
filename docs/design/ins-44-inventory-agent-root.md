@@ -9,7 +9,7 @@ Status: **Accepted and implemented.** The owner chose Option B on 2026-12-11: re
 Base: `codex/network-retention-integration` at `8c11f992`. Every `path:line` citation is
 against that commit, so it names code as it was before the removal.
 
-Finding: [INS-44](../security/findings-register.md#ins-44) (high, pre-existing, open). The
+Finding: [INS-44](../security/findings-register.md#ins-44) (high, pre-existing; fixed by this change). The
 unit that `shapebox node install --apply-plan` installs runs `node-agent run` as `User=root`
 (`internal/installer/service.go:52`), with `NoNewPrivileges=yes`
 (`internal/installer/service.go:61`) and an empty `CapabilityBoundingSet=`
