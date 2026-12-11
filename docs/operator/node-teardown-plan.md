@@ -56,6 +56,8 @@ shapebox node teardown-plan \
   control plane). Without it, such a workspace is `inventory_request_required`.
   A workspace without owners never reads it: only `runtime-base-profile.json`,
   `fleet/` and `persistent-network/` are attributed there (plus the lane below).
+  That lane rule covers the case the [R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md)
+  found (finding P2).
 
 While it observes, the command takes the installer's lock on `DATA`, so it
 excludes a running `service-apply`. It reads units with `systemctl show` only.
@@ -184,6 +186,12 @@ The command itself also refuses with `invalid_arguments`, `root_required`,
 `unsafe_install_plan` (the `--install-plan` file fails the protected-file rules
 above) and `unsafe_output` (the `--output` path fails its rules, or the file
 cannot be created).
+
+`host_changed` compares the machine-ID hash and the `DATA` device, inode and
+**mount ID** with the install plan's snapshot. A mount ID is assigned per boot and can change,
+so after a reboot of the host the plan can be refused with `host_changed` even
+though nothing else changed ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md), finding P3). There is no
+override.
 
 Unattributed reasons include `unplanned_path`, `recorded_object_missing`,
 `symlink`, `nonregular`, `hard_link`, `identity_mismatch`, `content_mismatch`,
