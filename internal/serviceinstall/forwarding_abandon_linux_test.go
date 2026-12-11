@@ -19,7 +19,7 @@ func TestWorkspaceDrainExceptSkipsOnlyTheExactFleetEntries(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	ws, e := os.MkdirTemp("/run", "agents-cloud-abandon-drain-")
+	ws, e := os.MkdirTemp("/run", "shapebox-abandon-drain-")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -117,7 +117,7 @@ func TestWorkspaceDrainExceptHeldBindsOnlyTheWorkspacePool(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	ws, e := os.MkdirTemp("/run", "agents-cloud-abandon-held-")
+	ws, e := os.MkdirTemp("/run", "shapebox-abandon-held-")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -166,7 +166,7 @@ func TestWorkspaceDrainExceptHeldRefusesTheClaimInAnotherPool(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	ws, e := os.MkdirTemp("/run", "agents-cloud-abandon-held-pool-")
+	ws, e := os.MkdirTemp("/run", "shapebox-abandon-held-pool-")
 	if e != nil {
 		t.Fatal(e)
 	}

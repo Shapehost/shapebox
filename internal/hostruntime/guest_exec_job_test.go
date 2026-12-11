@@ -135,7 +135,7 @@ func jobFixture(t *testing.T, guest *fakeJobGuest) (*PersistentManager, guestexe
 		t.Skip("root-owned protected namespace required")
 	}
 	m := persistentFixture(t)
-	workspace, e := os.MkdirTemp("/run", "agents-cloud-exec-job-test-")
+	workspace, e := os.MkdirTemp("/run", "shapebox-exec-job-test-")
 	if e != nil {
 		t.Fatal(e)
 	}

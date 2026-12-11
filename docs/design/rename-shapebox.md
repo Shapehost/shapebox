@@ -238,6 +238,16 @@ control plane ship in one release, and the reinstall (Q3) re-enrolls every node,
 dual-accept is needed. The SPIFFE check is a security check: R6 changes it exactly, with no
 "either name" fallback.
 
+**Plain document kinds (post-R8 slice, 10 Dec 2026).** Five more identifiers are read and written
+by operators as plain JSON and are not hashed or signed: the node teardown kinds
+`agents-cloud-node-teardown-plan`, `-receipt`, `-decision` and `-anchor`, and the diagnostics
+bundle format `agents-cloud-diagnostics/v1`. They are now `shapebox-node-teardown-plan`,
+`-receipt`, `-decision`, `-anchor` and `shapebox-diagnostics/v1`, with no dual accept (Q3): a
+teardown plan, receipt, decision or anchor of the old kind is refused. The hashed separators
+`agents-cloud/node-teardown-plan/v1` and `agents-cloud/node-teardown-receipt/v1` stay frozen
+(§4.3.3). The wire-identifier guard (`internal/docscheck/wire_identifiers_test.go`) refuses the
+old kinds.
+
 ### 4.4 Class 4: on-host install surface
 
 Every row below is a reinstall question. Under Q3 (no install carries over) and Q4 (rename the
@@ -360,6 +370,24 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
   retired the in-tree real-host mode of the historical teardown tools: `legacylayout.Check` now
   fails, so the `m3teardown` and `d03teardown` host adapters refuse right after argument parsing,
   before any host action. Their pinned binaries stay buildable at their pinned commits.
+- **Pre-service cgroup roots (post-R8 slice).** R8 left three M0-era roots beside the delegated
+  one. Two of them, the helper's pre-service smoke and persistent roots, are gone from live code:
+  `hostruntime` no longer refuses when they exist and the forwarding drain verifier no longer
+  walks them. Nothing that can be installed creates them: a profile must name the delegated root
+  to execute, and the one lab script that made the smoke root writes a profile the helper
+  refuses. The third, the cgroup parent of the M0 lab tools, **stays** in the drain verifier
+  (`labM0CgroupRoot` in `internal/serviceinstall/forwarding_teardown.go`). It is a lab-tool
+  name, not a product name: `scripts/lab/boot_timing.py`, `boot_smoke.py`, `checkpoint_smoke.py`
+  and `checkpoint_cycles.py` run jailed VMs in its children, and the boot-timing tool is planned
+  for LW7 and LW18 on hosts that carry a product install
+  ([M0 baseline tools](../runbooks/m0-baseline-measurement-tools.md)). While such a VM runs, the
+  verifier refuses forwarding recovery, and that refusal is kept. The on-host guard allows the
+  name in exactly three files (the constant, the test that pins the roots, the lab runbook).
+  **Follow-up:** rename the root together with those lab scripts in a later lab-tooling slice.
+  The frozen layout (`internal/legacylayout`) keeps all three constants.
+- **Fresh install drill.** The checklist is
+  [R8 fresh install drill](../runbooks/r8-fresh-install-drill.md), **not drilled**: it needs an
+  owner window on the dual-boot lab host (about 3 h hands-on, Linux up for about 4 h).
 - **Pinned lab tests that now fail by design.** Two pinned lab tests read the working tree and
   cannot be edited without moving pinned rows. No CI job and no docscheck test runs either.
   - `scripts/lab/test_m5_lab02_install.py` (G3) fails one test on the renamed service release

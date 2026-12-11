@@ -487,7 +487,7 @@ func TestApplyDecisionInterlock(t *testing.T) {
 		}
 	}
 	for name, raw := range map[string]string{
-		"unknown field": `{"version":1,"kind":"agents-cloud-node-teardown-decision","use":"lab_drill","extra":1}`,
+		"unknown field": `{"version":1,"kind":"shapebox-node-teardown-decision","use":"lab_drill","extra":1}`,
 		"trailing":      string(mustJSON(f.decision)) + "{}",
 		"no reason":     strings.Replace(string(mustJSON(f.decision)), `"reason":"lab drill of a deliberately failed install"`, `"reason":""`, 1),
 		"bad workload":  strings.Replace(string(mustJSON(f.decision)), WorkloadTeardownCompleted, "skipped", 1),
