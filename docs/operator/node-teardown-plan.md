@@ -93,7 +93,9 @@ be built for this host.
 
 For that shape only, the planner attributes the lane as `R` and retains it with the
 workspace (Q1). All of these must hold, or the lane is unattributed with
-`qualification_lane_not_initial`:
+`qualification_lane_not_initial` (a symlink lane, a special file inside it, or a
+mount from another filesystem keeps the workspace walk's own reason: `symlink`,
+`content_special` or `content_mount`):
 
 - the plan's `enrollment` is `never_enrolled` (no node identity in
   `DATA/service-agent/`);

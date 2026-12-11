@@ -58,6 +58,11 @@ func TestPlanNeverEnrolledQualificationLane(t *testing.T) {
 		"empty runs directory": {mutate: func(f *fixture) {
 			f.mkdir(laneDir+"/runs", 0700, 0, gid)
 		}, object: laneDir, reason: ReasonQualificationLaneNotInitial},
+		// Two entries: the emptiness read must not treat a short read as empty.
+		"two empty directories": {mutate: func(f *fixture) {
+			f.mkdir(laneDir+"/operations", 0700, 0, gid)
+			f.mkdir(laneDir+"/runs", 0700, 0, gid)
+		}, object: laneDir, reason: ReasonQualificationLaneNotInitial},
 		"foreign owner": {mutate: func(f *fixture) {
 			os.Chown(f.host(laneDir), int(serviceinstall.UID), gid)
 		}, object: laneDir, reason: ReasonQualificationLaneNotInitial},
