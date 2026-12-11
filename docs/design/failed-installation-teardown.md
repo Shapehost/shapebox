@@ -289,8 +289,10 @@ enablement links whose target equals the installed unit path.
 Canonical JSON, version 1, strict decoder (unknown fields refused, as in
 `internal/serviceinstall/plan.go:86-96`). Fields:
 
-- `host`: machine-id hash, boot ID, data directory device, inode and mount ID. These are the
-  fields of `sameHost` (`internal/serviceinstall/apply.go:105-107`), plus hostname.
+- `host`: machine-id hash, boot ID, data directory device, inode, mount ID and filesystem
+  UUID. These are the fields of `sameHost` (`internal/serviceinstall/apply.go:105-107`), plus
+  hostname. The mount ID binds only within the recorded boot; across a reboot the UUID,
+  device and inode decide (`CompareDataIdentity`, `internal/installer/host_identity.go`).
 - `install`: shape (`complete` or `intent_only`), SHA-256 of `intent.json` and of
   `complete.json` (absent for intent-only), and the install plan digest.
 - `cp`: the readiness statement digest, or the decision record digest (§3.6).

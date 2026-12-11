@@ -103,7 +103,7 @@ func runSystemctl(ctx context.Context, action string, units ...string) error {
 	return e
 }
 func sameHost(p Plan, s installer.Snapshot) bool {
-	return s.Status == "PreflightPassed" && s.MachineIDHash == p.Snapshot.MachineIDHash && s.DataDir == p.Snapshot.DataDir && s.DataDevice == p.Snapshot.DataDevice && s.DataInode == p.Snapshot.DataInode && s.MountID == p.Snapshot.MountID
+	return s.Status == "PreflightPassed" && s.DataDir == p.Snapshot.DataDir && installer.CompareDataIdentity(p.Snapshot.DataIdentity(), s.DataIdentity()) == ""
 }
 func Apply(ctx context.Context, p Plan) (Result, error) {
 	var result Result

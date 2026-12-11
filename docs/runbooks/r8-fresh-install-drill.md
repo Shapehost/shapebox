@@ -1,10 +1,24 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
-Status: **NOT DRILLED.** Nobody has run this page. Every command was checked
-against the source (`cmd/shapebox`, `cmd/release-build`, `packaging/`) and
-against the operator pages it links, but no output below has been observed.
-The expected results come from reading the code. This page credits no register
-row and changes no task status.
+Status: **drilled once, on 10 and 11 December 2026, verdict FAIL**
+([report](../reports/r8-fresh-install-drill-2026-12-10.md)). No old on-host name was found. The
+node steps failed on a product bug (P1), and the teardown tool refused twice (P2, P3). This
+revision applies the report's runbook findings RB1-RB11 and its product and doc findings. **This
+revision has not been drilled.** This page credits no register row and changes no task status.
+
+**The release under test must contain these PRs.** Check the commit before step 1
+(`git merge-base --is-ancestor <sha> HEAD` for each merge commit):
+
+| PR | What it fixes | Without it |
+|---|---|---|
+| [#1034](https://github.com/Shapehost/shapebox/pull/1034) (merged) | the `shapebox-*` document kinds (teardown plan, decision, anchor and receipt; diagnostics format) | steps 9 and 10 see `agents-cloud-*` kinds, and a decision record with the new kind is refused |
+| [#1037](https://github.com/Shapehost/shapebox/pull/1037) (merged, CKP-119) | P2: a never-enrolled install whose helper created `workspace/qualification` can be torn down | a failed install with a smoke profile is `planned_not_applicable` |
+| [#1038](https://github.com/Shapehost/shapebox/pull/1038) (INS-42, **open on 11 December**) | P1: the node unit no longer sets `RestrictSUIDSGID=yes`, which made every `openat2` fail with `ENOSYS` | the node agent cannot start, and `service-apply` fails |
+| [#1040](https://github.com/Shapehost/shapebox/pull/1040) (INS-43, **open on 11 December**) | P3: the install plan records the boot ID and the data filesystem's UUID, so the mount ID is compared only within one boot | after the reboot of step 8, `teardown-plan` is refused with `host_changed` |
+
+Do not run the drill on a release that lacks one of them. Do not stand in for a fix with a
+drop-in or another hand change: the first drill's pass B did that with approval, and its results
+are not product state.
 
 The [rename plan](../design/rename-shapebox.md) (§6 row R8, §7 "a missed on-host
 name splits the install") requires one real fresh install and teardown on a lab
@@ -22,16 +36,42 @@ that is not on the short list in [the frozen identifiers](#frozen-identifiers)?
 - **Window: about 3 h hands-on. Linux must stay up for about 4 h** (margin for one
   retry of the node apply). The lab host is dual-boot, so agree the window with
   the owner first and say how long Linux must stay up.
-- **Target:** a fresh, disposable Ubuntu 24.04 amd64 VM with KVM, cgroup v2 and
-  an XFS data filesystem on **its own mount**. Nothing pre-rename may ever have
-  been installed on it. Do not reuse an existing lab VM image.
-- **Hostname: neutral, with no old name in it.** Use `drill-node-01`. A hostname
-  that holds an old name appears in the journal, in receipts and in the teardown
-  plan, and hides real findings in the sweep. Set it before step 2:
+- **Target:** a fresh, disposable Ubuntu 24.04 amd64 VM with KVM (nested, for
+  example `host-passthrough`), cgroup v2 and an XFS data filesystem on **its own
+  mount** at `/var/lib/shapebox`, root-owned, mode `0700`. Preflight must be able
+  to read the data filesystem's XFS UUID (#1040); if it cannot, preflight is
+  `Blocked` with `storage.uuid`. Nothing pre-rename may ever
+  have been installed on it. Do not reuse an existing lab VM image. The first
+  drill used 8 vCPU, 12 GiB RAM, a 40 GiB OS disk and a separate 40 GiB data disk
+  (XFS with `reflink=1`, mounted with `prjquota`).
+- **Hostname: neutral, with no old name in it.** This page uses `drill-node-01`;
+  any neutral name works (the first drill used `shapebox-drill-01`). Replace it
+  everywhere below if you choose another. A hostname that holds an old name
+  appears in the journal, in receipts and in the teardown plan, and hides real
+  findings in the sweep. Set it before step 2:
 
   ```sh
   hostnamectl set-hostname drill-node-01
   ```
+
+- **Update and reboot before step 2.** A fresh cloud image has pending updates.
+  Once they are installed, `/var/run/reboot-required` exists, node preflight
+  answers `NeedsReboot` (`kernel.reboot_required`) and `service-plan` refuses
+  ([install](../operator/install.md)). Install every package this page needs
+  (`postgresql-16`, `bpftrace`, `python3`) in the same pass. Stop automatic
+  upgrades for the drill too: `unattended-upgrades` can install a package
+  during the window and create `/var/run/reboot-required` again. Then reboot:
+
+  ```sh
+  apt-get update && apt-get -y full-upgrade && apt-get install -y postgresql-16 bpftrace python3
+  systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer
+  systemctl reboot
+  # after the reboot:
+  test ! -e /var/run/reboot-required && echo no-reboot-required
+  ```
+
+  Run the `test` line again before step 5 and before step 8. If the file is
+  back, record it and reboot before going on.
 
 - Steps 1 and 12 run off the VM and are outside the Linux window.
 - Run every on-host command as root. Keep one evidence directory:
@@ -41,9 +81,16 @@ that is not on the short list in [the frozen identifiers](#frozen-identifiers)?
   D=/root/drill
   ```
 
+- **Lab host.** Record the free space on the lab host's `/` in GiB before the VM
+  is created and after it is deleted (`df -BG /`). Create nothing on the lab host
+  but the VM, its disks, its seed image and its key, and remove all of them at
+  the end (step 13). Do not touch any other lab VM.
+
 Stop and record a finding when a step does not give its expected result. Do not
 repair the host by hand to get past a step: an unexpected state is the result
-of the drill.
+of the drill. **Never change, move or delete workspace content**
+(`/var/lib/shapebox/workspace`), not even to make a teardown plan applicable.
+Only this page's sweeps and content checks read it.
 
 ## Inputs to prepare before the window
 
@@ -58,7 +105,13 @@ of the drill.
 
 The guest image itself still carries guest-side names (rename slice R9, at the
 next image rebuild). They are inside the image, not on the host. They reach the
-host only as text in the guest console tail (step 9).
+host only as text in the guest console tail (step 9). An image built by the
+current builder writes three of them there: the guest hostname and two guest
+unit descriptions (see the table below). The first drill built its root and data
+images from the release's `bin/guest-agent` with a reduction of
+`scripts/lab/build-linux-rootfs.sh` ([`guest-image-build.sh`](../reports/evidence/r8-fresh-install-drill-2026-12-10/guest-image-build.sh)),
+named `linux-root.ext4` and `linux-data.ext4`. The snapshot mirror can answer
+`503` for a package; the script retries.
 
 ## Frozen identifiers
 
@@ -76,10 +129,17 @@ table name on the host.
 | `/etc/agents-cloud` (in the guest) | Guest console text | Guest side, R9 |
 | `.agents-cloud-file`, `.agents-cloud-file-stream`, `.agents-cloud-file-stream-quarantine`, `.agents-cloud-<id>.tmp`, `.agents-cloud-rebind-resolv`, `/run/agents-cloud-file-stream-identity` | Guest console text | Guest side, R9 |
 | `agents-cloud bootstrap refused boot` | Guest console text | Guest side, R9 |
+| `agents-cloud-linux` (the guest hostname: login prompt, `Hostname set to <agents-cloud-linux>`), `Agents Cloud Linux guest control` and `Agents Cloud guest file streaming` (guest unit descriptions) | Guest console text | Guest side, R9: written by the guest image the current builder makes, and renamed at the next image rebuild ([rename plan](../design/rename-shapebox.md) row R9). Seen in the first drill's console tail (finding RB4) |
 
-The source of this list is the rename plan (§4.3.3, §4.4, §4.5) and
-`internal/docscheck/frozen_format_ids_test.go`. If the drill meets a name that
-is not in the table, it is a finding, even when it looks harmless.
+The source of this list is the rename plan (§4.3.3, §4.4, §4.5),
+`internal/docscheck/frozen_format_ids_test.go` and the first drill's console
+tail. If the drill meets a name that is not in the table, it is a finding, even
+when it looks harmless.
+
+The teardown and diagnostics document kinds are not in the table: since #1034
+they are `shapebox-node-teardown-{plan,decision,anchor,receipt}` and
+`shapebox-diagnostics/v1`. An `agents-cloud-*` kind means the release lacks
+#1034.
 
 The sweep removes exactly these identifiers from each line and then looks for
 what is left. Write the filter once:
@@ -100,9 +160,21 @@ s#\.agents-cloud-[0-9A-Za-z-]+\.tmp##g
 s#\.agents-cloud-rebind-resolv##g
 s#/etc/agents-cloud##g
 s#agents-cloud bootstrap refused boot##g
+s#(^|[<[:space:]])agents-cloud-linux([>[:space:]]|$)#\1\2#g
+s#Agents[[:space:]]Cloud[[:space:]]Linux[[:space:]]guest[[:space:]]control##g
+s#Agents[[:space:]]Cloud[[:space:]]guest[[:space:]]file[[:space:]]streaming##g
 EOF
 old_names() { sed -E -f "$D/frozen.sed" | grep -iE 'agents[-_ ]?cloud' || true; }
 ```
+
+The hostname line removes `agents-cloud-linux` only as a whole word: at the
+start or end of a line, between spaces, or inside `<…>` (`Hostname set to
+<agents-cloud-linux>`, the login prompt). A host-side name that starts with it,
+such as `agents-cloud-linux-rootfs.ext4` or an `agents-cloud-linux-image-….service`
+unit, stays visible and is a finding. The last two `frozen.sed` lines are the
+guest unit descriptions of the table,
+with each space written as `[[:space:]]`; they match the console text the same
+way.
 
 `old_names` reads text and prints the lines that still hold an old name once
 the frozen identifiers are gone. **Its output must be empty** wherever this page
@@ -110,8 +182,8 @@ uses it.
 
 ## The sweep
 
-Steps 7 and 11 run this block: once while a machine is running, and once after
-the teardown. `find / -xdev` alone is not enough: it skips `/run`,
+Steps 2, 7, 8 and 11 run this block: on the clean host, while a machine is
+running, after the reboot and after the teardown. `find / -xdev` alone is not enough: it skips `/run`,
 `/sys/fs/cgroup` and the separately mounted data filesystem, which is where the
 product creates most of its names. The loop below walks every mounted
 filesystem except the kernel's own pseudo-filesystems.
@@ -139,13 +211,33 @@ sweep() {  # sweep <label>
     tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -iE '^agents_|agents[-_ ]?cloud' | sed "s/^/pid $p: /"
   done > "$out/environment.txt"
   journalctl -b --no-pager -o cat | old_names > "$out/journal.txt"
-  wc -l "$out"/names.txt "$out"/units.txt "$out"/kernel-objects.txt "$out"/environment.txt "$out"/journal.txt
+  journalctl -b --no-pager -o cat | grep -ciE 'agents[-_ ]?cloud' > "$out/journal-unfiltered-count.txt" || true
+  for ns in $(ip netns list | awk '{print $1}'); do
+    ip netns exec "$ns" sh -c 'ip -d link show; nft list ruleset' 2>&1 | sed "s/^/$ns: /"
+  done | grep -iE 'agents[-_ ]?cloud' > "$out/netns-objects.txt" || true
+  wc -l "$out"/names.txt "$out"/units.txt "$out"/kernel-objects.txt "$out"/environment.txt "$out"/journal.txt "$out"/netns-objects.txt
+  echo "journal unfiltered count: $(cat "$out/journal-unfiltered-count.txt")"
+  echo "find errors: $(grep -vc 'No such file or directory' "$out/find-errors.txt")"
+  grep -cE '^(/|/run|/sys/fs/cgroup|/var/lib/shapebox)$' "$out/mounts.txt"
 }
 ```
 
-Expected: every count is 0, and `mounts.txt` lists `/`, `/run`,
-`/sys/fs/cgroup` and the data mount. If the data mount is not in `mounts.txt`,
-the host does not match this page: stop.
+Expected: every `wc` count is 0, no `find` error, and the last line is `4`:
+`mounts.txt` lists `/`, `/run`, `/sys/fs/cgroup` and the data mount. If the data
+mount is not in `mounts.txt`, the host does not match this page: stop.
+
+The netns loop looks inside each machine's network namespace (links and nft
+tables), where the host's `ip` and `nft` do not see. Its commands exit at once,
+so they do not hold a namespace open. The unfiltered journal count is for the
+report only: it counts frozen tags too (in the first drill, the backup job's
+status line with `agents-cloud-control-plane-backup-status-v1`). The check is
+`journal.txt`, which must be empty.
+
+Keep `D=/root/drill`, the `frozen.sed` block, `old_names` and `sweep` in one
+file, `/root/drill/lib.sh`, and run `. /root/drill/lib.sh` after every login and
+after the reboot of step 8 (the first drill's
+[`lib.sh`](../reports/evidence/r8-fresh-install-drill-2026-12-10/lib.sh) is that
+file before the RB4 lines were added).
 
 `environment.txt` prints variable **names and values** of the product's
 processes that match. It is expected to be empty. If it is not, read it before
@@ -214,8 +306,11 @@ ls -d /etc/*shapebox* /opt/*shapebox* /var/lib/*shapebox* /run/*shapebox* 2>/dev
 sweep baseline
 ```
 
-Expected: `drill-node-01`; the three `grep` commands and `ls` print nothing; the
-sweep counts are 0. A hit here means the VM is not fresh: stop and rebuild it.
+Expected: `drill-node-01`; the unit-file `grep` prints only
+`var-lib-shapebox.mount` (`generated`, the data filesystem's mount unit); the
+two `getent` greps print nothing; `ls` prints only `/var/lib/shapebox`, the data
+mount you made; the sweep counts are 0. Any other hit means the VM is not fresh:
+stop and rebuild it.
 
 ### 3. Control plane (30 min)
 
@@ -223,10 +318,14 @@ Install PostgreSQL 16 and create the roles and the database exactly as
 [the role split](../operator/audit.md#database-role-split) shows: roles
 `shapebox_owner` and `shapebox_cp`, database `shapebox`.
 
+PostgreSQL 16 was installed before step 2. Give `systemd-sysusers` the
+**absolute** path: with a relative argument it searches the system `sysusers.d`
+directories, prints `Failed to open …, ignoring`, exits 1 and creates nothing
+([install](../operator/install.md#control-plane-service-unit)).
+
 ```sh
-apt-get install -y postgresql-16
 cd /root/release
-systemd-sysusers ./share/sysusers.d/shapebox-control-plane.conf
+systemd-sysusers /root/release/share/sysusers.d/shapebox-control-plane.conf
 id shapebox-cp
 getent passwd shapebox-cp
 install -d -o root -g root -m 0755 /opt/shapebox/bin
@@ -254,8 +353,9 @@ journalctl -u shapebox-control-plane.service -b --no-pager -o cat | head -20
 ```
 
 Expected: `Description=Shapebox control plane`, `User=shapebox-cp`,
-`ActiveState=active`; the journal holds `Shapebox control plane is serving` and
-its log lines are JSON objects.
+`ActiveState=active`; the journal holds `Shapebox control plane is serving`.
+That banner is a plain line by design (`cmd/control-plane/main.go:380`); the
+`slog` records around it are JSON objects.
 
 Check the metric names on the `metrics.listen` address of the configuration:
 
@@ -270,6 +370,9 @@ Issue the bootstrap token and create the administrator in the browser as
 [install §2](../operator/install.md#2-control-plane) describes
 (`shapebox bootstrap --config /etc/shapebox/control-plane.json --token-file NEW_FILE`,
 run as the account that owns the configuration's secret files, `shapebox-cp`).
+The VM has no browser: the first drill sent the form's one `POST /v1/bootstrap`
+from the VM to the same origin, then logged the CLI in there. Record which way
+you used.
 
 ### 4. Scheduled backup (15 min)
 
@@ -346,12 +449,15 @@ The first records every nftables table that appears in the host's network
 namespace:
 
 ```sh
-nohup nft monitor tables > "$D/nft-monitor-host.log" 2>&1 &
-echo $! > "$D/nft-monitor.pid"
+nohup setsid sh -c 'echo $$ > /root/drill/nft-monitor.pid; exec nft monitor tables' \
+  > "$D/nft-monitor-host.log" 2>&1 < /dev/null &
 ```
 
-Both observers must outlive the login session, so they run under `nohup`. A
-plain background job dies when the SSH session that started it closes.
+Both observers must outlive the login session, so they run under `nohup` and
+`setsid`, with standard input closed. A plain background job dies when the SSH
+session that started it closes. `setsid` can fork, so `$!` is not the
+observer's PID: the inner shell writes its own PID, then `exec` replaces it with
+the observer.
 
 The deny probe's own table, `inet shapebox_probe`, is **not** created in the
 host's namespace. The helper creates it in the VM's network namespace
@@ -364,10 +470,16 @@ closed. The second observer records the helper's own `nft` command lines
 instead, from outside the namespace:
 
 ```sh
-apt-get install -y bpftrace
-nohup bpftrace -e 'tracepoint:syscalls:sys_enter_execve /str(args->filename) == "/usr/sbin/nft"/ { time("%H:%M:%S "); join(args->argv); }' > "$D/nft-exec.log" 2>&1 &
-echo $! > "$D/nft-exec.pid"
+cat > "$D/nft-exec.bt" <<'EOF'
+tracepoint:syscalls:sys_enter_execve /str(args->filename) == "/usr/sbin/nft"/ { time("%H:%M:%S "); join(args->argv); }
+EOF
+nohup setsid sh -c 'echo $$ > /root/drill/nft-exec.pid; exec bpftrace /root/drill/nft-exec.bt' \
+  > "$D/nft-exec.log" 2>&1 < /dev/null &
+sleep 5; ps -o pid=,args= -p "$(cat "$D/nft-monitor.pid")" -p "$(cat "$D/nft-exec.pid")"
 ```
+
+Expected: both observers are listed (`bpftrace` was installed before step 2),
+and `nft-exec.log` starts with `Attaching 1 probe...`.
 
 Plan, review and apply:
 
@@ -375,11 +487,41 @@ Plan, review and apply:
 /opt/shapebox/bin/shapebox node service-plan --config /etc/shapebox-input/services.json \
   --output /root/service-plan.json
 grep -ciE 'agents[-_ ]?cloud' /root/service-plan.json
+python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["snapshot"]; print(bool(s.get("boot_id")), bool(s.get("filesystem_uuid")))' /root/service-plan.json
 /opt/shapebox/bin/shapebox node service-apply --plan /root/service-plan.json
 ```
 
-Expected: the count is `0`, and apply ends without an error. Keep
-`/root/service-plan.json`: the teardown needs it.
+Expected: the count is `0`; `True True` (the plan records the boot ID and the
+data filesystem's UUID, #1040; `False` means the release lacks #1040: stop before
+the apply); apply ends without an error. Keep `/root/service-plan.json`: the
+teardown needs it. If `service-plan` refuses with `NeedsReboot`, the host was
+not rebooted after its updates, or a package was installed since (check that
+automatic upgrades are off): reboot and plan again (this is not a finding).
+
+**If apply fails, the node steps end here.** With
+`service not verified active under owned unit` and
+`node agent failed: openat2 /var/lib/shapebox-node/lock: function not implemented`
+in `journalctl -u shapebox-node.service`, the release lacks #1038 (P1); any other
+cause is a new finding. Record the unit state and the journal, run
+`sweep failed-install`, and stop the two observers as in step 7. Do not add a
+drop-in or change a unit. Leave the units as they are (the node unit reaches
+`failed` by itself after its start limit) and tear the failed install down with
+the tool, as the
+[teardown apply](../operator/node-teardown-apply.md) page describes for a
+never-enrolled install: cancel the ticket
+(`shapebox user enrollment-ticket-cancel … --reason withdrawn`), write a decision
+record with `"enrollment": "never_enrolled"`, then plan, check, apply and verify
+as in step 10. In that record, `ticket_id`, `reserved_node_id` and
+`"ticket_cancellation": "cancelled_withdrawn"` replace step 10's `node_id` and
+`workload_teardown` ([teardown apply](../operator/node-teardown-apply.md) §1).
+With #1037 the plan is `planned`, `"applicable": true`,
+`"cp_binding": "ticket_cancellation_record"`, even with the smoke profile's
+`workspace/qualification` lane. The planner keeps that lane with the workspace
+only in the exact shape the helper's first start leaves: an empty directory,
+mode `0700`, `root:shapebox`, and no fleet owner in the workspace. Any other
+shape is `qualification_lane_not_initial`, and the plan is not applicable: a
+finding. Then run step 11 and step 13. The first drill had to delete its VM at this point (P2);
+a release with #1037 does not need that.
 
 ```sh
 systemctl show -p Description -p ActiveState -p UnitFileState shapebox-network.service shapebox-helper.service shapebox-node.service
@@ -388,7 +530,7 @@ ls /sys/fs/cgroup/system.slice/shapebox-helper.service/
 ls -l /run/shapebox-helper/helper.sock
 ls /run/credentials/shapebox-node.service/
 ls -ld /var/lib/shapebox-node
-systemctl show -p BindPaths -p User shapebox-node.service
+systemctl show -p BindPaths -p User -p RestrictSUIDSGID shapebox-node.service
 ps -o user= -o group= -p "$(systemctl show -p MainPID --value shapebox-node.service)"
 ```
 
@@ -402,19 +544,26 @@ Expected:
 - `/var/lib/shapebox-node` is an empty root-owned directory on the host, and
   `BindPaths=` binds `DATA/service-agent` onto it inside the unit;
 - the unit names the account by number (`User=61002`), and `ps` resolves the
-  running process to the `shapebox` user and group.
+  running process to the `shapebox` user and group;
+- `RestrictSUIDSGID=no`: the node unit does not set it (#1038). No drop-in
+  directory `/etc/systemd/system/shapebox-node.service.d` exists.
 
-Wait for enrollment and qualification, from the administrator's CLI session
+Wait for enrollment, from the administrator's CLI session
 ([Linux user workflow §1](linux-user-workflow.md#1-install-the-control-plane-and-establish-trust)):
 
 ```sh
 shapebox user nodes "${connection[@]}"
 ```
 
-Expected: the node is listed under its reserved node ID. Wait until the
-listing shows its qualification as accepted; a running service alone is not
-proof of enrollment or qualification. Then read the two observers (they keep
-running):
+Expected: the node is listed under its reserved node ID, pool `lab`, state
+`Validating`. It stays `Validating` until its artifact policy is approved, so
+register the artifact policy now, with the command of
+[Linux user workflow §3](linux-user-workflow.md#3-bind-the-desktop-profile-and-make-it-available)
+(`shapebox user artifact-policy-register … --request drill-policy-v1 --spec-stdin`),
+and list again. Wait until the node is `Ready` with `linux_smoke_current: true`
+and `artifact_policy_approved: true` (about 25 s in the first drill); a running
+service alone is not proof of enrollment or qualification. Then read the two
+observers (they keep running):
 
 ```sh
 old_names < "$D/nft-monitor-host.log"
@@ -429,11 +578,12 @@ creation: the helper passes the table text to `nft -f -` on standard input.
 
 ### 6. Workload (25 min)
 
-Register the artifact policy, node capacity, project quota and template, then
-create one persistent Linux machine and wait until it runs, with the commands
-of the [Linux user workflow §3 and §4](linux-user-workflow.md#3-bind-the-desktop-profile-and-make-it-available)
-(`shapebox user artifact-policy-register`, `node-capacity-set`,
-`project-quota-set`, `template-register`, `create`, `watch`, `machines`).
+The artifact policy is registered (step 5). Set the node capacity and project
+quota, register the template, then create one persistent Linux machine and wait
+until it runs, with the commands of the
+[Linux user workflow §3 and §4](linux-user-workflow.md#3-bind-the-desktop-profile-and-make-it-available)
+(`shapebox user node-capacity-set`, `project-quota-set`, `template-register`,
+`create`, `watch` on the create operation, `machines`).
 
 **Leave the machine running for step 7.** While it runs:
 
@@ -445,7 +595,10 @@ find /sys/fs/cgroup/system.slice/shapebox-helper.service/persistent -mindepth 1 
 ```
 
 Expected: one pool veth whose alias is `shapebox:<claim ID>`; both lock files
-exist; a namespace `ac-persistent-<id>` and one runtime cgroup for the machine.
+exist (`root:shapebox`, `0600`); a namespace `ac-persistent-<id>` and one runtime
+cgroup for the machine. The neutral `ac` prefix of namespaces (`ac-…`), links
+(`acpo…`, `acpi…`) and nft tables (`acpn_…`) stays (rename plan §4.4); it is not
+a finding.
 
 ### 7. Old-name sweep with the machine running (10 min)
 
@@ -484,10 +637,17 @@ old_names < "$D/nft-exec.log"
 
 Expected: no output.
 
-Then stop and delete the machine with the typed commands, and watch each
-operation to its end (`shapebox user stop`, `shapebox user delete`,
-`shapebox user watch`). The namespace, the veth and the runtime cgroup of step 6
-must be gone:
+Then stop and delete the machine with the typed commands
+([Linux user workflow](linux-user-workflow.md)), one operation at a time:
+
+1. `shapebox user stop`. Its answer names the operation in
+   `stop.operation_id`. Run `shapebox user watch … --operation <stop.operation_id>`
+   and wait until it ends `succeeded`. **Do not request the delete before that.**
+2. `shapebox user delete`. Its answer names the operation in
+   `deletion.operation_id`. Watch it the same way to `succeeded`.
+3. `shapebox user machines` shows the machine `deleted`.
+
+The namespace, the veth and the runtime cgroup of step 6 must be gone:
 
 ```sh
 ip netns list
@@ -503,8 +663,8 @@ Expected: no `ac-persistent-` namespace, `0`, and no output from `find`.
 systemctl reboot
 ```
 
-After the VM is back, as root (`D=/root/drill`, and define `old_names`,
-`sweep` and, in the administrator's CLI session, `connection` again):
+After the VM is back, as root, run `. /root/drill/lib.sh` again, and define
+`connection` again in the administrator's CLI session. Start nothing by hand:
 
 ```sh
 systemctl show -p ActiveState shapebox-control-plane.service shapebox-network.service shapebox-helper.service shapebox-node.service
@@ -516,9 +676,21 @@ sweep rebooted
 
 Expected: every unit is `active` again without any manual start; the helper's
 cgroup, socket and credentials are recreated under the same names; the node
-heartbeats again; every sweep count is 0. `/run` and `/sys/fs/cgroup` are
-rebuilt at boot, so this is where a name that only the first install created
-would go missing.
+heartbeats again and is `Ready`; every sweep count is 0. `/run` and
+`/sys/fs/cgroup` are rebuilt at boot, so this is where a name that only the first
+install created would go missing.
+
+The reboot gives the data mount a new mount ID (the first drill saw `59`, then
+`48`). With #1040 that no longer blocks step 10: the planner compares the mount
+ID only within the boot the install plan recorded, and across boots it compares
+the filesystem UUID, device and inode. Record both values for the report:
+
+```sh
+findmnt -no ID,UUID --target /var/lib/shapebox
+python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["snapshot"]; print(s.get("mount_id"), s.get("filesystem_uuid"))' /root/service-plan.json
+```
+
+Expected: the UUIDs are equal; the mount IDs may differ.
 
 ### 9. Diagnostics and the console tail (5 min)
 
@@ -532,7 +704,9 @@ old_names < "$D/diagnostics-node.json"
 ```
 
 Expected: `"format": "shapebox-diagnostics/v1"` from both, and no output from
-`old_names`. If `node-agent diagnostics` refuses the installed configuration
+`old_names`. That format is right for a release that contains #1034 (merged on
+11 December). The first drill ran before it and saw the
+pre-#1034 format. If `node-agent diagnostics` refuses the installed configuration
 when it runs outside the unit, record the refusal: that is a finding about the
 documented command, not about names. Read both files before they go into the report
 ([diagnostics](../operator/diagnostics.md) says what they redact).
@@ -547,7 +721,10 @@ cat /var/lib/shapebox-helper/console/*/*.log /var/lib/shapebox-helper/console/*/
 
 Expected: at least one `<owner>/<runtime>.log`; no old name in any file name;
 no output from `old_names`. The console text is written by the guest and is
-untrusted. It may hold the guest-side names of the table, and nothing else.
+untrusted. It may hold the guest-side names of the table, and nothing else. With
+an image from the current builder it holds the guest hostname and the two
+guest unit descriptions of the table's last row (R9), which `frozen.sed`
+removes. Any other old name in it is a finding.
 
 ### 10. Teardown (25 min)
 
@@ -555,11 +732,17 @@ The teardown tool archives a **drained** installation and deletes nothing
 ([teardown apply](../operator/node-teardown-apply.md)). The machine is already
 deleted (step 7). Cordon the node, which the decision record attests, then stop
 the node and the helper. `NODE_ID` is the node ID that `shapebox user nodes`
-lists (step 5):
+lists (step 5). In the administrator's CLI session (the node is the only one):
 
 ```sh
-NODE_ID=<node ID>
+NODE_ID=$(shapebox user nodes "${connection[@]}" | python3 -c 'import json,sys; n=json.load(sys.stdin)["nodes"]; assert len(n) == 1, n; print(n[0]["id"])')
+echo "$NODE_ID"
 shapebox user node-maintenance-set "${connection[@]}" --node "$NODE_ID" --from active --to cordoned
+```
+
+Expected: a node ID, then `"mode":"cordoned"`. Then, as root on the VM:
+
+```sh
 systemctl stop shapebox-node.service shapebox-helper.service
 systemctl show -p ActiveState shapebox-node.service shapebox-helper.service
 ```
@@ -567,11 +750,15 @@ systemctl show -p ActiveState shapebox-node.service shapebox-helper.service
 Expected: both `inactive`. The tool was built for a failed installation, whose
 services do not run. Apply re-derives the plan and refuses any difference
 (`plan_changed`), and a serving node agent keeps writing its state directory.
-Stopping the two units first is this page's choice and, like the rest of the
-page, has not been drilled. Apply accepts units that are already stopped: its
-stop steps always act, and its helper check needs only an unpopulated cgroup
-and an absent `/run/shapebox-helper`. Do not start either unit again between
-the plan and the apply; if one starts, plan again.
+Stopping the two units first follows
+[teardown apply](../operator/node-teardown-apply.md) §1. The first drill did that
+in pass B up to the plan, and it also applied a plan made with the units left as
+they were (node `failed`, helper `active`). Apply accepts units that are already
+stopped: its stop steps always act, and its helper check needs only an
+unpopulated cgroup and an absent `/run/shapebox-helper`. Do not start either
+unit again between the plan and the apply, and do not reboot between them (a
+fresh apply after a reboot refuses with `plan_changed`); if either happens, plan
+again.
 
 Make the first plan without a decision, to read the values the decision record
 must name:
@@ -582,11 +769,19 @@ must name:
 python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p["kind"], p["host"]["hostname"], p["host"]["machine_id_hash"], p["install"]["plan_sha256"], p["cp"]["enrollment"], p["cp"].get("node_id",""))' /root/teardown-plan-0.json
 ```
 
-Expected: `shapebox-node-teardown-plan drill-node-01 <64 hex> <64 hex> enrolled <node ID>`.
+Expected: `shapebox-node-teardown-plan drill-node-01 <64 hex> <64 hex> enrolled <node ID>`,
+with the node ID of `$NODE_ID`. This plan is made after the reboot of step 8. A
+refusal with `host_changed` here is a finding: with `"path": "mount"` the
+install plan has no filesystem UUID and the release lacks #1040 (P3); any other
+`path` (`machine`, `filesystem`, `data_device`, `data_inode`, `hostname`,
+`boot`) names what differs. A refusal with `observation_failed` means the planner
+could not read part of the host identity (for example the UUID or the boot ID):
+also a finding. Record it and stop step 10; go on with step 11.
 
 Write `/root/teardown-decision.json` (root-owned, mode `0600`) with those
-values. The kind is the new one: a record of the old kind is refused with
-`invalid_decision`.
+values. The kind is `shapebox-node-teardown-decision`, right for a release that
+contains #1034: a record of the old kind is refused with `invalid_decision`.
+(The first drill ran before #1034 and had to write the old kind.)
 
 ```json
 {"version": 1, "kind": "shapebox-node-teardown-decision", "use": "lab_drill",
@@ -602,21 +797,36 @@ values. The kind is the new one: a record of the old kind is refused with
   --decision /root/teardown-decision.json --output /root/teardown-plan.json
 ```
 
-Expected: `"status": "planned"`, `"applicable": true`,
-`"cp_binding": "decision_record"`. If the plan is `planned_not_applicable` or
-`refused`, stop and record the reason. Do not move or delete anything to make
-it applicable. `inventory_request_required` is the **likely result of this drill**, read
-from the code: the machine deleted in step 7 leaves its deletion history in an
-owner directory under the workspace's `fleet/`, and the planner then needs the
-pinned inventory request of [teardown plan](../operator/node-teardown-plan.md)
+**Expected: `"status": "planned_not_applicable"`, `"applicable": false`,
+`"cp_binding": "decision_record"`, with `inventory_request_required`. This is by
+design, not a finding.** The machine deleted in step 7 leaves its
+deletion history in an owner directory under the workspace's `fleet/`
+(`fleet/<owner>/persistent-deletions`), and the planner then needs the pinned
+inventory request of [teardown plan](../operator/node-teardown-plan.md)
 (`--inventory-request FILE --inventory-request-sha256 SHA`, for the plan and for
 the apply). No product command builds that request
 ([inventory diagnostic](../reboot-inventory-diagnostic.md)). Without one, record
-the plan and its `unattributed[]`: the rest of this step cannot run, and the
-report must say that apply, verify, the anchors and the receipt were not
-drilled. Do not move or delete workspace content to get past it.
+the plan and its `unattributed[]`:
 
-Take `<plan_sha256>` from that report, then check and apply:
+```sh
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p["kind"], p["applicable"], p["cp"]["binding"]); [print(u["object"], u["reason"]) for u in p["unattributed"] or []]' /root/teardown-plan.json
+```
+
+Expected: `shapebox-node-teardown-plan False decision_record`, then owner paths
+under `/var/lib/shapebox/workspace/fleet/` with `inventory_request_required`. A
+different reason or path is a finding.
+
+The check, apply and verify below then cannot run, and the report must say that
+apply, verify, the anchors and the receipt were not drilled on an enrolled node
+(the first drill proved them once, on a never-enrolled install). Do not move or
+delete workspace content, and do not write an inventory request by hand, to get
+past it. Go on with the control-plane removal at the end of this step, then
+step 11. A `refused` plan is a finding: record its reason and `path`.
+
+Run the rest of this step only when the plan is `planned` and
+`"applicable": true` (a never-enrolled install after a failed apply, step 5, or
+an enrolled one whose workspace has no owner directories). Take `<plan_sha256>`
+from the plan's report, then check and apply:
 
 ```sh
 /opt/shapebox/bin/shapebox node teardown-apply --check \
@@ -652,31 +862,38 @@ Expected:
   runtime workspace, the anchors, `DATA/service-teardown` and
   `/var/lib/shapebox-helper/console`, which no teardown tool removes.
 
-Remove the control plane as [uninstall](../operator/uninstall.md) describes.
-There is no product command for it: stop and disable the three control-plane
-units, and record what is left.
+Remove the control plane as [uninstall](../operator/uninstall.md#control-plane)
+describes. There is no product command for it: stop and disable the three
+control-plane units, and record what is left.
 
 ```sh
 systemctl disable --now shapebox-control-plane-backup.timer shapebox-control-plane.service
 systemctl stop shapebox-control-plane-backup.service
+systemctl show -p ActiveState -p UnitFileState shapebox-control-plane.service shapebox-control-plane-backup.timer
 ```
 
 ### 11. Old-name sweep after the teardown (5 min)
 
 ```sh
 sweep torn-down
-find /etc/.shapebox-node-teardown-* /opt/.shapebox-node-teardown-* /var/lib/.shapebox-node-teardown-* /var/lib/shapebox/.shapebox-node-teardown-* -iname '*agents[-_]cloud*'
+ls -d /etc/.shapebox-node-teardown-* /opt/.shapebox-node-teardown-* /var/lib/.shapebox-node-teardown-* /var/lib/shapebox/.shapebox-node-teardown-* 2>/dev/null \
+  | xargs -r -I{} find {} -iname '*agents[-_]cloud*'
 ```
 
 Expected: every count is 0, and no archived object carries an old name. The
 anchors keep the archived files under `NNN-<basename>`, so an old name inside an
-archive would show here.
+archive would show here. When step 10 ended at `inventory_request_required`
+there are no anchors, the `find` prints nothing, and the sweep covers the
+installed state with every unit stopped.
 
 ### 12. Compose surface (15 min, any Docker host, outside the window)
 
 The development Compose bundle is the other install surface R8 renamed. Run it
 on a Docker host of the build architecture, with the commands of
-[development Compose](../control-plane-compose.md) (image build first):
+[development Compose](../control-plane-compose.md) (image build first). Type or
+paste the commands one at a time into an interactive shell. Do **not** pipe this
+block into `sh` or `bash`: `docker compose run` reads standard input and would
+swallow the commands after it.
 
 ```sh
 export COMPOSE_PROJECT_NAME=shapebox-dev
@@ -689,41 +906,64 @@ docker compose -f packaging/compose.yaml config --quiet
 docker compose -f packaging/compose.yaml config | grep -ciE 'agents[-_ ]?cloud'
 docker compose -f packaging/compose.yaml --profile tools run --rm --no-deps initialize
 docker compose -f packaging/compose.yaml up -d postgres control-plane
-docker compose -f packaging/compose.yaml ps --format '{{.Name}}'
+docker compose -f packaging/compose.yaml ps --format '{{.Name}} {{.State}}'
 docker volume ls --format '{{.Name}}' | grep '^shapebox-dev_'
+docker network ls --format '{{.Name}}' | grep '^shapebox-dev_'
 docker compose -f packaging/compose.yaml exec postgres psql -U shapebox -d shapebox -Atc 'select current_database(), current_user'
-docker compose -f packaging/compose.yaml exec control-plane ls /run/shapebox
+docker compose -f packaging/compose.yaml cp control-plane:/run/shapebox/tls.crt "$HOME/compose-tls.crt"
+curl -s -o /dev/null -w '%{http_code}\n' --cacert "$HOME/compose-tls.crt" https://localhost:8443/healthz
 docker compose -f packaging/compose.yaml logs --no-color | grep -ciE 'agents[-_ ]?cloud'
 ```
 
 Expected: `env` prints nothing (no old variable is set, so none is read);
 `config --quiet` succeeds with only the `SHAPEBOX_*` variables; both counts are
-`0`; every container and volume name starts with `shapebox-dev`; the database
-and its user are `shapebox|shapebox`; the configuration is mounted at
-`/run/shapebox`.
+`0`; both containers are `running`, and every container, volume and network
+name starts with `shapebox-dev`; the database and its user are
+`shapebox|shapebox`; the `cp` succeeds, which shows the configuration is mounted
+at `/run/shapebox`, and `/healthz` answers `200`. The image is built
+`FROM scratch` and has no shell or `ls`, so `exec control-plane ls …` cannot work.
 
-This project is disposable. Remove it and its volumes:
+This project is disposable. Remove it, its volumes and the copied certificate:
 
 ```sh
 docker compose -f packaging/compose.yaml down --volumes
+docker volume ls --format '{{.Name}}' | grep -c '^shapebox-dev_'
+rm -f "$HOME/compose-tls.crt"
 ```
+
+Expected: the count is `0`.
 
 ### 13. Record (20 min)
 
 Write `docs/reports/r8-fresh-install-drill-<date>.md` with:
 
-- the commit, the release version and the manifest's file list;
+- the commit, the PRs of the status table it contains, the release version and
+  the manifest's file list;
 - every command of this page with its output, and each step's result;
-- the four sweep directories (`baseline`, `running`, `rebooted`, `torn-down`),
-  with `mounts.txt` of each, and the Compose counts;
-- every finding, including each name that is not in the frozen table.
+- every sweep directory (`baseline`, `running`, `rebooted`, `torn-down`, and
+  any extra one such as a failed install), with `mounts.txt` of each, the
+  unfiltered journal count, and the Compose counts;
+- every old-name string seen anywhere, classified as frozen, guest side (R9) or
+  finding;
+- every finding, including each name that is not in the frozen table, and any
+  step that could not run and why;
+- the lab host's free space on `/` in GiB before the VM was created and after it
+  was deleted, and the reason for any difference.
 
 Before the report leaves the VM, remove secrets: no ticket, key, password,
 database URL or bootstrap token, and no value from `environment.txt` without
-reading it. The repository is public.
+reading it. The repository is public: no internal address or hostname of the
+lab either.
 
-Then change the status line of this page to the date of the drill and link the
-report.
+Once the evidence is off the VM, clean the lab host: shut down and delete the
+VM with its disks, seed image, drill SSH key and any storage pool libvirt
+defined for its directory, and remove the release output, the test signing key
+and the saved guest images. Do not keep the VM as evidence. Check that no
+domain, volume, pool or network of the drill is left, and touch nothing else on
+the lab host. Then measure the free space for the report (`df -BG /`).
+
+Then change the status line of this page to the date and verdict of the drill
+and link the report.
 
 ## What this drill does not cover
 

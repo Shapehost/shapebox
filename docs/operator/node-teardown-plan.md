@@ -115,7 +115,8 @@ remove the lane: a later install's helper reuses the directory as it is.
 
 ## Reading the plan
 
-- `host`: machine-id hash, boot ID, hostname, `DATA` device, inode and mount ID.
+- `host`: machine-id hash, boot ID, hostname, `DATA` device, inode, mount ID and
+  filesystem UUID ([host identity across a reboot](#host-identity-across-a-reboot)).
 - `install`: `complete` or `intent_only`, the install plan digest, the SHA-256 of
   the install plan file, `intent.json` and `complete.json`.
 - `cp`: `enrolled` (with `node_id`) needs typed workload teardown first, then a
@@ -139,6 +140,42 @@ remove the lane: a later install's helper reuses the directory as it is.
   verifies it, Q3) and an attributed workspace (data retention, Q1).
 - `unattributed[]`: the objects that block the plan.
 
+## Host identity across a reboot
+
+The planner compares the host with the install plan's preflight snapshot, which
+may be from an earlier boot. A mount ID is numbered per boot: the same `DATA`
+filesystem can get another mount ID after a reboot, and two boots can give one
+number to different mounts. So the comparison
+(`CompareDataIdentity` in `internal/installer/host_identity.go`) is:
+
+| Field | Compared |
+| --- | --- |
+| machine-ID hash | always |
+| XFS filesystem UUID (`XFS_IOC_FSGEOMETRY`, the superblock UUID that `blkid` and `xfs_admin -u` show) | always |
+| `DATA` device (`st_dev`) and inode | always |
+| mount ID | only when the boot ID is the snapshot's |
+
+A reboot alone therefore plans normally. `DATA` on another filesystem, a new
+`mkfs` on the same device, another device number, another directory or another
+machine refuses with `host_changed`. The `path` of the refusal names the first
+field that differs: `machine`, `filesystem`, `data_device`, `data_inode` or
+`mount`. If the UUID, boot ID, mount ID or machine ID cannot be read now, the
+plan is refused with `observation_failed` (`host`). The UUID is read with the XFS
+geometry ioctl, which every supported kernel has (Ubuntu 24.04's 6.8 included); the
+generic `FS_IOC_GETFSUUID` is not used, because it only exists from Linux 6.10. Any
+filesystem other than XFS has no UUID this way and is refused, as preflight already
+requires XFS.
+
+Install plans written before the snapshot recorded `boot_id` and
+`filesystem_uuid` cannot tell a reboot from a remount. They keep the old rule:
+the mount ID must be equal in every boot. After a reboot they refuse with
+`host_changed` (`mount`) ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md),
+finding P3). There is no override: install again with a current release.
+
+The device number is kept across boots because every recorded object identity
+(`complete.json`, the reboot-recovery records) binds it too. If a reboot
+renumbers the `DATA` block device, the plan refuses (`data_device`).
+
 ## Refusals and reasons
 
 Whole-plan refusals: `no_installation`, `invalid_install_plan`,
@@ -153,11 +190,15 @@ The command itself also refuses with `invalid_arguments`, `root_required`,
 above) and `unsafe_output` (the `--output` path fails its rules, or the file
 cannot be created).
 
-`host_changed` compares the machine-ID hash and the `DATA` device, inode and
-**mount ID** with the install plan's snapshot. A mount ID is assigned per boot and can change,
-so after a reboot of the host the plan can be refused with `host_changed` even
-though nothing else changed ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md), finding P3). There is no
-override.
+`host_changed` compares the install plan's snapshot with the host: the machine-ID
+hash, the `DATA` filesystem UUID, device and inode in every boot, and the **mount ID**
+only in the boot the snapshot was taken in
+([host identity across a reboot](#host-identity-across-a-reboot)). A reboot alone no
+longer refuses the plan. Only install records written before the snapshot recorded
+`boot_id` and `filesystem_uuid` still compare the mount ID in every boot, so after a
+reboot they are refused with `host_changed` (`mount`) even though nothing else
+changed ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md), finding P3).
+There is no override: install again with a current release.
 
 Unattributed reasons include `unplanned_path`, `recorded_object_missing`,
 `symlink`, `nonregular`, `hard_link`, `identity_mismatch`, `content_mismatch`,

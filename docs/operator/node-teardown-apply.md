@@ -94,8 +94,13 @@ What apply refuses, before it changes anything:
 - a `--confirm` that is not the plan's hostname (`confirmation_mismatch`), or a
   decision record or install plan that is not the one the plan binds
   (`plan_input_mismatch`);
-- another machine, `DATA` filesystem, mount or hostname, or a reboot when the plan
-  rolls back forwarding (`host_changed`);
+- another machine, `DATA` filesystem or hostname, another mount in the plan's boot,
+  or a reboot when the plan rolls back forwarding (`host_changed`, with the field
+  as its path; [host identity across a reboot](node-teardown-plan.md#host-identity-across-a-reboot)).
+  A first run after a reboot is refused with `plan_changed`, because the plan binds
+  its boot and mount ID: plan again. A run that resumes a committed journal after
+  a reboot (a crash or power loss during apply) continues when the `DATA`
+  filesystem is the same and the plan has no forwarding rollback;
 - **any** difference between the plan re-derived now and the reviewed file
   (`plan_changed`), for example a new file, a swapped inode or changed bytes. A unit
   that is still restarting can change its state directory. Wait until it stays

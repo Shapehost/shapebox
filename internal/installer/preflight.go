@@ -28,16 +28,21 @@ type ArtifactObservation struct {
 	SizeBytes int64  `json:"size_bytes"`
 }
 type Snapshot struct {
-	MachineIDHash        string                `json:"machine_id_hash"`
-	OSID                 string                `json:"os_id"`
-	OSVersion            string                `json:"os_version"`
-	Architecture         string                `json:"architecture"`
-	Kernel               string                `json:"kernel"`
-	DataDir              string                `json:"data_dir"`
-	Filesystem           string                `json:"filesystem"`
-	MountID              string                `json:"mount_id"`
-	DataDevice           uint64                `json:"data_device"`
-	DataInode            uint64                `json:"data_inode"`
+	MachineIDHash string `json:"machine_id_hash"`
+	OSID          string `json:"os_id"`
+	OSVersion     string `json:"os_version"`
+	Architecture  string `json:"architecture"`
+	Kernel        string `json:"kernel"`
+	DataDir       string `json:"data_dir"`
+	Filesystem    string `json:"filesystem"`
+	MountID       string `json:"mount_id"`
+	DataDevice    uint64 `json:"data_device"`
+	DataInode     uint64 `json:"data_inode"`
+	// BootID and FilesystemUUID make the snapshot comparable across a reboot
+	// (CompareDataIdentity). A snapshot written before they were recorded has
+	// neither and compares as before.
+	BootID               string                `json:"boot_id,omitempty"`
+	FilesystemUUID       string                `json:"filesystem_uuid,omitempty"`
 	MemoryTotalBytes     uint64                `json:"memory_total_bytes,omitempty"`
 	MemoryAvailableBytes uint64                `json:"memory_available_bytes"`
 	DiskAvailableBytes   uint64                `json:"disk_available_bytes"`
@@ -321,6 +326,12 @@ func hashArtifact(ctx context.Context, path string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), total, nil
 }
 
+// The boot ID and data filesystem UUID readers; tests substitute them.
+var (
+	readBootID         = func() ([]byte, error) { return boundedRead("/proc/sys/kernel/random/boot_id", 64) }
+	readFilesystemUUID = filesystemUUID
+)
+
 // Observe performs no provisioning or guest launch. A passed result is only an
 // observed prerequisite snapshot, never proof that a host is safe or schedulable.
 func Observe(ctx context.Context, c Config) (Snapshot, error) {
@@ -353,6 +364,12 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 	} else {
 		sum := sha256.Sum256([]byte(machine))
 		s.MachineIDHash = hex.EncodeToString(sum[:])
+	}
+	data, err = readBootID()
+	if boot := strings.TrimSpace(string(data)); err == nil && uuidPattern.MatchString(boot) {
+		s.BootID = boot
+	} else {
+		s.add("identity.boot", "Blocked", "Boot identity unavailable")
 	}
 	data, err = boundedRead("/proc/sys/kernel/osrelease", 4096)
 	if err != nil {
@@ -417,6 +434,12 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 		}
 		if err != nil || mountFS != s.Filesystem {
 			s.add("storage.mount", "Blocked", "Unambiguous mount identity unavailable")
+		}
+		// The mount ID can change across a reboot; the superblock UUID
+		// identifies the filesystem in every boot (CompareDataIdentity).
+		if s.FilesystemUUID, err = readFilesystemUUID(c.DataDir, s.DataDevice, s.DataInode); err != nil {
+			s.FilesystemUUID = ""
+			s.add("storage.uuid", "Blocked", "XFS data filesystem UUID unavailable (XFS_IOC_FSGEOMETRY)")
 		}
 		s.add("storage.reflink_unverified", "Observed", "Read-only inspection does not prove reflink or full-copy behavior")
 	}

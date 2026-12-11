@@ -37,6 +37,10 @@ var productNameAllowed = map[string]map[string]bool{
 	"deploy/ci-runner/provision-lab.sh": {"CI VM": true},
 	// The M3 teardown runbook records the GECOS of a real lab install.
 	"docs/runbooks/m3-lab02-teardown.md": {"control plane": true},
+	// The R8 drill runbook's frozen table names the two guest unit
+	// descriptions the current guest image writes to the console (guest side,
+	// renamed at the next image rebuild, rename slice R9).
+	"docs/runbooks/r8-fresh-install-drill.md": {"Linux guest control": true, "guest file streaming": true},
 	// The frozen M5 delivery unit goldens carry the pre-rename descriptions;
 	// the test maps them to the live ones (rename slice R8).
 	"internal/serviceinstall/m5_delivery_units_test.go": {"": true},

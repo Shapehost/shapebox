@@ -55,7 +55,7 @@ func productionFacts(ctx context.Context, p serviceinstall.Plan) (HostFacts, err
 	if err != nil {
 		return HostFacts{}, err
 	}
-	return HostFacts{MachineIDHash: s.MachineIDHash, BootID: strings.TrimSpace(boot), Hostname: strings.TrimSpace(host), MountID: s.MountID}, nil
+	return HostFacts{MachineIDHash: s.MachineIDHash, BootID: strings.TrimSpace(boot), Hostname: strings.TrimSpace(host), MountID: s.MountID, FilesystemUUID: s.FilesystemUUID}, nil
 }
 
 func boundedRead(path string, limit int64) (string, error) {

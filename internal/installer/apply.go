@@ -66,7 +66,7 @@ func (e *applyEngine) point(name string) error {
 	return nil
 }
 func verifyCurrent(p ApplyPlan, s Snapshot) error {
-	if s.Status != "PreflightPassed" || s.MachineIDHash != p.Snapshot.MachineIDHash || s.MountID != p.Snapshot.MountID || s.DataDevice != p.Snapshot.DataDevice || s.DataInode != p.Snapshot.DataInode || s.DataDir != p.Config.DataDir {
+	if s.Status != "PreflightPassed" || CompareDataIdentity(p.Snapshot.DataIdentity(), s.DataIdentity()) != "" || s.DataDir != p.Config.DataDir {
 		return errors.New("host or storage no longer matches plan")
 	}
 	expected := map[string]string{}
