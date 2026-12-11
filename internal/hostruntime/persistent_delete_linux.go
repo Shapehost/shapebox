@@ -12,7 +12,7 @@ import (
 )
 
 func persistentDeleteResourcesAbsent(id string) error {
-	for _, p := range []string{filepath.Join(persistentCgroup, id), filepath.Join(legacyPersistentCgroup, id), filepath.Join("/run/netns", "ac-persistent-"+id)} {
+	for _, p := range []string{filepath.Join(persistentCgroup, id), filepath.Join("/run/netns", "ac-persistent-"+id)} {
 		if _, e := os.Lstat(p); !os.IsNotExist(e) {
 			return ErrRecoveryRequired
 		}

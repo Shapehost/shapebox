@@ -854,7 +854,7 @@ func (a *applier) checkAnchor(root string) error {
 }
 
 func (a *applier) ownerRecord(root string) []byte {
-	owner, _ := json.Marshal(anchorOwner{Version: 1, Kind: "agents-cloud-node-teardown-anchor", PlanSHA256: a.sha, Root: root})
+	owner, _ := json.Marshal(anchorOwner{Version: 1, Kind: AnchorKind, PlanSHA256: a.sha, Root: root})
 	return append(owner, '\n')
 }
 
@@ -1324,7 +1324,7 @@ func verifyReceipt(ctx context.Context, env Environment, fs *fsys, r Receipt) Ve
 			problem("anchor_changed:" + anc.Path)
 		}
 		o.close()
-		owner, _ := json.Marshal(anchorOwner{Version: 1, Kind: "agents-cloud-node-teardown-anchor", PlanSHA256: r.PlanSHA256, Root: anc.Root})
+		owner, _ := json.Marshal(anchorOwner{Version: 1, Kind: AnchorKind, PlanSHA256: r.PlanSHA256, Root: anc.Root})
 		rec, err := fs.lookup(anc.Path + "/" + AnchorOwnerName)
 		if err != nil {
 			problem("anchor_owner:" + anc.Path)

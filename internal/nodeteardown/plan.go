@@ -28,7 +28,7 @@ import (
 
 const (
 	PlanVersion = 1
-	PlanKind    = "agents-cloud-node-teardown-plan"
+	PlanKind    = "shapebox-node-teardown-plan"
 	// PlanScope says what this plan can be used for in this revision: the T3
 	// apply of a drained installation, archive only, lab use only (Q4).
 	PlanScope = "drained_archive_t3_lab_only"

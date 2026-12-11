@@ -1469,7 +1469,7 @@ func TestCreateInterruptProductionAbsenceProof(t *testing.T) {
 		t.Fatal(e)
 	}
 	id := hex.EncodeToString(b)
-	for _, path := range []string{filepath.Join(persistentCgroup, id), filepath.Join(legacyPersistentCgroup, id), filepath.Join("/run/netns", "ac-persistent-"+id)} {
+	for _, path := range []string{filepath.Join(persistentCgroup, id), filepath.Join("/run/netns", "ac-persistent-"+id)} {
 		if _, e := os.Lstat(path); !os.IsNotExist(e) {
 			t.Skip("host has an object named after the random operation id", path)
 		}

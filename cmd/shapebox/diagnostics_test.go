@@ -62,7 +62,7 @@ func TestDiagnosticsOfflineRedactsConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := bundle["config"].(map[string]any)
-	if bundle["format"] != "agents-cloud-diagnostics/v1" || bundle["component"] != "control-plane" || cfg["listen"] != "127.0.0.1:8443" || cfg["tls_key_file"] != "[redacted]" || cfg["metrics"].(map[string]any)["listen"] != "127.0.0.1:9464" {
+	if bundle["format"] != "shapebox-diagnostics/v1" || bundle["component"] != "control-plane" || cfg["listen"] != "127.0.0.1:8443" || cfg["tls_key_file"] != "[redacted]" || cfg["metrics"].(map[string]any)["listen"] != "127.0.0.1:9464" {
 		t.Fatalf("unexpected bundle: %s", out.String())
 	}
 	if db := bundle["database"].(map[string]any); db["status"] != "skipped" {

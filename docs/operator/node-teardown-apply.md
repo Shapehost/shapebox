@@ -40,7 +40,7 @@ under Q1), or call the control plane (T5).
    with no symlink on its path:
 
 ```json
-{"version": 1, "kind": "agents-cloud-node-teardown-decision", "use": "lab_drill",
+{"version": 1, "kind": "shapebox-node-teardown-decision", "use": "lab_drill",
  "hostname": "lab02-node", "machine_id_hash": "<64 hex, as in the plan host block>",
  "install_plan_sha256": "<install plan digest>",
  "enrollment": "enrolled", "node_id": "<node id>",

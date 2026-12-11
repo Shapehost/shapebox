@@ -88,7 +88,7 @@ func TestForwardingExceptHeldOnTheKernel(t *testing.T) {
 		t.Fatalf("the prepared boot before any session: %v", e)
 	}
 
-	ws, e := os.MkdirTemp("/run", "agents-cloud-held-ws-")
+	ws, e := os.MkdirTemp("/run", "shapebox-held-ws-")
 	if e != nil {
 		t.Fatal(e)
 	}

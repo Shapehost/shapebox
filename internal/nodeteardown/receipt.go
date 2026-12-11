@@ -11,7 +11,7 @@ import (
 
 const (
 	ReceiptVersion = 1
-	ReceiptKind    = "agents-cloud-node-teardown-receipt"
+	ReceiptKind    = "shapebox-node-teardown-receipt"
 	// MaxReceiptBytes bounds a receipt file.
 	MaxReceiptBytes = 8 << 20
 	// AnchorPrefix names this tool's archive anchors: AnchorPrefix + the plan
@@ -21,6 +21,8 @@ const (
 	AnchorPrefix = ".shapebox-node-teardown-"
 	// AnchorOwnerName is the owner record inside each anchor.
 	AnchorOwnerName = ".owner.json"
+	// AnchorKind is the kind of that owner record.
+	AnchorKind = "shapebox-node-teardown-anchor"
 	// JournalDirName is the teardown journal below DATA (§3.4 step 2).
 	JournalDirName = "service-teardown"
 )
