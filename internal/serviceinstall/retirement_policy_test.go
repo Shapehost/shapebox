@@ -30,14 +30,14 @@ import (
 // earlier values are the preINS42* constants in unit_openat2_test.go); the
 // helper unit and helper.json kept theirs.
 const (
-	legacyPlanBytesSHA   = "552daf49b323acf706590b09c8f95bc52615a579e39a94b9bcd3f5f51e546332"
-	legacyPlanDigest     = "dfc7f733c9e8e1f45d6ce0ee75ce6b8e6225342de77a29270b5a684893f3812c"
+	legacyPlanBytesSHA   = "5c3419085ee3a66b242fc326de7442119fd4e7f447a46abe104143f8d7c35f5b"
+	legacyPlanDigest     = "58196fb93056af279c943fd0419d003fff3594511e497d80c8df2ddfc7a02909"
 	legacyHelperSHA      = "a22bc2f5dfdc586d2cb65c71afa177ab68874f354040579670e45f1428925873"
-	legacyNodeUnitSHA    = "c184426b71a26384e49fd068e4c0701cc65c410dc8f30ff3d089521484bdb24f"
-	envelopePlanBytesSHA = "419c84aee44b55b29908f61f7ad11258d6fff23cce0b33cf77e92b9c9cd833e1"
-	envelopePlanDigest   = "06b975944ebf6d6ffee4445c484b54234e3569182f4974c9f8c3ae3cb1477a80"
+	legacyNodeUnitSHA    = "0996ed001ad8ae9306bdad544064bd1a00f745e23f23ee32dfa2bdef43a73cde"
+	envelopePlanBytesSHA = "99b61242dd932aff2b0d3b1a9b6ca8b5f4a20e462b99cc10b5a1a96a0502a76e"
+	envelopePlanDigest   = "4dcd545deb8c7a00607fb7ff0c9bd21be6859bb44788e7f2e0b4a42217c78dec"
 	envelopeHelperSHA    = "11b586b51193174ab5e75376abc64e42b18d336526a71f568326556861832cdd"
-	envelopeNodeUnitSHA  = "5e8ec6b113c9bd1acfd12f892564bc75e3704d08e4dc1bef80e1232982cbb28c"
+	envelopeNodeUnitSHA  = "80d65d6f42a9263654cb11117a35768e9dd3e66b4e389daaebb6ca5f62cbf3a2"
 	helperUnitSHA        = "8fc1db9ab8861aefbfb75a7d0763445576dd293e5d8e8ef2fc241520a217998c"
 )
 

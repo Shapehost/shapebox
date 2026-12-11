@@ -197,12 +197,13 @@ func safeUnitPath(path string) bool {
 // This unit runs the agent as root with an empty capability bounding set and
 // NoNewPrivileges=yes, so the agent gains no privileges from set-user-ID
 // executables, and ProtectSystem=strict leaves it only DATA/node-agent (root
-// 0700) and its private /tmp to write. Without the setting it can, however,
+// 0700), its private /tmp and /var/tmp and the nosuid API mounts such as
+// /dev/shm to write. Without the setting it can, however,
 // leave a set-user-ID-root executable in DATA/node-agent; that is reachable
 // by other accounts only if DATA itself is, which is why the inventory-agent
 // guide asks for DATA to be root 0700 (docs/node-installer-apply.md).
 const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
 # a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
 # its state only with openat2 (SEC-86). NoNewPrivileges=yes and the empty
-# capability bounding set keep the agent from gaining privileges; it can write
-# only below its root 0700 state directory and its private /tmp.`
+# capability bounding set keep the agent from gaining privileges, and
+# ProtectSystem=strict keeps it out of the rest of the file system.`
