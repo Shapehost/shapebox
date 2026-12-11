@@ -220,7 +220,9 @@ systemctl daemon-reload
 systemctl enable --now shapebox-control-plane-backup.timer
 ```
 
-The service runs as `shapebox-cp` with the control plane's sandbox,
+The service runs as `shapebox-cp` with the control plane's sandbox
+(including a read-only `/run`,
+[INS-45](../security/findings-register.md#ins-45)),
 writes only its state directory and the metrics directory, and runs at low
 CPU and I/O priority. The timer fires daily at 02:30 UTC with up to 30
 minutes of random delay, and catches up after downtime (`Persistent=true`).

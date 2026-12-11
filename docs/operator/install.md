@@ -144,8 +144,12 @@ enables or starts either one, and nothing creates an account for you. To use the
    shapebox-control-plane.service` in your change window.
 
 The unit runs as `shapebox-cp` with no capabilities, `NoNewPrivileges=yes`,
-`ProtectSystem=strict` and no `ReadWritePaths=`: the control plane writes nothing
-to disk (logs go to the journal, state to PostgreSQL). It also sets
+`ProtectSystem=strict`, `ReadOnlyPaths=/run` and no `ReadWritePaths=`: the
+control plane writes nothing to disk (logs go to the journal, state to
+PostgreSQL). `ReadOnlyPaths=/run` is needed because `ProtectKernelTunables=`
+and `ProtectControlGroups=` otherwise leave `/run` writable
+([INS-45](../security/findings-register.md#ins-45)); a local PostgreSQL socket
+below `/run` still connects. It also sets
 `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `PrivateIPC`, kernel, clock,
 hostname and control-group protection, `RestrictNamespaces`,
 `MemoryDenyWriteExecute`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, a

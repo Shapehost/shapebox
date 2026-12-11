@@ -19,6 +19,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ins45RunCreate names, space-separated, the directories ins45Run tries to
+// create a file in.
+const ins45RunCreate = "SHAPEBOX_INS45_RUN_CREATE"
+
 // ins45Run runs inside a unit's sandbox as the service would. It prints
 // every read-write mount at or below /run, tries to create a file in each
 // directory of SHAPEBOX_INS45_RUN_CREATE (space-separated), connects to the

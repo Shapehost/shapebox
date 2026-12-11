@@ -2,6 +2,9 @@ package serviceinstall
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -170,5 +173,45 @@ func TestSandboxedUnitsKeepRunReadOnly(t *testing.T) {
 	// Three node unit shapes and the two packaged units.
 	if sandboxed != 5 {
 		t.Fatalf("%d sandboxed units, want 5", sandboxed)
+	}
+}
+
+// packagedRunLines are the INS-45 lines of the packaged control-plane units,
+// after ProtectControlGroups=yes.
+const packagedRunLines = `# ReadOnlyPaths=/run (INS-45): ProtectKernelTunables= and ProtectControlGroups=
+# imply MountAPIVFS=, which keeps /run writable under ProtectSystem=strict.
+# The service writes nothing below /run; connecting to a Unix socket there (a
+# local PostgreSQL) works on a read-only mount.
+ReadOnlyPaths=/run
+`
+
+// The packaged units' SHA-256 before INS-45 (release archives up to then
+// ship these bytes as share/systemd/...).
+var preINS45PackagedUnitSHA = map[string]string{
+	"shapebox-control-plane.service":        "1540e7880953e7c8811b1a0329dd3332bd6435909d6972219eb87ed888028de0",
+	"shapebox-control-plane-backup.service": "d25afa40329542c9c1c34d539fb62644bccb463ff042a41284d9b3c755294bbb",
+}
+
+// INS-45 changes the packaged units only by its lines (and, in the control
+// plane's header, the words "/run included"): without them each file has its
+// earlier bytes.
+func TestINS45PackagedUnitsChangeOnlyTheRunLines(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	for name, want := range preINS45PackagedUnitSHA {
+		b, e := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "packaging", "systemd", name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		unit := string(b)
+		if strings.Count(unit, "\nProtectControlGroups=yes\n"+packagedRunLines) != 1 {
+			t.Fatalf("%s: want the INS-45 lines once, after ProtectControlGroups=yes", name)
+		}
+		earlier := strings.Replace(unit, packagedRunLines, "", 1)
+		earlier = strings.Replace(earlier, `# all state is in PostgreSQL. The whole file system, /run included, is
+# therefore read-only for the service and no ReadWritePaths= are granted.`, `# all state is in PostgreSQL. The whole file system is therefore read-only for
+# the service and no ReadWritePaths= are granted.`, 1)
+		if got := hash([]byte(earlier)); got != want {
+			t.Errorf("%s without the INS-45 lines has SHA-256 %s, want the earlier %s", name, got, want)
+		}
 	}
 }
