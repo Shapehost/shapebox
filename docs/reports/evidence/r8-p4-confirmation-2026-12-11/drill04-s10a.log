@@ -1,0 +1,24 @@
+## step 10 teardown 2026-12-11T15:47:09Z
+4fd065647a132fb43c5a7b18d36b1415
+{"node_id":"4fd065647a132fb43c5a7b18d36b1415","mode":"cordoned","sequence":2,"changed_at":"2026-12-11T15:47:09.487748Z","replayed":false}
+ cordon rc=0
+ActiveState=inactive
+
+ActiveState=inactive
+## plan 0 (no decision) 2026-12-11T15:47:09Z
+{
+  "status": "planned",
+  "output": "/root/teardown-plan-0.json",
+  "plan_sha256": "f582e49e793d1f06df4ec2d7378c0f3a42777a96e0d7b11bf1b573cfcdb1a518",
+  "digest": "02e912296a9ace3749e94cb1cc6077a2611a271169218e68b9cbdcbea19a4294",
+  "applicable": true,
+  "shape": "complete",
+  "enrollment": "enrolled",
+  "objects": 47,
+  "actions": 20,
+  "unattributed": 0,
+  "cp_binding": "unbound",
+  "scope": "drained_archive_t3_lab_only"
+}
+plan0 rc=0
+shapebox-node-teardown-plan shapebox-drill-04 <machine_id_hash> c0b8e5a36a9a16392648da6d7cd96ee072f243a67f31fbe760c00ba917bd8f2e enrolled 4fd065647a132fb43c5a7b18d36b1415

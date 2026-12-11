@@ -1,0 +1,16 @@
+## bootstrap 2026-12-11T15:42:21Z
+Bootstrap issued; retrieve the token from the protected token file.
+bootstrap rc=0
+bootstrap redeem 200 user admin@drill.example admin True
+## remove the redeemed token file
+Signed in. Session saved in private local state.
+login rc=0
+{
+  "projects": [
+    {
+      "id": "ca8eda754dfd8af308f8788bf238e4a8",
+      "name": "drill",
+      "role": "owner"
+    }
+  ]
+}

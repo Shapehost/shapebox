@@ -1,0 +1,8 @@
+baseline names=0 units=0 kernel=0 env=0 journal=0 netns=0 journal_unfiltered=0 find_errors=0 mounts4=4
+  mounts: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/user/0 
+rebooted names=0 units=0 kernel=0 env=0 journal=0 netns=0 journal_unfiltered=0 find_errors=0 mounts4=4
+  mounts: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/credentials/shapebox-node.service /run/netns /run/user/0 
+running names=0 units=0 kernel=0 env=0 journal=0 netns=0 journal_unfiltered=1 find_errors=0 mounts4=4
+  mounts: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/user/0 /run/credentials/shapebox-node.service /run/netns 
+torn-down names=0 units=0 kernel=0 env=0 journal=0 netns=0 journal_unfiltered=0 find_errors=0 mounts4=4
+  mounts: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/netns /run/user/0 
