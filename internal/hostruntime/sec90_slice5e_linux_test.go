@@ -611,6 +611,13 @@ func TestSEC90Slice5eActsBelowOpenedDirectory(t *testing.T) {
 	}
 	cases := []moveCase{
 		{name: "lookup-workspace", op: "lookup", stage: sec90ImportSealed, phases: replaced, opened: ws, move: ws, garbage: records(ws)},
+		// A seal that stopped after restore-prepared.json: the import is
+		// prepared by that record, which the copy garbles.
+		{name: "lookup-unsealed-receipt", op: "lookup", stage: sec90ImportSealed, phases: replaced, opened: ws, move: ws, garbage: records(ws), prepare: func(t *testing.T, x *sec90Import) {
+			if err := os.Remove(x.marker("publication-import-prepared.json")); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "lookup-network", op: "lookup", stage: sec90ImportSealed, phases: replaced, opened: net, move: net, garbage: relRecords(ws, net)},
 		// A new import: the workspace moves when Begin opens it below the
 		// fleet directory; the markers and the allocation land in it.
@@ -698,6 +705,12 @@ func TestSEC90Slice5eActsBelowOpenedDirectory(t *testing.T) {
 				t.Errorf("the abort left the moved workspace's pair: %v", names)
 			}
 			sec90ImportHolds(t, moved, filepath.Join(publicationAllocationName, allocationName(1, "retired")))
+		}},
+		// The accounting's proof pins the fleet directory's parent: the copy
+		// at its path holds a disk in the pair's jail.
+		{name: "settled-network", op: "settled", stage: sec90ImportAborted, phases: replaced, opened: net, move: net, prepare: journals, garbage: func(t *testing.T, x *sec90Import) []string {
+			rel, _ := filepath.Rel(x.net, filepath.Join(x.jail(), "root.ext4"))
+			return []string{rel}
 		}},
 		// The copy's lifecycle journal holds a record: a proof by path would
 		// see a started owner.
@@ -860,12 +873,13 @@ func TestSEC90Slice5eAbortJoinRereadsHeldJournal(t *testing.T) {
 }
 
 // sec90ImportModes are the modes and owners the checks are compared on:
-// group- and other-readable, -searchable and -writable, a foreign owner, and
+// group- and other-readable, -searchable and -writable (and other-readable
+// alone, which trusted accepts and a 0700 check refuses), a foreign owner, and
 // each of the setgid, sticky and setuid bits.
 var sec90ImportModes = []struct {
 	mode  os.FileMode
 	owner int
-}{{0o750, 0}, {0o711, 0}, {0o720, 0}, {0o702, 0}, {0o777, 0}, {0o700, 1000}, {0o700 | os.ModeSetgid, 0}, {0o700 | os.ModeSticky, 0}, {0o700 | os.ModeSetuid, 0}}
+}{{0o750, 0}, {0o711, 0}, {0o705, 0}, {0o720, 0}, {0o702, 0}, {0o777, 0}, {0o700, 1000}, {0o700 | os.ModeSetgid, 0}, {0o700 | os.ModeSticky, 0}, {0o700 | os.ModeSetuid, 0}}
 
 // SEC-90 slice 5e: every operation checks each directory on its descriptor
 // as its path form checked it by path, and acts alike. For each directory
@@ -1312,6 +1326,21 @@ func TestSEC90Slice5eBarriersMatchPathForms(t *testing.T) {
 			}
 		})
 	}
+	// An abort that resumes after its closing record: the record is read
+	// durably (its data, then the journal) before the pair is removed.
+	t.Run("abort-closing-replay", func(t *testing.T) {
+		var traces [2][]sec90TraceOp
+		for i, path := range []bool{false, true} {
+			x, _, run := sec90ImportOpNamed(t, "abort").build(t, path)
+			if err := snapshotWrite(x.abortsDir(), x.id()+".closing.json", x.abortCommand()); err != nil {
+				t.Fatal(err)
+			}
+			traces[i] = sec90Slice5dTrace(t, x.net, run)
+		}
+		if !slices.Equal(traces[0], traces[1]) {
+			t.Errorf("the durable trace differs from the path form's:\n  product %+v\n  path    %+v", traces[0], traces[1])
+		}
+	})
 	// A new allocation journal (Begin of a routed owner without one): its
 	// mkdir and the workspace barrier.
 	t.Run("begin-allocation-created", func(t *testing.T) {
