@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 
 	"golang.org/x/sys/unix"
@@ -32,9 +33,6 @@ type publicationAllocationState struct {
 }
 
 func allocationName(n int, kind string) string { return fmt.Sprintf("%02d.%s.json", n, kind) }
-func allocationDir(p Profile) string {
-	return filepath.Join(p.Workspace, "publication-import-allocation")
-}
 func allocationHook(h func(string) error, point string) error {
 	if h != nil {
 		return h(point)
@@ -42,32 +40,34 @@ func allocationHook(h func(string) error, point string) error {
 	return nil
 }
 
-// allocationWrite publishes complete immutable JSON without a visible partial-write window.
-func allocationWrite(dir, name string, value any) error {
-	return publicationAtomicWrite(dir, name, value, nil)
+// allocationWriteAt publishes complete immutable JSON without a visible
+// partial-write window below the directory descriptor dir.
+func allocationWriteAt(dir *os.File, name string, value any) error {
+	return publicationAtomicWriteAt(dir, name, value, nil)
 }
 
-// publicationAtomicWrite is scoped to publication import records. The hook is
-// supplied only by same-package tests; production entry points always pass nil.
-func publicationAtomicWrite(dir, name string, value any, hook func(string) error) error {
-	raw, e := readJournalMode(filepath.Join(dir, name), true)
+// publicationAtomicWriteAt is scoped to publication import records, which it
+// reads, creates (O_TMPFILE, then linkat) and fsyncs below the directory
+// descriptor dir (SEC-90 slice 5e). A new record is created only in a
+// directory that passes trusted's checks (publicationTrusted). The hook is
+// supplied only by same-package tests; production entry points always pass
+// nil.
+func publicationAtomicWriteAt(dir *os.File, name string, value any, hook func(string) error) error {
+	raw, e := readJournalModeAt(dir, name, true)
 	if e == nil {
 		if !snapshotEqual(raw, value) {
 			return ErrProfileConflict
 		}
-		return syncDir(dir)
+		return syncJournalDir(dir)
 	}
 	if !os.IsNotExist(e) {
 		return e
 	}
-	if e = trusted(dir, true); e != nil {
+	if e = publicationTrusted(dir); e != nil {
 		return e
 	}
-	d, e := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if e != nil {
-		return e
-	}
-	defer unix.Close(d)
+	d := int(dir.Fd())
+	defer runtime.KeepAlive(dir)
 	fd, e := unix.Openat(d, ".", unix.O_TMPFILE|unix.O_RDWR|unix.O_CLOEXEC, 0600)
 	if e != nil {
 		return e
@@ -94,29 +94,41 @@ func publicationAtomicWrite(dir, name string, value any, hook func(string) error
 	if e = allocationHook(hook, "record-linked"); e != nil {
 		return e
 	}
-	if e = durableSyncDir(d, "dir:"+filepath.Base(dir)); e != nil {
+	if e = syncJournalDir(dir); e != nil {
 		return e
 	}
 	return allocationHook(hook, "record-durable")
 }
-func readPublicationAllocations(p Profile, s PublicationRestoreSpec) ([]publicationAllocationState, error) {
-	dir := allocationDir(p)
-	if e := trusted(dir, true); os.IsNotExist(e) {
-		return nil, nil
-	} else if e != nil {
-		return nil, e
+
+// readPublicationAllocations reads the allocation journal below the pinned
+// owner workspace ws (SEC-90 slice 5e): the journal is checked on its
+// descriptor as the path form checked it (trusted, then permission bits
+// 0700), listed and read below it. It returns the journal it read, which
+// the caller closes, for the writer to keep; nil when it is missing.
+func readPublicationAllocations(ws *os.File, p Profile, s PublicationRestoreSpec) ([]publicationAllocationState, *os.File, error) {
+	dir, e := openPublicationTrustedDir(ws, publicationAllocationName)
+	if os.IsNotExist(e) {
+		return nil, nil, nil
 	}
-	info, e := os.Lstat(dir)
-	if e != nil || info.Mode().Perm() != 0700 {
+	if e != nil {
+		return nil, nil, e
+	}
+	states, e := readPublicationAllocationsIn(dir, p, s)
+	if e != nil {
+		dir.Close()
+		return nil, nil, e
+	}
+	return states, dir, nil
+}
+
+// readPublicationAllocationsIn reads the allocation journal open at dir.
+func readPublicationAllocationsIn(dir *os.File, p Profile, s PublicationRestoreSpec) ([]publicationAllocationState, error) {
+	st, e := journalStat(dir)
+	if e != nil || st.Mode&0o777 != 0o700 {
 		return nil, ErrRecoveryRequired
 	}
-	f, e := os.Open(dir)
+	names, e := listJournalAt(dir, publicationAllocationLimit*3+1)
 	if e != nil {
-		return nil, e
-	}
-	defer f.Close()
-	names, e := f.Readdirnames(publicationAllocationLimit*3 + 1)
-	if e != nil && e != io.EOF {
 		return nil, e
 	}
 	if len(names) > publicationAllocationLimit*3 {
@@ -137,7 +149,7 @@ func readPublicationAllocations(p Profile, s PublicationRestoreSpec) ([]publicat
 		if n == 0 {
 			return nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalFile(filepath.Join(dir, name), true)
+		raw, e := readJournalAt(dir, name, true)
 		var r publicationAllocation
 		if e != nil || decode(raw, &r) != nil || r.Version != 1 || r.Attempt != n || r.DirectoryInode == 0 || r.UID != p.UID || r.GID != p.GID || r.Pair.CommandSHA256 != s.Restore.CommandSHA256 || r.Pair.Root.Inode == 0 || r.Pair.Data.Inode == 0 || r.Pair.Root.Inode == r.Pair.Data.Inode || r.Pair.Root.Device != r.DirectoryDevice || r.Pair.Data.Device != r.DirectoryDevice || r.Pair.Root.Bytes != s.Source.Snapshot.Root.Bytes || r.Pair.Data.Bytes != s.Source.Snapshot.Data.Bytes || r.Pair.Root.SHA256 != s.Source.Snapshot.Root.SHA256 || r.Pair.Data.SHA256 != s.Source.Snapshot.Data.SHA256 {
 			return nil, ErrRecoveryRequired
@@ -148,7 +160,7 @@ func readPublicationAllocations(p Profile, s PublicationRestoreSpec) ([]publicat
 		records[n][kind] = r
 	}
 	// One directory barrier for every record read above (see scanJournal).
-	if e := syncDir(dir); e != nil {
+	if e := syncJournalDir(dir); e != nil {
 		return nil, e
 	}
 	out := make([]publicationAllocationState, 0, len(records))
@@ -256,24 +268,31 @@ func allocationRemove(ctx context.Context, fd int, p Profile, r publicationAlloc
 	}
 	return nil
 }
-func allocatePublicationPair(ctx context.Context, p Profile, s PublicationRestoreSpec) error {
-	return allocatePublicationPairWithHook(ctx, p, s, nil)
-}
-func allocatePublicationPairWithHook(ctx context.Context, p Profile, s PublicationRestoreSpec, h func(string) error) error {
+
+// allocatePublicationPairAt allocates the import's pair below the pinned
+// owner workspace ws (SEC-90 slice 5e): the allocation journal it read is the
+// one it writes, and the jail, the seals and the records are opened, read and
+// written below ws. The hook is supplied only by same-package tests.
+func allocatePublicationPairAt(ctx context.Context, ws *os.File, p Profile, s PublicationRestoreSpec, h func(string) error) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
-	states, e := readPublicationAllocations(p, s)
+	states, alloc, e := readPublicationAllocations(ws, p, s)
 	if e != nil {
 		return e
 	}
-	jail, e := makeRestartJail(p, s.Restore.OperationID)
+	defer func() {
+		if alloc != nil {
+			alloc.Close()
+		}
+	}()
+	jail, e := makeRestartJailAt(ws, s.Restore.OperationID)
 	if e != nil {
 		return e
 	}
 	defer unix.Close(jail)
 	// Legacy completed imports remain readable, but unknown legacy files are never adopted.
-	owned, e := importOwnership(p, s)
+	owned, e := importOwnershipAt(ws, s)
 	if e == nil {
 		if len(states) > 0 {
 			last := states[len(states)-1]
@@ -292,7 +311,7 @@ func allocatePublicationPairWithHook(ctx context.Context, p Profile, s Publicati
 			return ErrRecoveryRequired
 		}
 		if len(states) > 0 {
-			return allocationWrite(allocationDir(p), allocationName(len(states), "complete"), states[len(states)-1].Record)
+			return allocationWriteAt(alloc, allocationName(len(states), "complete"), states[len(states)-1].Record)
 		}
 		return nil
 	}
@@ -316,12 +335,12 @@ func allocatePublicationPairWithHook(ctx context.Context, p Profile, s Publicati
 				if e = unix.Fsync(jail); e != nil {
 					return e
 				}
-				return finalizePublicationAllocation(p, last.Record, h)
+				return finalizePublicationAllocation(ws, alloc, last.Record, h)
 			}
 			if e = allocationRemove(ctx, jail, p, last.Record, h); e != nil {
 				return e
 			}
-			if e = allocationWrite(allocationDir(p), allocationName(last.Record.Attempt, "retired"), last.Record); e != nil {
+			if e = allocationWriteAt(alloc, allocationName(last.Record.Attempt, "retired"), last.Record); e != nil {
 				return e
 			}
 			if e = allocationHook(h, "attempt-retired"); e != nil {
@@ -339,14 +358,12 @@ func allocatePublicationPairWithHook(ctx context.Context, p Profile, s Publicati
 	if len(states) >= publicationAllocationLimit {
 		return ErrBusy
 	}
-	dir := allocationDir(p)
-	if e = durableNamespace("mkdir", "publication-import-allocation-dir", func() error { return os.Mkdir(dir, 0700) }); e != nil && !os.IsExist(e) {
+	dir, e := ensurePublicationTrustedDir(ws, publicationAllocationName, "publication-import-allocation-dir", alloc)
+	if e != nil {
 		return e
 	}
-	if e = trusted(dir, true); e != nil {
-		return e
-	}
-	if e = syncDir(p.Workspace); e != nil {
+	alloc = dir
+	if e = syncJournalDir(ws); e != nil {
 		return e
 	}
 	var st unix.Stat_t
@@ -402,7 +419,7 @@ func allocatePublicationPairWithHook(ctx context.Context, p Profile, s Publicati
 			return e
 		}
 	}
-	if e = allocationWrite(dir, allocationName(r.Attempt, "intent"), r); e != nil {
+	if e = allocationWriteAt(alloc, allocationName(r.Attempt, "intent"), r); e != nil {
 		return e
 	}
 	if e = allocationHook(h, "attempt-durable"); e != nil {
@@ -432,32 +449,41 @@ func allocatePublicationPairWithHook(ctx context.Context, p Profile, s Publicati
 	if n != 2 {
 		return ErrRecoveryRequired
 	}
-	return finalizePublicationAllocation(p, r, h)
+	return finalizePublicationAllocation(ws, alloc, r, h)
 }
-func finalizePublicationAllocation(p Profile, r publicationAllocation, h func(string) error) error {
-	if e := allocationWrite(p.Workspace, "publication-import-disks.json", r.Pair); e != nil {
+
+// finalizePublicationAllocation publishes the seals below the pinned owner
+// workspace ws and the attempt's complete record in its allocation journal
+// alloc.
+func finalizePublicationAllocation(ws, alloc *os.File, r publicationAllocation, h func(string) error) error {
+	if e := allocationWriteAt(ws, "publication-import-disks.json", r.Pair); e != nil {
 		return e
 	}
 	if e := allocationHook(h, "ownership-durable"); e != nil {
 		return e
 	}
-	if e := allocationWrite(allocationDir(p), allocationName(r.Attempt, "complete"), r); e != nil {
+	if e := allocationWriteAt(alloc, allocationName(r.Attempt, "complete"), r); e != nil {
 		return e
 	}
 	return allocationHook(h, "complete-durable")
 }
 
 // Active allocation intent is sufficient to clean a partial pair, but never unknown files.
-func removePublicationAllocation(ctx context.Context, p Profile, s PublicationRestoreSpec) error {
-	states, e := readPublicationAllocations(p, s)
+// The journal, the jail and the retired record are below the pinned owner
+// workspace ws (SEC-90 slice 5e).
+func removePublicationAllocation(ctx context.Context, ws *os.File, p Profile, s PublicationRestoreSpec) error {
+	states, alloc, e := readPublicationAllocations(ws, p, s)
 	if e != nil {
 		return e
 	}
+	if alloc != nil {
+		defer alloc.Close()
+	}
 	if len(states) == 0 {
-		return publicationImportPairAbsent(p, s)
+		return publicationImportPairAbsentAt(ws, p, s)
 	}
 	last := states[len(states)-1]
-	fd, e := openRetainedJail(p.Workspace, s.Restore.OperationID)
+	fd, e := openRetainedJailAt(ws, s.Restore.OperationID)
 	if errors.Is(e, unix.ENOENT) {
 		return ErrRecoveryRequired
 	}
@@ -483,5 +509,5 @@ func removePublicationAllocation(ctx context.Context, p Profile, s PublicationRe
 	if e = allocationRemove(ctx, fd, p, last.Record, nil); e != nil {
 		return e
 	}
-	return allocationWrite(allocationDir(p), allocationName(last.Record.Attempt, "retired"), last.Record)
+	return allocationWriteAt(alloc, allocationName(last.Record.Attempt, "retired"), last.Record)
 }

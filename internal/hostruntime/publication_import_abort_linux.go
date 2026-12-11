@@ -12,8 +12,10 @@ import (
 	"strconv"
 )
 
-func publicationImportPairAbsent(p Profile, s PublicationRestoreSpec) error {
-	fd, e := openRetainedJail(p.Workspace, s.Restore.OperationID)
+// publicationImportPairAbsentAt proves the pair's jail below the pinned owner
+// workspace ws missing or empty (SEC-90 slice 5e).
+func publicationImportPairAbsentAt(ws *os.File, p Profile, s PublicationRestoreSpec) error {
+	fd, e := openRetainedJailAt(ws, s.Restore.OperationID)
 	if errors.Is(e, unix.ENOENT) {
 		return nil
 	}
@@ -35,13 +37,17 @@ func publicationImportPairAbsent(p Profile, s PublicationRestoreSpec) error {
 	}
 	return nil
 }
-func removePublicationImportPair(ctx context.Context, p Profile, s PublicationRestoreSpec) error {
+
+// removePublicationImportPair removes the pair below the pinned owner
+// workspace ws: the seals, the allocation journal and the jail are read below
+// it (SEC-90 slice 5e).
+func removePublicationImportPair(ctx context.Context, ws *os.File, p Profile, s PublicationRestoreSpec) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
-	raw, e := readJournalMode(filepath.Join(p.Workspace, "publication-import-disks.json"), true)
+	raw, e := readJournalModeAt(ws, "publication-import-disks.json", true)
 	if os.IsNotExist(e) {
-		return removePublicationAllocation(ctx, p, s)
+		return removePublicationAllocation(ctx, ws, p, s)
 	}
 	if e != nil {
 		return e
@@ -50,11 +56,11 @@ func removePublicationImportPair(ctx context.Context, p Profile, s PublicationRe
 	if decode(raw, &seals) != nil {
 		return ErrRecoveryRequired
 	}
-	expected, e := importOwnership(p, s)
+	expected, e := importOwnershipAt(ws, s)
 	if e != nil {
 		return e
 	}
-	fd, e := openRetainedJail(p.Workspace, s.Restore.OperationID)
+	fd, e := openRetainedJailAt(ws, s.Restore.OperationID)
 	if errors.Is(e, unix.ENOENT) {
 		return nil
 	}
@@ -62,9 +68,12 @@ func removePublicationImportPair(ctx context.Context, p Profile, s PublicationRe
 		return e
 	}
 	defer unix.Close(fd)
-	states, e := readPublicationAllocations(p, s)
+	states, alloc, e := readPublicationAllocations(ws, p, s)
 	if e != nil {
 		return e
+	}
+	if alloc != nil {
+		alloc.Close()
 	}
 	if len(states) > 0 {
 		last := states[len(states)-1]
@@ -133,5 +142,5 @@ func removePublicationImportPair(ctx context.Context, p Profile, s PublicationRe
 			return e
 		}
 	}
-	return publicationImportPairAbsent(p, s)
+	return publicationImportPairAbsentAt(ws, p, s)
 }

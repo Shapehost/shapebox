@@ -286,11 +286,7 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 			if v.Owner != v.OperationID || spec.Restore.OperationID != v.Owner || spec.Restore.CommandSHA256 != v.CommandSHA256 || spec.Restore.ManifestSHA256 != v.RestoreManifestSHA256 {
 				return 0, 0, fleetResources{}, ErrRecoveryRequired
 			}
-			p := f.publicationAbortProfile(v)
-			if e := publicationNeverStarted(p.Workspace); e != nil {
-				return 0, 0, fleetResources{}, e
-			}
-			if e := publicationImportPairAbsent(p, spec); e != nil {
+			if e := f.publicationAbortSettled(v, spec); e != nil {
 				return 0, 0, fleetResources{}, e
 			}
 			deleted[v.Owner] = true
