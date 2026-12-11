@@ -32,6 +32,23 @@ const (
 	NetworkUnitName     = networkUnitName
 )
 
+// TeardownReinstallPaths are the paths whose presence makes a fresh Apply of
+// p refuse or replay instead of installing: the install journal (Apply
+// replays it, and replay refuses another plan's digest with
+// ErrRecoveryRequired), every existing installation path, and with managed
+// forwarding the network unit and journal. A completed teardown must leave
+// none of them, so the host is installable again (R8 drill finding P4).
+// The workspace is not one of them: Apply re-runs the drain verifier on it
+// (upgradePreflight) and installs over a drained, retained workspace.
+func TeardownReinstallPaths(p Plan) []string {
+	out := []string{filepath.Join(p.Config.Installer.DataDir, "service-install")}
+	out = append(out, existingInstallationPaths(p)...)
+	if p.Forwarding != nil {
+		out = append(out, unitPath(networkUnitName), filepath.Join(p.Config.Installer.DataDir, "service-network"))
+	}
+	return out
+}
+
 // TeardownDirectory is one directory Apply creates after its intent.
 type TeardownDirectory struct {
 	Path string

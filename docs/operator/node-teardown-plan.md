@@ -19,7 +19,7 @@ evidence that the object belongs to this installation (design §3.2):
 | `J` | Files and directories recorded in `DATA/service-install/complete.json` | Device, inode, owner, mode and (where recorded) SHA-256 equal to the record |
 | `P` | Planned paths of an install whose journal holds only `intent.json`, enablement links, `/run/shapebox-helper`, the forwarding journal | The path is in the install plan's path set and its bytes equal the plan, the pin, or the bytes re-derived from the pinned source |
 | `D` | Content of `DATA/service-agent/` and `DATA/service-network/` | The directory itself is `J` or `P`. Content is listed by identity only, never hashed or followed |
-| `R` | The runtime workspace | The installer's drain verifier passes and every path is in a family the reboot inventory reader accepts, or the workspace is absent. A never-enrolled install may also hold the empty qualification lane its helper's first start creates ([below](#a-never-enrolled-install-whose-helper-started)) |
+| `R` | The runtime workspace | The installer's drain verifier passes and every path is in a family the reboot inventory reader accepts, or the workspace is absent. Owners, an enrolled node's qualification lane and its provenance captures need local checks on top ([below](#a-node-that-qualified-or-ran-machines)). A never-enrolled install may also hold the empty qualification lane its helper's first start creates ([below](#a-never-enrolled-install-whose-helper-started)). The workspace is always retained in place |
 
 The ticket and the publication credentials have no recorded hash. They are
 attributed by path, owner, mode and inode only. The plan marks them `secret` and
@@ -50,14 +50,15 @@ shapebox node teardown-plan \
   `0600` with `O_EXCL|O_NOFOLLOW` and must not lie inside `DATA`, `/etc/shapebox-services`,
   `/opt/shapebox-services`, `/etc/systemd`, `/var/lib/shapebox-node` or
   `/run/shapebox-helper`.
-- `--inventory-request FILE --inventory-request-sha256 SHA`: optional. Use it only
-  when the workspace still has owner directories under `fleet/`. It is the same
-  pinned request `reboot-inventory-inspect` takes (its owner claims come from the
-  control plane). Without it, such a workspace is `inventory_request_required`.
-  A workspace without owners never reads it: only `runtime-base-profile.json`,
-  `fleet/` and `persistent-network/` are attributed there (plus the lane below).
-  That lane rule covers the case the [R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md)
-  found (finding P2).
+- `--inventory-request FILE --inventory-request-sha256 SHA`: optional, and not
+  needed for an ordinary node. It is the same pinned request
+  `reboot-inventory-inspect` takes (its owner claims come from the control plane).
+  When given, the inventory reader decides a workspace that has owner directories
+  under `fleet/` or a root child only the reader's content checks attribute (for
+  example `snapshot-exports/`); the reader's refusals are then kept. Without it,
+  such a root child is `inventory_request_required`, and owners follow the
+  [drain-verified rule](#a-node-that-qualified-or-ran-machines). A workspace with
+  neither never reads it.
 
 While it observes, the command takes the installer's lock on `DATA`, so it
 excludes a running `service-apply`. It reads units with `systemctl show` only.
@@ -108,10 +109,58 @@ mount from another filesystem keeps the workspace walk's own reason: `symlink`,
 
 Its device, inode, mode and owner are bound into the plan, so a lane that changes
 after review makes `teardown-apply` refuse with `plan_changed`. An enrolled node,
-or a node whose identity is unreadable, keeps `inventory_request_required` for the
-lane. Any other workspace child keeps its own reason (for example
-`qualification-provenance/` is `inventory_request_required`). Teardown does not
-remove the lane: a later install's helper reuses the directory as it is.
+or a node whose identity is unreadable, does not use this rule: its lane follows
+the [drain-verified rule](#a-node-that-qualified-or-ran-machines). On a
+never-enrolled install every other workspace child keeps its own reason (for
+example `qualification-provenance/` is `inventory_request_required`: renewal
+needs a node identity). Teardown does not remove the lane: a later install's
+helper reuses the directory as it is.
+
+### A node that qualified or ran machines
+
+An enrolled node has an accepted qualification lane and usually provenance
+captures, and a node that ran machines has an owner directory under `fleet/` for
+each of them. The second R8 fresh-install drill
+([#1043](https://github.com/Shapehost/shapebox/pull/1043)) found that no product
+input could attribute them (finding P4). The planner now
+attributes them without an inventory request
+([design](../design/teardown-inventory-request.md), option C). The workspace
+object then carries `"attribution": "drain_verified_retained"`, and its evidence
+names the owner counts and a tree digest. All of these must hold:
+
+- the installer's drain verifier passes and every name is in a family the
+  inventory reader accepts (as for every `R` workspace);
+- `qualification/` (enrolled or identity-unreadable node) and
+  `qualification-provenance/` are directories on the workspace's filesystem, mode
+  `0700`, owner `root`, group `root` or `shapebox`. The lane holds only
+  `operations/` and `runs/` of that same shape, with `runs/` empty and
+  `operations/` holding files only. Provenance holds files only. Every file is a
+  regular file with one link, owner `root`, with no group or other permission
+  bits. Otherwise: `retained_object_shape`;
+- every owner under `fleet/` is a **completed machine delete**: one
+  `persistent-deletions/` pair `H.intent.json` and `H.receipt.json` (root `0600`,
+  one link, byte-equal, the canonical encoding of a valid delete receipt for
+  operation `H`), `H` is the owner or the owner has a restart lineage,
+  `persistent/H.stopped.json` is a cleanup-verified stop of `H` with the
+  receipt's command and profile and no later than the delete, `H`'s fleet route
+  names the owner and command, no `persistent-disks/` entry is left, and no
+  `ordinary-resume-cleanups/`. With a decision record that says
+  `"workload_teardown": "loss_accepted"`, any drain-verified owner is accepted
+  and counted as `loss accepted`. With `typed_teardown_completed`, or with no
+  decision (`plan-0`), any other owner is unattributed with
+  `owner_not_deleted`, on the owner's path. Delete the machine with the typed
+  command, or record `loss_accepted`.
+
+The records are local and unsigned, so this attribution only ever **retains**:
+the plan refuses any action on such an object or on an ancestor of it, and a later
+purge never deletes it on this attribution (it needs a reader graph or a
+control-plane statement). A stale or forged record can make the plan retain the
+workspace, never delete it, and nothing on the control plane follows from the
+plan or its receipt. The tree digest covers the path, type, mode, owner, size,
+inode and change times of every entry, so any change after review makes
+`teardown-apply` refuse with `plan_changed`. After apply the host can be
+installed again: the install journal is archived, and `service-apply` re-runs
+the drain verifier on the retained workspace before it installs over it.
 
 ## Reading the plan
 
@@ -137,7 +186,9 @@ remove the lane: a later install's helper reuses the directory as it is.
   oneshot stop and its `reset_failed`, then archives with the install journal last,
   then `daemon_reload`. [`teardown-apply`](node-teardown-apply.md) executes them.
 - `retained[]`: kept on purpose. This is the `shapebox` account (the installer only
-  verifies it, Q3) and an attributed workspace (data retention, Q1).
+  verifies it, Q3) and an attributed workspace (data retention, Q1). A
+  drain-verified workspace's reason also says it is never purged on that
+  attribution.
 - `unattributed[]`: the objects that block the plan.
 
 ## Host identity across a reboot
@@ -184,7 +235,9 @@ journal entry is extra, missing, a symlink or FIFO, the wrong owner or mode, or
 does not decode exactly), `upgrade_journal_unsupported` (`service-upgrade/` until
 INS-01 U3), `host_changed`, `unsafe_data_directory`, `installer_lock_busy`,
 `unit_state_unavailable`, `observation_failed`, `invalid_inventory_request`,
-`invalid_decision`, `decision_mismatch`, `decision_production_use_refused`.
+`invalid_decision`, `decision_mismatch`, `decision_production_use_refused`,
+`retention_violation` (the plan would act on a drain-verified retained object;
+no valid planner output has that shape).
 The command itself also refuses with `invalid_arguments`, `root_required`,
 `unsafe_install_plan` (the `--install-plan` file fails the protected-file rules
 above) and `unsafe_output` (the `--output` path fails its rules, or the file
@@ -212,7 +265,8 @@ is gone or changed), `unsafe_ancestor`, `foreign_enable_link`,
 `workspace_overlaps_installation`, `runtime_not_drained`,
 `checkpoint_dependency`, `drain_unverified`, `inventory_request_required`,
 `qualification_lane_not_initial` (see [above](#a-never-enrolled-install-whose-helper-started)),
-`inventory_request_mismatch`, `inventory_refused`, `reboot_registration_v3_unsupported` (a
+`inventory_request_mismatch`, `inventory_refused`, `owner_not_deleted`,
+`retained_object_shape`, `reboot_registration_v3_unsupported` (a
 version 3 inventory request, refused by the reader before any root access; multi-generation
 reboot contract §7 step 2), `workspace_bound`, and the inventory reader's own
 family reasons (`unsupported_family`, `unsupported_root_context`,

@@ -1,11 +1,14 @@
 # Teardown of a node that ran workloads: the workspace inventory request (design)
 
-Status: **Proposed.** This is a design only. It changes no code, migration, wire format or on-disk
-layout. The recommended option changes a reviewed attribution rule, so it waits on a
-coordinator or owner decision (§7).
+Status: **Decided 2026-12-11: option C**, accepted by the coordinator; D stays the planned end
+state as slice T5, and A is not pursued. Option C is implemented in the same PR
+([#1044](https://github.com/Shapehost/shapebox/pull/1044)), register
+[CKP-120](../security/findings-register.md#ckp-120). It adds no migration, wire format or
+authority.
 
-Base: `codex/network-retention-integration` at `b861c7654`. Every `path:line` citation is
-against that commit.
+Base: `codex/network-retention-integration` at `b861c7654`. §1–§4 describe the code before the
+change; their `internal/nodeteardown/workspace_linux.go` citations are against that commit. The
+other citations are against the change.
 
 Finding: product finding P4 of the second R8 fresh-install drill (PR #1043,
 `docs/reports/r8-fresh-install-drill-2026-12-11.md` on its branch). Also read
@@ -269,7 +272,20 @@ byte-identical after apply (root); an enrolled, qualified node with no owner (P4
 mutants: skip rule 2; accept a stopped owner under `typed_teardown_completed`; drop the lane
 identity binding.
 
-## 7. Decision needed
+## 7. Decision (2026-12-11)
+
+The coordinator accepted C for both branches (P4a and P4b), with these requirements, all
+implemented: attribute without a request only when the drain verifier passes and every name
+is in the reader's table, failing closed on any other name, symlink, special file, foreign
+owner or mode, or unreadable entry; under `typed_teardown_completed` every owner must be a
+completed delete (`owner_not_deleted` otherwise), with the local evidence stated
+(`completedDelete`) and a stale or forged record only able to cause retention; the T6 rule
+in code (`PurgeMayRemove`, `Plan.checkRetention`); the no-owner branch fixed so an enrolled
+node's lane and provenance use the same rule; the request path kept. The reviewed rules
+changed: [T2 rule R](failed-installation-teardown.md) and
+[CKP-119](../security/findings-register.md#ckp-119)'s "an enrolled lane needs a request".
+
+The options as they were put:
 
 | Option | What it changes | Recommendation |
 |---|---|---|
@@ -277,5 +293,8 @@ identity binding.
 | **D** T5 CP-signed decommission statement first | New signed statement and API; migration for the report table | Later, as T5 |
 | **A** product request builder | New CP admin route and two commands; trust unchanged | No: still refuses multi-boot nodes |
 
-If C is accepted, the implementation PR adds the planner rule, the tests, the operator and
-runbook text, and a findings-register row (CKP category, next free ID).
+As built, one detail differs from §3 C rule 3: the request is read whenever the workspace has
+owners or a root child only the reader's content checks attribute (for example
+`snapshot-exports/`), so `inventory_request_required` is now only ever reported where a request
+would be read. The tree digest (§3 C rule 4) covers every entry's path, type, mode, owner, size,
+inode and change times.

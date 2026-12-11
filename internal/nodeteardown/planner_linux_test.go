@@ -540,44 +540,46 @@ func TestPlanWorkspaceAttribution(t *testing.T) {
 			f.mkdir(ws+"/fleet/"+owner+"/checkpoint-cold-recovery", 0700, 0, 0)
 		}, ws + "/fleet/" + owner + "/checkpoint-cold-recovery", hostruntime.RecoveryRefusalColdRecoveryHistory, true},
 		// A completed checkpoint delete (CKP-102, design CD1) is admitted
-		// by name to the inventory's content checks; before CD1 it was
-		// typed checkpoint_cleanup_history.
-		"checkpoint-deleted owner needs request": {func(f *fixture) {
+		// by name; before CD1 it was typed checkpoint_cleanup_history.
+		// Without a request an owner is attributed only as a completed
+		// machine delete (P4, drain_verified_linux_test.go), which this is
+		// not.
+		"checkpoint-deleted owner not deleted": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner+"/checkpoint-deletions", 0700, 0, 0)
-		}, ws, ReasonInventoryRequired, true},
+		}, ws + "/fleet/" + owner, ReasonOwnerNotDeleted, true},
 		// A completed machine delete (CKP-99, CKP-06 D1) is admitted by
-		// name to the inventory's content checks; before D1 it was typed
-		// deleted_owner_history.
-		"deleted owner needs request": {func(f *fixture) {
+		// name; before D1 it was typed deleted_owner_history. An empty
+		// persistent-deletions is an unfinished delete.
+		"unfinished delete not deleted": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner+"/persistent-deletions", 0700, 0, 0)
-		}, ws, ReasonInventoryRequired, true},
+		}, ws + "/fleet/" + owner, ReasonOwnerNotDeleted, true},
 		"generic owner family": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner+"/bogus", 0700, 0, 0)
 		}, ws + "/fleet/" + owner + "/bogus", "unsupported_family", true},
-		"restore marker needs request": {func(f *fixture) {
+		"restore marker not deleted": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.write(ws+"/fleet/"+owner+"/restore.json", []byte("{}"), 0600, 0, 0)
-		}, ws, ReasonInventoryRequired, true},
+		}, ws + "/fleet/" + owner, ReasonOwnerNotDeleted, true},
 		// The checkpoint-network journal (CKP-06 N2) is admitted by name
 		// to the inventory's content checks; before N2 it was typed
 		// restricted_checkpoint_network_history.
-		"checkpoint network journal needs request": {func(f *fixture) {
+		"checkpoint network journal not deleted": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner+"/checkpoint-network", 0700, 0, 0)
-		}, ws, ReasonInventoryRequired, true},
-		"accepted family needs request": {func(f *fixture) {
+		}, ws + "/fleet/" + owner, ReasonOwnerNotDeleted, true},
+		"accepted family not deleted": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner+"/persistent", 0700, 0, 0)
-		}, ws, ReasonInventoryRequired, true},
+		}, ws + "/fleet/" + owner, ReasonOwnerNotDeleted, true},
 		"inventory returns no valid graph": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
