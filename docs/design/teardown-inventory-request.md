@@ -7,8 +7,8 @@ state as slice T5, and A is not pursued. Option C is implemented in the same PR
 authority.
 
 Base: `codex/network-retention-integration` at `b861c7654`. §1–§4 describe the code before the
-change; their `internal/nodeteardown/workspace_linux.go` citations are against that commit. The
-other citations are against the change.
+change; their planner citations are permalinks to that commit. The other citations are against
+the change.
 
 Finding: product finding [P4](../reports/r8-fresh-install-drill-2026-12-11.md#p4-an-enrolled-node-that-ever-ran-a-machine-cannot-be-torn-down-or-reinstalled) of the second R8 fresh-install drill
 (#1043). Also read
@@ -35,7 +35,7 @@ or rebuild the host.
 
 ### 2.1 Workspace attribution (CKP-02 T2)
 
-`classifyWorkspace` (`internal/nodeteardown/workspace_linux.go:28`) runs in this order:
+`classifyWorkspace` ([`workspace_linux.go:28` at `b861c7654`](https://github.com/Shapehost/shapebox/blob/b861c7654edc7ee9510a7c7b9276f255ca0486a9/internal/nodeteardown/workspace_linux.go#L28)) runs in this order:
 
 1. It reads the pinned smoke profile and refuses a workspace that overlaps an installation root.
 2. It runs the installer's drain verifier (`Environment.Drain`). That is the same
@@ -49,23 +49,23 @@ or rebuild the host.
 4. **No owners:** the root children may only be `runtime-base-profile.json`, `fleet` and
    `persistent-network`. A `qualification` lane is also accepted, but only for `never_enrolled`
    and only in its empty first-start shape (#1037). Any other child is
-   `inventory_request_required` (`internal/nodeteardown/workspace_linux.go:103`).
+   `inventory_request_required` ([`workspace_linux.go:103` at `b861c7654`](https://github.com/Shapehost/shapebox/blob/b861c7654edc7ee9510a7c7b9276f255ca0486a9/internal/nodeteardown/workspace_linux.go#L103)).
    **This branch never reads `--inventory-request`.** So an enrolled node that qualified but
    never ran a machine (a `qualification` or `qualification-provenance` child, no owner) stays
    unapplicable even when the operator supplies a request. The reason name promises a fix that
    does not exist, and the comment on `initialQualificationLane`
-   (`internal/nodeteardown/workspace_linux.go:173`: "its lane still needs an inventory
+   ([`workspace_linux.go:173` at `b861c7654`](https://github.com/Shapehost/shapebox/blob/b861c7654edc7ee9510a7c7b9276f255ca0486a9/internal/nodeteardown/workspace_linux.go#L173): "its lane still needs an inventory
    request") does not match the code.
 5. **Owners:** the planner needs an operator-supplied `--inventory-request` and its SHA-256. It
    runs the full reader (`InspectRecoveryInventory`) on that request. Without one it refuses the
-   whole workspace (`internal/nodeteardown/workspace_linux.go:110`). That is the drill's result.
+   whole workspace ([`workspace_linux.go:110` at `b861c7654`](https://github.com/Shapehost/shapebox/blob/b861c7654edc7ee9510a7c7b9276f255ca0486a9/internal/nodeteardown/workspace_linux.go#L110)). That is the drill's result.
 
 So P4 has two branches. **P4a** (no owners, enrolled, qualified): nothing makes the plan
 applicable, not even a request. **P4b** (owners): only a hand-built request does. No product
 command builds a `RecoveryInventoryRequest`: only `cmd/shapebox/teardown.go` and
 `cmd/reboot-inventory-inspect` read one.
 6. In every accepted case the disposition is **`retain`**
-   (`internal/nodeteardown/workspace_linux.go:144`). Teardown never moves, archives or deletes
+   ([`workspace_linux.go:144` at `b861c7654`](https://github.com/Shapehost/shapebox/blob/b861c7654edc7ee9510a7c7b9276f255ca0486a9/internal/nodeteardown/workspace_linux.go#L144)). Teardown never moves, archives or deletes
    any byte in the workspace. Apply archives only the install objects: units, binaries,
    configuration, `service-install`, `service-agent`.
 
