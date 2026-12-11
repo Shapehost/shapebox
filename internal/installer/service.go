@@ -200,7 +200,7 @@ func safeUnitPath(path string) bool {
 // and NoNewPrivileges=yes. That is not a confinement boundary: systemd trusts
 // UID 0 on its private socket whatever its capabilities, so code running as
 // this agent can ask systemd to start a unit with UID 0 and full
-// capabilities, without executing anything (INS-43). A compromised inventory
+// capabilities, without executing anything (INS-44). A compromised inventory
 // agent is effectively root on the host. Everything below only narrows the
 // set-ID path RestrictSUIDSGID= used to close; it is defence in depth, not a
 // sandbox:
