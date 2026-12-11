@@ -5,8 +5,8 @@ on-disk format. Several decisions belong to the human owner. §7 lists them, and
 section that depends on one says so with **HUMAN**. None of them is decided. The
 [decisions brief](../decisions-brief.md) (S6) carries the same questions.
 
-Base: `codex/network-retention-integration` at `ad7f4000`. Every `path:line` citation is
-against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `ad7f4000`. Citations were written
+against that commit. Unpinned `path:line` citations name current lines (re-mapped since 2026-12-06 with `scripts/ci/doc_citations.py` and by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [CKP-103](../security/findings-register.md#ckp-103) (medium), "An admitted resume
 retirement that never completes has no cancel". [#674](https://github.com/Shapehost/shapebox/pull/674)
@@ -54,7 +54,7 @@ refusal only while the attempt has no retirement history (`retirementHistoryAbse
 ## 2. The remainder, class by class
 
 The helper's preparation runs its checks in this order
-(`internal/hostruntime/checkpoint_resume_retirement_linux.go:144-366`): policy, refusal
+(`internal/hostruntime/checkpoint_resume_retirement_linux.go:150-379`): policy, refusal
 tombstone, policy match, live session, retirement absence, network absence,
 compatibility, historical helper bytes, the version 2 current proof, tree inventory,
 prior receipt, and then store ownership. The node prepares again on every delivery pass
@@ -67,7 +67,7 @@ clears lets the same retirement complete. Only a failure that never clears is a 
 | **R1** a policy is configured but not audited: a version 1 policy whose helper digest is not the pinned audited one (`checkpoint_resume_retirement_linux.go:130-132`), or an invalid version 2 policy | `:164` | Yes, for this helper build and configuration | **No.** The policy is helper configuration, not part of the command. A corrected retirement hits the same check. The fix that would help (an audited policy) also lets the original retirement complete without a refusal |
 | **R2a** version 2: no capture matches the command's provenance digest | `checkpoint_resume_retirement_current_linux.go:119`, `:184` (`ErrNotFound`) | Yes for this command. The digest is operator-supplied | **Yes, this is the one exception.** A corrected retirement can name the right digest. But "not found" cannot tell a wrong digest from a capture that was removed. In the second case every command fails, up to the 16-refusal bound |
 | **R2b** version 2: the running helper is not the historical helper (any helper upgrade or handoff since the claim), or the capture does not bind the resume's node generation or manifest time | `checkpoint_resume_retirement_current_linux.go:104-109`, `:127` | Yes. It is bound to the helper build and to the immutable resume command | **No.** Every retirement of the attempt embeds the same resume command and meets the same running binary |
-| **R3** compatibility changed: architecture, host or boot ID, kernel, CPU or microcode, Firecracker or jailer version, device layout (`internal/checkpoint/manifest.go:63-73`) | `checkpoint_resume_retirement_linux.go:216` against `Resume.CurrentCompatibility`, which the control plane copies from the manifest (`internal/machines/checkpoint_resume.go:243`) | Yes. A host reboot alone causes it | **No.** The value is part of the immutable resume command. After a reboot, reboot retirement and reboot collection also refuse, because the checkpoint is not `running`, `suspended` or `retired` (`internal/machines/reboot_retirement.go:329`, `internal/machines/reboot_collection.go:165`) |
+| **R3** compatibility changed: architecture, host or boot ID, kernel, CPU or microcode, Firecracker or jailer version, device layout (`internal/checkpoint/manifest.go:63-73`) | `checkpoint_resume_retirement_linux.go:216` against `Resume.CurrentCompatibility`, which the control plane copies from the manifest (`internal/machines/checkpoint_resume.go:243`) | Yes. A host reboot alone causes it | **No.** The value is part of the immutable resume command. After a reboot, reboot retirement and reboot collection also refuse, because the checkpoint is not `running`, `suspended` or `retired` (`internal/machines/reboot_retirement.go:329`, `internal/machines/reboot_collection.go:167`) |
 | **R4** network residue: an unreleased pool entry or network objects named by the attempt | `checkpoint_resume_retirement_linux.go:211`, `:801-819` | Yes. No product path removes an unlaunched ordinary resume attempt's network (the CKP-108 unspawned settlement, `persistent_unspawned_linux.go:23`, covers guarded transition boots only) | **No.** It is bound to the attempt ID. It is also a launch-path signal, which weakens the no-launch assumption (§3) |
 | **R5** execution row exists, then a typed mismatch appears before the next preparation | `internal/machines/checkpoint_resume_retirement_refusal.go:76` | Yes. Since #674 the helper's tombstone refuses every later preparation of that command | Typing is irrelevant here. This is S6 item 1. If the control plane accepted that refusal, a corrected retirement could complete, as in §1 |
 

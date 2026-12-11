@@ -80,7 +80,6 @@ var wireIdentifierAllowed = map[string]map[string]bool{
 	// its tests and the executor's fake dashboard it runs against.
 	"scripts/lab/persistent_workflow_browser.mjs":                  {"subprotocol": true, "cookie": true},
 	"scripts/lab/persistent_workflow_browser_desktop_test.mjs":     {"cookie": true},
-	"scripts/lab/persistent_workflow_browser_files_test.mjs":       {"subprotocol": true},
 	"scripts/lab/persistent_workflow_browser_integration_test.mjs": {"subprotocol": true},
 	"scripts/lab/persistent_workflow_browser_memory_test.mjs":      {"subprotocol": true, "cookie": true},
 	"scripts/lab/persistent_workflow_browser_signals_test.mjs":     {"subprotocol": true},
