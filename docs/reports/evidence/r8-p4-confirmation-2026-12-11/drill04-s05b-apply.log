@@ -1,0 +1,346 @@
+## step 5 observers 2026-12-11T15:42:37Z
+.lock
+   5891 nft monitor tables
+   5893 bpftrace /root/drill/nft-exec.bt
+Attaching 1 probe...
+## preflight
+PreflightPassed []
+## service-plan 2026-12-11T15:42:42Z
+{
+  "runtime_trust": {
+    "path": "/etc/shapebox-input/runtime-trust.json",
+    "sha256": "c2f5b94071b696a0b73c6e8d93194e2931f887cff82185d9c0df379503c7b90d"
+  },
+  "forwarding": {
+    "before": {
+      "boot_id": "e1c6b683-d9a2-41f9-8aca-27fa3d2b1974",
+      "kernel": "6.8.0-155-generic",
+      "namespace": "net:[4026531840]",
+      "interfaces": {
+        "enp1s0": 2,
+        "lo": 1
+      },
+      "values": {
+        "all/accept_local": 0,
+        "all/accept_redirects": 1,
+        "all/accept_source_route": 0,
+        "all/arp_accept": 0,
+        "all/arp_announce": 0,
+        "all/arp_evict_nocarrier": 1,
+        "all/arp_filter": 0,
+        "all/arp_ignore": 0,
+        "all/arp_notify": 0,
+        "all/bc_forwarding": 0,
+        "all/bootp_relay": 0,
+        "all/disable_policy": 0,
+        "all/disable_xfrm": 0,
+        "all/drop_gratuitous_arp": 0,
+        "all/drop_unicast_in_l2_multicast": 0,
+        "all/force_igmp_version": 0,
+        "all/forwarding": 0,
+        "all/igmpv2_unsolicited_report_interval": 10000,
+        "all/igmpv3_unsolicited_report_interval": 1000,
+        "all/ignore_routes_with_linkdown": 0,
+        "all/log_martians": 0,
+        "all/mc_forwarding": 0,
+        "all/medium_id": 0,
+        "all/promote_secondaries": 0,
+        "all/proxy_arp": 0,
+        "all/proxy_arp_pvlan": 0,
+        "all/route_localnet": 0,
+        "all/rp_filter": 2,
+        "all/secure_redirects": 1,
+        "all/send_redirects": 1,
+        "all/shared_media": 1,
+        "all/src_valid_mark": 0,
+        "all/tag": 0,
+        "default/accept_local": 0,
+        "default/accept_redirects": 1,
+        "default/accept_source_route": 1,
+        "default/arp_accept": 0,
+        "default/arp_announce": 0,
+        "default/arp_evict_nocarrier": 1,
+        "default/arp_filter": 0,
+        "default/arp_ignore": 0,
+        "default/arp_notify": 0,
+        "default/bc_forwarding": 0,
+        "default/bootp_relay": 0,
+        "default/disable_policy": 0,
+        "default/disable_xfrm": 0,
+        "default/drop_gratuitous_arp": 0,
+        "default/drop_unicast_in_l2_multicast": 0,
+        "default/force_igmp_version": 0,
+        "default/forwarding": 0,
+        "default/igmpv2_unsolicited_report_interval": 10000,
+        "default/igmpv3_unsolicited_report_interval": 1000,
+        "default/ignore_routes_with_linkdown": 0,
+        "default/log_martians": 0,
+        "default/mc_forwarding": 0,
+        "default/medium_id": 0,
+        "default/promote_secondaries": 0,
+        "default/proxy_arp": 0,
+        "default/proxy_arp_pvlan": 0,
+        "default/route_localnet": 0,
+        "default/rp_filter": 2,
+        "default/secure_redirects": 1,
+        "default/send_redirects": 1,
+        "default/shared_media": 1,
+        "default/src_valid_mark": 0,
+        "default/tag": 0,
+        "enp1s0/accept_local": 0,
+        "enp1s0/accept_redirects": 1,
+        "enp1s0/accept_source_route": 1,
+        "enp1s0/arp_accept": 0,
+        "enp1s0/arp_announce": 0,
+        "enp1s0/arp_evict_nocarrier": 1,
+        "enp1s0/arp_filter": 0,
+        "enp1s0/arp_ignore": 0,
+        "enp1s0/arp_notify": 0,
+        "enp1s0/bc_forwarding": 0,
+        "enp1s0/bootp_relay": 0,
+        "enp1s0/disable_policy": 0,
+        "enp1s0/disable_xfrm": 0,
+        "enp1s0/drop_gratuitous_arp": 0,
+        "enp1s0/drop_unicast_in_l2_multicast": 0,
+        "enp1s0/force_igmp_version": 0,
+        "enp1s0/forwarding": 0,
+        "enp1s0/igmpv2_unsolicited_report_interval": 10000,
+        "enp1s0/igmpv3_unsolicited_report_interval": 1000,
+        "enp1s0/ignore_routes_with_linkdown": 0,
+        "enp1s0/log_martians": 0,
+        "enp1s0/mc_forwarding": 0,
+        "enp1s0/medium_id": 0,
+        "enp1s0/promote_secondaries": 1,
+        "enp1s0/proxy_arp": 0,
+        "enp1s0/proxy_arp_pvlan": 0,
+        "enp1s0/route_localnet": 0,
+        "enp1s0/rp_filter": 2,
+        "enp1s0/secure_redirects": 1,
+        "enp1s0/send_redirects": 1,
+        "enp1s0/shared_media": 1,
+        "enp1s0/src_valid_mark": 0,
+        "enp1s0/tag": 0,
+        "ip_forward": 0,
+        "lo/accept_local": 0,
+        "lo/accept_redirects": 1,
+        "lo/accept_source_route": 1,
+        "lo/arp_accept": 0,
+        "lo/arp_announce": 0,
+        "lo/arp_evict_nocarrier": 1,
+        "lo/arp_filter": 0,
+        "lo/arp_ignore": 0,
+        "lo/arp_notify": 0,
+        "lo/bc_forwarding": 0,
+        "lo/bootp_relay": 0,
+        "lo/disable_policy": 1,
+        "lo/disable_xfrm": 1,
+        "lo/drop_gratuitous_arp": 0,
+        "lo/drop_unicast_in_l2_multicast": 0,
+        "lo/force_igmp_version": 0,
+        "lo/forwarding": 0,
+        "lo/igmpv2_unsolicited_report_interval": 10000,
+        "lo/igmpv3_unsolicited_report_interval": 1000,
+        "lo/ignore_routes_with_linkdown": 0,
+        "lo/log_martians": 0,
+        "lo/mc_forwarding": 0,
+        "lo/medium_id": 0,
+        "lo/promote_secondaries": 0,
+        "lo/proxy_arp": 0,
+        "lo/proxy_arp_pvlan": 0,
+        "lo/route_localnet": 0,
+        "lo/rp_filter": 0,
+        "lo/secure_redirects": 1,
+        "lo/send_redirects": 1,
+        "lo/shared_media": 1,
+        "lo/src_valid_mark": 0,
+        "lo/tag": 0
+      }
+    },
+    "unit": "[Unit]\nDescription=Shapebox owned IPv4 forwarding preparation\nAfter=systemd-sysctl.service local-fs.target network-online.target\nWants=network-online.target\nBefore=shapebox-helper.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nUser=root\nUMask=0077\nTimeoutStartSec=30s\nExecStart=/opt/shapebox-services/releases/620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef/node-agent network-prepare --config /etc/shapebox-services/network.json\n"
+  },
+  "automatic_qualification": true,
+  "version": 1,
+  "created_at": "2026-12-11T15:42:43.02915119Z",
+  "config": {
+    "resource_envelope": true,
+    "runtime": {
+      "trust_file": "/etc/shapebox-input/runtime-trust.json",
+      "capacity": {
+        "uid_base": 200000,
+        "gid_base": 200000,
+        "vcpus": 1,
+        "memory_mib": 1024,
+        "disk_mib": 25472
+      },
+      "qualification_reserve": {
+        "vcpus": 1,
+        "memory_mib": 1024,
+        "disk_mib": 3584
+      }
+    },
+    "resource_policy": {
+      "version": 1,
+      "node": {
+        "memory_max_bytes": 268435456,
+        "swap_max_bytes": 0,
+        "transfer_slots": 1
+      },
+      "host": {
+        "system_reserve_bytes": 2147483648,
+        "helper_reserve_bytes": 268435456,
+        "node_reserve_bytes": 268435456,
+        "runtime_budget_bytes": 6442450944
+      }
+    },
+    "managed_ipv4_forwarding": true,
+    "installer": {
+      "enable_service": true,
+      "data_dir": "/var/lib/shapebox",
+      "artifacts": [
+        {
+          "kind": "node-agent",
+          "path": "/opt/shapebox-input/node-agent",
+          "sha256": "620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef"
+        }
+      ],
+      "min_memory_bytes": 1073741824,
+      "min_disk_bytes": 4294967296,
+      "node_config_file": "/etc/shapebox-input/node.json"
+    },
+    "helper_preflight_file": "/etc/shapebox-input/preflight.json",
+    "smoke_profile_file": "/etc/shapebox-input/smoke-profile.json"
+  },
+  "snapshot": {
+    "machine_id_hash": "<machine_id_hash>",
+    "os_id": "ubuntu",
+    "os_version": "24.04",
+    "architecture": "amd64",
+    "kernel": "6.8.0-155-generic",
+    "data_dir": "/var/lib/shapebox",
+    "filesystem": "xfs",
+    "mount_id": "48",
+    "data_device": 64784,
+    "data_inode": 128,
+    "boot_id": "e1c6b683-d9a2-41f9-8aca-27fa3d2b1974",
+    "filesystem_uuid": "bf60dea3-ad14-4e4c-b0ca-58a459bb4ed5",
+    "memory_total_bytes": 12540751872,
+    "memory_available_bytes": 11863699456,
+    "disk_available_bytes": 41703219200,
+    "cpu_virtualization": true,
+    "kvm_accessible": true,
+    "cgroup_controllers": [
+      "cpu",
+      "cpuset",
+      "hugetlb",
+      "io",
+      "memory",
+      "misc",
+      "pids",
+      "rdma"
+    ],
+    "systemd": true,
+    "clock_synchronized": true,
+    "reboot_required": false,
+    "artifacts": [
+      {
+        "kind": "node-agent",
+        "path": "/opt/shapebox-input/node-agent",
+        "sha256": "620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef",
+        "size_bytes": 32478874
+      }
+    ],
+    "findings": [
+      {
+        "code": "storage.reflink_unverified",
+        "status": "Observed",
+        "detail": "Read-only inspection does not prove reflink or full-copy behavior"
+      },
+      {
+        "code": "qualification.pending",
+        "status": "Observed",
+        "detail": "No VM boot, isolation, network, installation or Ready-state qualification performed"
+      }
+    ],
+    "status": "PreflightPassed",
+    "observed_at": "2026-12-11T15:42:43.009017979Z"
+  },
+  "agent": {
+    "kind": "node-agent",
+    "path": "/opt/shapebox-input/node-agent",
+    "sha256": "620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef"
+  },
+  "node_config": {
+    "path": "/etc/shapebox-input/node.json",
+    "sha256": "7ec8ebdf239a266a3c8d4c19abb7bf0923717cd20b15bf23ada3cdfa7f5d3192"
+  },
+  "server_ca": {
+    "path": "/etc/shapebox-input/server-ca.pem",
+    "sha256": "3905a9de05392e362c52195fb7cdf2785449e8fe4d6b743f9c6dc42c2467ea8f"
+  },
+  "node_ca": {
+    "path": "/etc/shapebox-input/node-ca.pem",
+    "sha256": "6e19187ae46508540ac66064ca74001d03cc0f417c7698bf1eedfbcc02eb084c"
+  },
+  "helper_preflight": {
+    "path": "/etc/shapebox-input/preflight.json",
+    "sha256": "88914b68e83969803404b93c81e1fed60caaa67ae82f520e7c6f7ce13c354dfb"
+  },
+  "smoke_profile": {
+    "path": "/etc/shapebox-input/smoke-profile.json",
+    "sha256": "a3bfef2673217c9803489f87d3c7118886cfa8d78c4c22fe895078f60fe7c1bc"
+  },
+  "account": {
+    "name": "shapebox",
+    "uid": 61002,
+    "gid": 61002,
+    "home": "/nonexistent",
+    "shell": "/usr/sbin/nologin"
+  },
+  "node_unit": "[Unit]\nDescription=Shapebox unprivileged inventory agent\nAfter=network-online.target shapebox-helper.service\nWants=network-online.target\nRequires=shapebox-helper.service\nStartLimitIntervalSec=300\nStartLimitBurst=5\n[Service]\nType=simple\nUser=61002\nGroup=61002\nExecStart=/opt/shapebox-services/releases/620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef/node-agent run --ensure-enrolled --config /run/credentials/shapebox-node.service/node.json\nLoadCredential=node.json:/etc/shapebox-services/node.json\nLoadCredential=ticket:/etc/shapebox-services/ticket\nLoadCredential=server-ca.pem:/etc/shapebox-services/server-ca.pem\nLoadCredential=node-ca.pem:/etc/shapebox-services/node-ca.pem\nBindPaths=/var/lib/shapebox/service-agent:/var/lib/shapebox-node\nReadWritePaths=/var/lib/shapebox-node\nRestart=on-failure\nRestartSec=10s\nSuccessExitStatus=77\nRestartPreventExitStatus=77\nTimeoutStopSec=30s\nUMask=0077\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectKernelLogs=yes\nProtectControlGroups=yes\n# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with\n# a seccomp filter that fails every openat2() with ENOSYS, and the agent opens\n# its state only with openat2 (SEC-86). Without it the agent can still set the\n# set-user/group-ID bits, but only for its own UID/GID 61002, never root's.\n# NoExecPaths= (/ and each writable mount) with ExecPaths= for the agent's own\n# binary keeps any file the agent writes from being executed, by the agent or\n# by another process it hands a descriptor to.\nNoExecPaths=/ /var/lib/shapebox-node /tmp /var/tmp -/dev/shm -/dev/hugepages -/dev/mqueue\nExecPaths=/opt/shapebox-services/releases/620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef/node-agent\nBindReadOnlyPaths=/opt/shapebox-services/releases/620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef/node-agent\nLockPersonality=yes\nMemoryDenyWriteExecute=yes\nMemoryMax=268435456\nMemorySwapMax=0\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nCapabilityBoundingSet=\nAmbientCapabilities=\n[Install]\nWantedBy=multi-user.target\n",
+  "helper_unit": "[Unit]\nDescription=Shapebox privileged local helper\nAfter=local-fs.target shapebox-network.service\nRequires=shapebox-network.service\nStartLimitIntervalSec=300\nStartLimitBurst=5\n[Service]\nType=notify\nNotifyAccess=main\nDelegate=cpu memory pids\nUser=root\nGroup=61002\nExecStart=/opt/shapebox-services/releases/620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef/node-agent helper --config /etc/shapebox-services/helper.json\nRuntimeDirectory=shapebox-helper\nRuntimeDirectoryMode=0750\nUMask=0077\nRestart=on-failure\nRestartSec=10s\nTimeoutStopSec=40s\nOOMPolicy=continue\n[Install]\nWantedBy=multi-user.target\n",
+  "proposed_actions": [
+    "Require pre-provisioned shapebox UID/GID61002 with /usr/sbin/nologin and /nonexistent home; do not create accounts.",
+    "Write fresh-only durable intent and completion receipt under /var/lib/shapebox/service-install; interrupted intent requires explicit recovery.",
+    "Install pinned node-agent at /opt/shapebox-services/releases/620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef/node-agent.",
+    "Store root-private node.json, ticket, server-ca.pem, node-ca.pem, helper.json and preflight.json under /etc/shapebox-services; optional smoke-profile.json; rewrite helper node-agent artifact to installed pin and NodeConfigFile to installed node.json; other operator artifact paths must remain available; never publish ticket contents or hashes.",
+    "Create UID61002 private state /var/lib/shapebox/service-agent and bind into node service at /var/lib/shapebox-node; retain DATA permissions; explicitly create reserved empty root0700 bind target /var/lib/shapebox-node and record its inode.",
+    "Install and verify /etc/systemd/system/shapebox-node.service and shapebox-helper.service; reject foreign units and drop-ins.",
+    "Reload systemd, start helper then node; boot enablement=true. Service health is not enrollment or Ready proof.",
+    "Enable automatic qualification: observe helper generation, run challenged restricted-network jailed microVMs, retain retry progress and refresh accepted evidence; this does not grant Ready.",
+    "Opt in to owned per-boot IPv4 forwarding: enable global/default/interface forwarding, preserve all.accept_redirects, reject LRO and unknown kernel fields; interrupted intent requires explicit recovery. No automatic disabling on service stop.",
+    "Install pinned root-private runtime trust and explicit fleet capacity; qualification reserve must match the node mode.",
+    "Enforce explicit node process MemoryMax and zero swap; verify systemd and kernel cgroup readback on fresh install and replay. This is not compressed publication readiness.",
+    "Opt in to fresh helper resource-envelope observations; bind policy, host total, initialized fleet/reserve and fixed effective cgroup limits. No compressed-v2 readiness or automatic cap changes."
+  ],
+  "plan_sha256": "c0b8e5a36a9a16392648da6d7cd96ee072f243a67f31fbe760c00ba917bd8f2e"
+}
+plan rc=0
+0
+True True
+## service-apply 2026-12-11T15:42:46Z
+apply rc=0
+{
+  "status": "SplitServicesRunning",
+  "plan_sha256": "c0b8e5a36a9a16392648da6d7cd96ee072f243a67f31fbe760c00ba917bd8f2e",
+  "journal_path": "/var/lib/shapebox/service-install",
+  "node": {
+    "load_state": "loaded",
+    "active_state": "active",
+    "sub_state": "running",
+    "fragment_path": "/etc/systemd/system/shapebox-node.service",
+    "drop_in_paths": "",
+    "main_pid": 6097,
+    "unit_file_state": "enabled"
+  },
+  "helper": {
+    "load_state": "loaded",
+    "active_state": "active",
+    "sub_state": "running",
+    "fragment_path": "/etc/systemd/system/shapebox-helper.service",
+    "drop_in_paths": "",
+    "main_pid": 6074,
+    "unit_file_state": "enabled"
+  },
+  "replayed": false
+}
+## 2026-12-11T15:42:49Z

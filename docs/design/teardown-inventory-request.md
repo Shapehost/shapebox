@@ -233,8 +233,10 @@ teardown: apply archives `service-install`, `service-agent` and every install pa
 `service-plan` + `service-apply` then passes `existingInstallationPaths`, and its
 `upgradePreflight` re-runs the drain verifier on the retained workspace. The new install
 enrolls with a new ticket and a new node identity. The retained `fleet/` history of deleted
-owners stays inert. **Not yet exercised:** a reinstall over a retained workspace with owners
-needs a drill row (§6). That row covers completed deletes only. A reinstall over a
+owners stays inert. **Exercised for completed deletes only:** the
+[P4 confirmation run](../reports/r8-p4-confirmation-2026-12-11.md) (runbook step 10) tore
+down a real node with one completed-delete owner. It then reinstalled the node over the
+retained workspace with a new ticket, and the new node qualified to `Ready`. A reinstall over a
 `loss_accepted` workspace, whose stopped owner keeps its route, stop record and disks, is
 **not covered**: the drain verifier accepts the cleanup-verified stopped owner, but how the new
 node, its helper and the control plane treat that retained machine is untested. Until a drill

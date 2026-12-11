@@ -123,7 +123,9 @@ captures, and a node that ran machines has an owner directory under `fleet/` for
 each of them. The [second R8 fresh-install drill](../reports/r8-fresh-install-drill-2026-12-11.md#p4-an-enrolled-node-that-ever-ran-a-machine-cannot-be-torn-down-or-reinstalled)
 found that no product input could attribute them (finding P4). The planner now
 attributes them without an inventory request
-([design](../design/teardown-inventory-request.md), option C). The workspace
+([design](../design/teardown-inventory-request.md), option C), as the
+[P4 confirmation run](../reports/r8-p4-confirmation-2026-12-11.md) showed on a real
+node. The workspace
 object then carries `"attribution": "drain_verified_retained"`, and its evidence
 names the owner counts and a tree digest. All of these must hold:
 
