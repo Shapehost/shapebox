@@ -96,12 +96,14 @@ func TestPlanNeverEnrolledQualificationLane(t *testing.T) {
 		"provenance sibling": {mutate: func(f *fixture) {
 			f.mkdir(laneWS+"/qualification-provenance", 0700, 0, gid)
 		}, object: laneWS + "/qualification-provenance", reason: ReasonInventoryRequired},
-		// Owners keep the inventory request requirement, lane or not.
+		// An owner is attributed only as a completed machine delete (P4,
+		// drain_verified_linux_test.go); a bare owner directory is not.
 		"owner present": {mutate: func(f *fixture) {
 			f.mkdir(laneWS+"/fleet/"+laneOpID, 0700, 0, gid)
-		}, object: laneWS, reason: ReasonInventoryRequired},
-		// An enrolled node's lane still needs an inventory request.
-		"enrolled": {mutate: func(*fixture) {}, enrolled: true, object: laneDir, reason: ReasonInventoryRequired},
+		}, object: laneWS + "/fleet/" + laneOpID, reason: ReasonOwnerNotDeleted},
+		// An enrolled node's lane is attributed by the drain-verified rule
+		// (P4a), not by this one: see the enrolled branch below.
+		"enrolled": {mutate: func(*fixture) {}, enrolled: true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -121,6 +123,13 @@ func TestPlanNeverEnrolledQualificationLane(t *testing.T) {
 				}
 				if _, ok := objectOf(p, laneDir); ok {
 					t.Fatal("refused lane still attributed")
+				}
+				return
+			}
+			if c.enrolled {
+				o, ok := objectOf(p, laneDir)
+				if !p.Applicable || p.CP.Enrollment != EnrollmentEnrolled || !ok || o.Attribution != AttributionDrainVerifiedRetained {
+					t.Fatalf("enrolled lane not drain-verified: %+v %+v", o, p.Unattributed)
 				}
 				return
 			}

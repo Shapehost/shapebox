@@ -224,6 +224,33 @@ func TestTeardownFactTeardownJournalDoesNotBlockApply(t *testing.T) {
 	}
 }
 
+// TestTeardownReinstallPathsMatchApply pins the path set the teardown tests
+// check after apply (TeardownReinstallPaths) to what Apply actually refuses
+// or replays on: the journal Lstat, existingInstallationPaths, and with
+// forwarding the network unit and journal.
+func TestTeardownReinstallPathsMatchApply(t *testing.T) {
+	p := fixturePlan()
+	got := TeardownReinstallPaths(p)
+	want := append([]string{filepath.Join(p.Config.Installer.DataDir, "service-install")}, existingInstallationPaths(p)...)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("reinstall paths %q, want %q", got, want)
+	}
+	fs, fn, src := applyFuncBody(t, "apply.go", "Apply")
+	for _, needle := range []string{`filepath.Join(p.Config.Installer.DataDir, "service-install")`, "existingInstallationPaths(p)", "replay(ctx, p, journal, state)"} {
+		if len(callOffsets(fs, fn, src, needle)) == 0 {
+			t.Fatal("Apply no longer checks", needle)
+		}
+	}
+	p.Forwarding = &ForwardingPlan{}
+	got = TeardownReinstallPaths(p)
+	if got[len(got)-2] != unitPath(networkUnitName) || got[len(got)-1] != filepath.Join(p.Config.Installer.DataDir, "service-network") {
+		t.Fatal("forwarding paths missing", got)
+	}
+	if n := len(callOffsets(fs, fn, src, `filepath.Join(p.Config.Installer.DataDir, "service-network")`)); n == 0 {
+		t.Fatal("Apply no longer refuses a foreign service-network journal")
+	}
+}
+
 // TestTeardownFactUnitsKeepDefaultKillMode pins §1.3 and §5.2: neither unit
 // sets KillMode, so a stop kills every process of the unit's cgroup; the
 // helper's /run directory is systemd's RuntimeDirectory; both units restart on

@@ -17,6 +17,7 @@ no task status.
 | [#1037](https://github.com/Shapehost/shapebox/pull/1037) (merged, CKP-119) | P2: a never-enrolled install whose helper created `workspace/qualification` can be torn down | a failed install with a smoke profile is `planned_not_applicable` |
 | [#1038](https://github.com/Shapehost/shapebox/pull/1038) (merged, INS-42) | P1: the node unit no longer sets `RestrictSUIDSGID=yes`, which made every `openat2` fail with `ENOSYS` | the node agent cannot start, and `service-apply` fails |
 | [#1040](https://github.com/Shapehost/shapebox/pull/1040) (merged, INS-43) | P3: the install plan records the boot ID and the data filesystem's UUID, so the mount ID is compared only within one boot | after the reboot of step 8, `teardown-plan` is refused with `host_changed` |
+| [#1044](https://github.com/Shapehost/shapebox/pull/1044) (CKP-120) | P4: an enrolled node that qualified or ran a machine is attributed without an inventory request (`drain_verified_retained`), so step 10 reaches apply, verify and the reinstall | step 10 ends at `inventory_request_required` on the workspace, and a reinstall is refused (the pre-fix case in step 10) |
 
 Do not run the drill on a release that lacks one of them. Do not stand in for a fix with a
 drop-in or another hand change: the first drill's pass B did that with approval, and its results
@@ -803,46 +804,60 @@ contains #1034: a record of the old kind is refused with `invalid_decision`.
   --decision /root/teardown-decision.json --output /root/teardown-plan.json
 ```
 
-**Expected: `"status": "planned_not_applicable"`, `"applicable": false`,
-`"cp_binding": "decision_record"`, with `inventory_request_required`. This is by
-design, not a finding.** The machine deleted in step 7 leaves its
-deletion history in an owner directory under the workspace's `fleet/`
-(`fleet/<owner>/persistent-deletions`), and the planner then needs the pinned
-inventory request of [teardown plan](../operator/node-teardown-plan.md)
-(`--inventory-request FILE --inventory-request-sha256 SHA`, for the plan and for
-the apply). No product command builds that request
-([inventory diagnostic](../reboot-inventory-diagnostic.md)). Without one, record
-the plan and its `unattributed[]`:
+**Expected: `"status": "planned"`, `"applicable": true`,
+`"cp_binding": "decision_record"`, `"unattributed": 0`** (a release with the P4
+fix, [design](../design/teardown-inventory-request.md)). The machine deleted in
+step 7 leaves its history in an owner directory under the workspace's `fleet/`
+(`fleet/<owner>/persistent-deletions`), and the node's qualification lane and
+provenance captures are there too. The planner attributes them without an
+inventory request, retains the workspace in place, and checks the record's
+`typed_teardown_completed` on disk: each owner must be a completed machine delete
+([teardown plan](../operator/node-teardown-plan.md#a-node-that-qualified-or-ran-machines)).
+Record the workspace object and anything unattributed:
 
 ```sh
-python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p["kind"], p["applicable"], p["cp"]["binding"]); [print(u["object"], u["reason"]) for u in p["unattributed"] or []]' /root/teardown-plan.json
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p["kind"], p["applicable"], p["cp"]["binding"]); [print(o["path"], o.get("attribution",""), o["disposition"], o["evidence"]) for o in p["objects"] if o["path"].startswith("/var/lib/shapebox/workspace")]; [print(u["object"], u["reason"]) for u in p["unattributed"] or []]' /root/teardown-plan.json
+ls -lnR /var/lib/shapebox/workspace > /root/workspace-before.txt
 ```
 
-Expected: `shapebox-node-teardown-plan False decision_record`, then one line,
-`/var/lib/shapebox/workspace inventory_request_required`. The planner names the
+Expected: `shapebox-node-teardown-plan True decision_record`, then
+`/var/lib/shapebox/workspace drain_verified_retained retain` with evidence
+`... owners 1 (completed deletes 1, loss accepted 0); qualification lane present;
+qualification provenance present; tree sha256 <64 hex>`, and the lane and
+provenance directories with the same attribution. Nothing is unattributed.
+
+A finding, recorded with its reason and `path`, then go on with the control-plane
+removal at the end of this step and step 11:
+
+- `owner_not_deleted` on `/var/lib/shapebox/workspace/fleet/<owner>`: a machine
+  of this node was not deleted (step 7 must delete it, not only stop it);
+- `retained_object_shape`, `runtime_not_drained`, `checkpoint_dependency` or
+  `inventory_request_required`: name the path;
+- a `refused` plan.
+
+Do not move or delete workspace content, and do not write an inventory request
+by hand, to get past any of them.
+
+**A release without #1044** answers `planned_not_applicable`, and the extraction
+above prints `shapebox-node-teardown-plan False decision_record`, then one line,
+`/var/lib/shapebox/workspace inventory_request_required`. That planner names the
 workspace itself, not the owner directories under `fleet/`: with owners and no
-inventory request it refuses the whole workspace
-(`internal/nodeteardown/workspace_linux.go`; seen in the second drill). A
-different reason or path is a finding.
-
-The check, apply and verify below then cannot run, and the report must say that
-apply, verify, the anchors and the receipt were not drilled on an enrolled node
-(the first drill proved them once, on a never-enrolled install). Do not move or
-delete workspace content, and do not write an inventory request by hand, to get
-past it. Go on with the control-plane removal at the end of this step, then
-step 11. A `refused` plan is a finding: record its reason and `path`.
-
-This installation then stays on the host: the tool cannot archive it, and a new
-`service-apply` with a fresh plan is refused with `split service installation
-requires explicit recovery`, because `DATA/service-install` holds the first
-install's journal (seen in the second drill). Delete the VM in step 13. On a
-production host this is the open gap the second drill's report records as a
-product finding.
+inventory request it refuses the whole workspace (seen in the second drill). A
+different reason or path is a finding. Record it and stop the step there, as the
+second drill did: the check, apply and verify below cannot run, and the report
+must say that apply, verify, the anchors and the receipt were not drilled on an
+enrolled node. That installation then stays on the host: the tool cannot archive
+it, and a new `service-apply` with a fresh plan is refused with `split service
+installation requires explicit recovery`, because `DATA/service-install` holds
+the first install's journal (seen in the second drill). Delete the VM in step 13.
+This was product finding P4 of the second drill, fixed by #1044
+([CKP-120](../security/findings-register.md#ckp-120)).
 
 Run the rest of this step only when the plan is `planned` and
-`"applicable": true` (a never-enrolled install after a failed apply, step 5, or
-an enrolled one with no qualification lane and no owner directories, as in pass E
-of the second drill, where the workspace was absent). Take `<plan_sha256>`
+`"applicable": true`: with #1044, the enrolled node above; with or without it, a
+never-enrolled install after a failed apply (step 5), or an enrolled one with no
+qualification lane and no owner directories, as in pass E of the second drill,
+where the workspace was absent. Take `<plan_sha256>`
 from the plan's report, then check and apply:
 
 ```sh
@@ -877,7 +892,27 @@ Expected:
 - the four paths are absent (`ls` reports each as missing);
 - the `shapebox` account is still there. It is retained on purpose, like the
   runtime workspace, the anchors, `DATA/service-teardown` and
-  `/var/lib/shapebox-helper/console`, which no teardown tool removes.
+  `/var/lib/shapebox-helper/console`, which no teardown tool removes;
+- the workspace is unchanged: `ls -lnR /var/lib/shapebox/workspace | diff
+  /root/workspace-before.txt -` prints nothing.
+
+Then the reinstall the P4 fix makes possible. Make a new enrollment ticket for the
+same node configuration (step 5), then:
+
+```sh
+/opt/shapebox/bin/shapebox node service-plan --config /etc/shapebox-input/services.json --output /root/service-plan-reinstall.json
+/opt/shapebox/bin/shapebox node service-apply --plan /root/service-plan-reinstall.json
+```
+
+Expected: the apply succeeds and does not answer `split service installation
+requires explicit recovery` (the install journal is archived), and the helper and
+node start over the retained workspace. A refusal is a finding: record it. Stop
+both units again before the control-plane removal. This reinstall row covers a workspace whose owners are
+all completed deletes. A reinstall over a `loss_accepted` workspace (a stopped
+machine with its route and disks still on the host) is not covered by this drill:
+the installer's drain verifier accepts a cleanup-verified stopped owner, but what
+the new node and the control plane then do with that retained machine has not
+been exercised.
 
 Remove the control plane as [uninstall](../operator/uninstall.md#control-plane)
 describes. There is no product command for it: stop and disable the three
@@ -899,9 +934,9 @@ ls -d /etc/.shapebox-node-teardown-* /opt/.shapebox-node-teardown-* /var/lib/.sh
 
 Expected: every count is 0, and no archived object carries an old name. The
 anchors keep the archived files under `NNN-<basename>`, so an old name inside an
-archive would show here. When step 10 ended at `inventory_request_required`
-there are no anchors, the `find` prints nothing, and the sweep covers the
-installed state with every unit stopped.
+archive would show here. When step 10 ended before apply (a finding, or a
+release without the P4 fix) there are no anchors, the `find` prints nothing,
+and the sweep covers the installed state with every unit stopped.
 
 ### 12. Compose surface (15 min, any Docker host, outside the window)
 
