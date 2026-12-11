@@ -112,7 +112,7 @@ Order, with every durable step through the seam (`durable_persistent_delete_seam
    return (idempotent replay, `:148-162`).
 6. Otherwise remove every member's `persistent-disks/<m>` tree (`removePersistentChain`,
    `persistent_delete_linux.go:141-182`). Then prove them absent and write
-   `H.receipt.json` with `writeExclusive` (`:166-178`).
+   `H.receipt.json` with `writeExclusive` (`persistent_delete.go:166-178` at `8973baa7`).
 
 `writeExclusive` writes `json.Marshal(R)`, fsyncs the file, then fsyncs the directory
 before returning (`internal/hostruntime/journal.go:225-260`). A failed write or data fsync truncates or
@@ -687,7 +687,7 @@ What matters is that step 1 leaves the deleted owner in a shape step 3 can colle
 ### 6.3 Fleet route retention
 
 - Route K4 pins the head route, the delete receipt's key (D5, R9 accounting,
-  `fleet.go:386-394`), and K1 pins the owner route. Other terminal restart routes of
+  `fleet.go:398-406`), and K1 pins the owner route. Other terminal restart routes of
   a deleted owner may be retired into `fleet/<O>/retired-routes/`. Both forms are
   collected with the owner (route R16), so retention neither blocks nor helps this
   design.
@@ -696,7 +696,7 @@ What matters is that step 1 leaves the deleted owner in a shape step 3 can colle
 - **Runway.** Fleet-route-retention §7 counts deleted machines as holding a directory,
   an owner route and a delete-key route until reboot collection. This design is what
   makes "until reboot collection" reachable. Collecting a deleted owner also frees its
-  runtime UID (`fleet.go:548`), as cleaned and retired collections already do.
+  runtime UID (`fleet.go:566`), as cleaned and retired collections already do.
 - **Follow-up, not proposed:** a deleted owner is dead in the CP, so the §2 binding
   could later authorize collecting it **without a reboot**. That would move the
   `fleet/` and UID runways in normal operation. It needs a non-reboot executor and its
