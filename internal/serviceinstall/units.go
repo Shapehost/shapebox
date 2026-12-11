@@ -42,7 +42,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
-RestrictSUIDSGID=yes
+` + nodeUnitOpenat2Note + `
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -118,3 +118,31 @@ func helperMemoryLimit(p Plan) (uint64, bool) {
 	}
 	return limit, true
 }
+
+// nodeUnitOpenat2Note stands where the node unit had RestrictSUIDSGID=yes
+// (INS-42). systemd implements RestrictSUIDSGID= with a seccomp filter that
+// inspects the mode argument of chmod, mkdir, mknod, open, openat and creat
+// (and their variants), but cannot read
+// openat2's struct open_how, so it answers every openat2 with ENOSYS. Since
+// SEC-86 the agent opens its lock, journals and state records only with
+// openat2 (nodeclient/journal_beneath_linux.go), and refuses without it; under
+// the setting it restart-looped on every supported host. There is
+// deliberately no openat fallback: it would drop the RESOLVE_BENEATH and
+// RESOLVE_NO_SYMLINKS guarantees SEC-86 and SEC-90 rely on.
+//
+// What the setting guarded against stays bounded by the rest of the unit:
+// the agent runs as UID/GID 61002 with an empty capability bounding set, so
+// it can only make files set-user-ID 61002 or set-group-ID one of its own
+// groups (never root, and without CAP_FSETID the kernel clears a foreign
+// set-group-ID bit); ProtectSystem=strict leaves it only its state directory
+// (below DATA, which service-apply requires to stay root 0700) and its
+// private /tmp to write; and NoNewPrivileges=yes keeps it from gaining
+// privileges through any set-user-ID or file-capability executable on the
+// host. TestNodeAgentUnitsAllowOpenat2 and the real-systemd
+// TestShippedUnitSandboxesAllowOpenat2 keep the setting out.
+const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
+# a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
+# its state only with openat2 (SEC-86). With no capabilities the agent can set
+# the set-user/group-ID bits only for its own UID/GID 61002, and only below its
+# 0700 state directory or its private /tmp; NoNewPrivileges=yes keeps it from
+# gaining privileges through any set-user-ID executable.`

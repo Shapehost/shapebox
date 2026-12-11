@@ -25,16 +25,19 @@ import (
 // earlier values are the preOOMPolicy* constants in oom_policy_test.go);
 // helper.json and the node unit kept theirs. The on-host rename (rename slice
 // R8) changed the unit, path and account names in every fixture, so all values
-// were re-measured with it.
+// were re-measured with it. INS-42 dropped RestrictSUIDSGID=yes from the node
+// unit and so changed both plans' bytes and digests and both node units (their
+// earlier values are the preINS42* constants in unit_openat2_test.go); the
+// helper unit and helper.json kept theirs.
 const (
-	legacyPlanBytesSHA   = "adb42352d4350ddfcdeb7838aba915a2afe5b96d3068ec0155f61790a44e1d97"
-	legacyPlanDigest     = "5863f82fe809687a6b8f776f5b71aaae614c7bdc8566ef0dd45941bb08be4a6f"
+	legacyPlanBytesSHA   = "552daf49b323acf706590b09c8f95bc52615a579e39a94b9bcd3f5f51e546332"
+	legacyPlanDigest     = "dfc7f733c9e8e1f45d6ce0ee75ce6b8e6225342de77a29270b5a684893f3812c"
 	legacyHelperSHA      = "a22bc2f5dfdc586d2cb65c71afa177ab68874f354040579670e45f1428925873"
-	legacyNodeUnitSHA    = "3b6f4c5c5166852aca7d2dfd8db95258fc19c4201b5927380b21cc7d8677a38b"
-	envelopePlanBytesSHA = "b61edefd13a5393c22028fea54acf882ac13f4540fe06e8363e5ac8bba2232f3"
-	envelopePlanDigest   = "dca6b7cd671704e4256bed3906bc6e45cc0202e04579c14d072fb25c9689c8d9"
+	legacyNodeUnitSHA    = "c184426b71a26384e49fd068e4c0701cc65c410dc8f30ff3d089521484bdb24f"
+	envelopePlanBytesSHA = "419c84aee44b55b29908f61f7ad11258d6fff23cce0b33cf77e92b9c9cd833e1"
+	envelopePlanDigest   = "06b975944ebf6d6ffee4445c484b54234e3569182f4974c9f8c3ae3cb1477a80"
 	envelopeHelperSHA    = "11b586b51193174ab5e75376abc64e42b18d336526a71f568326556861832cdd"
-	envelopeNodeUnitSHA  = "905f783fdb46bbddd1bc8e0f85832b2170f875dd0f20af0ab7baf2cb050d5db4"
+	envelopeNodeUnitSHA  = "5e8ec6b113c9bd1acfd12f892564bc75e3704d08e4dc1bef80e1232982cbb28c"
 	helperUnitSHA        = "8fc1db9ab8861aefbfb75a7d0763445576dd293e5d8e8ef2fc241520a217998c"
 )
 

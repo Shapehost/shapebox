@@ -129,6 +129,8 @@ func TestOOMPolicyDefaultInvalidatesEarlierPlans(t *testing.T) {
 			p := tc.plan
 			earlier := p
 			earlier.HelperUnit = preOOMPolicyHelperUnit(t, p.HelperUnit)
+			// Those installers also rendered the node unit before INS-42.
+			earlier.NodeUnit = preINS42NodeUnit(t, p.NodeUnit)
 			earlier.Digest = planHash(earlier)
 			raw, _ := json.Marshal(earlier)
 			// Byte for byte the plan the earlier installer wrote.
@@ -165,14 +167,19 @@ func TestOOMPolicyDefaultInvalidatesEarlierPlans(t *testing.T) {
 }
 
 // Opted-in plans (helper_memory_limit) already rendered OOMPolicy=continue
-// and keep their exact bytes and digest.
+// and kept their exact bytes and digest. INS-42 later changed the node unit of
+// every plan, opted-in ones included: with the pre-INS-42 node unit the plan is
+// still byte for byte the one pinned here, and its helper unit is unchanged.
 func TestOOMPolicyDefaultKeepsOptedInPlans(t *testing.T) {
 	p := optInFixture()
 	if e := ValidatePlan(p); e != nil {
 		t.Fatal(e)
 	}
-	raw, _ := json.Marshal(p)
-	if hash(raw) != optInPlanBytesSHA || p.Digest != optInPlanDigest || hash([]byte(p.HelperUnit)) != optInHelperUnitSHA {
-		t.Fatalf("opted-in plan changed: bytes=%s digest=%s helperunit=%s", hash(raw), p.Digest, hash([]byte(p.HelperUnit)))
+	earlier := p
+	earlier.NodeUnit = preINS42NodeUnit(t, p.NodeUnit)
+	earlier.Digest = planHash(earlier)
+	raw, _ := json.Marshal(earlier)
+	if hash(raw) != optInPlanBytesSHA || earlier.Digest != optInPlanDigest || hash([]byte(p.HelperUnit)) != optInHelperUnitSHA {
+		t.Fatalf("opted-in plan changed: bytes=%s digest=%s helperunit=%s", hash(raw), earlier.Digest, hash([]byte(p.HelperUnit)))
 	}
 }

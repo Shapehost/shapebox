@@ -67,7 +67,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
-RestrictSUIDSGID=yes
+` + nodeUnitOpenat2Note + `
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -184,3 +184,25 @@ func safeUnitPath(path string) bool {
 	}
 	return true
 }
+
+// nodeUnitOpenat2Note stands where this unit had RestrictSUIDSGID=yes
+// (INS-42). systemd implements RestrictSUIDSGID= with a seccomp filter that
+// cannot read openat2's struct open_how, so it answers every openat2 with
+// ENOSYS, and since SEC-86 the agent opens its lock, journals and state
+// records only with openat2 (nodeclient/journal_beneath_linux.go): under the
+// setting the agent cannot start. There is deliberately no openat fallback.
+// The split-service node unit (serviceinstall) drops the setting for the same
+// reason.
+//
+// This unit runs the agent as root with an empty capability bounding set and
+// NoNewPrivileges=yes, so the agent gains no privileges from set-user-ID
+// executables, and ProtectSystem=strict leaves it only DATA/node-agent (root
+// 0700) and its private /tmp to write. Without the setting it can, however,
+// leave a set-user-ID-root executable in DATA/node-agent; that is reachable
+// by other accounts only if DATA itself is, which is why the inventory-agent
+// guide asks for DATA to be root 0700 (docs/node-installer-apply.md).
+const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
+# a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
+# its state only with openat2 (SEC-86). NoNewPrivileges=yes and the empty
+# capability bounding set keep the agent from gaining privileges; it can write
+# only below its root 0700 state directory and its private /tmp.`
