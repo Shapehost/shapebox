@@ -902,7 +902,8 @@ Then the reinstall the P4 fix makes possible. Make a new enrollment ticket for t
 same node configuration (step 5). The teardown archived `DATA/service-agent`, so the
 new node agent has no identity and must redeem a ticket, and the new ticket reserves a
 **new node ID**. Write that ID into `expected_node_id` in `node.json` and `node_id` in
-`runtime-trust.json`, the same way step 5 writes them, and replace the input ticket file.
+`runtime-trust.json` ([install](../operator/install.md#trust-bootstrap-for-a-node) names both
+fields), and replace the input ticket file.
 Then:
 
 ```sh
@@ -914,10 +915,13 @@ Expected: the apply succeeds and does not answer `split service installation
 requires explicit recovery` (the install journal is archived), and the helper and
 node start over the retained workspace. A refusal is a finding: record it. Wait
 until `shapebox user nodes` lists the new node ID `Ready` with smoke and policy
-`true` (20 s in the P4 confirmation run). The old node record stays listed: it is
-cordoned and not revoked, because teardown does not touch the control plane
-(`cp_unverified`). It also stays `Ready` until its last heartbeat is 2 minutes old
-(the `node_inventory` view). The helper's new qualification adds operation, receipt,
+`true` (about 24 s after the apply started in the P4 confirmation run). The old node
+record stays listed: it is cordoned and not revoked, because teardown does not touch
+the control plane (`cp_unverified`). It also stays `Ready` until its last heartbeat is
+2 minutes old (the `node_inventory` view). The old identity will not return, so revoke
+it with `shapebox user node-revoke --node OLD --confirm OLD --reason decommission`
+([nodes](../operator/nodes.md#revocation)). Expected: `204`, and the old node is listed
+`Revoked`. Not yet drilled. The helper's new qualification adds operation, receipt,
 provenance and network records to the retained workspace, so the `diff` above
 holds only before the reinstall. Stop both units again before the control-plane
 removal. This reinstall row covers a workspace whose owners are

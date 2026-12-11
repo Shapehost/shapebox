@@ -16,8 +16,8 @@ and qualified, then ran one machine, which was stopped and deleted with the type
 a reboot, the teardown plan was `planned` and applicable with nothing unattributed. The workspace
 was attributed `drain_verified_retained` and retained. Check, apply and verify passed. The anchors
 and the receipt carry the new kinds, and the workspace was unchanged. A reinstall with
-`service-plan` and `service-apply` on the same host then succeeded. The new node was `Ready` 20 s
-after the apply, running over the retained workspace. There were no drop-ins, no hand repairs and
+`service-plan` and `service-apply` on the same host then succeeded. The new node was `Ready` about 24 s
+after the apply started, running over the retained workspace. There were no drop-ins, no hand repairs and
 no refusals, and every old-name sweep was 0.
 
 The reinstall needs **a new enrollment ticket, which reserves a new node ID**. The old node record
@@ -169,9 +169,10 @@ ac7df713… lab Ready smoke True policy True
 - **A new enrollment ticket was used, as the runbook says.** The run did not try the old ticket.
   The teardown archived `DATA/service-agent`, which held the node's key, CSR and certificate, so the
   new agent has no identity and must redeem a ticket (`enroll` in `internal/nodeclient/client.go`).
-  The step 5 ticket had already been redeemed by a node that then qualified, and it expired at
-  15:52 UTC. That the old ticket would be refused is a reading of the code, not something this run
-  observed. A new ticket reserves a new node ID, so `node.json` and `runtime-trust.json` must name
+  The step 5 ticket had already been redeemed by a node that then qualified. A used ticket is
+  replayed only for the same CSR hash while the node is still `Validating`
+  (`internal/enrollment/store.go:242-257`), so a new agent key gets a conflict. That the old ticket
+  would be refused is a reading of the code, not something this run observed. A new ticket reserves a new node ID, so `node.json` and `runtime-trust.json` must name
   it. The runbook did not say so; that is added in this PR (RB17).
 - **The retained workspace was reused, not reset.** The helper qualified the new node over it. The
   old owner's `fleet/<owner>` tree was untouched. The new qualification added one operation intent
