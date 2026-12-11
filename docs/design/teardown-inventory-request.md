@@ -47,9 +47,20 @@ or rebuild the host.
    `persistent-network`. A `qualification` lane is also accepted, but only for `never_enrolled`
    and only in its empty first-start shape (#1037). Any other child is
    `inventory_request_required` (`internal/nodeteardown/workspace_linux.go:103`).
+   **This branch never reads `--inventory-request`.** So an enrolled node that qualified but
+   never ran a machine (a `qualification` or `qualification-provenance` child, no owner) stays
+   unapplicable even when the operator supplies a request. The reason name promises a fix that
+   does not exist, and the comment on `initialQualificationLane`
+   (`internal/nodeteardown/workspace_linux.go:173`: "its lane still needs an inventory
+   request") does not match the code.
 5. **Owners:** the planner needs an operator-supplied `--inventory-request` and its SHA-256. It
    runs the full reader (`InspectRecoveryInventory`) on that request. Without one it refuses the
    whole workspace (`internal/nodeteardown/workspace_linux.go:110`). That is the drill's result.
+
+So P4 has two branches. **P4a** (no owners, enrolled, qualified): nothing makes the plan
+applicable, not even a request. **P4b** (owners): only a hand-built request does. No product
+command builds a `RecoveryInventoryRequest`: only `cmd/shapebox/teardown.go` and
+`cmd/reboot-inventory-inspect` read one.
 6. In every accepted case the disposition is **`retain`**
    (`internal/nodeteardown/workspace_linux.go:144`). Teardown never moves, archives or deletes
    any byte in the workspace. Apply archives only the install objects: units, binaries,
@@ -149,7 +160,8 @@ As in A, but the planner calls the CP with the node's mTLS identity.
 ### C. Drain-verified, retained-in-place attribution (recommended)
 
 When the drain verifier passes and every name is in the reader's table, the planner attributes
-a workspace **with owners** and an **enrolled node's qualification lane** without a request. It
+the workspace without a request on **both** branches: P4a (no owners, an enrolled node's
+`qualification` and `qualification-provenance` children) and P4b (owners under `fleet/`). It
 then also checks the decision record's attestation locally:
 
 1. Steps 1–3 of §2.1 run unchanged: drain verifier, name table walk, no symlink, special file or
@@ -170,7 +182,11 @@ then also checks the decision record's attestation locally:
    carries the same text. **T6 rule, stated now:** a purge must never delete a workspace byte
    on this attribution. Deletion needs a reader graph or a CP statement (T5) for exactly those
    owners.
-5. `--inventory-request` keeps working unchanged, as the stronger form.
+5. `--inventory-request` keeps working unchanged on P4b, as the stronger form. On P4a there are
+   no owners to claim, so the request was never meaningful there. The no-owner branch keeps its
+   other refusals, but a child outside the reader's table is renamed from
+   `inventory_request_required` to the reader's own reason. The reason then no longer points at
+   an input that cannot help. The `initialQualificationLane` comment is corrected to match.
 
 Security properties:
 
@@ -187,6 +203,10 @@ workspace was `retain` before and stays `retain`. It **does** change two reviewe
 "owners need the reader" (design §3.2 row R) and CKP-119's "an enrolled lane still needs an
 inventory request". That is why it is a decision (§7).
 
+Options A and D alone leave **P4a** open. A has no owners to put in a request, and the no-owner
+branch would also have to start reading it. D would need the same lane rule as C. So any option
+must change the no-owner branch. C is the smallest change that does.
+
 ### D. T5 first: a CP-signed decommission statement
 
 Build T5 (`node-decommission-status`, design §3.6 b). It is a signed, short-lived statement
@@ -202,8 +222,9 @@ would require `fleet/` to match that list.
 
 ## 4. Reinstall: the "explicit recovery" refusal
 
-`service-apply` refuses because `DATA/service-install` already exists with another plan's
-intent: `replay` returns `ErrRecoveryRequired` (`internal/serviceinstall/apply.go:151`,
+`service-apply` refuses because `DATA/service-install` already exists (`Apply` enters `replay`,
+`internal/serviceinstall/apply.go:151`). Its intent records another plan's digest, so `replay`
+returns `ErrRecoveryRequired` (`internal/serviceinstall/replay.go:86`,
 `internal/serviceinstall/plan.go:32`). Nothing new is needed. The product's recovery is the
 teardown: apply archives `service-install`, `service-agent` and every install path. A fresh
 `service-plan` + `service-apply` then passes `existingInstallationPaths`, and its
@@ -243,7 +264,8 @@ Tests for C (labci, root where marked): a planner matrix with an owner that is d
 or unfinished, crossed with `typed_teardown_completed` and `loss_accepted`; an enrolled lane
 that is accepted, has non-empty `runs`, holds an unknown child, or is a symlink; a lane changed
 between plan and apply (`plan_changed`, root); apply over an owner workspace whose tree is
-byte-identical after apply (root); and the request path still preferred when supplied. Named
+byte-identical after apply (root); an enrolled, qualified node with no owner (P4a) reaching
+`planned`; and the request path still preferred when supplied. Named
 mutants: skip rule 2; accept a stopped owner under `typed_teardown_completed`; drop the lane
 identity binding.
 
@@ -251,7 +273,7 @@ identity binding.
 
 | Option | What it changes | Recommendation |
 |---|---|---|
-| **C** drain-verified retained attribution, with the deleted-owner check | T2 rule R and CKP-119's enrolled-lane rule; no deletion, no authority, no migration | **Yes, now** |
+| **C** drain-verified retained attribution, with the deleted-owner check, on both branches (P4a, P4b) | T2 rule R and CKP-119's enrolled-lane rule; no deletion, no authority, no migration | **Yes, now** |
 | **D** T5 CP-signed decommission statement first | New signed statement and API; migration for the report table | Later, as T5 |
 | **A** product request builder | New CP admin route and two commands; trust unchanged | No: still refuses multi-boot nodes |
 
