@@ -63,7 +63,7 @@ Root filesystem: ext4, 913 GiB. 730,556,592,128 bytes used and
 | `/var/lib/docker` | 92 GiB | `volumes` 92 GiB, `containers` 430 MiB |
 | `/var/lib/containerd` | 56 GiB | Docker image content (Docker 29.1.3 uses the containerd snapshotter) |
 | `/opt` | 140 GiB | `askio-phase1-lab` 50G (checkouts 33G, artifacts 17G), `allv-connector-lab` 44G, `traffic-one-managed-infra-lab` 24G (firecracker 20G), `polytrade` 7.9G (incoming-backups 7.3G), `djistream-dev` 5.9G |
-| `/home` | 136 GiB | `/home/cristian` 129G (`Projects` 80G, `devclash-linux-qa` 33G, `.config` 5.6G); `/home/allv-connector-lab` 5.2G |
+| `/home` | 136 GiB | `/home/<user>` 129G (`Projects` 80G, `devclash-linux-qa` 33G, `.config` 5.6G); `/home/allv-connector-lab` 5.2G |
 | `/root` | 25 GiB | `.gradle` 6.8G |
 | `/usr` | 14 GiB | |
 | other | ≈ 13 GiB | `/var/lib/snapd` 5.5G (14 disabled snap revisions), `/var/log` 2.2G (journal 1.9G), `/.traffic-one` 2.2G, `/srv` 1.5G, `/var/lib/homevision-lab` 1.7G |
@@ -365,7 +365,7 @@ The options, largest first. Each needs its owner's decision:
    - `/opt`: about 130 GiB (`askio-phase1-lab` 50G, `allv-connector-lab` 44G,
      `traffic-one-managed-infra-lab` 24G, `polytrade/incoming-backups` 7.3G,
      `djistream-dev` 5.9G);
-   - `/home/cristian`: 129G, including `devclash-linux-qa` 33G;
+   - `/home/<user>`: 129G, including `devclash-linux-qa` 33G;
    - unused Docker volumes: 16.85 GB reclaimable, 442 of 458 volumes not attached
      to a container;
    - remaining unused Docker images: 11.78 GB;

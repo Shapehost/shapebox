@@ -491,7 +491,7 @@ proofs, historical-chain corruption/partial activation, no randomness without
 containment, and completed-rotation profile/source refusal. They are not live
 endpoint or full Linux acceptance.
 
-The QGA68666 identity is retained with the original controller/launcher terminal evidence in `/Users/cristian/.local/share/agents-cloud-network-run-741cc689/launcher/live-handle.json` (PID68666, exact VM UUID) and sibling `terminal.json` (`exited:true`, exitcode1); see [terminal report and ownership observations](../reports/network-741-terminal-failure-2026-11-16.md). The profile does not substitute a controller wrapper PID for that guest execution identity.
+The QGA68666 identity is retained with the original controller/launcher terminal evidence in `$HOME/.local/share/agents-cloud-network-run-741cc689/launcher/live-handle.json` (PID68666, exact VM UUID) and sibling `terminal.json` (`exited:true`, exitcode1); see [terminal report and ownership observations](../reports/network-741-terminal-failure-2026-11-16.md). The profile does not substitute a controller wrapper PID for that guest execution identity.
 
 For `offline_isolated_vm`, containment additionally requires `offline_domain`
 with exact name `agents-cloud-m0-01` and original UUID, state `shut off`,
