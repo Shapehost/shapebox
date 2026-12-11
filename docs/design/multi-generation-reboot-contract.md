@@ -82,7 +82,7 @@ digests. #445 pinned this premise on the real admission transaction
 | B8 | Host inventory request | `RecoveryInventoryRequest.OldGeneration` (`internal/hostruntime/reboot_inventory.go:254-268`). The retirement executor rebuilds it from the command (`internal/hostruntime/reboot_retirement_authority.go:118`), and so does the collection executor (`internal/hostruntime/reboot_collection_linux.go:434`). |
 | B9 | Host record generation checks | Suspend intent `Source.NodeGenerationSHA256 != q.OldGeneration.hash()` (`internal/hostruntime/reboot_inventory_linux.go:663`). The collection family (`internal/hostruntime/reboot_inventory_collections_linux.go:72`). The resume retirement source (`internal/hostruntime/reboot_inventory_resume_retirement_linux.go:150`). The ordinary resume source (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:236`). Qualification receipts on the root (`internal/hostruntime/reboot_inventory_qualification_linux.go:30-37`, `:77-80`). |
 | B10 | Host boot and root checks | Prepared `BootID` (`internal/hostruntime/reboot_inventory_linux.go:597`). Ordinary prepared `BootID` (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:252`). Pool prepared `BootID` (`internal/hostruntime/reboot_inventory_qualification_pool_linux.go:22`). Manifest `HostBootID` (`internal/hostruntime/reboot_retirement.go:496`). Root identity (`internal/hostruntime/reboot_inventory_linux.go:214-219`). Workspace device in plans (`internal/hostruntime/reboot_inventory_collections_linux.go:111`, `:117`; `internal/hostruntime/reboot_inventory_resume_retirement_linux.go:170`; `internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:286`, `:484`). Lane binding (`internal/hostruntime/reboot_inventory_linux.go:255-265`). |
-| B11 | Transition history | Refused before any owner record is bound. Families are refused during the walk (`internal/hostruntime/reboot_inventory_linux.go:95-98`). Phases and v3 metadata are refused right after it (`:248`, `internal/hostruntime/reboot_inventory_transition_linux.go:50-66`), with reason `transition_history_cross_generation` (`internal/hostruntime/reboot_inventory.go:15-29`). |
+| B11 | Transition history | Refused before any owner record is bound. Families are refused during the walk (`internal/hostruntime/reboot_inventory_linux.go:468-471`). Phases and v3 metadata are refused right after it (`:248`, `internal/hostruntime/reboot_inventory_transition_linux.go:50-66`), with reason `transition_history_cross_generation` (`internal/hostruntime/reboot_inventory.go:15-29`). |
 | B12 | Typed disposals | `rebootTypedResumeDisposals` refuses a transition predecessor disposal (`internal/machines/reboot_collection_disposals.go:23`, `:39-41`). |
 | B13 | Busy sets | `rebootRetirementBusy` (`internal/machines/reboot_retirement.go:327-336`) and `rebootCollectionBusyExcept` (`internal/machines/reboot_collection.go:163-179`) have no `checkpoint_transition_*` clause. Today that is harmless (#445). |
 | B14 | Fence trigger on `machines` | A fenced machine row may change only if `current_operation_id` is in the command's `selected_operation_ids` (`migrations/0047_reboot_retirement.sql:60`). Those are graph routes only (`internal/hostruntime/reboot_retirement.go:565-582`). |
@@ -185,12 +185,12 @@ execution grant that the CP records first.**
 - Host preparation is in memory only: the session is kept in
   `f.transitionResumeSessions` (`internal/hostruntime/checkpoint_transition_launch_linux.go:207-212`).
   The fences it runs are read-only (`transitionLaunchSourceFence`,
-  `internal/hostruntime/checkpoint_transition_launch_fence_linux.go:16-56`).
+  `internal/hostruntime/checkpoint_transition_launch_fence_linux.go:15-77`).
 - `ExecuteTransitionResume` needs that live session
   (`internal/hostruntime/checkpoint_transition_launch_linux.go:229`) and a valid authorization.
-  Its first durable write is `<op>.transition-execution.json` (`:296`). Then come the fleet
-  route `fleet/<op>.json` (`:299`), the v3 claim (`:395`), the resume intent (`:383`) and
-  the resumed record (`:448`).
+  Its first durable write is `<op>.transition-execution.json` (`:305`). Then come the fleet
+  route `fleet/<op>.json` (`:308`), the v3 claim (`:395`), the resume intent (`:403`) and
+  the resumed record (`:468`).
 - On the CP, `authorizeTransitionResume` locks the machine through `checkpointNode`
   (`internal/machines/checkpoint_delivery.go:43`). It inserts the
   `checkpoint_transition_execution_grants` row (`internal/machines/checkpoint_transition_delivery.go:177-194`)
@@ -201,7 +201,7 @@ execution grant that the CP records first.**
 - The repair and no-delivery paths can write `.transition-execution.json` only from a
   retained authorization that must match an existing, expired grant row
   (`internal/machines/checkpoint_transition_ambiguous.go:177-189`;
-  `internal/hostruntime/checkpoint_transition_repair_linux.go:79`).
+  `internal/hostruntime/checkpoint_transition_repair_linux.go:81`).
 
 *Review of F5: every place a transition-resume grant is signed.* `SignCheckpoint` with
 `CheckpointTransitionResumeScope` has exactly two production call sites:
@@ -263,12 +263,12 @@ handed out.
 **F6. Executor journal writes are create-write-fsync, not rename.** `writeExclusive` does
 `O_CREATE|O_EXCL`, write, `fsync`, then fsyncs the directory
 (`internal/hostruntime/journal.go:225-261`). The executor's first record is written this way
-(`internal/hostruntime/checkpoint_transition_launch_linux.go:296`). A crash can leave an
+(`internal/hostruntime/checkpoint_transition_launch_linux.go:305`). A crash can leave an
 empty or truncated record under the final name. **A partial record is a present record,
 never absence.**
 
 Not every writer of a `.transition-execution.json` works this way. The no-delivery repair
-path writes it through `retirementWriteExact` (`internal/hostruntime/checkpoint_transition_repair_linux.go:79`).
+path writes it through `retirementWriteExact` (`internal/hostruntime/checkpoint_transition_repair_linux.go:81`).
 That function stages `checkpoint-resume-retirements/.publish-<name>.tmp` and publishes it
 with `Renameat2(RENAME_NOREPLACE)` (`internal/hostruntime/checkpoint_resume_retirement_linux.go:575-578`,
 `:754`, `:721`). A crash there can leave the staging file and no final record. Every
@@ -454,7 +454,7 @@ qualification. Today that holds by construction, not by check:
 - create, restore and publication restore take `n.reported_generation` only through a
   Ready `node_inventory` join (`internal/machines/admission.go:201`,
   `internal/machines/snapshot_restore.go:104`, `internal/machines/publication_restore.go:171`);
-- restart needs an accepted qualification on both sides (`internal/machines/restart_generation.go:26`, `:34`);
+- restart needs an accepted qualification on both sides (`internal/machines/restart_generation.go:28`, `:34`);
 - cold recovery reads `reported_generation` directly (`internal/machines/checkpoint_cold.go:149`),
   but its eligibility check requires the node to be Ready on it (`checkpointLaunchEligible`,
   `internal/machines/checkpoint_resume.go:34`);
@@ -749,7 +749,7 @@ it cannot classify.
 
 - **Scope (B6).** `AdmitRebootCollection` and the host collection compare
   `OldGenerationsSHA256` instead of `OldGenerationSHA256`
-  (`internal/machines/reboot_collection.go:287`, `internal/hostruntime/reboot_collection.go:298`).
+  (`internal/machines/reboot_collection.go:287`, `internal/hostruntime/reboot_collection.go:405`).
   `OldBootID` stays the anchor's (`internal/hostruntime/reboot_collection.go:718`).
 - **Holds.** `rebootCollectionHolds` already enumerates every unreleased
   `checkpoint_resume_attempts.additional_disk_mib` of the machine
@@ -780,7 +780,7 @@ it cannot classify.
   Versions 1 and 2 keep refusing (`internal/machines/reboot_collection_disposals.go:39-41`).
 - **Busy (B13).** Added to `rebootRetirementBusy`, `rebootCollectionBusyExcept` and
   `validateRebootOwnership`'s machine-level query
-  (`internal/machines/reboot_ownership.go:171`), **in the same PR that first accepts a
+  (`internal/machines/reboot_ownership.go:255`), **in the same PR that first accepts a
   transition-admitted machine**, never earlier (the dead-code defect class from #437):
   - any `checkpoint_transition_lifecycle` row with a NULL result;
   - any `checkpoint_transition_attempts` row with a NULL result, except an operation bound
@@ -846,7 +846,7 @@ it cannot classify.
 
 | Artifact | Today | Version 3 / next | Rule |
 |---|---|---|---|
-| `RecoveryRootRegistration` | v1 fleet base, v2 lane (`internal/hostruntime/reboot_retirement.go:339`) | **v3**: lane plus `OldGenerations`, `OldGenerationsSHA256` | v3 requires ≥ 2 members, and every set-validity rule holds |
+| `RecoveryRootRegistration` | v1 fleet base, v2 lane (`internal/hostruntime/reboot_retirement.go:428`) | **v3**: lane plus `OldGenerations`, `OldGenerationsSHA256` | v3 requires ≥ 2 members, and every set-validity rule holds |
 | `RecoveryGraph` | v1, v2 with `QualifiedGeneration` (type `internal/hostruntime/reboot_retirement.go:213`; role check `internal/hostruntime/reboot_generation_role.go:15-28`) | **v3**: `QualifiedGenerations` replaces `QualifiedGeneration`; nodes may carry `Transition`; `UndeliveredTransitions` | `generationGraphMatches` compares the set digest |
 | `RecoveryInventoryRequest` | `Version` 0/1/2 (`internal/hostruntime/reboot_generation_role.go:57-65`) | **v3**: `OldGenerations`, `UndeliveredTransitions` | the executors rebuild it from the command (B8) |
 | `RebootRetirementCommand` / `Result` | `Version == Registration.Version` (`internal/hostruntime/reboot_retirement.go:538`, `:650`) | v3 follows automatically; adds `UndeliveredOperationIDs` | `Supersedes` compares `OldGenerationsSHA256` |
