@@ -38,8 +38,8 @@ FILE_TIMEOUT=${FILE_TIMEOUT:-900} # seconds per file, when timeout(1) exists
 
 # path|reason. The file runs and must fail.
 XFAIL='
-scripts/lab/test_m3_lab02_install.py|pinned M3 install record: reads packaging/systemd/agents-cloud-control-plane.service, renamed by R8 (#1033)
-scripts/lab/test_m5_lab02_install.py|pinned M5 install record: asserts the release root /opt/agents-cloud-services, renamed by R8 (#1033)
+scripts/lab/test_m3_lab02_install.py|pinned M3 install record: reads the control-plane unit file under its name from before R8 (#1033)
+scripts/lab/test_m5_lab02_install.py|pinned M5 install record: asserts the services release root under its name from before R8 (#1033)
 scripts/lab/test_checkpoint_ack_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
 scripts/lab/test_checkpoint_integrity_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
 scripts/lab/test_cold_disposal_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
