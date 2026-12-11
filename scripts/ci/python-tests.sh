@@ -80,6 +80,11 @@ SERIAL='
 scripts/lab/test_lw9_lab02.py|counts polls of a 1 s window: two assertions fail when the runner is loaded
 '
 
+# path|reason. Runs with TMPDIR=/tmp instead of the private directory.
+SHARED_TMP='
+scripts/release/test_verify_bootstrap.py|asserts that an input under the default temporary directory is refused for its unprotected ancestry
+'
+
 LAUNCH='
 import os, sys, unittest
 path = os.path.abspath(sys.argv[1])
@@ -109,6 +114,7 @@ class_of() {
 # --one FILE LOGDIR: run one file, print "rc<TAB>ran<TAB>skipped<TAB>seconds<TAB>file".
 if [ "${1:-}" = "--one" ]; then
   file=$2
+  if in_list "$SHARED_TMP" "$file"; then export TMPDIR=/tmp; fi
   log="$3/$(printf '%s' "$file" | tr '/' '_').log"
   start=$(date +%s)
   rc=0
@@ -135,15 +141,15 @@ if [ "${#FILES[@]}" -eq 0 ]; then echo "no Python test files found" >&2; exit 1;
 problems=()
 
 # The lists name only tracked test files, each once and in one list.
-for entry in $(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL"); do
+for entry in $(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP"); do
   if ! printf '%s\n' "${FILES[@]}" | grep -qxF -- "$entry"; then
     problems+=("listed file is not a tracked Python test file (remove the entry): $entry")
   fi
 done
-dup=$(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL" | LC_ALL=C sort | uniq -d)
+dup=$(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP" | LC_ALL=C sort | uniq -d)
 if [ -n "$dup" ]; then problems+=("listed more than once: $(echo $dup)"); fi
-for entry in $(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL"); do
-  for list in "$XFAIL" "$MACOS_ONLY" "$NORUN" "$SERIAL"; do
+for entry in $(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP"); do
+  for list in "$XFAIL" "$MACOS_ONLY" "$NORUN" "$SERIAL" "$SHARED_TMP"; do
     if in_list "$list" "$entry" && [ -z "$(reason_of "$list" "$entry")" ]; then
       problems+=("entry has no reason: $entry")
     fi
@@ -165,7 +171,7 @@ trap 'chmod -R u+rwx "$logs" 2>/dev/null; rm -rf "$logs"' EXIT
 # those, start this script with TMPDIR set to a directory that has none (CI
 # uses the runner's own temporary directory).
 mkdir -m 700 "$logs/tmp"
-export PYTHON FILE_TIMEOUT LAUNCH TMPDIR="$logs/tmp"
+export PYTHON FILE_TIMEOUT LAUNCH SHARED_TMP TMPDIR="$logs/tmp"
 
 parallel=() serial=()
 for f in "${FILES[@]}"; do
