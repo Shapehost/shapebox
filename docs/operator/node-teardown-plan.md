@@ -166,8 +166,8 @@ plan is refused with `observation_failed` (`host`). Reading the UUID needs Linux
 Install plans written before the snapshot recorded `boot_id` and
 `filesystem_uuid` cannot tell a reboot from a remount. They keep the old rule:
 the mount ID must be equal in every boot. After a reboot they refuse with
-`host_changed` (`mount`) (the R8 fresh-install drill, finding P3). There is no
-override: install again with a current release.
+`host_changed` (`mount`) ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md),
+finding P3). There is no override: install again with a current release.
 
 The device number is kept across boots because every recorded object identity
 (`complete.json`, the reboot-recovery records) binds it too. If a reboot
@@ -187,11 +187,15 @@ The command itself also refuses with `invalid_arguments`, `root_required`,
 above) and `unsafe_output` (the `--output` path fails its rules, or the file
 cannot be created).
 
-`host_changed` compares the machine-ID hash and the `DATA` device, inode and
-**mount ID** with the install plan's snapshot. A mount ID is assigned per boot and can change,
-so after a reboot of the host the plan can be refused with `host_changed` even
-though nothing else changed ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md), finding P3). There is no
-override.
+`host_changed` compares the install plan's snapshot with the host: the machine-ID
+hash, the `DATA` filesystem UUID, device and inode in every boot, and the **mount ID**
+only in the boot the snapshot was taken in
+([host identity across a reboot](#host-identity-across-a-reboot)). A reboot alone no
+longer refuses the plan. Only install records written before the snapshot recorded
+`boot_id` and `filesystem_uuid` still compare the mount ID in every boot, so after a
+reboot they are refused with `host_changed` (`mount`) even though nothing else
+changed ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md), finding P3).
+There is no override: install again with a current release.
 
 Unattributed reasons include `unplanned_path`, `recorded_object_missing`,
 `symlink`, `nonregular`, `hard_link`, `identity_mismatch`, `content_mismatch`,
