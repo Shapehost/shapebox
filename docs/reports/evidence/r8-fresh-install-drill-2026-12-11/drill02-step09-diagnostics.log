@@ -1,0 +1,20 @@
+## step 9 diagnostics 2026-12-11T10:01:14Z
+{'state': 'Ready', 'last_heartbeat': '2026-12-11T10:00:33.573847Z', 'certificate_expires_at': '2026-12-11T10:57:57Z'}
+cp-diag rc=0
+"format": "shapebox-diagnostics/v1"
+/opt/shapebox-services/releases/620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef/node-agent
+node-diag rc=0
+"format": "shapebox-diagnostics/v1"
+2645 /root/drill/diagnostics-cp.json
+2115 /root/drill/diagnostics-node.json
+4760 total
+## console tail
+/var/lib/shapebox-helper/console/<id>/<id>.log.1
+/var/lib/shapebox-helper/console/<id>/<id>.log
+-- raw old-name strings in the console tail (guest side, R9, expected):
+      1 <agents-cloud-linux
+      2 Agents Cloud Linux guest control.
+      1 Agents Cloud Linux guest control...
+      2 Agents Cloud guest file streaming.
+      1 agents-cloud-linux login
+      1 agents-cloud-linux ttyS0

@@ -1,0 +1,11 @@
+{"companion": "/root/release-in/shapebox-v0.0.0-drill.1-linux-amd64.shapebox", "executed": false, "format": 4, "sha256": "33a9158ec7c862567062d28cce2aea271da35e922430f09edf9111ca1b5f8ca9", "size": 253
+rc=0
+rc=0
+rc=0
+## old-name count in manifest: 0
+73604ff668591e0aa3a28677b76b01e1c6d622338b8ad11d5fd772a1d250bc78  /root/release/bin/control-plane
+0e4b91d5e71abf7e3aefd6f34b313702985b6e61cd2a2f2e5cd0aa1c8227fa47  /root/release/bin/control-plane-recovery
+620088fb287c7af50027b6b323a232d775d9bc074c128b5a0fe2f5ec41d2feff  /root/release/bin/guest-agent
+620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef  /root/release/bin/node-agent
+33a9158ec7c862567062d28cce2aea271da35e922430f09edf9111ca1b5f8ca9  /root/release/bin/shapebox
+cb60bcc5917095c1e8398e35007ef7449dbaeb32eed981f22c29a4db48c11c48  shapebox-v0.0.0-drill.1-linux-amd64.tar.gz

@@ -120,9 +120,8 @@ helper reuses the directory as it is.
 
 An enrolled node has an accepted qualification lane and usually provenance
 captures, and a node that ran machines has an owner directory under `fleet/` for
-each of them. The second R8 fresh-install drill
-([#1043](https://github.com/Shapehost/shapebox/pull/1043)) found that no product
-input could attribute them (finding P4). The planner now
+each of them. The [second R8 fresh-install drill](../reports/r8-fresh-install-drill-2026-12-11.md#p4-an-enrolled-node-that-ever-ran-a-machine-cannot-be-torn-down-or-reinstalled)
+found that no product input could attribute them (finding P4). The planner now
 attributes them without an inventory request
 ([design](../design/teardown-inventory-request.md), option C). The workspace
 object then carries `"attribution": "drain_verified_retained"`, and its evidence

@@ -1,0 +1,22 @@
+## step 4 scheduled backup 2026-12-11T09:55:48Z
+role-rc=0
+{
+  "wrapping_key": "created"
+}
+generate-wrapping-key rc=0
+Created symlink /etc/systemd/system/timers.target.wants/shapebox-control-plane-backup.timer → /etc/systemd/system/shapebox-control-plane-backup.timer.
+backup start rc=0
+shapebox-control-plane-backup.service: Deactivated successfully.
+Finished shapebox-control-plane-backup.service - Shapebox scheduled control-plane backup.
+{"format": "agents-cloud-control-plane-backup-status-v1", "success": true, "backup": "cp-20261211T095548Z", "encrypted": true, "offsite": {"configured": true, "result": "succeeded", "last_success_at": "2026-12-11T09:55:52.121638682Z"}}
+offsite-env-names.txt
+shapebox_backup.prom
+cp-20261211T095548Z
+status.json
+LANG LC_ALL PATH PWD SHAPEBOX_BACKUP_ENTRY SHAPEBOX_BACKUP_NAME SHAPEBOX_BACKUP_RECORD SHAPEBOX_BACKUP_SEALED
+## old_names (must be empty):
+## raw old-name strings (frozen tags expected):
+      1 agents-cloud-control-plane-backup-status-v1
+      1 agents-cloud-control-plane-backup-verification-v1
+NEXT                        LEFT LAST PASSED UNIT                                ACTIVATES
+Sat 2026-12-12 02:47:59 UTC  16h -         - shapebox-control-plane-backup.timer shapebox-control-plane-backup.service

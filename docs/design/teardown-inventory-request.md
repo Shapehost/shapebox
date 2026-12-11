@@ -10,8 +10,8 @@ Base: `codex/network-retention-integration` at `b861c7654`. §1–§4 describe t
 change; their `internal/nodeteardown/workspace_linux.go` citations are against that commit. The
 other citations are against the change.
 
-Finding: product finding P4 of the second R8 fresh-install drill (PR #1043,
-`docs/reports/r8-fresh-install-drill-2026-12-11.md` on its branch). Also read
+Finding: product finding [P4](../reports/r8-fresh-install-drill-2026-12-11.md#p4-an-enrolled-node-that-ever-ran-a-machine-cannot-be-torn-down-or-reinstalled) of the second R8 fresh-install drill
+(#1043). Also read
 [failed-installation-teardown.md](failed-installation-teardown.md) (CKP-02, the T1–T8 slices),
 [node teardown plan](../operator/node-teardown-plan.md),
 [the reboot inventory diagnostic](../reboot-inventory-diagnostic.md) and
