@@ -159,7 +159,7 @@ are absent: they died with the old boot, and the collection result already asser
 ### 1.3 Interrupted and substituted states (all refuse)
 
 New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
-(**#598** `reboot_inventory.go:31-39`):
+(**#598** `reboot_inventory.go:31-39` at `56527ce1`):
 
 | State | How it arises | Reason |
 |---|---|---|
