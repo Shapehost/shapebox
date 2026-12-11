@@ -9,11 +9,13 @@
 #
 # Every tracked test_*.py / *_test.py is in exactly one class:
 #
-#   run        runs and must pass, with at least one test
+#   run        runs; every test must pass, and there must be at least one
 #   serial     the same, but run alone after the parallel pass (timing tests)
-#   xfail      listed in XFAIL below: runs and must FAIL. If it passes, this
-#              script fails, so the entry has to be removed. MACOS_ONLY is the
-#              same list for files that pass only on the operator's Mac
+#   listed     has an entry in KNOWN_FAILURES (or, off macOS, MACOS_ONLY): it
+#              runs, and the set of its failing or erroring tests must be
+#              EXACTLY the test ids of the entry. Any other failure, a file
+#              that does not load, a crash or a timeout fails this script,
+#              and so does a listed test that passes (remove its id then)
 #   norun      listed in NORUN below: never started here (it would need a host,
 #              a container engine or the network)
 #   archive    under internal/*/testdata/: frozen copies of old installers that
@@ -22,13 +24,20 @@
 # A listed file that no longer exists also fails the script, so no list can go
 # stale. A new test file needs no entry: it is class "run".
 #
-# Each file runs as `python3 -I -B`: isolated mode (no PYTHON* variables, no
-# user site-packages, no current directory on sys.path) and no .pyc files.
-# Isolated mode also drops the script's own directory from sys.path, which the
-# tests need to import the module beside them, so the launcher below adds
-# exactly that one directory and then loads the file with unittest. A file
-# that defines no test fails (a silent "Ran 0 tests" is not a pass).
+# Each file runs as `python3 -I -B`: isolated mode (the interpreter ignores
+# PYTHON* variables and user site-packages, and the current directory is not
+# on sys.path) and no .pyc files. Isolated mode also drops the script's own
+# directory from sys.path, which the tests need to import the module beside
+# them, so the launcher below adds exactly that one directory and then loads
+# the file with unittest. A file that defines no test fails (a silent "Ran 0
+# tests" is not a pass). Tests start other interpreters without -I, so every
+# PYTHON* variable except this script's own PYTHON is unset first.
 set -euo pipefail
+# The tests create files and assert their modes; 13 files fail under 0002.
+umask 022
+for name in $(compgen -e); do
+  case "$name" in PYTHON) ;; PYTHON*) unset "$name" ;; esac
+done
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -36,39 +45,43 @@ PYTHON=${PYTHON:-python3}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
 FILE_TIMEOUT=${FILE_TIMEOUT:-900} # seconds per file, when timeout(1) exists
 
-# path|reason. The file runs and must fail.
-XFAIL='
-scripts/lab/test_m3_lab02_install.py|pinned M3 install record: reads the control-plane unit file under its name from before R8 (#1033)
-scripts/lab/test_m5_lab02_install.py|pinned M5 install record: asserts the services release root under its name from before R8 (#1033)
-scripts/lab/test_checkpoint_ack_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_checkpoint_integrity_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_cold_disposal_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_cold_launch_recovery_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_cold_lifecycle_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_dead_resume_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_desktop_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_idle_wake_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_prelaunch_refusal_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_preview_gateway_mode.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_preview_idle_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_publication_memory_cancel_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_publication_memory_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_runtime_install_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
-scripts/lab/test_warm_file_cleanup_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+# path|test ids, comma-separated|reason. The file runs; exactly these tests
+# must fail or error, and every other test must pass. A test id is what
+# unittest prints: module.Class.method (the module is the one that defines the
+# class, so a test class imported from another file keeps that file's name).
+KNOWN_FAILURES='
+scripts/lab/test_m3_lab02_install.py|test_m3_lab02_install.NodeTests.test_pins_are_the_fresh_cycle_inputs|pinned M3 install record: reads the control-plane unit file under its name from before R8 (#1033)
+scripts/lab/test_m5_lab02_install.py|test_m5_lab02_install.ConfigTests.test_services_config_fields_exist_in_strict_go_config|pinned M5 install record: asserts the services release root under its name from before R8 (#1033)
+scripts/lab/test_checkpoint_ack_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_checkpoint_integrity_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_checkpoint_integrity_fixture.IntegrityFaultTests.test_isolated_mode_requires_full_chain|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_cold_disposal_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_cold_disposal_fixture.ColdDisposalFixtureTests.test_disposal_mode_requires_full_isolated_cold_chain|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_cold_launch_recovery_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_cold_launch_recovery_fixture.ColdLaunchFaultTests.test_launch_recovery_requires_isolated_mode_and_excludes_disposal|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_cold_lifecycle_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_cold_lifecycle_fixture.ColdLifecycleTests.test_lifecycle_requires_isolated_chain_and_excludes_fault_modes|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_dead_resume_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_dead_resume_fixture.DeadResumeFixtureTests.test_only_isolated_managed_mode_is_accepted|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_desktop_fixture.py|test_desktop_fixture.DesktopFixtureTests.test_desktop_mode_only_reaches_fixed_host_guard|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_idle_wake_fixture.py|test_idle_wake_fixture.IdleArgumentTests.test_real_parser_accepts_only_isolated_mode|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_prelaunch_refusal_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_prelaunch_refusal_fixture.PrelaunchFixtureTests.test_cold_status_bound_and_mode_isolation,test_prelaunch_refusal_fixture.PrelaunchFixtureTests.test_mode_requires_isolated_fresh_managed_candidate|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_preview_gateway_mode.py|test_preview_gateway_mode.GatewayModeTests.test_existing_gateway_mode_reaches_host_guard_and_rejects_mixed_modes|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_preview_idle_fixture.py|test_preview_idle_fixture.PreviewIdleTests.test_real_parser_isolated_mode|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_publication_memory_cancel_fixture.py|test_publication_memory_cancel_fixture.MemoryCancelFlags.test_mode_is_fresh_and_separate|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_publication_memory_fixture.py|test_publication_memory_fixture.PublicationMemoryFlagTests.test_only_fresh_publication_mode_reaches_host_guard|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_runtime_install_fixture.py|test_runtime_install_fixture.ResourceEnvelopeFlagTests.test_exact_mode_reaches_existing_host_guard|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
+scripts/lab/test_warm_file_cleanup_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_warm_file_cleanup_fixture.WarmFixtureTests.test_parser_accepts_isolated_mode_but_rejects_mixed_modes|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
 '
 
-# path|reason. Tests of the operator Mac's tooling. On macOS the file runs
-# and must pass; anywhere else it runs and must fail, like XFAIL.
+# The same, for tests of the tooling of the operator Mac. On macOS these files
+# are class "run" (every test must pass); anywhere else exactly the listed
+# tests must fail.
 MACOS_ONLY='
-scripts/lab/test_m3_lab02_fresh.py|tunnel-supervisor.sh reads modes with BSD stat -f, which GNU stat accepts with another meaning
-scripts/lab/test_m5_delivery_payloads.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
-scripts/lab/test_m5_lab02_disk_survey.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
-scripts/lab/test_m5_lab02_node_journal.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
-scripts/lab/test_m5_lab02_node_unit_restart.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
-scripts/lab/test_m5_lab02_observe.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
-scripts/lab/test_m5_lab02_release_verify.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m3_lab02_fresh.py|test_m3_lab02_fresh.TunnelSupervisor.test_killing_the_supervisor_stops_ssh_and_records_it,test_m3_lab02_fresh.TunnelSupervisor.test_records_start_and_exit_and_refuses_a_reused_name,test_m3_lab02_fresh.TunnelSupervisor.test_refuses_unsafe_inputs_without_starting_ssh|tunnel-supervisor.sh reads modes with BSD stat -f, which GNU stat accepts with another meaning
+scripts/lab/test_m5_delivery_payloads.py|test_m5_delivery_payloads.PayloadValues.test_payloads_parse_under_bash_3_2|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_disk_survey.py|test_m5_lab02_disk_survey.Text.test_parses_under_bash_32|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_node_journal.py|test_m5_lab02_node_journal.Text.test_parses_under_bash_32_and_python_39|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_node_unit_restart.py|test_m5_lab02_node_unit_restart.Text.test_parses_under_bash_32_and_python_39|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_observe.py|test_m5_lab02_observe.Validation.test_payload_set_parses_under_bash_32|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_release_verify.py|test_m5_lab02_release_verify.Validation.test_parses_under_bash_3_2|asserts that /bin/bash is 3.2, the shell of the operator Mac
 '
-if [ "$(uname -s)" = Darwin ]; then MACOS_XFAIL=""; else MACOS_XFAIL=$MACOS_ONLY; fi
+if [ "$(uname -s)" = Darwin ]; then LISTED=$KNOWN_FAILURES; else LISTED=$KNOWN_FAILURES$MACOS_ONLY; fi
 
 # path|reason. The file is never started.
 NORUN='
@@ -88,45 +101,61 @@ scripts/release/test_verify_bootstrap.py|asserts that an input under the default
 LAUNCH='
 import os, sys, unittest
 path = os.path.abspath(sys.argv[1])
+listed = set(filter(None, sys.argv[2].split(",")))
 directory, name = os.path.split(path)
 sys.path.insert(0, directory)
 suite = unittest.defaultTestLoader.discover(directory, pattern=name, top_level_dir=directory)
 result = unittest.TextTestRunner(verbosity=1).run(suite)
-print("SUMMARY ran=%d failed=%d errors=%d skipped=%d" % (
-    result.testsRun, len(result.failures), len(result.errors), len(result.skipped)))
+# A subtest reports under the id of its test; a file that does not load
+# reports as unittest.loader._FailedTest.<module>, which no list names.
+failing = {getattr(test, "test_case", test).id() for test, _ in result.failures + result.errors}
+failing |= {test.id() for test in result.unexpectedSuccesses}
+for test_id in sorted(failing - listed):
+    print("UNLISTED FAILURE", test_id)
+for test_id in sorted(listed - failing):
+    print("LISTED BUT DID NOT FAIL", test_id)
 if result.testsRun == 0:
     print("no test ran: the file defines no unittest test case")
-sys.exit(0 if result.wasSuccessful() and result.testsRun > 0 else 1)
+ok = result.testsRun > 0 and failing == listed
+print("SUMMARY ran=%d listed_failures=%d skipped=%d verdict=%s" % (
+    result.testsRun, len(failing & listed), len(result.skipped), "ok" if ok else "bad"))
+sys.exit(0 if ok else 1)
 '
 
 list_names() { printf '%s' "$1" | sed -e '/^[[:space:]]*$/d' -e 's/|.*//'; }
-reason_of() { printf '%s' "$1" | awk -F'|' -v f="$2" '$1 == f { print $2; exit }'; }
+reason_of() { printf '%s' "$1" | awk -F'|' -v f="$2" '$1 == f && NF > 1 { print $NF; exit }'; }
+ids_of() { printf '%s' "$1" | awk -F'|' -v f="$2" '$1 == f { print $2; exit }'; }
 in_list() { list_names "$1" | grep -qxF -- "$2"; }
 
 class_of() {
   case "$1" in internal/*/testdata/*) echo archive; return ;; esac
-  if in_list "$XFAIL$MACOS_XFAIL" "$1"; then echo xfail
+  if in_list "$LISTED" "$1"; then echo listed
   elif in_list "$NORUN" "$1"; then echo norun
   elif in_list "$SERIAL" "$1"; then echo serial
   else echo run; fi
 }
 
-# --one FILE LOGDIR: run one file, print "rc<TAB>ran<TAB>skipped<TAB>seconds<TAB>file".
+# --one FILE LOGDIR: run one file, print
+# "rc<TAB>ran<TAB>listed failures<TAB>skipped<TAB>seconds<TAB>file".
 if [ "${1:-}" = "--one" ]; then
   file=$2
   if in_list "$SHARED_TMP" "$file"; then export TMPDIR=/tmp; fi
+  ids=$(ids_of "$LISTED" "$file")
   log="$3/$(printf '%s' "$file" | tr '/' '_').log"
   start=$(date +%s)
   rc=0
   if command -v timeout >/dev/null 2>&1; then
-    timeout -k 10 "$FILE_TIMEOUT" "$PYTHON" -I -B -c "$LAUNCH" "$file" >"$log" 2>&1 </dev/null || rc=$?
+    timeout -k 10 "$FILE_TIMEOUT" "$PYTHON" -I -B -c "$LAUNCH" "$file" "$ids" >"$log" 2>&1 </dev/null || rc=$?
   else
-    "$PYTHON" -I -B -c "$LAUNCH" "$file" >"$log" 2>&1 </dev/null || rc=$?
+    "$PYTHON" -I -B -c "$LAUNCH" "$file" "$ids" >"$log" 2>&1 </dev/null || rc=$?
   fi
   summary=$(grep -E '^SUMMARY ' "$log" | tail -n 1 || true)
   ran=$(printf '%s' "$summary" | sed -n 's/.*ran=\([0-9]*\).*/\1/p')
   skipped=$(printf '%s' "$summary" | sed -n 's/.*skipped=\([0-9]*\).*/\1/p')
-  printf '%s\t%s\t%s\t%s\t%s\n' "$rc" "${ran:-0}" "${skipped:-0}" "$(($(date +%s) - start))" "$file"
+  known=$(printf '%s' "$summary" | sed -n 's/.*listed_failures=\([0-9]*\).*/\1/p')
+  # Exit 0 alone is not a pass: the launcher must have reached its verdict.
+  case "$summary" in *verdict=ok) ;; *) [ "$rc" -ne 0 ] || rc=70 ;; esac
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$rc" "${ran:-0}" "${known:-0}" "${skipped:-0}" "$(($(date +%s) - start))" "$file"
   exit 0
 fi
 
@@ -140,16 +169,23 @@ if [ "${#FILES[@]}" -eq 0 ]; then echo "no Python test files found" >&2; exit 1;
 
 problems=()
 
-# The lists name only tracked test files, each once and in one list.
-for entry in $(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP"); do
+# The lists name only tracked test files, each once and in one list, with a
+# reason, and KNOWN_FAILURES and MACOS_ONLY entries name at least one test.
+while IFS='|' read -r entry ids reason extra; do
+  [ -n "$entry" ] || continue
+  if [ -z "$ids" ] || [ -z "$reason" ] || [ -n "$extra" ]; then
+    problems+=("entry must be path|test ids|reason: $entry")
+  fi
+done <<<"$KNOWN_FAILURES$MACOS_ONLY"
+for entry in $(list_names "$KNOWN_FAILURES$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP"); do
   if ! printf '%s\n' "${FILES[@]}" | grep -qxF -- "$entry"; then
     problems+=("listed file is not a tracked Python test file (remove the entry): $entry")
   fi
 done
-dup=$(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP" | LC_ALL=C sort | uniq -d)
+dup=$(list_names "$KNOWN_FAILURES$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP" | LC_ALL=C sort | uniq -d)
 if [ -n "$dup" ]; then problems+=("listed more than once: $(echo $dup)"); fi
-for entry in $(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP"); do
-  for list in "$XFAIL" "$MACOS_ONLY" "$NORUN" "$SERIAL" "$SHARED_TMP"; do
+for entry in $(list_names "$KNOWN_FAILURES$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP"); do
+  for list in "$KNOWN_FAILURES" "$MACOS_ONLY" "$NORUN" "$SERIAL" "$SHARED_TMP"; do
     if in_list "$list" "$entry" && [ -z "$(reason_of "$list" "$entry")" ]; then
       problems+=("entry has no reason: $entry")
     fi
@@ -171,12 +207,12 @@ trap 'chmod -R u+rwx "$logs" 2>/dev/null; rm -rf "$logs"' EXIT
 # those, start this script with TMPDIR set to a directory that has none (CI
 # uses the runner's own temporary directory).
 mkdir -m 700 "$logs/tmp"
-export PYTHON FILE_TIMEOUT LAUNCH SHARED_TMP TMPDIR="$logs/tmp"
+export PYTHON FILE_TIMEOUT TMPDIR="$logs/tmp"
 
 parallel=() serial=()
 for f in "${FILES[@]}"; do
   case "$(class_of "$f")" in
-    run | xfail) parallel+=("$f") ;;
+    run | listed) parallel+=("$f") ;;
     serial) serial+=("$f") ;;
   esac
 done
@@ -187,32 +223,28 @@ if [ "${#parallel[@]}" -gt 0 ]; then
 fi
 for f in ${serial[@]+"${serial[@]}"}; do bash "$0" --one "$f" "$logs" >>"$logs/results.tsv"; done
 
-files_passed=0 tests_ran=0 tests_skipped=0 xfailed=0
-printf '\n%-8s %5s %4s %5s  %s\n' result tests skip secs file
-while IFS=$'\t' read -r rc ran skipped secs file; do
-  class=$(class_of "$file")
-  show=0
-  if [ "$class" = xfail ]; then
-    if [ "$rc" -eq 0 ]; then
-      result=XPASS show=1
-      problems+=("expected to fail but passed (remove it from XFAIL or MACOS_ONLY): $file")
-    else
-      result=xfail xfailed=$((xfailed + 1))
-    fi
-  elif [ "$rc" -eq 0 ]; then
+files_passed=0 tests_ran=0 tests_skipped=0 files_listed=0 tests_listed=0
+printf '\n%-6s %5s %6s %4s %5s  %s\n' result tests listed skip secs file
+while IFS=$'\t' read -r rc ran known skipped secs file; do
+  if [ "$rc" -eq 0 ]; then
     result=ok files_passed=$((files_passed + 1))
     tests_ran=$((tests_ran + ran)) tests_skipped=$((tests_skipped + skipped))
+    if [ "$known" -gt 0 ]; then
+      files_listed=$((files_listed + 1)) tests_listed=$((tests_listed + known))
+    fi
   else
-    result=FAIL show=1
+    result=FAIL
     problems+=("failed (exit $rc): $file")
   fi
-  printf '%-8s %5s %4s %5s  %s\n' "$result" "$ran" "$skipped" "$secs" "$file"
-  if [ "$show" -eq 1 ]; then
+  printf '%-6s %5s %6s %4s %5s  %s\n' "$result" "$ran" "$known" "$skipped" "$secs" "$file"
+  if [ "$rc" -ne 0 ]; then
+    log="$logs/$(printf '%s' "$file" | tr '/' '_').log"
     echo "----- output of $file (last 80 lines) -----"
-    tail -n 80 "$logs/$(printf '%s' "$file" | tr '/' '_').log"
+    tail -n 80 "$log"
+    grep -E '^(UNLISTED FAILURE|LISTED BUT DID NOT FAIL) ' "$log" || true
     echo "-----"
   fi
-done < <(LC_ALL=C sort -t$'\t' -k5 "$logs/results.tsv")
+done < <(LC_ALL=C sort -t$'\t' -k6 "$logs/results.tsv")
 
 started=$(wc -l <"$logs/results.tsv" | tr -d ' ')
 expected=$((${#parallel[@]} + ${#serial[@]}))
@@ -221,17 +253,23 @@ if [ "$started" -ne "$expected" ]; then
 fi
 
 echo
-echo "Not counted as passed:"
+echo "Listed failing tests (every other test of these files passed):"
+for f in "${FILES[@]}"; do
+  if [ "$(class_of "$f")" = listed ]; then
+    printf '  %s: %s\n    %s\n' "$f" "$(reason_of "$LISTED" "$f")" "$(ids_of "$LISTED" "$f" | tr ',' '\n' | sed 's/^/    /' | sed '1s/^    //')"
+  fi
+done
+echo
+echo "Never started:"
 for f in "${FILES[@]}"; do
   case "$(class_of "$f")" in
     norun) printf '  norun    %s: %s\n' "$f" "$(reason_of "$NORUN" "$f")" ;;
-    xfail) printf '  xfail    %s: %s\n' "$f" "$(reason_of "$XFAIL$MACOS_ONLY" "$f")" ;;
     archive) printf '  archive  %s\n' "$f" ;;
   esac
 done
 
 echo
-echo "Python test files: ${#FILES[@]} tracked; $files_passed passed ($tests_ran tests, $tests_skipped skipped); $xfailed failed as listed."
+echo "Python test files: ${#FILES[@]} tracked; $files_passed passed ($tests_ran tests, of which $tests_skipped skipped and $tests_listed failed as listed, in $files_listed files)."
 if [ "${#problems[@]}" -gt 0 ]; then
   printf 'ERROR: %s\n' "${problems[@]}"
   exit 1
