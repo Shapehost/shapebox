@@ -550,10 +550,10 @@ lookup after a lost response.
   (`checkpoint_lifecycle_fence.go:40-111`) refuses whenever `persistent-checkpoints/` holds any
   entry. No path at the base gives a fenced owner "ordinary rules" unless it is a resumed checkpoint
   owner:
-  - `StopAuthorized` falls back to `stopCheckpointAuthorizedLocked` when fenced
-    (`persistent_shutdown.go:125-126`). That path requires a resume record for the operation
-    (`checkpoint_stop.go:58-60`) and refuses with `ErrProfileConflict` otherwise. W3″'s owner was its
-    create operation, which has no resume record;
+  - `StopAuthorized` falls back to `stopCheckpointAuthorizedLocked` only when the fence reports
+    checkpoint ownership (CKP-121, `persistent_shutdown.go:125-126`). That path requires a resume
+    record for the operation (`checkpoint_stop.go:58-60`) and refuses with `ErrProfileConflict`
+    otherwise. W3″'s owner was its create operation, which has no resume record;
   - the cold `Start`, `Stop`, `Delete`, restart and recovery paths refuse at the fence
     (`persistent.go:100`, `:292`; `persistent_delete.go:40`; `persistent_restart.go:253`;
     `persistent_recovery.go:122`);

@@ -268,3 +268,89 @@ func TestFleetAuthorizedStopFailsClosedWithoutCheckpointActivity(t *testing.T) {
 		}
 	}
 }
+
+// CKP-121 (rv1058 review): a journal the fence refuses as not private,
+// whether at its open or on the opened descriptor, is never reported as
+// checkpoint ownership.
+func TestCheckpointStopFenceRefusedJournalIsNotOwnership(t *testing.T) {
+	for _, afterOpen := range []bool{false, true} {
+		m, _, _ := checkpointStoppedReplayFixture(t)
+		ws := m.p.Workspace
+		if afterOpen {
+			checkpointJournalOpenedHook = func(d *os.File) { _ = d.Chmod(0o755) }
+			t.Cleanup(func() { checkpointJournalOpenedHook = nil })
+		} else if err := os.Chmod(filepath.Join(ws, checkpointJournalName), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		owned, err := checkpointStopFence(ws)
+		checkpointJournalOpenedHook = nil
+		if owned || !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatal("non-private journal reported as ownership", afterOpen, owned, err)
+		}
+	}
+}
+
+// CKP-121 (rv1058 review): an in-flight suspend (an intent with no settled
+// shape), alone or beside a settled abort, is checkpoint ownership: its
+// names are suspend names, but not a settled suspend's.
+func TestCheckpointStopFenceInFlightSuspendIsOwnership(t *testing.T) {
+	for _, extra := range []bool{false, true} {
+		m, _, _ := checkpointStoppedReplayFixture(t)
+		ws := m.p.Workspace
+		journal := filepath.Join(ws, checkpointJournalName)
+		entries, err := os.ReadDir(journal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if err = os.Remove(filepath.Join(journal, e.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+		names := []string{"a1b2c3d4e5f60718293a4b5c6d7e8f90" + suspendIntentSuffix}
+		if extra {
+			id := "b1b2c3d4e5f60718293a4b5c6d7e8f90"
+			names = append(names, id+suspendIntentSuffix, id+suspendAbortIntentSuffix, id+suspendAbortReceiptSuffix)
+		}
+		for _, n := range names {
+			if err = os.WriteFile(filepath.Join(journal, n), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		owned, err := checkpointStopFence(ws)
+		if !owned || !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatal("in-flight suspend not reported as ownership", extra, owned, err)
+		}
+	}
+}
+
+// CKP-121 (rv1058 review): the fleet opens no checkpoint activity for a
+// journal refused as not private, at its open or after it: with a done
+// context the stop fails closed with the fence's error, not as busy.
+func TestFleetAuthorizedStopFailsClosedBesideNonPrivateJournal(t *testing.T) {
+	for _, afterOpen := range []bool{false, true} {
+		f := fleetTestFixture(t)
+		v := fleetTestRoute(t, f, testID, testID)
+		ws := f.managers[testID].p.Workspace
+		journal := filepath.Join(ws, checkpointJournalName)
+		if err := os.Mkdir(journal, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(journal, "x.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if afterOpen {
+			checkpointJournalOpenedHook = func(d *os.File) { _ = d.Chmod(0o755) }
+			t.Cleanup(func() { checkpointJournalOpenedHook = nil })
+		} else if err := os.Chmod(journal, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		done, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := f.StopAuthorized(done, testID, v.CommandSHA256, strings.Repeat("9", 32))
+		checkpointJournalOpenedHook = nil
+		if !errors.Is(err, ErrRecoveryRequired) || errors.Is(err, ErrBusy) || len(f.checkpointActivities) != 0 {
+			t.Fatal("fleet stop beside a non-private journal", afterOpen, err)
+		}
+	}
+}
