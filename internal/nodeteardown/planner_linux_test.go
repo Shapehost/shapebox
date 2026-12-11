@@ -235,7 +235,7 @@ func TestPlanRefusesTamperedJournal(t *testing.T) {
 		"no journal":      {func(f *fixture) { os.RemoveAll(f.host(fxData + "/service-install")) }, RefusalNoInstallation},
 		"other host": {func(f *fixture) {
 			f.env.Facts = func(context.Context, serviceinstall.Plan) (HostFacts, error) {
-				return HostFacts{MachineIDHash: strings.Repeat("e", 64), BootID: fxBoot, Hostname: "x", MountID: "42"}, nil
+				return HostFacts{MachineIDHash: strings.Repeat("e", 64), BootID: fxBoot, Hostname: "x", MountID: "42", FilesystemUUID: fxFSUUID}, nil
 			}
 		}, RefusalHostChanged},
 		"data foreign owner": {func(f *fixture) { os.Chown(f.host(fxData), 1234, 0) }, RefusalUnsafeDataDirectory},

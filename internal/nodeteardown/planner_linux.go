@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
@@ -89,12 +90,13 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	if err != nil || !bootIDPattern.MatchString(facts.BootID) || facts.Hostname == "" || len(facts.Hostname) > 253 {
 		return empty, &Refusal{Reason: RefusalObservationFailed, Path: "host"}
 	}
-	s := ip.Snapshot
-	if facts.MachineIDHash != s.MachineIDHash || facts.MountID != s.MountID || uint64(dataStat.Dev) != s.DataDevice || dataStat.Ino != s.DataInode {
-		return empty, &Refusal{Reason: RefusalHostChanged}
+	host := Host{MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, Hostname: facts.Hostname, DataDir: data, DataDevice: uint64(dataStat.Dev), DataInode: dataStat.Ino, MountID: facts.MountID, FilesystemUUID: facts.FilesystemUUID}
+	// The install plan's snapshot may be of an earlier boot: its mount ID
+	// counts only in that boot (P3 of the R8 drill).
+	if err = hostRefusal(installer.CompareDataIdentity(ip.Snapshot.DataIdentity(), host.dataIdentity())); err != nil {
+		return empty, err
 	}
 	p.bootID = facts.BootID
-	host := Host{MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, Hostname: facts.Hostname, DataDir: data, DataDevice: uint64(dataStat.Dev), DataInode: dataStat.Ino, MountID: facts.MountID}
 	install, err := p.readJournal()
 	if err != nil {
 		return empty, err

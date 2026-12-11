@@ -9,11 +9,15 @@ import (
 )
 
 // HostFacts are the host observations the plan binds (§3.3 host).
+// FilesystemUUID is the DATA filesystem's superblock UUID; with the DATA
+// device and inode it identifies the filesystem across a reboot, when the
+// mount ID can change (installer.CompareDataIdentity).
 type HostFacts struct {
-	MachineIDHash string
-	BootID        string
-	Hostname      string
-	MountID       string
+	MachineIDHash  string
+	BootID         string
+	Hostname       string
+	MountID        string
+	FilesystemUUID string
 }
 
 // Environment is everything the planner observes. Production uses

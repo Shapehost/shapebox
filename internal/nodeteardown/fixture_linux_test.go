@@ -29,6 +29,7 @@ const (
 	fxBoot    = "01234567-89ab-cdef-0123-456789abcdef"
 	fxMachine = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 	fxNodeID  = "node-0123456789abcdef"
+	fxFSUUID  = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
 )
 
 type fixture struct {
@@ -83,7 +84,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 	created := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	p := serviceinstall.Plan{Version: 1, CreatedAt: created, Config: c, Agent: a, Account: serviceinstall.Account{Name: "shapebox", UID: serviceinstall.UID, GID: serviceinstall.GID, Home: "/nonexistent", Shell: "/usr/sbin/nologin"},
 		NodeConfig: serviceinstall.Pin{Path: c.Installer.NodeConfigFile, SHA256: sha(nc)}, ServerCA: serviceinstall.Pin{Path: "/etc/source/server.pem", SHA256: sha(f.server)}, NodeCA: serviceinstall.Pin{Path: "/etc/source/node.pem", SHA256: sha(f.nodeCA)}, HelperPreflight: serviceinstall.Pin{Path: c.HelperPreflightFile, SHA256: sha(pre)},
-		Snapshot: installer.Snapshot{Status: "PreflightPassed", ObservedAt: created, DataDir: fxData, MachineIDHash: fxMachine, MountID: "42", DataDevice: uint64(st.Dev), DataInode: st.Ino, Artifacts: []installer.ArtifactObservation{{Kind: a.Kind, Path: a.Path, SHA256: a.SHA256, SizeBytes: int64(len(f.agent))}}}}
+		Snapshot: installer.Snapshot{Status: "PreflightPassed", ObservedAt: created, DataDir: fxData, MachineIDHash: fxMachine, BootID: fxBoot, FilesystemUUID: fxFSUUID, MountID: "42", DataDevice: uint64(st.Dev), DataInode: st.Ino, Artifacts: []installer.ArtifactObservation{{Kind: a.Kind, Path: a.Path, SHA256: a.SHA256, SizeBytes: int64(len(f.agent))}}}}
 	if o.workspace {
 		prof, _ := json.Marshal(hostruntime.Profile{Version: 1, Workspace: fxData + "/runtime", CgroupRoot: hostruntime.DelegatedCgroupRoot})
 		f.profile = prof
@@ -104,7 +105,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 	}
 	f.env = Environment{Root: f.root, RootUID: 0, RootGID: 0, ServiceUID: serviceinstall.UID, ServiceGID: serviceinstall.GID,
 		Facts: func(context.Context, serviceinstall.Plan) (HostFacts, error) {
-			return HostFacts{MachineIDHash: fxMachine, BootID: fxBoot, Hostname: "td-host", MountID: "42"}, nil
+			return HostFacts{MachineIDHash: fxMachine, BootID: fxBoot, Hostname: "td-host", MountID: "42", FilesystemUUID: fxFSUUID}, nil
 		},
 		Units:      func(_ context.Context, u string) (serviceinstall.ServiceState, error) { return f.units[u], nil },
 		Mounts:     func() ([]string, error) { return f.mounts, nil },

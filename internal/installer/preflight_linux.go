@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"syscall"
+	"unsafe"
 )
 
 func openArtifact(path string) (*os.File, error) {
@@ -65,4 +66,34 @@ func storageStats(s syscall.Statfs_t) (uint64, string, error) {
 func cgroupV2() bool {
 	var s syscall.Statfs_t
 	return syscall.Statfs("/sys/fs/cgroup", &s) == nil && s.Type == 0x63677270
+}
+
+// fsIocGetFSUUID is FS_IOC_GETFSUUID, _IOR(0x15, 0, struct fsuuid2) with the
+// asm-generic ioctl encoding of amd64 and arm64 (Linux 6.5 and later).
+const fsIocGetFSUUID = 0x80111500
+
+// filesystemUUID returns the superblock UUID (for XFS the sb_uuid stored on
+// disk) of the filesystem holding the directory path, which must still be
+// the directory (device, inode) observed. The all-zero UUID is refused.
+func filesystemUUID(path string, device, inode uint64) (string, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return "", err
+	}
+	defer syscall.Close(fd)
+	var st syscall.Stat_t
+	if err = syscall.Fstat(fd, &st); err != nil {
+		return "", err
+	}
+	if uint64(st.Dev) != device || st.Ino != inode {
+		return "", errors.New("data directory changed during observation")
+	}
+	var out struct {
+		Len  uint8
+		UUID [16]byte
+	}
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), fsIocGetFSUUID, uintptr(unsafe.Pointer(&out))); e != 0 {
+		return "", e
+	}
+	return formatFSUUID(out.Len, out.UUID)
 }
