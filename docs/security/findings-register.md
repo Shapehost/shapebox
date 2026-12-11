@@ -88,28 +88,28 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **72** · medium: **277** · low: **328**
-- Status: open: **136** · needs-lab-evidence: **50** · accepted-risk-proposed: **1** · accepted-risk: **54** · fixed: **447**
-- Category: security: **160** · reliability: **270** · operability: **100** · test-infra: **158**
-- Found by review and fixed: **175**. Found by review and not yet fixed: **13**.
+- Severity (proposed): blocker: **11** · high: **74** · medium: **279** · low: **329**
+- Status: open: **137** · needs-lab-evidence: **50** · accepted-risk-proposed: **1** · accepted-risk: **54** · fixed: **451**
+- Category: security: **161** · reliability: **272** · operability: **101** · test-infra: **159**
+- Found by review and fixed: **176**. Found by review and not yet fixed: **14**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | accepted-risk | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 91 | 4 | 11 | 31 | 45 | 13 | 6 | 0 | 18 | 54 |
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 17 | 2 | 1 | 6 | 8 | 8 | 0 | 0 | 1 | 8 |
-| [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 41 | 1 | 6 | 22 | 12 | 16 | 2 | 0 | 4 | 19 |
+| [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 44 | 1 | 8 | 23 | 12 | 17 | 2 | 0 | 4 | 21 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 23 | 0 | 4 | 15 | 4 | 2 | 6 | 0 | 3 | 12 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 83 | 1 | 3 | 42 | 37 | 12 | 12 | 0 | 11 | 48 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 57 | 0 | 6 | 36 | 15 | 19 | 7 | 0 | 5 | 26 |
-| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 118 | 0 | 26 | 64 | 28 | 23 | 7 | 1 | 4 | 83 |
+| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 119 | 0 | 26 | 65 | 28 | 23 | 7 | 1 | 4 | 84 |
 | [AND](#and--m6-android) M6 Android | 9 | 0 | 3 | 2 | 4 | 2 | 2 | 0 | 1 | 4 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 40 | 3 | 11 | 18 | 8 | 14 | 3 | 0 | 3 | 20 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 57 | 0 | 0 | 22 | 35 | 17 | 4 | 0 | 4 | 32 |
-| [TST](#tst--test-infrastructure) Test infrastructure | 149 | 0 | 0 | 19 | 130 | 9 | 1 | 0 | 0 | 139 |
+| [TST](#tst--test-infrastructure) Test infrastructure | 150 | 0 | 0 | 19 | 131 | 9 | 1 | 0 | 0 | 140 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 1 | 0 | 0 | 0 | 2 |
-| **Total** | **688** | **11** | **72** | **277** | **328** | **136** | **50** | **1** | **54** | **447** |
+| **Total** | **693** | **11** | **74** | **279** | **329** | **137** | **50** | **1** | **54** | **451** |
 
-The counts above are generated from the rows at `bdcfebfd` by `python3 scripts/ci/register_counts.py --fix`; rows added or changed since then are not counted yet. So are each section's "N findings." line and the two counts under [Findings fixed during review](#findings-fixed-during-review). A PR that adds or changes rows never edits a generated count: the coordinator refreshes them in its own PRs ([scripts/ci/README.md](../../scripts/ci/README.md#register_countspy)).
+The counts above are generated from the rows at `37297167` by `python3 scripts/ci/register_counts.py --fix`; rows added or changed since then are not counted yet. So are each section's "N findings." line and the two counts under [Findings fixed during review](#findings-fixed-during-review). A PR that adds or changes rows never edits a generated count: the coordinator refreshes them in its own PRs ([scripts/ci/README.md](../../scripts/ci/README.md#register_countspy)).
 
 Most `fixed` rows are fixed in source with local tests only. The open security and reliability work is concentrated in installed-host evidence, durability and the human decisions below.
 
@@ -333,8 +333,8 @@ Still open:
 
 ## Findings fixed during review
 
-**175** register entries were found by a review pass and fixed before or at
-merge. Another 13 review-found entries are still open (listed
+**176** register entries were found by a review pass and fixed before or at
+merge. Another 14 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -658,7 +658,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### INS — M0/M1 hosts, install, enrollment, accounts and upgrade
 
-41 findings.
+44 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -893,7 +893,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### CKP — M5 checkpoints, recovery and reboot retirement
 
-118 findings.
+119 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -1146,7 +1146,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### TST — Test infrastructure
 
-149 findings.
+150 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
