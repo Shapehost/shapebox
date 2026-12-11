@@ -90,8 +90,8 @@ var localPathAllowed = map[string]map[string]int{
 	// The M3 browser executor and its validator, pinned by the SHA-256 rows of
 	// docs/runbooks/m3-loopback-origin.md; they name the Docker client of the
 	// Mac they ran on.
-	"scripts/lab/m3_browser_executor/executor.py":     {"home directory": 1},
-	"scripts/lab/m3_browser_executor/validate.py":     {"home directory": 2},
+	"scripts/lab/m3_browser_executor/executor.py": {"home directory": 1},
+	"scripts/lab/m3_browser_executor/validate.py": {"home directory": 2},
 	// The browser adapter's Playwright fallback path; its SHA-256 is in
 	// m3_browser_executor/stage.py, that runbook and the evidence source
 	// manifests of M1 to M5.
