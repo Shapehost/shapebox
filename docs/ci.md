@@ -98,7 +98,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `SHAPEBOX_TEST_DATABASE_URL`, found at run time (the job prints the list and fails if it is empty). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
-| `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 10 s (run [48736013800](https://github.com/Shapehost/shapebox/actions/runs/48736013800)) |
+| `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
 
 The hosted column is run [47680906258](https://github.com/Shapehost/shapebox/actions/runs/47680906258)
@@ -123,20 +123,27 @@ network after checkout and `actions/setup-python` (pinned by commit SHA; Python
 with the full history (`fetch-depth: 0`), `bash` and `openssl`.
 
 [`scripts/ci/python-tests.sh`](../scripts/ci/README.md#python-testssh) starts
-each file and prints one line per file. It fails when a file fails, when a file
-runs no test, when a listed file no longer exists and when a file listed as an
-expected failure passes, so its lists cannot go stale. A new test file needs no
-entry: it runs. On `179c63ee`, of 193 tracked
-files, 161 passed (1,978 tests, 74 of them skipped by their own preconditions)
-and 24 failed as listed.
+each file and prints one line per file. Known failures are listed per test, not
+per file: in a listed file the set of failing or erroring tests must be exactly
+the listed test ids. The script fails when any other test fails, when a file
+does not load, crashes, times out or runs no test, when a listed test passes
+and when a listed file no longer exists, so its lists cannot go stale and a
+listed file hides nothing. A new test file needs no entry: it runs. On `4c8ad0ff`, of 193
+tracked files, 185 ran and passed: 2,523 tests, of which 79 were skipped by
+their own preconditions and 34 failed as listed, in 24 files.
 
-| Not counted as passed | Why |
-| --- | --- |
-| `scripts/lab/test_m3_lab02_install.py`, `scripts/lab/test_m5_lab02_install.py` | Pinned M3 and M5 install records. They assert names that R8 renamed, so they fail by design; the script requires that they still fail |
-| 15 lab fixture tests (`test_checkpoint_ack_fixture.py` and the tests that reuse its `ArgumentTests`) | They expect the old host guard text `Wrong host or user`; `scripts/lab/lab_identity.py` raises another text. They fail on any host; the script requires that they still fail |
-| 7 tests of the operator Mac's tooling (`test_m3_lab02_fresh.py`, six `test_m5_*` files) | They assert that `/bin/bash` is 3.2 or run a script that reads modes with BSD `stat -f`. They pass on macOS only; on Linux the script requires that they fail |
-| `scripts/lab/test_local_snapshot_apt.py` | A root-only fixture script, not a unittest file; never started |
-| 7 files under `internal/m3teardown/testdata/` | Frozen copies of old installers that the Go tests read as data; never started |
+| Listed | Tests | Why |
+| --- | --- | --- |
+| `scripts/lab/test_m3_lab02_install.py`, `scripts/lab/test_m5_lab02_install.py` | 1 each | Pinned M3 and M5 install records. Each has one test that asserts a name R8 renamed, so it fails by design |
+| 15 lab fixture tests (`test_checkpoint_ack_fixture.py` and the tests that reuse its `ArgumentTests`) | 23 | They assert the old host guard text `Wrong host or user` and do not stub the SMBIOS UUID that `lab_identity.require_lab` reads first. That read fails for a non-root user on Linux and on macOS; as root the guard raises its new text. The files are recorded by digest in evidence source manifests under `docs/reports/evidence/`, so they are not edited |
+| 7 tests of the operator Mac's tooling (`test_m3_lab02_fresh.py`, six `test_m5_*` files) | 9 | They assert that `/bin/bash` is 3.2 or run a script that reads modes with BSD `stat -f`. On macOS every test of these files must pass; on Linux exactly the listed tests must fail |
+| `scripts/lab/test_local_snapshot_apt.py` | — | A root-only fixture script, not a unittest file; never started |
+| 7 files under `internal/m3teardown/testdata/` | — | Frozen copies of old installers that the Go tests read as data; never started |
+
+The script sets `umask 022` (the tests assert the modes of files they create)
+and unsets every `PYTHON*` variable except its own `PYTHON`: `-I` makes the
+interpreter that runs a test file ignore them, but tests start other
+interpreters without it.
 
 The job sets `TMPDIR` to the runner's own temporary directory: some tools under
 test refuse a directory with a world-writable ancestor, which `/tmp` is. One
@@ -207,7 +214,7 @@ otherwise add its name to `GUARD_PATTERN`.
 | `scripts/ci/privileged-transition-guard.sh` (CKP-108 D3, `TestTransitionSpawnGuardRefusalSettlesOnRealBoot`) | It needs `--privileged` (cgroup v2 delegation, a loop XFS mount) | A disposable privileged container (Colima or the lab privileged runner) |
 | `internal/hostruntime` `checkpoint_transition_validation_race_test.go` (`//go:build race`) | Only built with `-race` | Lab host |
 | `-race` | Not measured for this workflow; the race detector slows the already longest jobs (`checkpoint`, machines) several times over on a 2-vCPU runner. A later scheduled job could add it | Lab host, as in [development](development.md) |
-| The Python tests that `python-tests` lists as expected failures or never starts ([Python tests](#python-tests)) | Pinned records, a stale guard text, macOS-only operator tooling and one root-only fixture script | The operator Mac or the lab host |
+| The Python tests that `python-tests` lists as known failures, and the files it never starts ([Python tests](#python-tests)) | Pinned records, guard tests that do not stub the host identity, macOS-only operator tooling and one root-only fixture script | The operator Mac or the lab host |
 | Node tests (`*_test.mjs` under `scripts/lab` and `internal/httpapi`) and the tests under `tools/` | Out of scope: no hosted job starts Node | Lab host |
 | KVM, Firecracker, guest images, installed hosts, Android | Not available on hosted runners | Lab |
 

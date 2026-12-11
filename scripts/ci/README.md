@@ -46,17 +46,19 @@ scripts/ci/python-tests.sh --list     # each file and its class, nothing runs
 PYTHON=python3.12 JOBS=4 scripts/ci/python-tests.sh
 ```
 
-Each file starts as `python3 -I -B` (isolated mode, no `.pyc` files). Isolated mode drops the test's own directory from `sys.path`, and most tests import the module beside them, so the script adds that one directory and loads the file with `unittest`. That also runs the files that have no `unittest.main()`. A file that runs no test fails.
+Each file starts as `python3 -I -B` (isolated mode, no `.pyc` files). Isolated mode drops the test's own directory from `sys.path`, and most tests import the module beside them, so the script adds that one directory and loads the file with `unittest`. That also runs the files that have no `unittest.main()`. A file that runs no test fails. `-I` covers only the interpreter that runs the test file; tests start other interpreters without it, so the script unsets every `PYTHON*` variable except its own `PYTHON`. It also sets `umask 022`, because the tests assert the modes of files they create.
 
-A new test file needs no entry. The lists at the top of the script hold the exceptions, one `path|reason` per line:
+A new test file needs no entry. The lists at the top of the script hold the exceptions:
 
-- `XFAIL`: the file runs and must fail. When it passes, the script fails and names it, so the entry has to go.
-- `MACOS_ONLY`: tests of the operator Mac's tooling (bash 3.2, BSD `stat`). On macOS they run and must pass; elsewhere they are treated like `XFAIL`.
-- `NORUN`: never started (needs root, a host or the network).
-- `SERIAL`: runs alone after the parallel pass (timing tests).
-- `SHARED_TMP`: runs with `TMPDIR=/tmp` instead of the private directory below.
+- `KNOWN_FAILURES`, one `path|test ids|reason` per line (ids comma-separated, as `unittest` prints them: `module.Class.method`). The file runs, and the set of its failing or erroring tests must be exactly the listed ids. Another failing test, a file that does not load, a crash or a timeout fails the script; so does a listed test that passes, and then its id has to go.
+- `MACOS_ONLY`, same format: tests of the operator Mac's tooling (bash 3.2, BSD `stat`). On macOS every test of these files must pass; elsewhere exactly the listed tests must fail.
+- `NORUN`, `path|reason`: never started (needs root, a host or the network).
+- `SERIAL`, `path|reason`: runs alone after the parallel pass (timing tests).
+- `SHARED_TMP`, `path|reason`: runs with `TMPDIR=/tmp` instead of the private directory below.
 
-An entry that names no tracked test file, has no reason or appears twice also fails the script. Files under `internal/*/testdata/` are frozen copies that the Go tests read as data and are never started.
+An entry that names no tracked test file, has no reason, names no test where the format asks for one, or appears twice also fails the script. Files under `internal/*/testdata/` are frozen copies that the Go tests read as data and are never started.
+
+When a listed file fails, the output has one `UNLISTED FAILURE <id>` or `LISTED BUT DID NOT FAIL <id>` line per difference.
 
 The tests get a private temporary directory under `TMPDIR`. Some tools under test refuse a directory with a group- or world-writable ancestor, which `/tmp` is; start the script with `TMPDIR` set to a directory that has none (CI uses the runner's temporary directory, macOS already has one).
 
