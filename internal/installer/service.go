@@ -68,6 +68,8 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ` + nodeUnitOpenat2Note + `
+NoExecPaths=/ DATA_PATH/node-agent /tmp /var/tmp -/dev/shm
+ExecPaths=/opt/shapebox-node/releases/AGENT_SHA/node-agent
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -196,14 +198,27 @@ func safeUnitPath(path string) bool {
 //
 // This unit runs the agent as root with an empty capability bounding set and
 // NoNewPrivileges=yes, so the agent gains no privileges from set-user-ID
-// executables, and ProtectSystem=strict leaves it only DATA/node-agent (root
-// 0700), its private /tmp and /var/tmp and the nosuid API mounts such as
-// /dev/shm to write. Without the setting it can, however,
-// leave a set-user-ID-root executable in DATA/node-agent; that is reachable
-// by other accounts only if DATA itself is, so preflight and apply refuse a
-// DATA that is not root-owned with mode exactly 0700 (dataBoundary).
+// executables, and ProtectSystem=strict leaves it only DATA/node-agent, its
+// private /tmp and /var/tmp and /dev/shm to write. Without the setting it
+// can, however, make a set-user-ID-root file there. Layers that keep it from
+// giving anyone root:
+//   - by path: preflight and apply refuse a DATA that is not root-owned with
+//     mode exactly 0700 (dataBoundary), and the private /tmp and /var/tmp are
+//     below a root 0700 directory;
+//   - through a descriptor the agent passes out: NoNewPrivileges=yes makes
+//     systemd mount the unit's namespace nosuid, the kernel ignores set-ID
+//     bits on another mount namespace's mounts, and NoExecPaths= (/ and each
+//     writable mount, which "/" alone does not reach) refuses executing the
+//     file at all. ExecPaths= keeps the agent's own (static) binary
+//     executable; its run command executes nothing else.
+//
+// What remains: the agent is root without capabilities, so it can read every
+// root-owned file whose owner bits allow it (most of /etc and root's
+// owner-only secrets) and write what ProtectSystem= leaves it.
 const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
 # a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
-# its state only with openat2 (SEC-86). NoNewPrivileges=yes and the empty
-# capability bounding set keep the agent from gaining privileges, and
-# ProtectSystem=strict keeps it out of the rest of the file system.`
+# its state only with openat2 (SEC-86). The agent runs as root, so it could
+# make a set-user-ID-root file: NoExecPaths= (/ and each writable mount) with
+# ExecPaths= for its own binary keeps any file it writes from being executed,
+# by the agent or by another process it hands a descriptor to, and the
+# installer keeps DATA root 0700.`

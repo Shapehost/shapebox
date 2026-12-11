@@ -6,14 +6,17 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -43,6 +46,7 @@ const (
 	ins42ProbeEnv    = "SHAPEBOX_INS42_OPENAT2_PROBE"
 	ins42ProbeWrite  = "SHAPEBOX_INS42_OPENAT2_WRITE_DIR"
 	ins42ProbeMarker = "INS42-PROBE "
+	ins42FdpassAddr  = "SHAPEBOX_INS42_FDPASS_ADDR"
 )
 
 // ins42NonSandboxKeys are the [Service] keys not passed to systemd-run: the
@@ -67,11 +71,19 @@ func requireDisposableSystemd(t *testing.T) {
 	}
 }
 
-// TestINS42Openat2Probe is the probe the transient units run; it does
-// nothing in an ordinary test run.
+// TestINS42Openat2Probe is the probe the transient units run (and the
+// unprivileged receiver of TestNodeUnitsForbidExecOfWrittenFiles); it does
+// nothing in an ordinary test run. Modes, by SHAPEBOX_INS42_OPENAT2_PROBE:
+// "1" the openat2 probe, "send" and "recv" the descriptor-passing pair.
 func TestINS42Openat2Probe(t *testing.T) {
-	if os.Getenv(ins42ProbeEnv) != "1" {
-		t.Skip("probe only, run by TestShippedUnitSandboxesAllowOpenat2")
+	switch os.Getenv(ins42ProbeEnv) {
+	case "1":
+	case "send":
+		ins42Send()
+	case "recv":
+		ins42Recv()
+	default:
+		t.Skip("probe only, run by the INS-42 systemd tests")
 	}
 	how := func(flags int, mode uint32) *unix.OpenHow {
 		return &unix.OpenHow{Flags: uint64(flags | unix.O_NOFOLLOW | unix.O_CLOEXEC), Mode: uint64(mode), Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS}
@@ -103,6 +115,115 @@ func TestINS42Openat2Probe(t *testing.T) {
 		report("create", fd, e)
 	}
 	os.Exit(0) // no test framework output in the unit's stdout
+}
+
+// ins42Send runs inside a node unit's sandbox as the agent would: it writes a
+// copy of /usr/bin/id into SHAPEBOX_INS42_OPENAT2_WRITE_DIR (or a memfd for
+// "memfd"), makes it set-user-ID, reopens it read-only and passes that
+// descriptor over the abstract unix socket SHAPEBOX_INS42_FDPASS_ADDR.
+func ins42Send() {
+	fail := func(step string, e error) {
+		fmt.Printf("%ssend %s %v\n", ins42ProbeMarker, step, e)
+		os.Exit(0)
+	}
+	content, e := os.ReadFile("/usr/bin/id")
+	if e != nil {
+		fail("read-id", e)
+	}
+	var f *os.File
+	if dir := os.Getenv(ins42ProbeWrite); dir == "memfd" {
+		fd, e := unix.MemfdCreate("ins42", 0)
+		if e != nil {
+			fail("memfd_create", e)
+		}
+		w := os.NewFile(uintptr(fd), "memfd")
+		if _, e = w.Write(content); e != nil {
+			fail("write", e)
+		}
+		if e = unix.Fchmod(fd, 0o4755); e != nil {
+			fail("fchmod", e)
+		}
+		// A read-only reopen, so the receiver's exec is not ETXTBSY.
+		if f, e = os.Open(fmt.Sprintf("/proc/self/fd/%d", fd)); e != nil {
+			fail("reopen", e)
+		}
+		w.Close()
+	} else {
+		path := filepath.Join(dir, "ins42-suid")
+		os.Remove(path)
+		if e = os.WriteFile(path, content, 0o755); e != nil {
+			fail("write", e)
+		}
+		if e = unix.Chmod(path, 0o4755); e != nil {
+			fail("chmod", e)
+		}
+		if f, e = os.Open(path); e != nil {
+			fail("open", e)
+		}
+	}
+	c, e := net.DialUnix("unix", nil, &net.UnixAddr{Name: "@" + os.Getenv(ins42FdpassAddr), Net: "unix"})
+	if e != nil {
+		fail("dial", e)
+	}
+	if _, _, e = c.WriteMsgUnix([]byte("x"), unix.UnixRights(int(f.Fd())), nil); e != nil {
+		fail("sendmsg", e)
+	}
+	fmt.Printf("%ssend ok %s\n", ins42ProbeMarker, ins42Describe(f))
+	os.Exit(0)
+}
+
+// ins42Describe is the descriptor's mode and its mount's options, from the
+// sender's view: the test log records what the receiver was handed.
+func ins42Describe(f *os.File) string {
+	var st unix.Stat_t
+	if unix.Fstat(int(f.Fd()), &st) != nil {
+		return "fstat-failed"
+	}
+	info, _ := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", f.Fd()))
+	mnt := ""
+	for _, l := range strings.Split(string(info), "\n") {
+		if v, ok := strings.CutPrefix(l, "mnt_id:"); ok {
+			mnt = strings.TrimSpace(v)
+		}
+	}
+	opts := "?"
+	mi, _ := os.ReadFile("/proc/self/mountinfo")
+	for _, l := range strings.Split(string(mi), "\n") {
+		if f := strings.Fields(l); len(f) > 5 && f[0] == mnt {
+			opts = f[4] + " " + f[5]
+		}
+	}
+	return fmt.Sprintf("mode=%o uid=%d mount=%q", st.Mode&0o7777, st.Uid, opts)
+}
+
+// ins42Recv runs outside every unit as nobody: it receives one descriptor and
+// executes it. The exec answer (an errno) or id's output is the result.
+func ins42Recv() {
+	l, e := net.ListenUnix("unix", &net.UnixAddr{Name: "@" + os.Getenv(ins42FdpassAddr), Net: "unix"})
+	if e != nil {
+		fmt.Printf("%srecv listen %v\n", ins42ProbeMarker, e)
+		os.Exit(0)
+	}
+	fmt.Printf("%srecv listening\n", ins42ProbeMarker)
+	c, e := l.AcceptUnix()
+	if e != nil {
+		os.Exit(0)
+	}
+	oob := make([]byte, 64)
+	_, n, _, _, e := c.ReadMsgUnix(make([]byte, 8), oob)
+	msgs, _ := unix.ParseSocketControlMessage(oob[:n])
+	if e != nil || len(msgs) != 1 {
+		fmt.Printf("%srecv no-fd %v\n", ins42ProbeMarker, e)
+		os.Exit(0)
+	}
+	fds, e := unix.ParseUnixRights(&msgs[0])
+	if e != nil || len(fds) != 1 {
+		fmt.Printf("%srecv no-fd %v\n", ins42ProbeMarker, e)
+		os.Exit(0)
+	}
+	e = unix.Exec(fmt.Sprintf("/proc/self/fd/%d", fds[0]), []string{"id"}, nil)
+	fmt.Printf("%srecv exec %s\n", ins42ProbeMarker, unix.ErrnoName(e.(unix.Errno)))
+	os.Exit(0)
 }
 
 type ins42Case struct {
@@ -189,6 +310,11 @@ func TestShippedUnitSandboxesAllowOpenat2(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { os.RemoveAll("/var/lib/shapebox-backup") })
+	// The probe runs at each unit's own ExecStart path: the node units allow
+	// executing nothing else (NoExecPaths=/, ExecPaths=).
+	for _, c := range cases {
+		installAt(t, unitExecPath(t, c.unit), probe)
+	}
 
 	for i, c := range cases {
 		t.Run(c.unit.name, func(t *testing.T) {
@@ -201,29 +327,8 @@ func TestShippedUnitSandboxesAllowOpenat2(t *testing.T) {
 			if c.writeDir != "" {
 				args = append(args, "-E", ins42ProbeWrite+"="+c.writeDir)
 			}
-			for _, d := range parseUnit(c.unit.text) {
-				if d.section != "[Service]" || ins42NonSandboxKeys[d.key] {
-					continue
-				}
-				// systemd refuses a unit whose User= or Group= does not
-				// resolve (exit 217/216), numeric IDs included.
-				var missing error
-				switch _, numeric := strconv.Atoi(d.value); {
-				case d.key == "User" && numeric == nil:
-					_, missing = user.LookupId(d.value)
-				case d.key == "User":
-					_, missing = user.Lookup(d.value)
-				case d.key == "Group" && numeric == nil:
-					_, missing = user.LookupGroupId(d.value)
-				case d.key == "Group":
-					_, missing = user.LookupGroup(d.value)
-				}
-				if missing != nil {
-					t.Fatalf("the fixture lacks the %s %s the unit runs as (provision UID/GID 61002 and shapebox-cp): %v", d.key, d.value, missing)
-				}
-				args = append(args, "-p", d.key+"="+d.value)
-			}
-			args = append(args, probe, "-test.run=^TestINS42Openat2Probe$")
+			args = append(args, unitSandboxProperties(t, c.unit)...)
+			args = append(args, unitExecPath(t, c.unit), "-test.run=^TestINS42Openat2Probe$")
 			cmd := exec.CommandContext(ctx, "systemd-run", args...)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
@@ -257,6 +362,77 @@ func TestShippedUnitSandboxesAllowOpenat2(t *testing.T) {
 	}
 }
 
+// unitSandboxProperties is the unit's [Service] section as systemd-run
+// properties, without ins42NonSandboxKeys.
+func unitSandboxProperties(t *testing.T, u shippedUnit) []string {
+	t.Helper()
+	var args []string
+	for _, d := range parseUnit(u.text) {
+		if d.section != "[Service]" || ins42NonSandboxKeys[d.key] {
+			continue
+		}
+		// systemd refuses a unit whose User= or Group= does not resolve
+		// (exit 217/216), numeric IDs included.
+		var missing error
+		switch _, numeric := strconv.Atoi(d.value); {
+		case d.key == "User" && numeric == nil:
+			_, missing = user.LookupId(d.value)
+		case d.key == "User":
+			_, missing = user.Lookup(d.value)
+		case d.key == "Group" && numeric == nil:
+			_, missing = user.LookupGroupId(d.value)
+		case d.key == "Group":
+			_, missing = user.LookupGroup(d.value)
+		}
+		if missing != nil {
+			t.Fatalf("the fixture lacks the %s %s the unit runs as (provision UID/GID 61002 and shapebox-cp): %v", d.key, d.value, missing)
+		}
+		args = append(args, "-p", d.key+"="+d.value)
+	}
+	return args
+}
+
+// unitExecPath is the absolute executable of the unit's ExecStart.
+func unitExecPath(t *testing.T, u shippedUnit) string {
+	t.Helper()
+	for _, d := range parseUnit(u.text) {
+		if d.section == "[Service]" && d.key == "ExecStart" {
+			return strings.Fields(strings.TrimLeft(d.value, "-+!@:"))[0]
+		}
+	}
+	t.Fatalf("%s has no ExecStart", u.name)
+	return ""
+}
+
+// installAt copies from to path (0755, parents 0755) unless a previous call
+// installed it already; it refuses to replace anything it did not create and
+// removes what it created at cleanup.
+func installAt(t *testing.T, path, from string) {
+	t.Helper()
+	if installed[path] {
+		return
+	}
+	if _, e := os.Lstat(path); e == nil {
+		t.Fatalf("%s exists: not a disposable fixture", path)
+	}
+	top := path
+	for {
+		parent := filepath.Dir(top)
+		if _, e := os.Lstat(parent); e == nil {
+			break
+		}
+		top = parent
+	}
+	if e := os.MkdirAll(filepath.Dir(path), 0755); e != nil {
+		t.Fatal(e)
+	}
+	copyFile(t, from, path)
+	installed[path] = true
+	t.Cleanup(func() { delete(installed, path); os.RemoveAll(top) })
+}
+
+var installed = map[string]bool{}
+
 func ins42Mkdir(t *testing.T, path string, mode os.FileMode, uid, gid int) {
 	t.Helper()
 	if e := os.Mkdir(path, mode); e != nil {
@@ -276,7 +452,12 @@ func copyExecutable(t *testing.T, to string) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	in, e := os.Open(self)
+	copyFile(t, self, to)
+}
+
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	in, e := os.Open(from)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -293,5 +474,266 @@ func copyExecutable(t *testing.T, to string) {
 	}
 	if e = os.Chmod(to, 0755); e != nil {
 		t.Fatal(e)
+	}
+}
+
+// ins42NodeUnits renders both node-agent units for data with the agent
+// digest sha: the split-service unit and the inventory-agent unit, each with
+// its writable state directory as the unit sees it.
+func ins42NodeUnits(t *testing.T, data, sha string) []ins42Case {
+	t.Helper()
+	p := fixturePlan()
+	p.Config.Installer.DataDir = data
+	p.Agent.SHA256 = sha
+	p = sealFixture(p)
+	legacy, e := installer.NodeUnit(installer.ApplyPlan{Version: 2, Agent: installer.Artifact{Kind: "node-agent", SHA256: sha}, Config: installer.Config{DataDir: data}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	return []ins42Case{
+		{unit: shippedUnit{"serviceinstall-node", p.NodeUnit}, writeDir: "/var/lib/shapebox-node"},
+		{unit: shippedUnit{"installer-node", string(legacy)}, writeDir: data + "/node-agent"},
+	}
+}
+
+// ins42Dirs makes the state directories ins42NodeUnits names, as the
+// installers do: DATA root 0700, DATA/service-agent 61002 0700 bound at
+// /var/lib/shapebox-node (root 0700), DATA/node-agent root 0700.
+func ins42Dirs(t *testing.T, tag string) string {
+	t.Helper()
+	data := "/var/lib/shapebox-ins42-" + tag
+	ins42Mkdir(t, data, 0700, 0, 0)
+	ins42Mkdir(t, data+"/service-agent", 0700, int(UID), int(GID))
+	ins42Mkdir(t, data+"/node-agent", 0700, 0, 0)
+	ins42Mkdir(t, "/var/lib/shapebox-node", 0700, 0, 0)
+	t.Cleanup(func() { os.RemoveAll(data); os.Remove("/var/lib/shapebox-node") })
+	return data
+}
+
+func ins42Tag() string {
+	b := make([]byte, 4)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// withoutExecRestriction is the unit without its NoExecPaths= and ExecPaths=
+// lines: the control that shows those lines are what block the exec.
+func withoutExecRestriction(t *testing.T, u shippedUnit) shippedUnit {
+	t.Helper()
+	var kept []string
+	removed := 0
+	for _, line := range strings.Split(u.text, "\n") {
+		if strings.HasPrefix(line, "NoExecPaths=") || strings.HasPrefix(line, "ExecPaths=") {
+			removed++
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if removed != 2 {
+		t.Fatalf("%s: want one NoExecPaths= and one ExecPaths= line, removed %d", u.name, removed)
+	}
+	return shippedUnit{u.name + "-without-noexec", strings.Join(kept, "\n")}
+}
+
+// withoutNoNewPrivileges also drops NoNewPrivileges=yes, which makes systemd
+// mount every file system of the unit's namespace nosuid (unless SELinux is
+// in use). Even then the passed file gives no euid: the kernel ignores set-ID
+// bits of a file on a mount of another mount namespace (mnt_may_suid). The
+// control records that, so NoExecPaths= is a third layer, not the only one.
+func withoutNoNewPrivileges(t *testing.T, u shippedUnit) shippedUnit {
+	t.Helper()
+	if strings.Count(u.text, "\nNoNewPrivileges=yes\n") != 1 {
+		t.Fatalf("%s: want one NoNewPrivileges=yes", u.name)
+	}
+	return shippedUnit{u.name + "-or-nnp", strings.Replace(u.text, "\nNoNewPrivileges=yes\n", "\n", 1)}
+}
+
+// INS-42 review: without RestrictSUIDSGID= the agent can make a set-user-ID
+// file (root-owned under the inventory agent). DATA root 0700 stops another
+// account from reaching it by path; this checks the other way out, an open
+// descriptor passed to another process that executes /proc/self/fd/N. Under
+// each node unit's exact sandbox the probe writes a set-user-ID copy of id in
+// every place it can write (its state directory, its private /tmp and
+// /var/tmp, /dev/shm, /dev, a memfd) and passes it to nobody outside the
+// unit, who executes it.
+//
+//   - With the unit's NoExecPaths= the exec fails with EACCES in every
+//     file-system place the agent can write (a memfd is not a mount, so it
+//     can still run, as nobody).
+//   - Without NoExecPaths= the exec runs (the setting is what refuses it),
+//     but still as nobody: NoNewPrivileges= mounts the namespace nosuid, and
+//     without that too the kernel ignores set-ID bits on another mount
+//     namespace's mount.
+//   - The same probe run as root outside any unit does give nobody euid 0,
+//     so the fixture would see a gain.
+//
+// In no case may nobody gain the file owner's euid.
+func TestNodeUnitsForbidExecOfWrittenFiles(t *testing.T) {
+	requireDisposableSystemd(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	tag := ins42Tag()
+	probeDir := "/opt/shapebox-ins42-" + tag
+	ins42Mkdir(t, probeDir, 0755, 0, 0)
+	t.Cleanup(func() { os.RemoveAll(probeDir) })
+	probe := filepath.Join(probeDir, "probe")
+	copyExecutable(t, probe)
+	data := ins42Dirs(t, tag)
+	var cases []ins42Case
+	for _, c := range ins42NodeUnits(t, data, strings.Repeat("a", 64)) {
+		open := withoutExecRestriction(t, c.unit)
+		cases = append(cases, c, ins42Case{unit: open, writeDir: c.writeDir}, ins42Case{unit: withoutNoNewPrivileges(t, open), writeDir: c.writeDir})
+	}
+	// The positive control: the same sender as root in this namespace.
+	if r := ins42FdPass(ctx, t, probe, nil, data, "ins42-"+tag+"-host", ""); r != "euid=0" {
+		t.Fatalf("host-namespace control: want nobody to gain euid 0 from a root set-user-ID file, have %q: the fixture cannot see a gain", r)
+	}
+	n := 0
+	for _, c := range cases {
+		installAt(t, unitExecPath(t, c.unit), probe)
+		restricted := !strings.Contains(c.unit.name, "-without-noexec")
+		nnp := !strings.HasSuffix(c.unit.name, "-or-nnp")
+		for _, dir := range []string{c.writeDir, "/tmp", "/var/tmp", "/dev/shm", "/dev", "memfd"} {
+			n++
+			name := c.unit.name + "/" + strings.ReplaceAll(strings.Trim(dir, "/"), "/", "_")
+			t.Run(name, func(t *testing.T) {
+				addr := fmt.Sprintf("ins42-%s-%d", tag, n)
+				result := ins42FdPass(ctx, t, probe, &c.unit, dir, addr, fmt.Sprintf("shapebox-ins42-%s-x%d", tag, n))
+				t.Logf("%s: %s", name, result)
+				switch {
+				case strings.HasPrefix(result, "euid="):
+					t.Fatalf("%s: nobody executed the agent's set-user-ID file and gained %s", name, result)
+				case restricted && dir != "memfd" && result != "exec EACCES" && !strings.HasPrefix(result, "send write"):
+					t.Errorf("%s: want the exec refused with EACCES (noexec), or no way to write there, have %q", name, result)
+				case !restricted && nnp && (dir == c.writeDir || dir == "/tmp" || dir == "/var/tmp") && result != "noeuid":
+					t.Errorf("%s: the control without NoExecPaths= should let nobody execute the file, have %q: the fixture cannot see what the setting blocks", name, result)
+				}
+			})
+		}
+	}
+}
+
+// ins42FdPass starts the receiver as nobody, runs the sender in u's sandbox
+// (or, for a nil u, directly as root in this namespace) and returns the
+// receiver's result: "exec ERRNO", "euid=N" when id ran with another
+// effective UID, "noeuid" when it ran without one, or the sender's failure
+// ("send STEP ERROR").
+func ins42FdPass(ctx context.Context, t *testing.T, probe string, u *shippedUnit, dir, addr, unitName string) string {
+	t.Helper()
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	recv := exec.CommandContext(rctx, probe, "-test.run=^TestINS42Openat2Probe$")
+	recv.Env = []string{ins42ProbeEnv + "=recv", ins42FdpassAddr + "=" + addr}
+	recv.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534, Groups: []uint32{}}}
+	out, e := recv.StdoutPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = recv.Start(); e != nil {
+		t.Fatal(e)
+	}
+	lines := make(chan string, 16)
+	go func() {
+		b, _ := io.ReadAll(out)
+		for _, l := range strings.Split(string(b), "\n") {
+			lines <- l
+		}
+		close(lines)
+	}()
+	// Wait until the receiver's abstract socket is listening.
+	for i := 0; i < 100; i++ {
+		if b, _ := os.ReadFile("/proc/net/unix"); strings.Contains(string(b), "@"+addr+"\n") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var send *exec.Cmd
+	if u == nil {
+		send = exec.CommandContext(ctx, probe, "-test.run=^TestINS42Openat2Probe$")
+		send.Env = []string{ins42ProbeEnv + "=send", ins42ProbeWrite + "=" + dir, ins42FdpassAddr + "=" + addr}
+	} else {
+		args := []string{"--wait", "--pipe", "--quiet", "--collect", "--unit", unitName, "-p", "Type=exec",
+			"-E", ins42ProbeEnv + "=send", "-E", ins42ProbeWrite + "=" + dir, "-E", ins42FdpassAddr + "=" + addr}
+		args = append(args, unitSandboxProperties(t, *u)...)
+		args = append(args, unitExecPath(t, *u), "-test.run=^TestINS42Openat2Probe$")
+		send = exec.CommandContext(ctx, "systemd-run", args...)
+	}
+	sent, e := send.CombinedOutput()
+	if e != nil {
+		t.Fatalf("%v: %v\n%s", send.Args, e, sent)
+	}
+	for _, l := range strings.Split(string(sent), "\n") {
+		if strings.HasPrefix(l, ins42ProbeMarker+"send ok") {
+			t.Log(strings.TrimPrefix(l, ins42ProbeMarker))
+		}
+	}
+	if !strings.Contains(string(sent), ins42ProbeMarker+"send ok") {
+		recv.Process.Kill()
+		recv.Wait()
+		for _, l := range strings.Split(string(sent), "\n") {
+			if rest, ok := strings.CutPrefix(l, ins42ProbeMarker); ok {
+				return rest
+			}
+		}
+		return "send no-result " + string(sent)
+	}
+	recv.Wait()
+	result := ""
+	for l := range lines {
+		if rest, ok := strings.CutPrefix(l, ins42ProbeMarker+"recv "); ok && rest != "listening" {
+			result = rest
+		}
+		if strings.HasPrefix(l, "uid=") {
+			result = "noeuid"
+			for _, f := range strings.Fields(l) {
+				if v, ok := strings.CutPrefix(f, "euid="); ok {
+					result = "euid=" + strings.SplitN(v, "(", 2)[0]
+				}
+			}
+		}
+	}
+	return result
+}
+
+// The agent's own ExecStart still runs under NoExecPaths=/ and ExecPaths=:
+// the real node-agent, at the unit's ExecStart path with the unit's argv and
+// sandbox, gets as far as its configuration (no credentials here), exits 1
+// with its own error and never fails to execute (203/EXEC). The binary is
+// SHAPEBOX_INS42_NODE_AGENT, or built from ../../cmd/node-agent.
+func TestNodeUnitsRunTheAgentExecStart(t *testing.T) {
+	requireDisposableSystemd(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	agent := os.Getenv("SHAPEBOX_INS42_NODE_AGENT")
+	if agent == "" {
+		agent = filepath.Join(t.TempDir(), "node-agent")
+		build := exec.CommandContext(ctx, "go", "build", "-o", agent, "../../cmd/node-agent")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if b, e := build.CombinedOutput(); e != nil {
+			t.Fatalf("build node-agent (or set SHAPEBOX_INS42_NODE_AGENT): %v\n%s", e, b)
+		}
+	}
+	tag := ins42Tag()
+	data := ins42Dirs(t, tag)
+	for i, c := range ins42NodeUnits(t, data, strings.Repeat("e", 64)) {
+		t.Run(c.unit.name, func(t *testing.T) {
+			exe := unitExecPath(t, c.unit)
+			installAt(t, exe, agent)
+			var argv []string
+			for _, d := range parseUnit(c.unit.text) {
+				if d.section == "[Service]" && d.key == "ExecStart" {
+					argv = strings.Fields(d.value)
+				}
+			}
+			args := []string{"--wait", "--pipe", "--collect", "--unit", fmt.Sprintf("shapebox-ins42-%s-agent%d", tag, i), "-p", "Type=exec"}
+			args = append(args, unitSandboxProperties(t, c.unit)...)
+			args = append(args, argv...)
+			out, e := exec.CommandContext(ctx, "systemd-run", args...).CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(e, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), "node agent failed: invalid node configuration") {
+				t.Fatalf("%s: want the agent itself to run and refuse the missing configuration (exit 1), have %v\n%s", c.unit.name, e, out)
+			}
+			t.Logf("%s: %s exited 1: %s", c.unit.name, exe, strings.TrimSpace(string(out)))
+		})
 	}
 }

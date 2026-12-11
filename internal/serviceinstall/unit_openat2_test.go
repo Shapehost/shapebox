@@ -161,7 +161,10 @@ func unitBinaryOpenat2Lookup(t *testing.T, u shippedUnit) string {
 
 // Dropping RestrictSUIDSGID= must leave every other hardening line of both
 // node-agent units in place, and the unit itself says why the setting is
-// absent.
+// absent. In its place both units forbid executing anything but the agent's
+// own binary (NoExecPaths= / and every writable mount, ExecPaths= the
+// ExecStart executable), so a set-ID file the agent writes cannot be
+// executed, even through a passed descriptor.
 func TestNodeAgentUnitsKeepOtherHardening(t *testing.T) {
 	want := map[string]string{
 		"UMask": "0077", "NoNewPrivileges": "yes", "ProtectSystem": "strict", "ProtectHome": "yes",
@@ -187,20 +190,49 @@ func TestNodeAgentUnitsKeepOtherHardening(t *testing.T) {
 		if _, ok := got["RestrictSUIDSGID"]; ok {
 			t.Errorf("%s sets RestrictSUIDSGID= (INS-42)", u.name)
 		}
+		exec := strings.Fields(got["ExecStart"][0])[0]
+		if len(got["ReadWritePaths"]) != 1 {
+			t.Fatalf("%s: want one ReadWritePaths=, have %q", u.name, got["ReadWritePaths"])
+		}
+		noexec := nodeUnitNoExecPaths(got["ReadWritePaths"][0])
+		if len(got["NoExecPaths"]) != 1 || got["NoExecPaths"][0] != noexec || len(got["ExecPaths"]) != 1 || got["ExecPaths"][0] != exec {
+			t.Errorf("%s: want exactly NoExecPaths=%s and ExecPaths=%s, have %q and %q", u.name, noexec, exec, got["NoExecPaths"], got["ExecPaths"])
+		}
 		if strings.Count(u.text, "\n# RestrictSUIDSGID= is deliberately absent (INS-42)") != 1 {
 			t.Errorf("%s lost its INS-42 comment", u.name)
 		}
 	}
 }
 
+// nodeUnitNoExecPaths is the NoExecPaths= of a node unit whose writable state
+// directory is state: "/" alone does not reach the separate mounts systemd
+// makes for the state directory and the private /tmp and /var/tmp, so each
+// is listed (/dev/shm only if the namespace has one).
+func nodeUnitNoExecPaths(state string) string {
+	return "/ " + state + " /tmp /var/tmp -/dev/shm"
+}
+
+// ins42NodeUnitLines is what INS-42 put where a split-service node unit had
+// RestrictSUIDSGID=yes: the comment and the exec restriction to binary.
+func ins42NodeUnitLines(binary string) string {
+	return "\n" + nodeUnitOpenat2Note + "\nNoExecPaths=" + nodeUnitNoExecPaths("/var/lib/shapebox-node") + "\nExecPaths=" + binary + "\n"
+}
+
 // preINS42NodeUnit is a split-service node unit as installers before INS-42
-// rendered it: RestrictSUIDSGID=yes where the comment now stands.
+// rendered it: RestrictSUIDSGID=yes where the comment and the exec
+// restriction now stand.
 func preINS42NodeUnit(t *testing.T, unit string) string {
 	t.Helper()
-	if strings.Count(unit, "\n"+nodeUnitOpenat2Note+"\n") != 1 {
+	lines := ""
+	for _, d := range parseUnit(unit) {
+		if d.key == "ExecStart" {
+			lines = ins42NodeUnitLines(strings.Fields(d.value)[0])
+		}
+	}
+	if lines == "" || strings.Count(unit, lines) != 1 {
 		t.Fatal("not a current node unit")
 	}
-	return strings.Replace(unit, "\n"+nodeUnitOpenat2Note+"\n", "\nRestrictSUIDSGID=yes\n", 1)
+	return strings.Replace(unit, lines, "\nRestrictSUIDSGID=yes\n", 1)
 }
 
 // The deterministic fixtures of retirement_policy_test.go as the installer

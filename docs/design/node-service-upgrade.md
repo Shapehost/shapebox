@@ -90,7 +90,7 @@ pins every input by SHA-256, observes the host and runs the upgrade preflight
 (`internal/serviceinstall/plan.go:121-231`). The digest covers the whole plan
 (`internal/serviceinstall/plan.go:228`). The single executable is installed content-addressed at
 `/opt/shapebox-services/releases/<sha256>/node-agent`, and both units name it
-(`internal/serviceinstall/units.go:11`, `:23`, `:73`). The forwarding unit names it too
+(`internal/serviceinstall/units.go:11`, `:23`, `:75`). The forwarding unit names it too
 (`internal/serviceinstall/forwarding.go:111`).
 
 `Apply` (`internal/serviceinstall/apply.go:108-285`):
@@ -202,7 +202,7 @@ one same-boot transition on installed lab02 services:
      preflight self-pin rule and a new envelope binding. It would only save a helper restart
      that a drain already makes safe. Rejected for this design.
 2. **Running machines end with the helper.** The delegated workload root is the helper's own
-   unit cgroup (`internal/hostruntime/cgroup.go:3`, `Delegate=cpu memory pids` at `internal/serviceinstall/units.go:70`). The helper
+   unit cgroup (`internal/hostruntime/cgroup.go:3`, `Delegate=cpu memory pids` at `internal/serviceinstall/units.go:72`). The helper
    unit sets no `KillMode`, so systemd's default `control-group` applies: stopping the
    helper, or its main process exiting before a `Restart=on-failure` restart, kills every
    Firecracker process in that cgroup. No product path re-adopts a running microVM after a

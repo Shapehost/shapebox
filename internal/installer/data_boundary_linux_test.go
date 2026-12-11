@@ -4,6 +4,7 @@ package installer
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,9 +13,10 @@ import (
 
 // INS-42: the node units omit RestrictSUIDSGID= (systemd's filter for it
 // fails every openat2), so the inventory agent, which runs as root, can leave
-// a set-user-ID-root file below DATA/node-agent. DATA root 0700 is what keeps
-// other accounts from reaching it, so preflight and both apply checks enforce
-// it instead of advising it.
+// a set-user-ID-root file below DATA/node-agent. DATA root 0700 keeps other
+// accounts from reaching it by path, so preflight and both apply checks
+// enforce it instead of advising it. It does not stop the agent from passing
+// an open descriptor; NoExecPaths=/ in the unit covers that.
 
 func boundaryDir(t *testing.T, mode os.FileMode) string {
 	t.Helper()
@@ -88,16 +90,19 @@ func TestRequireDataBoundaryAtApply(t *testing.T) {
 
 // Preflight reports the boundary as its own Blocked finding.
 func TestPreflightBlocksDataWithout0700(t *testing.T) {
-	probe := t.TempDir()
-	if _, e := safePath(probe, true); e != nil {
-		t.Skipf("TMPDIR %s has a writable ancestor, so preflight stops at storage.path before the boundary check; run with a private TMPDIR", probe)
-	}
+	parent := privateParent(t)
 	c := Config{Artifacts: []Artifact{{Kind: "node-agent", Path: "/nonexistent/node-agent", SHA256: strings.Repeat("a", 64)}}, MinMemoryBytes: 1, MinDiskBytes: 1}
 	for _, tc := range []struct {
 		mode    os.FileMode
 		blocked bool
 	}{{0755, true}, {0750, true}, {0711, true}, {0700, os.Geteuid() != 0}} {
-		c.DataDir = boundaryDir(t, tc.mode)
+		c.DataDir = filepath.Join(parent, fmt.Sprintf("data-%o", tc.mode))
+		if e := os.Mkdir(c.DataDir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Chmod(c.DataDir, tc.mode); e != nil {
+			t.Fatal(e)
+		}
 		s, e := Observe(context.Background(), c)
 		if e != nil {
 			t.Fatal(e)
@@ -118,4 +123,28 @@ func TestPreflightBlocksDataWithout0700(t *testing.T) {
 			t.Errorf("mode %#o: preflight passed", tc.mode)
 		}
 	}
+}
+
+// privateParent returns a directory with no group- or other-writable
+// ancestor, so preflight reaches the boundary check: t.TempDir() when TMPDIR
+// is private, else a temporary directory under HOME (root's 0700 /root in the
+// CI container), removed at cleanup.
+func privateParent(t *testing.T) string {
+	t.Helper()
+	if dir := t.TempDir(); func() bool { _, e := safePath(dir, true); return e == nil }() {
+		return dir
+	}
+	home, e := os.UserHomeDir()
+	if e == nil {
+		_, e = safePath(home, true)
+	}
+	if e != nil {
+		t.Skipf("neither TMPDIR nor HOME is free of writable ancestors, so preflight stops at storage.path before the boundary check")
+	}
+	dir, e := os.MkdirTemp(home, ".installer-boundary-test-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
 }

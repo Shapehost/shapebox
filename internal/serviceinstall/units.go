@@ -43,6 +43,8 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ` + nodeUnitOpenat2Note + `
+NoExecPaths=/ /var/lib/shapebox-node /tmp /var/tmp -/dev/shm
+ExecPaths=BINARY
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -123,27 +125,35 @@ func helperMemoryLimit(p Plan) (uint64, bool) {
 // (INS-42). systemd implements RestrictSUIDSGID= with a seccomp filter that
 // inspects the mode argument of chmod, mkdir, mknod, open, openat and creat
 // (and their variants) but cannot read openat2's struct open_how, so it
-// answers every openat2 with ENOSYS. Since
-// SEC-86 the agent opens its lock, journals and state records only with
-// openat2 (nodeclient/journal_beneath_linux.go), and refuses without it; under
-// the setting it restart-looped on every supported host. There is
-// deliberately no openat fallback: it would drop the RESOLVE_BENEATH and
-// RESOLVE_NO_SYMLINKS guarantees SEC-86 and SEC-90 rely on.
+// answers every openat2 with ENOSYS. Since SEC-86 the agent opens its lock,
+// journals and state records only with openat2
+// (nodeclient/journal_beneath_linux.go), and refuses without it; under the
+// setting it restart-looped on every supported host. There is deliberately no
+// openat fallback: it would drop the RESOLVE_BENEATH and RESOLVE_NO_SYMLINKS
+// guarantees SEC-86 and SEC-90 rely on.
 //
-// What the setting guarded against stays bounded by the rest of the unit:
-// the agent runs as UID/GID 61002 with an empty capability bounding set, so
-// it can only make files set-user-ID 61002 or set-group-ID one of its own
-// groups (never root, and without CAP_FSETID the kernel clears a foreign
-// set-group-ID bit); ProtectSystem=strict leaves it only its state directory
-// (below DATA, which service-apply requires to stay root 0700), its private
-// /tmp and /var/tmp (below a root 0700 directory) and the nosuid API mounts
-// such as /dev/shm to write; and NoNewPrivileges=yes keeps it from gaining
-// privileges through any set-user-ID or file-capability executable on the
-// host. TestNodeAgentUnitsAllowOpenat2 and the real-systemd
-// TestShippedUnitSandboxesAllowOpenat2 keep the setting out.
+// Without the setting the agent can make a file set-user-ID, but only for
+// its own UID/GID 61002 (no capabilities; without CAP_FSETID the kernel
+// clears a foreign set-group-ID bit). Layers that keep such a file from
+// giving anyone that ID:
+//   - by path: the state directory is below DATA, which service-apply keeps
+//     root 0700, and the private /tmp and /var/tmp are below a root 0700
+//     directory;
+//   - through a descriptor the agent passes out: NoNewPrivileges=yes makes
+//     systemd mount the unit's namespace nosuid, the kernel ignores set-ID
+//     bits on another mount namespace's mounts, and NoExecPaths= (/, the
+//     state directory, /tmp, /var/tmp, /dev/shm: the writable mounts are
+//     separate mounts that "/" alone does not reach) refuses executing the
+//     file at all. ExecPaths= keeps the agent's own binary executable; the
+//     agent's run command executes nothing else, and the release binary is
+//     static (CGO_ENABLED=0), so it needs no loader from a noexec mount.
+//
+// TestNodeAgentUnitsAllowOpenat2, TestNodeAgentUnitsKeepOtherHardening and
+// the real-systemd tests in unit_openat2_systemd_linux_test.go keep this.
 const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
 # a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
-# its state only with openat2 (SEC-86). With no capabilities the agent can set
-# the set-user/group-ID bits only for its own UID/GID 61002, never root's, and
-# NoNewPrivileges=yes keeps it from gaining privileges through any set-user-ID
-# executable.`
+# its state only with openat2 (SEC-86). Without it the agent can still set the
+# set-user/group-ID bits, but only for its own UID/GID 61002, never root's.
+# NoExecPaths= (/ and each writable mount) with ExecPaths= for the agent's own
+# binary keeps any file the agent writes from being executed, by the agent or
+# by another process it hands a descriptor to.`
