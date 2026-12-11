@@ -872,6 +872,25 @@ func TestSEC90Slice5eAbortJoinRereadsHeldJournal(t *testing.T) {
 	}
 }
 
+// SEC-90 slice 5e: the abort's never-started proof refuses an owner whose
+// lifecycle journal holds a record, as its path form did, both in the abort
+// and in the accounting's proof.
+func TestSEC90Slice5eNeverStartedRefusesStartedOwner(t *testing.T) {
+	for _, op := range []string{"abort", "settled"} {
+		for _, path := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/path-%v", op, path), func(t *testing.T) {
+				x, _, run := sec90ImportOpNamed(t, op).build(t, path)
+				if err := os.WriteFile(filepath.Join(x.persistentDir(), x.id()+".intent.json"), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := run(); !errors.Is(err, ErrProfileConflict) {
+					t.Fatalf("an owner with a lifecycle record: %v", err)
+				}
+			})
+		}
+	}
+}
+
 // sec90ImportModes are the modes and owners the checks are compared on:
 // group- and other-readable, -searchable and -writable (and other-readable
 // alone, which trusted accepts and a 0700 check refuses), a foreign owner, and
@@ -1307,6 +1326,48 @@ func TestSEC90Slice5eClosesDescriptors(t *testing.T) {
 			t.Fatal(err)
 		}
 		count(t, run, true)
+	})
+	// A refusal after the journal was opened: a record that is not one in
+	// the allocation journal (Begin's replay) and in the abort journal (the
+	// abort lookup, through the fleet's reader).
+	t.Run("begin-replay/refused-allocation-record", func(t *testing.T) {
+		x, _, run := sec90ImportOpNamed(t, "begin-replay").build(t, false)
+		if err := os.WriteFile(filepath.Join(x.allocationDir(), allocationName(1, "complete")), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		count(t, run, true)
+	})
+	t.Run("abort-lookup/refused-record", func(t *testing.T) {
+		x, _, run := sec90ImportOpNamed(t, "abort-lookup").build(t, false)
+		if err := os.WriteFile(filepath.Join(x.abortsDir(), x.id()+".receipt.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		count(t, run, true)
+	})
+	// The start of an import that is not prepared refuses after reading its
+	// markers below the pinned owner workspace.
+	t.Run("start/refused-receiving", func(t *testing.T) {
+		x, _, _ := sec90ImportOpNamed(t, "begin-replay").build(t, false)
+		count(t, func() error {
+			_, err := x.f.StartPublicationRestore(context.Background(), x.s)
+			return err
+		}, true)
+	})
+	// A fleet directory that is not the network workspace's child (as the
+	// node-held fixtures build one) is opened below its own pinned parent.
+	t.Run("chunk/fleet-outside-network", func(t *testing.T) {
+		x, _, run := sec90ImportOpNamed(t, "chunk").build(t, false)
+		elsewhere := filepath.Join(x.base(), "elsewhere")
+		x.mkdirs(t, elsewhere)
+		moved := filepath.Join(elsewhere, "fleet")
+		if err := os.Rename(x.fleet, moved); err != nil {
+			t.Fatal(err)
+		}
+		x.f.dir = moved
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+		count(t, run, false)
 	})
 	t.Run("abort/refused-pair", func(t *testing.T) {
 		x, _, run := sec90ImportOpNamed(t, "abort").build(t, false)
