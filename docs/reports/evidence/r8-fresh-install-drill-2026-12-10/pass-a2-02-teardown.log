@@ -1,0 +1,85 @@
+## pass A2 teardown 2026-12-11T07:15:03Z
+Result=exit-code NRestarts=5 ActiveState=failed active
+## sweep with the failed install in place (helper active)
+0 /root/drill/sweep-failed-a2/names.txt
+0 /root/drill/sweep-failed-a2/units.txt
+0 /root/drill/sweep-failed-a2/kernel-objects.txt
+0 /root/drill/sweep-failed-a2/environment.txt
+0 /root/drill/sweep-failed-a2/journal.txt
+0 /root/drill/sweep-failed-a2/netns-objects.txt
+0 total
+journal unfiltered count: 1
+find errors: 0
+4
+{"ticket_id":"50cf1e0433cf0367f57db35eef6a1cdb","pool":"lab","reserved_node_id":"9c9b3047820e64a22e028c9cdd1cf9ea","reason":"withdrawn","cancelled_by":"95921b7109d4ddb0405da0a3cc88059b","cancelled_at":"2026-12-11T07:15:19.537872Z","replayed":false}
+cancel rc=0
+## plan 0 (no decision)
+{"status":"planned","output":"/root/a2-teardown-plan-0.json","plan_sha256":"7e6bbcc5ac6793e0bc799caf5bf5ad5408c97d34948bd484ed3aa003e761496d","digest":"21bd934e7d11aa7dd8d49db384d3d171f8fca36a5a235f341b2991853557efff","applicable":true,"shape":"intent_only","enrollment":"never_enrolled","objects":19,"actions":15,"unattributed":0,"cp_binding":"unbound","scope":"drained_archive_t3_lab_only"}
+agents-cloud-node-teardown-plan shapebox-drill-01 902c974290f6350f2bb8476800902a6fcb23cd769aabdb37880646cca96b68f1 cd7bfbc0a35311cac88b030842316674b09b71afaa8637d09626f66174480a57 never_enrolled 
+## plan (decision record; units not stopped by hand, as the operator pages are written)
+plan rc=0
+{"status":"planned","output":"/root/a2-teardown-plan.json","plan_sha256":"a123a5a77c3e40b3339915ed688e2b20b3f49eab7261b7ce43de499157356c1d","digest":"6638294389fe43554f8c8c69328020714cffa895b629f1a9b7e3b97853518ad3","applicable":true,"shape":"intent_only","enrollment":"never_enrolled","objects":19,"actions":15,"unattributed":0,"cp_binding":"ticket_cancellation_record","scope":"drained_archive_t3_lab_only"}
+kind agents-cloud-node-teardown-plan | unattributed [] | retained ['account:shapebox:61002']
+actions ['unit_stop', 'unit_stop', 'reset_failed', 'reset_failed', 'verify_stopped', 'archive', 'archive', 'archive', 'archive', 'archive', 'archive', 'archive', 'archive', 'archive', 'daemon_reload']
+## check
+{"status":"checked","plan_sha256":"a123a5a77c3e40b3339915ed688e2b20b3f49eab7261b7ce43de499157356c1d","cp":"cp_unverified","use":"lab_drill","scope":"drained_archive_t3_lab_only"} check rc=0
+## apply
+{"status":"applied","plan_sha256":"a123a5a77c3e40b3339915ed688e2b20b3f49eab7261b7ce43de499157356c1d","receipt":"/var/lib/shapebox/service-teardown/a123a5a77c3e40b3339915ed688e2b20b3f49eab7261b7ce43de499157356c1d/receipt.json","receipt_digest":"b65db5e3a113443018eaf8aca115a35d51904fe00dd873eba84b329639a91bcc","archived":9,"steps":15,"forwarding":"not_planned","cp":"cp_unverified","use":"lab_drill","scope":"drained_archive_t3_lab_only"} apply rc=0
+## verify
+{"status":"verified","checked":16,"problems":[]} verify rc=0
+## after
+/etc/.shapebox-node-teardown-a123a5a77c3e40b3339915ed688e2b20b3f49eab7261b7ce43de499157356c1d
+/opt/.shapebox-node-teardown-a123a5a77c3e40b3339915ed688e2b20b3f49eab7261b7ce43de499157356c1d
+/var/lib/.shapebox-node-teardown-a123a5a77c3e40b3339915ed688e2b20b3f49eab7261b7ce43de499157356c1d
+/var/lib/shapebox/.shapebox-node-teardown-a123a5a77c3e40b3339915ed688e2b20b3f49eab7261b7ce43de499157356c1d
+{"version":1,"kind":"agents-cloud-node-teardown-anchor","plan_sha256":"a123a5a77c3e40b3339915ed688e2b20b3f49eab7261b7ce43de499157356c1d","root":"/etc"}
+
+      1 "kind": "agents-cloud-node-teardown-receipt"
+      9 "kind": "archive"
+      1 "kind": "daemon_reload"
+      2 "kind": "reset_failed"
+      2 "kind": "unit_stop"
+      1 "kind": "verify_stopped"
+plan.json
+receipt.json
+steps
+001-unit_stop.intent.json 001-unit_stop.result.json 002-unit_stop.intent.json 002-unit_stop.result.json 003-reset_failed.intent.json 003-reset_failed.result.json 004-reset_failed.intent.json 004-reset_failed.result.json 005-verify_stopped.intent.json 005-verify_stopped.result.json 006-archive.intent.json 006-archive.result.json 007-archive.intent.json 007-archive.result.json 008-archive.intent.json 008-archive.result.json 009-archive.intent.json 009-archive.result.json 010-archive.intent.json 010-archive.result.json 011-archive.intent.json 011-archive.result.json 012-archive.intent.json 012-archive.result.json 013-archive.intent.json 013-archive.result.json 014-archive.intent.json 014-archive.result.json 015-daemon_reload.intent.json 015-daemon_reload.result.json 
+ls: cannot access '/etc/shapebox-services': No such file or directory
+ls: cannot access '/opt/shapebox-services': No such file or directory
+ls: cannot access '/var/lib/shapebox-node': No such file or directory
+ls: cannot access '/run/shapebox-helper': No such file or directory
+shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin
+/etc/.shapebox-node-teardown-<sha>
+/etc/.shapebox-node-teardown-<sha>/007-shapebox-helper.service
+/etc/.shapebox-node-teardown-<sha>/.owner.json
+/etc/.shapebox-node-teardown-<sha>/010-shapebox-node.service
+/etc/.shapebox-node-teardown-<sha>/009-shapebox-helper.service
+/etc/.shapebox-node-teardown-<sha>/006-shapebox-services
+/etc/.shapebox-node-teardown-<sha>/008-shapebox-node.service
+/opt/.shapebox-node-teardown-<sha>
+/opt/.shapebox-node-teardown-<sha>/.owner.json
+/opt/.shapebox-node-teardown-<sha>/011-shapebox-services
+/var/lib/.shapebox-node-teardown-<sha>
+/var/lib/.shapebox-node-teardown-<sha>/.owner.json
+/var/lib/.shapebox-node-teardown-<sha>/012-shapebox-node
+/var/lib/shapebox/.shapebox-node-teardown-<sha>
+/var/lib/shapebox/.shapebox-node-teardown-<sha>/.owner.json
+/var/lib/shapebox/.shapebox-node-teardown-<sha>/013-service-agent
+/var/lib/shapebox/.shapebox-node-teardown-<sha>/014-service-install
+## sweep torn-down-a2
+0 /root/drill/sweep-torn-down-a2/names.txt
+0 /root/drill/sweep-torn-down-a2/units.txt
+0 /root/drill/sweep-torn-down-a2/kernel-objects.txt
+0 /root/drill/sweep-torn-down-a2/environment.txt
+0 /root/drill/sweep-torn-down-a2/journal.txt
+0 /root/drill/sweep-torn-down-a2/netns-objects.txt
+0 total
+journal unfiltered count: 1
+find errors: 0
+4
+## old-name strings inside the teardown journal and anchors (content):
+      1 agents-cloud-node-teardown-anchor
+      2 agents-cloud-node-teardown-plan
+      1 agents-cloud-node-teardown-receipt
+## journal old-name strings this boot (unfiltered):
+      1 agents-cloud-control-plane-backup-status-v1

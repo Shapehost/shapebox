@@ -67,7 +67,10 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
-RestrictSUIDSGID=yes
+` + nodeUnitOpenat2Note + `
+NoExecPaths=/ DATA_PATH/node-agent /tmp /var/tmp -/dev/shm -/dev/hugepages -/dev/mqueue
+ExecPaths=/opt/shapebox-node/releases/AGENT_SHA/node-agent
+BindReadOnlyPaths=/opt/shapebox-node/releases/AGENT_SHA/node-agent
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -184,3 +187,44 @@ func safeUnitPath(path string) bool {
 	}
 	return true
 }
+
+// nodeUnitOpenat2Note stands where this unit had RestrictSUIDSGID=yes
+// (INS-42). systemd implements RestrictSUIDSGID= with a seccomp filter that
+// cannot read openat2's struct open_how, so it answers every openat2 with
+// ENOSYS, and since SEC-86 the agent opens its lock, journals and state
+// records only with openat2 (nodeclient/journal_beneath_linux.go): under the
+// setting the agent cannot start. There is deliberately no openat fallback.
+// The split-service node unit (serviceinstall) drops the setting for the same
+// reason.
+//
+// This unit runs the agent as UID 0 with an empty capability bounding set
+// and NoNewPrivileges=yes. That is not a confinement boundary: systemd trusts
+// UID 0 on its private socket whatever its capabilities, so code running as
+// this agent can ask systemd to start a unit with UID 0 and full
+// capabilities, without executing anything (INS-44). A compromised inventory
+// agent is effectively root on the host. Everything below only narrows the
+// set-ID path RestrictSUIDSGID= used to close; it is defence in depth, not a
+// sandbox:
+//   - by path: preflight and apply refuse a DATA that is not root-owned with
+//     mode exactly 0700 (dataBoundary), and the private /tmp and /var/tmp are
+//     below a root 0700 directory;
+//   - through a descriptor the agent passes out: NoExecPaths= (/ plus the
+//     separate mounts "/" alone does not reach: the state directory, /tmp,
+//     /var/tmp and the API mounts in the private /dev) makes every writable
+//     mount noexec, which the real-systemd test asserts. Independently, where
+//     SELinux is not in use (Ubuntu's default is AppArmor), NoNewPrivileges=yes
+//     makes systemd mount the namespace nosuid, and the kernel ignores set-ID
+//     bits on another mount namespace's mounts. ExecPaths= keeps the agent's
+//     own (static) binary executable; its run command executes nothing else.
+//     ExecPaths= alone makes a read-write bind mount of that file, and the
+//     agent owns the root 0555 binary: it could chmod it, re-execute itself
+//     from a memfd and rewrite the release binary for the next restart.
+//     BindReadOnlyPaths= on the same file keeps it executable and read-only
+//     (chmod and write get EROFS).
+const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
+# a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
+# its state only with openat2 (SEC-86). The agent runs as root, so it could
+# make a set-user-ID-root file: NoExecPaths= (/ and each writable mount) with
+# ExecPaths= for its own binary keeps any file it writes from being executed,
+# by the agent or by another process it hands a descriptor to, and the
+# installer keeps DATA root 0700.`

@@ -24,11 +24,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+
+	"github.com/shapehost/shapebox/internal/installer"
 )
 
 const (
 	PlanVersion = 1
-	PlanKind    = "agents-cloud-node-teardown-plan"
+	PlanKind    = "shapebox-node-teardown-plan"
 	// PlanScope says what this plan can be used for in this revision: the T3
 	// apply of a drained installation, archive only, lab use only (Q4).
 	PlanScope = "drained_archive_t3_lab_only"
@@ -131,6 +133,10 @@ const (
 	ReasonInventoryRequestMismatch = "inventory_request_mismatch"
 	ReasonInventoryRefused         = "inventory_refused"
 	ReasonWorkspaceBound           = "workspace_bound"
+	// ReasonQualificationLaneNotInitial: a never-enrolled install's
+	// workspace has a qualification lane directory that is not exactly the
+	// empty one the helper's first start creates (workspace_linux.go).
+	ReasonQualificationLaneNotInitial = "qualification_lane_not_initial"
 )
 
 // Refusal is a typed whole-plan refusal. Path names the object, never its
@@ -162,15 +168,36 @@ type Identity struct {
 }
 
 // Host binds the plan to one host and DATA filesystem (sameHost fields plus
-// boot and hostname).
+// boot and hostname). The mount ID binds only within BootID; FilesystemUUID,
+// DataDevice and DataInode bind in every boot (installer.CompareDataIdentity).
+// FilesystemUUID is omitted when empty, so a receipt written before it was
+// recorded keeps its digest.
 type Host struct {
-	MachineIDHash string `json:"machine_id_hash"`
-	BootID        string `json:"boot_id"`
-	Hostname      string `json:"hostname"`
-	DataDir       string `json:"data_dir"`
-	DataDevice    uint64 `json:"data_device"`
-	DataInode     uint64 `json:"data_inode"`
-	MountID       string `json:"mount_id"`
+	MachineIDHash  string `json:"machine_id_hash"`
+	BootID         string `json:"boot_id"`
+	Hostname       string `json:"hostname"`
+	DataDir        string `json:"data_dir"`
+	DataDevice     uint64 `json:"data_device"`
+	DataInode      uint64 `json:"data_inode"`
+	MountID        string `json:"mount_id"`
+	FilesystemUUID string `json:"filesystem_uuid,omitempty"`
+}
+
+func (h Host) dataIdentity() installer.DataIdentity {
+	return installer.DataIdentity{MachineIDHash: h.MachineIDHash, BootID: h.BootID, FilesystemUUID: h.FilesystemUUID, MountID: h.MountID, DataDevice: h.DataDevice, DataInode: h.DataInode}
+}
+
+// hostRefusal maps a CompareDataIdentity result to a refusal: an incomplete
+// fresh observation is observation_failed, any difference host_changed with
+// the field that differs.
+func hostRefusal(diff string) error {
+	switch diff {
+	case "":
+		return nil
+	case installer.IdentityUnobserved:
+		return &Refusal{Reason: RefusalObservationFailed, Path: "host"}
+	}
+	return &Refusal{Reason: RefusalHostChanged, Path: diff}
 }
 
 // Install binds the plan to the install journal and the reviewed install plan.

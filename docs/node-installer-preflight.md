@@ -17,7 +17,7 @@ Prepare an effective-user-owned regular config file with no group/other access. 
 }
 ```
 
-The example thresholds mirror one lab policy, not supported production minima. Select positive memory/disk requirements for the actual planned workload, host reserve and checkpoint headroom. `node_config_file` is optional and, when provided, must be an absolute clean path. `data_dir` must already be the intended mounted storage; an empty or unmounted disk is never inferred disposable.
+The example thresholds mirror one lab policy, not supported production minima. Select positive memory/disk requirements for the actual planned workload, host reserve and checkpoint headroom. `node_config_file` is optional and, when provided, must be an absolute clean path. `data_dir` must already be the intended mounted storage; an empty or unmounted disk is never inferred disposable. It must be owned by root with mode exactly 0700; otherwise preflight reports `storage.data_boundary` as Blocked ([INS-42](security/findings-register.md#ins-42)).
 
 ```sh
 ./bin/shapebox node install --preflight --config /ABSOLUTE/PRIVATE/installer.json

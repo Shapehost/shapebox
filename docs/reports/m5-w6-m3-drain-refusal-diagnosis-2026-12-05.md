@@ -344,5 +344,5 @@ index 3275fb19..8d86a94b 100644
   duplicate of `w6dx-fix`'s checkpoint package run.
 - **Lab host.** No `w6dx-*` container or `labci-w6dx-*` network remains. At most 3 `labci-run`
   invocations were alive at once. No `--privileged` container was needed or used.
-- **Local.** The scratch worktrees `/private/tmp/claude-501/w6dx-56c` and `/private/tmp/claude-501/w6dx-fix`
+- **Local.** The scratch worktrees `<scratch>/w6dx-56c` and `<scratch>/w6dx-fix`
   are removed. The prototype fix is not committed.

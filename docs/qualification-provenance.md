@@ -113,7 +113,7 @@ docker --context colima run --rm --init --user 0:0 --read-only --network none \
   --cap-drop ALL --security-opt no-new-privileges --memory 1g --cpus 1 \
   --pids-limit 128 --tmpfs /run:rw,nosuid,nodev,mode=0700,size=64m \
   -e HOME=/run -e TMPDIR=/run \
-  --mount type=bind,src=/Users/cristian/.local/share/agents-cloud-tools/qualification-provenance-acceptance-linux-arm64.test,dst=/test,readonly \
+  --mount type=bind,src=$HOME/.local/share/agents-cloud-tools/qualification-provenance-acceptance-linux-arm64.test,dst=/test,readonly \
   --entrypoint /test sha256:8efafb5922b98d5effdccb914f7848c556bdfe45d954a6e2b06b850a6ce52db8 \
   -test.run '^TestQualificationProvenance' -test.v
 ```

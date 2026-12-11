@@ -14,7 +14,7 @@ func TestPublicationFreshProtectedInputs(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-protected /run fixture required")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-publication-install-")
+	dir, e := os.MkdirTemp("/run", "shapebox-publication-install-")
 	if e != nil {
 		t.Fatal(e)
 	}

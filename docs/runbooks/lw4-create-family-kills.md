@@ -100,7 +100,7 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
   3. On the trigger, freeze the helper's own cgroup
      (`$H/supervisor/cgroup.freeze` = 1). The helper and the commands it runs
      (`ip`, `nft`, copies) are in `supervisor`; VMMs are not
-     (`internal/hostruntime/cgroup_linux.go:164-189`). Freezing therefore
+     (`internal/hostruntime/cgroup_linux.go:159-184`). Freezing therefore
      stops the create where it is, without touching other VMMs.
   4. While frozen, take the [§B record set](#b-names-and-reads). Then decide:
      - **thaw, do not kill**, if any route, intent, started or ownership
@@ -230,7 +230,7 @@ which is LNX-02). None runs here.
    machine, and run the row again on a new machine, at most three times. Three
    misses: record the row as not reached.
 4. Wait for both units to be `active` again (helper `RestartSec=10s`,
-   `internal/serviceinstall/units.go:77-78`; node `Restart=on-failure`,
+   `internal/serviceinstall/units.go:80-81`; node `Restart=on-failure`,
    `internal/serviceinstall/units.go:30`). Check `$H/supervisor/cgroup.freeze`
    reads `0`.
 5. **Full-create rows:** wait for the CP to show `running`. Take the read set:
@@ -393,7 +393,7 @@ apply. In addition, stop, keep every file and report when:
 - `$H/supervisor/cgroup.freeze` reads `1` after a row, or the freeze lasted
   more than 5 s;
 - a helper restart loop (`NRestarts` rises by more than one per kill), or the
-  unit hits `StartLimitBurst=5` (`internal/serviceinstall/units.go:66`). Pace
+  unit hits `StartLimitBurst=5` (`internal/serviceinstall/units.go:69`). Pace
   helper kills at least 70 s apart: five starts in 300 s trips the limit;
 - a VMM of the killed create is still alive after the helper restart (K8–K10).
 

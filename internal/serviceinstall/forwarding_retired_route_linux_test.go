@@ -25,7 +25,7 @@ func TestDrainVerifierAcceptsEveryFleetRouteRetirementMidpoint(t *testing.T) {
 	}
 	for _, change := range []string{"T0", "T1", "T2", "not_terminal", "foreign_owner", "renamed", "owner_route", "other_command"} {
 		t.Run(change, func(t *testing.T) {
-			dir, e := os.MkdirTemp("/run", "agents-cloud-retired-route-drain-")
+			dir, e := os.MkdirTemp("/run", "shapebox-retired-route-drain-")
 			if e != nil {
 				t.Fatal(e)
 			}

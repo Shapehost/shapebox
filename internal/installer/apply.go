@@ -66,7 +66,7 @@ func (e *applyEngine) point(name string) error {
 	return nil
 }
 func verifyCurrent(p ApplyPlan, s Snapshot) error {
-	if s.Status != "PreflightPassed" || s.MachineIDHash != p.Snapshot.MachineIDHash || s.MountID != p.Snapshot.MountID || s.DataDevice != p.Snapshot.DataDevice || s.DataInode != p.Snapshot.DataInode || s.DataDir != p.Config.DataDir {
+	if s.Status != "PreflightPassed" || CompareDataIdentity(p.Snapshot.DataIdentity(), s.DataIdentity()) != "" || s.DataDir != p.Config.DataDir {
 		return errors.New("host or storage no longer matches plan")
 	}
 	expected := map[string]string{}
@@ -99,6 +99,9 @@ func Apply(ctx context.Context, p ApplyPlan, runner ServiceRunner) (ApplyResult,
 		}
 	}
 	if err := rootOwnedPath(p.Config.DataDir); err != nil {
+		return ApplyResult{}, err
+	}
+	if err := requireDataBoundary(p.Config.DataDir); err != nil {
 		return ApplyResult{}, err
 	}
 	observed, err := Observe(ctx, p.Config)
@@ -135,6 +138,10 @@ func applyWithRoots(ctx context.Context, p ApplyPlan, runner ServiceRunner, root
 	}
 	if roots.opt == "/opt/shapebox-node" {
 		if e := rootOwnedPath(p.Config.DataDir); e != nil {
+			return result, e
+		}
+		// Re-checked under the lock: the boundary INS-42 relies on.
+		if e := requireDataBoundary(p.Config.DataDir); e != nil {
 			return result, e
 		}
 		fresh, e := Observe(ctx, p.Config)

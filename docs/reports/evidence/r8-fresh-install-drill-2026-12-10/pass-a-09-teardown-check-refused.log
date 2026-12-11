@@ -1,0 +1,52 @@
+## teardown-apply --check on the not-applicable plan 2026-12-11T07:09:33Z
+{
+  "status": "refused",
+  "reason": "plan_not_applicable",
+  "plan_sha256": "e46faaa82813d5b49a6bf3784555d0ba7832f2b9338cf90e4679872cd9fc9796",
+  "cp": "cp_unverified",
+  "use": "lab_drill",
+  "scope": "drained_archive_t3_lab_only"
+}
+check rc=1
+## workspace as the helper left it (names only, nothing read or changed)
+drwx------ root:root 
+drwx------ root:shapebox fleet
+-rw------- root:shapebox runtime-base-profile.json
+drwx------ root:shapebox qualification
+## anchors (none expected):
+  ls: cannot access '/etc/.shapebox-node-teardown-*': No such file or directory
+  ls: cannot access '/opt/.shapebox-node-teardown-*': No such file or directory
+  ls: cannot access '/var/lib/.shapebox-node-teardown-*': No such file or directory
+  ls: cannot access '/var/lib/shapebox/.shapebox-node-teardown-*': No such file or directory
+  ls: cannot access '/var/lib/shapebox/service-teardown': No such file or directory
+Starting shapebox-helper.service - Shapebox privileged local helper...
+Started shapebox-helper.service - Shapebox privileged local helper.
+teardown plan refused: plan_not_applicable
+P present /etc/shapebox-services
+P present /etc/shapebox-services/helper.json
+P present /etc/shapebox-services/network.json
+P present /etc/shapebox-services/node-ca.pem
+P present /etc/shapebox-services/node.json
+P present /etc/shapebox-services/preflight.json
+P present /etc/shapebox-services/runtime-trust.json
+P present /etc/shapebox-services/server-ca.pem
+P present /etc/shapebox-services/smoke-profile.json
+P present /etc/shapebox-services/ticket
+P present /etc/systemd/system/multi-user.target.wants/shapebox-helper.service
+P present /etc/systemd/system/multi-user.target.wants/shapebox-node.service
+P present /etc/systemd/system/shapebox-helper.service
+P present /etc/systemd/system/shapebox-network.service
+P present /etc/systemd/system/shapebox-node.service
+P present /opt/shapebox-services
+P present /opt/shapebox-services/releases
+P present /opt/shapebox-services/releases/097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c
+P present /opt/shapebox-services/releases/097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c/node-agent
+P present /run/shapebox-helper
+P present /var/lib/shapebox-node
+P present /var/lib/shapebox/service-agent
+J present /var/lib/shapebox/service-install
+P present /var/lib/shapebox/service-network
+D present /var/lib/shapebox/service-network/12a77e4c-8cae-46aa-bc31-d7dff5f51026
+D present /var/lib/shapebox/service-network/12a77e4c-8cae-46aa-bc31-d7dff5f51026/complete.json
+D present /var/lib/shapebox/service-network/12a77e4c-8cae-46aa-bc31-d7dff5f51026/intent.json
+P present forwarding:/var/lib/shapebox/service-network

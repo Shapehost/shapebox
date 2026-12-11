@@ -28,16 +28,21 @@ type ArtifactObservation struct {
 	SizeBytes int64  `json:"size_bytes"`
 }
 type Snapshot struct {
-	MachineIDHash        string                `json:"machine_id_hash"`
-	OSID                 string                `json:"os_id"`
-	OSVersion            string                `json:"os_version"`
-	Architecture         string                `json:"architecture"`
-	Kernel               string                `json:"kernel"`
-	DataDir              string                `json:"data_dir"`
-	Filesystem           string                `json:"filesystem"`
-	MountID              string                `json:"mount_id"`
-	DataDevice           uint64                `json:"data_device"`
-	DataInode            uint64                `json:"data_inode"`
+	MachineIDHash string `json:"machine_id_hash"`
+	OSID          string `json:"os_id"`
+	OSVersion     string `json:"os_version"`
+	Architecture  string `json:"architecture"`
+	Kernel        string `json:"kernel"`
+	DataDir       string `json:"data_dir"`
+	Filesystem    string `json:"filesystem"`
+	MountID       string `json:"mount_id"`
+	DataDevice    uint64 `json:"data_device"`
+	DataInode     uint64 `json:"data_inode"`
+	// BootID and FilesystemUUID make the snapshot comparable across a reboot
+	// (CompareDataIdentity). A snapshot written before they were recorded has
+	// neither and compares as before.
+	BootID               string                `json:"boot_id,omitempty"`
+	FilesystemUUID       string                `json:"filesystem_uuid,omitempty"`
 	MemoryTotalBytes     uint64                `json:"memory_total_bytes,omitempty"`
 	MemoryAvailableBytes uint64                `json:"memory_available_bytes"`
 	DiskAvailableBytes   uint64                `json:"disk_available_bytes"`
@@ -321,6 +326,12 @@ func hashArtifact(ctx context.Context, path string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), total, nil
 }
 
+// The boot ID and data filesystem UUID readers; tests substitute them.
+var (
+	readBootID         = func() ([]byte, error) { return boundedRead("/proc/sys/kernel/random/boot_id", 64) }
+	readFilesystemUUID = filesystemUUID
+)
+
 // Observe performs no provisioning or guest launch. A passed result is only an
 // observed prerequisite snapshot, never proof that a host is safe or schedulable.
 func Observe(ctx context.Context, c Config) (Snapshot, error) {
@@ -353,6 +364,12 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 	} else {
 		sum := sha256.Sum256([]byte(machine))
 		s.MachineIDHash = hex.EncodeToString(sum[:])
+	}
+	data, err = readBootID()
+	if boot := strings.TrimSpace(string(data)); err == nil && uuidPattern.MatchString(boot) {
+		s.BootID = boot
+	} else {
+		s.add("identity.boot", "Blocked", "Boot identity unavailable")
 	}
 	data, err = boundedRead("/proc/sys/kernel/osrelease", 4096)
 	if err != nil {
@@ -399,6 +416,9 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 	if pathErr != nil {
 		s.add("storage.path", "Blocked", "Existing data directory must be a non-root safe directory without symlink or writable ancestor")
 	} else {
+		if dataBoundary(info, 0) != nil {
+			s.add("storage.data_boundary", "Blocked", "Data directory must be owned by root with mode exactly 0700, so the node agent's state below it is not reachable by other accounts")
+		}
 		s.DataDevice, s.DataInode = identity(info)
 		s.DiskAvailableBytes, s.Filesystem, err = storage(c.DataDir)
 		if err != nil || s.Filesystem != "xfs" {
@@ -414,6 +434,12 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 		}
 		if err != nil || mountFS != s.Filesystem {
 			s.add("storage.mount", "Blocked", "Unambiguous mount identity unavailable")
+		}
+		// The mount ID can change across a reboot; the superblock UUID
+		// identifies the filesystem in every boot (CompareDataIdentity).
+		if s.FilesystemUUID, err = readFilesystemUUID(c.DataDir, s.DataDevice, s.DataInode); err != nil {
+			s.FilesystemUUID = ""
+			s.add("storage.uuid", "Blocked", "XFS data filesystem UUID unavailable (XFS_IOC_FSGEOMETRY)")
 		}
 		s.add("storage.reflink_unverified", "Observed", "Read-only inspection does not prove reflink or full-copy behavior")
 	}
@@ -487,4 +513,35 @@ func ValidateRuntimeWorkspace(s Snapshot, workspace string) error {
 		return errors.New("runtime workspace must be writable XFS")
 	}
 	return nil
+}
+
+// errDataBoundary refuses a data directory that is not the private boundary
+// of the node agent's state.
+var errDataBoundary = errors.New("data directory must be root-owned with mode 0700")
+
+// dataBoundary reports whether info (from Lstat) is the private boundary
+// below which the node agent keeps its state: a directory, not a symlink,
+// owned by uid and with mode exactly 0700 (INS-42). Both node units omit
+// RestrictSUIDSGID= (systemd's filter for it fails every openat2), so a node
+// agent can leave a set-user-ID file in its state directory: as UID 61002
+// under the split services, as root under the inventory agent. Only this
+// boundary keeps other accounts from reaching such a file. The agent owns its
+// state directory and can change that directory's mode, so the installers
+// enforce the boundary on DATA, which the agent cannot write.
+func dataBoundary(info os.FileInfo, uid uint32) error {
+	o, ok := owner(info)
+	if !ok || o != uid || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 {
+		return errDataBoundary
+	}
+	return nil
+}
+
+// requireDataBoundary checks path, the configured data directory, without
+// following a final symlink.
+func requireDataBoundary(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	return dataBoundary(info, 0)
 }

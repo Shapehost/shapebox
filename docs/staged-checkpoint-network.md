@@ -144,14 +144,14 @@ the test passed in0.03s with no skip, proving actual DOWN-route refusal,
 corrected production helper activation/exact route, closure and committed-route
 lost-reply closure inside an anonymous isolated network namespace. The durable
 local QGA receipt is
-`/Users/cristian/.local/share/agents-cloud-tools/route-kernel-04dc4e5-result.json`;
+`$HOME/.local/share/agents-cloud-tools/route-kernel-04dc4e5-result.json`;
 the retained lab log is
 `/opt/agents-cloud-lab/route-kernel-04dc4e5/kernel.log`.
 Root also ran `^(TestRestoreNetwork|TestCheckpointNetwork)` from that same
 immutable binary under `unshare --net`, enabling forwarding only inside the
 anonymous namespace: QGA70535 passed all13 top-level tests (six checkpoint,
 seven restore) without skips. The durable receipt is
-`/Users/cristian/.local/share/agents-cloud-tools/route-mocks-04dc4e5-result.json`;
+`$HOME/.local/share/agents-cloud-tools/route-mocks-04dc4e5-result.json`;
 `contracts.log` is retained beside `kernel.log` in the lab. Root final source
 review remains separate. No fresh microVM run or two-cycle acceptance follows
 from the kernel and contract results.

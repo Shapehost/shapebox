@@ -19,21 +19,21 @@
   },
   "builder_sha256": "edea579f3a82eab56fe26ad81f3517e31cefba847727f6cda5790b399706d676",
   "runtime_inputs_sha256": {
-    "/Users/cristian/Library/Android/sdk/platforms/android-34/android.jar": "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad",
-    "/Users/cristian/Library/Android/sdk/build-tools/34.0.0/lib/d8.jar": "d43c8a94c9b1f1da1a7cc49c32b81e8cee1708b37ee8b530a81a0688222b42c0",
-    "/Users/cristian/Library/Android/sdk/build-tools/34.0.0/lib/apksigner.jar": "eefdd6aed9db9fb849e4c98a50d8741e19d1b674ba6547220bcb9c3ed152123a",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/lib/modules": "bf4cd2bc7f1b80595f62ab9b33cfb58242d43cd111a49a16a568ab0d29a7772a",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/release": "d68c3995604bcac4e0386781fdfb8ee268ab7369cd167dca84edad3f88dd8c04"
+    "/Users/<user>/Library/Android/sdk/platforms/android-34/android.jar": "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/lib/d8.jar": "d43c8a94c9b1f1da1a7cc49c32b81e8cee1708b37ee8b530a81a0688222b42c0",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/lib/apksigner.jar": "eefdd6aed9db9fb849e4c98a50d8741e19d1b674ba6547220bcb9c3ed152123a",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/lib/modules": "bf4cd2bc7f1b80595f62ab9b33cfb58242d43cd111a49a16a568ab0d29a7772a",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/release": "d68c3995604bcac4e0386781fdfb8ee268ab7369cd167dca84edad3f88dd8c04"
   },
   "platform_sha256": "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad",
   "tool_sha256": {
-    "/Users/cristian/Library/Android/sdk/build-tools/34.0.0/aapt2": "22d092d529b050c71016f3f4402f53fadcd358a65fe16df408c400f0fe9ffe62",
-    "/Users/cristian/Library/Android/sdk/build-tools/34.0.0/d8": "b773a721be3d4988dea9660815a9e441b76100e5b0f5c72b5893cfadadc76c6f",
-    "/Users/cristian/Library/Android/sdk/build-tools/34.0.0/zipalign": "4e0bf80ede4ddb7f48d83a7f0d09b343acebf44b8ff3224a6130f9f470957706",
-    "/Users/cristian/Library/Android/sdk/build-tools/34.0.0/apksigner": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/bin/java": "de7045580bdfc8281d64f5db2b32b8c2eb07c1327803cea08abed826f2661216",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/bin/javac": "9bf49c1393c540a4d8ae868aec5f7a2f4d438b89e78c4403db39af0130fb2c21",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/bin/keytool": "95db9d329b3672dc751d91f21d606ba66f34a8fcb6ccce284c62de067ba1936b"
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/aapt2": "22d092d529b050c71016f3f4402f53fadcd358a65fe16df408c400f0fe9ffe62",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/d8": "b773a721be3d4988dea9660815a9e441b76100e5b0f5c72b5893cfadadc76c6f",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/zipalign": "4e0bf80ede4ddb7f48d83a7f0d09b343acebf44b8ff3224a6130f9f470957706",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/apksigner": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/bin/java": "de7045580bdfc8281d64f5db2b32b8c2eb07c1327803cea08abed826f2661216",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/bin/javac": "9bf49c1393c540a4d8ae868aec5f7a2f4d438b89e78c4403db39af0130fb2c21",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/bin/keytool": "95db9d329b3672dc751d91f21d606ba66f34a8fcb6ccce284c62de067ba1936b"
   },
   "test_output": "ProtocolTest PASS: literal Unicode/percent, bounds, malformed UTF8 and every truncation\n",
   "certificate_verification": "Verifies\nVerified using v1 scheme (JAR signing): false\nVerified using v2 scheme (APK Signature Scheme v2): true\nVerified using v3 scheme (APK Signature Scheme v3): true\nVerified using v3.1 scheme (APK Signature Scheme v3.1): false\nVerified using v4 scheme (APK Signature Scheme v4): false\nVerified for SourceStamp: false\nNumber of signers: 1\nSigner #1 certificate DN: CN=Agents Cloud Test Fixture\nSigner #1 certificate SHA-256 digest: 29fc6b72992985ba665bf66acb936ec2c39c20b257cea71b7cfe3c0a9c8b0d7c\nSigner #1 certificate SHA-1 digest: 815c28785baf4e7ff26fe7f83c9a8fc45aca293f\nSigner #1 certificate MD5 digest: 401348ceeadc73338ea00fd7fbc19ed3\nSigner #1 key algorithm: RSA\nSigner #1 key size (bits): 2048\nSigner #1 public key SHA-256 digest: e74ae58fb443e92a103b0ac5e21204d65c9f132874cc8c4a71736925fbcec34f\nSigner #1 public key SHA-1 digest: d7b3919cb1824946639dc048c9d3537ea5d0b593\nSigner #1 public key MD5 digest: a492cd698f4ebabfc9eda481b1f57ed9\n"

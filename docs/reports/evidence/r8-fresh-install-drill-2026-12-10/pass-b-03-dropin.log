@@ -1,0 +1,16 @@
+## PASS B: operator drop-in, non-product state 2026-12-11T07:16:05Z
+NRestarts=1 ActiveState=activating 
+      7 node agent failed: openat2 /var/lib/shapebox-node/lock: function not implemented
+drop-in /etc/systemd/system/shapebox-node.service.d/drill-openat2.conf:
+[Service]
+RestrictSUIDSGID=no
+restart rc=0
+NRestarts=0 RestrictSUIDSGID=no ActiveState=active SubState=running 
+Guest exec job reconciliation incomplete; retrying by observation
+Guest execution reconciliation incomplete; retaining durable work for retry
+Guest file reconciliation incomplete; retaining durable work for retry
+Desktop relay unavailable; reconnecting without replay
+File stream relay unavailable; reconnecting without replay
+Snapshot reconciliation incomplete; retaining exact durable operation for retry
+Checkpoint reconciliation incomplete; retaining exact durable operation for retry
+Checkpoint disposal incomplete; retaining exact durable operation for retry

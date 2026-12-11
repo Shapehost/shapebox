@@ -60,7 +60,7 @@ node-agent diagnostics --config /PATH/node.json
 ```
 
 Both commands are read-only and print one JSON document
-(`agents-cloud-diagnostics/v1`). `shapebox diagnostics` never migrates. It only
+(`shapebox-diagnostics/v1`). `shapebox diagnostics` never migrates. It only
 verifies the schema. `--offline` skips PostgreSQL. `node-agent diagnostics`
 does not open the node identity, does not take the node lock, and does not
 contact the control plane. Configuration strings are redacted by allow-list:

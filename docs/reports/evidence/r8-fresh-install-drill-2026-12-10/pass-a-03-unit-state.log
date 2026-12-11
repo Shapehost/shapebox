@@ -1,0 +1,46 @@
+Result=success
+NRestarts=0
+ExecMainStatus=0
+ActiveState=active
+SubState=exited
+
+Result=success
+NRestarts=0
+ExecMainStatus=0
+ActiveState=active
+SubState=running
+
+Result=exit-code
+NRestarts=1
+ExecMainStatus=1
+ActiveState=activating
+SubState=auto-restart
+---helper
+Starting shapebox-helper.service - Shapebox privileged local helper...
+Started shapebox-helper.service - Shapebox privileged local helper.
+---node
+Started shapebox-node.service - Shapebox unprivileged inventory agent.
+node agent failed: openat2 /var/lib/shapebox-node/lock: function not implemented
+shapebox-node.service: Main process exited, code=exited, status=1/FAILURE
+shapebox-node.service: Failed with result 'exit-code'.
+shapebox-node.service: Scheduled restart job, restart counter is at 1.
+Started shapebox-node.service - Shapebox unprivileged inventory agent.
+node agent failed: openat2 /var/lib/shapebox-node/lock: function not implemented
+shapebox-node.service: Main process exited, code=exited, status=1/FAILURE
+shapebox-node.service: Failed with result 'exit-code'.
+---net
+Starting shapebox-network.service - Shapebox owned IPv4 forwarding preparation...
+Finished shapebox-network.service - Shapebox owned IPv4 forwarding preparation.
+/etc/shapebox-services:
+helper.json
+network.json
+node-ca.pem
+node.json
+preflight.json
+runtime-trust.json
+server-ca.pem
+smoke-profile.json
+ticket
+
+/var/lib/shapebox/service-install:
+intent.json

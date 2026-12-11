@@ -238,6 +238,16 @@ control plane ship in one release, and the reinstall (Q3) re-enrolls every node,
 dual-accept is needed. The SPIFFE check is a security check: R6 changes it exactly, with no
 "either name" fallback.
 
+**Plain document kinds (post-R8 slice, 10 Dec 2026).** Five more identifiers are read and written
+by operators as plain JSON and are not hashed or signed: the node teardown kinds
+`agents-cloud-node-teardown-plan`, `-receipt`, `-decision` and `-anchor`, and the diagnostics
+bundle format `agents-cloud-diagnostics/v1`. They are now `shapebox-node-teardown-plan`,
+`-receipt`, `-decision`, `-anchor` and `shapebox-diagnostics/v1`, with no dual accept (Q3): a
+teardown plan, receipt, decision or anchor of the old kind is refused. The hashed separators
+`agents-cloud/node-teardown-plan/v1` and `agents-cloud/node-teardown-receipt/v1` stay frozen
+(§4.3.3). The wire-identifier guard (`internal/docscheck/wire_identifiers_test.go`) refuses the
+old kinds.
+
 ### 4.4 Class 4: on-host install surface
 
 Every row below is a reinstall question. Under Q3 (no install carries over) and Q4 (rename the
@@ -250,7 +260,7 @@ on-host names), all of them change in one release, R8, with no shims.
 | Node paths | `/opt/agents-cloud-node`, `/etc/agents-cloud-node`, `/var/lib/agents-cloud-node`, `/var/lib/agents-cloud-helper`, `/run/agents-cloud-helper` | `/opt/shapebox-node`, … | `internal/installer`, `internal/serviceinstall`, `internal/hostruntime` | Listed in `docs/security/host-path-inventory.md`; the hostpath guards check them |
 | Service paths | `/etc/agents-cloud-services`, `/opt/agents-cloud-services` | `/etc/shapebox-services`, `/opt/shapebox-services` | `internal/serviceinstall`, `internal/installer` | |
 | CP paths | `/opt/agents-cloud`, `/etc/agents-cloud`, `/var/lib/agents-cloud-backup`, `/run/agents-cloud` | `/opt/shapebox`, `/etc/shapebox`, … | `packaging/`, compose | |
-| Lock and marker files | `/run/agents-cloud-helper-network.lock`, `/run/agents-cloud-fleet-identity.lock`, `.agents-cloud-owner` | `shapebox-…` | `internal/installer/apply.go:429`, `internal/hostruntime` | |
+| Lock and marker files | `/run/agents-cloud-helper-network.lock`, `/run/agents-cloud-fleet-identity.lock`, `.agents-cloud-owner` | `shapebox-…` | `internal/installer/apply.go:436`, `internal/hostruntime` | |
 | Credentials directory | `/run/credentials/agents-cloud-node.service` | follows the unit name | `internal/nodeclient/credentials.go:9` | Derived by systemd |
 | Accounts | `agents-cloud-cp` (61003); helper and runtime accounts are numeric (61001, 61002) | `shapebox-cp` | `packaging/sysusers.d/` | The numeric IDs stay |
 | Metrics | about 150 `agents_cloud_*` metric names | `shapebox_*` | `cmd/control-plane/metrics.go:106`, `cmd/node-agent`, `internal/cprecovery` | Plus 3 alert files, their promtool tests, 3 Grafana dashboards, 68 distinct `AgentsCloud*` names (alerts and their anchors) and their runbook anchors (`docs/runbooks/alerts.md`). Done as R7, before R8 |
@@ -349,7 +359,7 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
 | R5 | Release format 4: product `shapebox`, archive and SBOM names, `share/shapebox/`, domain (Q6), `verify-bootstrap-v4.py` | Q6, R4 | ~250 | release and releasebuild tests, a test-key build and verify dry run |
 | R6 | Wire identifiers: subprotocols, cookies, headers, SPIFFE URI, the audit setting | Q3 | ~300 incl. tests and JS | httpapi, userclient, nodeclient, enrollment, localhelper, noderelay suites, PG suites |
 | R7 | Metrics, alerts, dashboards, alert runbook anchors | Q2 | ~900 (packaging heavy) | promtool tests, unit |
-| R8 | On-host surface: units and their `Description=` lines, paths, accounts and the sysusers GECOS, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot) |
+| R8 | On-host surface: units and their `Description=` lines, paths, accounts and the sysusers GECOS, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot). The drill ran on 10 and 11 December 2026 at `1ca5ee0e8` ([report](../reports/r8-fresh-install-drill-2026-12-10.md)): **no old on-host name found** in any sweep (clean host, failed install, after teardown, machine running, after reboot, Compose), only the expected document kinds, frozen tags and guest-side console text. The drill's verdict is still FAIL, for a reason outside the rename: the node agent cannot start under its installed unit (`openat2` under `RestrictSUIDSGID=yes`), so the machine steps ran only with an operator drop-in. Repeat the node steps once that is fixed |
 | R9 | Guest-side names and image builders, new image pins | Q8, an image rebuild | ~150 + new pins | guestprotocol suites, image build and boot qualification on the lab host |
 | R10 | Test env vars and `agents_cloud_test` | #1001 (landed, `a6dd094b`); the coordinator agrees the `.github/` change | ~400 | full CI on the new names; labci runner update. **Done** (R10) |
 | R11 | Live-doc links and `SECURITY.md` URL to the new repository, the Dockerfile source label; the product-name guard refuses the old URL. **Done** (10 Dec 2026) | transfer done | ~500 | docscheck |
@@ -360,6 +370,24 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
   retired the in-tree real-host mode of the historical teardown tools: `legacylayout.Check` now
   fails, so the `m3teardown` and `d03teardown` host adapters refuse right after argument parsing,
   before any host action. Their pinned binaries stay buildable at their pinned commits.
+- **Pre-service cgroup roots (post-R8 slice).** R8 left three M0-era roots beside the delegated
+  one. Two of them, the helper's pre-service smoke and persistent roots, are gone from live code:
+  `hostruntime` no longer refuses when they exist and the forwarding drain verifier no longer
+  walks them. Nothing that can be installed creates them: a profile must name the delegated root
+  to execute, and the one lab script that made the smoke root writes a profile the helper
+  refuses. The third, the cgroup parent of the M0 lab tools, **stays** in the drain verifier
+  (`labM0CgroupRoot` in `internal/serviceinstall/forwarding_teardown.go`). It is a lab-tool
+  name, not a product name: `scripts/lab/boot_timing.py`, `boot_smoke.py`, `checkpoint_smoke.py`
+  and `checkpoint_cycles.py` run jailed VMs in its children, and the boot-timing tool is planned
+  for LW7 and LW18 on hosts that carry a product install
+  ([M0 baseline tools](../runbooks/m0-baseline-measurement-tools.md)). While such a VM runs, the
+  verifier refuses forwarding recovery, and that refusal is kept. The on-host guard allows the
+  name in exactly three files (the constant, the test that pins the roots, the lab runbook).
+  **Follow-up:** rename the root together with those lab scripts in a later lab-tooling slice.
+  The frozen layout (`internal/legacylayout`) keeps all three constants.
+- **Fresh install drill.** The checklist is
+  [R8 fresh install drill](../runbooks/r8-fresh-install-drill.md), **not drilled**: it needs an
+  owner window on the dual-boot lab host (about 3 h hands-on, Linux up for about 4 h).
 - **Pinned lab tests that now fail by design.** Two pinned lab tests read the working tree and
   cannot be edited without moving pinned rows. No CI job and no docscheck test runs either.
   - `scripts/lab/test_m5_lab02_install.py` (G3) fails one test on the renamed service release

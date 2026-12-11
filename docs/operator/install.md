@@ -123,7 +123,10 @@ file, `share/sysusers.d/shapebox-control-plane.conf`. Nothing installs,
 enables or starts either one, and nothing creates an account for you. To use them:
 
 1. Optional, explicit account creation. Review the file, then as root:
-   `systemd-sysusers ./share/sysusers.d/shapebox-control-plane.conf`. It
+   `systemd-sysusers /ABSOLUTE/RELEASE/share/sysusers.d/shapebox-control-plane.conf`.
+   Give the **absolute** path of the extracted file: `systemd-sysusers` looks a
+   relative argument up in the system `sysusers.d` directories, prints `Failed to
+   open …, ignoring`, exits 1 and creates nothing (systemd 255, [R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md)). It
    creates the system user and group `shapebox-cp` (UID/GID 61003 when free,
    matching development Compose; otherwise another system ID), home
    `/nonexistent`, shell `/usr/sbin/nologin`. Check the result with
@@ -199,7 +202,8 @@ file that never overwrites an existing one, and apply only a reviewed plan:
   mean installed or Ready.
 - `Blocked`: at least one finding is blocking. Examples: OS not Ubuntu 24.04,
   architecture not amd64/arm64, KVM not openable, cgroup v2 controllers missing,
-  data directory not on an existing writable XFS filesystem, memory or disk below
+  data directory not on an existing writable XFS filesystem or not root-owned
+  with mode exactly 0700 (`storage.data_boundary`), memory or disk below
   the configured floor, systemd missing, clock not synchronized, or an artifact
   digest mismatch.
 - `NeedsReboot`: `/var/run/reboot-required` exists. The tool **never reboots**.
@@ -210,9 +214,15 @@ Only the informational `shapebox node install --plan` (version 1) records a
 unless preflight passed (`installer.BuildApplyPlan`): that covers `service-plan`
 and `--plan-for-apply`. Apply observes the host again. It refuses unless that
 observation is `PreflightPassed` and matches the plan's machine, data
-directory, device, inode and mount identity (`sameHost` in
-`internal/serviceinstall/apply.go`). Preflight accepts arm64 hosts, but signed
-releases are built for linux/amd64 only.
+directory, data filesystem UUID, device and inode, and, in the boot the plan
+was made in, its mount ID (`sameHost` in `internal/serviceinstall/apply.go`).
+A mount ID can change across a reboot, so after one the UUID, device and inode
+decide; a replay of an interrupted install after a power loss is not refused
+for the reboot alone ([host identity across a reboot](node-teardown-plan.md#host-identity-across-a-reboot)).
+Preflight records the boot ID and the XFS UUID (`XFS_IOC_FSGEOMETRY`, present on
+Ubuntu 24.04's 6.8 kernel) and is `Blocked` (`identity.boot`, `storage.uuid`) when
+it cannot read them. Preflight accepts arm64 hosts, but signed releases are built for
+linux/amd64 only.
 
 Preflight and apply never format, mount or partition storage. They never install
 packages and never change the firewall or routes. The managed forwarding unit is

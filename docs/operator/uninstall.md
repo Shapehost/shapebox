@@ -89,6 +89,18 @@ installation.
 Never delete an install journal, `.creating` anchor or node state directory to
 force a retry or adoption.
 
+## Control plane
+
+No product procedure removes a control plane either. Stop and disable its units
+(`systemctl disable --now shapebox-control-plane-backup.timer
+shapebox-control-plane.service`). What stays, for you to keep or remove by your
+own change process: the unit files and drop-ins under `/etc/systemd/system`,
+`/etc/shapebox`, `/opt/shapebox`, `/var/lib/shapebox-backup` (the backups),
+`/var/lib/shapebox-backup-metrics`, the `shapebox-cp` account, and the database
+with its roles. Keep the backups, the wrapping key and the key bundle until you
+have decided that no restore is needed
+([backup and restore](backup-restore.md)).
+
 ## Development Compose
 
 `docker compose -f packaging/compose.yaml down` stops the project and keeps its

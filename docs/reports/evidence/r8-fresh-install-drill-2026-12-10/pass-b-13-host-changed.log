@@ -1,0 +1,5 @@
+{'mount_id': '59', 'data_device': 64784, 'data_inode': 128, 'kernel': '6.8.0-155-generic', 'machine_id_hash': '902c974290f6350f2bb8476800902a6fcb23cd769aabdb37880646cca96b68f1'}
+48 253:16  /dev/vdb
+dev=64784 ino=128
+6.8.0-155-generic
+4bc7aa73

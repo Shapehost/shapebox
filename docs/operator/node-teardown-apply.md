@@ -27,7 +27,9 @@ to a **drained** failed installation:
 
 What T3 does not do: purge archived bytes (T6), remove kernel objects (T4 and T7),
 remove the `shapebox` account (Q3, retained), touch the runtime workspace (retained
-under Q1), or call the control plane (T5).
+under Q1, including the empty qualification lane of a never-enrolled install, see
+[plan](node-teardown-plan.md#a-never-enrolled-install-whose-helper-started)), or call
+the control plane (T5).
 
 ## 1. Before you start
 
@@ -36,11 +38,18 @@ under Q1), or call the control plane (T5).
    never redeemed its ticket (`"enrollment": "never_enrolled"` in the plan), cancel
    the ticket instead: `shapebox user enrollment-ticket-cancel --reason withdrawn`
    ([nodes](nodes.md)).
+   You need not stop the node and helper units first: apply stops them. But apply
+   refuses any difference from the reviewed plan (`plan_changed`), and a serving
+   node agent keeps writing its state directory, so either stop both units before
+   the plan or let a failing unit reach `failed`, and start neither between plan
+   and apply. In the [R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md) a
+   plan made with the node unit `failed` and the helper still active applied
+   cleanly.
 2. Write the decision record as a root-owned file, not group- or world-writable,
    with no symlink on its path:
 
 ```json
-{"version": 1, "kind": "agents-cloud-node-teardown-decision", "use": "lab_drill",
+{"version": 1, "kind": "shapebox-node-teardown-decision", "use": "lab_drill",
  "hostname": "lab02-node", "machine_id_hash": "<64 hex, as in the plan host block>",
  "install_plan_sha256": "<install plan digest>",
  "enrollment": "enrolled", "node_id": "<node id>",
@@ -85,8 +94,13 @@ What apply refuses, before it changes anything:
 - a `--confirm` that is not the plan's hostname (`confirmation_mismatch`), or a
   decision record or install plan that is not the one the plan binds
   (`plan_input_mismatch`);
-- another machine, `DATA` filesystem, mount or hostname, or a reboot when the plan
-  rolls back forwarding (`host_changed`);
+- another machine, `DATA` filesystem or hostname, another mount in the plan's boot,
+  or a reboot when the plan rolls back forwarding (`host_changed`, with the field
+  as its path; [host identity across a reboot](node-teardown-plan.md#host-identity-across-a-reboot)).
+  A first run after a reboot is refused with `plan_changed`, because the plan binds
+  its boot and mount ID: plan again. A run that resumes a committed journal after
+  a reboot (a crash or power loss during apply) continues when the `DATA`
+  filesystem is the same and the plan has no forwarding rollback;
 - **any** difference between the plan re-derived now and the reviewed file
   (`plan_changed`), for example a new file, a swapped inode or changed bytes. A unit
   that is still restarting can change its state directory. Wait until it stays
