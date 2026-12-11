@@ -88,9 +88,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **74** · medium: **279** · low: **329**
-- Status: open: **137** · needs-lab-evidence: **50** · accepted-risk-proposed: **1** · accepted-risk: **54** · fixed: **451**
-- Category: security: **161** · reliability: **272** · operability: **101** · test-infra: **159**
+- Severity (proposed): blocker: **11** · high: **75** · medium: **279** · low: **329**
+- Status: open: **137** · needs-lab-evidence: **50** · accepted-risk-proposed: **1** · accepted-risk: **54** · fixed: **452**
+- Category: security: **161** · reliability: **272** · operability: **102** · test-infra: **159**
 - Found by review and fixed: **176**. Found by review and not yet fixed: **14**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | accepted-risk | fixed |
@@ -101,15 +101,15 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 23 | 0 | 4 | 15 | 4 | 2 | 6 | 0 | 3 | 12 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 83 | 1 | 3 | 42 | 37 | 12 | 12 | 0 | 11 | 48 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 57 | 0 | 6 | 36 | 15 | 19 | 7 | 0 | 5 | 26 |
-| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 119 | 0 | 26 | 65 | 28 | 23 | 7 | 1 | 4 | 84 |
+| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 120 | 0 | 27 | 65 | 28 | 23 | 7 | 1 | 4 | 85 |
 | [AND](#and--m6-android) M6 Android | 9 | 0 | 3 | 2 | 4 | 2 | 2 | 0 | 1 | 4 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 40 | 3 | 11 | 18 | 8 | 14 | 3 | 0 | 3 | 20 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 57 | 0 | 0 | 22 | 35 | 17 | 4 | 0 | 4 | 32 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 150 | 0 | 0 | 19 | 131 | 9 | 1 | 0 | 0 | 140 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 1 | 0 | 0 | 0 | 2 |
-| **Total** | **693** | **11** | **74** | **279** | **329** | **137** | **50** | **1** | **54** | **451** |
+| **Total** | **694** | **11** | **75** | **279** | **329** | **137** | **50** | **1** | **54** | **452** |
 
-The counts above are generated from the rows at `37297167` by `python3 scripts/ci/register_counts.py --fix`; rows added or changed since then are not counted yet. So are each section's "N findings." line and the two counts under [Findings fixed during review](#findings-fixed-during-review). A PR that adds or changes rows never edits a generated count: the coordinator refreshes them in its own PRs ([scripts/ci/README.md](../../scripts/ci/README.md#register_countspy)).
+The counts above are generated from the rows at `8a93f51f` by `python3 scripts/ci/register_counts.py --fix`; rows added or changed since then are not counted yet. So are each section's "N findings." line and the two counts under [Findings fixed during review](#findings-fixed-during-review). A PR that adds or changes rows never edits a generated count: the coordinator refreshes them in its own PRs ([scripts/ci/README.md](../../scripts/ci/README.md#register_countspy)).
 
 Most `fixed` rows are fixed in source with local tests only. The open security and reliability work is concentrated in installed-host evidence, durability and the human decisions below.
 
@@ -893,7 +893,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### CKP — M5 checkpoints, recovery and reboot retirement
 
-119 findings.
+120 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
