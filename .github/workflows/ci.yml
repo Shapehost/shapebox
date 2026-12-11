@@ -466,6 +466,29 @@ jobs:
               -c 'set -e; sh /check-cpu-only.sh; promtool --version | head -1; promtool check rules *.yml; promtool test rules tests/*.test.yml'
           done
 
+  # The Python tests of scripts/lab, scripts/release and scripts/ci (standard
+  # library only). Always a GitHub-hosted runner: this job has no routing
+  # expression, so it can never go to a self-hosted one. What is excluded and
+  # why: the lists in scripts/ci/python-tests.sh.
+  python-tests:
+    name: Python tests (lab and release tooling)
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Some tests read pinned commits from the history.
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: python3 -I -B on every Python test file
+        run: bash scripts/ci/python-tests.sh
+
   pilot-acceptance:
     name: CI infrastructure acceptance
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_check != 'normal' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' }}
