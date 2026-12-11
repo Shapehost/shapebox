@@ -8,7 +8,7 @@ prune lands after tenant network pool retention (#592,
 follows the structure of that design and of qualification history retention
 (#557, #577, [qualification-history-retention.md](qualification-history-retention.md)).
 
-Citations are `path:line` at `f611573e` (`codex/network-retention-integration`). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Citations were written at `f611573e` (`codex/network-retention-integration`). Unpinned citations name current lines (re-mapped with `scripts/ci/doc_citations.py`); a citation written `path:N` at `<commit>` keeps that commit.
 Paths without a directory are in `internal/hostruntime/`.
 
 ## Summary
@@ -71,9 +71,13 @@ Readers were found by grepping `f.entries()`, `entries[`,
 
 ### 1.1 Writers (class W)
 
-Each writer creates the route with `writeExclusive` (`internal/hostruntime/journal.go:190` at `f611573e`). That
-call creates the final name before writing, so the route's absence from
-`f.entries()` is the only thing that prevents a second write.
+W1–W7 create the route with `f.writeRoute` (`fleet.go:223-230`), which calls
+`writeExclusiveAt` below the fleet directory descriptor (at `f611573e`,
+`writeExclusive`: `internal/hostruntime/journal.go:190` at `f611573e`). That call
+creates the final name before writing. W8 links a complete record with
+`publicationAdmissionWrite` (`publication_import.go:148`) and accepts an equal
+existing one. For every writer the route's absence from `f.entries()` is the
+only thing that prevents a second write.
 
 | # | Writer | Absence check | Owner of the new route |
 | --- | --- | --- | --- |

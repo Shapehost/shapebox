@@ -76,7 +76,9 @@ capability, provenance, and the `0007`/`0008` inventory views. **The current row
 is never a victim**: it is excluded by rule 1 and by the `nodes` FK. These
 readers are not discussed further.
 
-The historical readers are these:
+The historical readers at `6ab00915`, before the anchor ledger, are these. §2.4 lists how
+R1–R3 changed: R2 and R3 now also match `node_qualification_anchors`
+(`internal/machines/qualification_anchors.go:34`).
 
 | # | Reader | Reads | Which anchors can ever change its answer |
 | --- | --- | --- | --- |

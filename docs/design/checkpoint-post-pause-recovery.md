@@ -13,9 +13,8 @@ The owner accepted option B carried out as A, with D as the fallback (§4), and 
 (§8). Sections that said **HUMAN** now cite the decision. §7 is adjusted to the answers. §10
 records how S0–S3 were built.
 
-Base: `codex/network-retention-integration` at `6a969415` (#784 merged as `ff9f4ad5`). Every
-`path:line` citation is against that commit, and still holds at `c4dbe458` (#790 changed only
-`docs/decisions-brief.md`). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `6a969415` (#784 merged as `ff9f4ad5`).
+Unpinned citations name current lines (re-mapped with `scripts/ci/doc_citations.py`); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [CKP-105](../security/findings-register.md#ckp-105) (high), "A slow full snapshot left a
 suspending guest paused for good". #784 fixed the cause: `PUT /snapshot/create` now has its own
@@ -77,8 +76,8 @@ R3 roll-forward is allowed and R2 goes to the CKP-10 operator disposal (Q4); bot
 `PersistentManager.suspend` (`internal/hostruntime/persistent_checkpoint_manager.go:36-44`, body in `suspendLocked`, `:47-299`) runs
 in this order:
 
-The step lines below were re-mapped to `2b4b6710` on 2026-12-07; at `6a969415` they were the
-bare line spans without a file name.
+The step lines below cite current code; at `6a969415` they were the bare line spans without a
+file name.
 
 1. **Receipt replay.** If `<suspend_op>.suspended.json` exists, the helper returns it after checking
    the store owner's source exit (`persistent_checkpoint_manager.go:73-95`).
@@ -180,7 +179,9 @@ disk, and it is already treated as a fence.
 - **The capture is never adopted silently** (`internal/hostruntime/checkpoint_backend.go:16-18`).
 - **Suspend failures are already logged**, as one bounded `checkpoint_suspend_failure` event
   (`internal/localhelper/runtime_checkpoint.go:241-253`). The class comes from the resume
-  diagnostic, and the stage is always `unknown` (`internal/hostruntime/failure_cause.go:104-110` at `6a969415`).
+  diagnostic. At `6a969415` the stage was always `unknown`
+  (`internal/hostruntime/failure_cause.go:104-110` at `6a969415`); it now comes from the typed
+  `CheckpointSuspendFailure` (`internal/hostruntime/failure_cause.go:119-123`).
   The 409 response carries no cause header. Resume does carry one
   (`internal/localhelper/runtime_checkpoint.go:271-274`).
 - **Grants** bind scope, command digest, node, node generation and operation

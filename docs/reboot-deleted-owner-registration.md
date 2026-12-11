@@ -12,12 +12,14 @@ design's D2 status and the reader's
 [D2 section](reboot-inventory-reader.md#deleted-owners-with-guest-file-and-exec-retention-history-ckp-06-d2-2026-11-30)). The design closes
 [CKP-99](security/findings-register.md#ckp-99) and asks for the
 [CKP-38](security/findings-register.md#ckp-38) decision (§4), which is still open. The
-class never reads `disk_released_at`, so it holds under either answer. Citations below
-are against the design base and were not re-pinned.
+class never reads `disk_released_at`, so it holds under either answer.
 
-Citations are `path:line` at `8973baa7` (`codex/network-retention-integration`)
-unless marked **#598**, which means PR #598's head `56527ce1`
-(`t3/reboot-persistent-shutdown-deletions`, not merged at the time of writing).
+Unpinned citations name current lines. A citation written `path:N` at `<commit>` names
+that commit: `8973baa7` (`codex/network-retention-integration`, the design base) or,
+where marked **#598**, PR #598's head `56527ce1`
+(`t3/reboot-persistent-shutdown-deletions`, not merged at the time of writing). The bare
+`:N` lines in §1.1's delete order are `internal/hostruntime/persistent_delete.go` at
+`8973baa7`.
 Paths without a directory are in `internal/hostruntime/`.
 
 Inputs: #598 and its report
@@ -32,8 +34,9 @@ precedent), #413/#424/#445 (inventory families),
 
 - **Problem.** A completed machine delete leaves the owner directory
   `fleet/<owner>/` on the host, with `persistent-deletions/<head>.{intent,receipt}.json`.
-  The CP has released the reservation. Since #598 the reboot inventory refuses the
-  family by name (`deleted_owner_history`, **#598** `reboot_inventory_linux.go:104` at `56527ce1`).
+  The CP has released the reservation. From #598 until D1 (#821) the reboot inventory
+  refused the family by name (`deleted_owner_history`, **#598** `reboot_inventory_linux.go:104` at `56527ce1`);
+  D1 accepts it (`internal/hostruntime/reboot_inventory_linux.go:507`).
   Before #598 it refused it as `unsupported_family`. Even if the host accepted it, the CP
   would refuse: `validateRebootOwnership` sends every unreserved owner to
   `rebootCleanedOwner` (`internal/machines/reboot_ownership.go:114-126` at `8973baa7`), and that requires
@@ -147,7 +150,7 @@ the intent. Both kinds already exist (`internal/hostruntime/reboot_retirement.go
 new node or edge kind is needed.
 
 **Prepared-runtime rule.** The existing prepared loop
-(`reboot_inventory_linux.go:801-831` at **#598**, the `retired` line is `:814`) adds `deleted.removed(id)` to the
+(**#598** `reboot_inventory_linux.go:670-700` at `56527ce1`, the `retired` line is `:686` at `56527ce1`) adds `deleted.removed(id)` to the
 `retired` disjunction. That makes the existing absence checks for files and
 directories apply. This is the same hook #437 added for `cleaned.removed(id)`.
 A deleted owner's retained jailer PID file is inside the removed tree, so it is absent too.
@@ -318,7 +321,7 @@ owners do occur: a machine that once suspended and resumed, then was deleted, ha
 retired checkpoints. Registering them needs the delete closure composed with those
 adapters' terminal closures and the CP's checkpoint rows, which is a separate review.
 The retained-peer delete path already refuses any owner with a checkpoint projection
-(`retained_peer_linux.go:54-56`), so its host shape is wholly inside v1. The CP side
+(`retained_peer_linux.go:56-58`), so its host shape is wholly inside v1. The CP side
 still applies §2.2 items 4–5: a retained peer serves a *historical* generation
 (`historicalGenerationAllowed`, `internal/localhelper/runtime_retained_peer.go:42`),
 so its deleted owner registers only when that generation is the registration's
@@ -380,7 +383,7 @@ Version 3 commands never carry `DeletedOwner` (§8).
   (`migrations/0063_reboot_storage_collection.sql:78`), and there is nothing left to
   release.
 - **Preconditions** at admission, before each grant and at completion
-  (`rebootDeletedCollectionPreconditions`, modelled on `:130-177`) re-run §2.2
+  (`rebootDeletedCollectionPreconditions`, modelled on `internal/machines/reboot_cleaned_owner.go:130-175`) re-run §2.2
   items 1–7 under `FOR UPDATE OF m`. They also require:
   - binding equality;
   - idle: `rebootCollectionBusy` with no exception. A delete leaves no pending
@@ -418,7 +421,8 @@ column.
 #596, #598, #600 at review time) adds a `0069` file. Two other planned migrations are
 unnumbered and would also take the next free number: the multi-generation contract's
 §5.1 migration (step 7), and any schema for cancelling expired-certificate recovery
-tickets (`docs/operator/known-gaps.md:36` at `8973baa7`). Whichever merges second renumbers; the
+tickets (`docs/operator/known-gaps.md:36` at `8973baa7`; since closed,
+`docs/operator/known-gaps.md:115`). Whichever merges second renumbers; the
 number here is not a reservation.
 
 ### 3.5 Executor changes and crash midpoints
