@@ -3,7 +3,7 @@
 Status: **NOT DRILLED.** Reviewed source and plan only. No provider has been
 qualified, and this page credits no register row. It is the "installed
 provider acceptance runbook" that the [lab evidence plan](../lab-evidence-plan.md)
-lists as missing for **LW9** (`docs/lab-evidence-plan.md:103`). It also
+lists as missing for **LW9** (`docs/lab-evidence-plan.md:174`). It also
 covers the object-store outage drill of **LW10** (`docs/lab-evidence-plan.md:175`).
 
 Policies, versioning and object lock follow
@@ -111,7 +111,7 @@ the TLS mode (above).
    ([bucket-protection check](../operator/bucket-protection.md#bucket-protection-check)).
 2. In release N's node configuration set `"publication_bucket_check": true`
    (`internal/nodeclient/client.go:62`). Both settings require
-   `publication_reconciliation` (`internal/nodeclient/client.go:278`). This is
+   `publication_reconciliation` (`internal/nodeclient/client.go:293`). This is
    a reviewed config change and node restart, done before the window.
 3. Read `shapebox_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for

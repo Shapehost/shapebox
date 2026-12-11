@@ -66,7 +66,7 @@ between `49a1a075` and `105693a6`. No lab access was used.
 | Step | Code | What happens |
 | --- | --- | --- |
 | Node CLI | `cmd/node-agent/checkpoint_transition_evidence.go:68` → `nodeclient/checkpoint_transition_evidence.go:14-27` → `localhelper/checkpoint_transition_evidence.go:68-82` | POSTs the selectors to `/v1/linux-runtime/transition-evidence` |
-| Client | `localhelper/client.go:88-89` | **Any** non-200 → `helper probe rejected`. `cmd/node-agent/main.go:64` prints `node agent failed: helper probe rejected` (= W5 `error.txt`) |
+| Client | `localhelper/client.go:88-89` at `49a1a075` | **Any** non-200 → `helper probe rejected`. `cmd/node-agent/main.go:64` prints `node agent failed: helper probe rejected` (= W5 `error.txt`) |
 | Handler | `localhelper/checkpoint_transition_evidence.go:19-67` | 404 if the helper is historical or has no policy observer (it has one, `server.go:70-79,122/129`); 400 bad request; 403 foreign node; **409 for every assembly error or `!q.Matches(e)`** (`:61-62`). Nothing is logged |
 | Assembly | `hostruntime/checkpoint_transition_evidence.go:47-141` | Lookup of the source and target captures (`:57-64`), signed acceptances, epochs, source time window (`:76-91`), environments (`:92-99`), then **`q.Matches(e)` (`:101`) → `ErrRecoveryRequired`** |
 | `Matches` | `internal/hostruntime/checkpoint_transition_evidence.go:25-27` | `… && ValidateCheckpointTransitionDiff(q.Policy, e) == nil` |
@@ -75,7 +75,7 @@ between `49a1a075` and `105693a6`. No lab access was used.
 The digest's origin:
 
 - `localhelper/server.go:48` loads `preflight.json` once, at helper start.
-- `:70-78` is the policy observer.
+- `:74-76` is the policy observer.
 - `localhelper/policy.go:32-54` at `b9b748aa` hashes `{version 1, the whole installer.Config
   (Artifacts included), machine_id_hash, os, arch, kernel, filesystem,
   mount_id, data_device, data_inode, controllers}`.
@@ -115,8 +115,8 @@ not in the non-private evidence.
 | Field | Source of the value | Changed by the W4 handoff? | Diff rule |
 | --- | --- | --- | --- |
 | `HelperSHA256` | `/proc/self/exe` (`generation_linux.go:119-126`) | yes, A2 → B2 | allowed (the policy pair) |
-| `Artifacts.Helper` | = `HelperSHA256` (`:144`) | yes | cleared |
-| `ResourceEnvelope.NodeExecutableSHA256` | = `HelperSHA256` (`:146`), checked against the node process (`resource_envelope_linux.go:95`) | yes | cleared |
+| `Artifacts.Helper` | = `HelperSHA256` (`generation_linux.go:144`) | yes | cleared |
+| `ResourceEnvelope.NodeExecutableSHA256` | = `HelperSHA256` (`generation_linux.go:146`), checked against the node process (`resource_envelope_linux.go:95`) | yes | cleared |
 | `CgroupDevice`/`CgroupInode` | the delegated helper cgroup | inode 90129 → 102477 | allowed (`allow_cgroup_recreation=true`) |
 | **`PreflightPolicySHA256`** | §2.1 | **yes** (the node-agent pin) | **must be equal → refusal** |
 | `ProfileSHA256`, `RuntimeProfile*` | `smoke-profile.json` + `helper.json`'s recovery state (`reboot_fence.go:10-15`, `profile.go:196`) | no (both are pinned and unchanged by the handoff) | equal |
@@ -226,7 +226,7 @@ shape.
   - The launch revalidates against the target (`checkpoint_transition_launch_linux.go:188,257`).
   - None of these compares any other field across the pair.
 - **Not on M5's path but the same rule.** `rebootGenerationComparable`
-  (`internal/hostruntime/reboot_v3.go:124-140`) "clears exactly the fields that
+  (`internal/hostruntime/reboot_v3.go:127-141`) "clears exactly the fields that
   ValidateCheckpointTransitionDiff clears". A v3 reboot set that holds A2 and
   B2 generations is therefore `divergent` for the same reason. Any fix must
   move it in step.
@@ -280,7 +280,7 @@ handoff tool.
 | **(a) exempt via a "preflight minus node-agent" digest** | Adds a field to `HostGeneration` (a digest with the node-agent entry masked, plus the pin). The diff allows a full-digest change iff the masked digests are equal and the pins are the policy's source and target self pins. Helper, CP, node, launch and `reboot_v3` all change | Only the node-agent pin, and only between the policy's two exact helpers | **Cannot help.** The A2 capture has no masked digest; its opaque one binds the old preimage forever | Schema change in every generation and CP receipt decoder; a validator change in 4 consumers |
 | **(a′) counterfactual digest** (a variant of (a) that keeps compatibility) | The evidence carries the target's exact preflight-policy preimage, which is self-authenticating: `sha256(preimage)` must equal the target digest. Every validator recomputes it with the target self pin replaced by the policy's source self pin, and requires the result to equal the source's opaque digest. The rest is as (a) | Same as (a). Every other config and host field is proven equal by hash | **Can help** only with **a fixed CP and a fixed helper (B3)**. Needs a new policy **A2 → B3** (the source helper is fixed by the capture), a new helper-pair audit A2→B3, and a CP binary swap on lab02, for which no tool exists | The most code in the most security-critical comparison: a shared canonical policy struct for CP and helper, an evidence version bump, exact-bytes canonical checks |
 | **(b) exclude the node-agent artifact from the digest** | `localhelper/policy.go` only (preimage version 2) | **Any** node-agent pin (even one that is not the running binary) can change without a generation change. `Observe` still checks the pinned file's hash (`installer/preflight.go:467-477`) | Cannot help: v1 (A2) and v2 (B3) digests never compare | Small, but it loses the "pin = running binary" fact. Superseded by (b′) |
-| **(b′) self-relative digest** (recommended product fix) | `localhelper/policy.go` + `hostruntime/policy.go`. A node-agent artifact that is exactly the self pin is hashed as a fixed `self` marker; any other pin is hashed literally (preimage version 2). The observer needs `HelperSHA256`, which `policyGeneration` already has (`hostruntime/policy.go:21-25`). **The validator, CP, node and `reboot_v3` do not change.** The strict-equality test stays | Nothing new. A self re-pin A→B is invisible to the digest, but `HelperSHA256` A→B is visible and gated by the exact policy pair and audit. A stale or foreign pin changes the digest as today | Cannot help (v1 vs v2), so a fresh install under `REV_S3` is required | ~30 lines in the helper plus tests. A one-time digest break for all generations, which only matters for checkpoints retained across the upgrade, i.e. today's lab02 |
+| **(b′) self-relative digest** (recommended product fix) | `localhelper/policy.go` + `hostruntime/policy.go`. A node-agent artifact that is exactly the self pin is hashed as a fixed `self` marker; any other pin is hashed literally (preimage version 2). The observer needs `HelperSHA256`, which `policyGeneration` already has (`hostruntime/policy.go:21-25` at `49a1a075`). **The validator, CP, node and `reboot_v3` do not change.** The strict-equality test stays | Nothing new. A self re-pin A→B is invisible to the digest, but `HelperSHA256` A→B is visible and gated by the exact policy pair and audit. A stale or foreign pin changes the digest as today | Cannot help (v1 vs v2), so a fresh install under `REV_S3` is required | ~30 lines in the helper plus tests. A one-time digest break for all generations, which only matters for checkpoints retained across the upgrade, i.e. today's lab02 |
 | **(c) the handoff stops rewriting `preflight.json`** | Tooling only: `checkpoint_transition_handoff.py` (`target_preflight` must equal the installed bytes), the W4 seal payload, runbook H.1, and r4's expectation. No product change | Nothing new: no validator change. But the preflight keeps pinning (and checking) the **source** release, which is no longer executed. The running pair is still bound by `HelperSHA256` + the envelope node identity + the CP artifact policy | **Can help today.** Restore `preflight.json` to `249d8f64…` (the handoff backup `source-2`), restart B2's helper, requalify. Policy A2→B2 and audit `baeb7650…` stay valid; no re-freeze | Source releases can never be removed while the install lives (removing one → `Observe` Blocked → not Ready). A later re-pin is itself a generation break for every retained checkpoint. It needs a reviewed **same-binary helper restart** (the handoff tool refuses `installed == target`) |
 | **(d) a separate digest per artifact** (considered) | Splits the digest into config, host and artifact digests | Same as (a′) | Same as (a) | Larger than (b′) with no extra safety |
 
