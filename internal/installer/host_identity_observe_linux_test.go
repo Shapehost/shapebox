@@ -5,20 +5,46 @@ package installer
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
 )
 
+// privateTestRoot returns a directory that passes safePath: t.TempDir()
+// when TMPDIR is private (labci's /root/tmp), else a temporary directory
+// under a private HOME (hosted CI runs with TMPDIR=/tmp, mode 1777, and
+// HOME=/root), removed at cleanup. It skips only when neither is private.
+// PR #1038 adds privateParent with the same purpose to this package; one of
+// the two can be removed once both have merged.
+func privateTestRoot(t *testing.T) string {
+	t.Helper()
+	if dir := t.TempDir(); func() bool { _, e := safePath(dir, true); return e == nil }() {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	if err == nil {
+		_, err = safePath(home, true)
+	}
+	if err != nil {
+		t.Skip("neither TMPDIR nor HOME is free of group- or other-writable ancestors:", err)
+	}
+	dir, err := os.MkdirTemp(home, ".installer-identity-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if _, err = safePath(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // Preflight blocks when it cannot read the boot ID or the XFS UUID, and
 // records them when it can. The readers are substituted; the data directory
-// must pass safePath (no group- or other-writable ancestor), so the test
-// needs a private TMPDIR such as /root/tmp (labci) and skips otherwise.
+// must pass safePath (privateTestRoot).
 func TestObserveBlocksWithoutBootOrFilesystemUUID(t *testing.T) {
-	dir := t.TempDir()
-	if _, err := safePath(dir, true); err != nil {
-		t.Skip("TMPDIR has a group- or other-writable ancestor; run with a private TMPDIR:", err)
-	}
+	dir := privateTestRoot(t)
 	c := Config{DataDir: dir, MinMemoryBytes: 1, MinDiskBytes: 1, Artifacts: []Artifact{{Kind: "node-agent", Path: "/nonexistent/node-agent", SHA256: strings.Repeat("a", 64)}}}
 	goodBoot := func() ([]byte, error) { return []byte(idBootA + "\n"), nil }
 	var seen struct{ device, inode uint64 }
@@ -70,5 +96,28 @@ func TestObserveBlocksWithoutBootOrFilesystemUUID(t *testing.T) {
 				t.Fatalf("UUID read for %d/%d, snapshot %d/%d", seen.device, seen.inode, s.DataDevice, s.DataInode)
 			}
 		})
+	}
+}
+
+// filesystemUUID reads the UUID only for the directory observed: another
+// device or inode at the path is refused before any ioctl.
+func TestFilesystemUUIDRequiresObservedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	var st syscall.Stat_t
+	if err := syscall.Stat(dir, &st); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range map[string][2]uint64{
+		"other inode":  {uint64(st.Dev), st.Ino + 1},
+		"other device": {uint64(st.Dev) + 1, st.Ino},
+	} {
+		if _, err := filesystemUUID(dir, id[0], id[1]); err == nil || err.Error() != "data directory changed during observation" {
+			t.Errorf("%s: got %v, want the changed-during-observation refusal", name, err)
+		}
+	}
+	// The observed directory reaches the ioctl: on a filesystem other than
+	// XFS that is ENOTTY, never the identity refusal.
+	if _, err := filesystemUUID(dir, uint64(st.Dev), st.Ino); err != nil && err.Error() == "data directory changed during observation" {
+		t.Fatal("the observed directory was refused as changed")
 	}
 }
