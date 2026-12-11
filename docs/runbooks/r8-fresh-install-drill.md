@@ -745,8 +745,9 @@ shapebox user node-maintenance-set "${connection[@]}" --node "$NODE_ID" --from a
 
 Expected: a node ID, then `"mode":"cordoned"`. A node that never had a capacity
 set (`node-capacity-set`) has no capacity row, and the transition answers `API
-request rejected: conflict` (`internal/machines/node_maintenance_mode.go`). Such a
-node cannot take a placement anyway; record the answer and go on. Then, as root
+request rejected: conflict (reason: node_capacity_unset)` with a sentence saying
+why (`internal/machines/node_maintenance_mode.go`). Such a node cannot take a
+placement anyway; record the answer and go on. Then, as root
 on the VM:
 
 ```sh
