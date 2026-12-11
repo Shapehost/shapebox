@@ -235,7 +235,8 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/shapebox/main
   below `/run`, and a local PostgreSQL socket there still connects. The units
   are installed by hand, so an installed copy changes only when you copy the
   new file to `/etc/systemd/system/`, run `systemd-analyze verify` on it and
-  `systemctl daemon-reload`, as at install. A drop-in that adds
+  `systemctl daemon-reload`, as at install; the new sandbox applies from the
+  service's next start. A drop-in that adds
   `RuntimeDirectory=` still gets that directory writable; a drop-in that
   needs another path below `/run` writable must name it in `ReadWritePaths=`.
 - With the SEC-07 **database role split** (`database_runtime_role` and

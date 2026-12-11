@@ -162,7 +162,7 @@ func TestSandboxedUnitsKeepRunReadOnly(t *testing.T) {
 				for _, f := range strings.Fields(v) {
 					f = strings.TrimLeft(f, "-+")
 					for _, side := range strings.Split(f, ":") {
-						if side == "/run" || strings.HasPrefix(side, "/run/") {
+						if side == "/run" || strings.HasPrefix(side, "/run/") || side == "/var/run" || strings.HasPrefix(side, "/var/run/") {
 							t.Errorf("%s: %s=%s is below /run: review it against INS-45", u.name, k, v)
 						}
 					}

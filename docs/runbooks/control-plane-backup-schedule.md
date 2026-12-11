@@ -309,7 +309,9 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
   `SHAPEBOX_BACKUP_SEALED` (the `backup.sealed` path) and
   `SHAPEBOX_BACKUP_RECORD` (`verification.json`). The environment is
   otherwise empty except `PATH`, `LANG` and `LC_ALL`; the hook reads its own
-  destination configuration and credentials.
+  destination configuration and credentials. It runs in the backup unit's
+  sandbox, where `/run` (with `/run/lock` and `/var/lock`) is read-only: take
+  any lock in the backup state directory, not with `flock /var/lock/…`.
 - Exit status 0 is success. Its stdout and stderr are discarded so a
   destination or credential cannot reach the journal; log from the hook
   itself (for example with `logger`).
