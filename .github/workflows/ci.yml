@@ -486,7 +486,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      # Some tools under test refuse a temporary directory with a
+      # world-writable ancestor, which /tmp is.
       - name: python3 -I -B on every Python test file
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: bash scripts/ci/python-tests.sh
 
   pilot-acceptance:

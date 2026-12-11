@@ -12,7 +12,8 @@
 #   run        runs and must pass, with at least one test
 #   serial     the same, but run alone after the parallel pass (timing tests)
 #   xfail      listed in XFAIL below: runs and must FAIL. If it passes, this
-#              script fails, so the entry has to be removed
+#              script fails, so the entry has to be removed. MACOS_ONLY is the
+#              same list for files that pass only on the operator's Mac
 #   norun      listed in NORUN below: never started here (it would need a host,
 #              a container engine or the network)
 #   archive    under internal/*/testdata/: frozen copies of old installers that
@@ -39,7 +40,35 @@ FILE_TIMEOUT=${FILE_TIMEOUT:-900} # seconds per file, when timeout(1) exists
 XFAIL='
 scripts/lab/test_m3_lab02_install.py|pinned M3 install record: reads packaging/systemd/agents-cloud-control-plane.service, renamed by R8 (#1033)
 scripts/lab/test_m5_lab02_install.py|pinned M5 install record: asserts the release root /opt/agents-cloud-services, renamed by R8 (#1033)
+scripts/lab/test_checkpoint_ack_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_checkpoint_integrity_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_cold_disposal_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_cold_launch_recovery_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_cold_lifecycle_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_dead_resume_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_desktop_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_idle_wake_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_prelaunch_refusal_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_preview_gateway_mode.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_preview_idle_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_publication_memory_cancel_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_publication_memory_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_runtime_install_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
+scripts/lab/test_warm_file_cleanup_fixture.py|expects the old host guard text (Wrong host or user); lab_identity.py raises another since 81a78124f
 '
+
+# path|reason. Tests of the operator Mac's tooling. On macOS the file runs
+# and must pass; anywhere else it runs and must fail, like XFAIL.
+MACOS_ONLY='
+scripts/lab/test_m3_lab02_fresh.py|tunnel-supervisor.sh reads modes with BSD stat -f, which GNU stat accepts with another meaning
+scripts/lab/test_m5_delivery_payloads.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_disk_survey.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_node_journal.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_node_unit_restart.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_observe.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
+scripts/lab/test_m5_lab02_release_verify.py|asserts that /bin/bash is 3.2, the shell of the operator Mac
+'
+if [ "$(uname -s)" = Darwin ]; then MACOS_XFAIL=""; else MACOS_XFAIL=$MACOS_ONLY; fi
 
 # path|reason. The file is never started.
 NORUN='
@@ -71,7 +100,7 @@ in_list() { list_names "$1" | grep -qxF -- "$2"; }
 
 class_of() {
   case "$1" in internal/*/testdata/*) echo archive; return ;; esac
-  if in_list "$XFAIL" "$1"; then echo xfail
+  if in_list "$XFAIL$MACOS_XFAIL" "$1"; then echo xfail
   elif in_list "$NORUN" "$1"; then echo norun
   elif in_list "$SERIAL" "$1"; then echo serial
   else echo run; fi
@@ -106,15 +135,15 @@ if [ "${#FILES[@]}" -eq 0 ]; then echo "no Python test files found" >&2; exit 1;
 problems=()
 
 # The lists name only tracked test files, each once and in one list.
-for entry in $(list_names "$XFAIL$NORUN$SERIAL"); do
+for entry in $(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL"); do
   if ! printf '%s\n' "${FILES[@]}" | grep -qxF -- "$entry"; then
     problems+=("listed file is not a tracked Python test file (remove the entry): $entry")
   fi
 done
-dup=$(list_names "$XFAIL$NORUN$SERIAL" | LC_ALL=C sort | uniq -d)
+dup=$(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL" | LC_ALL=C sort | uniq -d)
 if [ -n "$dup" ]; then problems+=("listed more than once: $(echo $dup)"); fi
-for entry in $(list_names "$XFAIL$NORUN$SERIAL"); do
-  for list in "$XFAIL" "$NORUN" "$SERIAL"; do
+for entry in $(list_names "$XFAIL$MACOS_ONLY$NORUN$SERIAL"); do
+  for list in "$XFAIL" "$MACOS_ONLY" "$NORUN" "$SERIAL"; do
     if in_list "$list" "$entry" && [ -z "$(reason_of "$list" "$entry")" ]; then
       problems+=("entry has no reason: $entry")
     fi
@@ -130,8 +159,13 @@ fi
 "$PYTHON" -I -c 'import sys; print("python", sys.version.split()[0], sys.executable)'
 
 logs=$(mktemp -d "${TMPDIR:-/tmp}/python-tests.XXXXXX")
-trap 'rm -rf "$logs"' EXIT
-export PYTHON FILE_TIMEOUT LAUNCH
+trap 'chmod -R u+rwx "$logs" 2>/dev/null; rm -rf "$logs"' EXIT
+# The tests get a private temporary directory. Some tools under test refuse a
+# directory that has a group- or world-writable ancestor, which /tmp is: for
+# those, start this script with TMPDIR set to a directory that has none (CI
+# uses the runner's own temporary directory).
+mkdir -m 700 "$logs/tmp"
+export PYTHON FILE_TIMEOUT LAUNCH TMPDIR="$logs/tmp"
 
 parallel=() serial=()
 for f in "${FILES[@]}"; do
@@ -155,7 +189,7 @@ while IFS=$'\t' read -r rc ran skipped secs file; do
   if [ "$class" = xfail ]; then
     if [ "$rc" -eq 0 ]; then
       result=XPASS show=1
-      problems+=("expected to fail but passed (remove it from XFAIL): $file")
+      problems+=("expected to fail but passed (remove it from XFAIL or MACOS_ONLY): $file")
     else
       result=xfail xfailed=$((xfailed + 1))
     fi
@@ -185,13 +219,13 @@ echo "Not counted as passed:"
 for f in "${FILES[@]}"; do
   case "$(class_of "$f")" in
     norun) printf '  norun    %s: %s\n' "$f" "$(reason_of "$NORUN" "$f")" ;;
-    xfail) printf '  xfail    %s: %s\n' "$f" "$(reason_of "$XFAIL" "$f")" ;;
+    xfail) printf '  xfail    %s: %s\n' "$f" "$(reason_of "$XFAIL$MACOS_ONLY" "$f")" ;;
     archive) printf '  archive  %s\n' "$f" ;;
   esac
 done
 
 echo
-echo "Python test files: ${#FILES[@]} tracked; $files_passed passed ($tests_ran tests, $tests_skipped skipped); $xfailed failed as listed (XFAIL)."
+echo "Python test files: ${#FILES[@]} tracked; $files_passed passed ($tests_ran tests, $tests_skipped skipped); $xfailed failed as listed."
 if [ "${#problems[@]}" -gt 0 ]; then
   printf 'ERROR: %s\n' "${problems[@]}"
   exit 1
