@@ -38,9 +38,9 @@ that is not on the short list in [the frozen identifiers](#frozen-identifiers)?
   the owner first and say how long Linux must stay up.
 - **Target:** a fresh, disposable Ubuntu 24.04 amd64 VM with KVM (nested, for
   example `host-passthrough`), cgroup v2 and an XFS data filesystem on **its own
-  mount** at `/var/lib/shapebox`, root-owned, mode `0700`. Its kernel must be 6.5
-  or later: preflight reads the filesystem UUID with `FS_IOC_GETFSUUID` (#1040)
-  and is `Blocked` without it. Ubuntu 24.04 ships 6.8. Nothing pre-rename may ever
+  mount** at `/var/lib/shapebox`, root-owned, mode `0700`. Preflight must be able
+  to read the data filesystem's XFS UUID (#1040); if it cannot, preflight is
+  `Blocked` with `storage.uuid`. Nothing pre-rename may ever
   have been installed on it. Do not reuse an existing lab VM image. The first
   drill used 8 vCPU, 12 GiB RAM, a 40 GiB OS disk and a separate 40 GiB data disk
   (XFS with `reflink=1`, mounted with `prjquota`).
@@ -58,14 +58,20 @@ that is not on the short list in [the frozen identifiers](#frozen-identifiers)?
   Once they are installed, `/var/run/reboot-required` exists, node preflight
   answers `NeedsReboot` (`kernel.reboot_required`) and `service-plan` refuses
   ([install](../operator/install.md)). Install every package this page needs
-  (`postgresql-16`, `bpftrace`, `python3`) in the same pass, then reboot:
+  (`postgresql-16`, `bpftrace`, `python3`) in the same pass. Stop automatic
+  upgrades for the drill too: `unattended-upgrades` can install a package
+  during the window and create `/var/run/reboot-required` again. Then reboot:
 
   ```sh
   apt-get update && apt-get -y full-upgrade && apt-get install -y postgresql-16 bpftrace python3
+  systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer
   systemctl reboot
   # after the reboot:
   test ! -e /var/run/reboot-required && echo no-reboot-required
   ```
+
+  Run the `test` line again before step 5 and before step 8. If the file is
+  back, record it and reboot before going on.
 
 - Steps 1 and 12 run off the VM and are outside the Linux window.
 - Run every on-host command as root. Keep one evidence directory:
@@ -154,14 +160,19 @@ s#\.agents-cloud-[0-9A-Za-z-]+\.tmp##g
 s#\.agents-cloud-rebind-resolv##g
 s#/etc/agents-cloud##g
 s#agents-cloud bootstrap refused boot##g
-s#agents-cloud-linux##g
+s#(^|[<[:space:]])agents-cloud-linux([>[:space:]]|$)#\1\2#g
 s#Agents[[:space:]]Cloud[[:space:]]Linux[[:space:]]guest[[:space:]]control##g
 s#Agents[[:space:]]Cloud[[:space:]]guest[[:space:]]file[[:space:]]streaming##g
 EOF
 old_names() { sed -E -f "$D/frozen.sed" | grep -iE 'agents[-_ ]?cloud' || true; }
 ```
 
-The last two `frozen.sed` lines are the guest unit descriptions of the table,
+The hostname line removes `agents-cloud-linux` only as a whole word: at the
+start or end of a line, between spaces, or inside `<…>` (`Hostname set to
+<agents-cloud-linux>`, the login prompt). A host-side name that starts with it,
+such as `agents-cloud-linux-rootfs.ext4` or an `agents-cloud-linux-image-….service`
+unit, stays visible and is a finding. The last two `frozen.sed` lines are the
+guest unit descriptions of the table,
 with each space written as `[[:space:]]`; they match the console text the same
 way.
 
@@ -484,7 +495,8 @@ Expected: the count is `0`; `True True` (the plan records the boot ID and the
 data filesystem's UUID, #1040; `False` means the release lacks #1040: stop before
 the apply); apply ends without an error. Keep `/root/service-plan.json`: the
 teardown needs it. If `service-plan` refuses with `NeedsReboot`, the host was
-not rebooted after its updates: reboot and plan again (this is not a finding).
+not rebooted after its updates, or a package was installed since (check that
+automatic upgrades are off): reboot and plan again (this is not a finding).
 
 **If apply fails, the node steps end here.** With
 `service not verified active under owned unit` and
@@ -499,10 +511,16 @@ the tool, as the
 never-enrolled install: cancel the ticket
 (`shapebox user enrollment-ticket-cancel … --reason withdrawn`), write a decision
 record with `"enrollment": "never_enrolled"`, then plan, check, apply and verify
-as in step 10. With #1037 the plan is `planned`, `"applicable": true`,
+as in step 10. In that record, `ticket_id`, `reserved_node_id` and
+`"ticket_cancellation": "cancelled_withdrawn"` replace step 10's `node_id` and
+`workload_teardown` ([teardown apply](../operator/node-teardown-apply.md) §1).
+With #1037 the plan is `planned`, `"applicable": true`,
 `"cp_binding": "ticket_cancellation_record"`, even with the smoke profile's
-`workspace/qualification` lane, which it retains with the workspace. Then run
-step 11 and step 13. The first drill had to delete its VM at this point (P2);
+`workspace/qualification` lane. The planner keeps that lane with the workspace
+only in the exact shape the helper's first start leaves: an empty directory,
+mode `0700`, `root:shapebox`, and no fleet owner in the workspace. Any other
+shape is `qualification_lane_not_initial`, and the plan is not applicable: a
+finding. Then run step 11 and step 13. The first drill had to delete its VM at this point (P2);
 a release with #1037 does not need that.
 
 ```sh
@@ -717,7 +735,7 @@ the node and the helper. `NODE_ID` is the node ID that `shapebox user nodes`
 lists (step 5). In the administrator's CLI session (the node is the only one):
 
 ```sh
-NODE_ID=$(shapebox user nodes "${connection[@]}" | python3 -c 'import json,sys; n=json.load(sys.stdin)["nodes"]; assert len(n) == 1, n; print(n[0]["node_id"])')
+NODE_ID=$(shapebox user nodes "${connection[@]}" | python3 -c 'import json,sys; n=json.load(sys.stdin)["nodes"]; assert len(n) == 1, n; print(n[0]["id"])')
 echo "$NODE_ID"
 shapebox user node-maintenance-set "${connection[@]}" --node "$NODE_ID" --from active --to cordoned
 ```
@@ -755,8 +773,10 @@ Expected: `shapebox-node-teardown-plan drill-node-01 <64 hex> <64 hex> enrolled 
 with the node ID of `$NODE_ID`. This plan is made after the reboot of step 8. A
 refusal with `host_changed` here is a finding: with `"path": "mount"` the
 install plan has no filesystem UUID and the release lacks #1040 (P3); any other
-`path` (`machine`, `filesystem`, `data_device`, `data_inode`, `hostname`) names
-what differs. Record it and stop step 10; go on with step 11.
+`path` (`machine`, `filesystem`, `data_device`, `data_inode`, `hostname`,
+`boot`) names what differs. A refusal with `observation_failed` means the planner
+could not read part of the host identity (for example the UUID or the boot ID):
+also a finding. Record it and stop step 10; go on with step 11.
 
 Write `/root/teardown-decision.json` (root-owned, mode `0600`) with those
 values. The kind is `shapebox-node-teardown-decision`, right for a release that
