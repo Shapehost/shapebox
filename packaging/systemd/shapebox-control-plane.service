@@ -13,8 +13,8 @@
 # share/sysusers.d/shapebox-control-plane.conf.
 #
 # The control plane writes nothing to the filesystem: logs go to the journal and
-# all state is in PostgreSQL. The whole file system is therefore read-only for
-# the service and no ReadWritePaths= are granted. Adjust flags or paths only with
+# all state is in PostgreSQL. The whole file system, /run included, is
+# therefore read-only for the service and no ReadWritePaths= are granted. Adjust flags or paths only with
 # a reviewed drop-in (systemctl edit); do not loosen the sandbox in place.
 [Unit]
 Description=Shapebox control plane
@@ -54,6 +54,11 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
+# ReadOnlyPaths=/run (INS-45): ProtectKernelTunables= and ProtectControlGroups=
+# imply MountAPIVFS=, which keeps /run writable under ProtectSystem=strict.
+# The service writes nothing below /run; connecting to a Unix socket there (a
+# local PostgreSQL) works on a read-only mount.
+ReadOnlyPaths=/run
 ProtectClock=yes
 ProtectHostname=yes
 RestrictNamespaces=yes

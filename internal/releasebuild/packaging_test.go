@@ -116,6 +116,7 @@ func TestShippedControlPlaneUnitIsHardened(t *testing.T) {
 		"Service.ProtectKernelModules":    "yes",
 		"Service.ProtectKernelLogs":       "yes",
 		"Service.ProtectControlGroups":    "yes",
+		"Service.ReadOnlyPaths":           "/run",
 		"Service.ProtectClock":            "yes",
 		"Service.ProtectHostname":         "yes",
 		"Service.RestrictNamespaces":      "yes",
