@@ -120,7 +120,7 @@ func pinPrivate(path string) (Pin, error) {
 }
 func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error) {
 	var p Plan
-	base, e := installer.BuildApplyPlan(ctx, c.Installer, s)
+	base, e := installer.PinNodeInputs(ctx, c.Installer, s)
 	if e != nil {
 		return p, e
 	}

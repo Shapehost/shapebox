@@ -8,8 +8,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/shapehost/shapebox/internal/installer"
 )
 
 // INS-42 (R8 fresh-install drill, Ubuntu 24.04, systemd 255): the node unit
@@ -44,8 +42,9 @@ type shippedUnit struct{ name, text string }
 
 // shippedUnits renders every unit the installers write and reads every unit
 // the release archive ships: the split-service node, helper and network
-// units (in the plan shapes that change them), the inventory-agent unit of
-// `shapebox node install --apply-plan`, and packaging/systemd/*.service.
+// units (in the plan shapes that change them) and packaging/systemd/*.service.
+// (The root inventory-agent unit of `shapebox node install --apply-plan` was
+// removed with that path, INS-44.)
 func shippedUnits(t *testing.T) []shippedUnit {
 	t.Helper()
 	minimal := sealFixture(fixturePlan())
@@ -60,11 +59,6 @@ func shippedUnits(t *testing.T) []shippedUnit {
 		{"serviceinstall-helper-optin", optInFixture().HelperUnit},
 		{"serviceinstall-network", forwarding.Forwarding.Unit},
 	}
-	legacy, e := installer.NodeUnit(installer.ApplyPlan{Version: 2, Agent: installer.Artifact{Kind: "node-agent", SHA256: strings.Repeat("a", 64)}, Config: installer.Config{DataDir: "/var/lib/test-inventory-data"}})
-	if e != nil {
-		t.Fatal(e)
-	}
-	units = append(units, shippedUnit{"installer-node", string(legacy)})
 	_, file, _, _ := runtime.Caller(0)
 	packaged, e := filepath.Glob(filepath.Join(filepath.Dir(file), "..", "..", "packaging", "systemd", "*.service"))
 	if e != nil || len(packaged) == 0 {
@@ -159,9 +153,9 @@ func unitBinaryOpenat2Lookup(t *testing.T, u shippedUnit) string {
 	return binary
 }
 
-// Dropping RestrictSUIDSGID= must leave every other hardening line of both
-// node-agent units in place, and the unit itself says why the setting is
-// absent. In its place both units forbid executing anything but the agent's
+// Dropping RestrictSUIDSGID= must leave every other hardening line of the
+// node-agent unit in place, and the unit itself says why the setting is
+// absent. In its place the unit forbids executing anything but the agent's
 // own binary (NoExecPaths= / and every writable mount, ExecPaths= the
 // ExecStart executable), so a set-ID file the agent writes cannot be
 // executed, even through a passed descriptor; BindReadOnlyPaths= keeps that
@@ -172,6 +166,7 @@ func TestNodeAgentUnitsKeepOtherHardening(t *testing.T) {
 		"PrivateTmp": "yes", "PrivateDevices": "yes", "ProtectKernelTunables": "yes", "ProtectKernelModules": "yes",
 		"ProtectKernelLogs": "yes", "ProtectControlGroups": "yes", "LockPersonality": "yes", "MemoryDenyWriteExecute": "yes",
 		"RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6", "CapabilityBoundingSet": "", "AmbientCapabilities": "",
+		"ReadOnlyPaths": "/run",
 	}
 	for _, u := range shippedUnits(t) {
 		if !strings.HasSuffix(u.name, "-node") && !strings.Contains(u.name, "-node-") {
@@ -223,9 +218,10 @@ func ins42NodeUnitLines(binary string) string {
 
 // preINS42NodeUnit is a split-service node unit as installers before INS-42
 // rendered it: RestrictSUIDSGID=yes where the comment and the exec
-// restriction now stand.
+// restriction now stand, and without the later INS-45 lines.
 func preINS42NodeUnit(t *testing.T, unit string) string {
 	t.Helper()
+	unit = preINS45NodeUnit(t, unit)
 	lines := ""
 	for _, d := range parseUnit(unit) {
 		if d.key == "ExecStart" {
