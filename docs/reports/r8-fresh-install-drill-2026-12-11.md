@@ -8,7 +8,8 @@ the fixes (#1034, #1037, #1038, #1040).
 
 ## Verdict
 
-**PASS. Every runbook step gave its expected result on the product as shipped. There were no
+**PASS. Every runbook step gave its expected result on the product as shipped, once step 1's
+release paths were made absolute (RB12). There were no
 operator drop-ins and no hand repairs, and there is no old-name finding.** Two caveats:
 
 - **The enrolled-node teardown in the runbook order ends at `inventory_request_required`.** The
@@ -251,7 +252,7 @@ $ systemctl reboot     # checks 20 s after boot, no manual start:
 control plane, network, helper, node → ActiveState=active ×4
 helper cgroup: persistent smoke supervisor; helper.sock root:shapebox; credentials node-ca.pem node.json server-ca.pem ticket
 /run: shapebox-fleet-identity.lock shapebox-helper shapebox-helper-network.lock
-$ shapebox user nodes …        → Ready, smoke True, policy True, last_heartbeat 10:00:33 (after the boot)
+$ shapebox user nodes …        → Ready, smoke True, policy True (last_heartbeat 10:00:33 after the boot, seen by the step 9 query)
 $ sweep rebooted               → every count 0
 $ findmnt -no ID,UUID          → 48 b4f81450-2baf-4969-94f8-775752f5dae7
 install plan snapshot          → 48 b4f81450-2baf-4969-94f8-775752f5dae7
@@ -421,14 +422,17 @@ Recorded as a product finding at the coordinator's request. The runbook calls th
   `/var/lib/shapebox/workspace` → `inventory_request_required`. `teardown-apply --check` then
   refuses with `plan_not_applicable`. A fresh `service-plan` + `service-apply` on the same host is
   refused with `split service installation requires explicit recovery`. Exact outputs are in
-  step 10 above and in [`drill02-step10d-reinstall-refused.log`](evidence/r8-fresh-install-drill-2026-12-11/drill02-step10d-reinstall-refused.log).
+  step 10 above and in [`drill02-step10d-reinstall-refused.log`](evidence/r8-fresh-install-drill-2026-12-11/drill02-step10d-reinstall-refused.log)
+  (trimmed: it starts inside the plan output).
 - **Code path:** `internal/nodeteardown/workspace_linux.go`. After the drain verifier passes,
   `workspaceFamilies` returns the fleet owners. With at least one owner (a completed delete keeps
   `fleet/<owner>/persistent-deletions`) and no `--inventory-request`, the planner calls
   `p.refuse(ws, ReasonInventoryRequired, "")`, which names the whole workspace. Without owners it
   accepts only `runtime-base-profile.json`, `fleet` and `persistent-network` at the top level. A
-  `qualification` child is accepted only for `never_enrolled` (#1037). So an enrolled node with
-  automatic qualification needs the request even if it never ran a machine. The reinstall refusal
+  `qualification` child is accepted only for `never_enrolled` (#1037). On an enrolled node with no
+  owners such a child is refused with reason `inventory_request_required`, but that branch
+  (`workspace_linux.go:94-104`) never reads `--inventory-request`: a node that qualified but never
+  ran a machine stays not applicable even with a request, and the reason name is misleading. The reinstall refusal
   comes from `serviceinstall.Apply`: `DATA/service-install` exists with another plan digest
   ([install, replay](../operator/install.md#replay-and-interruption)).
 - **The request:** [`docs/reboot-inventory-diagnostic.md`](../reboot-inventory-diagnostic.md) describes

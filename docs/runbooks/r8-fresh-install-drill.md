@@ -841,7 +841,8 @@ product finding.
 
 Run the rest of this step only when the plan is `planned` and
 `"applicable": true` (a never-enrolled install after a failed apply, step 5, or
-an enrolled one whose workspace has no owner directories). Take `<plan_sha256>`
+an enrolled one with no qualification lane and no owner directories, as in pass E
+of the second drill, where the workspace was absent). Take `<plan_sha256>`
 from the plan's report, then check and apply:
 
 ```sh
