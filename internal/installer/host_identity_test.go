@@ -107,13 +107,10 @@ func TestBuildPlanHostIdentityShape(t *testing.T) {
 
 func TestFormatFSUUID(t *testing.T) {
 	b := [16]byte{0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78, 0x87, 0x96, 0xa5, 0xb4, 0xc3, 0xd2, 0xe1, 0xf0}
-	if s, err := formatFSUUID(16, b); err != nil || s != idUUIDA {
+	if s, err := formatFSUUID(b); err != nil || s != idUUIDA {
 		t.Fatal(s, err)
 	}
-	if _, err := formatFSUUID(8, b); err == nil {
-		t.Fatal("short UUID accepted")
-	}
-	if _, err := formatFSUUID(16, [16]byte{}); err == nil {
+	if _, err := formatFSUUID([16]byte{}); err == nil {
 		t.Fatal("all-zero UUID accepted")
 	}
 }

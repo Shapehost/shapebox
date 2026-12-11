@@ -326,6 +326,12 @@ func hashArtifact(ctx context.Context, path string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), total, nil
 }
 
+// The boot ID and data filesystem UUID readers; tests substitute them.
+var (
+	readBootID         = func() ([]byte, error) { return boundedRead("/proc/sys/kernel/random/boot_id", 64) }
+	readFilesystemUUID = filesystemUUID
+)
+
 // Observe performs no provisioning or guest launch. A passed result is only an
 // observed prerequisite snapshot, never proof that a host is safe or schedulable.
 func Observe(ctx context.Context, c Config) (Snapshot, error) {
@@ -359,7 +365,7 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 		sum := sha256.Sum256([]byte(machine))
 		s.MachineIDHash = hex.EncodeToString(sum[:])
 	}
-	data, err = boundedRead("/proc/sys/kernel/random/boot_id", 64)
+	data, err = readBootID()
 	if boot := strings.TrimSpace(string(data)); err == nil && uuidPattern.MatchString(boot) {
 		s.BootID = boot
 	} else {
@@ -428,9 +434,9 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 		}
 		// The mount ID can change across a reboot; the superblock UUID
 		// identifies the filesystem in every boot (CompareDataIdentity).
-		if s.FilesystemUUID, err = filesystemUUID(c.DataDir, s.DataDevice, s.DataInode); err != nil {
+		if s.FilesystemUUID, err = readFilesystemUUID(c.DataDir, s.DataDevice, s.DataInode); err != nil {
 			s.FilesystemUUID = ""
-			s.add("storage.uuid", "Blocked", "Data filesystem UUID unavailable (FS_IOC_GETFSUUID needs Linux 6.5 or later)")
+			s.add("storage.uuid", "Blocked", "XFS data filesystem UUID unavailable (XFS_IOC_FSGEOMETRY)")
 		}
 		s.add("storage.reflink_unverified", "Observed", "Read-only inspection does not prove reflink or full-copy behavior")
 	}

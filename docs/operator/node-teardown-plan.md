@@ -151,7 +151,7 @@ number to different mounts. So the comparison
 | Field | Compared |
 | --- | --- |
 | machine-ID hash | always |
-| XFS filesystem UUID (`FS_IOC_GETFSUUID`, the superblock UUID that `blkid` and `xfs_admin -u` show) | always |
+| XFS filesystem UUID (`XFS_IOC_FSGEOMETRY`, the superblock UUID that `blkid` and `xfs_admin -u` show) | always |
 | `DATA` device (`st_dev`) and inode | always |
 | mount ID | only when the boot ID is the snapshot's |
 
@@ -160,8 +160,11 @@ A reboot alone therefore plans normally. `DATA` on another filesystem, a new
 machine refuses with `host_changed`. The `path` of the refusal names the first
 field that differs: `machine`, `filesystem`, `data_device`, `data_inode` or
 `mount`. If the UUID, boot ID, mount ID or machine ID cannot be read now, the
-plan is refused with `observation_failed` (`host`). Reading the UUID needs Linux
-6.5 or later (Ubuntu 24.04 ships 6.8).
+plan is refused with `observation_failed` (`host`). The UUID is read with the XFS
+geometry ioctl, which every supported kernel has (Ubuntu 24.04's 6.8 included); the
+generic `FS_IOC_GETFSUUID` is not used, because it only exists from Linux 6.10. Any
+filesystem other than XFS has no UUID this way and is refused, as preflight already
+requires XFS.
 
 Install plans written before the snapshot recorded `boot_id` and
 `filesystem_uuid` cannot tell a reboot from a remount. They keep the old rule:

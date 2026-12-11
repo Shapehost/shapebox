@@ -101,8 +101,8 @@ func validHostIdentity(s Snapshot) bool {
 }
 
 // formatFSUUID formats a 16-byte superblock UUID in its lowercase text form.
-func formatFSUUID(n uint8, b [16]byte) (string, error) {
-	if n != 16 || b == ([16]byte{}) {
+func formatFSUUID(b [16]byte) (string, error) {
+	if b == ([16]byte{}) {
 		return "", errors.New("filesystem has no UUID")
 	}
 	h := hex.EncodeToString(b[:])

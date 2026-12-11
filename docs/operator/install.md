@@ -218,9 +218,9 @@ was made in, its mount ID (`sameHost` in `internal/serviceinstall/apply.go`).
 A mount ID can change across a reboot, so after one the UUID, device and inode
 decide; a replay of an interrupted install after a power loss is not refused
 for the reboot alone ([host identity across a reboot](node-teardown-plan.md#host-identity-across-a-reboot)).
-Preflight records the boot ID and the UUID (`FS_IOC_GETFSUUID`, Linux 6.5 or
-later) and is `Blocked` (`identity.boot`, `storage.uuid`) when it cannot read
-them. Preflight accepts arm64 hosts, but signed releases are built for
+Preflight records the boot ID and the XFS UUID (`XFS_IOC_FSGEOMETRY`, present on
+Ubuntu 24.04's 6.8 kernel) and is `Blocked` (`identity.boot`, `storage.uuid`) when
+it cannot read them. Preflight accepts arm64 hosts, but signed releases are built for
 linux/amd64 only.
 
 Preflight and apply never format, mount or partition storage. They never install
