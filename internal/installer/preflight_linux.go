@@ -36,6 +36,13 @@ func probeKVM() error {
 	}
 	return nil
 }
+func owner(info os.FileInfo) (uint32, bool) {
+	s, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return s.Uid, true
+}
 func identity(info os.FileInfo) (uint64, uint64) {
 	s, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {

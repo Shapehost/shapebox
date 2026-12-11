@@ -55,10 +55,10 @@ survives. The standing operator rule applies (Mac on AC power, lid open).
 `helper_memory_limit` is fixed when the plan is built. The service install is
 fresh-only (`internal/serviceinstall/plan.go:425`), so the window cannot switch
 it on or off. The opt-in renders `MemoryMax = H + R` on the helper unit
-(`internal/serviceinstall/units.go:90-94`,
-`internal/serviceinstall/units.go:106-120`). From the release carrying
+(`internal/serviceinstall/units.go:93-97`,
+`internal/serviceinstall/units.go:109-123`). From the release carrying
 [INS-37](../security/findings-register.md#ins-37), every helper unit, opted in
-or not, sets `OOMPolicy=continue` (`internal/serviceinstall/units.go:62-83`).
+or not, sets `OOMPolicy=continue` (`internal/serviceinstall/units.go:65-86`).
 An install from an earlier release has no `OOMPolicy` line without the
 opt-in. Because that unit sets `Delegate=`, systemd 243 and later still
 resolve it to `continue`; `DefaultOOMPolicy=` applies only to undelegated
@@ -351,7 +351,7 @@ Run last, and only with P-3 holding. It kills every VMM on the host.
    - kernel OOM kill of the helper process;
    - systemd `ExecMainCode`/`ExecMainStatus` for SIGKILL, then a restart
      (`Restart=on-failure`, `RestartSec=10s`,
-     `internal/serviceinstall/units.go:77-78`), whatever `OOMPolicy` says;
+     `internal/serviceinstall/units.go:80-81`), whatever `OOMPolicy` says;
    - every VMM in the unit stops (no `KillMode`);
    - the node agent restarts with the helper.
 3. After the restart, `$H/supervisor/memory.max` must read the recorded value

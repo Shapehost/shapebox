@@ -101,6 +101,9 @@ func Apply(ctx context.Context, p ApplyPlan, runner ServiceRunner) (ApplyResult,
 	if err := rootOwnedPath(p.Config.DataDir); err != nil {
 		return ApplyResult{}, err
 	}
+	if err := requireDataBoundary(p.Config.DataDir); err != nil {
+		return ApplyResult{}, err
+	}
 	observed, err := Observe(ctx, p.Config)
 	if err != nil {
 		return ApplyResult{}, err
@@ -135,6 +138,10 @@ func applyWithRoots(ctx context.Context, p ApplyPlan, runner ServiceRunner, root
 	}
 	if roots.opt == "/opt/shapebox-node" {
 		if e := rootOwnedPath(p.Config.DataDir); e != nil {
+			return result, e
+		}
+		// Re-checked under the lock: the boundary INS-42 relies on.
+		if e := requireDataBoundary(p.Config.DataDir); e != nil {
 			return result, e
 		}
 		fresh, e := Observe(ctx, p.Config)

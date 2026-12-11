@@ -64,7 +64,6 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
-RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -74,6 +73,11 @@ TimeoutStopSec=30s
 RuntimeMaxSec=780s
 ```
 
+The template deliberately omits `RestrictSUIDSGID=yes`, which the installed
+unit of that release still carries: systemd's filter for it fails every
+`openat2` with `ENOSYS`, and a node-agent with SEC-86 (`2cc4145a1`) or later
+opens its state only with `openat2`, so the transient unit would fail
+([INS-42](../security/findings-register.md#ins-42)).
 Preserve the installed resource-policy bounds as additional properties. Do not
 copy `Requires=agents-cloud-helper.service`, enable a service, or use automatic
 restart. Capture output in exclusive root-owned 0600 files in the protected

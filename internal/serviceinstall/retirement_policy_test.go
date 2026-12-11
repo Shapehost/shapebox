@@ -25,16 +25,20 @@ import (
 // earlier values are the preOOMPolicy* constants in oom_policy_test.go);
 // helper.json and the node unit kept theirs. The on-host rename (rename slice
 // R8) changed the unit, path and account names in every fixture, so all values
-// were re-measured with it.
+// were re-measured with it. INS-42 replaced RestrictSUIDSGID=yes in the node
+// unit with a comment, NoExecPaths=, ExecPaths= and BindReadOnlyPaths= for
+// the agent, and so changed both plans' bytes and digests and both node units
+// (their earlier values are the preINS42* constants in unit_openat2_test.go);
+// the helper unit and helper.json kept theirs.
 const (
-	legacyPlanBytesSHA   = "adb42352d4350ddfcdeb7838aba915a2afe5b96d3068ec0155f61790a44e1d97"
-	legacyPlanDigest     = "5863f82fe809687a6b8f776f5b71aaae614c7bdc8566ef0dd45941bb08be4a6f"
+	legacyPlanBytesSHA   = "ca7942b962b118e966cc9672d7fae0060697ea051881ab02017c34c83f4c0f4d"
+	legacyPlanDigest     = "d61b8484c11ca146225cb194aa84a9114604fb72e3edf2979bbbfd78072ffdd7"
 	legacyHelperSHA      = "a22bc2f5dfdc586d2cb65c71afa177ab68874f354040579670e45f1428925873"
-	legacyNodeUnitSHA    = "3b6f4c5c5166852aca7d2dfd8db95258fc19c4201b5927380b21cc7d8677a38b"
-	envelopePlanBytesSHA = "b61edefd13a5393c22028fea54acf882ac13f4540fe06e8363e5ac8bba2232f3"
-	envelopePlanDigest   = "dca6b7cd671704e4256bed3906bc6e45cc0202e04579c14d072fb25c9689c8d9"
+	legacyNodeUnitSHA    = "1b20634863c21a8f966c9a7cb4831efbf74ebb7f2959fb8d2a712eccd6d75dc4"
+	envelopePlanBytesSHA = "da62316da124fa027364d9ff9d27b832e0805eeaef592af73e5ca96d1f518286"
+	envelopePlanDigest   = "ccd3e3a1e3879610dd9b8b8b9b33013f3a7098e2943aa9f649adb14fc371d2d2"
 	envelopeHelperSHA    = "11b586b51193174ab5e75376abc64e42b18d336526a71f568326556861832cdd"
-	envelopeNodeUnitSHA  = "905f783fdb46bbddd1bc8e0f85832b2170f875dd0f20af0ab7baf2cb050d5db4"
+	envelopeNodeUnitSHA  = "4191ca8c5a2d63c7d49a604db7c370111b35fb118a11a06f1355d2c9d6195e1d"
 	helperUnitSHA        = "8fc1db9ab8861aefbfb75a7d0763445576dd293e5d8e8ef2fc241520a217998c"
 )
 
