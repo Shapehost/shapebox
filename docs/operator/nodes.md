@@ -1072,8 +1072,12 @@ moves a node `active→draining`, `active→cordoned`, `draining→cordoned` or
 refused with 409 `{"error":"conflict","reason":"node_capacity_unset"}`; the CLI
 prints `API request rejected: conflict (reason: node_capacity_unset)` and says
 why ([R8 drill 2](../reports/r8-fresh-install-drill-2026-12-11.md), D6). To record
-such a node in maintenance, run `node-capacity-set` with `"maintenance": true`. While `draining`, machines already on the node can still
-resume on the same host, snapshot and publish; everything else above is refused.
+such a node in maintenance, run `node-capacity-set` with `"maintenance": true`.
+On such a node that is a full capacity setup: give real `vcpus`, `memory_mib`
+and `disk_mib`, which are checked against the node's qualified limits (a lapsed
+qualification answers 409 `no_capacity`). While `draining`, machines already on
+the node can still resume on the same host, snapshot and publish; everything
+else above is refused.
 Leaving maintenance still goes through `node-capacity-set`. The drain drill has
 not run on an installed node
 ([upgrade](upgrade.md#suspended-ram-checkpoints-restrict-host-changes)).
