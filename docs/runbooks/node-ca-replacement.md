@@ -50,10 +50,10 @@ What it costs, in short:
   them first ([§3.2](#32-evacuate-or-accept-the-loss)).
 - **Every node gets a new node ID.** There is no un-revoke.
 
-Base: `codex/network-retention-integration` at `2d6de15a`. Every `path:line`
-citation is against that commit, except the ones the container drill added
-(2026-12-04, each next to an "observed in the container drill" or "the drill"
-note), which are against `fadaabd2`.
+Base: `codex/network-retention-integration` at `2d6de15a`; the container drill
+(2026-12-04, each addition next to an "observed in the container drill" or "the
+drill" note) used `fadaabd2`. Unpinned `path:line` citations name current lines;
+one followed by "at `<commit>`" keeps that commit.
 
 ## Contents
 

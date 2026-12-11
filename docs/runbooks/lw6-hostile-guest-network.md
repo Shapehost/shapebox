@@ -376,7 +376,7 @@ probe strings `smokeSpoofIPConfiguration` / `poolSpoofMACConfiguration`
 `internal/hostruntime/network_pool_linux.go:1599-1601`). Pin the gateway
 neighbour after every link change with
 `/bin/busybox arp -i eth0 -s <gateway1> <gateway MAC>`
-(`internal/hostruntime/network_pool_linux.go:1565-1569`). Without the pin the
+(`internal/hostruntime/network_pool_linux.go:1591-1595`). Without the pin the
 guard drops the guest's own ARP, and the case tests ARP instead of IPv4.
 
 | Case | Guest probe | Expected | Counter |

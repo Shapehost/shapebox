@@ -16,8 +16,8 @@ cancellation record). It is accepted **only with `use: lab_drill`**, and the rec
 [node teardown apply](../operator/node-teardown-apply.md). Several decisions belong to the
 human owner. §8 lists them, and every section that depends on one marks it **HUMAN**.
 
-Base: `codex/network-retention-integration` at `c8c1e6b9` (after #723 and #739). Every
-`path:line` citation is against that commit.
+Base: `codex/network-retention-integration` at `c8c1e6b9` (after #723 and #739). Unpinned
+`path:line` citations name current lines; one followed by "at `<commit>`" keeps that commit.
 
 Finding: [CKP-02](../security/findings-register.md#ckp-02), "No reviewed teardown for failed
 installations; bespoke per-run tools" (high). The register's next action is "generic typed
@@ -110,9 +110,9 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:96`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:272`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
 | Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:235`) | Range in the fleet limits | archived with the workspace |
 | Delegated cgroups `…/shapebox-helper.service/{smoke,persistent}/<id>` | Helper (`internal/hostruntime/cgroup.go:3-6`) | Inode pinned in the prepared ownership record | systemd stop kills the unit's processes; typed deletion removes the directory (`internal/hostruntime/persistent_delete_linux.go:15`) |
-| netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:142`, `:273`; `internal/hostruntime/network_linux.go:34`; `internal/hostruntime/network_pool_linux.go:83`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:326`) | typed deletion and recovery; **nothing** in the LNX-18 window |
+| netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:142`, `:273`; `internal/hostruntime/network_linux.go:34`; `internal/hostruntime/network_pool_linux.go:83`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:326`) | typed deletion and recovery; the LNX-18 window only by N3 recovery (`docs/lnx-01-interrupted-create.md:143-196`) |
 | Lab only: loop-mounted XFS data filesystem, sshd fragment, extra service accounts, CP database and role | Lab installers | Lab install journal | m3, r4 (`internal/m3teardown/spec.go:1-16`, `internal/m3teardown/m5.go:3-20`, `internal/m3teardown/sql.go:1-20`) |
-| CP: `nodes` row, node certificates, enrollment ticket, capacities, machines, reservations, checkpoint holds, artifact policies | CP | CP rows | **none on the CP**: revoke sets state only (`internal/enrollment/store.go:406-434` at `c8c1e6b9`); d03 never issues SQL (`internal/d03teardown/spec.go:1-6`); m3/r4 dump and may drop a lab database |
+| CP: `nodes` row, node certificates, enrollment ticket, capacities, machines, reservations, checkpoint holds, artifact policies | CP | CP rows | **none on the CP**: revoke deletes no row; it sets state, records any accepted checkpoint-hold leak and withdraws the node's publication credential holders (`internal/enrollment/store.go:481-512`); d03 never issues SQL (`internal/d03teardown/spec.go:1-6`); m3/r4 dump and may drop a lab database |
 | Certificates: node leaf (one hour), server and node CA pins in the config root | CP issues the leaf; installer pins the CAs | Leaf in `service-agent`; pins in the plan | archived with their directories; purge removes the private key |
 
 Two gaps follow from this table. The product removes none of it, and the docs say so
@@ -127,7 +127,7 @@ Under the lock it re-observes the host (`internal/serviceinstall/apply.go:138-14
 refuses if any installation path exists (`internal/serviceinstall/apply.go:181-185`) or if a
 foreign unit or drop-in exists (`internal/serviceinstall/apply.go:186-194`). It then writes
 `intent.json` with only the plan digest and the account IDs
-(`internal/serviceinstall/apply.go:210-218`). From that point on, "any error intentionally
+(`internal/serviceinstall/apply.go:210-212,289-297`). From that point on, "any error intentionally
 retains intent and owned resources" (`internal/serviceinstall/apply.go:213-214`). Files are
 created `O_EXCL` (`internal/serviceinstall/plan.go:361`) and recorded in memory
 (`internal/serviceinstall/apply.go:360-383`). They reach disk only in `complete.json`, after
@@ -171,15 +171,15 @@ while those sources still exist with their pinned hashes. Enablement links are m
   (`internal/serviceinstall/upgrade_preflight.go:18-25`, `:33-42`).
 - The reboot inventory reader is the only typed reader of a whole retained root. It accepts
   some families and refuses the rest, with a typed reason or `unsupported_family`
-  (`docs/reboot-inventory-reader.md:9-30`). `TestRebootInventoryFamilyAuditCoversWriters`
+  (`docs/reboot-inventory-reader.md:9-31`). `TestRebootInventoryFamilyAuditCoversWriters`
   (`internal/hostruntime/reboot_inventory_family_audit_linux_test.go:121`) keeps that table
   complete. It is read-only. It was built for reboot retirement and authorizes nothing.
 - The fleet directory is bounded at 2,048 entries (`internal/hostruntime/fleet.go:167`).
   Terminal records of an old identity are never selected by the new one
   (`docs/runbooks/node-ca-replacement.md:565-581`).
-- Interrupted-create recovery refuses the LNX-18 window
-  (`internal/hostruntime/persistent_recovery_interrupted.go:25-35` at `c8c1e6b9`), and no operator action
-  clears it (`docs/lnx-01-interrupted-create.md:86-97` at `c8c1e6b9`).
+- Interrupted-create recovery refuses the LNX-18 window unless it has an N3 attribution (the
+  create's kernel intent or an operator evidence record); with one it removes the objects by
+  derived name (`internal/hostruntime/persistent_recovery_interrupted.go:32-39`, `docs/lnx-01-interrupted-create.md:143-196`).
 
 ### 1.4 Control-plane side
 
@@ -446,7 +446,7 @@ netns, a claim, a veth, an nft table, a TAP or a cgroup, and none of them has a 
 identity. Names come from the operation ID (`internal/hostruntime/persistent_linux.go:142`,
 `internal/hostruntime/network_linux.go:34`, `internal/hostruntime/network_pool_linux.go:83`).
 The race: the `ip` child (`internal/hostruntime/runner_support_linux.go:54`) outlives the
-helper.
+helper. Since #865 it inherits the owner lock (`docs/lnx-01-interrupted-create.md:150-154`).
 
 **Can the model attribute them?** Not by identity. By name, within one installation and
 under conditions the planner can check:
@@ -471,13 +471,13 @@ under conditions the planner can check:
 6. The live identities (netns inode, ifindex, nft handle, cgroup inode) are recorded in the
    plan and must be unchanged at apply. Review then approves exactly those objects.
 
-Together these make an **E** attribution. That is the by-name removal rule LNX-18 leaves to
-a human ("by-name removal rule under the owner lock with the dead-helper proof and no
-surviving helper child"). So T7 implements it only after Q2 (decided 2026-12-05, §8). The better fix is LNX-18
-option (a): record an identity intent before `netns add`. New creates would then carry **K**
-attribution, and §5 would apply only to hosts that already have the window. The interrupted
-intent stays the only record of the operation, and the teardown archives it with the
-workspace.
+Together these make an **E** attribution. Owner decision N3 (`docs/decisions-brief.md:292-297`)
+accepted it for hosts that already have the window, and LNX-18 option (a) for new creates.
+#865 implements both in the helper's explicit recovery: a new create writes a kernel intent
+before `netns add`, and recovery removes the window's objects by derived name on that intent
+or on an `UnpinnedCreateEvidence` record (`docs/lnx-01-interrupted-create.md:143-196`). T7 can
+bind the same record into a plan. The interrupted intent stays the only record of the
+operation, and the teardown archives it with the workspace.
 
 ## 6. Slices
 
