@@ -123,7 +123,10 @@ file, `share/sysusers.d/shapebox-control-plane.conf`. Nothing installs,
 enables or starts either one, and nothing creates an account for you. To use them:
 
 1. Optional, explicit account creation. Review the file, then as root:
-   `systemd-sysusers ./share/sysusers.d/shapebox-control-plane.conf`. It
+   `systemd-sysusers /ABSOLUTE/RELEASE/share/sysusers.d/shapebox-control-plane.conf`.
+   Give the **absolute** path of the extracted file: `systemd-sysusers` looks a
+   relative argument up in the system `sysusers.d` directories, prints `Failed to
+   open …, ignoring`, exits 1 and creates nothing (systemd 255, [R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md)). It
    creates the system user and group `shapebox-cp` (UID/GID 61003 when free,
    matching development Compose; otherwise another system ID), home
    `/nonexistent`, shell `/usr/sbin/nologin`. Check the result with

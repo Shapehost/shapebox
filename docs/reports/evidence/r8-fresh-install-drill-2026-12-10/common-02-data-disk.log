@@ -1,0 +1,4 @@
+/dev/vdb xfs    rw,relatime,attr2,inode64,logbufs=8,logbsize=32k,prjquota /var/lib/shapebox
+reflink=1
+reflink-copy-ok
+root:root 700 /var/lib/shapebox

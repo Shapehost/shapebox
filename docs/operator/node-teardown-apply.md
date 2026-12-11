@@ -38,6 +38,13 @@ the control plane (T5).
    never redeemed its ticket (`"enrollment": "never_enrolled"` in the plan), cancel
    the ticket instead: `shapebox user enrollment-ticket-cancel --reason withdrawn`
    ([nodes](nodes.md)).
+   You need not stop the node and helper units first: apply stops them. But apply
+   refuses any difference from the reviewed plan (`plan_changed`), and a serving
+   node agent keeps writing its state directory, so either stop both units before
+   the plan or let a failing unit reach `failed`, and start neither between plan
+   and apply. In the [R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md) a
+   plan made with the node unit `failed` and the helper still active applied
+   cleanly.
 2. Write the decision record as a root-owned file, not group- or world-writable,
    with no symlink on its path:
 
