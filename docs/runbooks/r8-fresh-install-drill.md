@@ -17,6 +17,7 @@ no task status.
 | [#1037](https://github.com/Shapehost/shapebox/pull/1037) (merged, CKP-119) | P2: a never-enrolled install whose helper created `workspace/qualification` can be torn down | a failed install with a smoke profile is `planned_not_applicable` |
 | [#1038](https://github.com/Shapehost/shapebox/pull/1038) (merged, INS-42) | P1: the node unit no longer sets `RestrictSUIDSGID=yes`, which made every `openat2` fail with `ENOSYS` | the node agent cannot start, and `service-apply` fails |
 | [#1040](https://github.com/Shapehost/shapebox/pull/1040) (merged, INS-43) | P3: the install plan records the boot ID and the data filesystem's UUID, so the mount ID is compared only within one boot | after the reboot of step 8, `teardown-plan` is refused with `host_changed` |
+| [#1044](https://github.com/Shapehost/shapebox/pull/1044) (CKP-120) | P4: an enrolled node that qualified or ran a machine is attributed without an inventory request (`drain_verified_retained`), so step 10 reaches apply, verify and the reinstall | step 10 ends at `inventory_request_required` on the workspace, and a reinstall is refused (the pre-fix case in step 10) |
 
 Do not run the drill on a release that lacks one of them. Do not stand in for a fix with a
 drop-in or another hand change: the first drill's pass B did that with approval, and its results
@@ -906,7 +907,12 @@ same node configuration (step 5), then:
 Expected: the apply succeeds and does not answer `split service installation
 requires explicit recovery` (the install journal is archived), and the helper and
 node start over the retained workspace. A refusal is a finding: record it. Stop
-both units again before the control-plane removal.
+both units again before the control-plane removal. This reinstall row covers a workspace whose owners are
+all completed deletes. A reinstall over a `loss_accepted` workspace (a stopped
+machine with its route and disks still on the host) is not covered by this drill:
+the installer's drain verifier accepts a cleanup-verified stopped owner, but what
+the new node and the control plane then do with that retained machine has not
+been exercised.
 
 Remove the control plane as [uninstall](../operator/uninstall.md#control-plane)
 describes. There is no product command for it: stop and disable the three

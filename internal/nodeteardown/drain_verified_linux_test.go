@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -37,6 +39,47 @@ var (
 	dvProfile = strings.Repeat("e", 64)
 	dvStarted = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 )
+
+// privateTempRoot points TMPDIR, for this test only, at a new root-owned 0700
+// directory whose every ancestor is root-owned and not group or world
+// writable. The production drain verifier (rootPath) refuses a workspace
+// below such an ancestor, and the default TMPDIR (/tmp, 1777) is one. Call it
+// before the fixture so t.TempDir lands there.
+func privateTempRoot(t *testing.T) {
+	t.Helper()
+	requireRoot(t)
+	for _, base := range []string{"/root", "/"} {
+		if !trustedChain(base) {
+			continue
+		}
+		dir, err := os.MkdirTemp(base, "shapebox-teardown-test-")
+		if err != nil {
+			continue
+		}
+		if err = os.Chmod(dir, 0700); err != nil {
+			os.RemoveAll(dir)
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		t.Setenv("TMPDIR", dir)
+		return
+	}
+	t.Fatal("no root-owned, non-writable base directory for the production drain verifier")
+}
+
+// trustedChain reports whether dir and every ancestor are root-owned
+// directories without group or world write permission.
+func trustedChain(dir string) bool {
+	for p := dir; ; p = filepath.Dir(p) {
+		var st syscall.Stat_t
+		if syscall.Lstat(p, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFDIR || st.Uid != 0 || st.Mode&0022 != 0 {
+			return false
+		}
+		if p == "/" {
+			return true
+		}
+	}
+}
 
 func dvJSON(t *testing.T, v any) []byte {
 	t.Helper()
@@ -142,6 +185,7 @@ func dvAssertRetained(t *testing.T, p Plan, want string) {
 // with no decision (plan-0). Records from two older boots are accepted: the
 // rule reads no generation.
 func TestPlanDrainVerifiedDrillTwoShape(t *testing.T) {
+	privateTempRoot(t)
 	f := newApplyFixture(t, applyOptions{workspace: true})
 	f.env.Drain = serviceinstall.VerifyRuntimeWorkspaceDrained
 	drillTwoWorkspace(f.fixture)
@@ -293,6 +337,20 @@ func TestPlanDrainVerifiedOwnerMatrix(t *testing.T) {
 			f.write(dels+dvDelete+".intent.json", b, 0600, 0, 0)
 		}},
 		"stop record missing": {mutate: func(f *applyFixture) { os.Remove(f.host(owner + "/persistent/" + dvOwner + ".stopped.json")) }},
+		"receipt for another operation": {mutate: func(f *applyFixture) {
+			rewrite(f, func(r *hostruntime.DeleteReceipt) { r.OriginalOperationID = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1" })
+		}},
+		"stop of another operation": {mutate: func(f *applyFixture) {
+			os.WriteFile(f.host(owner+"/persistent/"+dvOwner+".stopped.json"), dvJSON(f.t, dvStopped("e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1")), 0600)
+		}},
+		"route of another command": {mutate: func(f *applyFixture) {
+			os.WriteFile(f.host(laneWS+"/fleet/"+dvOwner+".json"), dvJSON(f.t, map[string]string{"owner": dvOwner, "operation_id": dvOwner, "command_sha256": strings.Repeat("f", 64)}), 0600)
+		}},
+		"route of another operation": {mutate: func(f *applyFixture) {
+			os.WriteFile(f.host(laneWS+"/fleet/"+dvOwner+".json"), dvJSON(f.t, map[string]string{"owner": dvOwner, "operation_id": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "command_sha256": dvCommand}), 0600)
+		}},
+		"deletions other group": {mutate: func(f *applyFixture) { os.Chown(f.host(owner+"/persistent-deletions"), 0, 1000) }},
+		"deletions owner group": {mutate: func(f *applyFixture) { os.Chown(f.host(owner+"/persistent-deletions"), 0, int(serviceinstall.GID)) }, deleted: true},
 		"stop of another command": {mutate: func(f *applyFixture) {
 			s := dvStopped(dvOwner)
 			s.CommandSHA256 = strings.Repeat("f", 64)
@@ -388,6 +446,7 @@ func TestPlanDrainVerifiedRequestStillRead(t *testing.T) {
 // workspace byte-identical, retains it in the receipt, and leaves no path
 // that would make a fresh service-apply refuse or replay.
 func TestApplyDrainVerifiedDrillTwo(t *testing.T) {
+	privateTempRoot(t)
 	f := newApplyFixture(t, applyOptions{workspace: true})
 	f.env.Drain = serviceinstall.VerifyRuntimeWorkspaceDrained
 	drillTwoWorkspace(f.fixture)
