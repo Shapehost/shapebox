@@ -33,9 +33,9 @@ enroll the host again with a new node ID under the new CA.**
 What it costs, in short:
 
 - **The whole fleet is out of service for the window.** No rolling path
-  exists for pre-K3 nodes. Such a node pins exactly one CA (`internal/nodeclient/rotation.go:109-113`,
-  `internal/nodeclient/client.go:741-744`), and only the active CA issues
-  (`cmd/control-plane/main.go:153`), and enrollment, rotation and recovery all
+  exists for pre-K3 nodes. Such a node pins exactly one CA (`internal/nodeclient/rotation.go:106-110` at `3cadf7d1`,
+  `internal/nodeclient/client.go:611-614` at `3cadf7d1`), and only the active CA issues
+  (`cmd/control-plane/main.go:157`), and enrollment, rotation and recovery all
   return that one CA as `ca_pem` (`internal/enrollment/store.go:63-84`). So no
   node can work under the old CA and the new CA at the same time. A host cannot
   be enrolled under the new CA before the switch: the old CA's `ca_pem` fails
@@ -180,7 +180,7 @@ optionally `--validity-years 1|2|3` (default 3; any other value refuses before
 the directory is created). It writes `ca.pem` and `ca-key.pem` (mode `0600`)
 into a new `0700` directory (`cmd/shapebox/nodeca.go:17-35`). The control plane reads the key with
 `config.ReadSecret`, which requires the file to be owned by its effective user
-(`internal/config/config.go:272-275`), hence the `chown`. The new CA is valid
+(`internal/config/config.go:324-327`), hence the `chown`. The new CA is valid
 three years (or `--validity-years`) **from now** (`internal/nodepki/pki.go:129`),
 so creating it days early costs those days.
 
@@ -219,11 +219,11 @@ as a clean absolute path, separate from every other configured file, and needs
 a configured issuer (`internal/config/config.go:109`, `:227-241`). Startup
 refuses a verify-only CA that is the active CA or has its key, or has the
 execution key, and a non-CA certificate (`internal/nodepki/trust.go:57-58`,
-`cmd/control-plane/node_ca_trust.go:42-51`, `cmd/control-plane/main.go:162-163`).
+`cmd/control-plane/node_ca_trust.go:42-51`, `cmd/control-plane/main.go:174-175`).
 Its validity is not checked; an expired one verifies nothing
 (`internal/nodepki/trust.go:31-33`). Only the active CA signs. TLS
 `ClientCAs` holds both (`internal/nodepki/trust.go:94-101`,
-`cmd/control-plane/main.go:153-154`).
+`cmd/control-plane/main.go:158`).
 
 Why keep the old CA as verify-only, when [§3](#3-per-node-before-the-switch)
 revokes every node before the switch anyway: it keeps any node that is still
@@ -256,7 +256,7 @@ It takes only `--node`, `--from`, `--to` and connection flags
 specification** (it never had `node-capacity-set`, for example because it
 never qualified). Such a node cannot receive work, and the plan already reports
 it as `"maintenance_mode":"cordoned"` (`internal/machines/node_maintenance.go:299-304`,
-`internal/machines/node_maintenance_mode.go:96-99`). For such a node, skip the
+`internal/machines/node_maintenance_mode.go:115-118`). For such a node, skip the
 two `node-maintenance-set` commands of this section and of
 [§3.3](#33-cordon-and-verify-the-node-is-empty), and go on with the plan's
 checks. The container drill met exactly this case: its nodes never qualified. While `draining`, machines on the
@@ -283,7 +283,7 @@ Choose per machine. Both choices end in the same typed teardown
 | **Evacuate**: stop, snapshot, publish to the remote destination, delete; after [§5](#5-per-host-after-the-switch), restore from the publication | The machine's **disks**, as a verified remote publication | Running processes and RAM. A **new** machine ID, OS identity and SSH identity on restore ([managed restore](../publication-managed-restore.md)). Publication time and remote storage for every disk. Needs a publication destination on the node and on the target, and a Ready node: capture requires the machine `stopped` and the node at its qualified generation (`internal/machines/snapshot.go:207-223`) |
 | **Accept the loss**: stop, delete, delete its checkpoints and snapshots | Nothing | All of the machine's data on that node. Fastest |
 
-Evacuate, per machine (`cmd/shapebox/user.go:84` lists the commands; each
+Evacuate, per machine (`cmd/shapebox/user.go:90` lists the commands; each
 mutation takes a stable `--request`):
 
 ```sh
@@ -388,7 +388,7 @@ recorded, for each one that has not, that you accept what happens to it below.
    verify-only node CA certificate` (`cmd/control-plane/node_ca_trust.go:19`).
    The drill saw the first message for both of its field-level cases. A restored installation that fails
    its key check stops with `restored installation keys are missing, …`
-   (`cmd/control-plane/main.go:449-450`). In either case, put
+   (`cmd/control-plane/main.go:486-487`). In either case, put
    `CONFIG.pre-ops36` back and restart ([§8](#8-abort-and-rollback-points-what-is-irreversible)).
 
 2. **Check the switch:**
@@ -536,7 +536,7 @@ agent (`revocation marker names node …`,
 [re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
 A kept `identity.json` stops it earlier, with `node state trust mismatch`,
 because the identity binds the old CA file's hash
-(`internal/nodeclient/client.go:421-422`). The container drill saw both
+(`internal/nodeclient/client.go:433-434`). The container drill saw both
 refusals before it moved the directory.
 `DATA/service-install` must go too: while it exists, apply replays the old
 plan instead of installing (`internal/serviceinstall/apply.go:151-152`).
@@ -568,7 +568,7 @@ workspace. This is read from the source and not yet observed on a host (the
 - The helper opens the workspace without a node ID
   (`internal/hostruntime/fleet.go:82-146`). It binds the workspace to the
   exact smoke profile in `runtime-base-profile.json`
-  (`internal/hostruntime/workspace_profile.go:23-28`). So **re-install with the
+  (`internal/hostruntime/workspace_profile.go:26-32`). So **re-install with the
   same smoke profile**. A changed profile is refused at helper start with
   `smoke profile conflict`. To change the profile, archive the drained
   workspace as well; this page does not cover that.
@@ -635,7 +635,7 @@ Review the rest of the plan as for a first install
 - On the host, the node's pin is the new CA. `identity.json` also holds the
   node's private key, so print only this field:
   `jq -r .node_ca_sha256 DATA/service-agent/identity.json` must equal
-  `sha256sum NEW_DIR/ca.pem` (`internal/nodeclient/client.go:96`, `:395`).
+  `sha256sum NEW_DIR/ca.pem` (`internal/nodeclient/client.go:96`, `:413`).
 - On the control-plane database, the new node's certificates name the new CA:
   `SELECT encode(issuer_sha256,'hex'), status, not_after FROM node_certificates WHERE node_id = 'NEW_NODE_ID';`
   shows the new CA's DER hash.
@@ -668,7 +668,7 @@ shapebox user publication-collection-reassign … --project P --publication PUB 
 ```
 
 ([collector lost](../operator/publications.md#collection-when-the-collector-node-is-lost);
-flags at `cmd/shapebox/user.go:105-106`.)
+flags at `cmd/shapebox/user.go:111-112`.)
 
 ## 6. After the last host
 
@@ -724,7 +724,7 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:47`).
 - **The receipt's CA must stay loaded.** With a verify-only CA configured, the
   receipt's CA must be exactly one of the two loaded CAs, and startup refuses
   otherwise (`internal/cprecovery/receipt_ca_set.go:25-50`,
-  `cmd/control-plane/main.go:449-450`). After the switch, the receipt's CA is
+  `cmd/control-plane/main.go:486-487`). After the switch, the receipt's CA is
   normally the old one, so `node_ca_verify_cert_files` must name it. A
   configuration that drops the receipt's CA is refused
   (`internal/cprecovery/receipt_ca_set.go:21-24`). K2b does not change that:
@@ -781,7 +781,7 @@ B0 only to roll the database back, and only before any new node has enrolled.
 - **Control plane.** The CA gauges and alerts (K0, #696) and
   `node_ca_verify_cert_files` (K2a, #700) exist only from the release after
   `REV_S3`. A `REV_S3` control plane decodes its configuration strictly
-  (`internal/config/config.go:120`; line 72 at `3cadf7d1`), so it refuses to start with that field.
+  (`internal/config/config.go:140`; line 72 at `3cadf7d1`), so it refuses to start with that field.
   On a `REV_S3` control plane, either upgrade it first
   ([upgrade](../operator/upgrade.md#control-plane); migrations 0069 to 0076 apply at its first start) or
   switch without a verify-only CA. In the second case, every node still
