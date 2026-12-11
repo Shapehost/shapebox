@@ -1,0 +1,21 @@
+## step 5 node inputs 2026-12-11T09:57:36Z
+no-reboot-required
+useradd warning: shapebox's uid 61002 outside of the UID_MIN 1000 and UID_MAX 60000 range.
+shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin
+uid=61002(shapebox) gid=61002(shapebox) groups=61002(shapebox)
+/dev/vdb xfs    /var/lib/shapebox
+## enrollment ticket
+ticket rc=0
+{'id': '<ticket id>', 'pool': 'lab', 'reserved_node_id': '4de2da158e39e0d3ee324690521cd6fa', 'expires_at': '2026-12-11T10:07:36.771156Z'}
+root 600 N bytes
+rmdir: failed to remove '/root/drill-ticket': Directory not empty
+inputs written; shape sha 0881026eb8e8
+-rw-r--r-- root root node-ca.pem
+-rw------- root root node.json
+-rw------- root root preflight.json
+-rw------- root root runtime-trust.json
+-rw-r--r-- root root server-ca.pem
+-rw------- root root services.json
+-rw------- root root smoke-profile.json
+-rw------- root root ticket
+/etc/shapebox-input/node.json:0 /etc/shapebox-input/preflight.json:0 /etc/shapebox-input/runtime-trust.json:0 /etc/shapebox-input/services.json:0 /etc/shapebox-input/smoke-profile.json:0 

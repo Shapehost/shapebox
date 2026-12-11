@@ -1,10 +1,12 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
-Status: **drilled once, on 10 and 11 December 2026, verdict FAIL**
-([report](../reports/r8-fresh-install-drill-2026-12-10.md)). No old on-host name was found. The
-node steps failed on a product bug (P1), and the teardown tool refused twice (P2, P3). This
-revision applies the report's runbook findings RB1-RB11 and its product and doc findings. **This
-revision has not been drilled.** This page credits no register row and changes no task status.
+Status: **drilled twice.** The first drill (10 and 11 December 2026,
+[report](../reports/r8-fresh-install-drill-2026-12-10.md)) was FAIL: the node steps failed on a
+product bug (P1), and the teardown tool refused twice (P2, P3). The second drill (11 December 2026,
+[report](../reports/r8-fresh-install-drill-2026-12-11.md)) ran this page on a release with the
+fixes and **passed** every step as written, with clean sweeps; its runbook findings are applied
+below. In both drills no old on-host name was found. This page credits no register row and changes
+no task status.
 
 **The release under test must contain these PRs.** Check the commit before step 1
 (`git merge-base --is-ancestor <sha> HEAD` for each merge commit):
@@ -13,8 +15,8 @@ revision has not been drilled.** This page credits no register row and changes n
 |---|---|---|
 | [#1034](https://github.com/Shapehost/shapebox/pull/1034) (merged) | the `shapebox-*` document kinds (teardown plan, decision, anchor and receipt; diagnostics format) | steps 9 and 10 see `agents-cloud-*` kinds, and a decision record with the new kind is refused |
 | [#1037](https://github.com/Shapehost/shapebox/pull/1037) (merged, CKP-119) | P2: a never-enrolled install whose helper created `workspace/qualification` can be torn down | a failed install with a smoke profile is `planned_not_applicable` |
-| [#1038](https://github.com/Shapehost/shapebox/pull/1038) (INS-42, **open on 11 December**) | P1: the node unit no longer sets `RestrictSUIDSGID=yes`, which made every `openat2` fail with `ENOSYS` | the node agent cannot start, and `service-apply` fails |
-| [#1040](https://github.com/Shapehost/shapebox/pull/1040) (INS-43, **open on 11 December**) | P3: the install plan records the boot ID and the data filesystem's UUID, so the mount ID is compared only within one boot | after the reboot of step 8, `teardown-plan` is refused with `host_changed` |
+| [#1038](https://github.com/Shapehost/shapebox/pull/1038) (merged, INS-42) | P1: the node unit no longer sets `RestrictSUIDSGID=yes`, which made every `openat2` fail with `ENOSYS` | the node agent cannot start, and `service-apply` fails |
+| [#1040](https://github.com/Shapehost/shapebox/pull/1040) (merged, INS-43) | P3: the install plan records the boot ID and the data filesystem's UUID, so the mount ID is compared only within one boot | after the reboot of step 8, `teardown-plan` is refused with `host_changed` |
 
 Do not run the drill on a release that lacks one of them. Do not stand in for a fix with a
 drop-in or another hand change: the first drill's pass B did that with approval, and its results
@@ -100,7 +102,7 @@ Only this page's sweeps and content checks read it.
 | Control-plane configuration, TLS files and database URLs | [install §2](../operator/install.md#2-control-plane), [role split](../operator/audit.md#database-role-split) | Paths under `/etc/shapebox` |
 | Backup schedule, wrapping key and verify role | [backup schedule](control-plane-backup-schedule.md) | Paths under `/etc/shapebox` |
 | Node service configuration with `enable_service: true`, `auto_qualification: true` and a restricted-network smoke profile | [split-service install](service-install.md), [runtime installation](../runtime-installation.md) | `enable_service: true` is needed for step 8 |
-| Kernel, root filesystem, Firecracker and jailer for the smoke profile and one Linux template | [Linux user workflow §3](linux-user-workflow.md#3-bind-the-desktop-profile-and-make-it-available) | **Give every input file a neutral name.** A kernel or image file whose name holds an old name is a self-inflicted sweep finding |
+| Kernel, root filesystem, Firecracker and jailer for the smoke profile and one Linux template | [Linux user workflow §3](linux-user-workflow.md#3-bind-the-desktop-profile-and-make-it-available) | **Give every input file a neutral name.** A kernel or image file whose name holds an old name is a self-inflicted sweep finding. Keep the root and data images on the data filesystem (the second drill used `/var/lib/shapebox/drill-inputs`, root-owned `0755`): the helper reflinks them into each jail, which works only within one XFS filesystem |
 | Policy, capacity, quota and template JSON | `examples/linux-onboarding/` | |
 
 The guest image itself still carries guest-side names (rename slice R9, at the
@@ -257,24 +259,24 @@ go build -o /tmp/release-build ./cmd/release-build
 openssl pkey -in /ABSOLUTE/PRIVATE/lab-test-key.pem -pubout -out /ABSOLUTE/NEW/publisher.pem
 ```
 
-Verify it the way an operator would ([install §1](../operator/install.md#1-verify-the-signed-release)):
+Verify it the way an operator would ([install §1](../operator/install.md#1-verify-the-signed-release)).
+Every input path must be **absolute**: both verifiers refuse a relative `--manifest`,
+`--signature`, `--companion` or `--archive` (`Release bootstrap verification failed; no artifact
+executed.` and `invalid release artifact`; [signed release archives](../signed-release-archives.md)),
+even when the files are in the current directory. The second drill hit this.
 
 ```sh
-cd /ABSOLUTE/NEW/out
+O=/ABSOLUTE/NEW/out; B=shapebox-v0.0.0-drill.1-linux-amd64
+cd "$O"
 python3 /TRUSTED/CHECKOUT/scripts/release/verify-bootstrap-v4.py --openssl /usr/bin/openssl \
   --trusted-key /ABSOLUTE/NEW/publisher.pem \
-  --manifest shapebox-v0.0.0-drill.1-linux-amd64.manifest.json \
-  --signature shapebox-v0.0.0-drill.1-linux-amd64.manifest.sig \
-  --companion shapebox-v0.0.0-drill.1-linux-amd64.shapebox --version v0.0.0-drill.1
-./shapebox-v0.0.0-drill.1-linux-amd64.shapebox release verify \
-  --manifest shapebox-v0.0.0-drill.1-linux-amd64.manifest.json \
-  --signature shapebox-v0.0.0-drill.1-linux-amd64.manifest.sig \
-  --archive shapebox-v0.0.0-drill.1-linux-amd64.tar.gz \
+  --manifest "$O/$B.manifest.json" --signature "$O/$B.manifest.sig" \
+  --companion "$O/$B.shapebox" --version v0.0.0-drill.1
+"$O/$B.shapebox" release verify \
+  --manifest "$O/$B.manifest.json" --signature "$O/$B.manifest.sig" --archive "$O/$B.tar.gz" \
   --trusted-key /ABSOLUTE/NEW/publisher.pem --version v0.0.0-drill.1 --os linux --arch amd64
-./shapebox-v0.0.0-drill.1-linux-amd64.shapebox release extract \
-  --manifest shapebox-v0.0.0-drill.1-linux-amd64.manifest.json \
-  --signature shapebox-v0.0.0-drill.1-linux-amd64.manifest.sig \
-  --archive shapebox-v0.0.0-drill.1-linux-amd64.tar.gz \
+"$O/$B.shapebox" release extract \
+  --manifest "$O/$B.manifest.json" --signature "$O/$B.manifest.sig" --archive "$O/$B.tar.gz" \
   --trusted-key /ABSOLUTE/NEW/publisher.pem --version v0.0.0-drill.1 --os linux --arch amd64 \
   --destination /ABSOLUTE/NEW/release
 ```
@@ -740,7 +742,11 @@ echo "$NODE_ID"
 shapebox user node-maintenance-set "${connection[@]}" --node "$NODE_ID" --from active --to cordoned
 ```
 
-Expected: a node ID, then `"mode":"cordoned"`. Then, as root on the VM:
+Expected: a node ID, then `"mode":"cordoned"`. A node that never had a capacity
+set (`node-capacity-set`) has no capacity row, and the transition answers `API
+request rejected: conflict` (`internal/machines/node_maintenance_mode.go`). Such a
+node cannot take a placement anyway; record the answer and go on. Then, as root
+on the VM:
 
 ```sh
 systemctl stop shapebox-node.service shapebox-helper.service
@@ -812,8 +818,11 @@ the plan and its `unattributed[]`:
 python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p["kind"], p["applicable"], p["cp"]["binding"]); [print(u["object"], u["reason"]) for u in p["unattributed"] or []]' /root/teardown-plan.json
 ```
 
-Expected: `shapebox-node-teardown-plan False decision_record`, then owner paths
-under `/var/lib/shapebox/workspace/fleet/` with `inventory_request_required`. A
+Expected: `shapebox-node-teardown-plan False decision_record`, then one line,
+`/var/lib/shapebox/workspace inventory_request_required`. The planner names the
+workspace itself, not the owner directories under `fleet/`: with owners and no
+inventory request it refuses the whole workspace
+(`internal/nodeteardown/workspace_linux.go`; seen in the second drill). A
 different reason or path is a finding.
 
 The check, apply and verify below then cannot run, and the report must say that
@@ -822,6 +831,13 @@ apply, verify, the anchors and the receipt were not drilled on an enrolled node
 delete workspace content, and do not write an inventory request by hand, to get
 past it. Go on with the control-plane removal at the end of this step, then
 step 11. A `refused` plan is a finding: record its reason and `path`.
+
+This installation then stays on the host: the tool cannot archive it, and a new
+`service-apply` with a fresh plan is refused with `split service installation
+requires explicit recovery`, because `DATA/service-install` holds the first
+install's journal (seen in the second drill). Delete the VM in step 13. On a
+production host this is the open gap the second drill's report records as a
+product finding.
 
 Run the rest of this step only when the plan is `planned` and
 `"applicable": true` (a never-enrolled install after a failed apply, step 5, or

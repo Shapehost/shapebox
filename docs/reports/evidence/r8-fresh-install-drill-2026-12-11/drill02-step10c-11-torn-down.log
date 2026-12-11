@@ -1,0 +1,74 @@
+## step 10 extra: apply --check on the not-applicable plan (read-only) 2026-12-11T10:02:17Z
+file sha 7903a0453a319775864e5e2a88de5440935e09dbd890abd15610c228aa89f426
+plan_sha256 field: <none>
+{
+  "status": "refused",
+  "reason": "plan_not_applicable",
+  "plan_sha256": "7903a0453a319775864e5e2a88de5440935e09dbd890abd15610c228aa89f426",
+  "cp": "cp_unverified",
+  "use": "lab_drill",
+  "scope": "drained_archive_t3_lab_only"
+}
+teardown plan refused: plan_not_applicable
+check rc=1
+ls: cannot access '/var/lib/shapebox/service-teardown': No such file or directory
+ls: cannot access '/etc/.shapebox-node-teardown-*': No such file or directory
+## control-plane removal 2026-12-11T10:02:17Z
+Removed "/etc/systemd/system/multi-user.target.wants/shapebox-control-plane.service".
+Removed "/etc/systemd/system/timers.target.wants/shapebox-control-plane-backup.timer".
+Id=shapebox-control-plane.service
+ActiveState=inactive
+UnitFileState=disabled
+
+Id=shapebox-control-plane-backup.timer
+ActiveState=inactive
+UnitFileState=disabled
+## step 11 sweep torn-down 2026-12-11T10:02:17Z
+Id=shapebox-network.service
+ActiveState=active
+
+Id=shapebox-helper.service
+ActiveState=inactive
+
+Id=shapebox-node.service
+ActiveState=inactive
+0 /root/drill/sweep-torn-down/names.txt
+0 /root/drill/sweep-torn-down/units.txt
+0 /root/drill/sweep-torn-down/kernel-objects.txt
+0 /root/drill/sweep-torn-down/environment.txt
+0 /root/drill/sweep-torn-down/journal.txt
+0 /root/drill/sweep-torn-down/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+anchors: 0
+## what is left (names)
+/etc/shapebox
+/etc/shapebox-input
+/etc/shapebox-services
+/etc/systemd/system/shapebox-control-plane-backup.service
+/etc/systemd/system/shapebox-control-plane-backup.timer
+/etc/systemd/system/shapebox-control-plane.service
+/etc/systemd/system/shapebox-control-plane.service.d
+/etc/systemd/system/shapebox-helper.service
+/etc/systemd/system/shapebox-network.service
+/etc/systemd/system/shapebox-node.service
+/opt/shapebox
+/opt/shapebox-input
+/opt/shapebox-services
+/run/shapebox-fleet-identity.lock
+/run/shapebox-helper-network.lock
+/var/lib/shapebox
+/var/lib/shapebox-backup
+/var/lib/shapebox-backup-metrics
+/var/lib/shapebox-helper
+/var/lib/shapebox-node
+drill-inputs
+service-agent
+service-install
+service-network
+workspace
+shapebox:61002
+shapebox-cp:61003
+shapebox_backup_verify shapebox_cp shapebox_owner 

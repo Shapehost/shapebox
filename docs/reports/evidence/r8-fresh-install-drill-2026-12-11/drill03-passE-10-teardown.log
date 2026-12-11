@@ -1,0 +1,130 @@
+## pass E sweep installed 2026-12-11T10:05:54Z
+0 /root/drill/sweep-installed-e/names.txt
+0 /root/drill/sweep-installed-e/units.txt
+0 /root/drill/sweep-installed-e/kernel-objects.txt
+0 /root/drill/sweep-installed-e/environment.txt
+0 /root/drill/sweep-installed-e/journal.txt
+0 /root/drill/sweep-installed-e/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+## pass E teardown 2026-12-11T10:05:54Z
+46646f6f2bd6270358e6973e6fb6e6ed
+API request rejected: conflict
+ cordon rc=1
+ActiveState=inactive
+
+ActiveState=inactive
+{
+  "status": "planned",
+  "output": "/root/teardown-plan-0.json",
+  "plan_sha256": "bdaf66e05dcb0fbdc606258337944f64f0d620766b67d7b8e31236af2fe18fb4",
+  "digest": "d4b8914692fe5179c22a631e0a5ab7c9809a5d8d84dd36a0658201e21ab837b0",
+  "applicable": true,
+  "shape": "complete",
+  "enrollment": "enrolled",
+  "objects": 20,
+  "actions": 15,
+  "unattributed": 0,
+  "cp_binding": "unbound",
+  "scope": "drained_archive_t3_lab_only"
+}
+plan0 rc=0
+shapebox-node-teardown-plan shapebox-drill-03 <machine_id_hash> 2459b8929ab2bcc76e279df81bbf5ba2aeebca4c0c571223645d9be069f22119 enrolled 46646f6f2bd6270358e6973e6fb6e6ed
+## plan with decision 2026-12-11T10:05:55Z
+plan rc=0
+{
+  "status": "planned",
+  "output": "/root/teardown-plan.json",
+  "plan_sha256": "2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7",
+  "digest": "2611ded2a240dbc8181a6ba524a5ffb17fdcc0baf236cd0c1c9f6257ae74f00d",
+  "applicable": true,
+  "shape": "complete",
+  "enrollment": "enrolled",
+  "objects": 20,
+  "actions": 15,
+  "unattributed": 0,
+  "cp_binding": "decision_record",
+  "scope": "drained_archive_t3_lab_only"
+}
+shapebox-node-teardown-plan True decision_record
+retained: ['account:shapebox:61002']
+## check 2026-12-11T10:05:55Z
+{
+  "status": "checked",
+  "plan_sha256": "2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7",
+  "cp": "cp_unverified",
+  "use": "lab_drill",
+  "scope": "drained_archive_t3_lab_only"
+}
+check rc=0
+## apply 2026-12-11T10:05:55Z
+{
+  "status": "applied",
+  "plan_sha256": "2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7",
+  "receipt": "/var/lib/shapebox/service-teardown/2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7/receipt.json",
+  "receipt_digest": "80a826643c52f9a69392625fb8a520b630e4ccd959eb1e65323aeef019b2e2f5",
+  "archived": 9,
+  "steps": 15,
+  "forwarding": "not_planned",
+  "cp": "cp_unverified",
+  "use": "lab_drill",
+  "scope": "drained_archive_t3_lab_only"
+}
+apply rc=0
+## verify 2026-12-11T10:05:55Z
+{
+  "status": "verified",
+  "checked": 16,
+  "problems": []
+}
+verify rc=0
+## anchors
+/etc/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7
+/opt/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7
+/var/lib/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7
+/var/lib/shapebox/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7
+/etc/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 006-shapebox-services 007-shapebox-helper.service 008-shapebox-node.service 009-shapebox-helper.service 010-shapebox-node.service 
+/opt/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 011-shapebox-services 
+/var/lib/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 012-shapebox-node 
+/var/lib/shapebox/.shapebox-node-teardown-2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7: .owner.json 013-service-agent 014-service-install 
+{"version":1,"kind":"shapebox-node-teardown-anchor","plan_sha256":"2b5d2c9e2fb3cc1220c220fa5b0fd5fcf245f7b3b0740f5229f29cdf6d03b2e7","root":"/etc"}
+
+"kind": "shapebox-node-teardown-receipt"
+"kind": "unit_stop"
+"kind": "unit_stop"
+"kind": "reset_failed"
+"kind": "reset_failed"
+"kind": "verify_stopped"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "daemon_reload"
+ls: cannot access '/etc/shapebox-services': No such file or directory
+ls: cannot access '/opt/shapebox-services': No such file or directory
+ls: cannot access '/var/lib/shapebox-node': No such file or directory
+ls: cannot access '/run/shapebox-helper': No such file or directory
+shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin
+46646f6f2bd6270358e6973e6fb6e6ed Validating None
+## control-plane removal
+ActiveState=inactive
+UnitFileState=disabled
+## sweep torn-down-e 2026-12-11T10:05:56Z
+0 /root/drill/sweep-torn-down-e/names.txt
+0 /root/drill/sweep-torn-down-e/units.txt
+0 /root/drill/sweep-torn-down-e/kernel-objects.txt
+0 /root/drill/sweep-torn-down-e/environment.txt
+0 /root/drill/sweep-torn-down-e/journal.txt
+0 /root/drill/sweep-torn-down-e/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+end
