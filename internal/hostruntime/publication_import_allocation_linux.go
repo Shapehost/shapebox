@@ -78,22 +78,23 @@ func publicationAtomicWrite(dir, name string, value any, hook func(string) error
 	if e != nil {
 		return e
 	}
-	if _, e = f.Write(b); e != nil {
+	label := "publication:" + name
+	if _, e = durableWriter(f, label).Write(b); e != nil {
 		return e
 	}
-	if e = f.Sync(); e != nil {
+	if e = durableSyncFile(f, label); e != nil {
 		return e
 	}
 	if e = allocationHook(hook, "record-synced"); e != nil {
 		return e
 	}
-	if e = unix.Linkat(fd, "", d, name, unix.AT_EMPTY_PATH); e != nil {
+	if e = durableNamespace("link", label, func() error { return unix.Linkat(fd, "", d, name, unix.AT_EMPTY_PATH) }); e != nil {
 		return e
 	}
 	if e = allocationHook(hook, "record-linked"); e != nil {
 		return e
 	}
-	if e = unix.Fsync(d); e != nil {
+	if e = durableSyncDir(d, "dir:"+filepath.Base(dir)); e != nil {
 		return e
 	}
 	return allocationHook(hook, "record-durable")
@@ -339,7 +340,7 @@ func allocatePublicationPairWithHook(ctx context.Context, p Profile, s Publicati
 		return ErrBusy
 	}
 	dir := allocationDir(p)
-	if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+	if e = durableNamespace("mkdir", "publication-import-allocation-dir", func() error { return os.Mkdir(dir, 0700) }); e != nil && !os.IsExist(e) {
 		return e
 	}
 	if e = trusted(dir, true); e != nil {

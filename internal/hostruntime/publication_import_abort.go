@@ -217,7 +217,7 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 		}
 	}
 	dir := filepath.Join(f.p.Workspace, "publication-import-aborts")
-	if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+	if e = durableNamespace("mkdir", "publication-import-aborts-dir", func() error { return os.Mkdir(dir, 0700) }); e != nil && !os.IsExist(e) {
 		return z, e
 	}
 	if e = trusted(dir, true); e != nil {
