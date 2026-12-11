@@ -28,8 +28,16 @@ to a **drained** failed installation:
 What T3 does not do: purge archived bytes (T6), remove kernel objects (T4 and T7),
 remove the `shapebox` account (Q3, retained), touch the runtime workspace (retained
 under Q1, including the empty qualification lane of a never-enrolled install, see
-[plan](node-teardown-plan.md#a-never-enrolled-install-whose-helper-started)), or call
+[plan](node-teardown-plan.md#a-never-enrolled-install-whose-helper-started), and the
+history of a node that qualified or ran machines, see
+[plan](node-teardown-plan.md#a-node-that-qualified-or-ran-machines)), or call
 the control plane (T5).
+
+After apply the host can be installed again in place: the install journal and every
+installation path are archived, so a fresh `service-plan` + `service-apply` no
+longer answers `split service installation requires explicit recovery`. That
+install re-runs the drain verifier on the retained workspace before it installs
+over it, and enrolls with a new ticket.
 
 ## 1. Before you start
 
@@ -56,6 +64,12 @@ the control plane (T5).
  "workload_teardown": "typed_teardown_completed",
  "reason": "…", "decided_by": "…", "reference": "…"}
 ```
+
+   On a node that ran machines, `typed_teardown_completed` is checked on disk: the
+   plan refuses each owner that is not a completed machine delete with
+   `owner_not_deleted`. A machine that is only stopped keeps its disks; delete it
+   with the typed command, or write `"workload_teardown": "loss_accepted"` to
+   retain it as it is.
 
    For a never-enrolled install, set `"enrollment": "never_enrolled"` and replace
    `node_id` and `workload_teardown` with `"ticket_id"`, `"reserved_node_id"` and

@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/shapehost/shapebox/internal/installer"
 )
@@ -97,7 +98,21 @@ const (
 	RefusalInvalidDecision       = "invalid_decision"
 	RefusalDecisionMismatch      = "decision_mismatch"
 	RefusalDecisionProductionUse = "decision_production_use_refused"
+	// RefusalRetentionViolation: a plan would act on (or not retain) an
+	// object attributed AttributionDrainVerifiedRetained. Build and Decode
+	// refuse it; no valid planner output has that shape.
+	RefusalRetentionViolation = "retention_violation"
 )
+
+// AttributionDrainVerifiedRetained marks a workspace object attributed
+// without an inventory request: the installer's drain verifier passed,
+// every path is in a family the inventory reader accepts, and each owner is
+// a completed machine delete or its loss was accepted by the decision record
+// (workspace_linux.go; design docs/design/teardown-inventory-request.md).
+// The evidence is local and unsigned, so such an object is only ever
+// retained in place: no action may touch it or an ancestor, and a later
+// purge (T6) must never delete it on this attribution (PurgeMayRemove).
+const AttributionDrainVerifiedRetained = "drain_verified_retained"
 
 // Reasons an object is unattributed (the plan is then not applicable).
 const (
@@ -137,6 +152,14 @@ const (
 	// workspace has a qualification lane directory that is not exactly the
 	// empty one the helper's first start creates (workspace_linux.go).
 	ReasonQualificationLaneNotInitial = "qualification_lane_not_initial"
+	// ReasonOwnerNotDeleted: a workspace owner that is not a completed
+	// machine delete, while the decision record attests
+	// typed_teardown_completed or no decision is bound (completedDelete).
+	ReasonOwnerNotDeleted = "owner_not_deleted"
+	// ReasonRetainedShape: an enrolled node's qualification lane or
+	// provenance directory that does not have the shape its writer leaves
+	// (drainVerifiedChild).
+	ReasonRetainedShape = "retained_object_shape"
 )
 
 // Refusal is a typed whole-plan refusal. Path names the object, never its
@@ -250,8 +273,10 @@ type Unit struct {
 // Object is one classified object. ArchivedWith names the archived top-level
 // object that carries it; State is "present" or "not_created".
 type Object struct {
-	Path         string    `json:"path"`
-	Class        string    `json:"class"`
+	Path  string `json:"path"`
+	Class string `json:"class"`
+	// Attribution is empty, or AttributionDrainVerifiedRetained.
+	Attribution  string    `json:"attribution,omitempty"`
 	Evidence     string    `json:"evidence"`
 	State        string    `json:"state"`
 	Disposition  string    `json:"disposition"`
@@ -347,9 +372,55 @@ func Decode(b []byte) (Plan, error) {
 	if p.Applicable != (len(p.Unattributed) == 0) {
 		return p, errors.New("applicability does not match unattributed objects")
 	}
+	if err := p.checkRetention(); err != nil {
+		return p, err
+	}
 	again, err := Encode(p)
 	if err != nil || !bytes.Equal(again, b) {
 		return p, errors.New("non-canonical teardown plan")
 	}
 	return p, nil
+}
+
+// checkRetention refuses a plan in which an object attributed
+// AttributionDrainVerifiedRetained is not a retained runtime object, is not
+// listed as retained, or is the object of an action, inside one, or below
+// one (an archive of an ancestor would move it).
+func (p Plan) checkRetention() error {
+	retained := map[string]bool{}
+	for _, r := range p.Retained {
+		retained[r.Object] = true
+	}
+	for _, o := range p.Objects {
+		if o.Attribution == "" {
+			continue
+		}
+		if o.Attribution != AttributionDrainVerifiedRetained || o.Disposition != DispositionRetain || o.Class != ClassRuntime || PurgeMayRemove(o) {
+			return errors.New("drain-verified object not retained")
+		}
+		covered := false
+		for r := range retained {
+			covered = covered || o.Path == r || strings.HasPrefix(o.Path, r+"/")
+		}
+		if !covered {
+			return errors.New("drain-verified object not listed as retained")
+		}
+		for _, a := range p.Actions {
+			if a.Object == o.Path || strings.HasPrefix(a.Object, o.Path+"/") || strings.HasPrefix(o.Path, a.Object+"/") {
+				return errors.New("action on a drain-verified object")
+			}
+		}
+	}
+	return nil
+}
+
+// PurgeMayRemove reports whether a later purge (slice T6) may delete the
+// bytes of a planned object. Only archived objects are candidates. A
+// retained object never is, and an object attributed
+// AttributionDrainVerifiedRetained never is, whatever its disposition: its
+// attribution rests on local, unsigned evidence. Deleting workspace bytes
+// needs an inventory reader graph or a control-plane statement (T5) for
+// exactly those owners.
+func PurgeMayRemove(o Object) bool {
+	return o.Disposition == DispositionArchive && o.Attribution == ""
 }

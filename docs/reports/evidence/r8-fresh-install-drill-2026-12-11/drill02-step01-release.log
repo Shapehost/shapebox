@@ -1,0 +1,30 @@
+## step 1 release verify 2026-12-11T09:53:28Z
+## verify-bootstrap-v4
+rc=1
+## release verify
+rc=1
+## release extract
+rc=1
+## manifest share names
+Release bootstrap verification failed; no artifact executed.
+release verify failed: invalid release artifact
+release extract failed: invalid release artifact
+"share/systemd/shapebox-control-plane-backup.service"
+"share/systemd/shapebox-control-plane-backup.timer"
+"share/systemd/shapebox-control-plane.service"
+"share/sysusers.d/shapebox-control-plane.conf"
+## old-name count in manifest: 0
+"format":4
+"key_id":"e9cf9ec22ea00e259d85d565f5e75aaa1e54a5d0167466dadcbca7456f9d5ee4"
+"product":"shapebox"
+"source_commit":"3729716753414154b9781b45585d2c6e38692e15"
+## find old names in tree:
+find: ‘/root/release’: No such file or directory
+## grep share/LICENSE/NOTICE:
+## end
+grep: /root/release/share: No such file or directory
+grep: /root/release/LICENSE: No such file or directory
+grep: /root/release/NOTICE: No such file or directory
+find: ‘/root/release’: No such file or directory
+sha256sum: '/root/release/bin/*': No such file or directory
+cb60bcc5917095c1e8398e35007ef7449dbaeb32eed981f22c29a4db48c11c48  shapebox-v0.0.0-drill.1-linux-amd64.tar.gz

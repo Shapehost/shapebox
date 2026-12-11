@@ -49,6 +49,10 @@ type planner struct {
 	mounts       []string
 	bootID       string
 	ownJournal   string
+	// workload is the bound decision record's workload_teardown attestation
+	// (enrolled shape), empty without one. The drain-verified workspace
+	// rule checks it against the owners on disk (ownersRetained).
+	workload string
 }
 
 // Build observes one installation and returns its teardown plan, or a typed
@@ -123,6 +127,9 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	if p.cp, err = bindDecision(p.cp, host, ip.Digest, in.Decision, in.DecisionSHA256); err != nil {
 		return empty, err
 	}
+	if in.Decision != nil && p.cp.Binding == BindingDecisionRecord {
+		p.workload = in.Decision.WorkloadTeardown
+	}
 	p.classifyKernel()
 	p.classifyWorkspace()
 	p.retained = append(p.retained, Retained{Object: "account:shapebox:61002", Reason: "pre-provisioned account; the installer only verifies it (Q3)"})
@@ -141,6 +148,9 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	}
 	sort.Slice(plan.Retained, func(i, j int) bool { return plan.Retained[i].Object < plan.Retained[j].Object })
 	plan.Applicable = len(plan.Unattributed) == 0
+	if plan.checkRetention() != nil {
+		return empty, &Refusal{Reason: RefusalRetentionViolation}
+	}
 	plan.Digest = plan.digest()
 	return plan, nil
 }

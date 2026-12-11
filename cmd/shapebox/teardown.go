@@ -55,7 +55,7 @@ func runTeardownPlan(args []string, report *teardownPlanReport, env nodeteardown
 	flags.SetOutput(io.Discard)
 	planPath := flags.String("install-plan", "", "protected install plan the installation was applied from")
 	output := flags.String("output", "", "new teardown plan file")
-	requestPath := flags.String("inventory-request", "", "optional protected reboot inventory request for a workspace with owners")
+	requestPath := flags.String("inventory-request", "", "optional protected reboot inventory request; the reader then decides a workspace with owners or reader-only root children")
 	requestPin := flags.String("inventory-request-sha256", "", "exact SHA-256 of --inventory-request")
 	decisionPath := flags.String("decision", "", "optional protected CP decision record (only use: lab_drill is accepted)")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *planPath == "" || *output == "" || (*requestPath == "") != (*requestPin == "") {
