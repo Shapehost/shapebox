@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -174,18 +173,6 @@ func parseServiceState(b []byte) (ServiceState, error) {
 	}
 	s = ServiceState{ActiveState: m["ActiveState"], SubState: m["SubState"], FragmentPath: m["FragmentPath"], LoadState: m["LoadState"], UnitFileState: m["UnitFileState"], MainPID: pid, DropInPaths: m["DropInPaths"]}
 	return s, nil
-}
-
-func safeUnitPath(path string) bool {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
-		return false
-	}
-	for _, c := range path {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("/_.-", c)) {
-			return false
-		}
-	}
-	return true
 }
 
 // nodeUnitOpenat2Note stands where this unit had RestrictSUIDSGID=yes

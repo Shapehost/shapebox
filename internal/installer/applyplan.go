@@ -2,12 +2,9 @@ package installer
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,7 +30,6 @@ type ApplyPlan struct {
 	Digest           string    `json:"plan_sha256"`
 }
 
-func digestBytes(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
 func BuildApplyPlan(ctx context.Context, c Config, s Snapshot) (ApplyPlan, error) {
 	base, err := BuildPlan(c, s)
 	if err != nil {
@@ -209,26 +205,3 @@ func proposedApplyActions(p ApplyPlan) []string {
 	return append(actions, "Start shapebox-node.service and inspect its local process state; enrollment and Ready require separate evidence.")
 }
 
-func readPublicPlanInput(path string, limit int64) ([]byte, error) {
-	before, err := os.Lstat(path)
-	if err != nil || !before.Mode().IsRegular() {
-		return nil, errors.New("public input must be regular")
-	}
-	f, err := openArtifact(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !os.SameFile(before, info) {
-		return nil, errors.New("public input must remain regular")
-	}
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > limit {
-		return nil, errors.New("public input exceeds bound")
-	}
-	return b, nil
-}

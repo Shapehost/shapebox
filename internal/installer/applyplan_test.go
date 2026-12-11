@@ -2,7 +2,6 @@ package installer
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,20 +108,3 @@ func TestServiceParsingAndCommandScope(t *testing.T) {
 	}
 }
 
-func TestPublicPlanInputRejectsSymlinkAndBounds(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(path, []byte("public"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readPublicPlanInput(path, 3); err == nil {
-		t.Fatal("accepted oversized input")
-	}
-	link := filepath.Join(dir, "link")
-	if err := os.Symlink(path, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readPublicPlanInput(link, 100); err == nil {
-		t.Fatal("followed public input symlink")
-	}
-}
