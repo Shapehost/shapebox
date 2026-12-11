@@ -113,7 +113,8 @@ remove the lane: a later install's helper reuses the directory as it is.
 
 ## Reading the plan
 
-- `host`: machine-id hash, boot ID, hostname, `DATA` device, inode and mount ID.
+- `host`: machine-id hash, boot ID, hostname, `DATA` device, inode, mount ID and
+  filesystem UUID ([host identity across a reboot](#host-identity-across-a-reboot)).
 - `install`: `complete` or `intent_only`, the install plan digest, the SHA-256 of
   the install plan file, `intent.json` and `complete.json`.
 - `cp`: `enrolled` (with `node_id`) needs typed workload teardown first, then a
@@ -136,6 +137,39 @@ remove the lane: a later install's helper reuses the directory as it is.
 - `retained[]`: kept on purpose. This is the `shapebox` account (the installer only
   verifies it, Q3) and an attributed workspace (data retention, Q1).
 - `unattributed[]`: the objects that block the plan.
+
+## Host identity across a reboot
+
+The planner compares the host with the install plan's preflight snapshot, which
+may be from an earlier boot. A mount ID is numbered per boot: the same `DATA`
+filesystem can get another mount ID after a reboot, and two boots can give one
+number to different mounts. So the comparison
+(`CompareDataIdentity` in `internal/installer/host_identity.go`) is:
+
+| Field | Compared |
+| --- | --- |
+| machine-ID hash | always |
+| XFS filesystem UUID (`FS_IOC_GETFSUUID`, the superblock UUID that `blkid` and `xfs_admin -u` show) | always |
+| `DATA` device (`st_dev`) and inode | always |
+| mount ID | only when the boot ID is the snapshot's |
+
+A reboot alone therefore plans normally. `DATA` on another filesystem, a new
+`mkfs` on the same device, another device number, another directory or another
+machine refuses with `host_changed`. The `path` of the refusal names the first
+field that differs: `machine`, `filesystem`, `data_device`, `data_inode` or
+`mount`. If the UUID, boot ID, mount ID or machine ID cannot be read now, the
+plan is refused with `observation_failed` (`host`). Reading the UUID needs Linux
+6.5 or later (Ubuntu 24.04 ships 6.8).
+
+Install plans written before the snapshot recorded `boot_id` and
+`filesystem_uuid` cannot tell a reboot from a remount. They keep the old rule:
+the mount ID must be equal in every boot. After a reboot they refuse with
+`host_changed` (`mount`) (the R8 fresh-install drill, finding P3). There is no
+override: install again with a current release.
+
+The device number is kept across boots because every recorded object identity
+(`complete.json`, the reboot-recovery records) binds it too. If a reboot
+renumbers the `DATA` block device, the plan refuses (`data_device`).
 
 ## Refusals and reasons
 

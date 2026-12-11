@@ -210,9 +210,15 @@ Only the informational `shapebox node install --plan` (version 1) records a
 unless preflight passed (`installer.BuildApplyPlan`): that covers `service-plan`
 and `--plan-for-apply`. Apply observes the host again. It refuses unless that
 observation is `PreflightPassed` and matches the plan's machine, data
-directory, device, inode and mount identity (`sameHost` in
-`internal/serviceinstall/apply.go`). Preflight accepts arm64 hosts, but signed
-releases are built for linux/amd64 only.
+directory, data filesystem UUID, device and inode, and, in the boot the plan
+was made in, its mount ID (`sameHost` in `internal/serviceinstall/apply.go`).
+A mount ID can change across a reboot, so after one the UUID, device and inode
+decide; a replay of an interrupted install after a power loss is not refused
+for the reboot alone ([host identity across a reboot](node-teardown-plan.md#host-identity-across-a-reboot)).
+Preflight records the boot ID and the UUID (`FS_IOC_GETFSUUID`, Linux 6.5 or
+later) and is `Blocked` (`identity.boot`, `storage.uuid`) when it cannot read
+them. Preflight accepts arm64 hosts, but signed releases are built for
+linux/amd64 only.
 
 Preflight and apply never format, mount or partition storage. They never install
 packages and never change the firewall or routes. The managed forwarding unit is
