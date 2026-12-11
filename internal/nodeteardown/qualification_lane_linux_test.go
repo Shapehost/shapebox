@@ -178,8 +178,9 @@ func TestApplyNeverEnrolledQualificationLaneChanged(t *testing.T) {
 		"record added": func(f *applyFixture) {
 			f.write(laneDir+"/stray", []byte("x"), 0600, 0, int(serviceinstall.GID))
 		},
+		// Same shape, another inode: only the bound identity tells.
 		"lane replaced": func(f *applyFixture) {
-			os.Rename(f.host(laneDir), f.host(laneWS+"/fleet/moved"))
+			os.Rename(f.host(laneDir), f.host("/var/lib/other/moved"))
 			f.mkdir(laneDir, 0700, 0, int(serviceinstall.GID))
 		},
 	} {
