@@ -90,8 +90,15 @@ func (p *planner) classifyWorkspace() {
 		return
 	}
 	evidence := "drain verifier passed; every path in a family the inventory reader accepts; no owners"
+	var lane *Object
 	if len(owners) == 0 {
 		for _, c := range rootChildren {
+			if c == "qualification" && p.cp.Enrollment == EnrollmentNeverEnrolled {
+				if lane = p.initialQualificationLane(ws); lane == nil {
+					return
+				}
+				continue
+			}
 			if c != "runtime-base-profile.json" && c != "fleet" && c != "persistent-network" {
 				p.refuse(ws+"/"+c, ReasonInventoryRequired, "")
 				return
@@ -135,7 +142,60 @@ func (p *planner) classifyWorkspace() {
 		evidence = "drain verifier passed; inventory reader accepted the root: request sha256 " + p.env.InventoryRequestSHA256 + ", graph sha256 " + graphSHA
 	}
 	p.objects[ws] = Object{Path: ws, Class: ClassRuntime, Evidence: evidence, State: "present", Disposition: DispositionRetain, Identity: id}
+	if lane != nil {
+		p.objects[lane.Path] = *lane
+	}
 	p.retained = append(p.retained, Retained{Object: ws, Reason: "runtime workspace retained until the data-retention decision (Q1)"})
+}
+
+// initialQualificationLane attributes the qualification lane directory of a
+// never-enrolled install (no node identity, so no node agent ever sent the
+// helper a request). The helper's first start creates it, before serving
+// anything: EnableQualificationLane -> laneWorkspace mkdirs
+// WORKSPACE/qualification 0700 (internal/hostruntime/qualification_lane.go),
+// as the helper unit's User=root Group=61002, and writes nothing in it. Every
+// record, run and operations directory below it comes only from a
+// qualification smoke, lookup or fence, which needs a node request. An
+// accepted qualification is such a record, so a never-enrolled host has none.
+//
+// The rule accepts exactly that shape and nothing else: a directory, not a
+// symlink (the walk already refused one), on the workspace device, mode 0700,
+// owner root, group the service group (the helper unit's group), and no
+// entry at all (read from the opened directory; the link count is not used,
+// btrfs reports 1 for every directory). Any other shape keeps
+// the plan unapplicable with qualification_lane_not_initial. The directory
+// is observed below the pinned workspace descriptor (lookup: ancestors
+// root-owned, fstatat without following, opened O_NOFOLLOW with its inode
+// re-checked), and its identity is bound into the plan, so apply's rebuild
+// refuses a lane that changed after review (plan_changed).
+//
+// It is retained with the workspace (Q1); teardown removes nothing in the
+// workspace. A node with an identity (enrolled, or unreadable) never reaches
+// this rule: its lane still needs an inventory request.
+func (p *planner) initialQualificationLane(ws string) *Object {
+	path := ws + "/qualification"
+	o, err := p.fs.lookup(path)
+	if err != nil {
+		p.refuse(path, ReasonQualificationLaneNotInitial, "")
+		return nil
+	}
+	defer o.close()
+	var wsStat unix.Stat_t
+	if unix.Fstat(o.parent, &wsStat) != nil {
+		p.refuse(path, ReasonQualificationLaneNotInitial, "")
+		return nil
+	}
+	st := o.st
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Dev != wsStat.Dev || st.Mode&07777 != 0700 || st.Uid != p.env.RootUID || st.Gid != p.env.ServiceGID {
+		p.refuse(path, ReasonQualificationLaneNotInitial, kindOf(st.Mode))
+		return nil
+	}
+	names, err := o.names(1)
+	if err != nil || len(names) != 0 {
+		p.refuse(path, ReasonQualificationLaneNotInitial, "directory")
+		return nil
+	}
+	return &Object{Path: path, Class: ClassRuntime, Evidence: "never enrolled: empty qualification lane directory as the helper's first start creates it (0700 root:service group, no record); retained with the workspace (Q1)", State: "present", Disposition: DispositionRetain, Identity: identityOf(st)}
 }
 
 // profileBytes reads the smoke profile from the installed copy or the

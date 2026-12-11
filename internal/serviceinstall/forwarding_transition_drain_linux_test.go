@@ -22,7 +22,7 @@ func TestDrainDispatchesTransitionCleanup(t *testing.T) {
 		t.Skip("root required for protected workspace paths")
 	}
 	mk := func(t *testing.T, dirs ...string) string {
-		root, err := os.MkdirTemp("/run", "agents-cloud-transition-drain-")
+		root, err := os.MkdirTemp("/run", "shapebox-transition-drain-")
 		if err != nil {
 			t.Fatal(err)
 		}

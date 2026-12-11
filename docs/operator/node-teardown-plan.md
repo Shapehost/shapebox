@@ -19,7 +19,7 @@ evidence that the object belongs to this installation (design §3.2):
 | `J` | Files and directories recorded in `DATA/service-install/complete.json` | Device, inode, owner, mode and (where recorded) SHA-256 equal to the record |
 | `P` | Planned paths of an install whose journal holds only `intent.json`, enablement links, `/run/shapebox-helper`, the forwarding journal | The path is in the install plan's path set and its bytes equal the plan, the pin, or the bytes re-derived from the pinned source |
 | `D` | Content of `DATA/service-agent/` and `DATA/service-network/` | The directory itself is `J` or `P`. Content is listed by identity only, never hashed or followed |
-| `R` | The runtime workspace | The installer's drain verifier passes and every path is in a family the reboot inventory reader accepts, or the workspace is absent |
+| `R` | The runtime workspace | The installer's drain verifier passes and every path is in a family the reboot inventory reader accepts, or the workspace is absent. A never-enrolled install may also hold the empty qualification lane its helper's first start creates ([below](#a-never-enrolled-install-whose-helper-started)) |
 
 The ticket and the publication credentials have no recorded hash. They are
 attributed by path, owner, mode and inode only. The plan marks them `secret` and
@@ -54,12 +54,10 @@ shapebox node teardown-plan \
   when the workspace still has owner directories under `fleet/`. It is the same
   pinned request `reboot-inventory-inspect` takes (its owner claims come from the
   control plane). Without it, such a workspace is `inventory_request_required`.
-  A workspace with **no** owner directory that holds anything besides
-  `runtime-base-profile.json`, `fleet` and `persistent-network` is also
-  `inventory_request_required`, and no request clears that: the planner does not
-  read one in that case. The helper creates `qualification/` there at its first
-  start when a smoke profile is installed, so a failed install with a smoke
-  profile cannot be planned today ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md), finding P2).
+  A workspace without owners never reads it: only `runtime-base-profile.json`,
+  `fleet/` and `persistent-network/` are attributed there (plus the lane below).
+  That lane rule covers the case the [R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md)
+  found (finding P2).
 
 While it observes, the command takes the installer's lock on `DATA`, so it
 excludes a running `service-apply`. It reads units with `systemctl show` only.
@@ -84,6 +82,36 @@ stdout is one JSON report with digests and counts, never object contents:
 The same observations always give byte-identical plans, so `plan_sha256` is
 stable. The volatile unit active state (for example a restart back-off) is
 observed but not bound.
+
+### A never-enrolled install whose helper started
+
+When the install configures a smoke profile with a qualification reserve, the
+helper's first start creates the qualification lane directory
+`WORKSPACE/qualification` before it serves anything. If the install then fails
+before the node agent redeems its ticket, nothing else ever writes there: every
+qualification record, run or operation directory below it needs a request from an
+enrolled node agent. No accepted qualification exists, so no inventory request can
+be built for this host.
+
+For that shape only, the planner attributes the lane as `R` and retains it with the
+workspace (Q1). All of these must hold, or the lane is unattributed with
+`qualification_lane_not_initial` (a symlink lane, a special file inside it, or a
+mount from another filesystem keeps the workspace walk's own reason: `symlink`,
+`content_special` or `content_mount`):
+
+- the plan's `enrollment` is `never_enrolled` (no node identity in
+  `DATA/service-agent/`);
+- the workspace has no owner directory under `fleet/`;
+- `qualification` is a directory, not a symlink, on the workspace's filesystem,
+  mode `0700`, owner `root`, group `shapebox` (61002, the helper unit's group);
+- it is empty: no file, no `operations/` or `runs/` directory, nothing.
+
+Its device, inode, mode and owner are bound into the plan, so a lane that changes
+after review makes `teardown-apply` refuse with `plan_changed`. An enrolled node,
+or a node whose identity is unreadable, keeps `inventory_request_required` for the
+lane. Any other workspace child keeps its own reason (for example
+`qualification-provenance/` is `inventory_request_required`). Teardown does not
+remove the lane: a later install's helper reuses the directory as it is.
 
 ## Reading the plan
 
@@ -142,6 +170,7 @@ is gone or changed), `unsafe_ancestor`, `foreign_enable_link`,
 `kernel_object_requires_t4`, `unplanned_cgroup`, `workspace_profile_unavailable`,
 `workspace_overlaps_installation`, `runtime_not_drained`,
 `checkpoint_dependency`, `drain_unverified`, `inventory_request_required`,
+`qualification_lane_not_initial` (see [above](#a-never-enrolled-install-whose-helper-started)),
 `inventory_request_mismatch`, `inventory_refused`, `reboot_registration_v3_unsupported` (a
 version 3 inventory request, refused by the reader before any root access; multi-generation
 reboot contract §7 step 2), `workspace_bound`, and the inventory reader's own

@@ -100,7 +100,7 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
   3. On the trigger, freeze the helper's own cgroup
      (`$H/supervisor/cgroup.freeze` = 1). The helper and the commands it runs
      (`ip`, `nft`, copies) are in `supervisor`; VMMs are not
-     (`internal/hostruntime/cgroup_linux.go:164-189`). Freezing therefore
+     (`internal/hostruntime/cgroup_linux.go:159-184`). Freezing therefore
      stops the create where it is, without touching other VMMs.
   4. While frozen, take the [§B record set](#b-names-and-reads). Then decide:
      - **thaw, do not kill**, if any route, intent, started or ownership
