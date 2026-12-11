@@ -83,12 +83,15 @@ func TestPinNodeInputsPinsWhatTheSplitPlanRecords(t *testing.T) {
 func TestPinNodeInputsRefusals(t *testing.T) {
 	ctx := context.Background()
 	for name, mutate := range map[string]func(t *testing.T, c *Config, s *Snapshot){
-		"blocked snapshot":   func(_ *testing.T, _ *Config, s *Snapshot) { s.Status = "Blocked" },
-		"needs reboot":       func(_ *testing.T, _ *Config, s *Snapshot) { s.Status = "NeedsReboot" },
-		"no node config":     func(_ *testing.T, c *Config, _ *Snapshot) { c.NodeConfigFile = "" },
-		"unit-unsafe data":   func(_ *testing.T, c *Config, s *Snapshot) { c.DataDir = "/var/lib/with space"; s.DataDir = c.DataDir },
-		"specifier in data":  func(_ *testing.T, c *Config, s *Snapshot) { c.DataDir = "/var/lib/%n"; s.DataDir = c.DataDir },
-		"no node-agent":      func(_ *testing.T, c *Config, s *Snapshot) { c.Artifacts[0].Kind = "other"; s.Artifacts[0].Kind = "other" },
+		"blocked snapshot":  func(_ *testing.T, _ *Config, s *Snapshot) { s.Status = "Blocked" },
+		"needs reboot":      func(_ *testing.T, _ *Config, s *Snapshot) { s.Status = "NeedsReboot" },
+		"no node config":    func(_ *testing.T, c *Config, _ *Snapshot) { c.NodeConfigFile = "" },
+		"unit-unsafe data":  func(_ *testing.T, c *Config, s *Snapshot) { c.DataDir = "/var/lib/with space"; s.DataDir = c.DataDir },
+		"specifier in data": func(_ *testing.T, c *Config, s *Snapshot) { c.DataDir = "/var/lib/%n"; s.DataDir = c.DataDir },
+		"no node-agent": func(_ *testing.T, c *Config, s *Snapshot) {
+			c.Artifacts[0].Kind = "other"
+			s.Artifacts[0].Kind = "other"
+		},
 		"public node config": func(t *testing.T, c *Config, _ *Snapshot) { chmod(t, c.NodeConfigFile, 0644) },
 		"invalid node config": func(t *testing.T, c *Config, _ *Snapshot) {
 			if e := os.WriteFile(c.NodeConfigFile, []byte(`{"server_url":"http://cp.example"}`), 0600); e != nil {

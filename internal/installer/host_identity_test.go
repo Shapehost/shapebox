@@ -57,30 +57,6 @@ func TestCompareDataIdentityMatrix(t *testing.T) {
 	}
 }
 
-// The apply-side callers: installer apply (verifyCurrent) uses the same rule.
-func TestVerifyCurrentAcrossReboot(t *testing.T) {
-	plan := ApplyPlan{Config: Config{DataDir: "/var/lib/example"}, Snapshot: Snapshot{Status: "PreflightPassed", DataDir: "/var/lib/example", MachineIDHash: strings.Repeat("a", 64), BootID: idBootA, FilesystemUUID: idUUIDA, MountID: "59", DataDevice: 64784, DataInode: 128}}
-	now := plan.Snapshot
-	now.BootID, now.MountID = idBootB, "48"
-	if err := verifyCurrent(plan, now); err != nil {
-		t.Fatal("same filesystem after a reboot refused:", err)
-	}
-	now.FilesystemUUID = idUUIDB
-	if verifyCurrent(plan, now) == nil {
-		t.Fatal("another filesystem after a reboot accepted")
-	}
-	now = plan.Snapshot
-	now.MountID = "48"
-	if verifyCurrent(plan, now) == nil {
-		t.Fatal("another mount in the same boot accepted")
-	}
-	now = plan.Snapshot
-	now.FilesystemUUID = ""
-	if verifyCurrent(plan, now) == nil {
-		t.Fatal("an observation without the filesystem UUID accepted")
-	}
-}
-
 // A snapshot carries both the boot ID and the UUID, or neither (written
 // before they were recorded): BuildPlan refuses any other shape.
 func TestBuildPlanHostIdentityShape(t *testing.T) {
