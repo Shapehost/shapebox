@@ -213,6 +213,14 @@ func machineError(w http.ResponseWriter, err error) {
 		writeJSON(w, 409, map[string]string{"error": "conflict", "reason": suspendAbort.Reason})
 		return
 	}
+	// R8 drill 2 (D6): a maintenance transition refused on a node without a
+	// capacity row keeps the conflict class and names the reason
+	// (node_capacity_unset).
+	var maintenance *machines.NodeMaintenanceRefusal
+	if errors.As(err, &maintenance) {
+		writeJSON(w, 409, map[string]string{"error": "conflict", "reason": maintenance.Reason})
+		return
+	}
 	switch {
 	case errors.Is(err, machines.ErrExecJobActive):
 		writeJSON(w, 409, map[string]any{"error": "exec_job_active", "retryable": true})
