@@ -1067,7 +1067,10 @@ A drain-only mode exists in source since
 [PR #368](https://github.com/Shapehost/shapebox/pull/368) (migration
 `0061_node_drain_mode`): `shapebox user node-maintenance-set --node N --from X --to Y`
 moves a node `active→draining`, `active→cordoned`, `draining→cordoned` or
-`cordoned→draining`. While `draining`, machines already on the node can still
+`cordoned→draining`. It needs a capacity row: on a node that never had
+`node-capacity-set` it answers `API request rejected: conflict`
+([R8 drill 2](../reports/r8-fresh-install-drill-2026-12-11.md)); such a node takes no
+placement anyway. While `draining`, machines already on the node can still
 resume on the same host, snapshot and publish; everything else above is refused.
 Leaving maintenance still goes through `node-capacity-set`. The drain drill has
 not run on an installed node

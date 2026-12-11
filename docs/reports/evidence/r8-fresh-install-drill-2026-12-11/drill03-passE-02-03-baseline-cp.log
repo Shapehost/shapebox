@@ -1,0 +1,85 @@
+## step 2 clean-host baseline 2026-12-11T10:05:03Z
+no-reboot-required
+shapebox-drill-03
+var-lib-shapebox.mount                       generated       -
+/var/lib/shapebox
+0 /root/drill/sweep-baseline/names.txt
+0 /root/drill/sweep-baseline/units.txt
+0 /root/drill/sweep-baseline/kernel-objects.txt
+0 /root/drill/sweep-baseline/environment.txt
+0 /root/drill/sweep-baseline/journal.txt
+0 /root/drill/sweep-baseline/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+## mounts.txt
+/dev
+/run
+/
+/dev/shm
+/run/lock
+/sys/fs/cgroup
+/boot
+/boot/efi
+/var/lib/shapebox
+/run/user/0
+6.8.0-155-generic
+systemd 255 (255.4-1ubuntu8.19)
+Ubuntu 24.04.5 LTS
+## step 3 control plane 2026-12-11T10:05:06Z
+psql (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
+## sysusers (absolute path)
+Creating group 'shapebox-cp' with GID 61003.
+Creating user 'shapebox-cp' (Shapebox control plane) with UID 61003 and GID 61003.
+rc=0
+uid=61003(shapebox-cp) gid=61003(shapebox-cp) groups=61003(shapebox-cp)
+shapebox-cp:x:61003:61003:Shapebox control plane:/nonexistent:/usr/sbin/nologin
+## postgres roles (role split, passwords generated, never printed)
+psql-rc=0
+shapebox_cp
+shapebox_owner
+shapebox|shapebox_owner
+## server TLS (separate root-only CA, 127.0.0.1 leaf)
+server.pem: OK
+## node-ca-init (as shapebox-cp)
+Node issuer created; distribute only ca.pem through a trusted channel.
+rc=0
+subject=CN = Shapebox node CA
+notAfter=Dec 11 10:05:06 2029 GMT
+## execution-key-init (as shapebox-cp)
+rc=0
+public_key 43 chars; key_id d8dc06fd1207
+## db migrate
+{"migrated_version":98,"runtime_role":"shapebox_cp","security_floor":0,"security_floor_raised":false}
+rc=0
+## unit
+verify-rc=0
+Created symlink /etc/systemd/system/multi-user.target.wants/shapebox-control-plane.service → /etc/systemd/system/shapebox-control-plane.service.
+NRestarts=0
+User=shapebox-cp
+Description=Shapebox control plane
+ActiveState=active
+Started shapebox-control-plane.service - Shapebox control plane.
+Shapebox control plane is serving
+## metrics
+238
+0
+{"status":"serving"}
+
+## bootstrap 2026-12-11T10:05:15Z
+Bootstrap issued; retrieve the token from the protected token file.
+bootstrap rc=0
+bootstrap redeem 200 user admin@drill.example admin True
+## remove the redeemed token file
+Signed in. Session saved in private local state.
+login rc=0
+{
+  "projects": [
+    {
+      "id": "03adf460c72cbcb396e43e2e6aeebf1c",
+      "name": "drill",
+      "role": "owner"
+    }
+  ]
+}
