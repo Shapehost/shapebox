@@ -5,8 +5,8 @@ on-disk format. Several decisions belong to the human owner. §7 lists them, and
 section that depends on one says so with **HUMAN**. None of them is decided. The
 [decisions brief](../decisions-brief.md) (S6) carries the same questions.
 
-Base: `codex/network-retention-integration` at `ad7f4000`. Every `path:line` citation is
-against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `ad7f4000`. Citations were written
+against that commit. Unpinned `path:line` citations name current lines (re-mapped since 2026-12-06 with `scripts/ci/doc_citations.py` and by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [CKP-103](../security/findings-register.md#ckp-103) (medium), "An admitted resume
 retirement that never completes has no cancel". [#674](https://github.com/Shapehost/shapebox/pull/674)

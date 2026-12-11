@@ -2,7 +2,7 @@
 
 **Status:** investigation and design proposal (#628). It answers the claim
 in #627 ("This should be verified and tracked separately"). Read at
-`0996befc` (`codex/network-retention-integration`). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit. Where `REV_S3`
+`0996befc` (`codex/network-retention-integration`). Unpinned `path:line` citations name current lines (re-mapped since 2026-12-06 with `scripts/ci/doc_citations.py` and by hand); a citation written `path:N` at `<commit>` keeps that commit. Where `REV_S3`
 `3cadf7d1` differs, this doc says so. No lab access and no PG run was used for
 §1–§6. Everything there comes from reading the code. **A.1 (the control-plane
 part) is implemented for the release after `REV_S3`**, migration `0069`; see
@@ -151,9 +151,9 @@ node can add up to ≈ 3.2 MB a day.
 `archiveQualification` refuses to write a new archive once
 `<state>/qualification-history` holds 1,024 entries. Each renewal and each
 generation change writes one archive (`internal/nodeclient/qualification.go:544` at `0996befc`, `:558` at `0996befc`).
-Nothing prunes this directory.
+At `0996befc` nothing pruned this directory; A.2 now prunes it ([Implementation of A.2](#implementation-of-a2)).
 
-The refusal is a **plain error**, not a typed deferral. It comes back from
+At `0996befc` the refusal is a **plain error**, not a typed deferral (A.2 types it). It comes back from
 `prepareQualificationLocked` through `qualify`, and
 `qualificationHeartbeatError` passes it through unchanged. `cmd/node-agent/main.go:630` at `0996befc`
 then returns it because it is neither accepted nor retryable. The agent

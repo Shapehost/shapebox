@@ -3,7 +3,7 @@
 Status: **NOT DRILLED.** Reviewed source and plan only. No provider has been
 qualified, and this page credits no register row. It is the "installed
 provider acceptance runbook" that the [lab evidence plan](../lab-evidence-plan.md)
-lists as missing for **LW9** (`docs/lab-evidence-plan.md:174`). It also
+lists for **LW9**, not drilled (`docs/lab-evidence-plan.md:174`). It also
 covers the object-store outage drill of **LW10** (`docs/lab-evidence-plan.md:175`).
 
 Policies, versioning and object lock follow

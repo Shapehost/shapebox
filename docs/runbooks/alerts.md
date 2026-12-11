@@ -433,14 +433,14 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
    `sha256_prefix` of `shapebox_authority_key_info{authority="node_ca"}`
    is the start of the SHA-256 of that file, the value each node pins as
    `node_ca_sha256` in its `identity.json`.
-2. **There is no supported CA rotation or renewal procedure today.** Rotation
-   is the open part of OPS-05. The control plane can trust a second,
-   verify-only CA (`node_ca_verify_cert_files`, the first part of design slice
-   K2), but nodes still pin exactly one CA until slice K3 reaches them, and
-   no command runs a rotation. Re-signing the CA
-   with the same key and a later date does not help. Each node pins the
-   SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
-   its agent with `node state trust mismatch`
+2. **A rolling CA rotation exists only for nodes that run a K3 agent, and it is
+   not drilled.** It is `shapebox node trust-stage` on each node, then
+   `shapebox user node-ca-rotation stage`, `cutover` and `retire`
+   ([node CA rotation](../operator/nodes.md#node-ca-rotation),
+   `docs/operator/known-gaps.md:55`); pre-K3 nodes block the cut-over. Re-signing
+   the CA with the same key and a later date does not help on its own. Each node pins
+   the SHA-256 of the CA file bytes in `identity.json`, and a file changed without
+   a `trust-stage` rebind stops its agent with `node state trust mismatch`
    (`internal/nodeclient/client.go:433-434`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
    (`node issuer pin mismatch`, `internal/nodeclient/client.go:741-744`) and
@@ -449,7 +449,7 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
    `TestNodeStateBindsBothCAFileHashes` and `TestNodeCAPinIsExactAndReadOnce`
    pin both refusals.
-3. The only way the product can move to a new CA today is to create a new
+3. For pre-K3 nodes, the only way to move to a new CA is to create a new
    issuer and **re-enroll every node with a new node ID**. The written,
    **not yet drilled** procedure is
    [node CA replacement](node-ca-replacement.md). It has to start **while
@@ -476,7 +476,7 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
       service plan carries the **new** `ca.pem`
       ([§5](node-ca-replacement.md#5-per-host-after-the-switch)).
 
-   No rolling path exists: every node is out of service at the switch, and
+   This replacement is not rolling: every node is out of service at the switch, and
    capacity comes back only as hosts are re-enrolled. RAM checkpoints and node-local state do not survive it. Plan it
    while the warning is the only alert, and escalate the OPS-05 rotation
    work.

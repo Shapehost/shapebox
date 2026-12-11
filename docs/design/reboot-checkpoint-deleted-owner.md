@@ -9,8 +9,8 @@ This is the decision B extension that the
 (its slice "D2, `checkpoint-deletions`"). PR #874 already uses the name "D2" for the
 `guest-files` and `exec-retirement` part, so this note calls its slices **CD0–CD3** (§8).
 
-Base: `codex/network-retention-integration` at `160d0404`. Every `path:line` is against
-that commit unless it is marked **#874** (head `3fdf38e3`, not merged) or **01f6f17d**. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `160d0404`. Citations were written against
+that commit, except those marked **#874** (pinned at its head `3fdf38e3`) or **01f6f17d**. Unpinned `path:line` citations name current lines (re-mapped since 2026-12-06 with `scripts/ci/doc_citations.py` and by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Findings: [CKP-102](../security/findings-register.md#ckp-102) remainder (2) and
 [CKP-06](../security/findings-register.md#ckp-06). Inputs: the deleted-owner design

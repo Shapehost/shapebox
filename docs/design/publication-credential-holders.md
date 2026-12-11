@@ -48,9 +48,9 @@ pool node holds the collector credential for the destination, and the pick's tie
 counts live tombstones of every project, a coarse cross-project signal. Recorded as
 [SEC-89](../security/findings-register.md#sec-89) for the owner's acceptance.
 
-Base: `codex/network-retention-integration` at `b1fe4124`. Every `path:line` citation is
-against that commit, and was re-checked unchanged at `41da46d4` (the base when this note was
-reviewed). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `b1fe4124`. Citations were written
+against that commit, and were re-checked unchanged at `41da46d4` (the base when this note was
+reviewed). Unpinned `path:line` citations name current lines (re-mapped since 2026-12-06 with `scripts/ci/doc_citations.py` and by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Findings:
 
@@ -100,7 +100,7 @@ Findings:
 | F4 | A tombstone's first collector is the source node (`collector_node_id = node_id`). | `internal/machines/publication_retention.go:286` at `b1fe4124` |
 | F5 | Hand-out: a node that reports no identity gets only tombstones where it is still the source. A node that reports one gets only tombstones with the same identity. | `internal/machines/publication_collection_scale.go:290-292`, `:322` |
 | F6 | Each collection request records the reported identity (at most one write a minute, no secret). Retention derives `stranded_reason` from that record. | `internal/machines/publication_journal_retention.go:309-325`, `:274-279`, `migrations/0070_publication_journal_retention.sql:105-112` |
-| F7 | Reassignment (platform admin) accepts `source_revoked` (checked against node state) or `source_declared_lost` (not verified). The target must be enrolled, not revoked, in the project's pool and certified, and the CP must have the publication's identity. Nothing checks whether the target can delete. | `internal/machines/publication_collection_reassign.go:131`, `:139-141`, `:148-153`, `:159`, `internal/httpapi/publications.go:139` |
+| F7 | Reassignment (platform admin) accepts `source_revoked` (checked against node state) or `source_declared_lost` (not verified). The target must be enrolled, not revoked, in the project's pool and certified, and the CP must have the publication's identity. Nothing checks whether the target can delete. | `internal/machines/publication_collection_reassign.go:132`, `:141-143`, `:148-153`, `:159`, `internal/httpapi/publications.go:139` |
 | F8 | The `transfer_reference` deferral is waived only when the collector is not the source and the source is revoked. A declared-lost source keeps the wait. | `internal/machines/publication_retention.go:472`, `docs/operator/publications.md:154-160` |
 | F9 | Revocation is the only verified, irreversible node fence: a revoked node cannot authenticate. It is audited (`node.revoke`). The CP never contacts the bucket, so revocation does not touch the node's bucket credential. | `internal/enrollment/store.go:422`, `docs/operator/bucket-protection.md:24` |
 | F10 | When it has no collection, a node runs the stale-multipart sweep **at most every 6 h, for uploads older than 24 h**. The operator docs said "hourly" and "older than an hour" (the store's own floor, `internal/snapshotstore/maintenance.go:122`); they were corrected with this note. | `internal/nodeclient/publication_collection.go:21-24`, `:69`, `:232`, `:252`; `docs/security/cross-project-objects.md:100-104` |
