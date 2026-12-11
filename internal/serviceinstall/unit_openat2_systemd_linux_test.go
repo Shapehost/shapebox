@@ -82,6 +82,8 @@ func TestINS42Openat2Probe(t *testing.T) {
 		ins42Send()
 	case "recv":
 		ins42Recv()
+	case "mounts":
+		ins42Mounts()
 	default:
 		t.Skip("probe only, run by the INS-42 systemd tests")
 	}
@@ -169,6 +171,49 @@ func ins42Send() {
 		fail("sendmsg", e)
 	}
 	fmt.Printf("%ssend ok %s\n", ins42ProbeMarker, ins42Describe(f))
+	os.Exit(0)
+}
+
+// ins42Mounts prints every mount of the unit's namespace that is mounted
+// read-write without noexec: a place the agent might write a file and have it
+// executed.
+func ins42Mounts() {
+	// Only the topmost mount at a mount point is reachable: a later
+	// mountinfo line for the same point (the private /tmp over the host's)
+	// replaces the earlier one.
+	top := map[string]string{}
+	var order []string
+	mi, _ := os.ReadFile("/proc/self/mountinfo")
+	for _, l := range strings.Split(string(mi), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 6 {
+			continue
+		}
+		if _, ok := top[f[4]]; !ok {
+			order = append(order, f[4])
+		}
+		top[f[4]] = f[5]
+	}
+	for _, point := range order {
+		opts := "," + top[point] + ","
+		if strings.Contains(opts, ",rw,") && !strings.Contains(opts, ",noexec,") {
+			fmt.Printf("%swritable-exec %s %s\n", ins42ProbeMarker, point, top[point])
+		}
+	}
+	// The agent's own binary: the one exec mount. systemd makes ExecPaths= a
+	// fresh single-file bind mount, read-write (ReadOnlyPaths= on the same
+	// path would override ExecPaths= and stop the agent starting), so its
+	// open for writing must still be refused: EACCES for the split agent (a
+	// root 0555 file), ETXTBSY for the root inventory agent while it runs.
+	self, _ := os.Readlink("/proc/self/exe")
+	fd, e := unix.Open(self, unix.O_WRONLY|unix.O_CLOEXEC, 0)
+	if e == nil {
+		unix.Close(fd)
+		fmt.Printf("%sself-write ok\n", ins42ProbeMarker)
+	} else {
+		fmt.Printf("%sself-write %s\n", ins42ProbeMarker, unix.ErrnoName(e.(unix.Errno)))
+	}
+	fmt.Printf("%smounts done\n", ins42ProbeMarker)
 	os.Exit(0)
 }
 
@@ -584,6 +629,39 @@ func TestNodeUnitsForbidExecOfWrittenFiles(t *testing.T) {
 		open := withoutExecRestriction(t, c.unit)
 		cases = append(cases, c, ins42Case{unit: open, writeDir: c.writeDir}, ins42Case{unit: withoutNoNewPrivileges(t, open), writeDir: c.writeDir})
 	}
+	// No read-write mount of a node unit's namespace may allow exec: the
+	// listed NoExecPaths= must cover every writable place, whatever
+	// ProtectSystem= and the API mounts leave writable on this host.
+	for i, c := range cases {
+		if strings.Contains(c.unit.name, "-without-noexec") {
+			continue
+		}
+		installAt(t, unitExecPath(t, c.unit), probe)
+		args := []string{"--wait", "--pipe", "--quiet", "--collect", "--unit", fmt.Sprintf("shapebox-ins42-%s-m%d", tag, i), "-p", "Type=exec", "-E", ins42ProbeEnv + "=mounts"}
+		args = append(args, unitSandboxProperties(t, c.unit)...)
+		args = append(args, unitExecPath(t, c.unit), "-test.run=^TestINS42Openat2Probe$")
+		out, e := exec.CommandContext(ctx, "systemd-run", args...).CombinedOutput()
+		if e != nil || !strings.Contains(string(out), ins42ProbeMarker+"mounts done") {
+			t.Fatalf("%s: mounts probe: %v\n%s", c.unit.name, e, out)
+		}
+		for _, l := range strings.Split(string(out), "\n") {
+			if rest, ok := strings.CutPrefix(l, ins42ProbeMarker+"writable-exec "); ok {
+				// The ExecPaths= bind mount of the binary itself is a
+				// single file: nothing else can be created on it.
+				if strings.Fields(rest)[0] == unitExecPath(t, c.unit) {
+					t.Logf("%s: exec mount of its own binary: %s", c.unit.name, rest)
+					continue
+				}
+				t.Errorf("%s: read-write mount without noexec: %s", c.unit.name, rest)
+			}
+			if rest, ok := strings.CutPrefix(l, ins42ProbeMarker+"self-write "); ok {
+				t.Logf("%s: opening its own binary for writing: %s", c.unit.name, rest)
+				if rest == "ok" {
+					t.Errorf("%s: the agent can open its own binary for writing", c.unit.name)
+				}
+			}
+		}
+	}
 	// The positive control: the same sender as root in this namespace.
 	if r := ins42FdPass(ctx, t, probe, nil, data, "ins42-"+tag+"-host", ""); r != "euid=0" {
 		t.Fatalf("host-namespace control: want nobody to gain euid 0 from a root set-user-ID file, have %q: the fixture cannot see a gain", r)
@@ -593,7 +671,7 @@ func TestNodeUnitsForbidExecOfWrittenFiles(t *testing.T) {
 		installAt(t, unitExecPath(t, c.unit), probe)
 		restricted := !strings.Contains(c.unit.name, "-without-noexec")
 		nnp := !strings.HasSuffix(c.unit.name, "-or-nnp")
-		for _, dir := range []string{c.writeDir, "/tmp", "/var/tmp", "/dev/shm", "/dev", "memfd"} {
+		for _, dir := range []string{c.writeDir, "/tmp", "/var/tmp", "/dev/shm", "/dev/hugepages", "/dev/mqueue", "/dev", "/run", "/run/lock", "memfd"} {
 			n++
 			name := c.unit.name + "/" + strings.ReplaceAll(strings.Trim(dir, "/"), "/", "_")
 			t.Run(name, func(t *testing.T) {

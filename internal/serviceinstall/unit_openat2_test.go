@@ -206,10 +206,12 @@ func TestNodeAgentUnitsKeepOtherHardening(t *testing.T) {
 
 // nodeUnitNoExecPaths is the NoExecPaths= of a node unit whose writable state
 // directory is state: "/" alone does not reach the separate mounts systemd
-// makes for the state directory and the private /tmp and /var/tmp, so each
-// is listed (/dev/shm only if the namespace has one).
+// makes for the state directory, the private /tmp and /var/tmp and the API
+// mounts PrivateDevices= binds into the private /dev (/dev/shm,
+// /dev/hugepages, /dev/mqueue: each only if the namespace has it), so each is
+// listed.
 func nodeUnitNoExecPaths(state string) string {
-	return "/ " + state + " /tmp /var/tmp -/dev/shm"
+	return "/ " + state + " /tmp /var/tmp -/dev/shm -/dev/hugepages -/dev/mqueue"
 }
 
 // ins42NodeUnitLines is what INS-42 put where a split-service node unit had

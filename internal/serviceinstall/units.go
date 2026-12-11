@@ -43,7 +43,7 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ` + nodeUnitOpenat2Note + `
-NoExecPaths=/ /var/lib/shapebox-node /tmp /var/tmp -/dev/shm
+NoExecPaths=/ /var/lib/shapebox-node /tmp /var/tmp -/dev/shm -/dev/hugepages -/dev/mqueue
 ExecPaths=BINARY
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
@@ -139,14 +139,18 @@ func helperMemoryLimit(p Plan) (uint64, bool) {
 //   - by path: the state directory is below DATA, which service-apply keeps
 //     root 0700, and the private /tmp and /var/tmp are below a root 0700
 //     directory;
-//   - through a descriptor the agent passes out: NoNewPrivileges=yes makes
-//     systemd mount the unit's namespace nosuid, the kernel ignores set-ID
-//     bits on another mount namespace's mounts, and NoExecPaths= (/, the
-//     state directory, /tmp, /var/tmp, /dev/shm: the writable mounts are
-//     separate mounts that "/" alone does not reach) refuses executing the
-//     file at all. ExecPaths= keeps the agent's own binary executable; the
-//     agent's run command executes nothing else, and the release binary is
-//     static (CGO_ENABLED=0), so it needs no loader from a noexec mount.
+//   - through a descriptor the agent passes out: NoExecPaths= (/ plus the
+//     separate mounts "/" alone does not reach: the state directory, /tmp,
+//     /var/tmp and the API mounts PrivateDevices= binds into the private
+//     /dev) makes every writable mount noexec, which the real-systemd test
+//     asserts. Independently, where SELinux is not in use (Ubuntu's default
+//     is AppArmor), NoNewPrivileges=yes makes systemd mount the namespace
+//     nosuid, and the kernel ignores set-ID bits on another mount
+//     namespace's mounts. ExecPaths= keeps the agent's own binary
+//     executable (a read-write single-file bind mount; the root 0555 binary
+//     is not writable by UID 61002); the agent's run command executes
+//     nothing else, and the release binary is static (CGO_ENABLED=0), so it
+//     needs no loader from a noexec mount.
 //
 // TestNodeAgentUnitsAllowOpenat2, TestNodeAgentUnitsKeepOtherHardening and
 // the real-systemd tests in unit_openat2_systemd_linux_test.go keep this.
