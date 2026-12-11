@@ -131,6 +131,10 @@ const (
 	ReasonInventoryRequestMismatch = "inventory_request_mismatch"
 	ReasonInventoryRefused         = "inventory_refused"
 	ReasonWorkspaceBound           = "workspace_bound"
+	// ReasonQualificationLaneNotInitial: a never-enrolled install's
+	// workspace has a qualification lane directory that is not exactly the
+	// empty one the helper's first start creates (workspace_linux.go).
+	ReasonQualificationLaneNotInitial = "qualification_lane_not_initial"
 )
 
 // Refusal is a typed whole-plan refusal. Path names the object, never its

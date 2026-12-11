@@ -41,11 +41,12 @@ type applyFixture struct {
 type applyOptions struct {
 	intentOnly bool
 	forwarding bool
+	workspace  bool
 }
 
 func newApplyFixture(t *testing.T, o applyOptions) *applyFixture {
 	t.Helper()
-	f := &applyFixture{fixture: newFixture(t, fixtureOptions{enable: !o.intentOnly, forwarding: o.forwarding})}
+	f := &applyFixture{fixture: newFixture(t, fixtureOptions{enable: !o.intentOnly, forwarding: o.forwarding, workspace: o.workspace})}
 	if o.intentOnly {
 		f.intent()
 	} else {
