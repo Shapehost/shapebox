@@ -14,7 +14,7 @@ service-apply refuses existing paths" (blocker). The register's next action is "
 node upgrade". Beta-blocker row 8 of the register covers node and control-plane upgrade
 together. This design covers the **node services**. It covers control-plane ordering only
 as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/known-gaps.md:42-64`,
-`docs/supported-versions.md:27`, `docs/signed-release-archives.md:86`, `:95`,
+`docs/supported-versions.md:27`, `docs/signed-release-archives.md:86`, `:101`,
 `docs/operator/upgrade.md` (added by #354),
 `docs/runbooks/checkpoint-transition-handoff.md`, `docs/runbooks/linux-user-workflow.md:11-12`,
 `:216-219`, the frozen `docs/runbooks/m5-lab02-installed-transition.md` (read only),
@@ -111,7 +111,7 @@ pins every input by SHA-256, observes the host and runs the upgrade preflight
    (`internal/serviceinstall/apply.go:181-185`). It also refuses foreign units or drop-ins (`:186-194`);
 6. runs the **upgrade preflight**: the drain verifier over the runtime workspace
    (`internal/serviceinstall/apply.go:197`, `internal/serviceinstall/upgrade_preflight.go:33-42`,
-   `internal/serviceinstall/forwarding_runtime_linux.go:100-120`);
+   `internal/serviceinstall/forwarding_runtime_linux.go:256-312`);
 7. writes the intent, every file exclusively (`O_EXCL`), the units, `daemon-reload`, start
    helper then node, the health check (`internal/serviceinstall/replay.go:127-218`) and `complete.json`
    (`internal/serviceinstall/apply.go:204-293`).
@@ -126,7 +126,7 @@ same rule makes a second plan with a new digest fail (`ErrRecoveryRequired`,
 (`internal/serviceinstall/replay.go:68`).
 
 The preflight's refusals (`internal/serviceinstall/upgrade_preflight.go:18-25`) are `ErrUpgradeRuntimeNotDrained`
-and `ErrUpgradeCheckpointDependency`. `service-plan` checks them too (`internal/serviceinstall/plan.go:220`). Today
+and `ErrUpgradeCheckpointDependency`. `service-plan` checks them too (`internal/serviceinstall/plan.go:224`). Today
 they protect only a fresh install over a reused workspace, because no upgrade path exists.
 
 ### 1.2 What the M5 installed transition provides
@@ -178,10 +178,10 @@ one same-boot transition on installed lab02 services:
 
 | Piece | Where | What it gives an upgrade |
 |---|---|---|
-| Release verification | `shapebox release verify\|extract` (`cmd/shapebox/release.go:22-89`); `internal/release/archive.go:81`, `:223` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
+| Release verification | `shapebox release verify\|extract` (`cmd/shapebox/release.go:22-89`); `internal/release/archive.go:81`, `:224` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
 | Trust bootstrap | `scripts/release/verify-bootstrap-v4.py` (format 4, the shapebox release; `verify-bootstrap-v3.py`, formats 1–3, and `verify-bootstrap.py`, format 1 only, are kept for pre-rename releases); `docs/signed-release-archives.md:105` | Authenticates the `shapebox` companion before it runs |
 | Installer lock | `internal/serviceinstall/platform_linux.go:53-64` | Excludes a concurrent install, sanction or disarm |
-| Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:100-120` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
+| Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:256-312` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
 | Maintenance plan | `GET /v1/nodes/{node}/maintenance-plan`; `internal/machines/node_maintenance.go:527` | `upgrade.allowed` is true only when the node is cordoned, its heartbeat is current and no machine blocks. Advisory only: no installer reads it (`docs/operator/upgrade.md`, "Maintenance plan") |
 | Drain-only mode | `shapebox user node-maintenance-set` (#368) | `draining` still allows same-host resume, snapshot and publication |
 | Host-stack sanction | `shapebox node host-stack-sanction [--disarm]` (`cmd/shapebox/host_stack.go:18-40`; `internal/serviceinstall/host_stack.go:81-128`, `:139-154`, `:191`, `:220`) | A drained, re-observed baseline write under the installer lock. `--disarm` is the escape hatch. Every heartbeat compares the stack, and the CP holds resumes and suspensions while it is `changed` or `unverified` (`docs/runbooks/host-stack-upgrades.md`) |
@@ -228,7 +228,7 @@ one same-boot transition on installed lab02 services:
    (`internal/machines/checkpoint_transition_preparation.go:163`).
 5. **Stopped machines.** `Start` reuses the previous command's template and artifacts and
    needs an unrevoked policy whose manifest equals them *and* equals the node's qualified
-   artifacts (`internal/machines/restart.go:106`). A different generation is honoured only when it equals the
+   artifacts (`internal/machines/restart.go:108`). A different generation is honoured only when it equals the
    prior one apart from the cgroup inode (`internal/machines/restart_generation.go:74-84`). That comparison is
    whole-struct (`reflect.DeepEqual` after zeroing only the inode), so every other field
    difference is refused, including fields added later. The inode must also really differ,
@@ -678,7 +678,7 @@ directory (`internal/release/archive.go:224`). The plan records:
 - the receipt's manifest bytes.
 
 `upgrade-plan` reads only the extracted `bin/node-agent` and one new signed file. It never
-fetches a key and never trusts a key named by the release (`docs/signed-release-archives.md:86`, `:95`).
+fetches a key and never trusts a key named by the release (`docs/signed-release-archives.md:86`, `:101`).
 
 **New: `share/agents-cloud/compat.json`** (`share/shapebox/compat.json` from release format 4,
 rename slice R5). It ships as an ordinary signed-manifest file
@@ -768,7 +768,7 @@ one exclusively created, `fsync`ed record in the upgrade journal:
 | 5 | `helper_quiescent` | Read the helper unit; freeze its cgroup; inventory: no `/dev/kvm`, no KVM VM or vCPU descriptor, no task outside the helper's own processes; thaw. Then the **binding** drain verifier run, including `ErrUpgradeCheckpointDependency` (§2.2 item 4), and the authorization's expiry and generation check again | any KVM descriptor, a threaded cgroup, a drain or checkpoint refusal, or an expired authorization → thaw, start the node once, stop with `runtime_present` or the named refusal (nothing swapped; the generation is unchanged because the helper never stopped) |
 | 6 | `helper_stopped` | `systemctl stop shapebox-helper.service`; observe the cgroup empty | the cgroup not empty after `TimeoutStopSec` |
 | 7 | `swap_intent` | Record that the renames below are about to run | — |
-| 8 | `swapped` | Write each new file as `<name>.upgrade-<digest>` and rename over the old: helper unit, node unit, forwarding unit, `preflight.json`. Then `fsync` the directories, `systemd-analyze verify` each unit, `daemon-reload`, and check `FragmentPath` and no drop-ins (as `internal/serviceinstall/apply.go:256-272`) | a verify or override → rollback |
+| 8 | `swapped` | Write each new file as `<name>.upgrade-<digest>` and rename over the old: helper unit, node unit, forwarding unit, `preflight.json`. Then `fsync` the directories, `systemd-analyze verify` each unit, `daemon-reload`, and check `FragmentPath` and no drop-ins (as `internal/serviceinstall/apply.go:247-263`) | a verify or override → rollback |
 | 9 | `helper_started` | `systemctl start shapebox-helper.service` | start fails → rollback |
 | 10 | `helper_verified` | Health stage 1 (§3.5) | fails → rollback |
 | 11 | `admission_reopen_intent` | **Point of no automatic return.** First create and `fsync` the journal record, then write `service-upgrade-pending.json` into the agent state (§3.7). Recovery treats a record that exists in any form, even empty or undecodable, as reopened. A pending file without the record cannot occur, because the record comes first | — |
@@ -811,7 +811,7 @@ services are stopped across the renames, so no process observes a mixed set.
 
 **Stage 2 (node, after admission).** Within 180 s:
 
-- the existing node checks: UID and GID, memory (`internal/serviceinstall/replay.go:159-216`);
+- the existing node checks: UID and GID, memory (`internal/serviceinstall/replay.go:159-219`);
 - one `MainPID` over every read, `NRestarts=0`;
 - the executable is the target;
 - no `node agent failed`, exit or revocation line in the unit's journal since `node_started`
@@ -1181,21 +1181,21 @@ nor a new release.
 
 | Fact | Evidence |
 |---|---|
-| The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:377-383`; `:513-514` |
-| `identity.json` binds the SHA-256 of the exact `node-ca.pem` bytes. Any other bytes stop the agent with `node state trust mismatch` | `internal/nodeclient/client.go:385`, `:403`, `:418-419` |
-| Enrollment and rotation accept a returned `ca_pem` only if its first PEM block equals the first block of the pin. The leaf then verifies under a pool of **every** certificate in the file | `internal/nodeclient/client.go:731-734`, `:744`; `internal/nodeclient/rotation.go:109-113`, `:122-126` |
-| Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:898`; `internal/nodeclient/rotation.go:109-113`; `internal/nodeclient/client.go:468` |
-| Expired-certificate recovery requires the pinned CA to be currently valid, and the replacement's `ca_pem` to equal the whole file | `internal/nodeclient/certificate_recovery.go:80-81`, `:199-200` |
+| The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:387-393`; `:523-524` |
+| `identity.json` binds the SHA-256 of the exact `node-ca.pem` bytes. Any other bytes stop the agent with `node state trust mismatch` | `internal/nodeclient/client.go:361` at `52e1c54b`, `:376` at `52e1c54b`, `:391-392` at `52e1c54b` |
+| Enrollment and rotation accept a returned `ca_pem` only if its first PEM block equals the first block of the pin. The leaf then verifies under a pool of **every** certificate in the file | `internal/nodeclient/client.go:714-717` at `52e1c54b`, `:728` at `52e1c54b`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`, `:122-126` at `52e1c54b` |
+| Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:913`; `internal/nodeclient/rotation.go:109-113`; `internal/nodeclient/client.go:478` |
+| Expired-certificate recovery requires the pinned CA to be currently valid, and the replacement's `ca_pem` to equal the whole file | `internal/nodeclient/certificate_recovery.go:80-81` at `52e1c54b`, `:199-200` at `52e1c54b` |
 | The node unit receives `node-ca.pem` as a systemd credential. A changed file reaches the agent only through a node-unit restart | `internal/serviceinstall/units.go:27` |
 | The helper loads runtime trust once, in `Serve`, and copies it by value into the runtime handler. The reboot-recovery policy copies `PublicKey` again | `internal/localhelper/server.go:83-84`, `:130`, `:137`, `:141`; `internal/localhelper/runtime.go:96` |
 | `ServeHistoricalRecovery` loads its own copy once | `internal/localhelper/historical_recovery.go:51` |
 | Runtime trust is decoded strictly: an unknown field, trailing bytes or an invalid key refuses | `internal/localhelper/runtime.go:104-121`; `:53-68` |
 | The verifier is chosen by the grant's `key_id`; an unknown `key_id` falls back to the current key, which then refuses | `internal/localhelper/runtime.go:44-51` |
 | The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:431`; `internal/localhelper/operator_recovery.go:57`, `:61`, `:89` |
-| The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:65`, `:74-75`; `internal/serviceinstall/apply.go:365-366`, `:375-376`, `:484`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
+| The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:65`, `:74-75`; `internal/serviceinstall/apply.go:419-420`, `:429-430`, `:522`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
 | The CP strictly checks only `host_generation_sha256` and `host_stack` and stores the rest raw, within 16 KiB. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:330`, `:338-344`, `:347-351`, `:389` |
-| The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:851`, `:861` |
+| The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:866`, `:876` |
 
 ### 7.2 Two new no-drain classes
 
@@ -1238,7 +1238,7 @@ is historical.
   means one `active` member. Format 1 with more than one block is refused by K3, because its
   roles are unknown.
 - Why JSON and not PEM headers: a REV_S3 or pre-K3 agent ignores PEM headers and would
-  treat a `recovery_only` member as a full root (`internal/nodeclient/rotation.go:122-126`).
+  treat a `recovery_only` member as a full root (`internal/nodeclient/rotation.go:122-126` at `52e1c54b`).
   A JSON document is not PEM, so such an agent fails closed at its first pin comparison
   (`internal/nodeclient/client.go:731-734`; `internal/nodeclient/rotation.go:109-113`).
   That holds because a JSON string cannot carry a raw newline, so no `-----BEGIN` line in the
@@ -1260,7 +1260,7 @@ agent state:
 
 - At least one `active` member, and the issuer of the installed leaf is an `active` member
   (`installed_issuer_required`). This keeps the start-time leaf check passing
-  (`EnsureEnrolled`, `internal/nodeclient/client.go:898`).
+  (`EnsureEnrolled`, `internal/nodeclient/client.go:913`).
 - The tool reads only the `certificate_pem` of the agent state, never logs or journals it,
   and never reads the key. A compromised agent can lie in its own state, but the only
   effect is that its own node fails closed.
@@ -1269,7 +1269,7 @@ agent state:
   effect, instead of letting a pre-K3 agent fail at the restart and roll back.
 - An added CA is currently valid and covers at least one leaf (`now + 1h` before `NotAfter`).
   Members kept from the installed set are not re-checked for validity: recovery has its own
-  validity rule (`internal/nodeclient/certificate_recovery.go:80-81`).
+  validity rule (`internal/nodeclient/certificate_recovery.go:85-86`).
 - **Never** add two members in one step, add a member as `recovery_only`, promote a
   `recovery_only` member to `active`, or add a member whose SPKI an earlier `demote` or `drop` in the chain
   removed from `active` (`trust_member_reused`). A CA that left `active` that way can come
@@ -1300,7 +1300,7 @@ runs as root. `trust-stage` has the plan-then-apply shape of §3.1, and the plan
 **State binding.** OPS-05 §2.4 had `trust-stage` rewrite `node_ca_sha256` in `identity.json`.
 That breaks §4.1, under which the tool never writes agent state beyond the two upgrade
 files. Instead the **agent** rebinds. At open, if the file's hash differs from the bound one
-(`internal/nodeclient/client.go:418-419`), the agent accepts it only if all of these hold:
+(`internal/nodeclient/client.go:433-434`), the agent accepts it only if all of these hold:
 
 - the pending record names exactly `from_sha256` (the bound hash) and `to_sha256` (the
   file's hash), and its `from_set` hashes to `from_sha256`. The agent cannot read the old
@@ -1337,7 +1337,7 @@ today.
   chain accepts it as a link.
 - The rebind then happens at the agent's next open, which is
   `node-agent certificate-recovery-prepare`: it goes through the same open and its trust pins
-  (`internal/nodeclient/certificate_recovery.go:41-46`). Recovery under the staged CA follows,
+  (`internal/nodeclient/certificate_recovery.go:40-45`). Recovery under the staged CA follows,
   then the operator starts the node unit. Its first heartbeat reports `node_ca_trust`.
 - No automatic rollback, because nothing was restarted. The way back is an `unstage` plan,
   allowed while the leaf is still the expired C1 one.
@@ -1352,10 +1352,10 @@ cut-over makes the node refuse its next leaf (`issuer pin mismatch`), which fail
 
 **What changes in the agent (K3).** Pin comparison and root pool use the named `active`
 member only, so the root pool is no longer every certificate in the file
-(`internal/nodeclient/rotation.go:122-126`; `internal/nodeclient/client.go:744`). A
+(`internal/nodeclient/rotation.go:122-126` at `52e1c54b`; `internal/nodeclient/client.go:728` at `52e1c54b`). A
 `recovery_only` member verifies only the agent's own expired predecessor
-(`internal/nodeclient/certificate_recovery.go:80-86`). Recovery accepts a replacement whose
-`ca_pem` is one `active` member, not the whole file (`:199-200`). The `nodeCA` byte slice appears on
+(`internal/nodeclient/certificate_recovery.go:80-86` at `52e1c54b`). Recovery accepts a replacement whose
+`ca_pem` is one `active` member, not the whole file (`:199-200` at `52e1c54b`). The `nodeCA` byte slice appears on
 22 lines of non-test `internal/nodeclient` files. K3 replaces them with one typed set.
 
 ### 7.4 Class (i-R): runtime trust reload (K4)
@@ -1440,7 +1440,7 @@ in-memory trust is unchanged until a commit succeeds.
 ### 7.5 Trust reports (K3, K4)
 
 Both reports are heartbeat capabilities, next to `host_stack`
-(`internal/nodeclient/client.go:851`). The CP parses them strictly, as it does `host_stack`
+(`internal/nodeclient/client.go:866`). The CP parses them strictly, as it does `host_stack`
 (`internal/enrollment/store.go:347-351`). A malformed report of a known `version` refuses
 the heartbeat with `ErrInvalid`, and a missing report means "not staged". A report whose
 `version` the CP does not know is stored and also counts as "not staged". Otherwise a later
@@ -1559,7 +1559,7 @@ exists. U3a stays unimplemented. Here is why each class (i) input is blocked.
 
 | Input | Why it cannot change today | Needs |
 |---|---|---|
-| `server-ca.pem` (§2.1) | The agent binds the SHA-256 of the server CA bytes in `identity.json`, as it binds the node CA (`server_ca_sha256`, set at first open, `internal/nodeclient/client.go:403`). At every open it refuses other bytes with `node state trust mismatch` (`internal/nodeclient/client.go:418`). `TestNodeStateBindsBothCAFileHashes` pins this for the case "server CA replaced" (`internal/nodeclient/ca_pin_test.go:59`, `:92`). §2.1 missed this, and §7.3 designs a rebind only for `node-ca.pem`. A class (i) apply would restart the agent into that refusal. The tool may not write `identity.json` (§4.1), so it would need an agent-side rebind like `node_ca_rebind`. The server CA is what authenticates the CP to the node (`docs/design/authority-key-rotation.md` §1.2), so changing it with no CP authorization is a **[security design]** choice | a server-CA rebind design (a §7.3 analogue), then INS-01 **Q1** |
+| `server-ca.pem` (§2.1) | The agent binds the SHA-256 of the server CA bytes in `identity.json`, as it binds the node CA (`server_ca_sha256`, set at first open, `internal/nodeclient/client.go:413`). At every open it refuses other bytes with `node state trust mismatch` (`internal/nodeclient/client.go:428`). `TestNodeStateBindsBothCAFileHashes` pins this for the case "server CA replaced" (`internal/nodeclient/ca_pin_test.go:59`, `:92`). §2.1 missed this, and §7.3 designs a rebind only for `node-ca.pem`. A class (i) apply would restart the agent into that refusal. The tool may not write `identity.json` (§4.1), so it would need an agent-side rebind like `node_ca_rebind`. The server CA is what authenticates the CP to the node (`docs/design/authority-key-rotation.md` §1.2), so changing it with no CP authorization is a **[security design]** choice | a server-CA rebind design (a §7.3 analogue), then INS-01 **Q1** |
 | `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:442`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
 | `node-ca.pem`, `runtime-trust.json` | Classes (i-T) and (i-R) are K3 and K4, not U3a (§7.8) | K3, K4; OPS-05 **Q4**, **Q7**; INS-01 **Q1** |
 | any input, without a CP authorization | §2.1 and §7.2 propose that class (i) needs none. That is the open part of Q1, "Is class (i) exempt?" (§6) | INS-01 **Q1** |
