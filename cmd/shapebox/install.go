@@ -6,44 +6,47 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/installer"
 )
 
+// errInventoryApplyRemoved answers the retired inventory-agent modes of
+// node install (INS-44): that path ran the node agent as root. It is a fixed
+// error, not an unknown-flag error, so an operator learns the replacement.
+var errInventoryApplyRemoved = errors.New("shapebox node install --plan-for-apply and --apply-plan were removed (INS-44): install a node with `shapebox node service-plan --config FILE --output NEWFILE` and `shapebox node service-apply --plan FILE` (docs/runbooks/service-install.md); remove an existing inventory-agent installation by hand first (docs/node-installer-apply.md)")
+
+// removedInstallFlag reports whether args name a retired mode, in any of the
+// spellings the flag package accepts (-x, --x, -x=v, --x=v).
+func removedInstallFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && (name == "plan-for-apply" || name == "apply-plan") {
+			return true
+		}
+	}
+	return false
+}
+
 func nodeInstall(args []string, out io.Writer) error {
+	if removedInstallFlag(args) {
+		return errInventoryApplyRemoved
+	}
 	flags := flag.NewFlagSet("node install", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	preflight := flags.Bool("preflight", false, "inspect without provisioning")
 	plan := flags.Bool("plan", false, "write an informational installation plan")
-	concrete := flags.Bool("plan-for-apply", false, "write a concrete inventory-agent installation plan")
-	applyPath := flags.String("apply-plan", "", "apply a protected concrete plan")
 	path := flags.String("config", "", "protected installer configuration")
 	output := flags.String("output", "", "new protected plan file")
 	if err := flags.Parse(args); err != nil {
 		return errors.New("invalid node install flags")
 	}
-	modes := 0
-	for _, enabled := range []bool{*preflight, *plan, *concrete, *applyPath != ""} {
-		if enabled {
-			modes++
-		}
-	}
-	if flags.NArg() != 0 || modes != 1 || (*applyPath != "" && (*path != "" || *output != "")) || (*applyPath == "" && *path == "") || (*preflight && *output != "") || ((*plan || *concrete) && *output == "") {
-		return errors.New("use node install --preflight, --plan or --plan-for-apply with --config FILE; plans require --output NEWFILE; apply uses only --apply-plan FILE")
-	}
-	if *applyPath != "" {
-		proposed, err := installer.ReadApplyPlan(*applyPath)
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancel()
-		result, err := installer.Apply(ctx, proposed, installer.SystemdRunner{})
-		if err != nil {
-			return err
-		}
-		return json.NewEncoder(out).Encode(result)
+	if flags.NArg() != 0 || *preflight == *plan || *path == "" || (*preflight && *output != "") || (*plan && *output == "") {
+		return errors.New("use node install --preflight or --plan with --config FILE; --plan requires --output NEWFILE; install with shapebox node service-plan and service-apply")
 	}
 	cfg, err := installer.LoadConfig(*path)
 	if err != nil {
@@ -62,16 +65,6 @@ func nodeInstall(args []string, out io.Writer) error {
 			return e
 		}
 		if e = installer.WritePlan(*output, proposed); e != nil {
-			return e
-		}
-		result = proposed
-	}
-	if *concrete {
-		proposed, e := installer.BuildApplyPlan(ctx, cfg, snapshot)
-		if e != nil {
-			return e
-		}
-		if e = installer.WriteApplyPlan(*output, proposed); e != nil {
 			return e
 		}
 		result = proposed

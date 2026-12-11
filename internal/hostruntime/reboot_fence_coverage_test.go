@@ -57,7 +57,6 @@ var nonOwnerLockSites = map[string]string{
 	"internal/guestfilestream/engine_linux.go:Engine.open":  "guest file stream journal inside the VM",
 	"internal/guestfilestreamidentity/lease_linux.go:serve": "file stream identity lease lock file",
 	"internal/guestprotocol/file_linux.go:fileEngine.open":  "guest file journal inside the VM",
-	"internal/installer/apply_linux.go:lockApplyDirectory":  "installer apply directory",
 	"internal/labnetwork/server.go:newServer":               "lab network journal lock file",
 	"internal/nodeclient/client.go:openClient":              "node agent state lock file",
 	"internal/serviceinstall/platform_linux.go:lockData":    "service installation data directory",

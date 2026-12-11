@@ -1,8 +1,8 @@
 # Uninstall and teardown
 
-Status: DRAFT. **The product has no uninstall command.** Neither installer front
-end (`shapebox node service-apply`, `shapebox node install --apply-plan`) removes
-anything, on success or on failure. This page states what exists so an operator
+Status: DRAFT. **The product has no uninstall command.** The installer (`shapebox node service-apply`)
+removes nothing, on success or on failure, and neither did the removed inventory-agent front end
+(`shapebox node install --apply-plan`, [removed](../node-installer-apply.md), INS-44). This page states what exists so an operator
 can take a node out of service without stranding tenant state.
 The read-only [node teardown plan](node-teardown-plan.md) lists what a teardown
 of one installation acts on. [Teardown apply](node-teardown-apply.md) archives a

@@ -613,7 +613,7 @@ shapebox node service-apply --plan /etc/shapebox-input/service-plan-ops36.json
 `service-plan` takes `--config` and a new `--output`, and `service-apply`
 takes only `--plan` (`cmd/shapebox/services.go:38-61`). The plan pins the node CA
 file by the SHA-256 of its bytes (`internal/serviceinstall/plan.go:75`,
-`internal/installer/applyplan.go:74`). **Check that hash before you apply.** A
+`internal/installer/nodeinputs.go:92`). **Check that hash before you apply.** A
 plan that still carries the old CA enrolls a node that pins the old CA. Its
 enrollment fails with `node issuer pin mismatch`
 (`internal/nodeclient/client.go:741-744`) after the ticket has been redeemed,
