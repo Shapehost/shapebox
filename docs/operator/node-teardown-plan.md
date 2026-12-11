@@ -126,8 +126,8 @@ above) and `unsafe_output` (the `--output` path fails its rules, or the file
 cannot be created).
 
 `host_changed` compares the machine-ID hash and the `DATA` device, inode and
-**mount ID** with the install plan's snapshot. A mount ID changes across boots,
-so after a reboot of the host the plan is refused with `host_changed` even
+**mount ID** with the install plan's snapshot. A mount ID is assigned per boot and can change,
+so after a reboot of the host the plan can be refused with `host_changed` even
 though nothing else changed ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md), finding P3). There is no
 override.
 

@@ -75,10 +75,11 @@ A disposable libvirt VM on the lab host, created for this drill and deleted at t
 | Network | the libvirt `default` NAT network, unchanged |
 | Created on the host | the domain, a directory under the libvirt images directory holding `os.qcow2`, `data.raw`, `seed.iso`, the cloud-init sources and a drill SSH key, and the storage pool libvirt defines for that directory. No network was created |
 
-The VM was built **twice**. The first one (10 December) ran the common steps and pass A. That
+The VM was built **twice**. The first one (created 10 December) ran the common steps, and after
+the resume it ran pass A on 11 December (07:05-07:09 UTC). That
 left an install that the product can neither replay nor tear down (P1, P2), and the drill rules
 forbid cleaning it by hand. So the first VM was deleted and an identical one was created on
-11 December with fresh disks. The common steps were repeated on it, then passes A2 and B ran.
+11 December with fresh disks. The common steps were repeated on it (07:13-07:14 UTC), then passes A2 and B ran.
 Outputs below are from the second VM unless marked "first VM".
 
 The run was interrupted for about 13 hours after the control plane was installed on the first VM
@@ -134,7 +135,7 @@ $ sweep baseline                                       → every count 0
 ```
 
 The mount unit and `/var/lib/shapebox` are the data filesystem the operator must provide before
-the install. `mounts.txt` lists `/`, `/run`, `/sys/fs/cgroup` and `/var/lib/shapebox`.
+the install. `mounts.txt` includes `/`, `/run`, `/sys/fs/cgroup` and `/var/lib/shapebox`.
 
 ### 3. Control plane: pass, one doc finding
 
@@ -492,7 +493,8 @@ No container environment variable, label or mount carries an old name. The runbo
 The sweep is the runbook's block ([`lib.sh`](evidence/r8-fresh-install-drill-2026-12-10/lib.sh))
 with two additions: the unfiltered journal count, and links and nft tables inside every network
 namespace. It walks every mounted filesystem except the kernel's pseudo-filesystems; each
-`mounts.txt` lists `/`, `/run`, `/sys/fs/cgroup` and `/var/lib/shapebox`.
+`mounts.txt` includes `/`, `/run`, `/sys/fs/cgroup` and `/var/lib/shapebox` (the trailing `4` in
+each sweep log counts those four).
 
 | Sweep | VM | State | names | units | kernel objects | environment | journal (filtered) | netns objects | journal (unfiltered) |
 |---|---|---|---|---|---|---|---|---|---|
@@ -539,7 +541,8 @@ One note that is not a finding under the drill's rules: several host objects car
   `service not verified active under owned unit`, and `shapebox-node.service` logs
   `node agent failed: openat2 /var/lib/shapebox-node/lock: function not implemented`.
 - **Cause:** the node unit the installer renders sets `RestrictSUIDSGID=yes`
-  (`internal/serviceinstall/units.go:45`). Under systemd 255 on Ubuntu 24.04 a unit with that
+  (`internal/serviceinstall/units.go:45`; the `node install --apply-plan` unit at
+  `internal/installer/service.go:70` sets it too). Under systemd 255 on Ubuntu 24.04 a unit with that
   setting gets `ENOSYS` for every `openat2` call (measured by the probe below; the other sandbox
   settings of the unit do not do it). The node agent opens its lock and journals with `openat2`
   (`internal/nodeclient/journal_beneath_linux.go:43`) since SEC-86 (`2cc4145a1`, 5 December).
@@ -566,14 +569,15 @@ One note that is not a finding under the drill's rules: several host objects car
   (`RestrictSUIDSGID=no`) therefore matches the fixed unit's effective setting. The fix itself was
   not drilled.
 
-#### P2. `teardown-plan` refuses an install whose helper has started with a smoke profile
+#### P2. `teardown-plan` refuses an install whose helper has started with a qualification reserve
 
 - **Seen (pass A):** on a never-enrolled, intent-only install, the plan is
   `planned_not_applicable` with one unattributed object,
   `/var/lib/shapebox/workspace/qualification` → `inventory_request_required`; `teardown-apply
   --check` refuses with `plan_not_applicable`. Exact output is in step 5 above.
-- **Cause:** the helper creates `workspace/qualification` at its first start when a smoke profile
-  is installed. With no fleet owner, the planner's no-owner branch refuses every workspace child
+- **Cause:** the helper creates `workspace/qualification` at its first start when the runtime has a
+  `qualification_reserve` (`internal/localhelper/server.go:109-113`; the drill's smoke profile
+  with `auto_qualification` set one, `internal/serviceinstall/runtime_config.go:46`). With no fleet owner, the planner's no-owner branch refuses every workspace child
   except `runtime-base-profile.json`, `fleet` and `persistent-network`, and that branch does not
   read an inventory request (`internal/nodeteardown/workspace_linux.go:97-106`). A node that never
   enrolled also has no accepted qualification to build the request's `OldGeneration` from
@@ -587,20 +591,22 @@ One note that is not a finding under the drill's rules: several host objects car
   empty helper-created lane for a `never_enrolled` plan and retains it with the workspace. Not
   drilled.
 
-#### P3. `teardown-plan` refuses every install after a reboot
+#### P3. `teardown-plan` can refuse an install after a reboot
 
 - **Seen (pass B):** `teardown plan refused: host_changed`, before any object is read.
 - **Cause:** the planner compares the live mount ID of the data directory with the one in the
-  install plan's snapshot (`internal/nodeteardown/planner_linux.go:93-95`). A mount ID is not
-  stable across boots. Here the install plan recorded `mount_id` `59`; after the reboot of step 8
+  install plan's snapshot (`internal/nodeteardown/planner_linux.go:93-95`). A mount ID is assigned per
+  boot and can change across boots. Here the install plan recorded `mount_id` `59`; after the reboot of step 8
   `findmnt -no ID /var/lib/shapebox` gave `48`. Machine-ID hash, device (`64784`) and inode (`128`)
   were unchanged.
 - **Effect:** once a node host has rebooted, no teardown plan can be made for its installation,
   unless the mount happens to get the same ID. `node-teardown-apply.md` names a reboot only as a
   refusal "when the plan rolls back forwarding"; the plan page does not mention it.
-- **Not checked:** whether `service-apply` replay (`sameHost` in
-  `internal/serviceinstall/apply.go`, which also matches the mount identity) refuses in the same
-  way after a reboot. The drill had no completed install to replay.
+- **Not observed on the host:** `service-apply` replay after a reboot. The drill had no completed
+  install to replay. The code compares the mount ID the same way there
+  (`internal/serviceinstall/apply.go:106`, and `internal/installer/apply.go:69` for
+  `node install --apply-plan`), so replay would refuse after a reboot too; the review of this
+  report confirmed that from the code.
 
 ### Doc findings
 
@@ -654,7 +660,7 @@ They are for that PR; this PR does not edit the file.
 
 [`evidence/r8-fresh-install-drill-2026-12-10/`](evidence/r8-fresh-install-drill-2026-12-10/)
 holds the step logs, the scripts that produced them and the sweep library. They hold no ticket,
-key, password, database URL or bootstrap token. Internal addresses are replaced by `<vm>`.
+key, password, database URL or bootstrap token. No internal addresses were recorded.
 
 | Files | Content |
 |---|---|
