@@ -163,8 +163,8 @@ the independent-host proof.
   (`docs/reports/m0-baseline-and-compatibility-2026-11-17.md:43`). "Two VMs on the same parent do
   not provide independent physical compute" (`docs/runbooks/milestone-execution-order.md:11-15`).
 - H-VM2 (a lab03 node on the same parent) and H-HOST (an independent second host) are separate
-  owner gates (`docs/lab-evidence-plan.md:111`, `:122`). LW18 needs H-HOST and has no runbook
-  (`docs/lab-evidence-plan.md:194`).
+  owner gates (`docs/lab-evidence-plan.md:111`, `:122`). LW18 needs H-HOST; its runbook is drafted
+  but not drilled (`docs/runbooks/lw18-two-host-lab.md:3`, `docs/lab-evidence-plan.md:194`).
 - The 23 Nov owner answer to D-01 is "VMs only". The brief recommends renting a host only when
   the two-host gates are the last beta blockers (`docs/decisions-brief.md:431`).
 
@@ -1435,8 +1435,8 @@ Preconditions:
 - both nodes' fence targets bound (§4.2);
 - the class qualified by step 2 below.
 
-The steps are a sketch. The LW18 runbook (missing today, `docs/lab-evidence-plan.md:194`) is
-written from them after S7b merges.
+The steps are a sketch. The LW18 runbook (drafted, not drilled: `docs/runbooks/lw18-two-host-lab.md:3`)
+takes its M5-06 cases from them (`:65`); it is updated after S7b merges.
 
 1. **Fingerprints.** Record each node's compatibility tuple, its KVM platform component (§3.1)
    and class digest, the CKP-22 state and `system_uuid_sha256`. Print the
