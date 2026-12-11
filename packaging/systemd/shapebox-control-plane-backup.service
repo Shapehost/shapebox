@@ -59,6 +59,11 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
+# ReadOnlyPaths=/run (INS-45): ProtectKernelTunables= and ProtectControlGroups=
+# imply MountAPIVFS=, which keeps /run writable under ProtectSystem=strict.
+# The service writes nothing below /run; connecting to a Unix socket there (a
+# local PostgreSQL) works on a read-only mount.
+ReadOnlyPaths=/run
 ProtectClock=yes
 ProtectHostname=yes
 RestrictNamespaces=yes
