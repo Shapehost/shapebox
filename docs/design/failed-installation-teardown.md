@@ -32,7 +32,7 @@ the code cited below.
 ## Summary
 
 - **Today.** The product has no teardown or uninstall
-  (`docs/operator/uninstall.md:3-6`, `docs/operator/known-gaps.md:62`). Each failed lab
+  (`docs/operator/uninstall.md:3-7`, `docs/operator/known-gaps.md:63`). Each failed lab
   installation was removed by a new one-run tool that hard-codes one host, one boot and one
   installation: `internal/d03teardown` (PR #330, #337, #341), `internal/m3teardown`
   revisions r2, r3 and r4 (the last also bound by `cmd/lab-m5-teardown`), the secret purges
@@ -105,7 +105,7 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | `DATA/service-network/` and the forwarding sysctls | Installer forwarding transaction (`internal/serviceinstall/forwarding.go:173`) | Journal per boot; rollback is a product command (`internal/serviceinstall/forwarding.go:138`, `cmd/shapebox/services.go:28-35`), same boot only | d03, m3, r4 run `network-recover`, then archive; OPS-36 runs it by hand |
 | `/var/lib/shapebox-node` bind target | Installer (`internal/serviceinstall/apply.go:315`, `:243`) | Record in `complete.json` | d03 (optional entry), OPS-36 (`rmdir`) |
 | `/run/shapebox-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:77`) | Removed by systemd at stop | none needed; d03 checks absence |
-| Account `shapebox` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:25-34`, `docs/operator/uninstall.md:54`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1803`) |
+| Account `shapebox` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:25-34`, `docs/operator/uninstall.md:55`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1803`) |
 | Reboot-recovery state directory and parents | **Pre-provisioned**; verified by record (`internal/serviceinstall/reboot_recovery.go:104-119`) | Plan records | none |
 | Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:96`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:272`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
 | Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:235`) | Range in the fleet limits | archived with the workspace |
@@ -116,7 +116,7 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | Certificates: node leaf (one hour), server and node CA pins in the config root | CP issues the leaf; installer pins the CAs | Leaf in `service-agent`; pins in the plan | archived with their directories; purge removes the private key |
 
 Two gaps follow from this table. The product removes none of it, and the docs say so
-(`docs/operator/uninstall.md:39-42`). The tools disagree about the account: the installer
+(`docs/operator/uninstall.md:40-43`). The tools disagree about the account: the installer
 never creates it, yet d03 and m3 delete it.
 
 ### 1.2 What the install journal proves, and when
@@ -192,7 +192,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
   separately, and "no receipt can release them" (`internal/machines/observability.go:228-230`,
   `:279-281`; CKP-104).
 - The supported order is typed workload teardown first, then revoke
-  (`docs/operator/uninstall.md:12-37`). The OPS-36 runbook follows it: evacuate or accept the
+  (`docs/operator/uninstall.md:13-38`). The OPS-36 runbook follows it: evacuate or accept the
   loss, cordon, verify empty, revoke (§3.2–§3.4), and only then the host teardown (§5.1).
 - A node agent that is down past its one-hour certificate can never acknowledge a revoke.
   r4 has a CP-only "dead node" form for exactly this case
@@ -380,7 +380,7 @@ cancel the unredeemed ticket with `shapebox user enrollment-ticket-cancel --reas
 `reserved_node_id`) into the plan's `cp` block instead of a readiness statement. A ticket the
 CP reports as redeemed while the host has no node identity is refused as unattributed.
 
-a. **Typed workload teardown** through the CP (`docs/operator/uninstall.md:19-28`): stop and
+a. **Typed workload teardown** through the CP (`docs/operator/uninstall.md:20-29`): stop and
    delete machines, delete or dispose of checkpoints, delete snapshots, cancel publications.
    Then cordon.
 
