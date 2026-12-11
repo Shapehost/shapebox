@@ -155,11 +155,15 @@ s#\.agents-cloud-rebind-resolv##g
 s#/etc/agents-cloud##g
 s#agents-cloud bootstrap refused boot##g
 s#agents-cloud-linux##g
-s#Agents Cloud Linux guest control##g
-s#Agents Cloud guest file streaming##g
+s#Agents[[:space:]]Cloud[[:space:]]Linux[[:space:]]guest[[:space:]]control##g
+s#Agents[[:space:]]Cloud[[:space:]]guest[[:space:]]file[[:space:]]streaming##g
 EOF
 old_names() { sed -E -f "$D/frozen.sed" | grep -iE 'agents[-_ ]?cloud' || true; }
 ```
+
+The last two `frozen.sed` lines are the guest unit descriptions of the table,
+with each space written as `[[:space:]]`; they match the console text the same
+way.
 
 `old_names` reads text and prints the lines that still hold an old name once
 the frozen identifiers are gone. **Its output must be empty** wherever this page
@@ -683,8 +687,8 @@ old_names < "$D/diagnostics-node.json"
 
 Expected: `"format": "shapebox-diagnostics/v1"` from both, and no output from
 `old_names`. That format is right for a release that contains #1034 (merged on
-11 December). The first drill ran before it and saw
-`agents-cloud-diagnostics/v1`. If `node-agent diagnostics` refuses the installed configuration
+11 December). The first drill ran before it and saw the
+pre-#1034 format. If `node-agent diagnostics` refuses the installed configuration
 when it runs outside the unit, record the refusal: that is a finding about the
 documented command, not about names. Read both files before they go into the report
 ([diagnostics](../operator/diagnostics.md) says what they redact).
@@ -700,9 +704,9 @@ cat /var/lib/shapebox-helper/console/*/*.log /var/lib/shapebox-helper/console/*/
 Expected: at least one `<owner>/<runtime>.log`; no old name in any file name;
 no output from `old_names`. The console text is written by the guest and is
 untrusted. It may hold the guest-side names of the table, and nothing else. With
-an image from the current builder it holds `agents-cloud-linux`,
-`Agents Cloud Linux guest control` and `Agents Cloud guest file streaming`
-(R9), which `frozen.sed` removes. Any other old name in it is a finding.
+an image from the current builder it holds the guest hostname and the two
+guest unit descriptions of the table's last row (R9), which `frozen.sed`
+removes. Any other old name in it is a finding.
 
 ### 10. Teardown (25 min)
 
