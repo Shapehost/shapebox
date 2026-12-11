@@ -33,14 +33,14 @@ import (
 // to the node unit, with the same effect (earlier values: the preINS45*
 // constants in unit_run_readonly_test.go).
 const (
-	legacyPlanBytesSHA   = "ca7942b962b118e966cc9672d7fae0060697ea051881ab02017c34c83f4c0f4d"
-	legacyPlanDigest     = "d61b8484c11ca146225cb194aa84a9114604fb72e3edf2979bbbfd78072ffdd7"
+	legacyPlanBytesSHA   = "ac577c10122ca6cd11bcda8fd866c2256044045a4d59c98f04110514a3bac299"
+	legacyPlanDigest     = "7b111a357f5473a96e071e860d19c5a167bd386553e87e2ef8d2f70a2f501b0b"
 	legacyHelperSHA      = "a22bc2f5dfdc586d2cb65c71afa177ab68874f354040579670e45f1428925873"
-	legacyNodeUnitSHA    = "1b20634863c21a8f966c9a7cb4831efbf74ebb7f2959fb8d2a712eccd6d75dc4"
-	envelopePlanBytesSHA = "da62316da124fa027364d9ff9d27b832e0805eeaef592af73e5ca96d1f518286"
-	envelopePlanDigest   = "ccd3e3a1e3879610dd9b8b8b9b33013f3a7098e2943aa9f649adb14fc371d2d2"
+	legacyNodeUnitSHA    = "e3ea044da3d89ab766de7e4c4d1fd362c5f3e5068d32d6b22a96905be354b64d"
+	envelopePlanBytesSHA = "7aa3f7d6e8a7554e68372b6f23853c4071824b7ecd7149c3f058973012324f86"
+	envelopePlanDigest   = "fb407fea1f07c5124f4d2177f39c7895b30f4c0ad60a149742150603a9566bc5"
 	envelopeHelperSHA    = "11b586b51193174ab5e75376abc64e42b18d336526a71f568326556861832cdd"
-	envelopeNodeUnitSHA  = "4191ca8c5a2d63c7d49a604db7c370111b35fb118a11a06f1355d2c9d6195e1d"
+	envelopeNodeUnitSHA  = "6bb6ad6f07a5a09cbcc0fcd214bdc5765f9fd4dc078a22b9f26ef71ea75e8b99"
 	helperUnitSHA        = "8fc1db9ab8861aefbfb75a7d0763445576dd293e5d8e8ef2fc241520a217998c"
 )
 
