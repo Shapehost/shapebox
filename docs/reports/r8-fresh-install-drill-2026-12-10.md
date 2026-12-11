@@ -538,9 +538,9 @@ One note that is not a finding under the drill's rules: several host objects car
   `service not verified active under owned unit`, and `shapebox-node.service` logs
   `node agent failed: openat2 /var/lib/shapebox-node/lock: function not implemented`.
 - **Cause:** the node unit the installer renders sets `RestrictSUIDSGID=yes`
-  (`internal/serviceinstall/units.go:45`). systemd 255 on Ubuntu 24.04 implements that with a
-  seccomp filter that answers every `openat2` with `ENOSYS`, because it cannot inspect the mode
-  inside the `open_how` structure. The node agent opens its lock and journals with `openat2`
+  (`internal/serviceinstall/units.go:45`). Under systemd 255 on Ubuntu 24.04 a unit with that
+  setting gets `ENOSYS` for every `openat2` call (measured by the probe below; the other sandbox
+  settings of the unit do not do it). The node agent opens its lock and journals with `openat2`
   (`internal/nodeclient/journal_beneath_linux.go:43`) since SEC-86 (`2cc4145a1`, 5 December).
 - **Probe, on the VM:**
 
