@@ -19,7 +19,8 @@ drill.
   enrolls, so nothing after `service-apply` can run on the product as built. This is not a rename
   defect. It was in the base before R8.
 - **Pass B** repeated the node steps with one operator drop-in that the coordinator approved. It
-  is **not product state** and is reported separately. In pass B the node enrolled, qualified, ran
+  is **not product state** and is reported separately. The drop-in sets what the fix in PR #1038
+  sets. In pass B the node enrolled, qualified, ran
   one machine, survived a reboot and gave clean sweeps.
 - Two more product findings concern the teardown tool
   ([P2](#p2-teardown-plan-refuses-an-install-whose-helper-has-started-with-a-smoke-profile),
@@ -560,7 +561,10 @@ One note that is not a finding under the drill's rules: several host objects car
   The helper unit runs as root without that setting and starts. The control-plane unit was not
   affected in this drill. No test saw it because labci containers do not start the units under
   systemd, and the last lab install predates SEC-86.
-- **Not a rename defect.** A fix is the coordinator's (started on 11 December).
+- **Not a rename defect.** Fix: [PR #1038](https://github.com/Shapehost/shapebox/pull/1038)
+  (INS-42) removes `RestrictSUIDSGID=yes` from the node unit. Pass B's drop-in
+  (`RestrictSUIDSGID=no`) therefore matches the fixed unit's effective setting. The fix itself was
+  not drilled.
 
 #### P2. `teardown-plan` refuses an install whose helper has started with a smoke profile
 
@@ -579,6 +583,9 @@ One note that is not a finding under the drill's rules: several host objects car
   built for, with the configuration the persistent workflow needs.
 - With the minimal configuration (no smoke profile) the workspace does not exist and the
   teardown works (pass A2).
+- Fix: [PR #1037](https://github.com/Shapehost/shapebox/pull/1037) (CKP-119) attributes the
+  empty helper-created lane for a `never_enrolled` plan and retains it with the workspace. Not
+  drilled.
 
 #### P3. `teardown-plan` refuses every install after a reboot
 
