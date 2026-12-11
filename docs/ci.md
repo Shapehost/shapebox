@@ -23,7 +23,7 @@ run of a commit pushed while an earlier run was still going.
 
 Every regular job runs on a GitHub-hosted `ubuntu-24.04` runner. The repository
 is public (since 2026-12-10), so these runners cost no Actions minutes, and
-the twelve jobs of a run start in parallel; a run takes about 25 minutes,
+the thirteen jobs of a run start in parallel; a run takes about 25 minutes,
 set by its two longest jobs.
 
 The repository variable `AGENTS_CLOUD_CI_PILOT_ENABLED` is `false`, so no
@@ -98,6 +98,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `SHAPEBOX_TEST_DATABASE_URL`, found at run time (the job prints the list and fails if it is empty). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
+| `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 10 s (run [48736013800](https://github.com/Shapehost/shapebox/actions/runs/48736013800)) |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
 
 The hosted column is run [47680906258](https://github.com/Shapehost/shapebox/actions/runs/47680906258)
@@ -110,6 +111,37 @@ runs share the host, so it is far slower than the hosted job.
 Each `postgres` job gets its own PostgreSQL 16 service container
 (`SHAPEBOX_TEST_DATABASE_URL`); the tests create and drop their own random
 schemas.
+
+### Python tests
+
+`python-tests` ("Python tests (lab and release tooling)") runs the Python tests
+of the lab and release tooling, which no Go job starts. It is the only job
+without a routing expression: `runs-on: ubuntu-24.04`, so it can never go to a
+self-hosted runner. It uses no container, no secret, no `pip install` and no
+network after checkout and `actions/setup-python` (pinned by commit SHA; Python
+3.12 comes from the runner image). The tests use the standard library, `git`
+with the full history (`fetch-depth: 0`), `bash` and `openssl`.
+
+[`scripts/ci/python-tests.sh`](../scripts/ci/README.md#python-testssh) starts
+each file and prints one line per file. It fails when a file fails, when a file
+runs no test, when a listed file no longer exists and when a file listed as an
+expected failure passes, so its lists cannot go stale. A new test file needs no
+entry: it runs. On `179c63ee`, of 193 tracked
+files, 161 passed (1,978 tests, 74 of them skipped by their own preconditions)
+and 24 failed as listed.
+
+| Not counted as passed | Why |
+| --- | --- |
+| `scripts/lab/test_m3_lab02_install.py`, `scripts/lab/test_m5_lab02_install.py` | Pinned M3 and M5 install records. They assert names that R8 renamed, so they fail by design; the script requires that they still fail |
+| 15 lab fixture tests (`test_checkpoint_ack_fixture.py` and the tests that reuse its `ArgumentTests`) | They expect the old host guard text `Wrong host or user`; `scripts/lab/lab_identity.py` raises another text. They fail on any host; the script requires that they still fail |
+| 7 tests of the operator Mac's tooling (`test_m3_lab02_fresh.py`, six `test_m5_*` files) | They assert that `/bin/bash` is 3.2 or run a script that reads modes with BSD `stat -f`. They pass on macOS only; on Linux the script requires that they fail |
+| `scripts/lab/test_local_snapshot_apt.py` | A root-only fixture script, not a unittest file; never started |
+| 7 files under `internal/m3teardown/testdata/` | Frozen copies of old installers that the Go tests read as data; never started |
+
+The job sets `TMPDIR` to the runner's own temporary directory: some tools under
+test refuse a directory with a world-writable ancestor, which `/tmp` is. One
+file (`scripts/release/test_verify_bootstrap.py`) asserts that refusal, so the
+script gives it `/tmp`.
 
 ### Why `cmd/shapebox` has its own job
 
@@ -175,7 +207,8 @@ otherwise add its name to `GUARD_PATTERN`.
 | `scripts/ci/privileged-transition-guard.sh` (CKP-108 D3, `TestTransitionSpawnGuardRefusalSettlesOnRealBoot`) | It needs `--privileged` (cgroup v2 delegation, a loop XFS mount) | A disposable privileged container (Colima or the lab privileged runner) |
 | `internal/hostruntime` `checkpoint_transition_validation_race_test.go` (`//go:build race`) | Only built with `-race` | Lab host |
 | `-race` | Not measured for this workflow; the race detector slows the already longest jobs (`checkpoint`, machines) several times over on a 2-vCPU runner. A later scheduled job could add it | Lab host, as in [development](development.md) |
-| Python and Node tests under `scripts/` and `tools/` | Out of scope for this first workflow (Go and Prometheus rules only) | Lab host |
+| The Python tests that `python-tests` lists as expected failures or never starts ([Python tests](#python-tests)) | Pinned records, a stale guard text, macOS-only operator tooling and one root-only fixture script | The operator Mac or the lab host |
+| Node tests (`*_test.mjs` under `scripts/lab` and `internal/httpapi`) and the tests under `tools/` | Out of scope: no hosted job starts Node | Lab host |
 | KVM, Firecracker, guest images, installed hosts, Android | Not available on hosted runners | Lab |
 
 Tests that need root but no extra capability run, because the container user is
@@ -219,7 +252,7 @@ never print a secret, a credential path's contents or private evidence.
 The workflow runs as soon as it is on a base branch, but nothing requires it,
 and both base branches are unprotected. These are repository settings that only
 an owner or admin can change. The repository is public, so hosted runs use no
-Actions minutes; one run is twelve jobs.
+Actions minutes; one run is thirteen jobs.
 
 The owner decided on 2026-12-05 (decisions brief G1, GOV-01): the fast jobs are
 required, the long jobs stay optional, and `main` and the integration branch
@@ -238,6 +271,7 @@ are protected with pull requests required and a recorded owner bypass.
 | `PostgreSQL 16 integration (machines)` | no (long: 24 min hosted, about 15 min on the lab host) |
 | `unit tests (internal/nodeclient)` | no (about 29 min on the shared 4-CPU lab host, TST-137; 5 min hosted) |
 | `PostgreSQL 16 integration (httpapi)`, `(enrollment)`, `(other)`, `PostgreSQL 16 integration (cmd/shapebox, loopback)` | no: not in the G1 list. They take a few minutes each, so the owner may add them |
+| `Python tests (lab and release tooling)` | no: added on 2026-12-11, after the G1 decision, so it is not in the G1 list. It takes about 6 minutes, so the owner may add it |
 
 An optional check still runs on every pull request and shows red when it
 fails; a reviewer should not merge over a red optional check without saying why.

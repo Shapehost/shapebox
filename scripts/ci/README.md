@@ -36,6 +36,30 @@ Each group selects tests with `-run`, so `TestMain` reports a missing environmen
 
 `./internal/nodeclient` needs no split: on a tmpfs `TMPDIR` the whole package runs with `-race` in under 10 minutes. On a disk `TMPDIR` its fsyncs make it take 24 to 34 minutes, so there it needs `-timeout 60m`. On `labci-run.sh` use `TMPDIR=/tmp/w` (tmpfs), not `/root/tmp`. See [docs/testing/nodeclient-test-environment.md](../../docs/testing/nodeclient-test-environment.md) ([TST-137](../../docs/security/findings-register.md#tst-137)).
 
+## python-tests.sh
+
+Runs every tracked Python test file (`test_*.py`, `*_test.py`); it is the hosted job `python-tests` ([docs/ci.md](../../docs/ci.md#python-tests)). The tests need only the standard library, `git` with full history, `bash` and `openssl`.
+
+```sh
+scripts/ci/python-tests.sh            # run everything; one line per file, then the totals
+scripts/ci/python-tests.sh --list     # each file and its class, nothing runs
+PYTHON=python3.12 JOBS=4 scripts/ci/python-tests.sh
+```
+
+Each file starts as `python3 -I -B` (isolated mode, no `.pyc` files). Isolated mode drops the test's own directory from `sys.path`, and most tests import the module beside them, so the script adds that one directory and loads the file with `unittest`. That also runs the files that have no `unittest.main()`. A file that runs no test fails.
+
+A new test file needs no entry. The lists at the top of the script hold the exceptions, one `path|reason` per line:
+
+- `XFAIL`: the file runs and must fail. When it passes, the script fails and names it, so the entry has to go.
+- `MACOS_ONLY`: tests of the operator Mac's tooling (bash 3.2, BSD `stat`). On macOS they run and must pass; elsewhere they are treated like `XFAIL`.
+- `NORUN`: never started (needs root, a host or the network).
+- `SERIAL`: runs alone after the parallel pass (timing tests).
+- `SHARED_TMP`: runs with `TMPDIR=/tmp` instead of the private directory below.
+
+An entry that names no tracked test file, has no reason or appears twice also fails the script. Files under `internal/*/testdata/` are frozen copies that the Go tests read as data and are never started.
+
+The tests get a private temporary directory under `TMPDIR`. Some tools under test refuse a directory with a group- or world-writable ancestor, which `/tmp` is; start the script with `TMPDIR` set to a directory that has none (CI uses the runner's temporary directory, macOS already has one).
+
 ## doc_citations.py
 
 Documents cite code as `` `path/to/file.go:123` `` (also `:12-30`, a comma list, or a bare `` `:45` `` that continues a file cited earlier in the same paragraph or table row). Code moves under them all the time. `doc_citations.py` scans every non-dated document (`README.md`, `SECURITY.md` and `docs/**/*.md`, except `docs/reports/**/*-YYYY-MM-DD.md`, the historical `docs/runbooks/m5-*.md` and anything under `private/`) and checks each citation two ways:
