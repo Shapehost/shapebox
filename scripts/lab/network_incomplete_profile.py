@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime,timezone
 from pathlib import Path
 from types import MappingProxyType
-import os
+import os,pwd
 import re
 import stat
 import plan_failed_network_witness_retirement as legacy
@@ -71,6 +71,17 @@ class Profile:
     @property
     def OUTCOME(self):return dict(guest_report_passed=True,cleanup_verified=True,external_acceptance_completed=False,controller_outcome=self.data['controller_outcome'])
     def pins(self):return {a['name']:a['sha256'] for a in self.data['artifacts']}
+    def original_path(self):
+        """The original evidence directory, under the invoking account's home.
+
+        The home comes from the password database, never $HOME from the
+        environment. data and sha256 keep the registry form ($HOME/...), so the
+        profile digest is the same for every account: operator evidence written
+        on the Mac is checked by root in the guest and on the lab host.
+        """
+        home=Path(pwd.getpwuid(os.geteuid()).pw_dir);rel=self.data['original_directory']
+        require(home.is_absolute() and '..' not in home.parts and type(rel) is str and rel.startswith('$HOME/'))
+        return home/rel[6:]
     def cleanup(self,raw):
         require(digest(raw)==self.REPORT_SHA)
         value=typed_cleanup(raw,report_id=self.REPORT,count=2,observed_cycles=2)
@@ -78,7 +89,7 @@ class Profile:
         return value
     def artifacts(self,directory,*,original=False):
         protected_package_path(directory,os.geteuid())
-        if original:require(directory==Path(self.data['original_directory']))
+        if original:require(directory==self.original_path())
         else:require({p.name for p in directory.iterdir()}==set(self.pins()))
         values={}
         for a in self.data['artifacts']:
@@ -95,7 +106,7 @@ class Profile:
         if original:self.missing(directory)
         return values
     def missing(self,directory):
-        require(directory==Path(self.data['original_directory']))
+        require(directory==self.original_path())
         for name in self.data['absent']:
             path=directory/name;protected_package_path(path.parent,os.geteuid());require(not os.path.lexists(path))
     def validate_operator(self,t,now):
@@ -143,7 +154,9 @@ def load(name):
     require(legacy.hexvalue(p['run_id'],32) and legacy.hexvalue(p['report_sha256'],64) and legacy.hexvalue(p['endpoint_unit_sha256'],64))
     require(re.fullmatch('service-split-[0-9a-f]{12}',p['report_id']) is not None)
     require(all(type(p[k]) is int and p[k]>0 for k in ('qga_pid','runner_pid','minimum_sequence')))
-    require(0<p['minimum_sequence']<=200000 and Path(p['original_directory']).is_absolute())
+    # The registry form only: no account's home enters the profile or its digest (Profile.original_path resolves it).
+    rel=p['original_directory'];require(type(rel) is str and re.fullmatch(r'\$HOME(/[A-Za-z0-9._-]+)+',rel) is not None and '..' not in Path(rel).parts)
+    require(0<p['minimum_sequence']<=200000)
     require(p['absent']==['controller/acceptance.json','controller/failure.json','controller/clocks-after.json','controller/clock-error.json','controller/clock-final-error.json','controller-exit.json'])
     require(p['name']==name and p['controller_outcome']=='incomplete_no_final_receipt')
     require(len(p['artifacts'])==16 and len({a['name'] for a in p['artifacts']})==16)

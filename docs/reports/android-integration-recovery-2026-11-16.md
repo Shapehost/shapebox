@@ -27,7 +27,7 @@ platform requirements were checked separately in Linux. Nineteen affected packag
 test targets compiled for Linux ARM64; targeted Android/network/provenance/warm
 cleanup/profile/consumption/install checks ran in a fresh network-disabled bounded
 Ubuntu container. One opt-in real network-namespace test skipped; it is not credited.
-Exact logs: `/Users/cristian/.local/share/agents-cloud-tools/android-integration-validation-xxvhn88j`.
+Exact logs: `/Users/<user>/.local/share/agents-cloud-tools/android-integration-validation-xxvhn88j`.
 This is source/controlled-fixture validation, not an Android device or database
 integration acceptance result. Existing PR-specific PostgreSQL evidence remains
 bound to its original revision.
@@ -54,8 +54,8 @@ and both successful managed cycle hooks. The offline APK builder compiled the
 actual Activity and executed CounterState JVM tests, then aligned, signed with a
 disposable test key and verified the APK. Result: 16,785 bytes, SHA256
 `9cac1ae8cc642adea652cd5460184ab188359d620fc6ecd6b821d189aa04cb5a`.
-Local receipt: `/Users/cristian/.local/share/agents-cloud-tools/android-integration-validation-xxvhn88j/input-probe-apk/build-receipt.json`.
-Command: `python3 scripts/lab/build_android_counter_apk.py --sdk /Users/cristian/Library/Android/sdk --jdk /Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10 --output /Users/cristian/.local/share/agents-cloud-tools/android-integration-validation-xxvhn88j/input-probe-apk`.
+Local receipt: `/Users/<user>/.local/share/agents-cloud-tools/android-integration-validation-xxvhn88j/input-probe-apk/build-receipt.json`.
+Command: `python3 scripts/lab/build_android_counter_apk.py --sdk /Users/<user>/Library/Android/sdk --jdk /Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10 --output /Users/<user>/.local/share/agents-cloud-tools/android-integration-validation-xxvhn88j/input-probe-apk`.
 No APK was installed and no live input or Android microVM acceptance is claimed.
 Hardware admission still requires 6 vCPU, 20.5 GiB available RAM and 196.375 GiB
 free data space; current lab02 does not meet that contract.
@@ -69,7 +69,7 @@ tests passed (package duration 1.559s): unauthorized project/viewer/session and
 revoked-session refusal; queue replay, session binding and late revocation; and
 pinned Android runtime shape/kernel admission. The database URL was supplied only
 through the private environment and is not recorded here. Sanitized local output:
-`/Users/cristian/.local/share/agents-cloud-tools/android-pr258-pg-validation.txt`.
+`/Users/<user>/.local/share/agents-cloud-tools/android-pr258-pg-validation.txt`.
 
 Review confirmed that the NetworkConfig extraction preserves its fields and
 validator unchanged, with a guestprotocol type alias. Review also inspected the

@@ -19,7 +19,7 @@ def command_snapshot(raw,profile,own_pid):
     rows=[]
     # ps -ww includes complete commands; the original runner lacks recorded start
     # ticks, so a reused PID is conservatively refused, not guessed to be unrelated.
-    markers=(profile.RUN,profile.data['original_directory'],
+    markers=(profile.RUN,str(profile.original_path()),
              'checkpoint_network_witness_controller.py','checkpoint_network_two_cycle_launcher.py')
     for line in raw.decode('utf-8',errors='strict').splitlines():
         fields=line.strip().split(None,2);require(len(fields)==3 and fields[0].isdigit() and fields[1].isdigit())
@@ -33,7 +33,7 @@ def command_snapshot(raw,profile,own_pid):
 
 def local_observation(profile,output):
     require(sys.platform=='darwin')
-    original=Path(profile.data['original_directory']);values=profile.artifacts(original,original=True)
+    original=profile.original_path();values=profile.artifacts(original,original=True)
     boot=subprocess.check_output(['/usr/sbin/sysctl','-n','kern.bootsessionuuid'],timeout=10).decode().strip()
     require(re.fullmatch('[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}',boot) is not None)
     snapshots=[]

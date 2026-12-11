@@ -114,7 +114,7 @@ hash unchanged, and both 442 and e604 retained runtime roots present.
 
 The [sanitized result](reports/evidence/e604-archive-result.json) preserves these
 outcomes. Local source receipt
-`/Users/cristian/.local/share/agents-cloud-tools/e604-archive-result.json`
+`$HOME/.local/share/agents-cloud-tools/e604-archive-result.json`
 has SHA-256 `06fe74a768df12e72e7fa1feb8d3dd642dc81c7ca70aa3c2249021c9c7ba27f6`.
 Parent inventory receipts observed at 2026-11-15 22:34:27.852688 and
 22:34:51.910830 UTC compare equal after removing only `observed_at`: seven

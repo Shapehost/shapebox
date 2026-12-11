@@ -27,7 +27,9 @@ to a **drained** failed installation:
 
 What T3 does not do: purge archived bytes (T6), remove kernel objects (T4 and T7),
 remove the `shapebox` account (Q3, retained), touch the runtime workspace (retained
-under Q1), or call the control plane (T5).
+under Q1, including the empty qualification lane of a never-enrolled install, see
+[plan](node-teardown-plan.md#a-never-enrolled-install-whose-helper-started)), or call
+the control plane (T5).
 
 ## 1. Before you start
 

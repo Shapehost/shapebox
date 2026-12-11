@@ -2,7 +2,7 @@
 
 Status: proposal only, based on core `e4bf1e9`. No new authority is implemented or enabled by this document. The existing retained-root execution gate fails: the coordinator measured a fresh read-only inventory at **34.66947063 seconds** on the actual mount with no VMM running. It returned the unchanged 1,234-node, two-owner graph with zero stderr using pinned diagnostic `de415d3`. That exceeds the current 30-second retirement grant before transport and journal publication. The retained root was not mutated. Do not execute the current retirement path against it.
 
-Measurement evidence: `/Users/cristian/.local/share/agents-cloud-tools/retained-inventory-refresh-20261115.json`, observed at `2026-11-15T21:03:53.913065+00:00`. Diagnostic binary SHA256 `278077f906826e30a326462f29c0b888db337851652b81bf7543c854b44b2350`; request SHA256 `e2eac8d478f3308362641d98a732c81753f9dd0759a7afd0568d98edc6201e28`; unchanged graph SHA256 `9717c38622325a84e4c7a6864b2e9abb9d171aba91dcc8955800aa97640d0e0f`. Exit 0 proves that read-only inventory completed; it does not qualify retirement timing.
+Measurement evidence: `$HOME/.local/share/agents-cloud-tools/retained-inventory-refresh-20261115.json`, observed at `2026-11-15T21:03:53.913065+00:00`. Diagnostic binary SHA256 `278077f906826e30a326462f29c0b888db337851652b81bf7543c854b44b2350`; request SHA256 `e2eac8d478f3308362641d98a732c81753f9dd0759a7afd0568d98edc6201e28`; unchanged graph SHA256 `9717c38622325a84e4c7a6864b2e9abb9d171aba91dcc8955800aa97640d0e0f`. Exit 0 proves that read-only inventory completed; it does not qualify retirement timing.
 
 ## Preserve the short mutation grant
 
