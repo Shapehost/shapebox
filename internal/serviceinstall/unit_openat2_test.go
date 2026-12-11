@@ -8,8 +8,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/shapehost/shapebox/internal/installer"
 )
 
 // INS-42 (R8 fresh-install drill, Ubuntu 24.04, systemd 255): the node unit
@@ -44,8 +42,9 @@ type shippedUnit struct{ name, text string }
 
 // shippedUnits renders every unit the installers write and reads every unit
 // the release archive ships: the split-service node, helper and network
-// units (in the plan shapes that change them), the inventory-agent unit of
-// `shapebox node install --apply-plan`, and packaging/systemd/*.service.
+// units (in the plan shapes that change them) and packaging/systemd/*.service.
+// (The root inventory-agent unit of `shapebox node install --apply-plan` was
+// removed with that path, INS-44.)
 func shippedUnits(t *testing.T) []shippedUnit {
 	t.Helper()
 	minimal := sealFixture(fixturePlan())
@@ -60,11 +59,6 @@ func shippedUnits(t *testing.T) []shippedUnit {
 		{"serviceinstall-helper-optin", optInFixture().HelperUnit},
 		{"serviceinstall-network", forwarding.Forwarding.Unit},
 	}
-	legacy, e := installer.NodeUnit(installer.ApplyPlan{Version: 2, Agent: installer.Artifact{Kind: "node-agent", SHA256: strings.Repeat("a", 64)}, Config: installer.Config{DataDir: "/var/lib/test-inventory-data"}})
-	if e != nil {
-		t.Fatal(e)
-	}
-	units = append(units, shippedUnit{"installer-node", string(legacy)})
 	_, file, _, _ := runtime.Caller(0)
 	packaged, e := filepath.Glob(filepath.Join(filepath.Dir(file), "..", "..", "packaging", "systemd", "*.service"))
 	if e != nil || len(packaged) == 0 {
@@ -159,9 +153,9 @@ func unitBinaryOpenat2Lookup(t *testing.T, u shippedUnit) string {
 	return binary
 }
 
-// Dropping RestrictSUIDSGID= must leave every other hardening line of both
-// node-agent units in place, and the unit itself says why the setting is
-// absent. In its place both units forbid executing anything but the agent's
+// Dropping RestrictSUIDSGID= must leave every other hardening line of the
+// node-agent unit in place, and the unit itself says why the setting is
+// absent. In its place the unit forbids executing anything but the agent's
 // own binary (NoExecPaths= / and every writable mount, ExecPaths= the
 // ExecStart executable), so a set-ID file the agent writes cannot be
 // executed, even through a passed descriptor; BindReadOnlyPaths= keeps that

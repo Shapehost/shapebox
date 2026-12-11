@@ -22,8 +22,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/shapehost/shapebox/internal/installer"
 )
 
 // INS-42 regression with a real systemd: every unit this repository installs
@@ -360,13 +358,6 @@ func TestShippedUnitSandboxesAllowOpenat2(t *testing.T) {
 		ins42Case{shippedUnit{"serviceinstall-helper-optin", optIn.HelperUnit}, "", false},
 		ins42Case{shippedUnit{"serviceinstall-network", forwarding.Forwarding.Unit}, "", false},
 	)
-	// The inventory-agent unit (installer): ReadWritePaths=DATA/node-agent.
-	legacy, e := installer.NodeUnit(installer.ApplyPlan{Version: 2, Agent: installer.Artifact{Kind: "node-agent", SHA256: strings.Repeat("a", 64)}, Config: installer.Config{DataDir: data}})
-	if e != nil {
-		t.Fatal(e)
-	}
-	ins42Mkdir(t, data+"/node-agent", 0700, 0, 0)
-	cases = append(cases, ins42Case{shippedUnit{"installer-node", string(legacy)}, data + "/node-agent", false})
 	// Packaged control-plane units: they keep RestrictSUIDSGID=yes because
 	// their binaries make no openat2 call (unitBinaryOpenat2), so the probe
 	// gets ENOSYS there; without the setting nothing else in them blocks it.
@@ -571,34 +562,28 @@ func copyFile(t *testing.T, from, to string) {
 	}
 }
 
-// ins42NodeUnits renders both node-agent units for data with the agent
-// digest sha: the split-service unit and the inventory-agent unit, each with
-// its writable state directory as the unit sees it.
+// ins42NodeUnits renders the node-agent unit for data with the agent digest
+// sha, with its writable state directory as the unit sees it. (The root
+// inventory-agent unit was removed with its install path, INS-44.)
 func ins42NodeUnits(t *testing.T, data, sha string) []ins42Case {
 	t.Helper()
 	p := fixturePlan()
 	p.Config.Installer.DataDir = data
 	p.Agent.SHA256 = sha
 	p = sealFixture(p)
-	legacy, e := installer.NodeUnit(installer.ApplyPlan{Version: 2, Agent: installer.Artifact{Kind: "node-agent", SHA256: sha}, Config: installer.Config{DataDir: data}})
-	if e != nil {
-		t.Fatal(e)
-	}
 	return []ins42Case{
 		{unit: shippedUnit{"serviceinstall-node", p.NodeUnit}, writeDir: "/var/lib/shapebox-node"},
-		{unit: shippedUnit{"installer-node", string(legacy)}, writeDir: data + "/node-agent"},
 	}
 }
 
-// ins42Dirs makes the state directories ins42NodeUnits names, as the
-// installers do: DATA root 0700, DATA/service-agent 61002 0700 bound at
-// /var/lib/shapebox-node (root 0700), DATA/node-agent root 0700.
+// ins42Dirs makes the state directories ins42NodeUnits names, as
+// service-apply does: DATA root 0700, DATA/service-agent 61002 0700 bound at
+// /var/lib/shapebox-node (root 0700).
 func ins42Dirs(t *testing.T, tag string) string {
 	t.Helper()
 	data := "/var/lib/shapebox-ins42-" + tag
 	ins42Mkdir(t, data, 0700, 0, 0)
 	ins42Mkdir(t, data+"/service-agent", 0700, int(UID), int(GID))
-	ins42Mkdir(t, data+"/node-agent", 0700, 0, 0)
 	ins42Mkdir(t, "/var/lib/shapebox-node", 0700, 0, 0)
 	t.Cleanup(func() { os.RemoveAll(data); os.Remove("/var/lib/shapebox-node") })
 	return data

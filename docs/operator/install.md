@@ -186,13 +186,21 @@ Source: [preflight](../node-installer-preflight.md),
 [runtime installation](../runtime-installation.md), `internal/installer`,
 `internal/serviceinstall`, `cmd/shapebox/install.go`, `cmd/shapebox/services.go`.
 
-There are two installer front ends. Both run as root, write a new owner-only plan
-file that never overwrites an existing one, and apply only a reviewed plan:
+There is one installer front end, the split services. It runs as root, writes a
+new owner-only plan file that never overwrites an existing one, and applies only a
+reviewed plan:
 
 | Path | Commands | Installs |
 | --- | --- | --- |
-| Split services (current) | `shapebox node service-plan --config FILE --output NEWFILE`, then `shapebox node service-apply --plan FILE` | `shapebox-helper.service` (root) and `shapebox-node.service` (UID/GID 61002), plus `shapebox-network.service` when managed forwarding is configured |
-| Inventory agent only (earlier) | `shapebox node install --preflight`, `--plan` (informational v1), `--plan-for-apply --output NEWFILE`, then `--apply-plan FILE` | `shapebox-node.service` running the inventory agent with no capabilities |
+| Split services | `shapebox node service-plan --config FILE --output NEWFILE`, then `shapebox node service-apply --plan FILE` | `shapebox-helper.service` (root) and `shapebox-node.service` (UID/GID 61002), plus `shapebox-network.service` when managed forwarding is configured |
+
+`shapebox node install --preflight` and `--plan` (informational version 1) only
+observe the host and write a proposal ([preflight and plan](../node-installer-preflight.md)).
+The earlier root inventory-agent front end, `shapebox node install --plan-for-apply`
+and `--apply-plan`, is removed ([INS-44](../security/findings-register.md#ins-44)):
+both flags fail with an error that names `service-plan` and `service-apply`. An
+existing inventory-agent installation is not migrated. Remove it by hand, then
+install with the split services ([removed inventory-agent workflow](../node-installer-apply.md)).
 
 ### Preflight statuses
 
@@ -211,8 +219,8 @@ file that never overwrites an existing one, and apply only a reviewed plan:
 
 Only the informational `shapebox node install --plan` (version 1) records a
 `Blocked` or `NeedsReboot` observation. Applicable plans refuse to be written
-unless preflight passed (`installer.BuildApplyPlan`): that covers `service-plan`
-and `--plan-for-apply`. Apply observes the host again. It refuses unless that
+unless preflight passed (`installer.PinNodeInputs`, which `service-plan` uses).
+Apply observes the host again. It refuses unless that
 observation is `PreflightPassed` and matches the plan's machine, data
 directory, data filesystem UUID, device and inode, and, in the boot the plan
 was made in, its mount ID (`sameHost` in `internal/serviceinstall/apply.go`).
@@ -252,9 +260,10 @@ install: it replays or refuses (see [replay](#replay-and-interruption)).
 Otherwise it refuses when any of these already exists:
 `/etc/shapebox-services`, `/opt/shapebox-services`,
 `DATA/service-agent`, `/var/lib/shapebox-node`,
-`/run/shapebox-helper`, the node or helper unit file, or the earlier
-inventory-agent paths (`existing installation path requires explicit
-reconciliation`). A loaded or enabled node or helper unit, or any drop-in, is
+`/run/shapebox-helper`, the node or helper unit file, or the paths of the
+removed inventory-agent installer (`DATA/install-journal`, `DATA/node-agent`,
+`/opt/shapebox-node`, `/etc/shapebox-node`) (`existing installation path
+requires explicit reconciliation`). A loaded or enabled node or helper unit, or any drop-in, is
 refused as `foreign service or drop-ins exist`. With managed forwarding, an
 existing network unit or `DATA/service-network` is refused too. Otherwise it
 does the following:

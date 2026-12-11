@@ -34,6 +34,7 @@ record.
 | The shipped control-plane unit (`share/systemd/shapebox-control-plane.service`) is installed by hand: no command copies the binary, configuration or unit, and no installer journal or replay covers them. The unit has only static checks: source tests, plus `systemd-analyze verify` (no warnings) and `systemd-analyze security` (exposure 1.4) with Debian 13's systemd, not Ubuntu 24.04's. It has not been started on an installed host. | `packaging/systemd/`, [install](install.md#control-plane-service-unit) |
 | The node `shapebox` account (UID/GID 61002) must be provisioned by hand. The installer only verifies it. The control-plane `shapebox-cp` account has a shipped `sysusers.d` file, but nothing applies it. | `internal/serviceinstall/account.go`, `packaging/sysusers.d/` |
 | Fresh persistent-install workflow qualification is pending, and native amd64 runtime is unqualified. | [linux-user-workflow](../runbooks/linux-user-workflow.md), tracker M1-03 |
+| `shapebox node install --plan-for-apply` and `--apply-plan` (the root inventory-agent installer) are removed, with no deprecation period (owner decision 2026-12-11, [INS-44](../security/findings-register.md#ins-44)). Use `service-plan`/`service-apply`. An existing inventory-agent installation is not migrated and no teardown covers it: remove it by hand and reinstall. | [removed workflow](../node-installer-apply.md), [install](install.md#3-node-preflight-plan-apply) |
 
 ## Upgrade and maintenance
 

@@ -77,7 +77,7 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
   Carrying suspended machines (class iii) needs a new transition predecessor. That is a
   security-design decision (Q4), so it is a later slice.
 - **Not in scope.** Control-plane upgrade and rollback, uninstall, the inventory-agent front
-  end (`shapebox node install --apply-plan`), cross-host moves of RAM checkpoints and a
+  end (`shapebox node install --apply-plan`, since removed: INS-44), cross-host moves of RAM checkpoints and a
   product rename (D-03 changes install paths, so a rename is a reinstall).
 
 ## 1. Today

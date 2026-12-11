@@ -1,10 +1,13 @@
 # Inventory-agent unit runs as root (design, INS-44)
 
-Status: **Proposed.** Design only. This PR changes no code, unit, plan format or on-disk
-format. §5 states the one owner decision it needs.
+<!-- citations pinned at 8c11f992 -->
+
+Status: **Accepted and implemented.** The owner chose Option B on 2026-12-11: remove
+`--plan-for-apply` and `--apply-plan` in the next release, with no deprecation period.
+§6 records what the implementation did, including where it differs from §3.
 
 Base: `codex/network-retention-integration` at `8c11f992`. Every `path:line` citation is
-against that commit.
+against that commit, so it names code as it was before the removal.
 
 Finding: [INS-44](../security/findings-register.md#ins-44) (high, pre-existing, open). The
 unit that `shapebox node install --apply-plan` installs runs `node-agent run` as `User=root`
@@ -256,3 +259,40 @@ existing inventory-agent install would be removed by hand and reinstalled with
 operator still needs an inventory-only node without the helper), choose Option A, and say
 whether that node may still require the helper unit (which would reduce A to
 "`service-apply` with the helper optional").
+
+## 6. Implementation (Option B)
+
+Owner decision, 2026-12-11: Option B, removed outright in the next release with no
+deprecation period. An existing inventory-agent installation is removed by hand and
+reinstalled with `service-plan`/`service-apply`. The implementation is in the same PR
+as this design.
+
+- **CLI.** `shapebox node install --plan-for-apply` and `--apply-plan`, in every spelling
+  the flag package accepts, return one fixed error before any configuration is read. It
+  names `shapebox node service-plan` / `service-apply` and the split-service runbook.
+  `--preflight` and `--plan` are unchanged.
+- **Removed code.** The inventory-agent apply engine and journal, the version-2 apply
+  plan, the root `shapebox-node.service` template (`NodeUnit`), `SystemdRunner`, their
+  constants and tests, and the apply-time DATA boundary re-check. The preflight
+  `storage.data_boundary` finding stays.
+- **Split of `BuildApplyPlan`.** `installer.PinNodeInputs` returns exactly the fields
+  `serviceinstall.BuildPlan` read (normalized configuration, node-agent pin, node
+  configuration and CA pins), with the same checks and the same error text, and renders
+  no unit. A transitional test, run on the commit before the removal, compared the two
+  field by field on real files and their refusals. The split-service golden tests (plan
+  bytes and digests of the retirement-policy, OOM-policy, INS-42 and M5 delivery
+  fixtures) pass unchanged on the removal commit.
+- **INS-42 tests.** The static and real-systemd tests lose the inventory unit. The static
+  test still fails on a unit whose binary is not in its explicit list.
+- **Kept refusals.** `service-apply` and the typed teardown keep refusing the old
+  inventory-agent paths, so a host that still has an old installation is protected. The
+  messages were not renamed: the refusal text is part of recorded evidence and operator
+  docs, and the removed-workflow doc explains it.
+- **Differs from §3: the M1 smoke stays.** `scripts/lab/installer_apply_smoke.py` is kept
+  unchanged as the M1 record's script, not deleted: it is a pinned historical lab script.
+  It needs a `shapebox` from before the removal, like any historical run.
+- **Docs.** `docs/node-installer-apply.md` is now the removal note (how to recognise and
+  remove an old installation). Install, upgrade, uninstall, preflight and known-gaps say
+  the path is removed.
+- **§4, `/run`.** Handled as its own register row in the same PR (see the register).
+
