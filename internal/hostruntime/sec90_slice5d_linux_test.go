@@ -552,6 +552,98 @@ func TestSEC90Slice5dActsBelowOpenedDirectory(t *testing.T) {
 	}
 }
 
+// sec90TombstoneDirModes are tombstone directories the prune refuses, as its
+// path form did (exactly mode 0700, the helper's user): group-readable, a
+// foreign owner, and each of the setgid, sticky and setuid bits.
+var sec90TombstoneDirModes = []struct {
+	mode  os.FileMode
+	owner int
+}{{0o750, 0}, {0o700, 1000}, {0o700 | os.ModeSetgid, 0}, {0o700 | os.ModeSticky, 0}, {0o700 | os.ModeSetuid, 0}}
+
+// SEC-90 slice 5d (rv1049): a tombstone directory that appears between the
+// prune's read (absent) and its mkdirat (EEXIST) passes the same checks as
+// one that was there all along. The directory is planted inside the
+// prune's mkdir, with each refused mode or owner: the prune and its path
+// form refuse it, and no allocation moves into it.
+func TestSEC90Slice5dPruneChecksTombstoneDirectoryCreatedConcurrently(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	for _, c := range sec90TombstoneDirModes {
+		for _, path := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%v-%d/path-%v", c.mode, c.owner, path), func(t *testing.T) {
+				s := newSEC90Tenant(t, false, false)
+				id := s.mustPlant(t)
+				planted := false
+				durableHook = func(op durableOp) error {
+					if op.Kind == "mkdir" && op.Label == "tenant-network-tombstone-dir" && !op.Done && !planted {
+						planted = true
+						if err := os.Mkdir(s.tombDir(), 0o700); err != nil {
+							t.Error(err)
+						}
+						if err := os.Chown(s.tombDir(), c.owner, c.owner); err != nil {
+							t.Error(err)
+						}
+						if err := os.Chmod(s.tombDir(), c.mode); err != nil {
+							t.Error(err)
+						}
+					}
+					return nil
+				}
+				defer func() { durableHook = nil }()
+				var err error
+				if path {
+					_, err = s.prunePath()
+				} else {
+					_, err = s.prune()
+				}
+				durableHook = nil
+				if !planted {
+					t.Fatal("the prune never created the tombstone directory")
+				}
+				if !errors.Is(err, ErrRecoveryRequired) {
+					t.Fatalf("a prune into a planted %v/%d tombstone directory: %v", c.mode, c.owner, err)
+				}
+				sec90TenantKept(t, s, id)
+			})
+		}
+	}
+}
+
+// SEC-90 slice 5d (rv1049): the prune's check of an existing tombstone
+// directory is the path form's exact mode 0700 (all of 07777) of the
+// helper's user: each refused mode or owner refuses the prune, as its path
+// form did, and the allocation stays in the pool.
+func TestSEC90Slice5dPruneChecksExistingTombstoneDirectory(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	for _, c := range sec90TombstoneDirModes {
+		for _, path := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%v-%d/path-%v", c.mode, c.owner, path), func(t *testing.T) {
+				s := newSEC90Tenant(t, false, true)
+				id := s.mustPlant(t)
+				if err := os.Chown(s.tombDir(), c.owner, c.owner); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(s.tombDir(), c.mode); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				if path {
+					_, err = s.prunePath()
+				} else {
+					_, err = s.prune()
+				}
+				if !errors.Is(err, ErrRecoveryRequired) {
+					t.Fatalf("prune with a %v/%d tombstone directory: %v", c.mode, c.owner, err)
+				}
+				sec90TenantKept(t, s, id)
+			})
+		}
+	}
+}
+
 // SEC-90 slice 5d: the prune reads the tombstones below the directory it
 // opened, and that directory must still be the one at its name when the read
 // ends (as the path form required): moved away inside the read, with a copy
