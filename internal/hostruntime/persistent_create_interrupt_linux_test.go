@@ -1012,7 +1012,7 @@ func (x *createInterrupt) requireGone(f *PersistentFleet, m *PersistentManager) 
 	if n, e := m.retainedCount(history); e != nil || n != 0 {
 		x.violation("retained count %d err=%v", n, e)
 	}
-	if open, e := tenantNetworkOpenRecoveries(m.p.Workspace); e != nil || len(open) != 0 {
+	if open, e := tenantOpenRecoveriesByPath(m.p.Workspace); e != nil || len(open) != 0 {
 		x.violation("open recovery intents %v err=%v", open, e)
 	}
 }
@@ -1357,7 +1357,7 @@ func TestCreateInterruptTerminalWithoutReceiptHoldsProofs(t *testing.T) {
 	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); err == nil || calls != 1 {
 		t.Fatal("failed drain", err, calls)
 	}
-	if open, e := tenantNetworkOpenRecoveries(m.p.Workspace); e != nil || !open[r.OperationID] {
+	if open, e := tenantOpenRecoveriesByPath(m.p.Workspace); e != nil || !open[r.OperationID] {
 		t.Fatal("recovery intent not open", open, e)
 	}
 	// A valid never-started terminal (an invalid one is refused earlier, by
@@ -1545,7 +1545,7 @@ func TestCreateInterruptLiveLaunchedProcessRefuses(t *testing.T) {
 	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatal("recovery retired a create whose recorded VMM is alive", err)
 	}
-	if open, e := tenantNetworkOpenRecoveries(m.p.Workspace); e != nil || len(open) != 0 {
+	if open, e := tenantOpenRecoveriesByPath(m.p.Workspace); e != nil || len(open) != 0 {
 		t.Fatal("refused recovery wrote its intent", open, e)
 	}
 	createInterruptStop(x.vmm)

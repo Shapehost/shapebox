@@ -12,31 +12,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// openQualificationHistoryDir opens a protected journal directory without
-// following a final symlink.
-func openQualificationHistoryDir(path string) (int, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, err
-	}
-	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&07777 != 0700 || st.Uid != uint32(os.Geteuid()) {
-		unix.Close(fd)
-		return -1, ErrRecoveryRequired
-	}
-	return fd, nil
-}
-
-// sameQualificationHistoryDir requires that path still names the directory
-// fd was opened on, so the removals act on the directory that was scanned.
-func sameQualificationHistoryDir(fd int, path string) error {
-	var a, b unix.Stat_t
-	if unix.Fstat(fd, &a) != nil || unix.Lstat(path, &b) != nil || a.Dev != b.Dev || a.Ino != b.Ino {
-		return ErrRecoveryRequired
-	}
-	return nil
-}
-
 // qualificationHistoryDir requires an opened journal or pool directory to
 // have exactly mode 0700 (no setuid, setgid or sticky bit), beyond the
 // private journal checks it was opened with, as the prune always did. It

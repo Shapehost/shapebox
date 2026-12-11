@@ -1693,6 +1693,9 @@ type sec90GuardRules struct {
 	extraWorkspaceCallees map[string]map[string]bool
 	// allowedBanned are the path primitives the function named may use.
 	allowedBanned map[string]map[string]bool
+	// workspaceFields are further selectors that name the workspace path
+	// (slice 5d: the tenant prune's owner workspace, o.wsPath).
+	workspaceFields map[string]bool
 }
 
 // sec90Slice5bGuardRules are slice 5b's: the lifecycle and deletion
@@ -1788,7 +1791,7 @@ func sec90JournalGuardViolations(fset *token.FileSet, f *ast.File, names map[str
 	workspace := func(e ast.Expr) bool {
 		switch v := e.(type) {
 		case *ast.SelectorExpr:
-			return v.Sel.Name == "Workspace"
+			return v.Sel.Name == "Workspace" || rules.workspaceFields[v.Sel.Name]
 		case *ast.Ident:
 			return v.Name == "workspace"
 		}
