@@ -1,0 +1,5 @@
+## pass B: qualification + onboarding 2026-12-11T07:16:31Z
+policy rc=0
+{"id":"434b7e60cf2c3eeece79fc409784ffc2","pool":"lab","artifacts":{"architecture":"amd64","helper":"097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c","firecracker":"9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61","jailer":"86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33","kernel":"e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2","
+
+07:16:31 Ready True True

@@ -1,0 +1,50 @@
+## watch create 2026-12-11T07:17:11Z
+{"Action":"machine.create","CreatedAt":"2026-12-11T07:16:53.085748Z","DesiredState":{"template_id":"e41ac8a7ac15f06997059665ce744914"},"ID":"85ccc217982bdcb3071a49997c930e7b","ObservedState":null,"ProjectID":"7a9ed5393d1455a9385c5fe9be5fa889","Revision":0,"Status":"pending"}{"Action":"machine.create","CreatedAt":"2026-12-11T07:16:53.085748Z","DesiredState":{"template_id":"e41ac8a7ac15f06997059665c
+ watch rc=0
+{'id': 'e6f803516a6e599f24408177f3b12ba9', 'desired_state': 'running', 'observed_state': 'running', 'generation': 1, 'node_id': '74042ebc2f1e380857dcfbe2ede58972'}
+## step 6 while it runs
+    link/ether <mac> brd <mac> promiscuity 0  allmulti 0 minmtu 68 maxmtu 65535 addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535 tso_max_size 65536 tso_max_segs 6553
+6: acpo85ccc21798@if5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000
+    link/ether <mac> brd <mac> link-netns ac-persistent-85ccc217982bdcb3071a49997c930e7b promiscuity 0  allmulti 0 minmtu 68 maxmtu 65535 
+    veth addrgenmode eui64 numtxqueues 8 numrxqueues 8 gso_max_size 65536 gso_max_segs 65535 tso_max_size 524280 tso_max_segs 65535 gro_max_size 65536 
+    alias shapebox:85ccc217982bdcb3071a49997c930e7b
+-rw------- 1 root shapebox 0 Dec 11 07:15 /run/shapebox-fleet-identity.lock
+-rw------- 1 root shapebox 0 Dec 11 07:15 /run/shapebox-helper-network.lock
+ac-persistent-85ccc217982bdcb3071a49997c930e7b (id: 0)
+/sys/fs/cgroup/system.slice/shapebox-helper.service/persistent/85ccc217982bdcb3071a49997c930e7b
+200000       0::/system.slice/shapebox-helper.service/persistent/85ccc217982bdcb3071a49997c930e7b       firecracker
+## step 7 sweep running
+0 /root/drill/sweep-running/names.txt
+0 /root/drill/sweep-running/units.txt
+0 /root/drill/sweep-running/kernel-objects.txt
+0 /root/drill/sweep-running/environment.txt
+0 /root/drill/sweep-running/journal.txt
+0 /root/drill/sweep-running/netns-objects.txt
+0 total
+journal unfiltered count: 1
+find errors: 0
+4
+## installed content (must be empty x2)
+## data-directory files with any old name, then what is left of each after the frozen filter
+      1 /var/lib/shapebox/.shapebox-node-teardown-<id>/.owner.json
+      1 /var/lib/shapebox/service-teardown/<id>/plan.json
+      1 /var/lib/shapebox/service-teardown/<id>/receipt.json
+      1 agents-cloud-node-teardown-anchor
+      1 agents-cloud-node-teardown-plan
+      1 agents-cloud-node-teardown-receipt
+## every old-name string under DATA and /var/lib/shapebox-helper, in any file under 1 MiB (unfiltered, for classification)
+      2 Agents Cloud
+      3 agents-cloud-linux
+      1 agents-cloud-node-teardown-anchor
+      1 agents-cloud-node-teardown-plan
+      1 agents-cloud-node-teardown-receipt
+## netns: links, tables
+[ac-persistent-85ccc217982bdcb3071a49997c930e7b]
+lo tap0 acpi85ccc21798@if6 table inet acpn_85ccc217982b table arp acpn_85ccc217982b 
+## observers: stop and read
+   3 /root/drill/nft-monitor-host.log
+ 111 /root/drill/nft-exec.log
+      2 add table inet acpn_<id>
+      1 delete table inet acpn_<id>
+## journal, unfiltered old-name strings this boot
+      1 agents-cloud-control-plane-backup-status-v1

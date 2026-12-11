@@ -1,0 +1,67 @@
+## failed-install state 2026-12-11T07:08:15Z
+NRestarts=0
+Description=Shapebox owned IPv4 forwarding preparation ActiveState=active SubState=exited UnitFileState=static  NRestarts=0
+Description=Shapebox privileged local helper ActiveState=active SubState=running UnitFileState=enabled  NRestarts=5
+Description=Shapebox unprivileged inventory agent ActiveState=failed SubState=failed UnitFileState=enabled
+ControlGroup=/system.slice/shapebox-helper.service
+persistent smoke supervisor 
+srw-rw---- 1 root shapebox 0 Dec 11 07:06 /run/shapebox-helper/helper.sock
+ls: cannot access '/run/credentials/shapebox-node.service/': No such file or directory
+drwx------ 2 root root 4096 Dec 11 07:06 /var/lib/shapebox-node
+3
+User=61002
+BindPaths=/var/lib/shapebox/service-agent:/var/lib/shapebox-node:rbind
+/var/lib/shapebox:   
+total   
+drwx------ root root .
+drwxr-xr-x root root ..
+drwx------ root root artifacts
+drwx------ root root images
+drwx------ shapebox shapebox service-agent
+drwx------ root root service-install
+drwx------ root root service-network
+drwx------ root root workspace
+   
+/var/lib/shapebox/service-agent:   
+total   
+drwx------ shapebox shapebox .
+drwx------ root root ..
+   
+/var/lib/shapebox/service-install:   
+total   
+drwx------ root root .
+drwx------ root root ..
+-rw------- root root intent.json
+   
+/var/lib/shapebox/service-network:   
+total   
+drwx------ root root .
+drwx------ root root ..
+drwx------ root root 12a77e4c-8cae-46aa-bc31-d7dff5f51026
+shapebox-fleet-identity.lock
+shapebox-helper
+shapebox-helper-network.lock
+net.ipv4.ip_forward = 1
+{"nodes":[]}
+## sweep failed-install
+0 /root/drill/sweep-failed-install/names.txt
+0 /root/drill/sweep-failed-install/units.txt
+0 /root/drill/sweep-failed-install/kernel-objects.txt
+0 /root/drill/sweep-failed-install/environment.txt
+0 /root/drill/sweep-failed-install/journal.txt
+0 /root/drill/sweep-failed-install/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+## installed content
+## raw old-name strings in installed config (before the frozen filter):
+## observers
+ 0 /root/drill/nft-monitor-host.log
+ 3 /root/drill/nft-exec.log
+ 3 total
+0
+Attaching 1 probe...
+07:06:45 /usr/sbin/nft -j list ruleset
+07:08:17 nft list ruleset
+## journal: lines with any old name, unfiltered, deduplicated

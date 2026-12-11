@@ -54,6 +54,12 @@ shapebox node teardown-plan \
   when the workspace still has owner directories under `fleet/`. It is the same
   pinned request `reboot-inventory-inspect` takes (its owner claims come from the
   control plane). Without it, such a workspace is `inventory_request_required`.
+  A workspace with **no** owner directory that holds anything besides
+  `runtime-base-profile.json`, `fleet` and `persistent-network` is also
+  `inventory_request_required`, and no request clears that: the planner does not
+  read one in that case. The helper creates `qualification/` there at its first
+  start when a smoke profile is installed, so a failed install with a smoke
+  profile cannot be planned today ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md), finding P2).
 
 While it observes, the command takes the installer's lock on `DATA`, so it
 excludes a running `service-apply`. It reads units with `systemctl show` only.
@@ -118,6 +124,12 @@ The command itself also refuses with `invalid_arguments`, `root_required`,
 `unsafe_install_plan` (the `--install-plan` file fails the protected-file rules
 above) and `unsafe_output` (the `--output` path fails its rules, or the file
 cannot be created).
+
+`host_changed` compares the machine-ID hash and the `DATA` device, inode and
+**mount ID** with the install plan's snapshot. A mount ID changes across boots,
+so after a reboot of the host the plan is refused with `host_changed` even
+though nothing else changed ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md), finding P3). There is no
+override.
 
 Unattributed reasons include `unplanned_path`, `recorded_object_missing`,
 `symlink`, `nonregular`, `hard_link`, `identity_mismatch`, `content_mismatch`,
