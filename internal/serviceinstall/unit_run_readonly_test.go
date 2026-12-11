@@ -10,9 +10,11 @@ import (
 // MountAPIVFS=, which leaves /run read-write in the node unit's namespace
 // despite ProtectSystem=strict. The node unit sets ReadOnlyPaths=/run, with a
 // comment that says why. TestNodeAgentUnitsKeepOtherHardening requires the
-// line; TestNodeUnitRunIsReadOnly (unit_openat2_systemd_linux_test.go) checks
-// under a real systemd that /run is read-only and that the agent still
-// reaches the helper socket and its credentials.
+// line; TestNodeUnitRunIsReadOnly (unit_run_readonly_systemd_linux_test.go)
+// checks under a real systemd that /run is read-only and that the agent still
+// reaches the helper socket and its credentials. The packaged control-plane
+// units set the same line (TestSandboxedUnitsKeepRunReadOnly,
+// TestPackagedUnitsRunIsReadOnly).
 
 // preINS45NodeUnit is a split-service node unit as installers before INS-45
 // rendered it: without the ReadOnlyPaths=/run lines.
@@ -81,9 +83,9 @@ func TestINS45InvalidatesEarlierPlans(t *testing.T) {
 	}
 }
 
-// Only the node unit changes: the helper and network units keep their bytes,
-// and every node unit shape carries the lines once, after
-// ProtectControlGroups=yes.
+// Of the installed units only the node unit changes: the helper and network
+// units keep their bytes, and every node unit shape carries the lines once,
+// after ProtectControlGroups=yes.
 func TestINS45OnlyTheNodeUnit(t *testing.T) {
 	for _, p := range []Plan{sealFixture(fixturePlan()), envelopeFixture(), optInFixture(), m5DeliveryUnitPlan()} {
 		if !strings.Contains(p.NodeUnit, "\nProtectControlGroups=yes"+nodeUnitRunLines+"\n") {
@@ -94,5 +96,79 @@ func TestINS45OnlyTheNodeUnit(t *testing.T) {
 				t.Fatalf("INS-45 lines outside the node unit:\n%s", other)
 			}
 		}
+	}
+}
+
+// Every unit this repository installs or ships either has a file-system
+// sandbox, and then keeps all of /run read-only, or has none at all:
+//
+//   - With ProtectSystem= (the node unit and the packaged control-plane and
+//     backup units) the unit sets ReadOnlyPaths=/run exactly once, with the
+//     INS-45 comment, and nothing it owns lies below /run: no
+//     RuntimeDirectory=, and no ReadWritePaths= or BindPaths= there. A unit
+//     that later needs a path below /run must name it here and in the
+//     real-systemd tests, which then prove the exception.
+//   - The helper and network units run as root with every capability and no
+//     file-system sandbox (no ProtectSystem=, no MountAPIVFS= implication):
+//     /run is writable for them by design, not by a gap in a sandbox. The
+//     helper writes below /run: /run/shapebox-helper (RuntimeDirectory=, its
+//     socket), the network namespaces in /run/netns and its locks
+//     /run/shapebox-helper-network.lock and /run/shapebox-fleet-identity.lock.
+//     The network unit writes IPv4 sysctls and its records below the data
+//     directory. ReadOnlyPaths=/run would break the helper and would confine
+//     nothing that root with every capability (it can remount) could not
+//     undo. If either unit gains ProtectSystem=, the first rule applies.
+func TestSandboxedUnitsKeepRunReadOnly(t *testing.T) {
+	sandboxed := 0
+	for _, u := range shippedUnits(t) {
+		got := map[string][]string{}
+		for _, d := range parseUnit(u.text) {
+			if d.section == "[Service]" {
+				got[d.key] = append(got[d.key], d.value)
+			}
+		}
+		if _, ok := got["ProtectSystem"]; !ok {
+			if !strings.Contains(u.name, "-helper") && !strings.HasSuffix(u.name, "-network") {
+				t.Errorf("%s: an unreviewed unit without a file-system sandbox", u.name)
+			}
+			if got["User"] == nil || got["User"][0] != "root" {
+				t.Errorf("%s: a unit without ProtectSystem= is expected to be one of the root units, have User=%q", u.name, got["User"])
+			}
+			for _, k := range []string{"ProtectKernelTunables", "ProtectControlGroups", "MountAPIVFS", "ReadOnlyPaths", "CapabilityBoundingSet"} {
+				if _, ok := got[k]; ok {
+					t.Errorf("%s: %s= without ProtectSystem=: review it against INS-45", u.name, k)
+				}
+			}
+			continue
+		}
+		sandboxed++
+		if got["ProtectSystem"][0] != "strict" {
+			t.Errorf("%s: ProtectSystem=%s, want strict", u.name, got["ProtectSystem"][0])
+		}
+		if len(got["ReadOnlyPaths"]) != 1 || got["ReadOnlyPaths"][0] != "/run" {
+			t.Errorf("%s: want exactly ReadOnlyPaths=/run (INS-45), have %q", u.name, got["ReadOnlyPaths"])
+		}
+		if strings.Count(u.text, "\n# ReadOnlyPaths=/run (INS-45): ProtectKernelTunables= and ProtectControlGroups=\n# imply MountAPIVFS=, which keeps /run writable under ProtectSystem=strict.\n") != 1 {
+			t.Errorf("%s: the INS-45 comment is missing or repeated", u.name)
+		}
+		if _, ok := got["RuntimeDirectory"]; ok {
+			t.Errorf("%s: RuntimeDirectory= below the read-only /run: review it against INS-45", u.name)
+		}
+		for _, k := range []string{"ReadWritePaths", "BindPaths"} {
+			for _, v := range got[k] {
+				for _, f := range strings.Fields(v) {
+					f = strings.TrimLeft(f, "-+")
+					for _, side := range strings.Split(f, ":") {
+						if side == "/run" || strings.HasPrefix(side, "/run/") {
+							t.Errorf("%s: %s=%s is below /run: review it against INS-45", u.name, k, v)
+						}
+					}
+				}
+			}
+		}
+	}
+	// Three node unit shapes and the two packaged units.
+	if sandboxed != 5 {
+		t.Fatalf("%d sandboxed units, want 5", sandboxed)
 	}
 }

@@ -53,6 +53,7 @@ const (
 	ins42FdpassAddr  = "SHAPEBOX_INS42_FDPASS_ADDR"
 	ins42SelfPath    = "SHAPEBOX_INS42_SELF"
 	ins45RunSocket   = "SHAPEBOX_INS45_RUN_SOCKET"
+	ins45RunCreate   = "SHAPEBOX_INS45_RUN_CREATE"
 )
 
 // ins42NonSandboxKeys are the [Service] keys not passed to systemd-run: the
