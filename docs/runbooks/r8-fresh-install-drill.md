@@ -5,8 +5,10 @@ Status: **drilled twice.** The first drill (10 and 11 December 2026,
 product bug (P1), and the teardown tool refused twice (P2, P3). The second drill (11 December 2026,
 [report](../reports/r8-fresh-install-drill-2026-12-11.md)) ran this page on a release with the
 fixes and **passed** every step as written, with clean sweeps; its runbook findings are applied
-below. In both drills no old on-host name was found. This page credits no register row and changes
-no task status.
+below. A third run (11 December 2026, [P4 confirmation](../reports/r8-p4-confirmation-2026-12-11.md))
+ran this page on a release with #1044 and **passed**: step 10 reached plan, check, apply, verify
+and the reinstall on an enrolled node that had qualified and run a machine. In all three runs no
+old on-host name was found. This page credits no register row and changes no task status.
 
 **The release under test must contain these PRs.** Check the commit before step 1
 (`git merge-base --is-ancestor <sha> HEAD` for each merge commit):
@@ -17,7 +19,7 @@ no task status.
 | [#1037](https://github.com/Shapehost/shapebox/pull/1037) (merged, CKP-119) | P2: a never-enrolled install whose helper created `workspace/qualification` can be torn down | a failed install with a smoke profile is `planned_not_applicable` |
 | [#1038](https://github.com/Shapehost/shapebox/pull/1038) (merged, INS-42) | P1: the node unit no longer sets `RestrictSUIDSGID=yes`, which made every `openat2` fail with `ENOSYS` | the node agent cannot start, and `service-apply` fails |
 | [#1040](https://github.com/Shapehost/shapebox/pull/1040) (merged, INS-43) | P3: the install plan records the boot ID and the data filesystem's UUID, so the mount ID is compared only within one boot | after the reboot of step 8, `teardown-plan` is refused with `host_changed` |
-| [#1044](https://github.com/Shapehost/shapebox/pull/1044) (CKP-120) | P4: an enrolled node that qualified or ran a machine is attributed without an inventory request (`drain_verified_retained`), so step 10 reaches apply, verify and the reinstall | step 10 ends at `inventory_request_required` on the workspace, and a reinstall is refused (the pre-fix case in step 10) |
+| [#1044](https://github.com/Shapehost/shapebox/pull/1044) (merged, CKP-120) | P4: an enrolled node that qualified or ran a machine is attributed without an inventory request (`drain_verified_retained`), so step 10 reaches apply, verify and the reinstall | step 10 ends at `inventory_request_required` on the workspace, and a reinstall is refused (the pre-fix case in step 10) |
 
 Do not run the drill on a release that lacks one of them. Do not stand in for a fix with a
 drop-in or another hand change: the first drill's pass B did that with approval, and its results
@@ -745,8 +747,9 @@ shapebox user node-maintenance-set "${connection[@]}" --node "$NODE_ID" --from a
 
 Expected: a node ID, then `"mode":"cordoned"`. A node that never had a capacity
 set (`node-capacity-set`) has no capacity row, and the transition answers `API
-request rejected: conflict` (`internal/machines/node_maintenance_mode.go`). Such a
-node cannot take a placement anyway; record the answer and go on. Then, as root
+request rejected: conflict (reason: node_capacity_unset)` with a sentence saying
+why (`internal/machines/node_maintenance_mode.go`). Such a node cannot take a
+placement anyway; record the answer and go on. Then, as root
 on the VM:
 
 ```sh
@@ -897,7 +900,12 @@ Expected:
   /root/workspace-before.txt -` prints nothing.
 
 Then the reinstall the P4 fix makes possible. Make a new enrollment ticket for the
-same node configuration (step 5), then:
+same node configuration (step 5). The teardown archived `DATA/service-agent`, so the
+new node agent has no identity and must redeem a ticket, and the new ticket reserves a
+**new node ID**. Write that ID into `expected_node_id` in `node.json` and `node_id` in
+`runtime-trust.json` ([install](../operator/install.md#trust-bootstrap-for-a-node) names both
+fields), and replace the input ticket file.
+Then:
 
 ```sh
 /opt/shapebox/bin/shapebox node service-plan --config /etc/shapebox-input/services.json --output /root/service-plan-reinstall.json
@@ -906,8 +914,18 @@ same node configuration (step 5), then:
 
 Expected: the apply succeeds and does not answer `split service installation
 requires explicit recovery` (the install journal is archived), and the helper and
-node start over the retained workspace. A refusal is a finding: record it. Stop
-both units again before the control-plane removal. This reinstall row covers a workspace whose owners are
+node start over the retained workspace. A refusal is a finding: record it. Wait
+until `shapebox user nodes` lists the new node ID `Ready` with smoke and policy
+`true` (about 24 s after the apply started in the P4 confirmation run). The old node
+record stays listed: it is cordoned and not revoked, because teardown does not touch
+the control plane (`cp_unverified`). It also stays `Ready` until its last heartbeat is
+2 minutes old (the `node_inventory` view). The old identity will not return, so revoke
+it with `shapebox user node-revoke --node OLD --confirm OLD --reason decommission`
+([nodes](../operator/nodes.md#revocation)). Expected: `204`, and the old node is listed
+`Revoked`. Not yet drilled. The helper's new qualification adds operation, receipt,
+provenance and network records to the retained workspace, so the `diff` above
+holds only before the reinstall. Stop both units again before the control-plane
+removal. This reinstall row covers a workspace whose owners are
 all completed deletes. A reinstall over a `loss_accepted` workspace (a stopped
 machine with its route and disks still on the host) is not covered by this drill:
 the installer's drain verifier accepts a cleanup-verified stopped owner, but what

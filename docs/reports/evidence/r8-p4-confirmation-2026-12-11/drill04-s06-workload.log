@@ -1,0 +1,46 @@
+## step 6 workload 2026-12-11T15:43:17Z
+project ca8eda754dfd8af308f8788bf238e4a8 node 4fd065647a132fb43c5a7b18d36b1415
+{"applied":true}
+ capacity rc=0
+{"applied":true}
+ quota rc=0
+template rc=0
+template 43dc0a23318a64e617390183c70d57fd drill-linux-minimal restricted_ipv4_egress
+listed 43dc0a23318a64e617390183c70d57fd None
+create rc=0
+machine 71f57a81b396eb25d45389a610500b81 desired running op b65ade5cab102e622dedfc131becf4d6
+watch rc=0
+5d770f3a0d89f30cb15b86f3c3798cd9b0f73a",
+      "runtime_profile": {
+        "disk_mib": 3072,
+        "memory_mib": 512,
+        "overhead_mib": 512,
+        "pids_max": 64,
+        "snapshot_mib": 512,
+        "vcpus": 1,
+        "version": 1
+      },
+      "runtime_profile_sha256": "0881026eb8e87a5595f6368f9b9a7d19bbda69e117e38999cdffbd4535ac44c1",
+      "scope": "persistent_linux_runtime",
+      "started_at": "2026-12-11T15:43:44.339930839Z",
+      "state": "running",
+      "version": 1
+    }
+  },
+  "ProjectID": "ca8eda754dfd8af308f8788bf238e4a8",
+  "Revision": 2,
+  "Status": "succeeded"
+}
+
+machine 71f57a81b396eb25d45389a610500b81 desired running observed running generation 1
+## host objects while running 2026-12-11T15:43:57Z
+    link/ether <mac> brd <mac> promiscuity 0  allmulti 0 minmtu 68 maxmtu 65535 addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535 tso_max_size 65536 tso_max_segs 65535 gro_max_size 65536 parentbus virtio parentdev virtio0 
+6: acpob65ade5cab@if5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000
+    link/ether <mac> brd <mac> link-netns ac-persistent-b65ade5cab102e622dedfc131becf4d6 promiscuity 0  allmulti 0 minmtu 68 maxmtu 65535 
+    veth addrgenmode eui64 numtxqueues 8 numrxqueues 8 gso_max_size 65536 gso_max_segs 65535 tso_max_size 524280 tso_max_segs 65535 gro_max_size 65536 
+    alias shapebox:b65ade5cab102e622dedfc131becf4d6
+-rw------- 1 root shapebox 0 Dec 11 15:42 /run/shapebox-fleet-identity.lock
+-rw------- 1 root shapebox 0 Dec 11 15:42 /run/shapebox-helper-network.lock
+ac-persistent-b65ade5cab102e622dedfc131becf4d6 (id: 0)
+/sys/fs/cgroup/system.slice/shapebox-helper.service/persistent/b65ade5cab102e622dedfc131becf4d6
+200000   0::/system.slice/shapebox-helper.service/persistent/b65ade5cab102e622dedfc131becf4d6       firecracker

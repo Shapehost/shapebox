@@ -31,7 +31,9 @@ under Q1, including the empty qualification lane of a never-enrolled install, se
 [plan](node-teardown-plan.md#a-never-enrolled-install-whose-helper-started), and the
 history of a node that qualified or ran machines, see
 [plan](node-teardown-plan.md#a-node-that-qualified-or-ran-machines)), or call
-the control plane (T5).
+the control plane (T5). Teardown does not touch the control plane: for an enrolled
+node that will not return, revoke its identity afterwards
+([nodes](nodes.md#revocation)).
 
 After apply the host can be installed again in place: the install journal and every
 installation path are archived, so a fresh `service-plan` + `service-apply` no

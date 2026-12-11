@@ -521,27 +521,17 @@ var errDataBoundary = errors.New("data directory must be root-owned with mode 07
 
 // dataBoundary reports whether info (from Lstat) is the private boundary
 // below which the node agent keeps its state: a directory, not a symlink,
-// owned by uid and with mode exactly 0700 (INS-42). Both node units omit
-// RestrictSUIDSGID= (systemd's filter for it fails every openat2), so a node
-// agent can leave a set-user-ID file in its state directory: as UID 61002
-// under the split services, as root under the inventory agent. Only this
-// boundary keeps other accounts from reaching such a file. The agent owns its
-// state directory and can change that directory's mode, so the installers
-// enforce the boundary on DATA, which the agent cannot write.
+// owned by uid and with mode exactly 0700 (INS-42). The node unit omits
+// RestrictSUIDSGID= (systemd's filter for it fails every openat2), so the
+// node agent can leave a set-user-ID file (for its own UID/GID 61002) in its
+// state directory. Only this boundary keeps other accounts from reaching such
+// a file by path. The agent owns its state directory and can change that
+// directory's mode, so preflight and service-plan enforce the boundary on
+// DATA, which the agent cannot write.
 func dataBoundary(info os.FileInfo, uid uint32) error {
 	o, ok := owner(info)
 	if !ok || o != uid || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 {
 		return errDataBoundary
 	}
 	return nil
-}
-
-// requireDataBoundary checks path, the configured data directory, without
-// following a final symlink.
-func requireDataBoundary(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	return dataBoundary(info, 0)
 }

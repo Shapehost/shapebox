@@ -1,0 +1,77 @@
+## step 10 check, apply, verify 2026-12-11T15:47:16Z
+plan_sha256 ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8
+{
+  "status": "checked",
+  "plan_sha256": "ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8",
+  "cp": "cp_unverified",
+  "use": "lab_drill",
+  "scope": "drained_archive_t3_lab_only"
+}
+check rc=0
+## apply 2026-12-11T15:47:16Z
+{
+  "status": "applied",
+  "plan_sha256": "ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8",
+  "receipt": "/var/lib/shapebox/service-teardown/ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8/receipt.json",
+  "receipt_digest": "bd327fa5d7f18b8b0e4351ca8e5410612aa43da439d86efab38b39c41cad71ad",
+  "archived": 11,
+  "steps": 20,
+  "forwarding": "rolled_back",
+  "cp": "cp_unverified",
+  "use": "lab_drill",
+  "scope": "drained_archive_t3_lab_only"
+}
+apply rc=0
+## verify 2026-12-11T15:47:18Z
+{
+  "status": "verified",
+  "checked": 19,
+  "problems": []
+}
+verify rc=0
+## anchors
+/etc/.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8
+/opt/.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8
+/var/lib/.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8
+/var/lib/shapebox/.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8
+/etc/.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8: .owner.json 009-shapebox-services 010-shapebox-helper.service 011-shapebox-node.service 012-shapebox-helper.service 013-shapebox-network.service 014-shapebox-node.service 
+/opt/.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8: .owner.json 015-shapebox-services 
+/var/lib/.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8: .owner.json 016-shapebox-node 
+/var/lib/shapebox/.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8: .owner.json 017-service-agent 018-service-network 019-service-install 
+{"version":1,"kind":"shapebox-node-teardown-anchor","plan_sha256":"ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8","root":"/etc"}
+
+"kind": "shapebox-node-teardown-receipt"
+"kind": "unit_stop"
+"kind": "unit_stop"
+"kind": "reset_failed"
+"kind": "reset_failed"
+"kind": "verify_stopped"
+"kind": "forwarding_rollback"
+"kind": "unit_stop_oneshot"
+"kind": "reset_failed"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "archive"
+"kind": "daemon_reload"
+receipt steps: {'unit_stop': 2, 'reset_failed': 3, 'verify_stopped': 1, 'forwarding_rollback': 1, 'unit_stop_oneshot': 1, 'archive': 11, 'daemon_reload': 1}
+## units and paths
+ls: cannot access '/etc/shapebox-services': No such file or directory
+ls: cannot access '/opt/shapebox-services': No such file or directory
+ls: cannot access '/var/lib/shapebox-node': No such file or directory
+ls: cannot access '/run/shapebox-helper': No such file or directory
+shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin
+## workspace unchanged (diff must be empty)
+diff rc=0
+.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8
+drill-inputs
+service-teardown
+workspace
+ls: cannot access '/var/lib/shapebox/service-install': No such file or directory

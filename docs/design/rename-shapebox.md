@@ -255,12 +255,12 @@ on-host names), all of them change in one release, R8, with no shims.
 
 | Surface | Today (examples) | Proposed | Where | Notes |
 |---|---|---|---|---|
-| Node units | `agents-cloud-node.service`, `agents-cloud-helper.service`, `agents-cloud-network.service` | `shapebox-node.service`, `shapebox-helper.service`, `shapebox-network.service` | `internal/installer/service.go:16`, `internal/serviceinstall` | The helper unit name is also the delegated cgroup root (`internal/hostruntime/cgroup.go:3`) and appears in `scripts/ci/privileged-transition-guard.sh` |
+| Node units | `agents-cloud-node.service`, `agents-cloud-helper.service`, `agents-cloud-network.service` | `shapebox-node.service`, `shapebox-helper.service`, `shapebox-network.service` | `internal/serviceinstall/plan.go:28`, `internal/serviceinstall` | The helper unit name is also the delegated cgroup root (`internal/hostruntime/cgroup.go:3`) and appears in `scripts/ci/privileged-transition-guard.sh` |
 | CP units | `agents-cloud-control-plane.service`, `-backup.service`, `-backup.timer` | `shapebox-control-plane…` | `packaging/systemd/` | Shipped in the archive (§4.3.2) |
 | Node paths | `/opt/agents-cloud-node`, `/etc/agents-cloud-node`, `/var/lib/agents-cloud-node`, `/var/lib/agents-cloud-helper`, `/run/agents-cloud-helper` | `/opt/shapebox-node`, … | `internal/installer`, `internal/serviceinstall`, `internal/hostruntime` | Listed in `docs/security/host-path-inventory.md`; the hostpath guards check them |
 | Service paths | `/etc/agents-cloud-services`, `/opt/agents-cloud-services` | `/etc/shapebox-services`, `/opt/shapebox-services` | `internal/serviceinstall`, `internal/installer` | |
 | CP paths | `/opt/agents-cloud`, `/etc/agents-cloud`, `/var/lib/agents-cloud-backup`, `/run/agents-cloud` | `/opt/shapebox`, `/etc/shapebox`, … | `packaging/`, compose | |
-| Lock and marker files | `/run/agents-cloud-helper-network.lock`, `/run/agents-cloud-fleet-identity.lock`, `.agents-cloud-owner` | `shapebox-…` | `internal/installer/apply.go:436`, `internal/hostruntime` | |
+| Lock and marker files | `/run/agents-cloud-helper-network.lock`, `/run/agents-cloud-fleet-identity.lock`, `.agents-cloud-owner` | `shapebox-…` | the removed inventory-agent installer (INS-44), `internal/hostruntime` | |
 | Credentials directory | `/run/credentials/agents-cloud-node.service` | follows the unit name | `internal/nodeclient/credentials.go:9` | Derived by systemd |
 | Accounts | `agents-cloud-cp` (61003); helper and runtime accounts are numeric (61001, 61002) | `shapebox-cp` | `packaging/sysusers.d/` | The numeric IDs stay |
 | Metrics | about 150 `agents_cloud_*` metric names | `shapebox_*` | `cmd/control-plane/metrics.go:106`, `cmd/node-agent`, `internal/cprecovery` | Plus 3 alert files, their promtool tests, 3 Grafana dashboards, 68 distinct `AgentsCloud*` names (alerts and their anchors) and their runbook anchors (`docs/runbooks/alerts.md`). Done as R7, before R8 |

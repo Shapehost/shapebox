@@ -1,0 +1,48 @@
+## step 10 decision and plan 2026-12-11T15:47:13Z
+root:root 600
+plan rc=0
+{
+  "status": "planned",
+  "output": "/root/teardown-plan.json",
+  "plan_sha256": "ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8",
+  "digest": "cad2f52ba8a7d9d8d2f39e23738e3d6f89da849a086fdf60e8f6b158143faca8",
+  "applicable": true,
+  "shape": "complete",
+  "enrollment": "enrolled",
+  "objects": 47,
+  "actions": 20,
+  "unattributed": 0,
+  "cp_binding": "decision_record",
+  "scope": "drained_archive_t3_lab_only"
+}
+## runbook extraction
+shapebox-node-teardown-plan True decision_record
+/var/lib/shapebox/workspace drain_verified_retained retain drain verifier passed; every path in a family the inventory reader accepts; retained in place without an inventory request: owners 1 (completed deletes 1, loss accepted 0); qualification lane present; qualification provenance present; tree sha256 afd584e4b80d1a5ce226cdbc3aa9f4827c4fc38e5c001c1e7332941bbe0bbc0c
+/var/lib/shapebox/workspace/qualification drain_verified_retained retain enrolled node: qualification lane (operations and runs only, runs empty) retained in place; drain verifier passed; retained with the workspace (Q1)
+/var/lib/shapebox/workspace/qualification-provenance drain_verified_retained retain enrolled node: qualification provenance captures retained in place; drain verifier passed; retained with the workspace (Q1)
+retained: ['/var/lib/shapebox/workspace', 'account:shapebox:61002']
+refused: None
+unattributed: []
+## workspace layout (names only, ids masked)
+      1 /var/lib/shapebox/workspace
+      1 /var/lib/shapebox/workspace/fleet
+      1 /var/lib/shapebox/workspace/fleet/<id>
+      1 /var/lib/shapebox/workspace/fleet/<id>.json
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-deletions
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-disks
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-ownership
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-shutdown
+      1 /var/lib/shapebox/workspace/persistent-network
+      3 /var/lib/shapebox/workspace/persistent-network/<id>.active.json
+      3 /var/lib/shapebox/workspace/persistent-network/<id>.intent.json
+      3 /var/lib/shapebox/workspace/persistent-network/<id>.released.json
+      1 /var/lib/shapebox/workspace/qualification
+      1 /var/lib/shapebox/workspace/qualification-provenance
+      2 /var/lib/shapebox/workspace/qualification-provenance/<id>.accepted.json
+      2 /var/lib/shapebox/workspace/qualification-provenance/<id>.capture.json
+      1 /var/lib/shapebox/workspace/qualification/operations
+      2 /var/lib/shapebox/workspace/qualification/operations/<id>.intent.json
+      2 /var/lib/shapebox/workspace/qualification/operations/<id>.receipt.json
+      1 /var/lib/shapebox/workspace/qualification/runs
+      1 /var/lib/shapebox/workspace/runtime-base-profile.json

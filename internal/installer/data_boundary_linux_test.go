@@ -11,12 +11,12 @@ import (
 	"testing"
 )
 
-// INS-42: the node units omit RestrictSUIDSGID= (systemd's filter for it
-// fails every openat2), so the inventory agent, which runs as root, can leave
-// a set-user-ID-root file below DATA/node-agent. DATA root 0700 keeps other
-// accounts from reaching it by path, so preflight and both apply checks
-// enforce it instead of advising it. It does not stop the agent from passing
-// an open descriptor; NoExecPaths=/ in the unit covers that.
+// INS-42: the node unit omits RestrictSUIDSGID= (systemd's filter for it
+// fails every openat2), so the node agent can leave a set-user-ID file below
+// its state directory. DATA root 0700 keeps other accounts from reaching it
+// by path, so preflight enforces it instead of advising it (service-plan
+// checks it again). It does not stop the agent from passing an open
+// descriptor; NoExecPaths=/ in the unit covers that.
 
 func boundaryDir(t *testing.T, mode os.FileMode) string {
 	t.Helper()
@@ -65,26 +65,6 @@ func TestDataBoundaryRequiresExactly0700(t *testing.T) {
 	}
 	if info, _ = os.Lstat(file); dataBoundary(info, uid) == nil {
 		t.Error("regular file accepted")
-	}
-}
-
-// requireDataBoundary is the apply-time check (Apply and, under the lock,
-// applyWithRoots): it demands root ownership.
-func TestRequireDataBoundaryAtApply(t *testing.T) {
-	for _, mode := range []os.FileMode{0755, 0750, 0711} {
-		if e := requireDataBoundary(boundaryDir(t, mode)); e == nil {
-			t.Errorf("apply accepted DATA mode %#o", mode)
-		}
-	}
-	if e := requireDataBoundary(filepath.Join(t.TempDir(), "missing")); e == nil {
-		t.Error("missing DATA accepted")
-	}
-	e := requireDataBoundary(boundaryDir(t, 0700))
-	if os.Geteuid() == 0 && e != nil {
-		t.Errorf("apply refused a root 0700 DATA: %v", e)
-	}
-	if os.Geteuid() != 0 && e == nil {
-		t.Error("apply accepted a DATA not owned by root")
 	}
 }
 

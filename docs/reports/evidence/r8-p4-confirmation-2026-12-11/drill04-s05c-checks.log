@@ -1,0 +1,34 @@
+## step 5 checks 2026-12-11T15:42:52Z
+Description=Shapebox owned IPv4 forwarding preparation
+ActiveState=active
+UnitFileState=static
+
+Description=Shapebox privileged local helper
+ActiveState=active
+UnitFileState=enabled
+
+Description=Shapebox unprivileged inventory agent
+ActiveState=active
+UnitFileState=enabled
+ControlGroup=/system.slice/shapebox-helper.service
+persistent
+smoke
+supervisor
+srw-rw---- 1 root shapebox 0 Dec 11 15:42 /run/shapebox-helper/helper.sock
+node-ca.pem
+node.json
+server-ca.pem
+ticket
+drwx------ 2 root root 4096 Dec 11 15:42 /var/lib/shapebox-node
+0
+NRestarts=0
+User=61002
+RestrictSUIDSGID=no
+BindPaths=/var/lib/shapebox/service-agent:/var/lib/shapebox-node:rbind
+shapebox shapebox
+ls: cannot access '/etc/systemd/system/shapebox-node.service.d': No such file or directory
+/etc/systemd/system/shapebox-control-plane.service.d
+0
+## nodes
+4fd065647a132fb43c5a7b18d36b1415 lab Validating smoke False policy False
+4fd065647a132fb43c5a7b18d36b1415
