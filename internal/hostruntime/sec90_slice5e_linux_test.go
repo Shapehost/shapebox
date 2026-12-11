@@ -993,8 +993,9 @@ func TestSEC90Slice5eChecksPinnedDirectories(t *testing.T) {
 }
 
 // SEC-90 slice 5e: a journal that appears between the operation's read
-// (missing) and its mkdirat (EEXIST) passes the same checks as one that was
-// there all along: trusted's, as the path form checked it after its mkdir.
+// (missing) and its mkdirat (EEXIST), or one the operation read whose mode
+// or owner changes there, passes the same checks as one that was there all
+// along: trusted's, as the path form checked it after its mkdir.
 // The directory is planted inside the operation's mkdir with each mode or
 // owner; the product and its path form give the same answer and leave the
 // same tree, and the refused modes refuse.
@@ -1005,16 +1006,30 @@ func TestSEC90Slice5eChecksJournalCreatedConcurrently(t *testing.T) {
 	rows := []struct {
 		name, label string
 		build       func(t *testing.T, path bool) (*sec90Import, string, func() error)
+		// existing: the journal was there when the operation read it; its
+		// mode or owner changes inside the mkdir (EEXIST), and the check
+		// after the mkdir must see it.
+		existing bool
 	}{
 		{"allocation", "publication-import-allocation-dir", func(t *testing.T, path bool) (*sec90Import, string, func() error) {
 			x := newSEC90Import(t, sec90ImportRoute, path)
 			x.mkdirs(t, x.abortsDir())
 			return x, x.allocationDir(), x.begin
-		}},
+		}, false},
 		{"aborts", "publication-import-aborts-dir", func(t *testing.T, path bool) (*sec90Import, string, func() error) {
 			x := newSEC90Import(t, sec90ImportNone, path)
 			return x, x.abortsDir(), x.abort
-		}},
+		}, false},
+		{"allocation-existing", "publication-import-allocation-dir", func(t *testing.T, path bool) (*sec90Import, string, func() error) {
+			x := newSEC90Import(t, sec90ImportRoute, path)
+			x.mkdirs(t, x.abortsDir(), x.allocationDir())
+			return x, x.allocationDir(), x.begin
+		}, true},
+		{"aborts-existing", "publication-import-aborts-dir", func(t *testing.T, path bool) (*sec90Import, string, func() error) {
+			x := newSEC90Import(t, sec90ImportNone, path)
+			x.mkdirs(t, x.abortsDir())
+			return x, x.abortsDir(), x.abort
+		}, true},
 	}
 	for _, row := range rows {
 		for _, c := range sec90ImportModes {
@@ -1027,8 +1042,10 @@ func TestSEC90Slice5eChecksJournalCreatedConcurrently(t *testing.T) {
 					durableHook = func(op durableOp) error {
 						if op.Kind == "mkdir" && op.Label == row.label && !op.Done && !planted {
 							planted = true
-							if err := os.Mkdir(dir, 0o700); err != nil {
-								t.Error(err)
+							if !row.existing {
+								if err := os.Mkdir(dir, 0o700); err != nil {
+									t.Error(err)
+								}
 							}
 							if err := os.Chown(dir, c.owner, c.owner); err != nil {
 								t.Error(err)
