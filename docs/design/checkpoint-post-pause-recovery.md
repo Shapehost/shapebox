@@ -165,7 +165,7 @@ disk, and it is already treated as a fence.
 ### 1.4 Facts the design relies on
 
 - **The VMM dies with the helper.** The helper unit sets `Delegate=cpu memory pids` and no
-  `KillMode`, so the default `control-group` applies (`internal/serviceinstall/units.go:64-85`).
+  `KillMode`, so the default `control-group` applies (`internal/serviceinstall/units.go:65-86`).
   Every installation renders the helper from that one template, which also sets
   `OOMPolicy=continue` (INS-37). The forwarding, publication and memory-limit options add
   `Requires=`, credentials and `MemoryMax=`, never a `KillMode` (`:84-94`). So it holds for the M3 unit and for the M5 unit, whose installer output is
@@ -731,7 +731,7 @@ The questions as they were asked:
 - **Q2.** The guest resumes with a clock jump, and the length of the pause is known. Its network
   sessions may have timed out. Should the failed suspend operation carry a tenant-visible reason, or a
   separate event?
-- **Q3.** The helper unit delegates only `cpu memory pids` (`internal/serviceinstall/units.go:72`),
+- **Q3.** The helper unit delegates only `cpu memory pids` (`internal/serviceinstall/units.go:73`),
   so `io.max` needs the override. The limit may well not hold: `io.max` throttles block I/O, and
   Firecracker's buffered writes land in the page cache first; they are held back only through cgroup
   v2 writeback dirty throttling, which needs the `memory` and `io` controllers on the same cgroup, and

@@ -45,6 +45,7 @@ ProtectControlGroups=yes
 ` + nodeUnitOpenat2Note + `
 NoExecPaths=/ /var/lib/shapebox-node /tmp /var/tmp -/dev/shm -/dev/hugepages -/dev/mqueue
 ExecPaths=BINARY
+BindReadOnlyPaths=BINARY
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -147,10 +148,12 @@ func helperMemoryLimit(p Plan) (uint64, bool) {
 //     is AppArmor), NoNewPrivileges=yes makes systemd mount the namespace
 //     nosuid, and the kernel ignores set-ID bits on another mount
 //     namespace's mounts. ExecPaths= keeps the agent's own binary
-//     executable (a read-write single-file bind mount; the root 0555 binary
-//     is not writable by UID 61002); the agent's run command executes
-//     nothing else, and the release binary is static (CGO_ENABLED=0), so it
-//     needs no loader from a noexec mount.
+//     executable; alone it makes a read-write bind mount of that file, so
+//     BindReadOnlyPaths= on the same file keeps it read-only (the root 0555
+//     binary is not UID 61002's to change in any case; the inventory unit,
+//     whose root agent owns it, needs this). The agent's run command
+//     executes nothing else, and the release binary is static
+//     (CGO_ENABLED=0), so it needs no loader from a noexec mount.
 //
 // TestNodeAgentUnitsAllowOpenat2, TestNodeAgentUnitsKeepOtherHardening and
 // the real-systemd tests in unit_openat2_systemd_linux_test.go keep this.

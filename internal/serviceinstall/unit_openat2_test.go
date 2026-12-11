@@ -164,7 +164,8 @@ func unitBinaryOpenat2Lookup(t *testing.T, u shippedUnit) string {
 // absent. In its place both units forbid executing anything but the agent's
 // own binary (NoExecPaths= / and every writable mount, ExecPaths= the
 // ExecStart executable), so a set-ID file the agent writes cannot be
-// executed, even through a passed descriptor.
+// executed, even through a passed descriptor; BindReadOnlyPaths= keeps that
+// one exec mount read-only.
 func TestNodeAgentUnitsKeepOtherHardening(t *testing.T) {
 	want := map[string]string{
 		"UMask": "0077", "NoNewPrivileges": "yes", "ProtectSystem": "strict", "ProtectHome": "yes",
@@ -195,8 +196,8 @@ func TestNodeAgentUnitsKeepOtherHardening(t *testing.T) {
 			t.Fatalf("%s: want one ReadWritePaths=, have %q", u.name, got["ReadWritePaths"])
 		}
 		noexec := nodeUnitNoExecPaths(got["ReadWritePaths"][0])
-		if len(got["NoExecPaths"]) != 1 || got["NoExecPaths"][0] != noexec || len(got["ExecPaths"]) != 1 || got["ExecPaths"][0] != exec {
-			t.Errorf("%s: want exactly NoExecPaths=%s and ExecPaths=%s, have %q and %q", u.name, noexec, exec, got["NoExecPaths"], got["ExecPaths"])
+		if len(got["NoExecPaths"]) != 1 || got["NoExecPaths"][0] != noexec || len(got["ExecPaths"]) != 1 || got["ExecPaths"][0] != exec || len(got["BindReadOnlyPaths"]) != 1 || got["BindReadOnlyPaths"][0] != exec {
+			t.Errorf("%s: want exactly NoExecPaths=%s, ExecPaths=%s and BindReadOnlyPaths=%s, have %q, %q and %q", u.name, noexec, exec, exec, got["NoExecPaths"], got["ExecPaths"], got["BindReadOnlyPaths"])
 		}
 		if strings.Count(u.text, "\n# RestrictSUIDSGID= is deliberately absent (INS-42)") != 1 {
 			t.Errorf("%s lost its INS-42 comment", u.name)
@@ -217,7 +218,7 @@ func nodeUnitNoExecPaths(state string) string {
 // ins42NodeUnitLines is what INS-42 put where a split-service node unit had
 // RestrictSUIDSGID=yes: the comment and the exec restriction to binary.
 func ins42NodeUnitLines(binary string) string {
-	return "\n" + nodeUnitOpenat2Note + "\nNoExecPaths=" + nodeUnitNoExecPaths("/var/lib/shapebox-node") + "\nExecPaths=" + binary + "\n"
+	return "\n" + nodeUnitOpenat2Note + "\nNoExecPaths=" + nodeUnitNoExecPaths("/var/lib/shapebox-node") + "\nExecPaths=" + binary + "\nBindReadOnlyPaths=" + binary + "\n"
 }
 
 // preINS42NodeUnit is a split-service node unit as installers before INS-42

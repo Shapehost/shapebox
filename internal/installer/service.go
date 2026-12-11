@@ -70,6 +70,7 @@ ProtectControlGroups=yes
 ` + nodeUnitOpenat2Note + `
 NoExecPaths=/ DATA_PATH/node-agent /tmp /var/tmp -/dev/shm -/dev/hugepages -/dev/mqueue
 ExecPaths=/opt/shapebox-node/releases/AGENT_SHA/node-agent
+BindReadOnlyPaths=/opt/shapebox-node/releases/AGENT_SHA/node-agent
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -215,8 +216,11 @@ func safeUnitPath(path string) bool {
 //     makes systemd mount the namespace nosuid, and the kernel ignores set-ID
 //     bits on another mount namespace's mounts. ExecPaths= keeps the agent's
 //     own (static) binary executable; its run command executes nothing else.
-//     That ExecPaths= bind mount is read-write; the running binary cannot be
-//     opened for writing (ETXTBSY).
+//     ExecPaths= alone makes a read-write bind mount of that file, and the
+//     agent owns the root 0555 binary: it could chmod it, re-execute itself
+//     from a memfd and rewrite the release binary for the next restart.
+//     BindReadOnlyPaths= on the same file keeps it executable and read-only
+//     (chmod and write get EROFS).
 const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
 # a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
 # its state only with openat2 (SEC-86). The agent runs as root, so it could

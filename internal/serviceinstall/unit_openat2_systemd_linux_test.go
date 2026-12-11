@@ -3,6 +3,7 @@
 package serviceinstall
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -40,6 +41,11 @@ import (
 // container whose command installs systemd and execs /lib/systemd/systemd.
 // The fixture must provide the accounts the units run as: UID/GID 61002 (as
 // service-apply requires) and the packaged units' shapebox-cp.
+//
+// Build the test binary static (CGO_ENABLED=0 go test -c), as releases build
+// node-agent: the probe runs at each node unit's ExecStart path, and with
+// NoExecPaths=/ a dynamically linked probe cannot load its interpreter, so
+// every node-unit case fails with 203/EXEC.
 
 const (
 	systemdUnitsEnv  = "SHAPEBOX_TEST_SYSTEMD_UNITS"
@@ -47,6 +53,7 @@ const (
 	ins42ProbeWrite  = "SHAPEBOX_INS42_OPENAT2_WRITE_DIR"
 	ins42ProbeMarker = "INS42-PROBE "
 	ins42FdpassAddr  = "SHAPEBOX_INS42_FDPASS_ADDR"
+	ins42SelfPath    = "SHAPEBOX_INS42_SELF"
 )
 
 // ins42NonSandboxKeys are the [Service] keys not passed to systemd-run: the
@@ -84,6 +91,10 @@ func TestINS42Openat2Probe(t *testing.T) {
 		ins42Recv()
 	case "mounts":
 		ins42Mounts()
+	case "selfwrite2":
+		ins42SelfWrite("after-memfd", os.Getenv(ins42SelfPath))
+		fmt.Printf("%smounts done\n", ins42ProbeMarker)
+		os.Exit(0)
 	default:
 		t.Skip("probe only, run by the INS-42 systemd tests")
 	}
@@ -200,21 +211,45 @@ func ins42Mounts() {
 			fmt.Printf("%swritable-exec %s %s\n", ins42ProbeMarker, point, top[point])
 		}
 	}
-	// The agent's own binary: the one exec mount. systemd makes ExecPaths= a
-	// fresh single-file bind mount, read-write (ReadOnlyPaths= on the same
-	// path would override ExecPaths= and stop the agent starting), so its
-	// open for writing must still be refused: EACCES for the split agent (a
-	// root 0555 file), ETXTBSY for the root inventory agent while it runs.
+	// The agent's own binary, installed root 0555 as in production: the
+	// agent must not be able to make it writable or write it, also after
+	// re-executing itself from a memfd (so the binary is no longer busy).
 	self, _ := os.Readlink("/proc/self/exe")
-	fd, e := unix.Open(self, unix.O_WRONLY|unix.O_CLOEXEC, 0)
-	if e == nil {
-		unix.Close(fd)
-		fmt.Printf("%sself-write ok\n", ins42ProbeMarker)
-	} else {
-		fmt.Printf("%sself-write %s\n", ins42ProbeMarker, unix.ErrnoName(e.(unix.Errno)))
+	ins42SelfWrite("running", self)
+	content, e := os.ReadFile(self)
+	if e != nil {
+		fmt.Printf("%sself-write after-memfd read %v\n", ins42ProbeMarker, e)
+		fmt.Printf("%smounts done\n", ins42ProbeMarker)
+		os.Exit(0)
 	}
+	mfd, e := unix.MemfdCreate("ins42-self", 0)
+	if e == nil {
+		_, e = unix.Write(mfd, content)
+	}
+	if e == nil {
+		env := []string{ins42ProbeEnv + "=selfwrite2", ins42SelfPath + "=" + self}
+		e = unix.Exec(fmt.Sprintf("/proc/self/fd/%d", mfd), []string{self, "-test.run=^TestINS42Openat2Probe$"}, env)
+	}
+	fmt.Printf("%sself-write after-memfd reexec %v\n", ins42ProbeMarker, e)
 	fmt.Printf("%smounts done\n", ins42ProbeMarker)
 	os.Exit(0)
+}
+
+// ins42SelfWrite tries to make path writable and to open it for writing, and
+// prints both answers ("ok" or the errno).
+func ins42SelfWrite(stage, path string) {
+	answer := func(e error) string {
+		if e == nil {
+			return "ok"
+		}
+		return unix.ErrnoName(e.(unix.Errno))
+	}
+	chmod := unix.Chmod(path, 0o755)
+	fd, open := unix.Open(path, unix.O_WRONLY|unix.O_CLOEXEC, 0)
+	if open == nil {
+		unix.Close(fd)
+	}
+	fmt.Printf("%sself-write %s chmod=%s open=%s\n", ins42ProbeMarker, stage, answer(chmod), answer(open))
 }
 
 // ins42Describe is the descriptor's mode and its mount's options, from the
@@ -449,7 +484,7 @@ func unitExecPath(t *testing.T, u shippedUnit) string {
 	return ""
 }
 
-// installAt copies from to path (0755, parents 0755) unless a previous call
+// installAt copies from to path (root 0555, parents 0755) unless a previous call
 // installed it already; it refuses to replace anything it did not create and
 // removes what it created at cleanup.
 func installAt(t *testing.T, path, from string) {
@@ -472,11 +507,25 @@ func installAt(t *testing.T, path, from string) {
 		t.Fatal(e)
 	}
 	copyFile(t, from, path)
+	// As installed in production (installer apply.go, serviceinstall): root 0555.
+	if e := os.Chmod(path, 0555); e != nil {
+		t.Fatal(e)
+	}
 	installed[path] = true
 	t.Cleanup(func() { delete(installed, path); os.RemoveAll(top) })
 }
 
 var installed = map[string]bool{}
+
+func sameContent(t *testing.T, a, b string) bool {
+	t.Helper()
+	x, e := os.ReadFile(a)
+	if e != nil {
+		t.Fatal(e)
+	}
+	y, e := os.ReadFile(b)
+	return e == nil && bytes.Equal(x, y)
+}
 
 func ins42Mkdir(t *testing.T, path string, mode os.FileMode, uid, gid int) {
 	t.Helper()
@@ -642,24 +691,29 @@ func TestNodeUnitsForbidExecOfWrittenFiles(t *testing.T) {
 		args = append(args, unitExecPath(t, c.unit), "-test.run=^TestINS42Openat2Probe$")
 		out, e := exec.CommandContext(ctx, "systemd-run", args...).CombinedOutput()
 		if e != nil || !strings.Contains(string(out), ins42ProbeMarker+"mounts done") {
-			t.Fatalf("%s: mounts probe: %v\n%s", c.unit.name, e, out)
+			t.Fatalf("%s: mounts probe: %v (203/EXEC here: build the test binary with CGO_ENABLED=0)\n%s", c.unit.name, e, out)
 		}
+		selfWrites := 0
 		for _, l := range strings.Split(string(out), "\n") {
 			if rest, ok := strings.CutPrefix(l, ins42ProbeMarker+"writable-exec "); ok {
-				// The ExecPaths= bind mount of the binary itself is a
-				// single file: nothing else can be created on it.
-				if strings.Fields(rest)[0] == unitExecPath(t, c.unit) {
-					t.Logf("%s: exec mount of its own binary: %s", c.unit.name, rest)
-					continue
-				}
 				t.Errorf("%s: read-write mount without noexec: %s", c.unit.name, rest)
 			}
 			if rest, ok := strings.CutPrefix(l, ins42ProbeMarker+"self-write "); ok {
-				t.Logf("%s: opening its own binary for writing: %s", c.unit.name, rest)
-				if rest == "ok" {
-					t.Errorf("%s: the agent can open its own binary for writing", c.unit.name)
+				t.Logf("%s: its own binary: %s", c.unit.name, rest)
+				selfWrites++
+				// BindReadOnlyPaths= on the binary: EROFS for the root agent
+				// (it owns the file), EPERM/EACCES for UID 61002.
+				f := strings.Fields(rest)
+				if len(f) != 3 || !strings.HasPrefix(f[1], "chmod=E") || !(f[2] == "open=EROFS" || f[2] == "open=EACCES") {
+					t.Errorf("%s: the agent could change or write its own binary: %s", c.unit.name, rest)
 				}
 			}
+		}
+		if selfWrites != 2 {
+			t.Errorf("%s: want the self-write probe before and after its memfd re-exec, have %d results\n%s", c.unit.name, selfWrites, out)
+		}
+		if info, e := os.Stat(unitExecPath(t, c.unit)); e != nil || info.Mode().Perm() != 0555 || !sameContent(t, probe, unitExecPath(t, c.unit)) {
+			t.Errorf("%s: its installed binary changed: %v %v", c.unit.name, info.Mode(), e)
 		}
 	}
 	// The positive control: the same sender as root in this namespace.

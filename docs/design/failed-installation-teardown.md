@@ -104,7 +104,7 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | `DATA/service-agent/` (identity and private key, certificate, sequence, command inbox, journals, `revoked.json`) | Installer creates the directory (`internal/serviceinstall/apply.go:149`, `:221-240`); node agent fills it | Directory record in `complete.json` (`internal/serviceinstall/apply.go:239`); contents are node-agent records | d03, m3, r4 (archive), purge (secrets); OPS-36 |
 | `DATA/service-network/` and the forwarding sysctls | Installer forwarding transaction (`internal/serviceinstall/forwarding.go:173`) | Journal per boot; rollback is a product command (`internal/serviceinstall/forwarding.go:138`, `cmd/shapebox/services.go:28-35`), same boot only | d03, m3, r4 run `network-recover`, then archive; OPS-36 runs it by hand |
 | `/var/lib/shapebox-node` bind target | Installer (`internal/serviceinstall/apply.go:315`, `:243`) | Record in `complete.json` | d03 (optional entry), OPS-36 (`rmdir`) |
-| `/run/shapebox-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:76`) | Removed by systemd at stop | none needed; d03 checks absence |
+| `/run/shapebox-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:77`) | Removed by systemd at stop | none needed; d03 checks absence |
 | Account `shapebox` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:25-34`, `docs/operator/uninstall.md:54`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1803`) |
 | Reboot-recovery state directory and parents | **Pre-provisioned**; verified by record (`internal/serviceinstall/reboot_recovery.go:104-119`) | Plan records | none |
 | Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:96`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:272`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
@@ -163,7 +163,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 ### 1.3 What the runtime side proves
 
 - A helper stop ends every microVM. The VMMs run in the helper unit's delegated cgroup
-  (`internal/hostruntime/cgroup.go:3`, `internal/serviceinstall/units.go:72`). The unit sets
+  (`internal/hostruntime/cgroup.go:3`, `internal/serviceinstall/units.go:73`). The unit sets
   no `KillMode`, so systemd's default `control-group` stop kills every process in it,
   orphan `ip` children included.
 - The installer's drain verifier proves a workspace drained, or refuses with
@@ -318,7 +318,7 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
    its postcondition.
 4. Stop order: node unit, then helper unit, both through systemd. A failed install often
    leaves a unit `failed` or in its `Restart=on-failure` back-off
-   (`internal/serviceinstall/units.go:30`, `:79`). Stop cancels the back-off, and a unit
+   (`internal/serviceinstall/units.go:30`, `:80`). Stop cancels the back-off, and a unit
    that is then `failed` with no process gets `reset-failed`, as d03 and m3 did
    (`internal/d03teardown/teardown.go:339`, `internal/m3teardown/spec.go:658`). Then
    require that the helper unit's cgroup subtree is unpopulated (`cgroup.events`
