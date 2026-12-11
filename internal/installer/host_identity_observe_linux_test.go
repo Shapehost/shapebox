@@ -33,11 +33,11 @@ func TestObserveBlocksWithoutBootOrFilesystemUUID(t *testing.T) {
 		readBootID, readFilesystemUUID = b, u
 	}(readBootID, readFilesystemUUID)
 	for name, c2 := range map[string]struct {
-		boot          func() ([]byte, error)
-		uuid          func(string, uint64, uint64) (string, error)
-		blocked       string
-		wantBoot      string
-		wantUUID      string
+		boot     func() ([]byte, error)
+		uuid     func(string, uint64, uint64) (string, error)
+		blocked  string
+		wantBoot string
+		wantUUID string
 	}{
 		"both readable":     {goodBoot, goodUUID, "", idBootA, idUUIDA},
 		"boot unreadable":   {func() ([]byte, error) { return nil, errors.New("no boot_id") }, goodUUID, "identity.boot", "", idUUIDA},
