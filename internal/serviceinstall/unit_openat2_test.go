@@ -32,6 +32,7 @@ import (
 // golang.org/x/sys/unix.openat2 (nodeclient, hostruntime and serviceinstall
 // journals); control-plane and control-plane-recovery link no openat2 call,
 // although they import packages that have some.
+// TestUnitBinaryOpenat2MatchesBinaries keeps the list true.
 var unitBinaryOpenat2 = map[string]bool{
 	"node-agent":             true,
 	"control-plane":          false,

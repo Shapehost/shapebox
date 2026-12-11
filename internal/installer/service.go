@@ -200,8 +200,8 @@ func safeUnitPath(path string) bool {
 // 0700), its private /tmp and /var/tmp and the nosuid API mounts such as
 // /dev/shm to write. Without the setting it can, however,
 // leave a set-user-ID-root executable in DATA/node-agent; that is reachable
-// by other accounts only if DATA itself is, which is why the inventory-agent
-// guide asks for DATA to be root 0700 (docs/node-installer-apply.md).
+// by other accounts only if DATA itself is, so preflight and apply refuse a
+// DATA that is not root-owned with mode exactly 0700 (dataBoundary).
 const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
 # a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
 # its state only with openat2 (SEC-86). NoNewPrivileges=yes and the empty

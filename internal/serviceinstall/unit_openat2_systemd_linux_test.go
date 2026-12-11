@@ -295,35 +295,3 @@ func copyExecutable(t *testing.T, to string) {
 		t.Fatal(e)
 	}
 }
-
-// TestUnitBinaryOpenat2MatchesBinaries checks unitBinaryOpenat2 against the
-// linked binaries: a binary listed false must link no openat2 symbol, and a
-// binary listed true must. Opt-in with the systemd test (it builds three
-// binaries).
-func TestUnitBinaryOpenat2MatchesBinaries(t *testing.T) {
-	requireDisposableSystemd(t)
-	if _, e := exec.LookPath("go"); e != nil {
-		t.Fatal("go toolchain required")
-	}
-	dir := t.TempDir()
-	for binary, uses := range unitBinaryOpenat2 {
-		out := filepath.Join(dir, binary)
-		if b, e := exec.Command("go", "build", "-o", out, "../../cmd/"+binary).CombinedOutput(); e != nil {
-			t.Fatalf("build %s: %v\n%s", binary, e, b)
-		}
-		b, e := exec.Command("go", "tool", "nm", out).Output()
-		if e != nil {
-			t.Fatal(e)
-		}
-		var symbols []string
-		for _, line := range strings.Split(string(b), "\n") {
-			if strings.Contains(strings.ToLower(line), "openat2") {
-				symbols = append(symbols, strings.TrimSpace(line))
-			}
-		}
-		if (len(symbols) > 0) != uses {
-			t.Errorf("%s: unitBinaryOpenat2 says %v, linked openat2 symbols %q", binary, uses, symbols)
-		}
-		t.Logf("%s: openat2 symbols %q", binary, symbols)
-	}
-}

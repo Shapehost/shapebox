@@ -199,7 +199,8 @@ file that never overwrites an existing one, and apply only a reviewed plan:
   mean installed or Ready.
 - `Blocked`: at least one finding is blocking. Examples: OS not Ubuntu 24.04,
   architecture not amd64/arm64, KVM not openable, cgroup v2 controllers missing,
-  data directory not on an existing writable XFS filesystem, memory or disk below
+  data directory not on an existing writable XFS filesystem or not root-owned
+  with mode exactly 0700 (`storage.data_boundary`), memory or disk below
   the configured floor, systemd missing, clock not synchronized, or an artifact
   digest mismatch.
 - `NeedsReboot`: `/var/run/reboot-required` exists. The tool **never reboots**.
