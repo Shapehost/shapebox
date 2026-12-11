@@ -71,13 +71,9 @@ Readers were found by grepping `f.entries()`, `entries[`,
 
 ### 1.1 Writers (class W)
 
-W1–W7 create the route with `f.writeRoute` (`fleet.go:223-230`), which calls
-`writeExclusiveAt` below the fleet directory descriptor (at `f611573e`,
-`writeExclusive`: `internal/hostruntime/journal.go:190` at `f611573e`). That call
-creates the final name before writing. W8 links a complete record with
-`publicationAdmissionWrite` (`publication_import.go:148`) and accepts an equal
-existing one. For every writer the route's absence from `f.entries()` is the
-only thing that prevents a second write.
+W1–W7 create the route with `f.writeRoute` (`fleet.go:223-230`), which calls `writeExclusiveAt` below the fleet directory descriptor (at `f611573e`,
+`writeExclusive`: `internal/hostruntime/journal.go:190` at `f611573e`). That call creates the final name before writing. W8 links a complete record with
+`publicationAdmissionWrite` (`publication_import.go:148`) and accepts an equal existing one. For every writer the route's absence from `f.entries()` is the only thing that prevents a second write.
 
 | # | Writer | Absence check | Owner of the new route |
 | --- | --- | --- | --- |

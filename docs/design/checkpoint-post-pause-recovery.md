@@ -14,7 +14,8 @@ The owner accepted option B carried out as A, with D as the fallback (§4), and 
 records how S0–S3 were built.
 
 Base: `codex/network-retention-integration` at `6a969415` (#784 merged as `ff9f4ad5`).
-Unpinned citations name current lines (re-mapped with `scripts/ci/doc_citations.py`); a citation written `path:N` at `<commit>` keeps that commit.
+Unpinned citations name current lines (re-mapped with `scripts/ci/doc_citations.py`);
+a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [CKP-105](../security/findings-register.md#ckp-105) (high), "A slow full snapshot left a
 suspending guest paused for good". #784 fixed the cause: `PUT /snapshot/create` now has its own
@@ -179,9 +180,7 @@ disk, and it is already treated as a fence.
 - **The capture is never adopted silently** (`internal/hostruntime/checkpoint_backend.go:16-18`).
 - **Suspend failures are already logged**, as one bounded `checkpoint_suspend_failure` event
   (`internal/localhelper/runtime_checkpoint.go:241-253`). The class comes from the resume
-  diagnostic. At `6a969415` the stage was always `unknown`
-  (`internal/hostruntime/failure_cause.go:104-110` at `6a969415`); it now comes from the typed
-  `CheckpointSuspendFailure` (`internal/hostruntime/failure_cause.go:119-123`).
+  diagnostic. At `6a969415` the stage was always `unknown` (`internal/hostruntime/failure_cause.go:104-110` at `6a969415`); it now comes from the typed `CheckpointSuspendFailure` (`internal/hostruntime/failure_cause.go:119-123`).
   The 409 response carries no cause header. Resume does carry one
   (`internal/localhelper/runtime_checkpoint.go:271-274`).
 - **Grants** bind scope, command digest, node, node generation and operation

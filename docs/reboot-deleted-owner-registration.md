@@ -14,12 +14,10 @@ design's D2 status and the reader's
 [CKP-38](security/findings-register.md#ckp-38) decision (§4), which is still open. The
 class never reads `disk_released_at`, so it holds under either answer.
 
-Unpinned citations name current lines. A citation written `path:N` at `<commit>` names
-that commit: `8973baa7` (`codex/network-retention-integration`, the design base) or,
-where marked **#598**, PR #598's head `56527ce1`
+Unpinned citations name current lines. A citation written `path:N` at `<commit>` names that commit:
+`8973baa7` (`codex/network-retention-integration`, the design base) or, where marked **#598**, PR #598's head `56527ce1`
 (`t3/reboot-persistent-shutdown-deletions`, not merged at the time of writing). The bare
-`:N` lines in §1.1's delete order are `internal/hostruntime/persistent_delete.go` at
-`8973baa7`.
+`:N` lines in §1.1's delete order are `internal/hostruntime/persistent_delete.go` at `8973baa7`.
 Paths without a directory are in `internal/hostruntime/`.
 
 Inputs: #598 and its report
@@ -34,9 +32,8 @@ precedent), #413/#424/#445 (inventory families),
 
 - **Problem.** A completed machine delete leaves the owner directory
   `fleet/<owner>/` on the host, with `persistent-deletions/<head>.{intent,receipt}.json`.
-  The CP has released the reservation. From #598 until D1 (#821) the reboot inventory
-  refused the family by name (`deleted_owner_history`, **#598** `reboot_inventory_linux.go:104` at `56527ce1`);
-  D1 accepts it (`internal/hostruntime/reboot_inventory_linux.go:507`).
+  The CP has released the reservation. From #598 until D1 (#821) the reboot inventory refused the
+  family by name (`deleted_owner_history`, **#598** `reboot_inventory_linux.go:104` at `56527ce1`); D1 accepts it (`internal/hostruntime/reboot_inventory_linux.go:507`).
   Before #598 it refused it as `unsupported_family`. Even if the host accepted it, the CP
   would refuse: `validateRebootOwnership` sends every unreserved owner to
   `rebootCleanedOwner` (`internal/machines/reboot_ownership.go:114-126` at `8973baa7`), and that requires
@@ -421,8 +418,7 @@ column.
 #596, #598, #600 at review time) adds a `0069` file. Two other planned migrations are
 unnumbered and would also take the next free number: the multi-generation contract's
 §5.1 migration (step 7), and any schema for cancelling expired-certificate recovery
-tickets (`docs/operator/known-gaps.md:36` at `8973baa7`; since closed,
-`docs/operator/known-gaps.md:115`). Whichever merges second renumbers; the
+tickets (`docs/operator/known-gaps.md:36` at `8973baa7`; since closed, `docs/operator/known-gaps.md:115`). Whichever merges second renumbers; the
 number here is not a reservation.
 
 ### 3.5 Executor changes and crash midpoints

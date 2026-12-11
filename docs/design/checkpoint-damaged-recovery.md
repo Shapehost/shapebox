@@ -4,7 +4,8 @@ Status: **Accepted, in progress.** Slices S0, S1 and S2 are built (§7.3). Every
 except Q10 is decided by the owner (2026-12-04 to 2026-12-06, §6); a **HUMAN** mark below
 names a point that one of those answers now settles. Q2 removes slice S7 for beta.
 
-Base: `codex/network-retention-integration` at `3a9bf087`. Unpinned citations name current lines (re-mapped with `scripts/ci/doc_citations.py`); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `3a9bf087`.
+Unpinned citations name current lines (re-mapped with `scripts/ci/doc_citations.py`); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [CKP-10](../security/findings-register.md#ckp-10), "Damaged checkpoints beyond
 same-inode corruption have no recovery path" (medium). Source:
