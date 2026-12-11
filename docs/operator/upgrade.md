@@ -19,10 +19,9 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   `ErrRecoveryRequired`. Releases install under
   `/opt/shapebox-services/releases/<sha256>/`, but no command switches an
   installation to a new release directory.
-- The inventory-agent front end (`shapebox node install --apply-plan`) is
-  removed ([INS-44](../security/findings-register.md#ins-44)). An inventory-agent
-  installation is not upgraded or migrated: remove it by hand and install with
-  `service-apply` ([removed workflow](../node-installer-apply.md)).
+- The inventory-agent front end (`shapebox node install --apply-plan`) is removed
+  ([INS-44](../security/findings-register.md#ins-44)). An inventory-agent installation is not upgraded
+  or migrated: remove it by hand and install with `service-apply` ([removed workflow](../node-installer-apply.md)).
 - **Journal replay is not an upgrade.** Replaying the same plan re-verifies the
   completed install and its live health. It never replaces generated
   configuration, never re-enrolls, and never changes binaries.

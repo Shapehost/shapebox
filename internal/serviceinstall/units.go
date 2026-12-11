@@ -150,11 +150,21 @@ func helperMemoryLimit(p Plan) (uint64, bool) {
 //     namespace's mounts. ExecPaths= keeps the agent's own binary
 //     executable; alone it makes a read-write bind mount of that file, so
 //     BindReadOnlyPaths= on the same file keeps it read-only (the root 0555
-//     binary is not UID 61002's to change in any case; the inventory unit,
-//     whose root agent owns it, needs this). The agent's run command
+//     binary is not UID 61002's to change in any case; the removed root
+//     inventory-agent unit needed this). The agent's run command
 //     executes nothing else, and the release binary is static
 //     (CGO_ENABLED=0), so it needs no loader from a noexec mount.
 //
+// TestNodeAgentUnitsAllowOpenat2, TestNodeAgentUnitsKeepOtherHardening and
+// the real-systemd tests in unit_openat2_systemd_linux_test.go keep this.
+const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
+# a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
+# its state only with openat2 (SEC-86). Without it the agent can still set the
+# set-user/group-ID bits, but only for its own UID/GID 61002, never root's.
+# NoExecPaths= (/ and each writable mount) with ExecPaths= for the agent's own
+# binary keeps any file the agent writes from being executed, by the agent or
+# by another process it hands a descriptor to.`
+
 // nodeUnitRunLines follow ProtectControlGroups=yes (INS-45).
 // ProtectKernelTunables= and ProtectControlGroups= imply MountAPIVFS=, and
 // with it systemd leaves /run (and /run/lock below it) read-write in the
@@ -171,13 +181,3 @@ const nodeUnitRunLines = `
 # ReadOnlyPaths=/run (INS-45): ProtectKernelTunables= and ProtectControlGroups=
 # imply MountAPIVFS=, which keeps /run writable under ProtectSystem=strict.
 ReadOnlyPaths=/run`
-
-// TestNodeAgentUnitsAllowOpenat2, TestNodeAgentUnitsKeepOtherHardening and
-// the real-systemd tests in unit_openat2_systemd_linux_test.go keep this.
-const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
-# a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
-# its state only with openat2 (SEC-86). Without it the agent can still set the
-# set-user/group-ID bits, but only for its own UID/GID 61002, never root's.
-# NoExecPaths= (/ and each writable mount) with ExecPaths= for the agent's own
-# binary keeps any file the agent writes from being executed, by the agent or
-# by another process it hands a descriptor to.`

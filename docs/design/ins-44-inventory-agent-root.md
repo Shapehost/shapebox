@@ -294,5 +294,13 @@ as this design.
 - **Docs.** `docs/node-installer-apply.md` is now the removal note (how to recognise and
   remove an old installation). Install, upgrade, uninstall, preflight and known-gaps say
   the path is removed.
-- **§4, `/run`.** Handled as its own register row in the same PR (see the register).
+- **§4, `/run`.** Fixed in the same PR as its own register row, INS-45: the split-service
+  node unit sets `ReadOnlyPaths=/run`. A real-systemd test (255 with Docker's and with
+  systemd's own `/run`, and 257) shows every `/run` mount read-only for the agent, the
+  helper socket connect and the credentials still working, and the unit without the
+  line leaving `/run` writable. That fixture needs a shared root mount
+  (`mount --make-rshared /`, as on a host), or systemd sets up no credentials directory
+  at all. On 257 the binfmt_misc automount point shows read-write without `noexec` in
+  every unit namespace, with or without the new line; the INS-42 writable-mount probe
+  now skips autofs trigger points, which hold no files.
 

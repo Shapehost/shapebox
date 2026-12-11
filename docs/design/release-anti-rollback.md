@@ -48,13 +48,13 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F3 | An older signed release verifies when it is named explicitly. There is no freshness or anti-rollback guarantee. | `docs/signed-release-archives.md:19`, `docs/supported-versions.md:27` |
 | F4 | `compat.json` version 1 is a signed manifest entry with no epoch field. The strict reader accepts only version 1 and the canonical bytes, and refuses any unknown field. | `internal/release/compat.go:43-57`, `:54`, `:126-140` |
 | F5 | `node_rollback_floor` is a data-compatibility floor ("reads every byte this release writes"). It may not be newer than the release itself. | `internal/release/compat.go:91-95`, `docs/design/node-service-upgrade.md:704-709` |
-| F6 | The INS-01 floor rule: a downgrade target must be at or above the floor of every release that has run since the target last ran. The floors come from the installed chain's receipts, never from the target. Only the node enforces it. | `docs/design/node-service-upgrade.md:422-428`, `:705-710` |
+| F6 | The INS-01 floor rule: a downgrade target must be at or above the floor of every release that has run since the target last ran. The floors come from the installed chain's receipts, never from the target. Only the node enforces it. | `docs/design/node-service-upgrade.md:422-428`, `:704-709` |
 | F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:721-726` |
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/shapebox/release.go:80-88`, `docs/design/node-service-upgrade.md:717-718` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:770-776` |
 | F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:109` |
-| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:488-492`, `docs/operator/upgrade.md:215-220` |
-| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:252-257` |
+| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:488-492`, `docs/operator/upgrade.md:214-219` |
+| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:251-256` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:62-72`, `:291` |
 | F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:425`, `internal/nodeclient/revocation.go:34-38`, `internal/nodeclient/client.go:393` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/hostruntime/artifacts.go:8`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:152-158` |
@@ -214,7 +214,7 @@ Nothing lowers the floor implicitly. The proposed override:
   (#682, #726). The floor row is ordinary data in the backup, so a restore brings back the
   floor at backup time. A `pg_dump` archive loads table data before it creates
   triggers, so the "only rises" trigger does not block the restore. A backup taken with the
-  current release before an upgrade (`docs/operator/upgrade.md:252-256`) therefore holds
+  current release before an upgrade (`docs/operator/upgrade.md:251-255`) therefore holds
   the lower floor, and a DR restore of it runs the older CP, as today. Starting a newer CP on the
   restored database raises the row again. A fenced restore also revokes every node and
   writes fresh authority keys (K1, #698), so every node re-enrolls and starts at floor 0
