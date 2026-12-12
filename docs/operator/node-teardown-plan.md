@@ -231,13 +231,15 @@ the mount ID and the device number must be equal in every boot. After a reboot
 they refuse with `host_changed` (`data_device` or `mount`) ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md),
 finding P3). There is no override: install again with a current release.
 
-If a reboot renumbers the `DATA` block device, this check passes, but the
-install's `complete.json` records still bind the device number in every boot.
-The plan is then not applicable: the state directory is unattributed
-(`identity_mismatch`), and a service-apply replay refuses too. These records
-gain the filesystem UUID in a later step of the
-[INS-43 design](../design/ins43-stdev-across-boots.md) (S2). Until then, a node
-whose `DATA` device was renumbered must be reinstalled.
+New XFS install records, teardown plan objects and receipt anchors bind
+the boot ID and filesystem UUID. A renumbered device is accepted only after
+a reboot with the same filesystem UUID and inode. Earlier records and
+objects on other filesystem types retain the device comparison. If a
+renumbering prevents replay for those records, plan a fresh installation.
+New installations with reboot recovery require the external registry on
+the XFS `DATA` disk. Keep it outside the retained roots and their allowed
+parents. Deploy the control plane with support for `workspace_filesystem_uuid`
+before or alongside the node that writes it.
 
 ## Refusals and reasons
 
@@ -256,7 +258,7 @@ above) and `unsafe_output` (the `--output` path fails its rules, or the file
 cannot be created).
 
 `host_changed` compares the install plan's snapshot with the host: the machine-ID
-hash, the `DATA` filesystem UUID, device and inode in every boot, and the **mount ID**
+hash, the `DATA` filesystem UUID and inode in every boot, and the device and **mount ID**
 only in the boot the snapshot was taken in
 ([host identity across a reboot](#host-identity-across-a-reboot)). A reboot alone no
 longer refuses the plan. Only install records written before the snapshot recorded

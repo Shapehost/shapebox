@@ -33,7 +33,7 @@ func ServeHistoricalRecovery(ctx context.Context, c Config) (resultErr error) {
 	if os.Geteuid() != 0 || c.HistoricalRecovery == nil {
 		return errors.New("root historical recovery configuration required")
 	}
-	if err := validateConfig(c); err != nil {
+	if err := bindLiveRecoveryState(&c); err != nil {
 		return err
 	}
 	// Parse the original protected preflight config without observing a new

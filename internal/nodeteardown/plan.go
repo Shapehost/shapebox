@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"io"
 	"strings"
 
@@ -179,6 +180,7 @@ func (r *Refusal) Error() string {
 // Identity is an observed object identity. SHA256 is absent for secrets and
 // directory content (D); Target is a symlink's text, never followed.
 type Identity struct {
+	fsidentity.Stamp
 	Type   string `json:"type"`
 	Device uint64 `json:"device"`
 	Inode  uint64 `json:"inode"`

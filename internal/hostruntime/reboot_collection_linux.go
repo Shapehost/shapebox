@@ -257,7 +257,7 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 			if observed.SHA256() != g.SHA256() {
 				return ErrRecoveryRequired
 			}
-			rootfd, e := openRebootRegisteredRoot(c.Registration.Root)
+			rootfd, e := openRebootRegisteredRoot(c.Registration)
 			if e != nil {
 				return e
 			}
@@ -269,7 +269,11 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 			if e != nil {
 				return e
 			}
-			if e = rebootCollectionRuntimeAbsent(ctx, procRoot, resources, uids); e != nil {
+			live, e := collectionLiveResources(rootfd, resources)
+			if e != nil {
+				return e
+			}
+			if e = rebootCollectionRuntimeAbsent(ctx, procRoot, live, uids); e != nil {
 				return e
 			}
 			// The inventory hashed every file under these locks; revalidation
@@ -431,12 +435,18 @@ func recoveryInventoryForCollection(c RebootCollectionCommand, g RecoveryGraph) 
 	for i, o := range g.Owners {
 		claims[i] = RecoveryOwnerClaim{o.OwnerOperationID, o.ProjectID, o.MachineID}
 	}
-	return RecoveryInventoryRequest{Version: c.Registration.Version, GenerationWorkspaceRole: c.Registration.GenerationWorkspaceRole, NodeID: c.Registration.NodeID, Root: c.Registration.Root, FleetProfile: g.FleetProfile, FleetLimits: g.FleetLimits, OldGeneration: c.Registration.OldGeneration, Owners: claims}
+	return RecoveryInventoryRequest{registrationGeneration: &c.Registration.CurrentGeneration, Version: c.Registration.Version, GenerationWorkspaceRole: c.Registration.GenerationWorkspaceRole, NodeID: c.Registration.NodeID, Root: c.Registration.Root, FleetProfile: g.FleetProfile, FleetLimits: g.FleetLimits, OldGeneration: c.Registration.OldGeneration, Owners: claims}
 }
 
 // openRebootRegisteredRoot opens every registered ancestor without following
 // symlinks and requires its exact identity and protection.
-func openRebootRegisteredRoot(root RecoveryRootDescriptor) (int, error) {
+func openRebootRegisteredRoot(reg RecoveryRootRegistration) (int, error) {
+	root := reg.Root
+	var device uint64
+	g := reg.CurrentGeneration
+	if g.WorkspaceFilesystemUUID == "" {
+		g.WorkspaceDevice = root.AllowedParent.Identity.Device
+	}
 	components := append([]RecoveryRootComponent{root.AllowedParent}, root.Components...)
 	last := -1
 	for _, component := range components {
@@ -452,7 +462,10 @@ func openRebootRegisteredRoot(root RecoveryRootDescriptor) (int, error) {
 			unix.Close(last)
 		}
 		last = fd
-		if e != nil || identity != component.Identity || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
+		if device == 0 {
+			device = identity.Device
+		}
+		if e != nil || identity.Inode != component.Identity.Inode || identity.Device != device || !workspaceMatchesFD(fd, g, device) || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
 			unix.Close(fd)
 			return -1, ErrRecoveryRequired
 		}
@@ -538,7 +551,13 @@ func planRebootCollection(ctx context.Context, rootfd int, c RebootCollectionCom
 	if !ok {
 		return nil, ErrRecoveryRequired
 	}
-	fleetfd, _, e := openRebootCollectionDirectory(rootfd, "fleet", g.FleetDirectory.Identity)
+	var rootStat unix.Stat_t
+	if unix.Fstat(rootfd, &rootStat) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	fleet := g.FleetDirectory.Identity
+	fleet.Device = rootStat.Dev
+	fleetfd, _, e := openRebootCollectionDirectory(rootfd, "fleet", fleet)
 	if e != nil {
 		return nil, e
 	}
@@ -556,7 +575,15 @@ func planRebootCollection(ctx context.Context, rootfd int, c RebootCollectionCom
 		if unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
 			return ErrRecoveryRequired
 		}
+		if st.Dev != rootStat.Dev {
+			return ErrRecoveryRequired
+		}
 		r, known := rebootCollectionObserved(relative, st)
+		// The durable intent remains in the registration boot's coordinates.
+		r.Identity.Device = g.FleetDirectory.Identity.Device
+		if want.Valid() {
+			want.Device = rootStat.Dev
+		}
 		if !known {
 			return &RecoveryInventoryRefusal{Reason: "collection_unsupported_object", Path: relative}
 		}
@@ -720,8 +747,19 @@ func rebootCollectionTops(c RebootCollectionCommand, g RecoveryGraph) []rebootCo
 func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, intent rebootCollectionIntent, haveMarker bool, marker rebootCollectionQuarantined, uids map[uint32]bool, procRoot string, authorize func() (GenerationObservation, error), write func(string, any, string) error, quarantinedName, resultName string, reached func(string)) (RebootCollectionResult, error) {
 	var empty RebootCollectionResult
 	c, g := in.Command, in.Graph
+	rootfd, e := openRebootRegisteredRoot(c.Registration)
+	if e != nil {
+		return empty, e
+	}
+	defer unix.Close(rootfd)
+	live, e := collectionLiveResources(rootfd, intent.Resources)
+	if e != nil {
+		return empty, e
+	}
+	fleet := g.FleetDirectory.Identity
+	fleet.Device = live[0].Identity.Device
 	planned := map[string]RebootCollectionResource{}
-	for _, r := range intent.Resources {
+	for _, r := range live {
 		planned[r.Path] = r
 	}
 	tops := rebootCollectionTops(c, g)
@@ -732,17 +770,12 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		}
 		byQuarantine[top.quarantine] = top
 	}
-	rootfd, e := openRebootRegisteredRoot(c.Registration.Root)
-	if e != nil {
-		return empty, e
-	}
-	defer unix.Close(rootfd)
 	// Exclusive root lock: read-only inventories and diagnostics take shared
 	// locks and are refused until this collection reaches a durable boundary.
 	if unix.Flock(rootfd, unix.LOCK_EX|unix.LOCK_NB) != nil {
 		return empty, ErrBusy
 	}
-	fleetfd, _, e := openRebootCollectionDirectory(rootfd, "fleet", g.FleetDirectory.Identity)
+	fleetfd, _, e := openRebootCollectionDirectory(rootfd, "fleet", fleet)
 	if e != nil {
 		return empty, e
 	}
@@ -764,7 +797,7 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		if _, e = authorize(); e != nil {
 			return empty, e
 		}
-		if e = rebootCollectionRuntimeAbsent(ctx, procRoot, intent.Resources, uids); e != nil {
+		if e = rebootCollectionRuntimeAbsent(ctx, procRoot, live, uids); e != nil {
 			return empty, e
 		}
 		if e = durableNamespace("mkdir", "reboot-collection:quarantine", func() error { return unix.Mkdirat(rootfd, qname, 0700) }); e != nil {
@@ -780,16 +813,23 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 	var qIdentity ObjectIdentity
 	if quarantinePresent {
 		var qst unix.Stat_t
-		qfd, qst, e = openRebootCollectionDirectory(rootfd, qname, marker.Quarantine)
+		want := marker.Quarantine
+		if haveMarker {
+			if want.Device != g.FleetDirectory.Identity.Device {
+				return empty, ErrRecoveryRequired
+			}
+			want.Device = fleet.Device
+		}
+		qfd, qst, e = openRebootCollectionDirectory(rootfd, qname, want)
 		if e != nil {
 			return empty, e
 		}
 		defer unix.Close(qfd)
 		qIdentity = ObjectIdentity{Device: uint64(qst.Dev), Inode: qst.Ino}
-		if qst.Uid != 0 || qst.Mode&07777 != 0700 || qIdentity.Device != g.FleetDirectory.Identity.Device {
+		if qst.Uid != 0 || qst.Mode&07777 != 0700 || qIdentity.Device != fleet.Device {
 			return empty, ErrRecoveryRequired
 		}
-		for _, r := range intent.Resources {
+		for _, r := range live {
 			if r.Identity == qIdentity {
 				return empty, ErrRecoveryRequired
 			}
@@ -809,7 +849,7 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		if _, e = authorize(); e != nil {
 			return empty, e
 		}
-		if e = rebootCollectionRuntimeAbsent(ctx, procRoot, intent.Resources, uids); e != nil {
+		if e = rebootCollectionRuntimeAbsent(ctx, procRoot, live, uids); e != nil {
 			return empty, e
 		}
 		for _, top := range tops {
@@ -856,6 +896,7 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		if e = verifyRebootCollectionQuarantine(ctx, qfd, tops, planned); e != nil {
 			return empty, e
 		}
+		qIdentity.Device = g.FleetDirectory.Identity.Device
 		marker = rebootCollectionQuarantined{Version: 1, IntentSHA256: rebootHash("collection-intent", intent), Quarantine: qIdentity}
 		if e = write(quarantinedName, marker, "quarantined"); e != nil {
 			return empty, e
@@ -874,7 +915,7 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		if _, e = authorize(); e != nil {
 			return empty, e
 		}
-		if e = rebootCollectionRuntimeAbsent(ctx, procRoot, intent.Resources, uids); e != nil {
+		if e = rebootCollectionRuntimeAbsent(ctx, procRoot, live, uids); e != nil {
 			return empty, e
 		}
 		if e = deleteRebootCollectionQuarantine(ctx, in, qfd, tops, planned, reached); e != nil {

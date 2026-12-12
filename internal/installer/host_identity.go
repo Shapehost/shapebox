@@ -16,11 +16,8 @@ import (
 // superblock UUID) and the data directory's inode are stored on disk and
 // survive a reboot (INS-43, docs/design/ins43-stdev-across-boots.md).
 //
-// Only this host check stops binding DataDevice across boots (step S1 of the
-// design). The install and teardown object records and the reboot-recovery
-// records still bind st_dev in every boot, so a renumbered DATA device is
-// still refused, by those records instead of here, until they record the
-// UUID too.
+// XFS object records bind their own descriptor-observed UUID and boot.
+// Older records remain device-bound across reboots.
 type DataIdentity struct {
 	MachineIDHash  string
 	BootID         string

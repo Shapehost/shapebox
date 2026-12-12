@@ -259,7 +259,7 @@ record.
   D3 should already keep recovery from being reached. This rule makes a
   missed case fail closed in the right place instead of on a missing file.
 - **R13 reboot inventory.** Add `persistent-network-released` to
-  `inventorySupportedFamily` (`reboot_inventory_linux.go:494`) with these
+  `inventorySupportedFamily` (`reboot_inventory_linux.go:506`) with these
   rules:
   - Each tombstone is a canonical `poolClaim` named `<id>.json`, owned by
     root, mode 0600.

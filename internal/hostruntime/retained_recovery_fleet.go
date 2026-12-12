@@ -2,6 +2,7 @@ package hostruntime
 
 import (
 	"context"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -10,6 +11,7 @@ import (
 // RetainedRecoveryBinding is root-controlled historical metadata, not a fresh
 // generation observation. It permits neither qualification nor guest launch.
 type RetainedRecoveryBinding struct {
+	fsidentity.Stamp
 	Version              int    `json:"version"`
 	NodeGenerationSHA256 string `json:"node_generation_sha256"`
 	ProfileSHA256        string `json:"profile_sha256"`
@@ -20,10 +22,10 @@ type RetainedRecoveryBinding struct {
 }
 
 func (b RetainedRecoveryBinding) Valid() bool {
-	return b.Version == 1 && digestPattern.MatchString(b.NodeGenerationSHA256) && digestPattern.MatchString(b.ProfileSHA256) && b.WorkspaceDevice != 0 && b.WorkspaceInode != 0 && b.FleetDevice != 0 && b.FleetInode != 0
+	return b.Stamp.Valid() && (b.FilesystemUUID == "" || b.FleetDevice == b.WorkspaceDevice) && b.Version == 1 && digestPattern.MatchString(b.NodeGenerationSHA256) && digestPattern.MatchString(b.ProfileSHA256) && b.WorkspaceDevice != 0 && b.WorkspaceInode != 0 && b.FleetDevice != 0 && b.FleetInode != 0
 }
 
-func retainedRecoveryDirectory(path string, device, inode uint64) error {
+func (b RetainedRecoveryBinding) retainedRecoveryDirectory(path string, device, inode uint64) error {
 	if e := trusted(path, true); e != nil {
 		return e
 	}
@@ -32,7 +34,7 @@ func retainedRecoveryDirectory(path string, device, inode uint64) error {
 		return e
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || info.Mode().Perm() != 0700 || uint64(st.Dev) != device || st.Ino != inode {
+	if !ok || info.Mode().Perm() != 0700 || !b.Stamp.MatchesPath(path, device, uint64(st.Dev), st.Ino) || st.Ino != inode {
 		return ErrRecoveryRequired
 	}
 	return nil
@@ -58,10 +60,10 @@ func openRetainedRecoveryFleet(ctx context.Context, p Profile, limits FleetLimit
 	}
 	dir := filepath.Join(p.Workspace, "fleet")
 	check := func() error {
-		if e := retainedRecoveryDirectory(p.Workspace, b.WorkspaceDevice, b.WorkspaceInode); e != nil {
+		if e := b.retainedRecoveryDirectory(p.Workspace, b.WorkspaceDevice, b.WorkspaceInode); e != nil {
 			return e
 		}
-		if e := retainedRecoveryDirectory(dir, b.FleetDevice, b.FleetInode); e != nil {
+		if e := b.retainedRecoveryDirectory(dir, b.FleetDevice, b.FleetInode); e != nil {
 			return e
 		}
 		raw, e := readJournalMode(filepath.Join(p.Workspace, "runtime-base-profile.json"), true)

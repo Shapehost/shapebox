@@ -151,7 +151,7 @@ credentials are read at apply time with `protected.ReadSecret`, not pinned
 (`internal/serviceinstall/apply.go:497`, `internal/serviceinstall/publication_config.go:109`).
 Both are recorded with `noHash`, so `complete.json` has no `sha256` for them either
 (`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/publication_config.go:119`,
-`internal/serviceinstall/replay.go:15-26`). The first d03 teardown stopped on exactly this:
+`internal/serviceinstall/replay.go:16-31`). The first d03 teardown stopped on exactly this:
 its plan listed the ticket as `install_file_drift`
 (`docs/reports/retained-d03-installation-teardown-2026-11-17.md:274-293`). The node
 configuration and preflight file are derived from pinned *source* files

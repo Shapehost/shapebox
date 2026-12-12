@@ -22,8 +22,7 @@ type hostNow struct {
 // a reboot the mount ID and the DATA device number can change; the XFS UUID
 // and inode decide (R8 drill P3, the replay half; INS-43 S1 for the
 // device). A plan written before the UUID was recorded still compares the
-// mount ID and the device in every boot. A renumbered DATA still refuses a
-// replay at its state-directory record until step S2 of the INS-43 design.
+// mount ID and the device in every boot.
 func TestSameHostAcrossReboot(t *testing.T) {
 	p := fixturePlan()
 	p.Snapshot.BootID, p.Snapshot.FilesystemUUID, p.Snapshot.MountID, p.Snapshot.DataDevice, p.Snapshot.DataInode = hiBootA, hiUUIDA, "59", 64784, 128

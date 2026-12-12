@@ -42,7 +42,7 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 	if os.Geteuid() != 0 {
 		return errors.New("local helper must run as root")
 	}
-	if err := validateConfig(c); err != nil {
+	if err := bindLiveRecoveryState(&c); err != nil {
 		return err
 	}
 	config, err := installer.LoadConfig(c.PreflightConfigFile)

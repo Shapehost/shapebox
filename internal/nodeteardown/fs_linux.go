@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -239,6 +241,24 @@ func kindOf(mode uint32) string {
 		return "device"
 	}
 	return "unknown"
+}
+
+// Archive objects move by rename. Observe the parent, which must be on
+// the same device, so even archived secrets and links remain unopened.
+func (f *fsys) stamp(path string, dev uint64) (fsidentity.Stamp, error) {
+	fd, e := f.openDir(filepath.Dir(path))
+	if e != nil {
+		return fsidentity.Stamp{}, e
+	}
+	defer unix.Close(fd)
+	return fsidentity.ObserveFD(fd, dev)
+}
+func (f *fsys) deviceMatches(path string, stamp fsidentity.Stamp, recorded, live uint64) bool {
+	if stamp == (fsidentity.Stamp{}) {
+		return recorded == live
+	}
+	now, e := f.stamp(path, live)
+	return e == nil && stamp.Matches(recorded, live, now)
 }
 
 func identityOf(st unix.Stat_t) *Identity {

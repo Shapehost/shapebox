@@ -195,7 +195,7 @@ one same-boot transition on installed lab02 services:
      `/opt/shapebox-services/releases/<HelperSHA256>/node-agent`
      (`internal/hostruntime/resource_envelope_linux.go:95-106`). It also requires the node process's
      executable to be that same file (`:119`). The generation validity check requires
-     `NodeExecutableSHA256 == HelperSHA256` (`internal/hostruntime/generation.go:37`).
+     `NodeExecutableSHA256 == HelperSHA256` (`internal/hostruntime/generation.go:39`).
    - Consequence: a node agent cannot run a newer binary than its helper. **Recommendation:
      keep this.** It is a security property: the privileged helper serves only the exact
      approved release. Splitting the executable would need a second artifact pin, a second

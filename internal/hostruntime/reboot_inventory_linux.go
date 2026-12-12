@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"io"
 	"os"
 	"path"
@@ -29,6 +30,8 @@ type recoveryInventoryFile struct {
 	used bool
 }
 type recoveryInventorySnapshot struct {
+	liveDevice              uint64
+	liveStamp               fsidentity.Stamp
 	directoryStats          map[string]unix.Stat_t
 	special                 map[string]*recoverySpecial
 	runtimeContexts         []RecoveryRuntimeContext
@@ -206,6 +209,9 @@ func inspectRecoveryInventoryHeld(ctx context.Context, q RecoveryInventoryReques
 }
 
 func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequest, complete func(RecoveryGraph, func() error) error) (RecoveryGraph, error) {
+	return inspectRecoveryInventoryWithStamp(ctx, q, fsidentity.ObserveFD, complete)
+}
+func inspectRecoveryInventoryWithStamp(ctx context.Context, q RecoveryInventoryRequest, observe func(int, uint64) (fsidentity.Stamp, error), complete func(RecoveryGraph, func() error) error) (RecoveryGraph, error) {
 	var empty RecoveryGraph
 	// Step 2 gate (design §7): no version 3 inventory before any root access.
 	if e := q.v3Refusal(); e != nil {
@@ -215,7 +221,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 		return empty, ErrInvalid
 	}
 	root := q.Root.Components[len(q.Root.Components)-1]
-	if q.FleetProfile.Workspace != root.Path || (!q.qualifiedLane() && (profileHash(q.FleetProfile) != q.OldGeneration.ProfileSHA256 || root.Identity != (ObjectIdentity{q.OldGeneration.WorkspaceDevice, q.OldGeneration.WorkspaceInode}))) || root.Identity.Device != q.OldGeneration.WorkspaceDevice || q.Root.FilesystemType != q.OldGeneration.FilesystemType {
+	if q.FleetProfile.Workspace != root.Path || (!q.qualifiedLane() && (profileHash(q.FleetProfile) != q.OldGeneration.ProfileSHA256 || root.Identity.Inode != q.OldGeneration.WorkspaceInode)) || q.Root.FilesystemType != q.OldGeneration.FilesystemType {
 		return empty, ErrInvalid
 	}
 	snapshot := recoveryInventorySnapshot{directoryStats: map[string]unix.Stat_t{}, root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
@@ -229,7 +235,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 		f := os.NewFile(uintptr(fd), component.Path)
 		snapshot.held = append(snapshot.held, f)
 		identity, st, e := ownershipObjectFD(fd)
-		if e != nil || identity != component.Identity || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
+		if e != nil || !snapshot.componentMatches(q, fd, identity, component.Identity, observe) || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
 			return empty, inventoryFailure("registered ancestor changed")
 		}
 		snapshot.directoryStats[component.Path] = st
@@ -242,9 +248,12 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 	if unix.Fstatfs(rootfd, &fs) != nil || int64(fs.Type) != q.Root.FilesystemType {
 		return empty, inventoryFailure("filesystem changed")
 	}
-	if e := snapshot.walk(ctx, rootfd, "", root.Identity.Device); e != nil {
+	if e := snapshot.walk(ctx, rootfd, "", snapshot.liveDevice); e != nil {
 		return empty, e
 	}
+	// Every object was pinned on the verified root device. Validate durable
+	// records in the old boot's coordinates without rewriting signed bytes.
+	snapshot.projectDevice(q.OldGeneration.WorkspaceDevice)
 	if e := snapshot.refuseTransitionHistory(); e != nil {
 		return empty, e
 	}
@@ -389,6 +398,8 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 	sort.Slice(graph.Owners, func(i, j int) bool { return graph.Owners[i].OwnerOperationID < graph.Owners[j].OwnerOperationID })
 	sort.Slice(graph.Nodes, func(i, j int) bool { return graph.Nodes[i].key() < graph.Nodes[j].key() })
 	sort.Slice(graph.Edges, func(i, j int) bool { return graph.Edges[i].key() < graph.Edges[j].key() })
+	graph.projectDevice(root.Identity.Device)
+	snapshot.projectDevice(snapshot.liveDevice)
 	if !graph.Valid() {
 		return empty, inventoryFailure("graph validation")
 	}
@@ -396,7 +407,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 	// advisory lock is not sufficient against an uncooperative namespace writer.
 	second := recoveryInventorySnapshot{root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
 	defer second.close()
-	if e := second.walk(ctx, rootfd, "", root.Identity.Device); e != nil {
+	if e := second.walk(ctx, rootfd, "", snapshot.liveDevice); e != nil {
 		return empty, e
 	}
 	if len(snapshot.files) != len(second.files) || len(snapshot.dirs) != len(second.dirs) || len(snapshot.special) != len(second.special) {
@@ -429,8 +440,9 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 			return empty, inventoryFailure("named root replaced")
 		}
 		identity, st, e := ownershipObjectFD(fd)
+		matches := e == nil && snapshot.componentMatches(q, fd, identity, component.Identity, observe)
 		unix.Close(fd)
-		if e != nil || identity != component.Identity || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
+		if !matches || st.Uid != component.UID || st.Gid != component.GID || st.Mode&07777 != component.Mode {
 			return empty, inventoryFailure("named root identity changed")
 		}
 	}

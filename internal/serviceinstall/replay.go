@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	protected "github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,10 @@ func recordPath(path string, mode os.FileMode, noHash bool) (record, error) {
 		return record{}, e
 	}
 	r := record{Path: path, Mode: uint32(mode), Device: dev, Inode: ino, UID: uid, GID: gid}
+	r.Stamp, e = fsidentity.ObservePath(path, dev, ino)
+	if e != nil {
+		return record{}, e
+	}
 	if !noHash {
 		b, e := os.ReadFile(path)
 		if e != nil {
@@ -29,7 +34,7 @@ func recordPath(path string, mode os.FileMode, noHash bool) (record, error) {
 }
 func verifyRecord(r record, isState bool) error {
 	dev, ino, uid, gid, e := fileIdentity(r.Path)
-	if e != nil || dev != r.Device || ino != r.Inode || uid != r.UID || gid != r.GID {
+	if e != nil || !r.Stamp.MatchesPath(r.Path, r.Device, dev, ino) || ino != r.Inode || uid != r.UID || gid != r.GID {
 		return ErrRecoveryRequired
 	}
 	s, e := os.Lstat(r.Path)
@@ -229,7 +234,7 @@ func verifyRootMountTarget(r record, expected string) error {
 		return ErrRecoveryRequired
 	}
 	dev, ino, uid, gid, e := fileIdentity(r.Path)
-	if e != nil || dev != r.Device || ino != r.Inode || uid != 0 || gid != 0 {
+	if e != nil || !r.Stamp.MatchesPath(r.Path, r.Device, dev, ino) || ino != r.Inode || uid != 0 || gid != 0 {
 		return ErrRecoveryRequired
 	}
 	s, e := os.Stat(r.Path)

@@ -539,7 +539,7 @@ These are estimates. The implementation PR must measure files per launch
 on the long-run fixture.
 
 **Found in review: two of these families are not inventoried at all
-today.** `inventorySupportedFamily` (`reboot_inventory_linux.go:494-514`)
+today.** `inventorySupportedFamily` (`reboot_inventory_linux.go:506-526`)
 lists neither `persistent-shutdown` nor `persistent-deletions`, so the walk
 refuses any root holding them as `unsupported_family` (`:478`). Every
 owner that the CP has stopped while running (`StopAuthorized`) or deleted
