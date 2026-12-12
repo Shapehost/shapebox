@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"maps"
@@ -183,8 +184,9 @@ func sec90FleetOps() []sec90FleetOp {
 		// here, so its checks are made), the reference, the owner's markers.
 		op("restore", sec90FleetNone, false, []string{"network", "fleet", "references"}, refs, (*sec90Fleet).restore),
 		// A restore whose prepared record is there: the markers and the
-		// pair are read and checked below the owner workspace.
-		op("restore-replay", sec90FleetRestored, false, []string{"network", "fleet", "workspace"}, nil, (*sec90Fleet).restore),
+		// pair are read and checked below the owner workspace
+		// (its manager not built yet, as after a helper restart).
+		op("restore-replay", sec90FleetRestored, false, []string{"network", "fleet", "workspace"}, func(t *testing.T, x *sec90Fleet) { delete(x.f.managers, x.id()) }, (*sec90Fleet).restore),
 		// A restore interrupted after its clone: the reference and
 		// restore.json are read again and the prepared record written.
 		op("restore-unprepared", sec90FleetUnprepared, false, []string{"network", "fleet", "workspace", "references"}, nil, (*sec90Fleet).restore),
@@ -192,8 +194,8 @@ func sec90FleetOps() []sec90FleetOp {
 		op("boot-source", sec90FleetRestored, false, []string{"workspace"}, nil, (*sec90Fleet).bootSource),
 		op("restore-prepared", sec90FleetRestored, false, []string{"workspace"}, nil, (*sec90Fleet).restorePrepared),
 		op("lookup", sec90FleetRouted, false, []string{"network", "fleet"}, nil, (*sec90Fleet).lookup),
-		op("start-new", sec90FleetNone, true, []string{"network", "fleet"}, nil, (*sec90Fleet).startNew),
-		op("restart-new", sec90FleetRestored, true, []string{"network", "fleet"}, nil, (*sec90Fleet).restartNew),
+		op("start-new", sec90FleetRestored, true, []string{"network", "fleet"}, nil, (*sec90Fleet).startNew),
+		op("restart-new", sec90FleetRestored, true, []string{"network", "fleet"}, func(t *testing.T, x *sec90Fleet) { delete(x.f.managers, x.id()) }, (*sec90Fleet).restartNew),
 	}
 }
 
@@ -421,6 +423,10 @@ func TestSEC90Slice5fActsBelowOpenedDirectory(t *testing.T) {
 		// by path, so it may fsync the copy at the path after the call's own
 		// work. Those cases check the trees, not the barriers.
 		epilogue bool
+		// labels are the slice's own barriers that, in an epilogue case,
+		// must still not be made at the path (the accounting's own pins make
+		// others).
+		labels []string
 		// fix adjusts the trees right after the move.
 		fix func(t *testing.T, x *sec90Fleet, moved string)
 		// fails is set when the operation's answer is the manager's refusal
@@ -471,10 +477,10 @@ func TestSEC90Slice5fActsBelowOpenedDirectory(t *testing.T) {
 		// The network workspace moves at the restore's pin: the routes, the
 		// route, the reference and the markers are read and written below
 		// it. The copy's routes are not records.
-		{name: "restore-network", op: "restore", phases: replaced, opened: net, move: net, epilogue: true, fix: genuinePairs, check: inNet},
+		{name: "restore-network", op: "restore", phases: replaced, opened: net, move: net, epilogue: true, labels: []string{"dir:runtime"}, fix: genuinePairs, check: inNet},
 		// The fleet directory moves at its open below the pin: the route and
 		// the owner workspace's markers land in it.
-		{name: "restore-fleet", op: "restore", phases: replaced, opened: fleet, move: fleet, epilogue: true, check: func(t *testing.T, x *sec90Fleet, moved string) {
+		{name: "restore-fleet", op: "restore", phases: replaced, opened: fleet, move: fleet, epilogue: true, labels: []string{"dir:fleet"}, check: func(t *testing.T, x *sec90Fleet, moved string) {
 			sec90ImportHolds(t, moved, x.id()+".json", filepath.Join(x.id(), restoreMarkerName), filepath.Join(x.id(), restorePreparedMarkerName))
 		}},
 		{name: "restore-workspace", op: "restore", phases: replaced, opened: ws, move: ws, epilogue: true, check: func(t *testing.T, x *sec90Fleet, moved string) { restored(t, x, moved) }},
@@ -484,7 +490,7 @@ func TestSEC90Slice5fActsBelowOpenedDirectory(t *testing.T) {
 		// The replay reads the owner's records and checks its pair below the
 		// workspace it opened: the copy's records are not records.
 		{name: "restore-replay-workspace", op: "restore-replay", phases: replaced, opened: ws, move: ws, garbage: records(ws), epilogue: true},
-		{name: "restore-replay-fleet", op: "restore-replay", phases: replaced, opened: fleet, move: fleet, garbage: rel(fleet, fleet), epilogue: true},
+		{name: "restore-replay-fleet", op: "restore-replay", phases: replaced, opened: fleet, move: fleet, garbage: rel(fleet, fleet), epilogue: true, labels: []string{"dir:fleet"}},
 		{name: "restore-unprepared-workspace", op: "restore-unprepared", phases: replaced, opened: ws, move: ws, garbage: records(ws), epilogue: true, check: func(t *testing.T, x *sec90Fleet, moved string) { restored(t, x, moved) }},
 		{name: "restore-unprepared-references", op: "restore-unprepared", phases: replaced, opened: refs, move: refs, garbage: records(refs), epilogue: true},
 		// The reference proof reads the references and the owner's prepared
@@ -511,12 +517,12 @@ func TestSEC90Slice5fActsBelowOpenedDirectory(t *testing.T) {
 		}},
 		// A restart's route lands in the fleet directory its routes were
 		// read from.
-		{name: "restart-new-fleet", op: "restart-new", phases: replaced, opened: fleet, move: fleet, garbage: rel(fleet, fleet), fails: true, epilogue: true, check: func(t *testing.T, x *sec90Fleet, moved string) {
+		{name: "restart-new-fleet", op: "restart-new", phases: replaced, opened: fleet, move: fleet, garbage: rel(fleet, fleet), fails: true, epilogue: true, labels: []string{"dir:fleet"}, check: func(t *testing.T, x *sec90Fleet, moved string) {
 			sec90ImportHolds(t, moved, sec90FleetNewOwner+".json")
 		}},
 		// A new owner's route and workspace land in the fleet directory its
 		// routes were read from.
-		{name: "start-new-fleet", op: "start-new", phases: replaced, opened: fleet, move: fleet, fails: true, epilogue: true, check: func(t *testing.T, x *sec90Fleet, moved string) {
+		{name: "start-new-fleet", op: "start-new", phases: replaced, opened: fleet, move: fleet, garbage: rel(fleet, fleet), fails: true, epilogue: true, labels: []string{"dir:fleet"}, check: func(t *testing.T, x *sec90Fleet, moved string) {
 			sec90ImportHolds(t, moved, sec90FleetNewOwner+".json")
 			if st, err := os.Lstat(filepath.Join(moved, sec90FleetNewOwner)); err != nil || !st.IsDir() {
 				t.Errorf("the owner workspace was not created in the moved fleet directory: %v", err)
@@ -555,7 +561,7 @@ func TestSEC90Slice5fActsBelowOpenedDirectory(t *testing.T) {
 				})
 				var err error
 				if c.epilogue {
-					err = run()
+					err = sec90NoBarrierLabeled(t, move, &hooked, c.labels, run)
 				} else {
 					err = sec90NoBarrierAfter(t, move, &hooked, run)
 				}
@@ -575,6 +581,32 @@ func TestSEC90Slice5fActsBelowOpenedDirectory(t *testing.T) {
 			})
 		}
 	}
+}
+
+// sec90NoBarrierLabeled is sec90NoBarrierAfter counting only the barriers
+// whose label is one of labels (none when labels is empty).
+func sec90NoBarrierLabeled(t *testing.T, path string, moved *atomic.Bool, labels []string, run func() error) error {
+	t.Helper()
+	var mu sync.Mutex
+	var bad []string
+	durableHook = func(op durableOp) error {
+		if !op.Done || op.FD < 0 || !moved.Load() || !slices.Contains(labels, op.Label) {
+			return nil
+		}
+		target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", op.FD))
+		if err == nil && (target == path || strings.HasPrefix(target, path+"/")) {
+			mu.Lock()
+			bad = append(bad, op.Kind+" "+op.Label+" on "+target)
+			mu.Unlock()
+		}
+		return nil
+	}
+	err := run()
+	durableHook = nil
+	if len(bad) != 0 {
+		t.Errorf("barriers at the path: %v", bad)
+	}
+	return err
 }
 
 // SEC-90 slice 5f: the publication import (slice 5e) reads the routes, and
@@ -616,6 +648,27 @@ func TestSEC90Slice5fImportReadsRoutesBelowItsPin(t *testing.T) {
 			_ = moved
 		})
 	}
+	// The import's owner manager, built below the fleet directory the
+	// routes were read from: its workspace's mkdir and the directory's
+	// barrier are made there, never at the path.
+	t.Run("chunk-manager-built", func(t *testing.T) {
+		x, _, run := sec90ImportOpNamed(t, "chunk").build(t, false)
+		delete(x.f.managers, x.id())
+		x.f.ctx = context.Background()
+		fleetManagerHook = sec90FleetManager
+		t.Cleanup(func() { fleetManagerHook = nil })
+		var hooked atomic.Bool
+		sec90OnFleetOpen(t, x.fleet, x.fleet, func(moved string) {
+			sec90CopyTree(t, moved, x.fleet)
+			hooked.Store(true)
+		})
+		if err := sec90NoBarrierAfter(t, x.fleet, &hooked, run); err != nil {
+			t.Fatal(err)
+		}
+		if !hooked.Load() || x.f.managers[x.id()] == nil {
+			t.Fatal("the chunk did not open the fleet directory and build the manager")
+		}
+	})
 	// A new import's route alias lands in the fleet directory the routes
 	// were read from.
 	t.Run("route-alias", func(t *testing.T) {
@@ -1059,6 +1112,29 @@ func TestSEC90Slice5fRestoreOwnerLock(t *testing.T) {
 	}
 }
 
+// SEC-90 slice 5f: a manager already built is the route's only if it runs
+// the route's runtime profile, as before: the fleet refuses one built for
+// another profile rather than reuse it.
+func TestSEC90Slice5fBuiltManagerRunsTheRouteProfile(t *testing.T) {
+	for _, path := range []bool{false, true} {
+		x := newSEC90Fleet(t, sec90FleetRestored, path)
+		m := x.f.managers[x.id()]
+		if m == nil {
+			t.Fatal("no manager built")
+		}
+		m.p.RuntimeProfileSHA256 = strings.Repeat("0", 64)
+		var err error
+		if path {
+			_, _, err = x.f.sec90PathLookup(x.id())
+		} else {
+			_, _, err = x.f.lookup(x.id())
+		}
+		if !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatalf("path %v: a manager built for another profile: %v", path, err)
+		}
+	}
+}
+
 // SEC-90 slice 5f: the owner lock below the pinned workspace keeps the path
 // form's recovery fence: a profile the fence refuses is refused, and the
 // lock taken is released.
@@ -1086,6 +1162,58 @@ func TestSEC90Slice5fOwnerLockKeepsRecoveryFence(t *testing.T) {
 			t.Fatalf("the refused lock was kept: %v", err)
 		}
 		held.Close()
+	}
+}
+
+// SEC-90 slice 5f: a busy owner lock closes the descriptor it opened for
+// the lock.
+func TestSEC90Slice5fBusyOwnerLockClosesItsDescriptor(t *testing.T) {
+	x := newSEC90Fleet(t, sec90FleetUnprepared, false)
+	ws, err := pinPublicationRoot(x.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	held, err := persistentProfileLock(x.r.mp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	gc := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(gc)
+	before := sec90ImportOpen(t)
+	for range 20 {
+		if f, err := persistentProfileLockAt(ws, x.r.mp); !errors.Is(err, ErrBusy) {
+			if f != nil {
+				f.Close()
+			}
+			t.Fatalf("a held owner lock: %v", err)
+		}
+	}
+	if after := sec90ImportOpen(t); after > before {
+		t.Errorf("%d descriptors open before 20 busy locks, %d after", before, after)
+	}
+}
+
+// SEC-90 slice 5f: the reference proof reads the references in name order,
+// as the path form's listing did: a busy reference named first is the
+// answer even when a later one is not a record, whatever the directory
+// order.
+func TestSEC90Slice5fReferencesReadInNameOrder(t *testing.T) {
+	for range 3 {
+		for _, path := range []bool{false, true} {
+			x := newSEC90Fleet(t, sec90FleetUnprepared, path)
+			// The owner's reference (aaaa…) sorts first and is busy (no
+			// prepared record); 50 later names are not records.
+			for i := range 50 {
+				if err := os.WriteFile(filepath.Join(x.refsDir(), fmt.Sprintf("f%031x.json", i)), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := x.references(); !errors.Is(err, ErrBusy) {
+				t.Fatalf("path %v: references %v, want the first one's ErrBusy", path, err)
+			}
+		}
 	}
 }
 
@@ -1154,6 +1282,20 @@ func TestSEC90Slice5fClosesDescriptors(t *testing.T) {
 			count(t, prime(run), true)
 		})
 	}
+	// The restore of an owner interrupted after its clone, repeated: its
+	// prepared record is removed after each call, so every call opens the
+	// reference journal and the owner workspace, locks the owner and writes
+	// again.
+	t.Run("restore-unprepared/repeated", func(t *testing.T) {
+		x, _, run := sec90FleetOpNamed(t, "restore-unprepared").build(t, false)
+		count(t, func() error {
+			err := run()
+			if e := os.Remove(x.marker(restorePreparedMarkerName)); err == nil && e != nil {
+				err = e
+			}
+			return err
+		}, false)
+	})
 	t.Run("references/refused-record", func(t *testing.T) {
 		x, _, run := sec90FleetOpNamed(t, "references").build(t, false)
 		if err := os.WriteFile(filepath.Join(x.refsDir(), x.id()+".json"), []byte("{}"), 0o600); err != nil {
@@ -1366,6 +1508,66 @@ func TestSEC90Slice5fJournalPathPrimitivesGuardRejectsBypasses(t *testing.T) {
 				t.Fatalf("guard accepted the bypass (%d functions found)", found)
 			}
 		})
+	}
+}
+
+// sec90FleetHolders are the operations that hold a fleet directory: they
+// read the routes, write a route and build a manager below it, never
+// through the wrappers that pin it again by path.
+var sec90FleetHolders = map[string][]string{
+	"fleet.go":                       {"StartProfile", "RestartProfile", "lookup"},
+	"persistent_snapshot_restore.go": {"restoreSnapshot"},
+	"publication_import.go":          {"publicationImportManagerAt", "beginPublicationRestore", "WritePublicationRestoreChunk", "sealPublicationRestore", "StartPublicationRestore"},
+	"publication_import_abort.go":    {"AbortPublicationRestore"},
+}
+
+// sec90FleetRepins names the calls of the re-pinning wrappers in fn.
+func sec90FleetRepins(fset *token.FileSet, fn *ast.FuncDecl) []string {
+	var out []string
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" && (sel.Sel.Name == "entries" || sel.Sel.Name == "manager" || sel.Sel.Name == "writeRoute") {
+				out = append(out, fmt.Sprintf("%s: %s uses f.%s", fset.Position(sel.Pos()), fn.Name.Name, sel.Sel.Name))
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// SEC-90 slice 5f: the operations that hold a fleet directory never pin it
+// again (f.entries, f.manager, f.writeRoute), and the guard sees such a call.
+func TestSEC90Slice5fFleetRepinGuard(t *testing.T) {
+	fset := token.NewFileSet()
+	seen := 0
+	for file, names := range sec90FleetHolders {
+		f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil && slices.Contains(names, fn.Name.Name) {
+				seen++
+				for _, bad := range sec90FleetRepins(fset, fn) {
+					t.Error(bad)
+				}
+			}
+		}
+	}
+	want := 0
+	for _, names := range sec90FleetHolders {
+		want += len(names)
+	}
+	if seen != want {
+		t.Fatalf("found %d of the %d operations: the table is stale", seen, want)
+	}
+	src := "package hostruntime\n\nfunc (f *PersistentFleet) StartProfile() { f.entries(); f.manager(fleetEntry{}); f.writeRoute(\"\", fleetEntry{}) }\n"
+	bypass, err := parser.ParseFile(fset, "bypass.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sec90FleetRepins(fset, bypass.Decls[0].(*ast.FuncDecl)); len(got) != 3 {
+		t.Fatalf("the guard saw %d of 3 re-pins: %v", len(got), got)
 	}
 }
 
