@@ -303,68 +303,9 @@ func TestSEC90Slice5gAccountsBelowOpenedFleet(t *testing.T) {
 			t.Error("the abort read no route below the opened fleet directory")
 		}
 	})
-	// The import's Start (slice 5e's fixture, which has no qualification
-	// lane, with a second owner whose manager is not built): its admission
-	// builds that manager and its deferred release reads the routes below the
-	// fleet directory the Start opened. Its answer is not checked: its
-	// admission's host capacity check needs a writable XFS workspace.
-	t.Run("import-start", func(t *testing.T) {
-		x := newSEC90Import(t, sec90ImportSealed, false)
-		x.f.ctx = context.Background()
-		v := x.route()
-		v.Owner, v.OperationID, v.CommandSHA256, v.RestoreManifestSHA256 = sec90AccountingOwner, sec90AccountingOwner, strings.Repeat("b", 64), ""
-		v.RuntimeUID, v.RuntimeGID = 65537, 65537
-		inventoryJSON(t, x.net, filepath.Join("fleet", sec90AccountingOwner+".json"), v)
-		if err := os.Mkdir(filepath.Join(x.fleet, sec90AccountingOwner), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		delete(x.f.managers, sec90AccountingOwner)
-		fleetManagerHook = sec90FleetManager
-		t.Cleanup(func() { fleetManagerHook = nil })
-		var hooked atomic.Bool
-		moved := sec90OnFleetOpen(t, x.fleet, x.fleet, func(moved string) {
-			sec90CopyTree(t, moved, x.fleet)
-			hooked.Store(true)
-		})
-		var mu sync.Mutex
-		var bad []string
-		var reads atomic.Int64
-		durableHook = func(op durableOp) error {
-			if !op.Done || op.FD < 0 || !hooked.Load() {
-				return nil
-			}
-			target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", op.FD))
-			if err != nil {
-				return nil
-			}
-			if sec90FleetRouteFile(x.fleet, target) {
-				mu.Lock()
-				bad = append(bad, op.Kind+" "+op.Label+" on "+target)
-				mu.Unlock()
-			}
-			if op.Kind == "fsync" && strings.HasPrefix(op.Label, "read:") && sec90FleetRouteFile(moved, target) {
-				reads.Add(1)
-			}
-			return nil
-		}
-		_, err := x.f.StartPublicationRestore(context.Background(), x.s)
-		durableHook = nil
-		fleetOpenedHook, publicationJournalOpenedHook = nil, nil
-		if !hooked.Load() {
-			t.Fatalf("the start did not open the fleet directory: %v", err)
-		}
-		if len(bad) != 0 {
-			t.Errorf("barriers on the fleet directory at the path: %v", bad)
-		}
-		if x.f.managers[sec90AccountingOwner] == nil {
-			t.Errorf("the admission did not build the second owner's manager: %v", err)
-		}
-		// The two routes are read three times below the start's pin: for
-		// the owner's manager, for the admission, and by the release.
-		if reads.Load() < 6 {
-			t.Errorf("%d route reads below the opened fleet directory: %v", reads.Load(), err)
-		}
-	})
+	// The import's Start is not here: slice 5e's fixture refuses it before
+	// its admission (as slice 5f found), so its accounting below its pin is
+	// pinned by the source guards (TestSEC90Slice5gAccountingRepinGuard).
 	// The second owner's workspace is created by the accounting below the
 	// fleet directory the operation opened, never at the path.
 	t.Run("start-new/new-workspace", func(t *testing.T) {
