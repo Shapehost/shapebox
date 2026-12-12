@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	protected "github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/nodeclient"
@@ -39,6 +40,7 @@ type Result struct {
 	ResumeRetirementPolicy *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
 }
 type record struct {
+	fsidentity.Stamp
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256,omitempty"`
 	Mode   uint32 `json:"mode"`
@@ -527,7 +529,12 @@ func generatedHelperConfig(p Plan) map[string]any {
 	}
 
 	if p.Config.RebootRecovery != nil {
-		helper["reboot_recovery"] = map[string]any{"state_directory": p.Config.RebootRecovery.StateDirectory, "allowed_parents": p.Config.RebootRecovery.AllowedParents, "state_directory_identity": map[string]uint64{"device": p.RebootRecovery.State.Device, "inode": p.RebootRecovery.State.Inode}}
+		recovery := map[string]any{"state_directory": p.Config.RebootRecovery.StateDirectory, "allowed_parents": p.Config.RebootRecovery.AllowedParents, "state_directory_identity": map[string]uint64{"device": p.RebootRecovery.State.Device, "inode": p.RebootRecovery.State.Inode}}
+		if state := p.RebootRecovery.State; state.FilesystemUUID != "" {
+			recovery["state_directory_boot_id"] = state.BootID
+			recovery["state_directory_filesystem_uuid"] = state.FilesystemUUID
+		}
+		helper["reboot_recovery"] = recovery
 	}
 	if p.Config.ResourceEnvelope {
 		helper["resource_policy"] = p.Config.ResourcePolicy

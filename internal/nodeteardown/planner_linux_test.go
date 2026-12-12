@@ -234,9 +234,7 @@ func TestPlanRefusesTamperedJournal(t *testing.T) {
 		"upgrade journal": {func(f *fixture) { f.mkdir(fxData+"/service-upgrade", 0700, 0, 0) }, RefusalUpgradeJournal},
 		"no journal":      {func(f *fixture) { os.RemoveAll(f.host(fxData + "/service-install")) }, RefusalNoInstallation},
 		"other host": {func(f *fixture) {
-			f.env.Facts = func(context.Context, serviceinstall.Plan) (HostFacts, error) {
-				return HostFacts{MachineIDHash: strings.Repeat("e", 64), BootID: fxBoot, Hostname: "x", MountID: "42", FilesystemUUID: fxFSUUID}, nil
-			}
+			f.live(func(h *liveHost) { h.MachineIDHash, h.Hostname = strings.Repeat("e", 64), "x" })
 		}, RefusalHostChanged},
 		"data foreign owner": {func(f *fixture) { os.Chown(f.host(fxData), 1234, 0) }, RefusalUnsafeDataDirectory},
 		"data ancestor symlink": {func(f *fixture) {

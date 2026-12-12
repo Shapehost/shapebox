@@ -76,14 +76,6 @@ var wireIdentifierAllowed = map[string]map[string]bool{
 	// checked by scripts/lab/test_lw5_lab02_pins.py.
 	"scripts/lab/lw5_lab02/lw5-stale-grant.sh": {"header": true},
 	"scripts/lab/test_lw5_lab02_payloads.py":   {"header": true},
-	// The M3 browser adapter (SHA-256 row of docs/runbooks/m3-loopback-origin.md),
-	// its tests and the executor's fake dashboard it runs against.
-	"scripts/lab/persistent_workflow_browser.mjs":                  {"subprotocol": true, "cookie": true},
-	"scripts/lab/persistent_workflow_browser_desktop_test.mjs":     {"cookie": true},
-	"scripts/lab/persistent_workflow_browser_integration_test.mjs": {"subprotocol": true},
-	"scripts/lab/persistent_workflow_browser_memory_test.mjs":      {"subprotocol": true, "cookie": true},
-	"scripts/lab/persistent_workflow_browser_signals_test.mjs":     {"subprotocol": true},
-	"scripts/lab/m3_browser_executor/memory_probe_fake.mjs":        {"subprotocol": true, "cookie": true},
 }
 
 var wireIdentifierSkipped = []string{

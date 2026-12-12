@@ -195,21 +195,28 @@ the drain verifier on the retained workspace before it installs over it.
 ## Host identity across a reboot
 
 The planner compares the host with the install plan's preflight snapshot, which
-may be from an earlier boot. A mount ID is numbered per boot: the same `DATA`
-filesystem can get another mount ID after a reboot, and two boots can give one
-number to different mounts. So the comparison
+may be from an earlier boot. A mount ID and a device number are numbered per
+boot: the same `DATA` filesystem can get another mount ID after a reboot, and
+another device number when its device-mapper, NVMe or SCSI device is probed or
+activated in another order. Two boots can give one number to different mounts
+or devices. So the comparison
 (`CompareDataIdentity` in `internal/installer/host_identity.go`) is:
 
 | Field | Compared |
 | --- | --- |
 | machine-ID hash | always |
 | XFS filesystem UUID (`XFS_IOC_FSGEOMETRY`, the superblock UUID that `blkid` and `xfs_admin -u` show) | always |
-| `DATA` device (`st_dev`) and inode | always |
+| `DATA` inode | always |
+| `DATA` device (`st_dev`) | only when the boot ID is the snapshot's |
 | mount ID | only when the boot ID is the snapshot's |
 
-A reboot alone therefore plans normally. `DATA` on another filesystem, a new
-`mkfs` on the same device, another device number, another directory or another
-machine refuses with `host_changed`. The `path` of the refusal names the first
+The planner and teardown-apply read the UUID with the ioctl on the same `DATA`
+directory descriptor whose device and inode they compare, never by path.
+
+A reboot alone therefore passes this check. `DATA` on another filesystem, a new
+`mkfs` on the same device, another directory or another machine refuses with
+`host_changed`, and so does another device number or mount ID within the
+snapshot's boot. The `path` of the refusal names the first
 field that differs: `machine`, `filesystem`, `data_device`, `data_inode` or
 `mount`. If the UUID, boot ID, mount ID or machine ID cannot be read now, the
 plan is refused with `observation_failed` (`host`). The UUID is read with the XFS
@@ -220,13 +227,19 @@ requires XFS.
 
 Install plans written before the snapshot recorded `boot_id` and
 `filesystem_uuid` cannot tell a reboot from a remount. They keep the old rule:
-the mount ID must be equal in every boot. After a reboot they refuse with
-`host_changed` (`mount`) ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md),
+the mount ID and the device number must be equal in every boot. After a reboot
+they refuse with `host_changed` (`data_device` or `mount`) ([R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md),
 finding P3). There is no override: install again with a current release.
 
-The device number is kept across boots because every recorded object identity
-(`complete.json`, the reboot-recovery records) binds it too. If a reboot
-renumbers the `DATA` block device, the plan refuses (`data_device`).
+New XFS install records, teardown plan objects and receipt anchors bind
+the boot ID and filesystem UUID. A renumbered device is accepted only after
+a reboot with the same filesystem UUID and inode. Earlier records and
+objects on other filesystem types retain the device comparison. If a
+renumbering prevents replay for those records, plan a fresh installation.
+New installations with reboot recovery require the external registry on
+the XFS `DATA` disk. Keep it outside the retained roots and their allowed
+parents. Deploy the control plane with support for `workspace_filesystem_uuid`
+before or alongside the node that writes it.
 
 ## Refusals and reasons
 
@@ -245,7 +258,7 @@ above) and `unsafe_output` (the `--output` path fails its rules, or the file
 cannot be created).
 
 `host_changed` compares the install plan's snapshot with the host: the machine-ID
-hash, the `DATA` filesystem UUID, device and inode in every boot, and the **mount ID**
+hash, the `DATA` filesystem UUID and inode in every boot, and the device and **mount ID**
 only in the boot the snapshot was taken in
 ([host identity across a reboot](#host-identity-across-a-reboot)). A reboot alone no
 longer refuses the plan. Only install records written before the snapshot recorded

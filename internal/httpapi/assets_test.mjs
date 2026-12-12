@@ -302,3 +302,22 @@ test('the product name in the page and the setup title is Shapebox',async()=>{
  const a=app(false,'/setup');await settle();
  assert.equal(a.get('title').textContent,'Set up Shapebox');
 });
+
+test('machine inventory separates deleted history, pages by cursor and resets for another project',async()=>{
+ const a=await machineApp();
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p1/machines?view=active&limit=100');
+ const response=(id,next_after)=>a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[{...machine,id,observed_state:'deleted',desired_state:'deleted'}],next_after}));
+ a.get('machine-view').value='history';
+ response('d1','d1');await a.get('machine-view').listeners.change();
+ assert.equal(a.get('machine-next').disabled,false);
+ response('d2');await a.get('machine-next').listeners.click();
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p1/machines?view=history&limit=100&after=d1');
+ assert.equal(a.get('machine-next').disabled,true);
+ assert.equal(a.run('machines[0].id'),'d2');
+ response('d1','d1');await a.get('machine-previous').listeners.click();
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p1/machines?view=history&limit=100');
+ response('d2');await a.get('machine-next').listeners.click();
+ a.responses.push(ok({templates:[],can_manage:false}),ok({machines:[]}));await a.run("selectProject('p2')");
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p2/machines?view=active&limit=100');
+ assert.equal(a.get('machine-previous').disabled,true);
+});

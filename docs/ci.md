@@ -23,7 +23,7 @@ run of a commit pushed while an earlier run was still going.
 
 Every regular job runs on a GitHub-hosted `ubuntu-24.04` runner. The repository
 is public (since 2026-12-10), so these runners cost no Actions minutes, and
-the thirteen jobs of a run start in parallel; a run takes about 25 minutes,
+the fourteen jobs of a run start in parallel; a run takes about 25 minutes,
 set by its two longest jobs.
 
 The repository variable `AGENTS_CLOUD_CI_PILOT_ENABLED` is `false`, so no
@@ -99,6 +99,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
 | `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
+| `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
 
 The hosted column is run [47680906258](https://github.com/Shapehost/shapebox/actions/runs/47680906258)
@@ -167,6 +168,21 @@ test refuse a directory with a world-writable ancestor, which `/tmp` is. One
 file (`scripts/release/test_verify_bootstrap.py`) asserts that refusal, so the
 script gives it `/tmp`.
 
+### Node tests
+
+The hosted Ubuntu job runs the dashboard and lab tests under Node 22.22.3.
+It installs Playwright from the lockfile under `scripts/lab`, installs
+Chromium and sets `SHAPEBOX_PLAYWRIGHT_MODULE` for the end-to-end
+fixtures. The desktop workflows and transport contract run on every normal
+build. The [runner](../scripts/ci/README.md#node-testssh) gives each file
+600 seconds, reports skipped tests and fails on unexpected failures.
+No failures are currently expected.
+
+The script sets `umask 022` and unsets every `NODE*` variable except its own
+`NODE` (`NODE_OPTIONS` would load code into every node process the tests
+start). Each file gets a private `TMPDIR` under the runner's temporary
+directory.
+
 ### Why `cmd/shapebox` has its own job
 
 `cmd/shapebox`'s database tests (`TestOIDCMappingCLIActualPostgreSQL`,
@@ -232,7 +248,7 @@ otherwise add its name to `GUARD_PATTERN`.
 | `internal/hostruntime` `checkpoint_transition_validation_race_test.go` (`//go:build race`) | Only built with `-race` | Lab host |
 | `-race` | Not measured for this workflow; the race detector slows the already longest jobs (`checkpoint`, machines) several times over on a 2-vCPU runner. A later scheduled job could add it | Lab host, as in [development](development.md) |
 | The Python tests that `python-tests` lists as known failures, and the files it never starts ([Python tests](#python-tests)) | Pinned records, guard tests that do not stub the host identity, macOS-only operator tooling and one root-only fixture script | The operator Mac or the lab host |
-| Node tests (`*_test.mjs` under `scripts/lab` and `internal/httpapi`) and the tests under `tools/` | Out of scope: no hosted job starts Node | Lab host |
+| The `tools/terminal-assets` check (`node vendor.mjs --check`) | It reads the vendored packages from `node_modules`, which needs `npm install`; the job installs nothing | Lab host |
 | KVM, Firecracker, guest images, installed hosts, Android | Not available on hosted runners | Lab |
 
 Tests that need root but no extra capability run, because the container user is
@@ -276,7 +292,7 @@ never print a secret, a credential path's contents or private evidence.
 The workflow runs as soon as it is on a base branch, but nothing requires it,
 and both base branches are unprotected. These are repository settings that only
 an owner or admin can change. The repository is public, so hosted runs use no
-Actions minutes; one run is thirteen jobs.
+Actions minutes; one run is fourteen jobs.
 
 The owner decided on 2026-12-05 (decisions brief G1, GOV-01): the fast jobs are
 required, the long jobs stay optional, and `main` and the integration branch
@@ -296,6 +312,7 @@ are protected with pull requests required and a recorded owner bypass.
 | `unit tests (internal/nodeclient)` | no (about 29 min on the shared 4-CPU lab host, TST-137; 5 min hosted) |
 | `PostgreSQL 16 integration (httpapi)`, `(enrollment)`, `(other)`, `PostgreSQL 16 integration (cmd/shapebox, loopback)` | no: not in the G1 list. They take a few minutes each, so the owner may add them |
 | `Python tests (lab and release tooling)` | no: added on 2026-12-11, after the G1 decision, so it is not in the G1 list. It takes about 6 minutes, so the owner may add it |
+| `Node tests (dashboard and lab tooling)` | no: added on 2026-12-12, after the G1 decision, so it is not in the G1 list. It takes about a minute, so the owner may add it |
 
 An optional check still runs on every pull request and shows red when it
 fails; a reviewer should not merge over a red optional check without saying why.

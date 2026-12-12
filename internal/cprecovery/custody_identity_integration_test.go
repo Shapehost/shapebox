@@ -112,8 +112,8 @@ func TestScheduledBackupKeyIdentityCheck(t *testing.T) {
 	})
 
 	t.Run("another installation's bundle", func(t *testing.T) {
-		// Retention runs as on any verified run: with one daily entry kept,
-		// the previous entry (the one the own bundle covers) is deleted.
+		// Even a single daily slot must retain the previous verified
+		// recovery point while the configured bundle does not match.
 		previous, err := os.ReadDir(root)
 		if err != nil {
 			t.Fatal(err)
@@ -137,8 +137,11 @@ func TestScheduledBackupKeyIdentityCheck(t *testing.T) {
 				prior = append(prior, e.Name())
 			}
 		}
-		if len(prior) != 1 || len(st.Retention.Deleted) != 1 || st.Retention.Deleted[0].Name != prior[0] || st.Retention.Verified != 1 {
+		if len(prior) != 1 || len(st.Retention.Deleted) != 0 || st.Retention.Verified != 2 {
 			t.Fatalf("retention on a key identity mismatch: prior %v, %+v", prior, st.Retention)
+		}
+		if _, err := VerifyBackup(filepath.Join(root, prior[0])); err != nil {
+			t.Fatalf("prior recovery point: %v", err)
 		}
 		gauges(t, "1", "1")
 		if ki, ok := statusKeyIdentity(t); !ok || ki["result"] != "unexported" || !strings.HasPrefix(ki["reason"].(string), "key_identity_unexported: ") {

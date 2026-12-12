@@ -31,7 +31,13 @@ const (
 //     accepts it in a new boot and refuses it (mount) in the same boot;
 //   - xfs_admin -U on the same filesystem changes only the UUID: filesystem;
 //   - a fresh mkfs attached to the same loop device keeps st_dev and the
-//     data inode: only the UUID tells it apart (filesystem).
+//     data inode: only the UUID tells it apart (filesystem);
+//   - the same image re-attached on another loop minor (its first loop
+//     device held by another image, like a dm or NVMe minor handed out in
+//     another order at boot) has another st_dev, and the same UUID and
+//     inode: CompareDataIdentity accepts it in a new boot and refuses it
+//     (data_device) in the recorded boot (INS-43 S1). The UUID is read
+//     with FilesystemUUIDOf on the descriptor that was fstat'd.
 //
 // ext4, btrfs and tmpfs (when available) answer ENOTTY: an observation
 // without a UUID compares as IdentityUnobserved, so preflight blocks and
@@ -45,6 +51,7 @@ func TestDataIdentityOnRealFilesystems(t *testing.T) {
 		t.Fatal("mkfs.xfs not found")
 	}
 	t.Run("xfs", loopXFS)
+	t.Run("xfs-renumbered", loopXFSRenumbered)
 	for _, fs := range []string{"ext4", "btrfs"} {
 		if _, err := exec.LookPath("mkfs." + fs); err != nil {
 			t.Logf("%s: mkfs.%s not found, skipped", fs, fs)
@@ -155,6 +162,70 @@ func loopXFS(t *testing.T) {
 	}
 	if d := CompareDataIdentity(recorded, withHost(other.DataIdentity, loopBootB)); d != IdentityFilesystem {
 		t.Fatalf("other filesystem: got %q, want filesystem", d)
+	}
+}
+
+// loopXFSRenumbered re-attaches one XFS image on another loop minor: the
+// device number changes, the filesystem does not.
+func loopXFSRenumbered(t *testing.T) {
+	imgs, mnt, _ := loopImages(t, "xfs", 1)
+	dummy := filepath.Join(t.TempDir(), "dummy.img")
+	if err := os.WriteFile(dummy, make([]byte, 1<<20), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loops := []string{}
+	t.Cleanup(func() {
+		exec.Command("umount", mnt).Run()
+		for _, l := range loops {
+			exec.Command("losetup", "-d", l).Run()
+		}
+	})
+	first := attach(t, imgs[0])
+	loops = append(loops, first)
+	before := mountAndObserve(t, first, mnt, true)
+	run(t, "umount", mnt)
+	run(t, "losetup", "-d", first)
+	// Hold the first minor with another image, so the same image comes
+	// back on another one.
+	run(t, "losetup", first, dummy)
+	second := attach(t, imgs[0])
+	loops = append(loops, second)
+	if second == first {
+		t.Fatalf("the image came back on %s; the test did not renumber it", first)
+	}
+	after := mountAndObserve(t, second, mnt, false)
+	t.Logf("xfs: on %s %+v, on %s %+v", first, before, second, after)
+	if after.DataDevice == before.DataDevice {
+		t.Fatalf("st_dev %d did not change with the loop minor", after.DataDevice)
+	}
+	if after.FilesystemUUID != before.FilesystemUUID || after.DataInode != before.DataInode {
+		t.Fatalf("the re-attached filesystem changed identity: %+v vs %+v", before, after)
+	}
+	// The UUID of the descriptor that was fstat'd for the identity.
+	f, err := os.Open(filepath.Join(mnt, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var st syscall.Stat_t
+	if err = syscall.Fstat(int(f.Fd()), &st); err != nil {
+		t.Fatal(err)
+	}
+	uuid, err := FilesystemUUIDOf(int(f.Fd()))
+	if err != nil || uuid != before.FilesystemUUID || uint64(st.Dev) != after.DataDevice || st.Ino != before.DataInode {
+		t.Fatalf("descriptor: uuid %q (%v), dev %d inode %d", uuid, err, st.Dev, st.Ino)
+	}
+	recorded := withHost(before.DataIdentity, loopBootA)
+	if d := CompareDataIdentity(recorded, withHost(after.DataIdentity, loopBootB)); d != "" {
+		t.Fatalf("renumbered filesystem in a new boot refused: %s", d)
+	}
+	if d := CompareDataIdentity(recorded, withHost(after.DataIdentity, loopBootA)); d != IdentityDevice {
+		t.Fatalf("renumbered device in the recorded boot: got %q, want data_device", d)
+	}
+	legacy := recorded
+	legacy.BootID, legacy.FilesystemUUID, legacy.MountID = "", "", after.MountID
+	if d := CompareDataIdentity(legacy, withHost(after.DataIdentity, loopBootB)); d != IdentityDevice {
+		t.Fatalf("record without a UUID, renumbered: got %q, want data_device", d)
 	}
 }
 

@@ -335,7 +335,7 @@ path for typed collection.
   and any damage fence, are refused as `unsupported checkpoint phase`
   (`reboot_inventory_linux.go:711`), and the cold-recovered target's
   `checkpoint-cold-recovery` family is not in `inventorySupportedFamily`
-  (`reboot_inventory_linux.go:494-514`). S6a therefore also needs typed inventory
+  (`reboot_inventory_linux.go:506-526`). S6a therefore also needs typed inventory
   adapters for the abort and fence closures, or it waits for the cold-recovery adapters
   that [reboot-inventory-reader.md](../reboot-inventory-reader.md) lists as pending
   ([CKP-07](../security/findings-register.md#ckp-07),

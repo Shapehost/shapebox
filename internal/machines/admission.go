@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
+	"regexp"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
@@ -313,40 +314,91 @@ func admissionResult(m Machine) (Machine, string, error) {
 	}
 	return out, string(raw), nil
 }
+
+const MaxMachinePage = 1000
+
+type InventoryQuery struct {
+	View, After, ID string
+	Limit           int
+}
+
+var machineCursor = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
+
+func (q InventoryQuery) Valid() bool {
+	return q.Limit >= 1 && q.Limit <= MaxMachinePage &&
+		(q.View == "all" || q.View == "active" || q.View == "history") &&
+		(q.After == "" || machineCursor.MatchString(q.After)) &&
+		(q.ID == "" || (machineCursor.MatchString(q.ID) && q.After == "" && q.View == "all" && q.Limit == 1))
+}
+
+type InventoryPage struct {
+	Machines  []Machine `json:"machines"`
+	NextAfter string    `json:"next_after,omitempty"`
+}
+
+// List retains the full inventory for in-process callers. HTTP reads one bounded page.
 func (s *Store) List(ctx context.Context, actor, project string) ([]Machine, error) {
+	q := InventoryQuery{View: "all", Limit: MaxMachinePage}
+	all := []Machine{}
+	for {
+		page, err := s.ListPage(ctx, actor, project, q)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Machines...)
+		if page.NextAfter == "" {
+			return all, nil
+		}
+		q.After = page.NextAfter
+	}
+}
+
+// ListPage keeps pending deletion visible until deletion is observed. Each
+// request rechecks project membership and uses an exclusive ID cursor.
+func (s *Store) ListPage(ctx context.Context, actor, project string, q InventoryQuery) (InventoryPage, error) {
+	if !q.Valid() {
+		return InventoryPage{}, ErrInvalid
+	}
+
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
-		return nil, e
+		return InventoryPage{}, e
 	}
 	defer tx.Rollback()
 	if e = member(ctx, tx, actor, project, false); e != nil {
-		return nil, e
+		return InventoryPage{}, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+machineColumns+`,runtime_current,CASE WHEN desired_state='deleted' THEN COALESCE((SELECT d.operation_id FROM machine_deletions d WHERE d.machine_id=m.id AND d.create_operation_id=m.current_operation_id),(SELECT c.cleanup_operation_id FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.cleanup_operation_id IS NOT NULL ORDER BY c.created_at DESC,c.id LIMIT 1),m.current_operation_id) WHEN desired_state='stopped' THEN COALESCE((SELECT s.operation_id FROM machine_stops s WHERE s.machine_id=m.id AND s.create_operation_id=m.current_operation_id),m.current_operation_id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.contained_recovery_command IS NOT NULL AND (cold.launch_recovery_command IS NULL OR cold.contained_recovery_receipt IS NOT NULL) AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL AND cold.launch_recovery_receipt IS NULL) THEN (SELECT cold.contained_recovery_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.launch_recovery_command IS NOT NULL AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL) THEN (SELECT cold.launch_recovery_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.disposal_command IS NOT NULL AND cold.receipt IS NULL) THEN COALESCE((SELECT cold.disposal_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id),m.current_operation_id) WHEN EXISTS(SELECT 1 FROM checkpoint_resume_retirements rr WHERE rr.resume_operation_id=m.current_operation_id AND rr.refusal IS NULL) THEN (SELECT rr.operation_id FROM checkpoint_resume_retirements rr WHERE rr.resume_operation_id=m.current_operation_id AND rr.refusal IS NULL) WHEN observed_state='resume_refused' THEN COALESCE((SELECT c.abort_operation_id FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.resume_operation_id=m.current_operation_id),m.current_operation_id) ELSE m.current_operation_id END AS lifecycle_operation_id,EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id),EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.source_disk_released_at IS NULL),EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL AND cold.launch_recovery_receipt IS NULL AND cold.contained_recovery_receipt IS NULL) ,EXISTS(SELECT 1 FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=m.id AND r.released_at IS NULL),vx.vmm_exit_class,vx.vmm_exit_at,$2 AND m.desired_state='suspended' AND EXISTS(SELECT 1 FROM machine_checkpoints sa WHERE sa.machine_id=m.id AND sa.state='suspending' AND sa.suspend_failure IS NOT NULL AND sa.suspend_receipt IS NULL AND sa.suspend_observation->>'class' IN ('running_unpublished','paused_unpublished') AND (sa.suspend_observation->>'observed_at')::timestamptz>clock_timestamp()-interval '5 minutes') FROM machine_runtime_inventory m LEFT JOIN LATERAL (SELECT x.class AS vmm_exit_class,x.recorded_at AS vmm_exit_at FROM machine_vmm_exits x WHERE x.operation_id=m.current_operation_id AND x.machine_id=m.id) vx ON true WHERE project_id=$1 ORDER BY id LIMIT 1001`, project, s.suspendAbortEnabled)
+	rows, e := tx.QueryContext(ctx, `SELECT `+machineColumns+`,runtime_current,CASE WHEN desired_state='deleted' THEN COALESCE((SELECT d.operation_id FROM machine_deletions d WHERE d.machine_id=m.id AND d.create_operation_id=m.current_operation_id),(SELECT c.cleanup_operation_id FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.cleanup_operation_id IS NOT NULL ORDER BY c.created_at DESC,c.id LIMIT 1),m.current_operation_id) WHEN desired_state='stopped' THEN COALESCE((SELECT s.operation_id FROM machine_stops s WHERE s.machine_id=m.id AND s.create_operation_id=m.current_operation_id),m.current_operation_id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.contained_recovery_command IS NOT NULL AND (cold.launch_recovery_command IS NULL OR cold.contained_recovery_receipt IS NOT NULL) AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL AND cold.launch_recovery_receipt IS NULL) THEN (SELECT cold.contained_recovery_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.launch_recovery_command IS NOT NULL AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL) THEN (SELECT cold.launch_recovery_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.disposal_command IS NOT NULL AND cold.receipt IS NULL) THEN COALESCE((SELECT cold.disposal_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id),m.current_operation_id) WHEN EXISTS(SELECT 1 FROM checkpoint_resume_retirements rr WHERE rr.resume_operation_id=m.current_operation_id AND rr.refusal IS NULL) THEN (SELECT rr.operation_id FROM checkpoint_resume_retirements rr WHERE rr.resume_operation_id=m.current_operation_id AND rr.refusal IS NULL) WHEN observed_state='resume_refused' THEN COALESCE((SELECT c.abort_operation_id FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.resume_operation_id=m.current_operation_id),m.current_operation_id) ELSE m.current_operation_id END AS lifecycle_operation_id,EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id),EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.source_disk_released_at IS NULL),EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL AND cold.launch_recovery_receipt IS NULL AND cold.contained_recovery_receipt IS NULL) ,EXISTS(SELECT 1 FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=m.id AND r.released_at IS NULL),vx.vmm_exit_class,vx.vmm_exit_at,$2 AND m.desired_state='suspended' AND EXISTS(SELECT 1 FROM machine_checkpoints sa WHERE sa.machine_id=m.id AND sa.state='suspending' AND sa.suspend_failure IS NOT NULL AND sa.suspend_receipt IS NULL AND sa.suspend_observation->>'class' IN ('running_unpublished','paused_unpublished') AND (sa.suspend_observation->>'observed_at')::timestamptz>clock_timestamp()-interval '5 minutes') FROM machine_runtime_inventory m LEFT JOIN LATERAL (SELECT x.class AS vmm_exit_class,x.recorded_at AS vmm_exit_at FROM machine_vmm_exits x WHERE x.operation_id=m.current_operation_id AND x.machine_id=m.id) vx ON true WHERE project_id=$1 AND m.id>$3
+    AND ($4='all' OR (m.observed_state='deleted')=($4='history'))
+    AND ($5='' OR m.id=$5)
+    ORDER BY m.id LIMIT $6`, project, s.suspendAbortEnabled, q.After, q.View, q.ID, q.Limit+1)
 	if e != nil {
-		return nil, e
+		return InventoryPage{}, e
 	}
 	machines := []Machine{}
 	for rows.Next() {
 		m, e := scanMachine(rows, true)
 		if e != nil {
 			rows.Close()
-			return nil, e
+			return InventoryPage{}, e
 		}
 		machines = append(machines, m)
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
-		return nil, e
+		return InventoryPage{}, e
 	}
-	if len(machines) > 1000 {
-		return nil, ErrInvalid
+	page := InventoryPage{}
+	if len(machines) > q.Limit {
+		machines = machines[:q.Limit]
+		page.NextAfter = machines[q.Limit-1].ID
 	}
 	for i := range machines {
 		if e = s.checkpointDamageView(ctx, tx, &machines[i]); e != nil {
-			return nil, e
+			return InventoryPage{}, e
 		}
 	}
-	return machines, tx.Commit()
+	page.Machines = machines
+	return page, tx.Commit()
 }

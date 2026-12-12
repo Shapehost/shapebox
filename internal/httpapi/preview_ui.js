@@ -97,7 +97,7 @@ export class PreviewUI {
     const deadline=Date.now()+90000;
     for(let i=0;i<45&&Date.now()<deadline;i++){
       if(!this.current(s))return false;
-      const result=await this.api("/v1/projects/"+this.project+"/machines");
+      const result=await this.api("/v1/projects/"+this.project+"/machines?id="+encodeURIComponent(this.machine));
       if(!this.current(s))return false;
       const m=result.machines?.find(v=>v.id===this.machine);
       if(m?.runtime_current===true&&m.desired_state==="running"&&m.observed_state==="running")return true;

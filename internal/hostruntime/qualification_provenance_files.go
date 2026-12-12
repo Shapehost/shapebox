@@ -54,7 +54,7 @@ func pinQualificationWorkspace(path string) (*qualificationWorkspacePin, error) 
 func (p *qualificationWorkspacePin) Close() { unix.Close(p.fd) }
 func (p *qualificationWorkspacePin) matches(g HostGeneration) bool {
 	var st, named unix.Stat_t
-	return unix.Fstat(p.fd, &st) == nil && unix.Lstat(p.path, &named) == nil && st.Mode&0777 == 0700 && st.Uid == uint32(os.Geteuid()) && p.identity == (ObjectIdentity{uint64(st.Dev), st.Ino}) && p.identity == (ObjectIdentity{uint64(named.Dev), named.Ino}) && p.identity == (ObjectIdentity{g.WorkspaceDevice, g.WorkspaceInode}) && named.Mode&unix.S_IFMT == unix.S_IFDIR
+	return unix.Fstat(p.fd, &st) == nil && unix.Lstat(p.path, &named) == nil && st.Mode&0777 == 0700 && st.Uid == uint32(os.Geteuid()) && p.identity == (ObjectIdentity{uint64(st.Dev), st.Ino}) && p.identity == (ObjectIdentity{uint64(named.Dev), named.Ino}) && p.identity.Inode == g.WorkspaceInode && workspaceMatchesFD(p.fd, g, p.identity.Device) && named.Mode&unix.S_IFMT == unix.S_IFDIR
 }
 func (p *qualificationWorkspacePin) captureDirectory(create bool) (int, error) {
 	if create {

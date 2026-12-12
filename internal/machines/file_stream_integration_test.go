@@ -173,6 +173,18 @@ func TestFileTransferRevokedUncommittedSystemCleanup(t *testing.T) {
 	if executiongrant.VerifyFileStreamFor(s.signer.PublicKey(), g, executiongrant.FileStreamReleaseScope, c, nil, g.Payload.IssuedAt) != nil {
 		t.Fatal("cleanup grant")
 	}
+	// Retirement can end a dispatched transfer before its release receipt.
+	if _, e = db.ExecContext(ctx, `UPDATE file_transfers SET ended_at=clock_timestamp() WHERE id=$1`, r.ID); e != nil {
+		t.Fatal(e)
+	}
+	for range 2 {
+		if _, _, e = s.FileTransferCleanup(ctx); !errors.Is(e, sql.ErrNoRows) {
+			t.Fatalf("ended transfer selected: %v", e)
+		}
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE file_transfers SET ended_at=NULL WHERE id=$1`, r.ID); e != nil {
+		t.Fatal(e)
+	}
 	h, _ = c.SHA256()
 	receipt := fs.Receipt{Version: 2, TransferID: r.ID, CommandSHA256: h, State: "released", CompletedAt: g.Payload.IssuedAt}
 	r, e = s.CompleteFileTransferStatus(ctx, cert, executiongrant.FileStreamReleaseScope, fs.Status{Command: c, State: "released", Receipt: &receipt})

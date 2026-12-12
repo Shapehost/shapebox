@@ -8,16 +8,14 @@ import (
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
-// HostFacts are the host observations the plan binds (§3.3 host).
-// FilesystemUUID is the DATA filesystem's superblock UUID; with the DATA
-// device and inode it identifies the filesystem across a reboot, when the
-// mount ID can change (installer.CompareDataIdentity).
+// HostFacts are the host observations the plan binds (§3.3 host). The DATA
+// filesystem UUID is not a fact: the planner and the applier read it on
+// their own DATA descriptor (Environment.FilesystemUUID).
 type HostFacts struct {
-	MachineIDHash  string
-	BootID         string
-	Hostname       string
-	MountID        string
-	FilesystemUUID string
+	MachineIDHash string
+	BootID        string
+	Hostname      string
+	MountID       string
 }
 
 // Environment is everything the planner observes. Production uses
@@ -31,7 +29,13 @@ type Environment struct {
 	ServiceUID uint32
 	ServiceGID uint32
 	Facts      func(context.Context, serviceinstall.Plan) (HostFacts, error)
-	Units      func(context.Context, string) (serviceinstall.ServiceState, error)
+	// FilesystemUUID reads the superblock UUID of the filesystem holding
+	// the open descriptor fd: the DATA directory descriptor whose fstat
+	// gave the device and inode compared with it. With the inode it
+	// identifies DATA across a reboot, when the mount ID and the device
+	// number can change (installer.CompareDataIdentity, INS-43).
+	FilesystemUUID func(fd int) (string, error)
+	Units          func(context.Context, string) (serviceinstall.ServiceState, error)
 	// Lock takes the installer's DATA lock for the observation; nil in tests.
 	Lock func(dataDir string) (io.Closer, error)
 	// Mounts lists every mount point (absolute, in the planner's namespace).
@@ -56,6 +60,11 @@ type Environment struct {
 	Systemctl         func(ctx context.Context, action string, units ...string) error
 	RecoverForwarding func(ctx context.Context) error
 	Fault             func(point string) error
+
+	// renumber is a test-only stat seam: it maps the DATA directory's live
+	// st_dev as the host check observes it (a device renumbered at a
+	// reboot). nil in production.
+	renumber func(dev uint64) uint64
 }
 
 // Input is one planning request.

@@ -124,7 +124,7 @@ func (f *PersistentFleet) sec90PathBeginPublicationRestore(ctx context.Context, 
 		if e = f.acquireRuntime(); e != nil {
 			return z, e
 		}
-		defer f.releaseIdle()
+		defer f.sec90PathReleaseIdle()
 		if e = f.admission(entries, s.Restore.OperationID, true, s.Restore.RuntimeProfile); e != nil {
 			return z, e
 		}
@@ -339,7 +339,7 @@ func (f *PersistentFleet) sec90PathStartPublicationRestore(ctx context.Context, 
 	if e = f.acquireRuntime(); e != nil {
 		return z, e
 	}
-	defer f.releaseIdle()
+	defer f.sec90PathReleaseIdle()
 	entries, e := f.entries()
 	if e != nil {
 		return z, e
@@ -1151,7 +1151,7 @@ func (f *PersistentFleet) sec90PathAbortPublicationRestore(ctx context.Context, 
 	if e = snapshotWrite(dir, a.Spec.Restore.OperationID+".receipt.json", z); e != nil {
 		return PublicationImportAbortReceipt{}, e
 	}
-	f.releaseIdle()
+	f.sec90PathReleaseIdle()
 	return z, nil
 }
 

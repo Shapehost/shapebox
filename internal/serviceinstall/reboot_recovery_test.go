@@ -86,3 +86,17 @@ func TestRebootRecoveryInstallRejectsNonadjacentParentOverlap(t *testing.T) {
 		t.Fatal("same-inode distinct parents accepted")
 	}
 }
+
+func TestRecoveryHelperBindsRegistryFilesystem(t *testing.T) {
+	p := recoveryInstallFixture()
+	p.RebootRecovery.State.BootID = hiBootA
+	p.RebootRecovery.State.FilesystemUUID = hiUUIDA
+	r := generatedHelperConfig(p)["reboot_recovery"].(map[string]any)
+	if r["state_directory_boot_id"] != hiBootA || r["state_directory_filesystem_uuid"] != hiUUIDA {
+		t.Fatal("missing registry binding")
+	}
+	p.RebootRecovery.State.BootID = ""
+	if validateRebootRecoveryPlan(p) == nil {
+		t.Fatal("partial registry binding accepted")
+	}
+}

@@ -123,7 +123,11 @@ func (f *PersistentFleet) sec90PathManager(v fleetEntry) (*PersistentManager, er
 	if e := syncDir(f.dir); e != nil {
 		return nil, e
 	}
-	m, e := newFleetManager(f.ctx, p)
+	// The manager's profile check of its workspace, by path, as
+	// NewPersistentManager's validateProfile made it (slice 5g:
+	// sec90_slice5g_path_forms_linux_test.go); newFleetManager makes it
+	// before fleetManagerHook too.
+	m, e := newFleetManager(f.ctx, p, profileWorkspace)
 	if e != nil {
 		return nil, e
 	}
@@ -208,7 +212,7 @@ func (f *PersistentFleet) sec90PathStartProfile(ctx context.Context, id, hash, m
 	if e = f.acquireRuntime(); e != nil {
 		return zero, e
 	}
-	defer f.releaseIdle()
+	defer f.sec90PathReleaseIdle()
 	if e = f.admission(entries, id, !exists, shape); e != nil {
 		return zero, e
 	}
@@ -295,7 +299,7 @@ func (f *PersistentFleet) sec90PathRestartProfile(ctx context.Context, s Restart
 	if e = f.acquireRuntime(); e != nil {
 		return zero, e
 	}
-	defer f.releaseIdle()
+	defer f.sec90PathReleaseIdle()
 	if e = f.admission(entries, previous.Owner, false, shape); e != nil {
 		return zero, e
 	}
@@ -448,7 +452,7 @@ func (f *PersistentFleet) sec90PathRestoreSnapshot(ctx context.Context, s Snapsh
 			if e = f.acquireRuntime(); e != nil {
 				return z, e
 			}
-			defer f.releaseIdle()
+			defer f.sec90PathReleaseIdle()
 			if e = f.admission(entries, s.OperationID, false, s.RuntimeProfile); e != nil {
 				return z, e
 			}
@@ -473,7 +477,7 @@ func (f *PersistentFleet) sec90PathRestoreSnapshot(ctx context.Context, s Snapsh
 	if e = f.acquireRuntime(); e != nil {
 		return z, e
 	}
-	defer f.releaseIdle()
+	defer f.sec90PathReleaseIdle()
 	if e = f.admission(entries, s.OperationID, !exists, s.RuntimeProfile); e != nil {
 		return z, e
 	}

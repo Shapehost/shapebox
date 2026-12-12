@@ -51,6 +51,25 @@ running: inspect the machines list's observed state and runtime freshness.
 Use the list's `lifecycle_operation_id` when available to inspect the current
 stop/delete operation instead of historical create success.
 
+### Machine inventory
+
+The dashboard opens **Active and pending** and keeps a machine there until the
+control plane observes deletion. Select **Deleted** for history. Both views
+have previous and next page controls.
+
+`shapebox user machines` defaults to `--view all` for script compatibility.
+Choose `--view active` or `--view history` to read just one group. By default
+the client combines up to 2,000 pages of 100 rows. Set `--limit 100` to return
+one page, then repeat with `--after MACHINE_ID` using the returned
+`next_after` value until that field is absent.
+
+`GET /v1/projects/{project}/machines` returns a JSON object with `machines` and
+optional `next_after`. Requests accept `view=all|active|history`, `limit=1..1000`
+(default 1,000), and an exclusive `after` machine ID. Keep the same view across
+pages. Each page rechecks membership and reads current state in ID order.
+Concurrent changes may appear on a subsequent refresh. For a single machine,
+use `?id=MACHINE_ID` alone. This returns the same envelope with zero or one row.
+
 Focused validation:
 
 ```sh

@@ -2,8 +2,16 @@
 
 <!-- citations pinned at 6fc78657 -->
 
-Status: **Proposed.** Design only. This document changes no code, wire format, on-disk record
-or migration. The decisions that belong to the owner are in §6.
+Status: S1 implemented. The S2 and S3 changes use optional per-object
+boot IDs and filesystem UUIDs for XFS. The helper resolves its configured
+registry identity at startup. Inventory validates records in the old boot's
+device numbering, then returns the registered graph in the registration
+boot's numbering. Collection uses fresh identities while retaining the
+original intent and receipt hashes. Legacy records retain strict device
+comparisons. The ext4 ioctl still needs confirmation on Linux 6.8, so new
+recovery registries require the XFS DATA disk per D2. Physical device
+renumbering qualification remains outstanding. The design below describes
+the original proposal and alternatives.
 
 Base: `codex/network-retention-integration` at `6fc78657` (after #1059). Every `path:line`
 citation is against that commit.

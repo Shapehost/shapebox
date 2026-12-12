@@ -119,7 +119,7 @@ not in the non-private evidence.
 | `ResourceEnvelope.NodeExecutableSHA256` | = `HelperSHA256` (`generation_linux.go:146`), checked against the node process (`resource_envelope_linux.go:95`) | yes | cleared |
 | `CgroupDevice`/`CgroupInode` | the delegated helper cgroup | inode 90129 → 102477 | allowed (`allow_cgroup_recreation=true`) |
 | **`PreflightPolicySHA256`** | §2.1 | **yes** (the node-agent pin) | **must be equal → refusal** |
-| `ProfileSHA256`, `RuntimeProfile*` | `smoke-profile.json` + `helper.json`'s recovery state (`reboot_fence.go:10-15`, `profile.go:196`) | no (both are pinned and unchanged by the handoff) | equal |
+| `ProfileSHA256`, `RuntimeProfile*` | `smoke-profile.json` + `helper.json`'s recovery state (`reboot_fence.go:10-15`, `profile.go:218`) | no (both are pinned and unchanged by the handoff) | equal |
 | other `Artifacts` (firecracker, jailer, kernel, rootfs, data disk, initrd) | the profile | no | equal |
 | other `ResourceEnvelope` fields (policy, host bytes, fleet, reserve, cgroup limits) | `helper.json` + the unit `MemoryMax` values | no (the unit changes only `ExecStart`) | equal |
 | boot, machine, arch, kernel, CPU, workspace device/inode, filesystem | host | no | equal |

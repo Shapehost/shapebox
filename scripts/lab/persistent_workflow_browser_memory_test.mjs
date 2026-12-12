@@ -134,7 +134,7 @@ test('cross-project upgrade probe trusts only the supplied CA and reports the re
  try{
   const q={origin:s.origin,ca_file:s.cert};
   assert.equal(await upgradeStatus(q,'foreign-cookie','/v1/projects/p/machines/m/desktops/d/attach'),403);
-  assert.deepEqual(s.seen,[{url:'/v1/projects/p/machines/m/desktops/d/attach',cookie:'__Host-agents-cloud=foreign-cookie',origin:s.origin,protocol:'agents-cloud-desktop-v1'}]);
+  assert.deepEqual(s.seen,[{url:'/v1/projects/p/machines/m/desktops/d/attach',cookie:'__Host-shapebox=foreign-cookie',origin:s.origin,protocol:'shapebox-desktop-v1'}]);
   // A different CA is not trusted; there is no fallback to skipping verification.
   const wrong=join(other,'ca.pem');assert.equal(spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(other,'k'),'-out',wrong,'-days','1','-subj','/CN=other'],{stdio:'ignore'}).status,0);await chmod(wrong,0o600);
   await assert.rejects(upgradeStatus({origin:s.origin,ca_file:wrong},'c','/attach'),e=>/certificate|self-signed|verify/i.test(String(e)));

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	protected "github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/resourcepolicy"
 	"io"
@@ -14,9 +15,11 @@ import (
 )
 
 type RebootRecoveryConfig struct {
-	StateDirectoryIdentity hostruntime.ObjectIdentity `json:"state_directory_identity"`
-	StateDirectory         string                     `json:"state_directory"`
-	AllowedParents         []string                   `json:"allowed_parents"`
+	StateDirectoryBootID         string                     `json:"state_directory_boot_id,omitempty"`
+	StateDirectoryFilesystemUUID string                     `json:"state_directory_filesystem_uuid,omitempty"`
+	StateDirectoryIdentity       hostruntime.ObjectIdentity `json:"state_directory_identity"`
+	StateDirectory               string                     `json:"state_directory"`
+	AllowedParents               []string                   `json:"allowed_parents"`
 }
 
 type Config struct {
@@ -54,7 +57,12 @@ func LoadConfig(path string) (Config, error) {
 	}
 	return c, validateConfig(c)
 }
-func validateConfig(c Config) error {
+func validateConfig(c Config) error { return bindLiveRecoveryState(&c) }
+
+// Resolve the protected config once per helper boot. All later admissions,
+// including alias refusals, must compare the live device. Never rewrite the
+// stored binding or mutate configuration shared with another caller.
+func bindLiveRecoveryState(c *Config) error {
 	if c.OrdinaryResumeRecoveryPolicy != nil && (!c.OrdinaryResumeRecoveryPolicy.Valid() || c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
 		return errors.New("ordinary recovery requires trusted provenance and initialized fleet")
 	}
@@ -80,9 +88,14 @@ func validateConfig(c Config) error {
 			return errors.New("reboot state must be private")
 		}
 		identity, e := hostruntime.RecoveryRegistryIdentity(c.RebootRecovery.StateDirectory)
-		if e != nil || !c.RebootRecovery.StateDirectoryIdentity.Valid() || identity != c.RebootRecovery.StateDirectoryIdentity {
+		r := c.RebootRecovery
+		stamp := fsidentity.Stamp{BootID: r.StateDirectoryBootID, FilesystemUUID: r.StateDirectoryFilesystemUUID}
+		if e != nil || !r.StateDirectoryIdentity.Valid() || identity.Inode != r.StateDirectoryIdentity.Inode || !stamp.MatchesPath(r.StateDirectory, r.StateDirectoryIdentity.Device, identity.Device, identity.Inode) {
 			return errors.New("recovery registry identity changed")
 		}
+		resolved := *r
+		resolved.StateDirectoryIdentity = identity
+		c.RebootRecovery = &resolved
 		seen := map[string]bool{}
 		directories := []os.FileInfo{info}
 		for i, parent := range c.RebootRecovery.AllowedParents {

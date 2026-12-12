@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"io"
 	"strings"
 
@@ -179,6 +180,7 @@ func (r *Refusal) Error() string {
 // Identity is an observed object identity. SHA256 is absent for secrets and
 // directory content (D); Target is a symlink's text, never followed.
 type Identity struct {
+	fsidentity.Stamp
 	Type   string `json:"type"`
 	Device uint64 `json:"device"`
 	Inode  uint64 `json:"inode"`
@@ -191,8 +193,10 @@ type Identity struct {
 }
 
 // Host binds the plan to one host and DATA filesystem (sameHost fields plus
-// boot and hostname). The mount ID binds only within BootID; FilesystemUUID,
-// DataDevice and DataInode bind in every boot (installer.CompareDataIdentity).
+// boot and hostname). The mount ID and DataDevice bind only within BootID;
+// FilesystemUUID and DataInode bind in every boot
+// (installer.CompareDataIdentity). A Host without FilesystemUUID binds
+// every field in every boot.
 // FilesystemUUID is omitted when empty, so a receipt written before it was
 // recorded keeps its digest.
 type Host struct {

@@ -81,9 +81,9 @@ work. None widens what an authority path accepts beyond §2.
 ### 1.1 Writer
 
 The only writer is `PersistentManager.deleteLocked` (`persistent_delete.go:39-201`).
-It is reached through `PersistentFleet.Delete` (`fleet.go:649-669`), and through
+It is reached through `PersistentFleet.Delete` (`fleet.go:709-729`), and through
 `DeleteRetainedStopped` for a typed retained peer (`retained_peer_linux.go:121-138`).
-The workspace is the owner directory `fleet/<O>/` (`fleet.go:796`). The call is keyed by
+The workspace is the owner directory `fleet/<O>/` (`fleet.go:856`). The call is keyed by
 the machine's **current** operation `H` (the *head*). The CP passes
 `machine_deletions.create_operation_id`, which is `machines.current_operation_id` at
 delete time (`internal/machines/deletion.go:163`). `H == O` only when the machine was
@@ -687,7 +687,7 @@ What matters is that step 1 leaves the deleted owner in a shape step 3 can colle
 ### 6.3 Fleet route retention
 
 - Route K4 pins the head route, the delete receipt's key (D5, R9 accounting,
-  `fleet.go:287-295`), and K1 pins the owner route. Other terminal restart routes of
+  `fleet.go:316-324`), and K1 pins the owner route. Other terminal restart routes of
   a deleted owner may be retired into `fleet/<O>/retired-routes/`. Both forms are
   collected with the owner (route R16), so retention neither blocks nor helps this
   design.
@@ -696,7 +696,7 @@ What matters is that step 1 leaves the deleted owner in a shape step 3 can colle
 - **Runway.** Fleet-route-retention §7 counts deleted machines as holding a directory,
   an owner route and a delete-key route until reboot collection. This design is what
   makes "until reboot collection" reachable. Collecting a deleted owner also frees its
-  runtime UID (`fleet.go:462`), as cleaned and retired collections already do.
+  runtime UID (`fleet.go:522`), as cleaned and retired collections already do.
 - **Follow-up, not proposed:** a deleted owner is dead in the CP, so the §2 binding
   could later authorize collecting it **without a reboot**. That would move the
   `fleet/` and UID runways in normal operation. It needs a non-reboot executor and its

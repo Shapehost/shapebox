@@ -26,7 +26,7 @@ var nonOwnerLockSites = map[string]string{
 	"internal/hostruntime/network_pool_linux.go:poolLock":                                          "host-global helper network lock under /run",
 	"internal/hostruntime/checkpoint_recovery_probe_linux.go:checkpointProbePoolLock":              "existing network ownership lock file, not a workspace",
 	"internal/hostruntime/reboot_inventory_linux.go:recoveryInventorySnapshot.walk":                "recovery inventory: shared locks exclude ordinary writers",
-	"internal/hostruntime/reboot_inventory_linux.go:inspectRecoveryInventoryPinned":                "recovery inventory: shared locks on registered ancestors",
+	"internal/hostruntime/reboot_inventory_linux.go:inspectRecoveryInventoryWithStamp":             "recovery inventory: shared locks on registered ancestors",
 	"internal/hostruntime/reboot_retirement_executor_linux.go:retireRegisteredRootWithPreparation": "recovery executor: configured recovery state directory",
 	"internal/hostruntime/reboot_collection_linux.go:collectRegisteredRoot":                        "recovery collection: configured recovery state directory; requires an existing root fence",
 	"internal/hostruntime/reboot_collection_linux.go:advanceRebootCollection":                      "recovery collection: exclusive lock on a registered root of a fenced, retired or a cleaned ordinary owner; never an ordinary owner writer",

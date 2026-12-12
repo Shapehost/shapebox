@@ -151,7 +151,7 @@ credentials are read at apply time with `protected.ReadSecret`, not pinned
 (`internal/serviceinstall/apply.go:497`, `internal/serviceinstall/publication_config.go:109`).
 Both are recorded with `noHash`, so `complete.json` has no `sha256` for them either
 (`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/publication_config.go:119`,
-`internal/serviceinstall/replay.go:15-26`). The first d03 teardown stopped on exactly this:
+`internal/serviceinstall/replay.go:16-31`). The first d03 teardown stopped on exactly this:
 its plan listed the ticket as `install_file_drift`
 (`docs/reports/retained-d03-installation-teardown-2026-11-17.md:274-293`). The node
 configuration and preflight file are derived from pinned *source* files
@@ -291,8 +291,8 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
 
 - `host`: machine-id hash, boot ID, data directory device, inode, mount ID and filesystem
   UUID. These are the fields of `sameHost` (`internal/serviceinstall/apply.go:105-107`), plus
-  hostname. The mount ID binds only within the recorded boot; across a reboot the UUID,
-  device and inode decide (`CompareDataIdentity`, `internal/installer/host_identity.go`).
+  hostname. The mount ID and the device bind only within the recorded boot; across a
+  reboot the UUID and inode decide (`CompareDataIdentity`, `internal/installer/host_identity.go`).
 - `install`: shape (`complete` or `intent_only`), SHA-256 of `intent.json` and of
   `complete.json` (absent for intent-only), and the install plan digest.
 - `cp`: the readiness statement digest, or the decision record digest (§3.6).

@@ -349,7 +349,7 @@ func strictDamageTree(t *testing.T, root string) []strictDamageEntry {
 			return err
 		}
 		rel, _ := filepath.Rel(root, path)
-		x := strictDamageEntry{path: rel, dev: st.Dev, ino: st.Ino, nlink: st.Nlink, mode: st.Mode, uid: st.Uid, gid: st.Gid, size: st.Size, mtime: st.Mtim, ctime: st.Ctim}
+		x := strictDamageEntry{path: rel, dev: st.Dev, ino: st.Ino, nlink: uint64(st.Nlink), mode: st.Mode, uid: st.Uid, gid: st.Gid, size: st.Size, mtime: st.Mtim, ctime: st.Ctim}
 		switch {
 		case d.Type().IsRegular():
 			raw, err := os.ReadFile(path)

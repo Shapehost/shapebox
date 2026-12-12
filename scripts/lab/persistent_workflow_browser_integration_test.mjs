@@ -22,7 +22,7 @@ async function fixture(){
    if(req.url.startsWith('/vendor/')){const file=resolve(vendor,req.url.slice('/vendor/'.length));assert(file.startsWith(vendor+'/'));res.setHeader('content-type','text/javascript');res.end(await readFile(file));return;}
    res.setHeader('content-type','application/json');
    if(req.url==='/v1/session'){const cookie=req.headers.cookie||'';const user=cookie.includes('viewer')?id('3'):cookie.includes('foreign')?id('4'):id('2');res.end(JSON.stringify({user:{id:user,platform_admin:false},csrf:'test-csrf'}));return;}
-   if(req.url.endsWith('/machines')&&req.method==='GET'){res.end(JSON.stringify({machines:[{id:id('b'),generation:1,runtime_current:!retired,observed_state:retired?'stopped':'running'}]}));return;}
+   if(req.url==='/v1/projects/'+id('a')+'/machines?id='+id('b')&&req.method==='GET'){res.end(JSON.stringify({machines:[{id:id('b'),generation:1,runtime_current:!retired,observed_state:retired?'stopped':'running'}]}));return;}
    if(req.url.endsWith('/desktops')&&req.method==='POST'){res.statusCode=202;res.end(JSON.stringify({desktop:{id:id('5')}}));return;}
    if(req.url.endsWith('/tickets')){res.statusCode=retired?409:201;res.end(JSON.stringify(retired?{error:'conflict'}:{ticket:'test-ticket'}));return;}
    res.setHeader('content-type','text/html');res.end('<!doctype html><title>controlled fixture</title><div id="workspace">controlled</div>');
@@ -31,7 +31,7 @@ async function fixture(){
  server.on('upgrade',(req,socket)=>{
   sockets.add(socket);socket.on('close',()=>sockets.delete(socket));socket.on('error',()=>{});
   const accept=createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+accept+'\r\nSec-WebSocket-Protocol: agents-cloud-desktop-v1\r\n\r\n');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+accept+'\r\nSec-WebSocket-Protocol: shapebox-desktop-v1\r\n\r\n');
   let bytes=Buffer.alloc(0),step=0;
   socket.on('data',part=>{
    bytes=Buffer.concat([bytes,part]);

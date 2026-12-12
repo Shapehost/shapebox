@@ -105,7 +105,7 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 	if serviceinstall.ValidatePlan(in.InstallPlan) != nil {
 		return res, refused(RefusalInvalidInstallPlan, "")
 	}
-	if env.Root == "" || env.Facts == nil || env.Units == nil || env.Lock == nil || env.Systemctl == nil || (env.RecoverForwarding == nil && hasAction(plan, ActionForwardingRollback)) {
+	if env.Root == "" || env.Facts == nil || env.FilesystemUUID == nil || env.Units == nil || env.Lock == nil || env.Systemctl == nil || (env.RecoverForwarding == nil && hasAction(plan, ActionForwardingRollback)) {
 		return res, refused(RefusalApplySeamMissing, "")
 	}
 	layout := serviceinstall.TeardownLayoutOf(in.InstallPlan)
@@ -217,24 +217,22 @@ func (a *applier) fault(point string) error {
 }
 
 // checkHost re-observes the host: same machine, DATA filesystem and
-// hostname, and the same mount in the plan's boot; the same boot whenever
-// the plan rolls back forwarding.
+// hostname, and the same mount and DATA device in the plan's boot; the same
+// boot whenever the plan rolls back forwarding.
 func (a *applier) checkHost() error {
 	facts, err := a.env.Facts(a.ctx, a.ip)
 	if err != nil {
 		return refused(RefusalObservationFailed, "host")
 	}
 	h := a.plan.Host
-	o, err := a.fs.lookup(h.DataDir)
+	st, uuid, err := observeData(a.env, a.fs, h.DataDir)
 	if err != nil {
 		return refused(RefusalUnsafeDataDirectory, h.DataDir)
 	}
-	st := o.st
-	o.close()
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != a.env.RootUID || st.Mode&07777 != 0700 {
 		return refused(RefusalUnsafeDataDirectory, h.DataDir)
 	}
-	now := Host{MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, MountID: facts.MountID, FilesystemUUID: facts.FilesystemUUID, DataDevice: uint64(st.Dev), DataInode: st.Ino}
+	now := Host{MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, MountID: facts.MountID, FilesystemUUID: uuid, DataDevice: uint64(st.Dev), DataInode: st.Ino}
 	if err = hostRefusal(installer.CompareDataIdentity(h.dataIdentity(), now.dataIdentity())); err != nil {
 		return err
 	}
@@ -766,12 +764,12 @@ func (a *applier) target(act Action) string {
 	return a.anchorPath(root) + "/" + fmt.Sprintf("%03d-%s", act.Step, filepath.Base(act.Object))
 }
 
-func sameIdentity(st unix.Stat_t, want *Identity) bool {
+func (f *fsys) sameIdentity(path string, st unix.Stat_t, want *Identity) bool {
 	if want == nil {
 		return false
 	}
 	got := identityOf(st)
-	return got.Type == want.Type && got.Device == want.Device && got.Inode == want.Inode && got.Mode == want.Mode && got.UID == want.UID && got.GID == want.GID && got.Links == want.Links
+	return got.Type == want.Type && f.deviceMatches(path, want.Stamp, want.Device, got.Device) && got.Inode == want.Inode && got.Mode == want.Mode && got.UID == want.UID && got.GID == want.GID && got.Links == want.Links
 }
 
 // observeArchive: pre = the object at its path with the planned identity
@@ -786,9 +784,9 @@ func (a *applier) observeArchive(act Action) observation {
 	src, serr := a.fs.stat(act.Object)
 	dst, derr := a.fs.stat(target)
 	switch {
-	case serr == nil && errors.Is(derr, errAbsent) && sameIdentity(src, act.Identity):
+	case serr == nil && errors.Is(derr, errAbsent) && a.fs.sameIdentity(act.Object, src, act.Identity):
 		return observedPre
-	case errors.Is(serr, errAbsent) && derr == nil && sameIdentity(dst, act.Identity):
+	case errors.Is(serr, errAbsent) && derr == nil && a.fs.sameIdentity(target, dst, act.Identity):
 		return observedPost
 	}
 	return observedOther
@@ -982,7 +980,7 @@ func (a *applier) checkObject(path string, want *Identity, o Object) error {
 	if o.Secret {
 		// Never opened: identity by fstatat alone.
 		st, err := a.fs.stat(path)
-		if err != nil || !sameIdentity(st, want) {
+		if err != nil || !a.fs.sameIdentity(path, st, want) {
 			return refused(RefusalRecoveryRequired, path)
 		}
 		return nil
@@ -992,7 +990,7 @@ func (a *applier) checkObject(path string, want *Identity, o Object) error {
 		return refused(RefusalRecoveryRequired, path)
 	}
 	defer obs.close()
-	if !sameIdentity(obs.st, want) {
+	if !a.fs.sameIdentity(path, obs.st, want) {
 		return refused(RefusalRecoveryRequired, path)
 	}
 	if want.Type == "symlink" {
@@ -1044,7 +1042,7 @@ func (a *applier) archive(act Action) error {
 	defer unix.Close(parent)
 	base := filepath.Base(act.Object)
 	var st unix.Stat_t
-	if unix.Fstatat(parent, base, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || !sameIdentity(st, act.Identity) {
+	if unix.Fstatat(parent, base, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || !a.fs.sameIdentity(act.Object, st, act.Identity) {
 		return refused(RefusalRecoveryRequired, act.Object)
 	}
 	srcMount, err := mountIDAt(parent, base)
@@ -1273,7 +1271,13 @@ func (a *applier) writeReceipt() (Receipt, error) {
 	}
 	sort.Strings(roots)
 	for _, root := range roots {
-		r.Anchors = append(r.Anchors, a.anchors[root])
+		anc := a.anchors[root]
+		stamp, e := a.fs.stamp(anc.Path, anc.Device)
+		if e != nil {
+			return Receipt{}, refused(RefusalObservationFailed, anc.Path)
+		}
+		anc.Stamp = stamp
+		r.Anchors = append(r.Anchors, anc)
 	}
 	r.Digest = r.digest()
 	b, err := EncodeReceipt(r)
@@ -1326,7 +1330,7 @@ func verifyReceipt(ctx context.Context, env Environment, fs *fsys, r Receipt) Ve
 			problem("anchor_missing:" + anc.Path)
 			continue
 		}
-		if o.st.Mode&unix.S_IFMT != unix.S_IFDIR || o.st.Uid != env.RootUID || o.st.Mode&07777 != 0700 || uint64(o.st.Dev) != anc.Device || o.st.Ino != anc.Inode {
+		if o.st.Mode&unix.S_IFMT != unix.S_IFDIR || o.st.Uid != env.RootUID || o.st.Mode&07777 != 0700 || !fs.deviceMatches(anc.Path, anc.Stamp, anc.Device, uint64(o.st.Dev)) || o.st.Ino != anc.Inode {
 			problem("anchor_changed:" + anc.Path)
 		}
 		o.close()
@@ -1354,7 +1358,7 @@ func verifyReceipt(ctx context.Context, env Environment, fs *fsys, r Receipt) Ve
 			continue
 		}
 		id := x.Identity
-		if !sameIdentity(st, &id) {
+		if !fs.sameIdentity(x.To, st, &id) {
 			problem("archive_changed:" + x.To)
 		}
 	}

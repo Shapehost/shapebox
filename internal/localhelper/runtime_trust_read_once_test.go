@@ -84,7 +84,7 @@ func TestHelperRuntimeTrustLoadedOnlyAtStart(t *testing.T) {
 	}
 	for _, at := range fileReads {
 		switch at {
-		case "config.go:validateConfig", "server.go:Serve", "historical_recovery.go:ServeHistoricalRecovery":
+		case "config.go:bindLiveRecoveryState", "server.go:Serve", "historical_recovery.go:ServeHistoricalRecovery":
 		default:
 			t.Fatalf("runtime_trust_file is read at %s; only validation and the two entry points may read it", at)
 		}

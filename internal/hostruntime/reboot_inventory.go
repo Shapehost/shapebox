@@ -252,6 +252,8 @@ type RecoveryOwnerClaim struct {
 	MachineID        string `json:"machine_id"`
 }
 type RecoveryInventoryRequest struct {
+	// For reinspection after another reboot only. Never accepted on the wire.
+	registrationGeneration  *HostGeneration
 	Version                 int    `json:",omitempty"`
 	GenerationWorkspaceRole string `json:",omitempty"`
 	NodeID                  string

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"io"
 )
 
@@ -74,6 +75,7 @@ type Archived struct {
 
 // Anchor is one archive anchor (root-owned 0700, with an owner record).
 type Anchor struct {
+	fsidentity.Stamp
 	Root   string `json:"root"`
 	Path   string `json:"path"`
 	Device uint64 `json:"device"`
