@@ -142,13 +142,13 @@ func (r *inventoryRestore) importBegin(t *testing.T, boundary string) {
 
 // importSealed runs a full import: Begin, the started runtime written into
 // the allocated disks, then SealPublicationRestore with publish.
-func (r *inventoryRestore) importSealed(t *testing.T, publish func(string, string, any) error) {
+func (r *inventoryRestore) importSealed(t *testing.T, publish func(*os.File, string, any) error) {
 	t.Helper()
 	r.importBegin(t, "")
 	r.started(t)
 	injected := publish != nil
 	if !injected {
-		publish = publicationAdmissionWrite
+		publish = publicationAdmissionWriteAt
 	}
 	if _, e := r.fleet.sealPublicationRestore(context.Background(), r.spec, publish); (e != nil) != injected {
 		t.Fatal("seal", e)
@@ -250,11 +250,11 @@ func TestRebootInventoryRestoreAcceptsPublicationImport(t *testing.T) {
 	// restore-prepared.json), the import is still the writer's closed form:
 	// StartPublicationRestore starts from restore-prepared.json alone.
 	r = newInventoryRestore(t)
-	r.importSealed(t, func(dir, name string, v any) error {
+	r.importSealed(t, func(dir *os.File, name string, v any) error {
 		if name == importPreparedMarkerName {
 			return errors.New("crash before the import receipt")
 		}
-		return publicationAdmissionWrite(dir, name, v)
+		return publicationAdmissionWriteAt(dir, name, v)
 	})
 	if _, e := os.Stat(filepath.Join(r.mp.Workspace, importPreparedMarkerName)); !os.IsNotExist(e) {
 		t.Fatal("import receipt written", e)

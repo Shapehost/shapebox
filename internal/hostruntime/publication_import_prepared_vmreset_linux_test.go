@@ -136,8 +136,8 @@ func TestPublicationPreparedVMResetCheckpoint(t *testing.T) {
 		parts := strings.Split(boundary, "/")
 		target, expected := preparedResetRecord(s, parts[0])
 		work := filepath.Join(p.Workspace, "fleet", s.Restore.OperationID)
-		_, e = f.sealPublicationRestore(context.Background(), s, func(d, n string, v any) error {
-			if d != work {
+		_, e = f.sealPublicationRestore(context.Background(), s, func(d *os.File, n string, v any) error {
+			if d.Name() != work {
 				t.Fatal("unexpected Seal workspace")
 			}
 			kind := "restore"
@@ -152,9 +152,9 @@ func TestPublicationPreparedVMResetCheckpoint(t *testing.T) {
 				if snapshotHash(v) != snapshotHash(expected) {
 					t.Fatal("wrong target value")
 				}
-				return publicationAtomicWrite(d, n, v, pause)
+				return publicationAtomicWriteAt(d, n, v, pause)
 			}
-			return publicationAdmissionWrite(d, n, v)
+			return publicationAdmissionWriteAt(d, n, v)
 		})
 		t.Fatalf("returned before reset: %v", e)
 	}
@@ -229,7 +229,7 @@ func TestPublicationPreparedVMResetCheckpoint(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = sealPublicationPair(context.Background(), manager.p, s); err != nil {
+		if err = sealPublicationPairOf(context.Background(), manager.p, s); err != nil {
 			t.Fatal("post-reset pair integrity", err)
 		}
 	} else {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -37,29 +38,67 @@ type publicationImportAbortState struct {
 	Receipt *PublicationImportAbortReceipt
 }
 
+// readPublicationImportAborts reads the abort journal of the network
+// workspace named workspace (the fleet's readers): it pins the workspace
+// without following a final symlink and reads below it (SEC-90 slice 5e). A
+// missing workspace holds no abort, as the path form found.
 func readPublicationImportAborts(workspace string) (map[string]publicationImportAbortState, error) {
-	out := map[string]publicationImportAbortState{}
-	dir := filepath.Join(workspace, "publication-import-aborts")
-	if e := trusted(dir, true); os.IsNotExist(e) {
-		return out, nil
-	} else if e != nil {
+	root, e := pinPublicationRoot(workspace)
+	if os.IsNotExist(e) {
+		return map[string]publicationImportAbortState{}, nil
+	}
+	if e != nil {
 		return nil, e
 	}
-	info, e := os.Lstat(dir)
-	if e != nil || info.Mode().Perm() != 0700 {
+	defer root.Close()
+	out, dir, e := readPublicationImportAbortsAt(root)
+	if dir != nil {
+		dir.Close()
+	}
+	return out, e
+}
+
+// readPublicationImportAbortsAt reads the abort journal below the pinned
+// network workspace root. It returns the journal it read, which the caller
+// closes, for the abort to keep; nil when it is missing.
+func readPublicationImportAbortsAt(root *os.File) (map[string]publicationImportAbortState, *os.File, error) {
+	dir, e := openPublicationTrustedDir(root, publicationAbortsName)
+	if os.IsNotExist(e) {
+		return map[string]publicationImportAbortState{}, nil, nil
+	}
+	if e != nil {
+		return nil, nil, e
+	}
+	out, e := readPublicationImportAbortsIn(dir)
+	if e != nil {
+		dir.Close()
+		return nil, nil, e
+	}
+	return out, dir, nil
+}
+
+// readPublicationImportAbortsIn reads the abort journal open at dir, checked
+// as the path form checked it (trusted, then permission bits 0700), listed
+// (at most 2048 entries) and read below the descriptor in name order.
+func readPublicationImportAbortsIn(dir *os.File) (map[string]publicationImportAbortState, error) {
+	out := map[string]publicationImportAbortState{}
+	st, e := journalStat(dir)
+	if e != nil || st.Mode&0o777 != 0o700 {
 		return nil, ErrRecoveryRequired
 	}
-	entries, e := os.ReadDir(dir)
-	if e != nil || len(entries) > 2048 {
+	names, e := listJournalAt(dir, 2049)
+	if e != nil || len(names) > 2048 {
 		return nil, ErrRecoveryRequired
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || len(name) < 33 || !operationPattern.MatchString(name[:32]) {
+	slices.Sort(names)
+	for _, name := range names {
+		// A directory is refused by its name or as a record that is not a
+		// regular file (readJournalAt), as entry.IsDir refused it.
+		if len(name) < 33 || !operationPattern.MatchString(name[:32]) {
 			return nil, ErrRecoveryRequired
 		}
 		op := name[:32]
-		raw, e := readJournalFile(filepath.Join(dir, name), true)
+		raw, e := readJournalAt(dir, name, true)
 		if e != nil {
 			return nil, e
 		}
@@ -83,7 +122,7 @@ func readPublicationImportAborts(workspace string) (map[string]publicationImport
 		out[op] = s
 	}
 	// One directory barrier for every record read above (see scanJournal).
-	if e := syncDir(dir); e != nil {
+	if e := syncJournalDir(dir); e != nil {
 		return nil, e
 	}
 	if len(out) > 1024 {
@@ -98,8 +137,14 @@ func readPublicationImportAborts(workspace string) (map[string]publicationImport
 	}
 	return out, nil
 }
-func (f *PersistentFleet) publicationImportFence(s PublicationRestoreSpec) error {
-	states, e := readPublicationImportAborts(f.p.Workspace)
+
+// publicationImportFenceAt refuses an import whose abort the abort journal
+// below the pinned network workspace holds (SEC-90 slice 5e).
+func (f *PersistentFleet) publicationImportFenceAt(network *os.File, s PublicationRestoreSpec) error {
+	states, dir, e := readPublicationImportAbortsAt(network)
+	if dir != nil {
+		dir.Close()
+	}
 	if e != nil {
 		return e
 	}
@@ -108,25 +153,6 @@ func (f *PersistentFleet) publicationImportFence(s PublicationRestoreSpec) error
 			return ErrProfileConflict
 		}
 		return ErrRecoveryRequired
-	}
-	return nil
-}
-func publicationNeverStarted(workspace string) error {
-	path := filepath.Join(workspace, "persistent")
-	if e := trusted(path, true); os.IsNotExist(e) {
-		return nil
-	} else if e != nil {
-		return e
-	}
-	entries, e := os.ReadDir(filepath.Join(workspace, "persistent"))
-	if os.IsNotExist(e) {
-		return nil
-	}
-	if e != nil {
-		return e
-	}
-	if len(entries) != 0 {
-		return ErrProfileConflict
 	}
 	return nil
 }
@@ -166,10 +192,23 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 	if e := ctx.Err(); e != nil {
 		return z, e
 	}
-	states, e := readPublicationImportAborts(f.p.Workspace)
+	// SEC-90 slice 5e: the abort journal, the fleet directory and the owner
+	// workspace are opened below one pin of the network workspace; the abort
+	// writes into the journal it read and the owner it checked.
+	network, e := f.pinPublicationNetworkForImport()
 	if e != nil {
 		return z, e
 	}
+	defer network.Close()
+	states, dir, e := readPublicationImportAbortsAt(network)
+	if e != nil {
+		return z, e
+	}
+	defer func() {
+		if dir != nil {
+			dir.Close()
+		}
+	}()
 	old, exists := states[a.Spec.Restore.OperationID]
 	if exists {
 		if old.Abort.SHA256() != a.SHA256() {
@@ -193,6 +232,7 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 		return z, e
 	}
 	var owner *Profile
+	var ws *os.File
 	if v, ok := entries[a.Spec.Restore.OperationID]; ok {
 		spec := a.Spec.Restore
 		if v.Owner != spec.OperationID || v.CommandSHA256 != spec.CommandSHA256 || v.RestoreManifestSHA256 != spec.ManifestSHA256 || v.NetworkMode != spec.NetworkMode || !sameRuntimeProfile(v.RuntimeProfile, spec.RuntimeProfile) {
@@ -200,10 +240,21 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 		}
 		p := f.publicationAbortProfile(v)
 		owner = &p
-		if e = publicationNeverStarted(owner.Workspace); e != nil {
+		// A routed owner whose workspace is missing holds no lifecycle
+		// journal, no import and no pair, as the path forms found.
+		if ws, e = f.openPublicationOwnerBelow(network, v.Owner); os.IsNotExist(e) {
+			owner, ws = nil, nil
+		} else if e != nil {
+			return z, e
+		} else {
+			defer ws.Close()
+		}
+	}
+	if ws != nil {
+		if e = publicationNeverStartedAt(ws); e != nil {
 			return z, e
 		}
-		imported, err := readPublicationImport(owner.Workspace)
+		imported, err := readPublicationImport(ws)
 		if err == nil && !imported.ValidFor(a.Spec) {
 			return z, ErrProfileConflict
 		}
@@ -211,22 +262,20 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 			return z, err
 		}
 		if os.IsNotExist(err) {
-			if _, err = readRestore(owner.Workspace); !os.IsNotExist(err) {
+			if _, err = readRestoreAt(ws); !os.IsNotExist(err) {
 				return z, ErrRecoveryRequired
 			}
 		}
 	}
-	dir := filepath.Join(f.p.Workspace, "publication-import-aborts")
-	if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+	held, e := ensurePublicationTrustedDir(network, publicationAbortsName, "publication-import-aborts-dir", dir)
+	if e != nil {
 		return z, e
 	}
-	if e = trusted(dir, true); e != nil {
+	dir = held
+	if e = syncJournalDir(network); e != nil {
 		return z, e
 	}
-	if e = syncDir(f.p.Workspace); e != nil {
-		return z, e
-	}
-	if e = snapshotWrite(dir, a.Spec.Restore.OperationID+".closing.json", a); e != nil {
+	if e = snapshotWriteAt(dir, a.Spec.Restore.OperationID+".closing.json", a); e != nil {
 		return z, e
 	}
 	if f.publicationImportLease != nil && f.publicationImportOwner == a.Spec.Restore.OperationID {
@@ -251,7 +300,7 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 		if f.closed {
 			return z, ErrRecoveryRequired
 		}
-		states, e = readPublicationImportAborts(f.p.Workspace)
+		states, e = readPublicationImportAbortsIn(dir)
 		if e != nil {
 			return z, e
 		}
@@ -263,10 +312,10 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 		return z, e
 	}
 	if owner != nil {
-		if e = publicationNeverStarted(owner.Workspace); e != nil {
+		if e = publicationNeverStartedAt(ws); e != nil {
 			return z, e
 		}
-		if e = removePublicationImportPair(ctx, *owner, a.Spec); e != nil {
+		if e = removePublicationImportPair(ctx, ws, *owner, a.Spec); e != nil {
 			return z, e
 		}
 	}
@@ -276,7 +325,7 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 	if !z.ValidFor(a) {
 		return PublicationImportAbortReceipt{}, ErrInvalid
 	}
-	if e = snapshotWrite(dir, a.Spec.Restore.OperationID+".receipt.json", z); e != nil {
+	if e = snapshotWriteAt(dir, a.Spec.Restore.OperationID+".receipt.json", z); e != nil {
 		return PublicationImportAbortReceipt{}, e
 	}
 	f.releaseIdle()

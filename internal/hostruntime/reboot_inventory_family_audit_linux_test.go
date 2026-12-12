@@ -127,7 +127,9 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 	// A record file written directly into a workspace (an owner's
 	// fleet/<owner>/ or the registered root) is a family of its own: the
 	// walk meets it at the same depth as a family directory (CKP-06 A0).
-	joinedFile := regexp.MustCompile(`(?:Workspace|workspace), "([a-z][a-z0-9-]*\.json)"`)
+	// SEC-90 slice 5e: the publication import writes and reads its markers
+	// below the pinned owner workspace descriptor ws.
+	joinedFile := regexp.MustCompile(`(?:Workspace|workspace|\(ws), "([a-z][a-z0-9-]*\.json)"`)
 	// SEC-90: a family made below a pinned workspace descriptor is made
 	// with mkdirJournalAt (slice 5d: the tenant tombstone directory).
 	made := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+|mkdirJournalAt\([a-zA-Z.]+), "([a-z][a-z0-9-]*)"`)

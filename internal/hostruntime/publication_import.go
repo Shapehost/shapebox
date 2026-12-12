@@ -4,19 +4,20 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 )
 
-func readPublicationImport(workspace string) (PublicationImportStatus, error) {
+// readPublicationImport reads the import's markers below the pinned owner
+// workspace ws (SEC-90 slice 5e).
+func readPublicationImport(ws *os.File) (PublicationImportStatus, error) {
 	var s PublicationImportStatus
-	raw, e := readJournalMode(filepath.Join(workspace, "publication-import.json"), true)
+	raw, e := readJournalModeAt(ws, "publication-import.json", true)
 	if e != nil {
 		return s, e
 	}
 	if decode(raw, &s) != nil || !s.ValidFor(s.Spec) || s.State != "receiving" {
 		return s, ErrRecoveryRequired
 	}
-	prepared, e := readJournalMode(filepath.Join(workspace, "publication-import-prepared.json"), true)
+	prepared, e := readJournalModeAt(ws, "publication-import-prepared.json", true)
 	if e == nil {
 		var p PublicationImportStatus
 		if decode(prepared, &p) != nil || !p.ValidFor(s.Spec) || p.State != "prepared" {
@@ -29,7 +30,7 @@ func readPublicationImport(workspace string) (PublicationImportStatus, error) {
 	}
 	// The first durable prepared record seals writes even if a crash precedes
 	// the redundant import receipt. It is the same record consumed by m.Start.
-	raw, e = readJournalMode(filepath.Join(workspace, "restore-prepared.json"), true)
+	raw, e = readJournalModeAt(ws, "restore-prepared.json", true)
 	if e == nil {
 		r := snapshotRestoreRecord{Spec: s.Spec.Restore, Manifest: s.Spec.Source.Snapshot}
 		if !snapshotEqual(raw, r) {
@@ -68,7 +69,15 @@ func (f *PersistentFleet) LookupPublicationRestore(ctx context.Context, s Public
 		return z, false, e
 	}
 	// Receipt-only: do not create a manager or directories for an unknown import.
-	raw, e := readJournalMode(filepath.Join(f.dir, s.Restore.OperationID, "publication-import.json"), true)
+	ws, e := f.pinPublicationOwner(s.Restore.OperationID)
+	if os.IsNotExist(e) {
+		return z, false, nil
+	}
+	if e != nil {
+		return z, false, e
+	}
+	defer ws.Close()
+	raw, e := readJournalModeAt(ws, "publication-import.json", true)
 	if os.IsNotExist(e) {
 		return z, false, nil
 	}
@@ -78,7 +87,7 @@ func (f *PersistentFleet) LookupPublicationRestore(ctx context.Context, s Public
 	if decode(raw, &z) != nil || !z.ValidFor(s) {
 		return PublicationImportStatus{}, false, ErrProfileConflict
 	}
-	z, e = readPublicationImport(filepath.Join(f.dir, s.Restore.OperationID))
+	z, e = readPublicationImport(ws)
 	return z, e == nil, e
 }
 func (f *PersistentFleet) BeginPublicationRestore(ctx context.Context, s PublicationRestoreSpec) (PublicationImportStatus, error) {
@@ -102,7 +111,15 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 	if e := ctx.Err(); e != nil {
 		return z, e
 	}
-	if e := f.publicationImportFence(s); e != nil {
+	// SEC-90 slice 5e: the fence, the route alias, the markers and the
+	// allocation are read and written below one pin of the network
+	// workspace.
+	network, e := f.pinPublicationNetworkForImport()
+	if e != nil {
+		return z, e
+	}
+	defer network.Close()
+	if e := f.publicationImportFenceAt(network, s); e != nil {
 		return z, e
 	}
 	if f.publicationImportLease != nil {
@@ -117,6 +134,11 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 		return z, e
 	}
 	v, exists := entries[s.Restore.OperationID]
+	fleet, e := f.openPublicationFleet(network)
+	if e != nil {
+		return z, e
+	}
+	defer fleet.Close()
 	if !exists {
 		if len(entries) >= 1024 {
 			return z, ErrBusy
@@ -145,7 +167,7 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 			return z, e
 		}
 		v = fleetEntry{Version: 1, Owner: s.Restore.OperationID, OperationID: s.Restore.OperationID, CommandSHA256: s.Restore.CommandSHA256, ProfileSHA256: profileHash(f.p), RuntimeUID: uid, RuntimeGID: f.limits.GIDBase + uid - f.limits.UIDBase, NetworkMode: s.Restore.NetworkMode, RuntimeProfile: cloneRuntimeProfile(s.Restore.RuntimeProfile), RuntimeProfileSHA256: profileRuntimeHash(s.Restore.RuntimeProfile), RestoreManifestSHA256: s.Restore.ManifestSHA256}
-		if e = publicationAdmissionWrite(f.dir, s.Restore.OperationID+".json", v); e != nil {
+		if e = f.writeImportRoute(fleet, s.Restore.OperationID, v); e != nil {
 			return z, e
 		}
 	}
@@ -159,16 +181,21 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 	if e = observe("workspace-noimport"); e != nil {
 		return z, e
 	}
-	old, e := readPublicationImport(m.p.Workspace)
+	ws, e := openPublicationDir(fleet, s.Restore.OperationID)
+	if e != nil {
+		return z, e
+	}
+	defer ws.Close()
+	old, e := readPublicationImport(ws)
 	if e == nil {
 		if !old.ValidFor(s) {
 			return z, ErrProfileConflict
 		}
 		if old.State == "receiving" {
-			if e = publicationAdmissionWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
+			if e = publicationAdmissionWriteAt(ws, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
 				return z, e
 			}
-			if e = allocatePublicationPair(ctx, m.p, s); e != nil {
+			if e = allocatePublicationPairAt(ctx, ws, m.p, s, nil); e != nil {
 				return z, e
 			}
 		}
@@ -178,23 +205,23 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 		return z, e
 	}
 	// Existing ordinary restore intents cannot be adopted by an import.
-	if _, e = readRestore(m.p.Workspace); !os.IsNotExist(e) {
+	if _, e = readRestoreAt(ws); !os.IsNotExist(e) {
 		return z, ErrProfileConflict
 	}
 	z = PublicationImportStatus{Version: 1, Spec: s, CommandSHA256: s.Restore.CommandSHA256, State: "receiving"}
-	if e = publicationAdmissionWrite(m.p.Workspace, "publication-import.json", z); e != nil {
+	if e = publicationAdmissionWriteAt(ws, "publication-import.json", z); e != nil {
 		return z, e
 	}
 	if e = observe("import-norestore"); e != nil {
 		return z, e
 	}
-	if e = publicationAdmissionWrite(m.p.Workspace, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
+	if e = publicationAdmissionWriteAt(ws, "restore.json", snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}); e != nil {
 		return z, e
 	}
 	if e = observe("restore-noallocation"); e != nil {
 		return z, e
 	}
-	if e = allocatePublicationPair(ctx, m.p, s); e != nil {
+	if e = allocatePublicationPairAt(ctx, ws, m.p, s, nil); e != nil {
 		return z, e
 	}
 	return z, nil
@@ -208,7 +235,12 @@ func (f *PersistentFleet) WritePublicationRestoreChunk(ctx context.Context, s Pu
 	if e := ctx.Err(); e != nil {
 		return e
 	}
-	if e := f.publicationImportFence(s); e != nil {
+	network, e := f.pinPublicationNetworkForImport()
+	if e != nil {
+		return e
+	}
+	defer network.Close()
+	if e := f.publicationImportFenceAt(network, s); e != nil {
 		return e
 	}
 	if f.publicationImportLease != nil {
@@ -218,22 +250,28 @@ func (f *PersistentFleet) WritePublicationRestoreChunk(ctx context.Context, s Pu
 	if e != nil {
 		return e
 	}
-	status, e := readPublicationImport(m.p.Workspace)
+	ws, e := f.openPublicationOwnerBelow(network, s.Restore.OperationID)
+	if e != nil {
+		return e
+	}
+	defer ws.Close()
+	status, e := readPublicationImport(ws)
 	if e != nil {
 		return e
 	}
 	if !status.ValidFor(s) || status.State != "receiving" {
 		return ErrProfileConflict
 	}
-	return writePublicationChunk(ctx, m.p, s, role, index, payload)
+	return writePublicationChunk(ctx, ws, m.p, s, role, index, payload)
 }
 func (f *PersistentFleet) SealPublicationRestore(ctx context.Context, s PublicationRestoreSpec) (PublicationImportStatus, error) {
-	return f.sealPublicationRestore(ctx, s, publicationAdmissionWrite)
+	return f.sealPublicationRestore(ctx, s, publicationAdmissionWriteAt)
 }
 
 // The writer injection is per-call for package crash tests. Production always
 // uses atomic publication; no externally supplied fault configuration is read.
-func (f *PersistentFleet) sealPublicationRestore(ctx context.Context, s PublicationRestoreSpec, publish func(string, string, any) error) (PublicationImportStatus, error) {
+// The records are published below the pinned owner workspace the seal read.
+func (f *PersistentFleet) sealPublicationRestore(ctx context.Context, s PublicationRestoreSpec, publish func(*os.File, string, any) error) (PublicationImportStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var z PublicationImportStatus
@@ -243,7 +281,12 @@ func (f *PersistentFleet) sealPublicationRestore(ctx context.Context, s Publicat
 	if e := ctx.Err(); e != nil {
 		return z, e
 	}
-	if e := f.publicationImportFence(s); e != nil {
+	network, e := f.pinPublicationNetworkForImport()
+	if e != nil {
+		return z, e
+	}
+	defer network.Close()
+	if e := f.publicationImportFenceAt(network, s); e != nil {
 		return z, e
 	}
 	if f.publicationImportLease != nil {
@@ -253,7 +296,12 @@ func (f *PersistentFleet) sealPublicationRestore(ctx context.Context, s Publicat
 	if e != nil {
 		return z, e
 	}
-	status, e := readPublicationImport(m.p.Workspace)
+	ws, e := f.openPublicationOwnerBelow(network, s.Restore.OperationID)
+	if e != nil {
+		return z, e
+	}
+	defer ws.Close()
+	status, e := readPublicationImport(ws)
 	if e != nil {
 		return z, e
 	}
@@ -274,7 +322,7 @@ func (f *PersistentFleet) sealPublicationRestore(ctx context.Context, s Publicat
 		stop = context.AfterFunc(f.ctx, cancel)
 	}
 	f.mu.Unlock()
-	e = sealPublicationPair(workCtx, m.p, s)
+	e = sealPublicationPair(workCtx, ws, m.p, s)
 	cancel()
 	stop()
 	f.mu.Lock()
@@ -292,15 +340,15 @@ func (f *PersistentFleet) sealPublicationRestore(ctx context.Context, s Publicat
 	if e = ctx.Err(); e != nil {
 		return z, e
 	}
-	if e = f.publicationImportFence(s); e != nil {
+	if e = f.publicationImportFenceAt(network, s); e != nil {
 		return z, e
 	}
 	r := snapshotRestoreRecord{Spec: s.Restore, Manifest: s.Source.Snapshot}
-	if e = publish(m.p.Workspace, "restore-prepared.json", r); e != nil {
+	if e = publish(ws, "restore-prepared.json", r); e != nil {
 		return z, e
 	}
 	status.State = "prepared"
-	if e = publish(m.p.Workspace, "publication-import-prepared.json", status); e != nil {
+	if e = publish(ws, "publication-import-prepared.json", status); e != nil {
 		return z, e
 	}
 	return status, nil
@@ -315,17 +363,31 @@ func (f *PersistentFleet) StartPublicationRestore(ctx context.Context, s Publica
 	if e := ctx.Err(); e != nil {
 		return z, e
 	}
-	if e := f.publicationImportFence(s); e != nil {
+	network, e := f.pinPublicationNetworkForImport()
+	if e != nil {
+		return z, e
+	}
+	e = f.publicationImportFenceAt(network, s)
+	if e != nil {
+		network.Close()
 		return z, e
 	}
 	if f.publicationImportLease != nil {
+		network.Close()
 		return z, ErrBusy
 	}
 	m, e := f.publicationImportManager(s)
 	if e != nil {
+		network.Close()
 		return z, e
 	}
-	status, e := readPublicationImport(m.p.Workspace)
+	ws, e := f.openPublicationOwnerBelow(network, s.Restore.OperationID)
+	network.Close()
+	if e != nil {
+		return z, e
+	}
+	status, e := readPublicationImport(ws)
+	ws.Close()
 	if e != nil {
 		return z, e
 	}
@@ -349,4 +411,11 @@ func (f *PersistentFleet) StartPublicationRestore(ctx context.Context, s Publica
 		return z, e
 	}
 	return m.Start(ctx, s.Restore.OperationID, s.Restore.CommandSHA256)
+}
+
+// writeImportRoute publishes the import's route record id below the pinned
+// fleet directory (SEC-90 slice 5e): atomically, and idempotently for the
+// same record, as the admission records are.
+func (f *PersistentFleet) writeImportRoute(fleet *os.File, id string, v fleetEntry) error {
+	return publicationAdmissionWriteAt(fleet, id+".json", v)
 }

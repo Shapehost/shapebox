@@ -239,8 +239,10 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 				return true
 			}
 			// f.writeRoute publishes a route below the fleet directory
-			// descriptor (SEC-90).
-			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "writeRoute" {
+			// descriptor (SEC-90), and f.writeImportRoute the publication
+			// import's atomic route below the pinned fleet directory (SEC-90
+			// slice 5e).
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "writeRoute" || sel.Sel.Name == "writeImportRoute") {
 				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" {
 					writes = true
 				}

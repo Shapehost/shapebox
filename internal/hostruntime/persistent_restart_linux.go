@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 func openRetainedJail(workspace, id string) (int, error) {
@@ -18,6 +19,23 @@ func openRetainedJail(workspace, id string) (int, error) {
 	if e != nil {
 		return -1, e
 	}
+	return walkRetainedJail(fd, id)
+}
+
+// openRetainedJailAt is openRetainedJail below the pinned workspace ws
+// (SEC-90 slice 5e: the publication import).
+func openRetainedJailAt(ws *os.File, id string) (int, error) {
+	fd, e := dupJournalRoot(int(ws.Fd()))
+	runtime.KeepAlive(ws)
+	if e != nil {
+		return -1, e
+	}
+	return walkRetainedJail(fd, id)
+}
+
+// walkRetainedJail opens the retained jail of id below the workspace
+// descriptor fd, which it closes.
+func walkRetainedJail(fd int, id string) (int, error) {
 	for _, name := range []string{"persistent-disks", id, "jails", "firecracker", id, "root"} {
 		next, e := deleteOpen(fd, name)
 		unix.Close(fd)
@@ -87,12 +105,28 @@ func hashRetained(ctx context.Context, f *os.File, seal retainedDiskSeal) (retai
 	return seal, nil
 }
 func sealRetainedPair(ctx context.Context, p Profile, id string) (retainedDiskSeal, retainedDiskSeal, error) {
-	var root, data retainedDiskSeal
 	jail, e := openRetainedJail(p.Workspace, id)
 	if e != nil {
-		return root, data, e
+		return retainedDiskSeal{}, retainedDiskSeal{}, e
 	}
 	defer unix.Close(jail)
+	return sealRetainedJail(ctx, p, jail)
+}
+
+// sealRetainedPairAt is sealRetainedPair below the pinned workspace ws
+// (SEC-90 slice 5e: the publication import's seal).
+func sealRetainedPairAt(ctx context.Context, ws *os.File, p Profile, id string) (retainedDiskSeal, retainedDiskSeal, error) {
+	jail, e := openRetainedJailAt(ws, id)
+	if e != nil {
+		return retainedDiskSeal{}, retainedDiskSeal{}, e
+	}
+	defer unix.Close(jail)
+	return sealRetainedJail(ctx, p, jail)
+}
+
+// sealRetainedJail hashes and fsyncs the pair in the open jail.
+func sealRetainedJail(ctx context.Context, p Profile, jail int) (retainedDiskSeal, retainedDiskSeal, error) {
+	var root, data retainedDiskSeal
 	out := []*retainedDiskSeal{&root, &data}
 	for i, name := range []string{"root.ext4", "data.ext4"} {
 		f, s, e := openRetainedDisk(jail, name, p.UID, p.RuntimeShape().DiskMiB<<20)
@@ -134,6 +168,24 @@ func makeRestartJail(p Profile, id string) (int, error) {
 	if e != nil {
 		return -1, e
 	}
+	return makeJailBelow(fd, id)
+}
+
+// makeRestartJailAt is makeRestartJail below the pinned workspace ws
+// (SEC-90 slice 5e: the publication import's allocation).
+func makeRestartJailAt(ws *os.File, id string) (int, error) {
+	fd, e := dupJournalRoot(int(ws.Fd()))
+	runtime.KeepAlive(ws)
+	if e != nil {
+		return -1, e
+	}
+	return makeJailBelow(fd, id)
+}
+
+// makeJailBelow creates and opens the retained jail of id below the
+// workspace descriptor fd, which it closes.
+func makeJailBelow(fd int, id string) (int, error) {
+	var e error
 	for _, name := range []string{"persistent-disks", id, "jails", "firecracker", id, "root"} {
 		if e = unix.Mkdirat(fd, name, 0700); e != nil && e != unix.EEXIST {
 			unix.Close(fd)

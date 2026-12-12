@@ -63,7 +63,7 @@ Deviations and open items, decided in the implementation PR:
 - **This is not the last ceiling.** Fleet routes (`fleet/<op>.json`) are also
   never removed. `PersistentFleet.entries` refuses more than 2,048 entries
   in `fleet/` (`fleet.go:167`), and runtime UIDs are never reused
-  (`fleet.go:566`). With pool pruning, the fleet directory binds next for
+  (`fleet.go:562`). With pool pruning, the fleet directory binds next for
   normal launches, at about 2,048 lifetime operations of any network mode.
   That is roughly 2.2× today's runway, not unbounded. For reboot
   registration and the service-install drain walk, the 16,384-entry bound
@@ -86,7 +86,7 @@ tenant record, found by grepping `readPool(`, `readPoolRecords(`,
 | # | Reader | What it reads of a released tenant `X` | Safe if `X` is pruned? |
 | --- | --- | --- | --- |
 | R1 | `readPool` / `readPoolRecords` (`network_pool_linux.go:271`, `:323`) | Every record. Counts IDs against 1,024 (`:390`), files against 5,120 (`:351-357`). Slot and link uniqueness only for unreleased (`:444`). | Absent: yes. **Midpoint** (released present, earlier records gone): refused today. Only `poolRetiringQualification` (`:230` at `f6163f95`) accepts that, and only for `ac-qualification-`. **Needs change.** |
-| R2 | `setup` reuse and capacity guard (`network_pool_linux.go:956`, `:970`) | Refuses an ID already in the pool, and refuses at 1,024 IDs. | Capacity: that is the point. Reuse: after a prune, `Setup(X)` is no longer refused by the pool. The primary guards are the owner's persistent history (`persistent.go:151`, replays the old status) and the exclusive route write (`fleet.go:601`, `:692`, `fleet_checkpoint.go:248`). **Add a tombstone check as defense in depth.** |
+| R2 | `setup` reuse and capacity guard (`network_pool_linux.go:956`, `:970`) | Refuses an ID already in the pool, and refuses at 1,024 IDs. | Capacity: that is the point. Reuse: after a prune, `Setup(X)` is no longer refused by the pool. The primary guards are the owner's persistent history (`persistent.go:151`, replays the old status) and the exclusive route write (`fleet.go:597`, `:688`, `fleet_checkpoint.go:248`). **Add a tombstone check as defense in depth.** |
 | R3 | `preflightInventory` (`network_pool_linux.go:711`) | Skips released entries. | Yes. |
 | R4 | `Close` (`network_pool_linux.go:1380-1390`) | Its own unreleased entry. | Yes: never a victim. |
 | R5 | Checkpoint network, `stagedOwnershipNetworkClaim` (`checkpoint_network_linux.go:122-138`, pool lock taken) | Its own live staged entry. | Yes: unreleased. |
@@ -431,7 +431,7 @@ lane then cannot renew, and the node stops being qualified.
 | Ceiling | Where | Counts | Days at 120/day, 10 owners |
 | --- | --- | --- | --- |
 | `fleet/` entries ≤ 2,048 | `fleet.go:167` | One route per launch of **any** network mode, plus one directory per owner | about 17 ((2,048 − 10) / 120) |
-| Runtime UIDs < base + 1,024 | `fleet.go:566` | Owners ever created (UIDs are never reused) | n/a (owners, not launches) |
+| Runtime UIDs < base + 1,024 | `fleet.go:562` | Owners ever created (UIDs are never reused) | n/a (owners, not launches) |
 | Owner history < 1,024 | `persistent.go:169` | Launches of one owner | about 85 days for one machine at 12/day |
 | Drain verifier walk ≤ 16,384 | `serviceinstall/forwarding_runtime_linux.go:385` | Files under the base, excluding skipped subtrees | depends on per-launch files |
 
@@ -445,11 +445,11 @@ inventory and the drain verifier each refuse past 16,384 walked entries
 At about 9–14 files per launch, that is about 1,200–1,800 lifetime
 launches, so for reboot registration and service-install drains the
 entry bound binds before the `fleet/` cap. Publication import also refuses
-once `fleet/` holds 1,024 live routes (`publication_import.go:121`). See
+once `fleet/` holds 1,024 live routes (`publication_import.go:143`). See
 [fleet-route-retention.md](fleet-route-retention.md) §7.
 
 **Fleet route retention is the next design.** A route is the reuse witness
-(`fleet.go:566-601`) and the reboot inventory's anchor (`reboot_inventory_linux.go:562`, `:597`), so it needs the same
+(`fleet.go:562-597`) and the reboot inventory's anchor (`reboot_inventory_linux.go:562`, `:597`), so it needs the same
 reference analysis. That is out of scope here.
 
 ## 7. Implementation outline (for the separate PR)
