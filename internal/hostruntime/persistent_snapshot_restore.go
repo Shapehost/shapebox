@@ -113,6 +113,13 @@ func snapshotRestoreReferencesAbsent(workspace, id string) error {
 	return syncDir(dir)
 }
 func (f *PersistentFleet) RestoreSnapshot(ctx context.Context, s SnapshotRestoreSpec) (PersistentStatus, error) {
+	return f.restoreSnapshot(ctx, s, func(m *PersistentManager) (PersistentStatus, error) { return m.Start(ctx, s.OperationID, s.CommandSHA256) })
+}
+
+// restoreSnapshot is RestoreSnapshot with the owner's launch, which follows
+// the restore's records, given as start: package tests stop there (the
+// launch needs a real runtime).
+func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestoreSpec, start func(*PersistentManager) (PersistentStatus, error)) (PersistentStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var z PersistentStatus
@@ -158,7 +165,7 @@ func (f *PersistentFleet) RestoreSnapshot(ctx context.Context, s SnapshotRestore
 			if e = f.admission(entries, s.OperationID, false, s.RuntimeProfile); e != nil {
 				return z, e
 			}
-			return m.Start(ctx, s.OperationID, s.CommandSHA256)
+			return start(m)
 		}
 		if !os.IsNotExist(readErr) {
 			return z, readErr
@@ -211,7 +218,7 @@ func (f *PersistentFleet) RestoreSnapshot(ctx context.Context, s SnapshotRestore
 	}
 	r := snapshotRestoreRecord{Spec: s, Manifest: manifest}
 	refs := filepath.Join(f.p.Workspace, "snapshot-restores")
-	if e = os.Mkdir(refs, 0700); e != nil && !os.IsExist(e) {
+	if e = durableNamespace("mkdir", "snapshot-restores-dir", func() error { return os.Mkdir(refs, 0700) }); e != nil && !os.IsExist(e) {
 		return z, e
 	}
 	if e = trusted(refs, true); e != nil {
@@ -241,5 +248,5 @@ func (f *PersistentFleet) RestoreSnapshot(ctx context.Context, s SnapshotRestore
 	if e != nil {
 		return z, e
 	}
-	return m.Start(ctx, s.OperationID, s.CommandSHA256)
+	return start(m)
 }

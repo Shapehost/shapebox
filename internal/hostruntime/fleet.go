@@ -249,18 +249,34 @@ func (f *PersistentFleet) manager(v fleetEntry) (*PersistentManager, error) {
 	p.GID = v.RuntimeGID
 	p.PersistentNetworkMode = v.NetworkMode
 	p.networkWorkspace = f.p.Workspace
-	if e := os.Mkdir(p.Workspace, 0700); e != nil && !os.IsExist(e) {
+	if e := durableNamespace("mkdir", "owner-workspace", func() error { return os.Mkdir(p.Workspace, 0700) }); e != nil && !os.IsExist(e) {
 		return nil, e
 	}
 	if e := syncDir(f.dir); e != nil {
 		return nil, e
 	}
-	m, e := NewPersistentManager(f.ctx, p)
+	m, e := newFleetManager(f.ctx, p)
 	if e != nil {
 		return nil, e
 	}
 	f.managers[v.Owner] = m
 	return m, nil
+}
+
+// fleetManagerHook is test-only: when set, the fleet builds a new owner's
+// manager with it instead of NewPersistentManager, whose profile check needs
+// the pinned Firecracker release and launchable artifacts, so package
+// fixtures run the fleet's operations past the owner workspace's creation.
+// It is nil in production and never configured from the environment.
+var fleetManagerHook func(context.Context, Profile) (*PersistentManager, error)
+
+// newFleetManager is NewPersistentManager, or fleetManagerHook when a test
+// set it.
+func newFleetManager(ctx context.Context, p Profile) (*PersistentManager, error) {
+	if fleetManagerHook != nil {
+		return fleetManagerHook(ctx, p)
+	}
+	return NewPersistentManager(ctx, p)
 }
 
 // Accounting is reconstructed from immutable routing records and exact root

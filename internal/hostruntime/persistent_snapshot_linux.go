@@ -289,6 +289,13 @@ func verifyRestoredPair(ctx context.Context, p Profile, r snapshotRestoreRecord)
 	}
 	return nil
 }
+// snapshotRestoreDiskClone reflinks one disk of the paired snapshot into the
+// restore's jail. It is always unix.IoctlFileClone in the product; tests
+// whose workspace has no reflink (tmpfs, overlayfs) substitute a byte copy
+// to restore in fixtures, as for checkpointColdDiskClone
+// (docs/testing/hostruntime-test-environment.md).
+var snapshotRestoreDiskClone = unix.IoctlFileClone
+
 func cloneSnapshotRestore(ctx context.Context, dir string, source snapshotRecord, p Profile, r snapshotRestoreRecord) error {
 	if e := verifySnapshotPair(ctx, dir, source); e != nil {
 		return e
@@ -333,7 +340,7 @@ func cloneSnapshotRestore(ctx context.Context, dir string, source snapshotRecord
 			return e
 		}
 		out := os.NewFile(uintptr(fd), n)
-		e = unix.IoctlFileClone(fd, int(in.Fd()))
+		e = snapshotRestoreDiskClone(fd, int(in.Fd()))
 		in.Close()
 		if e == nil {
 			e = out.Chown(int(p.UID), int(p.GID))

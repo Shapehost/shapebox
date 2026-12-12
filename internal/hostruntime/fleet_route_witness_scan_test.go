@@ -33,7 +33,7 @@ var fleetRouteIndexSites = map[string]string{
 	"checkpoint_cold_manager.go coldRecoverCheckpointReceipt id":                                                         "W", // W4
 	"checkpoint_transition_launch_linux.go ExecuteTransitionResume want.OperationID":                                     "W", // W5
 	"checkpoint_transition_repair_linux.go publishTransitionTerminalClaim target.OperationID":                            "W", // W6
-	"persistent_snapshot_restore.go RestoreSnapshot s.OperationID":                                                       "W", // W7
+	"persistent_snapshot_restore.go restoreSnapshot s.OperationID":                                                       "W", // W7
 	"publication_import.go beginPublicationRestore s.Restore.OperationID":                                                "W", // W8
 	"checkpoint_transition_launch_linux.go prepareTransitionResumeObserved q.Command.Identity.OperationID":               "B",
 	"checkpoint_transition_never_linux.go prepareTransitionNeverTerminalAuthority q.Command.Resume.Identity.OperationID": "B",
@@ -83,7 +83,7 @@ var fleetRouteWriters = map[string]struct {
 	"checkpoint_cold_manager.go coldRecoverCheckpointReceipt":              {"W4", true},
 	"checkpoint_transition_launch_linux.go ExecuteTransitionResume":        {"W5", true},
 	"checkpoint_transition_repair_linux.go publishTransitionTerminalClaim": {"W6", false},
-	"persistent_snapshot_restore.go RestoreSnapshot":                       {"W7", true},
+	"persistent_snapshot_restore.go restoreSnapshot":                       {"W7", true},
 	"publication_import.go beginPublicationRestore":                        {"W8", true},
 }
 
