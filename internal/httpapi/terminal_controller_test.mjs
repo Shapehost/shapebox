@@ -198,3 +198,19 @@ test('an upgrade refused over HTTP is reported as refused before open',async()=>
  assert.equal(a.c.status,'error');assert.match(a.states.at(-1).message,/refused the connection before it opened/);
  const b=fixture();await b.open();b.sockets[0].onerror();assert.match(b.states.at(-1).message,/^Terminal transport failed/);
 });
+test('disconnect before the wake reply preserves explicit create retry',async()=>{
+ const {api,c,sockets}=fixture(),request={project:id,machine:epoch};
+ let resolve,waits=0;
+ const create=api.create;
+ api.create=()=>new Promise(done=>{resolve=done;});
+ api.waitRunning=async()=>{waits++;return true;};
+ const first=c.connect(request);
+ c.disconnect();
+ resolve({status:'resuming'});
+ assert.equal(await first,false);
+ assert.equal(c.status,'disconnected');
+ assert.equal(waits,0);
+ api.create=create;
+ assert.equal(await c.connect(request),true);
+ assert.equal(sockets.length,1);
+});

@@ -31,21 +31,29 @@ func (s *Store) ReconcileIdle(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	var firstErr error
 	for _, c := range candidates {
 		if e = ctx.Err(); e != nil {
 			return e
 		}
-		decisionErr := s.reconcileIdleMachine(ctx, c.project, c.machine)
+		// Reserve the rest of the pass for other machines if a row or
+		// admission lock is contended. Never extend the parent deadline.
+		decision, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		decisionErr := s.reconcileIdleMachine(decision, c.project, c.machine)
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// Fairness is independent of admission: a rolled-back capacity or
 		// authorization refusal must not monopolize the next bounded page.
-		if _, e = s.db.ExecContext(ctx, `UPDATE machine_idle_policies SET updated_at=clock_timestamp() WHERE machine_id=$1`, c.machine); e != nil {
-			return e
+		if _, e = s.db.ExecContext(ctx, `UPDATE machine_idle_policies SET updated_at=clock_timestamp() WHERE machine_id IN (SELECT machine_id FROM machine_idle_policies WHERE machine_id=$1 FOR UPDATE SKIP LOCKED)`, c.machine); e != nil && firstErr == nil {
+			firstErr = e
 		}
-		if decisionErr != nil && decisionErr != ErrConflict && decisionErr != ErrUnauthorized && decisionErr != ErrNoCapacity && decisionErr != ErrQuotaExceeded {
-			return decisionErr
+		if firstErr == nil && decisionErr != nil && decisionErr != ErrConflict && decisionErr != ErrUnauthorized && decisionErr != ErrNoCapacity && decisionErr != ErrQuotaExceeded {
+			firstErr = decisionErr
 		}
 	}
-	return nil
+	return firstErr
 }
 func (s *Store) reconcileIdleMachine(ctx context.Context, project, machine string) error {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -53,7 +61,9 @@ func (s *Store) reconcileIdleMachine(ctx context.Context, project, machine strin
 		return e
 	}
 	defer tx.Rollback()
-	if e = idleLock(ctx, tx, machine); e != nil {
+	// Interactive activity has priority. The next pass retries a busy machine.
+	var locked bool
+	if e = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, "machine-idle:"+machine).Scan(&locked); e != nil || !locked {
 		return e
 	}
 	m, e := idleMachine(ctx, tx, project, machine)
