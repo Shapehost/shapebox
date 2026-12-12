@@ -50,10 +50,10 @@ func TestSameHostAcrossReboot(t *testing.T) {
 		"legacy plan, same mount": {func(p *Plan, s *hostNow) {
 			p.Snapshot.BootID, p.Snapshot.FilesystemUUID = "", ""
 		}, true},
-		"new boot, renumbered device":                 {func(_ *Plan, s *hostNow) { s.boot, s.mount, s.device = hiBootB, "48", 64784 ^ 0x10 }, true},
-		"same boot, renumbered device":                {func(_ *Plan, s *hostNow) { s.device = 64784 ^ 0x10 }, false},
-		"new boot, renumbered device, other UUID":     {func(_ *Plan, s *hostNow) { s.boot, s.mount, s.device, s.uuid = hiBootB, "48", 64784 ^ 0x10, hiUUIDB }, false},
-		"new boot, renumbered device, UUID unreadable": {func(_ *Plan, s *hostNow) { s.boot, s.mount, s.device, s.uuid = hiBootB, "48", 64784 ^ 0x10, "" }, false},
+		"new boot, renumbered device":                  {func(_ *Plan, s *hostNow) { s.boot, s.mount, s.device = hiBootB, "48", 64784^0x10 }, true},
+		"same boot, renumbered device":                 {func(_ *Plan, s *hostNow) { s.device = 64784 ^ 0x10 }, false},
+		"new boot, renumbered device, other UUID":      {func(_ *Plan, s *hostNow) { s.boot, s.mount, s.device, s.uuid = hiBootB, "48", 64784^0x10, hiUUIDB }, false},
+		"new boot, renumbered device, UUID unreadable": {func(_ *Plan, s *hostNow) { s.boot, s.mount, s.device, s.uuid = hiBootB, "48", 64784^0x10, "" }, false},
 		"legacy plan, new boot, renumbered device, same mount ID": {func(p *Plan, s *hostNow) {
 			p.Snapshot.BootID, p.Snapshot.FilesystemUUID = "", ""
 			s.boot, s.device = hiBootB, 64784^0x10

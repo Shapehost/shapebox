@@ -49,19 +49,19 @@ func TestPlanHostIdentityAcrossReboot(t *testing.T) {
 		// A renumbered DATA device (INS-43 S1): st_dev binds only in the
 		// boot the snapshot was taken in; across boots the UUID read on the
 		// planner's DATA descriptor and the inode decide.
-		"new boot, renumbered DATA device":            {false, renumbered, "", ""},
-		"new boot, renumbered device, same mount ID":  {false, func(h *liveHost) { h.BootID, h.Renumbered = fxBootB, true }, "", ""},
-		"same boot, renumbered DATA device":           {false, func(h *liveHost) { h.Renumbered = true }, RefusalHostChanged, installer.IdentityDevice},
-		"new boot, renumbered device, other UUID":     {false, func(h *liveHost) { renumbered(h); h.FilesystemUUID = fxFSUUIDB }, RefusalHostChanged, installer.IdentityFilesystem},
+		"new boot, renumbered DATA device":             {false, renumbered, "", ""},
+		"new boot, renumbered device, same mount ID":   {false, func(h *liveHost) { h.BootID, h.Renumbered = fxBootB, true }, "", ""},
+		"same boot, renumbered DATA device":            {false, func(h *liveHost) { h.Renumbered = true }, RefusalHostChanged, installer.IdentityDevice},
+		"new boot, renumbered device, other UUID":      {false, func(h *liveHost) { renumbered(h); h.FilesystemUUID = fxFSUUIDB }, RefusalHostChanged, installer.IdentityFilesystem},
 		"new boot, renumbered device, UUID unreadable": {false, func(h *liveHost) { renumbered(h); h.FilesystemUUID = "" }, RefusalObservationFailed, "host"},
 		// An install plan written before the UUID was recorded: the mount
 		// ID and the device still bind in every boot (fail closed;
 		// reinstall to fix).
-		"legacy install plan, same mount":                 {true, func(*liveHost) {}, "", ""},
-		"legacy install plan, new boot, new mount":        {true, rebooted, RefusalHostChanged, installer.IdentityMount},
-		"legacy install plan, new boot, same mount ID":    {true, func(h *liveHost) { h.BootID = fxBootB }, "", ""},
+		"legacy install plan, same mount":                  {true, func(*liveHost) {}, "", ""},
+		"legacy install plan, new boot, new mount":         {true, rebooted, RefusalHostChanged, installer.IdentityMount},
+		"legacy install plan, new boot, same mount ID":     {true, func(h *liveHost) { h.BootID = fxBootB }, "", ""},
 		"legacy install plan, new boot, renumbered device": {true, func(h *liveHost) { h.BootID, h.Renumbered = fxBootB, true }, RefusalHostChanged, installer.IdentityDevice},
-		"legacy install plan, filesystem UUID unreadable": {true, func(h *liveHost) { h.FilesystemUUID = "" }, RefusalObservationFailed, "host"},
+		"legacy install plan, filesystem UUID unreadable":  {true, func(h *liveHost) { h.FilesystemUUID = "" }, RefusalObservationFailed, "host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, fixtureOptions{})
@@ -148,9 +148,9 @@ func TestApplyResumeAcrossReboot(t *testing.T) {
 		// another boot and refuses it in the plan's boot. Only DATA's host
 		// observation is renumbered here; the plan's object identities
 		// (A5) still bind st_dev in every boot until step S2.
-		"renumbered DATA device":            {renumbered, "", ""},
-		"renumbered device, same boot":      {func(h *liveHost) { h.Renumbered = true }, RefusalHostChanged, installer.IdentityDevice},
-		"renumbered device, other UUID":     {func(h *liveHost) { renumbered(h); h.FilesystemUUID = fxFSUUIDB }, RefusalHostChanged, installer.IdentityFilesystem},
+		"renumbered DATA device":             {renumbered, "", ""},
+		"renumbered device, same boot":       {func(h *liveHost) { h.Renumbered = true }, RefusalHostChanged, installer.IdentityDevice},
+		"renumbered device, other UUID":      {func(h *liveHost) { renumbered(h); h.FilesystemUUID = fxFSUUIDB }, RefusalHostChanged, installer.IdentityFilesystem},
 		"renumbered device, UUID unreadable": {func(h *liveHost) { renumbered(h); h.FilesystemUUID = "" }, RefusalObservationFailed, "host"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -191,17 +191,21 @@ func TestApplyResumeAcrossReboot(t *testing.T) {
 // recorded boot the host check refuses first (data_device). The recorded
 // device is set before the install plan is sealed and before complete.json
 // is written (the fixture's writer stat seam), never by editing a digested
-// record. Step S2 gives these records the UUID.
+// record. Step S2 gives these records the UUID. The control writes the
+// records under the live numbers (only the install snapshot is from the
+// other device number): the plan is then applicable, so the records' device
+// is what refuses.
 func TestPlanRenumberedDataStillBindsInstallRecords(t *testing.T) {
 	for name, c := range map[string]struct {
 		edit         func(*liveHost)
+		liveRecords  bool
 		reason, path string
 		applicable   bool
 	}{
-		"live device, same boot":      {func(*liveHost) {}, RefusalHostChanged, installer.IdentityDevice, false},
-		"new boot, same filesystem":   {rebooted, "", "", false},
-		"new boot, other filesystem":  {func(h *liveHost) { rebooted(h); h.FilesystemUUID = fxFSUUIDB }, RefusalHostChanged, installer.IdentityFilesystem, false},
-		"new boot, recorded number back": {func(h *liveHost) { rebooted(h); h.Renumbered = true }, "", "", true},
+		"live device, same boot":                 {func(*liveHost) {}, false, RefusalHostChanged, installer.IdentityDevice, false},
+		"new boot, same filesystem":              {rebooted, false, "", "", false},
+		"new boot, other filesystem":             {func(h *liveHost) { rebooted(h); h.FilesystemUUID = fxFSUUIDB }, false, RefusalHostChanged, installer.IdentityFilesystem, false},
+		"new boot, records under the live numbers": {rebooted, true, "", "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, fixtureOptions{})
@@ -211,7 +215,9 @@ func TestPlanRenumberedDataStillBindsInstallRecords(t *testing.T) {
 			if err := serviceinstall.ValidatePlan(f.ip); err != nil {
 				t.Fatal(err)
 			}
-			f.recordDevice = renumberedDevice
+			if !c.liveRecords {
+				f.recordDevice = renumberedDevice
+			}
 			f.complete()
 			f.live(c.edit)
 			plan, err := f.build()

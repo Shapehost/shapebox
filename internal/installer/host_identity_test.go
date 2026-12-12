@@ -27,21 +27,25 @@ func TestCompareDataIdentityMatrix(t *testing.T) {
 		edit     func(*DataIdentity)
 		want     string
 	}{
-		"same boot, same mount":                 {recordedIdentity(), func(*DataIdentity) {}, ""},
-		"same boot, other mount ID":             {recordedIdentity(), func(d *DataIdentity) { d.MountID = "48" }, IdentityMount},
-		"new boot, same filesystem, new mount":  {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID = idBootB, "48" }, ""},
-		"new boot, same mount ID":               {recordedIdentity(), func(d *DataIdentity) { d.BootID = idBootB }, ""},
-		"new boot, other filesystem UUID":       {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID, d.FilesystemUUID = idBootB, "48", idUUIDB }, IdentityFilesystem},
-		"same boot, other filesystem UUID":      {recordedIdentity(), func(d *DataIdentity) { d.FilesystemUUID = idUUIDB }, IdentityFilesystem},
+		"same boot, same mount":                {recordedIdentity(), func(*DataIdentity) {}, ""},
+		"same boot, other mount ID":            {recordedIdentity(), func(d *DataIdentity) { d.MountID = "48" }, IdentityMount},
+		"new boot, same filesystem, new mount": {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID = idBootB, "48" }, ""},
+		"new boot, same mount ID":              {recordedIdentity(), func(d *DataIdentity) { d.BootID = idBootB }, ""},
+		"new boot, other filesystem UUID":      {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID, d.FilesystemUUID = idBootB, "48", idUUIDB }, IdentityFilesystem},
+		"same boot, other filesystem UUID":     {recordedIdentity(), func(d *DataIdentity) { d.FilesystemUUID = idUUIDB }, IdentityFilesystem},
 		// A renumbered DATA device (INS-43 S1): st_dev binds only within the
 		// recorded boot, like the mount ID; across boots the UUID and inode
 		// decide. 64784^0x10 is another dm minor (253:0 instead of 253:16).
-		"new boot, renumbered data device":           {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID, d.DataDevice = idBootB, "48", 64784 ^ 0x10 }, ""},
-		"new boot, renumbered device, same mount ID": {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.DataDevice = idBootB, 64784 ^ 0x10 }, ""},
+		"new boot, renumbered data device":           {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID, d.DataDevice = idBootB, "48", 64784^0x10 }, ""},
+		"new boot, renumbered device, same mount ID": {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.DataDevice = idBootB, 64784^0x10 }, ""},
 		"same boot, renumbered data device":          {recordedIdentity(), func(d *DataIdentity) { d.DataDevice = 64784 ^ 0x10 }, IdentityDevice},
-		"new boot, renumbered device, other UUID":    {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID, d.DataDevice, d.FilesystemUUID = idBootB, "48", 64784 ^ 0x10, idUUIDB }, IdentityFilesystem},
-		"new boot, renumbered device, other inode":   {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID, d.DataDevice, d.DataInode = idBootB, "48", 64784 ^ 0x10, 131 }, IdentityInode},
-		"new boot, renumbered device, UUID unread":   {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID, d.DataDevice, d.FilesystemUUID = idBootB, "48", 64784 ^ 0x10, "" }, IdentityUnobserved},
+		"new boot, renumbered device, other UUID": {recordedIdentity(), func(d *DataIdentity) {
+			d.BootID, d.MountID, d.DataDevice, d.FilesystemUUID = idBootB, "48", 64784^0x10, idUUIDB
+		}, IdentityFilesystem},
+		"new boot, renumbered device, other inode": {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID, d.DataDevice, d.DataInode = idBootB, "48", 64784^0x10, 131 }, IdentityInode},
+		"new boot, renumbered device, UUID unread": {recordedIdentity(), func(d *DataIdentity) {
+			d.BootID, d.MountID, d.DataDevice, d.FilesystemUUID = idBootB, "48", 64784^0x10, ""
+		}, IdentityUnobserved},
 		"new boot, other data inode":            {recordedIdentity(), func(d *DataIdentity) { d.BootID, d.MountID, d.DataInode = idBootB, "48", 131 }, IdentityInode},
 		"other machine":                         {recordedIdentity(), func(d *DataIdentity) { d.MachineIDHash = strings.Repeat("b", 64) }, IdentityMachine},
 		"UUID unreadable now":                   {recordedIdentity(), func(d *DataIdentity) { d.FilesystemUUID = "" }, IdentityUnobserved},
@@ -54,8 +58,8 @@ func TestCompareDataIdentityMatrix(t *testing.T) {
 		"legacy record, new boot, new mount ID": {legacy, func(d *DataIdentity) { d.BootID, d.MountID = idBootB, "48" }, IdentityMount},
 		"legacy record, other data device":      {legacy, func(d *DataIdentity) { d.DataDevice = 1 }, IdentityDevice},
 		// A record without a UUID keeps binding st_dev in every boot.
-		"legacy record, new boot, renumbered device, same mount ID": {legacy, func(d *DataIdentity) { d.BootID, d.DataDevice = idBootB, 64784 ^ 0x10 }, IdentityDevice},
-		"record with UUID but no boot":          {DataIdentity{MachineIDHash: strings.Repeat("a", 64), FilesystemUUID: idUUIDA, MountID: "59", DataDevice: 64784, DataInode: 128}, func(*DataIdentity) {}, IdentityBoot},
+		"legacy record, new boot, renumbered device, same mount ID": {legacy, func(d *DataIdentity) { d.BootID, d.DataDevice = idBootB, 64784^0x10 }, IdentityDevice},
+		"record with UUID but no boot":                              {DataIdentity{MachineIDHash: strings.Repeat("a", 64), FilesystemUUID: idUUIDA, MountID: "59", DataDevice: 64784, DataInode: 128}, func(*DataIdentity) {}, IdentityBoot},
 	} {
 		t.Run(name, func(t *testing.T) {
 			now := recordedIdentity()
