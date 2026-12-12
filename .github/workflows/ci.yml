@@ -493,6 +493,34 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: bash scripts/ci/python-tests.sh
 
+  # The Node tests of the dashboard (internal/httpapi) and the lab tooling
+  # (scripts/lab), built-in modules only. Always a GitHub-hosted runner, like
+  # python-tests. What is excluded and why: the lists in
+  # scripts/ci/node-tests.sh.
+  node-tests:
+    name: Node tests (dashboard and lab tooling)
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No check-cpu-only.sh step: like python-tests this job runs on the
+      # runner VM, not in a container, and the hosted VM itself has /dev/dri.
+      # The version the M3 and M5 reports cite. No package.json at the root,
+      # so nothing is cached or installed; package-manager-cache says so.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.22.3"
+          package-manager-cache: false
+      - name: node:test on every Node test file
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash scripts/ci/node-tests.sh
+
   pilot-acceptance:
     name: CI infrastructure acceptance
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_check != 'normal' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' }}
