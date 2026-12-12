@@ -7,7 +7,6 @@ import (
 	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"golang.org/x/sys/unix"
 	"os"
-	"path/filepath"
 )
 
 type publicationPairOwnership struct {
@@ -16,9 +15,11 @@ type publicationPairOwnership struct {
 	CommandSHA256 string           `json:"command_sha256"`
 }
 
-func importOwnership(p Profile, s PublicationRestoreSpec) (publicationPairOwnership, error) {
+// importOwnershipAt reads the pair's seals below the pinned owner workspace
+// ws (SEC-90 slice 5e).
+func importOwnershipAt(ws *os.File, s PublicationRestoreSpec) (publicationPairOwnership, error) {
 	var seals publicationPairOwnership
-	raw, e := readJournalMode(filepath.Join(p.Workspace, "publication-import-disks.json"), true)
+	raw, e := readJournalModeAt(ws, "publication-import-disks.json", true)
 	if e != nil {
 		return seals, e
 	}
@@ -27,14 +28,14 @@ func importOwnership(p Profile, s PublicationRestoreSpec) (publicationPairOwners
 	}
 	return seals, nil
 }
-func writePublicationChunk(ctx context.Context, p Profile, s PublicationRestoreSpec, role string, index int64, payload []byte) error {
+func writePublicationChunk(ctx context.Context, ws *os.File, p Profile, s PublicationRestoreSpec, role string, index int64, payload []byte) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
 	if (role != "root" && role != "data") || index < 0 {
 		return ErrInvalid
 	}
-	seals, e := importOwnership(p, s)
+	seals, e := importOwnershipAt(ws, s)
 	if e != nil {
 		return e
 	}
@@ -50,7 +51,7 @@ func writePublicationChunk(ctx context.Context, p Profile, s PublicationRestoreS
 	if int64(len(payload)) != length {
 		return ErrInvalid
 	}
-	jail, e := openRetainedJail(p.Workspace, s.Restore.OperationID)
+	jail, e := openRetainedJailAt(ws, s.Restore.OperationID)
 	if e != nil {
 		return e
 	}
@@ -86,12 +87,12 @@ func writePublicationChunk(ctx context.Context, p Profile, s PublicationRestoreS
 	}
 	return ctx.Err()
 }
-func sealPublicationPair(ctx context.Context, p Profile, s PublicationRestoreSpec) error {
-	expected, e := importOwnership(p, s)
+func sealPublicationPair(ctx context.Context, ws *os.File, p Profile, s PublicationRestoreSpec) error {
+	expected, e := importOwnershipAt(ws, s)
 	if e != nil {
 		return e
 	}
-	root, data, e := sealRetainedPair(ctx, p, s.Restore.OperationID)
+	root, data, e := sealRetainedPairAt(ctx, ws, p, s.Restore.OperationID)
 	if e != nil {
 		return e
 	}

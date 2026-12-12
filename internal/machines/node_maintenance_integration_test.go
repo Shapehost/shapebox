@@ -252,6 +252,26 @@ func TestNodeDrainModePermitsBoundResumeAndRefusesPlacement(t *testing.T) {
 	if _, e := s.SetNodeMaintenanceMode(ctx, "admin", "node-a", NodeMaintenanceTransition{NodeModeCordoned, NodeModeDraining}); !errors.Is(e, ErrConflict) {
 		t.Fatal("stale origin accepted", e)
 	}
+	// R8 drill 2 (D6): an enrolled node without a capacity row is refused
+	// with the typed reason, still in the conflict class, and stays
+	// unconfigured: no row, no transition, no audit event.
+	if _, e := db.ExecContext(ctx, `INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES('node-unset','lab','serial-unset',decode(repeat('ce',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour')`); e != nil {
+		t.Fatal(e)
+	}
+	for _, from := range []string{NodeModeActive, NodeModeDraining, NodeModeCordoned} {
+		to := NodeModeCordoned
+		if from == NodeModeCordoned {
+			to = NodeModeDraining
+		}
+		var refusal *NodeMaintenanceRefusal
+		if _, e := s.SetNodeMaintenanceMode(ctx, "admin", "node-unset", NodeMaintenanceTransition{from, to}); !errors.Is(e, ErrConflict) || !errors.As(e, &refusal) || refusal.Reason != NodeCapacityUnset {
+			t.Fatal("unconfigured node transition", from, to, e)
+		}
+	}
+	var unsetRows int
+	if e := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_capacities WHERE node_id='node-unset')+(SELECT count(*) FROM node_maintenance_transitions WHERE node_id='node-unset')+(SELECT count(*) FROM audit_events WHERE target_id='node-unset')`).Scan(&unsetRows); e != nil || unsetRows != 0 {
+		t.Fatal("refused transition left state", unsetRows, e)
+	}
 	applied, e := s.SetNodeMaintenanceMode(ctx, "admin", "node-a", toDraining)
 	if e != nil || applied.Mode != NodeModeDraining || applied.Replayed || applied.Sequence < 1 || applied.ChangedAt.IsZero() {
 		t.Fatal("drain transition", applied, e)

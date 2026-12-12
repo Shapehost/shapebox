@@ -41,8 +41,11 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
-ProtectControlGroups=yes
-RestrictSUIDSGID=yes
+ProtectControlGroups=yes` + nodeUnitRunLines + `
+` + nodeUnitOpenat2Note + `
+NoExecPaths=/ /var/lib/shapebox-node /tmp /var/tmp -/dev/shm -/dev/hugepages -/dev/mqueue
+ExecPaths=BINARY
+BindReadOnlyPaths=BINARY
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -118,3 +121,63 @@ func helperMemoryLimit(p Plan) (uint64, bool) {
 	}
 	return limit, true
 }
+
+// nodeUnitOpenat2Note stands where the node unit had RestrictSUIDSGID=yes
+// (INS-42). systemd implements RestrictSUIDSGID= with a seccomp filter that
+// inspects the mode argument of chmod, mkdir, mknod, open, openat and creat
+// (and their variants) but cannot read openat2's struct open_how, so it
+// answers every openat2 with ENOSYS. Since SEC-86 the agent opens its lock,
+// journals and state records only with openat2
+// (nodeclient/journal_beneath_linux.go), and refuses without it; under the
+// setting it restart-looped on every supported host. There is deliberately no
+// openat fallback: it would drop the RESOLVE_BENEATH and RESOLVE_NO_SYMLINKS
+// guarantees SEC-86 and SEC-90 rely on.
+//
+// Without the setting the agent can make a file set-user-ID, but only for
+// its own UID/GID 61002 (no capabilities; without CAP_FSETID the kernel
+// clears a foreign set-group-ID bit). Layers that keep such a file from
+// giving anyone that ID:
+//   - by path: the state directory is below DATA, which service-apply keeps
+//     root 0700, and the private /tmp and /var/tmp are below a root 0700
+//     directory;
+//   - through a descriptor the agent passes out: NoExecPaths= (/ plus the
+//     separate mounts "/" alone does not reach: the state directory, /tmp,
+//     /var/tmp and the API mounts PrivateDevices= binds into the private
+//     /dev) makes every writable mount noexec, which the real-systemd test
+//     asserts. Independently, where SELinux is not in use (Ubuntu's default
+//     is AppArmor), NoNewPrivileges=yes makes systemd mount the namespace
+//     nosuid, and the kernel ignores set-ID bits on another mount
+//     namespace's mounts. ExecPaths= keeps the agent's own binary
+//     executable; alone it makes a read-write bind mount of that file, so
+//     BindReadOnlyPaths= on the same file keeps it read-only (the root 0555
+//     binary is not UID 61002's to change in any case; the removed root
+//     inventory-agent unit needed this). The agent's run command
+//     executes nothing else, and the release binary is static
+//     (CGO_ENABLED=0), so it needs no loader from a noexec mount.
+//
+// TestNodeAgentUnitsAllowOpenat2, TestNodeAgentUnitsKeepOtherHardening and
+// the real-systemd tests in unit_openat2_systemd_linux_test.go keep this.
+const nodeUnitOpenat2Note = `# RestrictSUIDSGID= is deliberately absent (INS-42): systemd enforces it with
+# a seccomp filter that fails every openat2() with ENOSYS, and the agent opens
+# its state only with openat2 (SEC-86). Without it the agent can still set the
+# set-user/group-ID bits, but only for its own UID/GID 61002, never root's.
+# NoExecPaths= (/ and each writable mount) with ExecPaths= for the agent's own
+# binary keeps any file the agent writes from being executed, by the agent or
+# by another process it hands a descriptor to.`
+
+// nodeUnitRunLines follow ProtectControlGroups=yes (INS-45).
+// ProtectKernelTunables= and ProtectControlGroups= imply MountAPIVFS=, and
+// with it systemd leaves /run (and /run/lock below it) read-write in the
+// unit's namespace even under ProtectSystem=strict (measured on systemd 255
+// and 257; MountAPIVFS=no does not override the implication). As UID 61002
+// the agent could then write wherever 61002 may write below /run, such as the
+// world-writable /run/lock. ReadOnlyPaths=/run makes all of /run read-only,
+// recursively. The agent writes nothing there: its state is below
+// /var/lib/shapebox-node, its credentials directory is read-only anyway and a
+// connect() to the helper's socket below /run/shapebox-helper works on a
+// read-only mount. TestNodeUnitRunIsReadOnly checks all three under a real
+// systemd.
+const nodeUnitRunLines = `
+# ReadOnlyPaths=/run (INS-45): ProtectKernelTunables= and ProtectControlGroups=
+# imply MountAPIVFS=, which keeps /run writable under ProtectSystem=strict.
+ReadOnlyPaths=/run`

@@ -1326,7 +1326,7 @@ func sec90Slice5cGuardRules() sec90GuardRules {
 	return sec90GuardRules{
 		journals:          map[string]string{"persistentShutdownFamily": persistentShutdownFamily, "persistentJournalName": persistentJournalName, "checkpointJournalName": checkpointJournalName},
 		descriptorJournal: map[string]bool{"openPersistentJournal": true, "mkdirJournalAt": true, "openShutdownDrainJournal": true},
-		workspaceCallees:  map[string]bool{"pinPersistentWorkspace": true, "pinShutdownDrainWorkspace": true, "checkpointLifecycleFence": true},
+		workspaceCallees:  map[string]bool{"pinPersistentWorkspace": true, "pinShutdownDrainWorkspace": true, "checkpointLifecycleFence": true, "checkpointStopFence": true},
 		// pinShutdownDrainWorkspace checks the ancestors by path as trusted
 		// did and opens the workspace without following a final symlink.
 		extraWorkspaceCallees: map[string]map[string]bool{"pinShutdownDrainWorkspace": {"filepath.Clean": true}},

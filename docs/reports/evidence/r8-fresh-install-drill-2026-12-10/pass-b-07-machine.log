@@ -1,0 +1,13 @@
+## pass B step 6: workload 2026-12-11T07:16:52Z
+{"applied":true}
+ capacity rc=0
+{"applied":true}
+ quota rc=0
+template rc=0
+{"replayed":false,"template":{"id":"e41ac8a7ac15f06997059665ce744914","spec":{"runtime_profile":{"version":1,"vcpus":1,"memory_mib":512,"overhead_mib":512,"disk_mib":3072,"snapshot_mib":512,"pids_max":64},"runtime_profile_sha256":"0881026eb8e87a5595f6368f9b9a7d19bbda69e117e38999cdffbd4535ac44c1","ne
+
+{"can_manage":true,"templates":[{"created_at":"2026-12-11T07:16:52.210624Z","effective_network_limits":{"egress_kbps":50000,"egress_packets_per_second":20000,"ingress_kbps":100000,"max_connections":1024,"new_connections_per_second":100},"fork_disclosure":{"copied":["root_and_data_disks","installed_software_and_files","application_data","app_credentials_and_tokens","private_keys_and_user_ssh_keys",
+
+create rc=0
+{"machine":{"assignment_epoch":1,"assignment_id":"fd856a30881dbcccf30aa0f5d91e9e80","checkpoint_held":false,"cold_pending":false,"cold_recovered":false,"cold_source_held":false,"created_at":"2026-12-11T07:16:53.086098Z","current_operation_id":"85ccc217982bdcb3071a49997c930e7b","desired_state":"running","generation":1,"id":"e6f803516a6e599f24408177f3b12ba9","node_generation_sha256":"139e5ca5f887014e0fbdec5670f696ca0a3293e5371df566573cbd517a90a362","node_id":"74042ebc2f1e380857dcfbe2ede58972","obs
+

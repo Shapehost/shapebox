@@ -20,7 +20,7 @@ func TestForwardingDrainGuestFiles(t *testing.T) {
 	}
 	for _, change := range []string{"valid_put_captured_clock_skew", "valid_get", "guest_clock_ahead", "zero_put", "expired", "expired_with_result", "missing_result", "orphan_result", "wrong_file", "wrong_hash", "wrong_start", "missing_stop", "unclean_stop", "host_before_start", "host_after_stop", "guest_time_reversed", "bad_content", "bad_size", "empty_bad_hash", "unknown_result", "rejected_result", "expired_wrong_hash", "expired_wrong_time", "expired_future", "expired_payload", "expired_bad_result", "symlink", "hardlink", "public_file", "foreign_owner", "unknown_field", "unknown_file", "nested_directory", "too_many"} {
 		t.Run(change, func(t *testing.T) {
-			dir, e := os.MkdirTemp("/run", "agents-cloud-file-drain-")
+			dir, e := os.MkdirTemp("/run", "shapebox-file-drain-")
 			if e != nil {
 				t.Fatal(e)
 			}

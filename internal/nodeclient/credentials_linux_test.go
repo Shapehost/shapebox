@@ -13,7 +13,7 @@ func TestCredentialReaderRejectsWritableMountAndSymlink(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root-owned fixture namespace")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-credential-test-")
+	dir, e := os.MkdirTemp("/run", "shapebox-credential-test-")
 	if e != nil {
 		t.Fatal(e)
 	}

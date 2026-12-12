@@ -28,7 +28,7 @@ Local native tests passed for `androidorientation`, `androiddisplay`, `androidop
 node --test internal/httpapi/android_ui_test.mjs internal/httpapi/desktop_ui_test.mjs
 ```
 
-Static Linux ARM64 test binaries compile from the exact source above. The coordinator's local receipt is `/Users/cristian/.local/share/agents-cloud-orientation-tests/build-receipt.json`; coordinator execution passed all 12 selected Linux top-level tests and both PostgreSQL tests. Revision-specific evidence is below. Focused selections:
+Static Linux ARM64 test binaries compile from the exact source above. The coordinator's local receipt is `$HOME/.local/share/agents-cloud-orientation-tests/build-receipt.json`; coordinator execution passed all 12 selected Linux top-level tests and both PostgreSQL tests. Revision-specific evidence is below. Focused selections:
 
 - `androidorientation`: all five top-level tests (pending state, foreign owner/files, cancellation, shared lease and fixed window commands).
 - `androiddisplay`: all four top-level tests, including landscape native frame and pointer bounds.
@@ -42,7 +42,7 @@ Actual cold startup, WM command compatibility, portrait↔landscape native captu
 
 Production source `e366886` passed seven actual Linux tests: four androiddisplay, one guestdesktopbridge and two guestprotocol. The initial androidorientation fixture failed because Go testing.TempDir supplies a directory with permissions governed by the process umask rather than the required 0700; unchecked setup then caused a test deadlock. Revision `3a4347a` changes only this fixture: the store creates its private child directory, initialization errors are checked, and the lease-entry wait is bounded. Production permission guards were not weakened. All five corrected orientation tests passed, including two portrait/landscape window-policy subcases. The original failure log remains retained.
 
-At `3a4347a`, actual PostgreSQL execution with the integration build tag passed both authority/session tests, including foreign-project, viewer and foreign-session subcases (package 4.410s). No skips were reported in these selected Linux or PostgreSQL logs. Local receipt directory: `/Users/cristian/.local/share/agents-cloud-orientation-tests`.
+At `3a4347a`, actual PostgreSQL execution with the integration build tag passed both authority/session tests, including foreign-project, viewer and foreign-session subcases (package 4.410s). No skips were reported in these selected Linux or PostgreSQL logs. Local receipt directory: `$HOME/.local/share/agents-cloud-orientation-tests`.
 
 | Receipt | SHA-256 |
 | --- | --- |
@@ -70,7 +70,7 @@ on failed pre-rotation closure was corrected: successful explicit closure restor
 reconnect only when there is no pending rotation, and concurrent orientation
 selection cannot clear that fence. Root reran both browser controller suites:
 27/27 passed with zero skips (243ms), log
-`/Users/cristian/.local/share/agents-cloud-orientation-tests/ui-93848c7.log`.
+`$HOME/.local/share/agents-cloud-orientation-tests/ui-93848c7.log`.
 No blocking source finding remains. This is the default implementation review;
 no external independent review is claimed. GitHub reported mergeable with no
 hosted checks or required review decision. The previously recorded 12 Linux tests

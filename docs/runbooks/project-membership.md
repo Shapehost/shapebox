@@ -128,6 +128,6 @@ Root executed `go test -tags integration -count=1 ./internal/auth
 all five top-level tests passed with no skips. Auth's four tests, including
 concurrent owner demotion and revocation while waiting on a session lock, passed
 in 2.475s; the HTTP lifecycle/guard test passed in 1.001s. The private execution
-log is `/Users/cristian/.local/share/agents-cloud-tools/provisioning-pg-2d8a3e6.log`.
+log is `$HOME/.local/share/agents-cloud-tools/provisioning-pg-2d8a3e6.log`.
 No installed service, guest, browser, separate-user transport or full M1/M3
 acceptance is credited by this database run.

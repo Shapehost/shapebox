@@ -40,10 +40,11 @@ def go_template(path, variable):
 
 
 def templates():
+    # The root inventory-agent unit (internal/installer/service.go) was removed
+    # with `shapebox node install --apply-plan` (INS-44).
     service = go_template('internal/serviceinstall/units.go', 'node')
-    installer = go_template('internal/installer/service.go', 'unit')
     before = '\n'.join(l for l in service.split('\n') if not l.startswith(EXIT_LINES))  # a pre-#472 node unit
-    return {'serviceinstall': service, 'installer': installer, 'pre-472': before}
+    return {'serviceinstall': service, 'pre-472': before}
 
 
 class GoTemplates(unittest.TestCase):

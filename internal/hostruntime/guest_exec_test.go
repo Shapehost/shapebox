@@ -35,7 +35,7 @@ func execFixture(t *testing.T) (*PersistentManager, *execBackendFake, guestexec.
 		t.Skip("root-owned protected namespace required")
 	}
 	m := persistentFixture(t)
-	workspace, e := os.MkdirTemp("/run", "agents-cloud-exec-test-")
+	workspace, e := os.MkdirTemp("/run", "shapebox-exec-test-")
 	if e != nil {
 		t.Fatal(e)
 	}

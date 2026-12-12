@@ -29,9 +29,8 @@ import (
 // roots, and the namespace and cgroup seams that need a real nsfs or
 // cgroupfs; every decision is in run, observe and drain.
 type unpinnedKernel struct {
-	exec                                   func(context.Context, string, string, ...string) ([]byte, error)
-	cgroupRoot, legacyCgroupRoot, netnsDir string
-	procRoot                               string
+	exec                           func(context.Context, string, string, ...string) ([]byte, error)
+	cgroupRoot, netnsDir, procRoot string
 	// namespace verifies a present namespace file: nsfs, root-owned, used by
 	// no process or descriptor, and bound under no other name.
 	namespace func(context.Context, *os.File, ObjectIdentity, string) error
@@ -52,9 +51,6 @@ func (k unpinnedKernel) withDefaults() unpinnedKernel {
 	}
 	if k.cgroupRoot == "" {
 		k.cgroupRoot = persistentCgroup
-	}
-	if k.legacyCgroupRoot == "" {
-		k.legacyCgroupRoot = legacyPersistentCgroup
 	}
 	if k.netnsDir == "" {
 		k.netnsDir = "/run/netns"
@@ -168,9 +164,6 @@ func (k unpinnedKernel) run(ctx context.Context, p Profile, id string, a unpinne
 func (k unpinnedKernel) observe(ctx context.Context, p Profile, id string, a unpinnedAttribution) (*unpinnedObserved, error) {
 	name := "ac-persistent-" + id
 	o := &unpinnedObserved{cgPath: filepath.Join(k.cgroupRoot, id), nsPath: filepath.Join(k.netnsDir, name)}
-	if _, e := os.Lstat(filepath.Join(k.legacyCgroupRoot, id)); !os.IsNotExist(e) {
-		return o, ErrRecoveryRequired
-	}
 	f, e := openOwnershipPath(o.cgPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK)
 	if e == nil {
 		o.cgroup = os.NewFile(uintptr(f), o.cgPath)
@@ -413,7 +406,7 @@ func (k unpinnedKernel) drain(ctx context.Context, p Profile, id string, o *unpi
 			return e
 		}
 	}
-	for _, path := range []string{o.nsPath, o.cgPath, filepath.Join(k.legacyCgroupRoot, id)} {
+	for _, path := range []string{o.nsPath, o.cgPath} {
 		if _, e := os.Lstat(path); !os.IsNotExist(e) {
 			return ErrRecoveryRequired
 		}

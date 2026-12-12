@@ -1,0 +1,133 @@
+## step 5 checks 2026-12-11T07:16:21Z
+Description=Shapebox owned IPv4 forwarding preparation
+ActiveState=active
+UnitFileState=static
+
+Description=Shapebox privileged local helper
+ActiveState=active
+UnitFileState=enabled
+
+Description=Shapebox unprivileged inventory agent
+ActiveState=active
+UnitFileState=enabled
+ControlGroup=/system.slice/shapebox-helper.service
+cgroup.controllers
+cgroup.events
+cgroup.freeze
+cgroup.kill
+cgroup.max.depth
+cgroup.max.descendants
+cgroup.pressure
+cgroup.procs
+cgroup.stat
+cgroup.subtree_control
+cgroup.threads
+cgroup.type
+cpu.idle
+cpu.max
+cpu.max.burst
+cpu.pressure
+cpu.stat
+cpu.stat.local
+cpu.uclamp.max
+cpu.uclamp.min
+cpu.weight
+cpu.weight.nice
+io.pressure
+memory.current
+memory.events
+memory.events.local
+memory.high
+memory.low
+memory.max
+memory.min
+memory.numa_stat
+memory.oom.group
+memory.peak
+memory.pressure
+memory.reclaim
+memory.stat
+memory.swap.current
+memory.swap.events
+memory.swap.high
+memory.swap.max
+memory.swap.peak
+memory.zswap.current
+memory.zswap.max
+memory.zswap.writeback
+persistent
+pids.current
+pids.events
+pids.max
+pids.peak
+smoke
+supervisor
+srw-rw---- 1 root shapebox 0 Dec 11 07:15 /run/shapebox-helper/helper.sock
+node-ca.pem
+node.json
+server-ca.pem
+ticket
+drwx------ 2 root root 4096 Dec 11 07:15 /var/lib/shapebox-node
+User=61002
+BindPaths=/var/lib/shapebox/service-agent:/var/lib/shapebox-node:rbind
+shapebox shapebox
+/etc/shapebox-services:
+helper.json
+network.json
+node-ca.pem
+node.json
+preflight.json
+runtime-trust.json
+server-ca.pem
+smoke-profile.json
+ticket
+
+/opt/shapebox-services/releases:
+097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c
+
+/var/lib/shapebox:
+artifacts
+images
+service-agent
+service-install
+service-network
+service-teardown
+workspace
+nodes rc=0
+.nodes[0].artifact_policy_approved = False
+.nodes[0].linux_smoke_current = False
+.nodes[0].id = 74042ebc2f1e380857dcfbe2ede58972
+.nodes[0].pool = lab
+.nodes[0].state = Validating
+.nodes[0].sequence = 1
+.nodes[0].capabilities.os = linux
+.nodes[0].capabilities.arch = amd64
+.nodes[0].capabilities.host_stack.state = unbaselined
+.nodes[0].capabilities.host_stack.version = 1
+.nodes[0].capabilities.host_stack.current_sha256 = 2cae3f06fefe6fcbe034ba13400b6a9a4d2a1897c6084801bddbb449a5dfb7a1
+.nodes[0].capabilities.logical_cpus = 8
+.nodes[0].capabilities.node_ca_trust.members[0].role = active
+.nodes[0].capabilities.node_ca_trust.members[0].cert_sha256 = 0b90f6b517cbc610e6c4a4b11c3271aa285251177d9e875a8490619beea04526
+.nodes[0].capabilities.node_ca_trust.members[0].spki_sha256 = 98756e24136638c159ef1860c3453bc42abc576679675e87543d40459f7b4041
+.nodes[0].capabilities.node_ca_trust.version = 1
+.nodes[0].capabilities.node_ca_trust.set_sha256 = ca5ee5e4825f66cd52a45e7bf7c94e2d59efe4ec6a3ed029e5642a51d03ba69c
+.nodes[0].capabilities.node_ca_trust.installed_issuer_spki_sha256 = 98756e24136638c159ef1860c3453bc42abc576679675e87543d40459f7b4041
+.nodes[0].capabilities.reported_only = True
+.nodes[0].capabilities.security_epoch.epoch = 0
+.nodes[0].capabilities.security_epoch.floor = 0
+.nodes[0].capabilities.security_epoch.version = 1
+.nodes[0].capabilities.runtime_profiles[0] = 0881026eb8e87a5595f6368f9b9a7d19bbda69e117e38999cdffbd4535ac44c1
+.nodes[0].capabilities.helper_observation.ready = False
+.nodes[0].capabilities.helper_observation.scope = observation_only
+.nodes[0].capabilities.helper_observation.status = available
+.nodes[0].capabilities.helper_observation.reported_only = True
+.nodes[0].capabilities.helper_observation.preflight_status = PreflightPassed
+.nodes[0].capabilities.kvm_device_present = False
+.nodes[0].capabilities.host_generation_sha256 = 139e5ca5f887014e0fbdec5670f696ca0a3293e5371df566573cbd517a90a362
+.nodes[0].capabilities.checkpoint_damage_fence = 1
+.nodes[0].capabilities.checkpoint_suspend_abort = 1
+.nodes[0].capabilities.checkpoint_suspend_recovery = 1
+.nodes[0].capabilities.runtime_profiles_generation_sha256 = 139e5ca5f887014e0fbdec5670f696ca0a3293e5371df566573cbd517a90a362
+.nodes[0].capabilities.checkpoint_suspend_residue_disposal = 1
+.nodes[0].last_heartbeat = 2026-12-11T07:16:07.293379Z
+.nodes[0].certificate_expires_at = 2026-12-11T08:16:05Z

@@ -18,7 +18,7 @@ import (
 )
 
 // Format identifies the bundle schema.
-const Format = "agents-cloud-diagnostics/v1"
+const Format = "shapebox-diagnostics/v1"
 
 // Redacted replaces every non-allow-listed, non-empty configuration value.
 const Redacted = "[redacted]"

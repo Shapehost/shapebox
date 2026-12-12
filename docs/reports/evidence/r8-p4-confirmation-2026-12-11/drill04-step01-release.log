@@ -1,0 +1,46 @@
+## step 1 release verify (absolute paths) 2026-12-11T15:41:13Z
+## verify-bootstrap-v4
+{"companion": "/root/release-in/shapebox-v0.0.0-drill.1-linux-amd64.shapebox", "executed": false, "format": 4, "sha256": "709bbd0ca5004aea078f1e175e656abbc58431a9a05a5aed1adf4f2a11be6f3b", "size": 25370329, "verified": true, "version": "v0.0.0-drill.1"}
+rc=0
+## release verify
+{"operation":"verify","manifest":{"format":4,"product":"shapebox","version":"v0.0.0-drill.1","source_commit":"8c11f9920d8cffe07971a1372f3f9971ba318725","go_version":"go1.27.3","os":"linux","arch":"amd64","key_id":"06c963c9269eb4fa55f2f62725ab8bbd6c88505359980e1fb3f8e2cd249560c4","archive":{"name":"shapebox-v0.0.0-drill.1-linux-amd64.tar.gz","size":57249866,"sha256":"19415e3c7a2498681f9451077de010283eb5f7acf6e5d6c7280eb50c041ad60f"},"files":[{"path":"LICENSE","size":11358,"sha256":"cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30","mode":420},{"path":"NOTICE","size":1826,"sha256
+rc=0
+## release extract
+{"operation":"extract","manifest":{"format":4,"product":"shapebox","version":"v0.0.0-drill.1","source_commit":"8c11f9920d8cffe07971a1372f3f9971ba318725","go_version":"go1.27.3","os":"linux","arch":"amd64","key_id":"06c963c9269eb4fa55f2f62725ab8bbd6c88505359980e1fb3f8e2cd249560c4","archive":{"name":"
+rc=0
+## manifest share names
+"share/systemd/shapebox-control-plane-backup.service"
+"share/systemd/shapebox-control-plane-backup.timer"
+"share/systemd/shapebox-control-plane.service"
+"share/sysusers.d/shapebox-control-plane.conf"
+## old-name count in manifest: 0
+"format":4
+"key_id":"06c963c9269eb4fa55f2f62725ab8bbd6c88505359980e1fb3f8e2cd249560c4"
+"product":"shapebox"
+"source_commit":"8c11f9920d8cffe07971a1372f3f9971ba318725"
+## find old names in tree:
+## grep share/LICENSE/NOTICE:
+## end
+/root/release/LICENSE
+/root/release/NOTICE
+/root/release/THIRD_PARTY_NOTICES
+/root/release/bin/control-plane
+/root/release/bin/control-plane-recovery
+/root/release/bin/guest-agent
+/root/release/bin/node-agent
+/root/release/bin/shapebox
+/root/release/sbom/control-plane-recovery.spdx.json
+/root/release/sbom/control-plane.spdx.json
+/root/release/sbom/guest-agent.spdx.json
+/root/release/sbom/node-agent.spdx.json
+/root/release/sbom/shapebox.spdx.json
+/root/release/share/systemd/shapebox-control-plane-backup.service
+/root/release/share/systemd/shapebox-control-plane-backup.timer
+/root/release/share/systemd/shapebox-control-plane.service
+/root/release/share/sysusers.d/shapebox-control-plane.conf
+73604ff668591e0aa3a28677b76b01e1c6d622338b8ad11d5fd772a1d250bc78  /root/release/bin/control-plane
+0e4b91d5e71abf7e3aefd6f34b313702985b6e61cd2a2f2e5cd0aa1c8227fa47  /root/release/bin/control-plane-recovery
+620088fb287c7af50027b6b323a232d775d9bc074c128b5a0fe2f5ec41d2feff  /root/release/bin/guest-agent
+620cbacc587757f28566de78da21b521023fa2c5b0fa5957bc3a9dd55ed6d5ef  /root/release/bin/node-agent
+709bbd0ca5004aea078f1e175e656abbc58431a9a05a5aed1adf4f2a11be6f3b  /root/release/bin/shapebox
+19415e3c7a2498681f9451077de010283eb5f7acf6e5d6c7280eb50c041ad60f  shapebox-v0.0.0-drill.1-linux-amd64.tar.gz

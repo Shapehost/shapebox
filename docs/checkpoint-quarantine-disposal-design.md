@@ -107,7 +107,7 @@ At composed source `ba784dc`, actual PostgreSQL
 (package4.144s). It covers initial and retry allocation sources, no early or
 forged/partial release, exact completion replay, queue removal and the retained
 two-copy checkpoint/source hold. Log:
-`/Users/cristian/.local/share/agents-cloud-tools/checkpoint-disposal-ba784dc-pg.log`.
+`$HOME/.local/share/agents-cloud-tools/checkpoint-disposal-ba784dc-pg.log`.
 This is control-plane acceptance only; no quarantined lab copy was deleted.
 Host executor, node/helper/API delivery and complete cleanup remain in progress.
 
@@ -191,7 +191,7 @@ transport, composed review and actual installed acceptance remain separate gates
 - CLI PR215 was reviewed at exact `63f574f` and merged into this integration branch
   as `948e903`. Focused root userclient/vmctl race tests passed1.305s/1.355s.
 
-Logs are retained under `/Users/cristian/.local/share/agents-cloud-tools/`:
+Logs are retained under `$HOME/.local/share/agents-cloud-tools/`:
 `checkpoint-disposal-cleanup-79a7489-pg.log`,
 `checkpoint-disposal-historical-749e655-pg.log`,
 `checkpoint-disposal-upgrade-19a550b-pg.log`,
@@ -227,7 +227,7 @@ Read-only QGA70929 reverified the retained lab boot
 `b0a6125a-cb90-4700-a5a9-fcc03f5e1243`, original failed report SHA
 `a68531c97b1b5d26fc3c6d01afc2bd1edb16cb56e89838d0e6096da6b0cc7fcb`,
 and inactive helper. VM UUID remained `7d884427-4524-4109-a73b-fc847229a72d`.
-Receipt: `/Users/cristian/.local/share/agents-cloud-tools/retained-13345-preflight-mpy_s4ed`.
+Receipt: `$HOME/.local/share/agents-cloud-tools/retained-13345-preflight-mpy_s4ed`.
 These observations do not establish complete runtime absence, historical executed
 helper provenance, current CP authority, or installed recovery readiness. Protected
 backups, original-schema/identity verification and reviewed provenance attestation

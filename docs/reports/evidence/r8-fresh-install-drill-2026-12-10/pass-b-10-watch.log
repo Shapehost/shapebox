@@ -1,0 +1,16 @@
+## watch stop 48a3c693a5f616fd956d32c42ae11854 07:17:49
+watch rc=0
+"errors_absent":true "Status":"succeeded" 
+## watch delete 4c47f80dd38cc2606598d1f95a51aa27 07:17:49
+watch rc=0
+"Status":"succeeded" 
+{'id': 'e6f803516a6e599f24408177f3b12ba9', 'desired_state': 'deleted', 'observed_state': 'deleted', 'generation': 1}
+alias count: 0
+Checkpoint disposal incomplete; retaining exact durable operation for retry
+Heartbeat accepted
+2026/12/11 07:17:13 INFO helper_call operation_id=85ccc217982bdcb3071a49997c930e7b machine_id=e6f803516a6e599f24408177f3b12ba9 node_id=74042ebc2f1e380857dcfbe2ede58972 generation=1 trace_id=85ccc217982bdcb3071a49997c930e7b span_id=1ae2883ff2d369a2 parent_span_
+Heartbeat accepted
+2026/12/11 07:17:45 {"version":1,"event":"persistent_vmm_exit","operation_id":"85ccc217982bdcb3071a49997c930e7b","class":"requested_stop","memory_events_read":true,"oom":0,"oom_kill":0,"oom_group_kill":0}
+2026/12/11 07:17:46 INFO helper_call operation_id=48a3c693a5f616fd956d32c42ae11854 machine_id=e6f803516a6e599f24408177f3b12ba9 node_id=74042ebc2f1e380857dcfbe2ede58972 generation=1 trace_id=85ccc217982bdcb3071a49997c930e7b span_id=e2bae9f570e7b7aa parent_span_
+2026/12/11 07:17:47 INFO helper_call operation_id=4c47f80dd38cc2606598d1f95a51aa27 machine_id=e6f803516a6e599f24408177f3b12ba9 node_id=74042ebc2f1e380857dcfbe2ede58972 generation=1 trace_id=85ccc217982bdcb3071a49997c930e7b span_id=fe13bc031d7be13b parent_span_
+Heartbeat accepted

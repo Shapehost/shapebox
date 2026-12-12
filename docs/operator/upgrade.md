@@ -19,9 +19,9 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   `ErrRecoveryRequired`. Releases install under
   `/opt/shapebox-services/releases/<sha256>/`, but no command switches an
   installation to a new release directory.
-- The inventory-agent front end (`shapebox node install --apply-plan`) behaves the
-  same way. Its doc states that upgrade needs a separate workflow
-  ([apply workflow](../node-installer-apply.md)).
+- The inventory-agent front end (`shapebox node install --apply-plan`) is removed
+  ([INS-44](../security/findings-register.md#ins-44)). An inventory-agent installation is not upgraded
+  or migrated: remove it by hand and install with `service-apply` ([removed workflow](../node-installer-apply.md)).
 - **Journal replay is not an upgrade.** Replaying the same plan re-verifies the
   completed install and its live health. It never replaces generated
   configuration, never re-enrolls, and never changes binaries.
@@ -226,6 +226,19 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/shapebox/main
   backup brings back the floor as of the backup.
 - `shapebox diagnostics` and `shapebox auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
+- **The packaged units set `ReadOnlyPaths=/run`**
+  ([INS-45](../security/findings-register.md#ins-45)). From this release,
+  `share/systemd/shapebox-control-plane.service` and
+  `shapebox-control-plane-backup.service` make all of `/run` read-only for
+  `shapebox-cp`; before, `ProtectKernelTunables=` and `ProtectControlGroups=`
+  left it writable despite `ProtectSystem=strict`. Neither service writes
+  below `/run`, and a local PostgreSQL socket there still connects. The units
+  are installed by hand, so an installed copy changes only when you copy the
+  new file to `/etc/systemd/system/`, run `systemd-analyze verify` on it and
+  `systemctl daemon-reload`, as at install; the new sandbox applies from the
+  service's next start. A drop-in that adds
+  `RuntimeDirectory=` still gets that directory writable; a drop-in that
+  needs another path below `/run` writable must name it in `ReadWritePaths=`.
 - With the SEC-07 **database role split** (`database_runtime_role` and
   `migration_database_url_file`, [audit log](audit.md#database-role-split)),
   neither `control-plane` nor `shapebox bootstrap` migrates. Upgrade with the new

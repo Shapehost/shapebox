@@ -185,7 +185,7 @@ memory or witness journal retention.
 The `8cff6bd5c010ee1e81365f1989f9a2f3fddf4b18` two-cycle launch terminated in
 preflight with `AssertionError`, exit 1, and neither stdout nor stderr truncation.
 Private terminal evidence is retained at
-`/Users/cristian/.local/share/agents-cloud-network-two-cycle-8cff6bd-5ad656aafa6c8b5a0960ae1d41f24a7a-launcher/terminal.json`.
+`$HOME/.local/share/agents-cloud-network-two-cycle-8cff6bd-5ad656aafa6c8b5a0960ae1d41f24a7a-launcher/terminal.json`.
 This is a failed launch, not network acceptance or permission for an automatic
 retry. The source inventory includes the legitimate zero-byte tracked file
 `docs/reports/evidence/m5-cold-launch-recovery/cold-uncertain-native-vet.log`, while

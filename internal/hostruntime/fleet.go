@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -151,125 +149,49 @@ func fleetMode(mode string) string {
 	}
 	return mode
 }
-func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
-	result := map[string]fleetEntry{}
-	// NewPersistentFleet checked the fleet directory and its workspace once
-	// (trusted). Refuse either one replaced since by a symlink or another
-	// object (SEC-85): the fleet directory is opened by descriptor beneath the
-	// pinned workspace, both are checked on their descriptors, and the records
-	// are listed, read and made durable relative to it (SEC-86).
-	dir, e := openFleetJournal(f.dir)
-	if e != nil {
-		return nil, ErrRecoveryRequired
-	}
-	defer dir.Close()
-	files, e := dir.ReadDir(-1)
-	if e != nil || len(files) > 2048 {
-		return nil, ErrRecoveryRequired
-	}
-	slices.SortFunc(files, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
-	for _, file := range files {
-		if file.IsDir() {
-			if !operationPattern.MatchString(file.Name()) {
-				return nil, ErrRecoveryRequired
-			}
-			continue
-		}
-		name := file.Name()
-		if len(name) != 37 || name[32:] != ".json" {
-			return nil, ErrRecoveryRequired
-		}
-		raw, e := readJournalAt(dir, name, true)
-		var v fleetEntry
-		if e != nil || decode(raw, &v) != nil || !f.validRouteRecord(v, name[:32]) {
-			return nil, ErrRecoveryRequired
-		}
-		result[v.OperationID] = v
-	}
-	// One directory barrier for every record read above (see scanJournal).
-	if len(result) > 0 {
-		if e := syncJournalDir(dir); e != nil {
-			return nil, e
-		}
-	}
-	for _, file := range files {
-		if file.IsDir() {
-			owner, ok := result[file.Name()]
-			if !ok || owner.Owner != file.Name() {
-				return nil, ErrRecoveryRequired
-			}
-		}
-	}
-	uids := map[uint32]string{}
-	for _, v := range result {
-		owner, ok := result[v.Owner]
-		if !ok || owner.Owner != v.Owner || owner.NetworkMode != v.NetworkMode || !sameRuntimeProfile(owner.RuntimeProfile, v.RuntimeProfile) || owner.RuntimeUID != v.RuntimeUID || owner.RuntimeGID != v.RuntimeGID {
-			return nil, ErrRecoveryRequired
-		}
-		if other, ok := uids[v.RuntimeUID]; ok && other != v.Owner {
-			return nil, ErrRecoveryRequired
-		}
-		uids[v.RuntimeUID] = v.Owner
-	}
-	return result, nil
-}
-
-// writeRoute publishes the route record id below the fleet directory
-// descriptor (SEC-90): the fleet directory opened beneath the pinned
-// workspace and both checked on their descriptors as entries does (SEC-85),
-// then the record created there with O_EXCL and the directory fsynced
-// through the same descriptor. A fleet directory or workspace replaced since
-// entries read it is refused like a refused read.
-func (f *PersistentFleet) writeRoute(id string, v fleetEntry) error {
-	dir, e := openFleetJournal(f.dir)
-	if e != nil {
-		return ErrRecoveryRequired
-	}
-	defer dir.Close()
-	return writeExclusiveAt(dir, id+".json", v)
-}
 
 // validRouteRecord is the per-record rule of a route, live or retired
 // (fleet_route_retired.go): the same fields bind both forms.
 func (f *PersistentFleet) validRouteRecord(v fleetEntry, id string) bool {
 	return v.Version == 1 && (v.RestoreManifestSHA256 == "" || digestPattern.MatchString(v.RestoreManifestSHA256)) && validRuntimeProfile(v.RuntimeProfile, v.RuntimeProfileSHA256) && v.OperationID == id && operationPattern.MatchString(v.OperationID) && operationPattern.MatchString(v.Owner) && digestPattern.MatchString(v.CommandSHA256) && v.ProfileSHA256 == profileHash(f.p) && v.RuntimeUID >= f.limits.UIDBase && v.RuntimeUID < f.limits.UIDBase+1024 && v.RuntimeGID == f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) && (v.NetworkMode == "isolated_no_nic" || v.NetworkMode == "restricted_ipv4_egress")
 }
-func (f *PersistentFleet) manager(v fleetEntry) (*PersistentManager, error) {
-	if m := f.managers[v.Owner]; m != nil {
-		if !sameRuntimeProfile(m.p.RuntimeProfile, v.RuntimeProfile) || m.p.RuntimeProfileSHA256 != v.RuntimeProfileSHA256 {
-			return nil, ErrRecoveryRequired
-		}
-		return m, nil
-	}
-	p := f.p
-	p.RuntimeProfile = cloneRuntimeProfile(v.RuntimeProfile)
-	p.RuntimeProfileSHA256 = v.RuntimeProfileSHA256
-	p.Workspace = filepath.Join(f.dir, v.Owner)
-	p.UID = v.RuntimeUID
-	p.GID = v.RuntimeGID
-	p.PersistentNetworkMode = v.NetworkMode
-	p.networkWorkspace = f.p.Workspace
-	if e := os.Mkdir(p.Workspace, 0700); e != nil && !os.IsExist(e) {
-		return nil, e
-	}
-	if e := syncDir(f.dir); e != nil {
-		return nil, e
-	}
-	m, e := NewPersistentManager(f.ctx, p)
-	if e != nil {
-		return nil, e
-	}
-	f.managers[v.Owner] = m
-	return m, nil
-}
 
 // Accounting is reconstructed from immutable routing records and exact root
 // terminal/deletion proofs. Missing or ambiguous history reserves resources.
+//
+// SEC-90 slice 5g: an operation that holds the fleet directory (it read its
+// routes below it) accounts below it too: the managers the accounting builds
+// are built below that descriptor (resourceUsageAt, admissionAt), and the
+// runtime lock's release reads the routes and builds them below it
+// (releaseIdleAt). The forms without a descriptor (usage, resourceUsage,
+// admission) build each manager through a pin of its own (f.manager), as
+// before, for the operations that hold no fleet directory; releaseIdle pins
+// the fleet directory once for its routes and its managers.
 func (f *PersistentFleet) usage(entries map[string]fleetEntry) (int64, int64, error) {
 	a, r, _, e := f.resourceUsage(entries)
 	return a, r, e
 }
+
+// usageAt is usage below the fleet directory the caller holds.
+func (f *PersistentFleet) usageAt(fleet *os.File, entries map[string]fleetEntry) (int64, int64, error) {
+	a, r, _, e := f.resourceUsageAt(fleet, entries)
+	return a, r, e
+}
+
+// resourceUsage is the accounting of an operation that holds no fleet
+// directory: each manager it builds pins the fleet directory of its own.
 func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, int64, fleetResources, error) {
+	return f.resourceUsageWith(entries, f.manager)
+}
+
+// resourceUsageAt is the accounting below the fleet directory the caller
+// holds: the managers it builds are built below that descriptor.
+func (f *PersistentFleet) resourceUsageAt(fleet *os.File, entries map[string]fleetEntry) (int64, int64, fleetResources, error) {
+	return f.resourceUsageWith(entries, func(v fleetEntry) (*PersistentManager, error) { return f.managerAt(fleet, v) })
+}
+
+// resourceUsageWith is the accounting with the manager build given.
+func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manager func(fleetEntry) (*PersistentManager, error)) (int64, int64, fleetResources, error) {
 	aborts, abortErr := readPublicationImportAborts(f.p.Workspace)
 	if abortErr != nil {
 		return 0, 0, fleetResources{}, abortErr
@@ -286,11 +208,7 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 			if v.Owner != v.OperationID || spec.Restore.OperationID != v.Owner || spec.Restore.CommandSHA256 != v.CommandSHA256 || spec.Restore.ManifestSHA256 != v.RestoreManifestSHA256 {
 				return 0, 0, fleetResources{}, ErrRecoveryRequired
 			}
-			p := f.publicationAbortProfile(v)
-			if e := publicationNeverStarted(p.Workspace); e != nil {
-				return 0, 0, fleetResources{}, e
-			}
-			if e := publicationImportPairAbsent(p, spec); e != nil {
+			if e := f.publicationAbortSettled(v, spec); e != nil {
 				return 0, 0, fleetResources{}, e
 			}
 			deleted[v.Owner] = true
@@ -326,7 +244,7 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 		} else if !os.IsNotExist(err) {
 			return 0, 0, fleetResources{}, err
 		}
-		m, e := f.manager(v)
+		m, e := manager(v)
 		if e != nil {
 			return 0, 0, fleetResources{}, e
 		}
@@ -447,7 +365,21 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 	resources.DiskMiB += snapshots + exports + checkpointDisk
 	return int64(len(active)), int64(len(retained)), resources, nil
 }
+
+// admission is the admission of an operation that holds no fleet directory:
+// each manager it builds pins the fleet directory of its own.
 func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
+	return f.admissionWith(f.manager, entries, owner, newOwner, shapes...)
+}
+
+// admissionAt is the admission below the fleet directory the caller holds:
+// the managers it builds are built below that descriptor.
+func (f *PersistentFleet) admissionAt(fleet *os.File, entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
+	return f.admissionWith(func(v fleetEntry) (*PersistentManager, error) { return f.managerAt(fleet, v) }, entries, owner, newOwner, shapes...)
+}
+
+// admissionWith is the admission with the manager build given.
+func (f *PersistentFleet) admissionWith(manager func(fleetEntry) (*PersistentManager, error), entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
 	if f.checkpointActivities[owner] != nil {
 		return ErrBusy
 	}
@@ -467,7 +399,7 @@ func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string,
 	if len(shapes) > 0 {
 		shape = shapes[0]
 	}
-	_, _, resources, e := f.resourceUsage(entries)
+	_, _, resources, e := f.resourceUsageWith(entries, manager)
 	if e != nil {
 		return e
 	}
@@ -475,7 +407,7 @@ func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string,
 	already := false
 	for _, v := range entries {
 		if v.Owner == owner {
-			m, e := f.manager(v)
+			m, e := manager(v)
 			if e != nil {
 				return e
 			}
@@ -515,15 +447,32 @@ func (f *PersistentFleet) acquireRuntime() error {
 	f.runtimeLock = lock
 	return nil
 }
+
+// releaseIdle releases the runtime lock when no owner is active, for the
+// operations that hold no fleet directory: the routes are read and the
+// managers built below one pin of the fleet directory of its own.
 func (f *PersistentFleet) releaseIdle() {
 	if f.qualification != nil {
 		return
 	}
-	entries, e := f.entries()
+	fleet, e := f.pinFleet()
 	if e != nil {
 		return
 	}
-	active, _, e := f.usage(entries)
+	defer fleet.Close()
+	f.releaseIdleAt(fleet)
+}
+
+// releaseIdleAt is releaseIdle below the fleet directory the caller holds.
+func (f *PersistentFleet) releaseIdleAt(fleet *os.File) {
+	if f.qualification != nil {
+		return
+	}
+	entries, e := f.entriesAt(fleet)
+	if e != nil {
+		return
+	}
+	active, _, e := f.usageAt(fleet, entries)
 	if e == nil && active == 0 && f.runtimeLock != nil {
 		f.runtimeLock.Close()
 		f.runtimeLock = nil
@@ -543,7 +492,14 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 	if f.closed || (shape != nil && !shape.Valid()) || !operationPattern.MatchString(id) || !digestPattern.MatchString(hash) || (mode != "isolated_no_nic" && mode != "restricted_ipv4_egress") || mode == "restricted_ipv4_egress" && !f.p.RestrictedNetwork {
 		return zero, ErrInvalid
 	}
-	entries, e := f.entries()
+	// SEC-90 slice 5f: the routes are read, the route written and the owner
+	// workspace created below one pin of the fleet directory.
+	fleet, e := f.pinFleet()
+	if e != nil {
+		return zero, e
+	}
+	defer fleet.Close()
+	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return zero, e
 	}
@@ -571,7 +527,7 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 		return zero, ErrProfileConflict
 	}
 	if exists {
-		m, e := f.manager(v)
+		m, e := f.managerAt(fleet, v)
 		if e != nil {
 			return zero, e
 		}
@@ -589,8 +545,8 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 	if e = f.acquireRuntime(); e != nil {
 		return zero, e
 	}
-	defer f.releaseIdle()
-	if e = f.admission(entries, id, !exists, shape); e != nil {
+	defer f.releaseIdleAt(fleet)
+	if e = f.admissionAt(fleet, entries, id, !exists, shape); e != nil {
 		return zero, e
 	}
 	if !exists {
@@ -598,11 +554,11 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 			return zero, e
 		}
 		v = want
-		if e = f.writeRoute(id, v); e != nil {
+		if e = f.writeRouteAt(fleet, id, v); e != nil {
 			return zero, e
 		}
 	}
-	m, e := f.manager(v)
+	m, e := f.managerAt(fleet, v)
 	if e != nil {
 		return zero, e
 	}
@@ -622,7 +578,14 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if f.closed || (shape != nil && !shape.Valid()) || !s.valid() {
 		return zero, ErrInvalid
 	}
-	entries, e := f.entries()
+	// SEC-90 slice 5f: the routes are read, the route written and the owner
+	// workspace created below one pin of the fleet directory.
+	fleet, e := f.pinFleet()
+	if e != nil {
+		return zero, e
+	}
+	defer fleet.Close()
+	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return zero, e
 	}
@@ -630,7 +593,7 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if !ok || previous.Owner != s.DiskOwnerOperationID || previous.CommandSHA256 != s.PreviousCommandSHA256 || previous.NetworkMode != mode || !sameRuntimeProfile(previous.RuntimeProfile, shape) {
 		return zero, ErrProfileConflict
 	}
-	checkpointManager, err := f.manager(previous)
+	checkpointManager, err := f.managerAt(fleet, previous)
 	if err != nil {
 		return zero, err
 	}
@@ -645,7 +608,7 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if exists && !sameFleetEntry(existing, want) {
 		return zero, ErrProfileConflict
 	}
-	m, e := f.manager(previous)
+	m, e := f.managerAt(fleet, previous)
 	if e != nil {
 		return zero, e
 	}
@@ -681,15 +644,15 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if e = f.acquireRuntime(); e != nil {
 		return zero, e
 	}
-	defer f.releaseIdle()
-	if e = f.admission(entries, previous.Owner, false, shape); e != nil {
+	defer f.releaseIdleAt(fleet)
+	if e = f.admissionAt(fleet, entries, previous.Owner, false, shape); e != nil {
 		return zero, e
 	}
 	if !exists {
 		if e = f.rootHistoryAdmission(); e != nil {
 			return zero, e
 		}
-		if e = f.writeRoute(s.OperationID, want); e != nil {
+		if e = f.writeRouteAt(fleet, s.OperationID, want); e != nil {
 			return zero, e
 		}
 	}
@@ -700,7 +663,14 @@ func (f *PersistentFleet) lookup(id string) (*PersistentManager, fleetEntry, err
 	if !operationPattern.MatchString(id) {
 		return nil, zero, ErrInvalid
 	}
-	entries, e := f.entries()
+	// SEC-90 slice 5f: the routes are read and the owner workspace created
+	// below one pin of the fleet directory.
+	fleet, e := f.pinFleet()
+	if e != nil {
+		return nil, zero, e
+	}
+	defer fleet.Close()
+	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return nil, zero, e
 	}
@@ -708,7 +678,7 @@ func (f *PersistentFleet) lookup(id string) (*PersistentManager, fleetEntry, err
 	if !ok {
 		return nil, zero, ErrNotFound
 	}
-	m, e := f.manager(v)
+	m, e := f.managerAt(fleet, v)
 	return m, v, e
 }
 func (f *PersistentFleet) Inspect(ctx context.Context, id string) (PersistentStatus, error) {
@@ -873,4 +843,20 @@ func fleetLegacyClear(p Profile, lock *os.File) error {
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+// ownerProfile is the owner runtime profile f.manager builds for route v
+// (the tenant prune reads it without creating a manager): the fleet's, with
+// the owner's workspace below the fleet directory (named by path, as the
+// manager's own operations pin it) and the owner's runtime identity.
+func (f *PersistentFleet) ownerProfile(v fleetEntry) Profile {
+	p := f.p
+	p.RuntimeProfile = cloneRuntimeProfile(v.RuntimeProfile)
+	p.RuntimeProfileSHA256 = v.RuntimeProfileSHA256
+	p.Workspace = filepath.Join(f.dir, v.Owner)
+	p.UID = v.RuntimeUID
+	p.GID = v.RuntimeGID
+	p.PersistentNetworkMode = v.NetworkMode
+	p.networkWorkspace = f.p.Workspace
+	return p
 }

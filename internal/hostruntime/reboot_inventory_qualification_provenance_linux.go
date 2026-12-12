@@ -105,7 +105,7 @@ func (s *recoveryInventorySnapshot) validateQualificationProvenance(q RecoveryIn
 		// own inode.
 		var p QualificationProvenance
 		if decode(raw, &p) != nil || !p.Valid() || p.Receipt.OperationID != id || !canonical(raw, p) ||
-			p.Root.WorkspaceDevice != root.Identity.Device || p.Root.WorkspaceInode != root.Identity.Inode {
+			!p.Root.workspaceStamp().Matches(p.Root.WorkspaceDevice, s.liveDevice, s.liveStamp) || p.Root.WorkspaceInode != root.Identity.Inode {
 			return refuse(RecoveryRefusalQualificationProvenanceRecord, name)
 		}
 		read[id] = p

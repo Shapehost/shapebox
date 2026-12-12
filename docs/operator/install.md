@@ -123,7 +123,10 @@ file, `share/sysusers.d/shapebox-control-plane.conf`. Nothing installs,
 enables or starts either one, and nothing creates an account for you. To use them:
 
 1. Optional, explicit account creation. Review the file, then as root:
-   `systemd-sysusers ./share/sysusers.d/shapebox-control-plane.conf`. It
+   `systemd-sysusers /ABSOLUTE/RELEASE/share/sysusers.d/shapebox-control-plane.conf`.
+   Give the **absolute** path of the extracted file: `systemd-sysusers` looks a
+   relative argument up in the system `sysusers.d` directories, prints `Failed to
+   open …, ignoring`, exits 1 and creates nothing (systemd 255, [R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md)). It
    creates the system user and group `shapebox-cp` (UID/GID 61003 when free,
    matching development Compose; otherwise another system ID), home
    `/nonexistent`, shell `/usr/sbin/nologin`. Check the result with
@@ -141,8 +144,12 @@ enables or starts either one, and nothing creates an account for you. To use the
    shapebox-control-plane.service` in your change window.
 
 The unit runs as `shapebox-cp` with no capabilities, `NoNewPrivileges=yes`,
-`ProtectSystem=strict` and no `ReadWritePaths=`: the control plane writes nothing
-to disk (logs go to the journal, state to PostgreSQL). It also sets
+`ProtectSystem=strict`, `ReadOnlyPaths=/run` and no `ReadWritePaths=`: the
+control plane writes nothing to disk (logs go to the journal, state to
+PostgreSQL). `ReadOnlyPaths=/run` is needed because `ProtectKernelTunables=`
+and `ProtectControlGroups=` otherwise leave `/run` writable
+([INS-45](../security/findings-register.md#ins-45)); a local PostgreSQL socket
+below `/run` still connects. It also sets
 `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `PrivateIPC`, kernel, clock,
 hostname and control-group protection, `RestrictNamespaces`,
 `MemoryDenyWriteExecute`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, a
@@ -183,13 +190,21 @@ Source: [preflight](../node-installer-preflight.md),
 [runtime installation](../runtime-installation.md), `internal/installer`,
 `internal/serviceinstall`, `cmd/shapebox/install.go`, `cmd/shapebox/services.go`.
 
-There are two installer front ends. Both run as root, write a new owner-only plan
-file that never overwrites an existing one, and apply only a reviewed plan:
+There is one installer front end, the split services. It runs as root, writes a
+new owner-only plan file that never overwrites an existing one, and applies only a
+reviewed plan:
 
 | Path | Commands | Installs |
 | --- | --- | --- |
-| Split services (current) | `shapebox node service-plan --config FILE --output NEWFILE`, then `shapebox node service-apply --plan FILE` | `shapebox-helper.service` (root) and `shapebox-node.service` (UID/GID 61002), plus `shapebox-network.service` when managed forwarding is configured |
-| Inventory agent only (earlier) | `shapebox node install --preflight`, `--plan` (informational v1), `--plan-for-apply --output NEWFILE`, then `--apply-plan FILE` | `shapebox-node.service` running the inventory agent with no capabilities |
+| Split services | `shapebox node service-plan --config FILE --output NEWFILE`, then `shapebox node service-apply --plan FILE` | `shapebox-helper.service` (root) and `shapebox-node.service` (UID/GID 61002), plus `shapebox-network.service` when managed forwarding is configured |
+
+`shapebox node install --preflight` and `--plan` (informational version 1) only
+observe the host and write a proposal ([preflight and plan](../node-installer-preflight.md)).
+The earlier root inventory-agent front end, `shapebox node install --plan-for-apply`
+and `--apply-plan`, is removed ([INS-44](../security/findings-register.md#ins-44)):
+both flags fail with an error that names `service-plan` and `service-apply`. An
+existing inventory-agent installation is not migrated. Remove it by hand, then
+install with the split services ([removed inventory-agent workflow](../node-installer-apply.md)).
 
 ### Preflight statuses
 
@@ -199,7 +214,8 @@ file that never overwrites an existing one, and apply only a reviewed plan:
   mean installed or Ready.
 - `Blocked`: at least one finding is blocking. Examples: OS not Ubuntu 24.04,
   architecture not amd64/arm64, KVM not openable, cgroup v2 controllers missing,
-  data directory not on an existing writable XFS filesystem, memory or disk below
+  data directory not on an existing writable XFS filesystem or not root-owned
+  with mode exactly 0700 (`storage.data_boundary`), memory or disk below
   the configured floor, systemd missing, clock not synchronized, or an artifact
   digest mismatch.
 - `NeedsReboot`: `/var/run/reboot-required` exists. The tool **never reboots**.
@@ -207,12 +223,18 @@ file that never overwrites an existing one, and apply only a reviewed plan:
 
 Only the informational `shapebox node install --plan` (version 1) records a
 `Blocked` or `NeedsReboot` observation. Applicable plans refuse to be written
-unless preflight passed (`installer.BuildApplyPlan`): that covers `service-plan`
-and `--plan-for-apply`. Apply observes the host again. It refuses unless that
+unless preflight passed (`installer.PinNodeInputs`, which `service-plan` uses).
+Apply observes the host again. It refuses unless that
 observation is `PreflightPassed` and matches the plan's machine, data
-directory, device, inode and mount identity (`sameHost` in
-`internal/serviceinstall/apply.go`). Preflight accepts arm64 hosts, but signed
-releases are built for linux/amd64 only.
+directory, data filesystem UUID, device and inode, and, in the boot the plan
+was made in, its mount ID (`sameHost` in `internal/serviceinstall/apply.go`).
+A mount ID can change across a reboot, so after one the UUID, device and inode
+decide; a replay of an interrupted install after a power loss is not refused
+for the reboot alone ([host identity across a reboot](node-teardown-plan.md#host-identity-across-a-reboot)).
+Preflight records the boot ID and the XFS UUID (`XFS_IOC_FSGEOMETRY`, present on
+Ubuntu 24.04's 6.8 kernel) and is `Blocked` (`identity.boot`, `storage.uuid`) when
+it cannot read them. Preflight accepts arm64 hosts, but signed releases are built for
+linux/amd64 only.
 
 Preflight and apply never format, mount or partition storage. They never install
 packages and never change the firewall or routes. The managed forwarding unit is
@@ -242,9 +264,10 @@ install: it replays or refuses (see [replay](#replay-and-interruption)).
 Otherwise it refuses when any of these already exists:
 `/etc/shapebox-services`, `/opt/shapebox-services`,
 `DATA/service-agent`, `/var/lib/shapebox-node`,
-`/run/shapebox-helper`, the node or helper unit file, or the earlier
-inventory-agent paths (`existing installation path requires explicit
-reconciliation`). A loaded or enabled node or helper unit, or any drop-in, is
+`/run/shapebox-helper`, the node or helper unit file, or the paths of the
+removed inventory-agent installer (`DATA/install-journal`, `DATA/node-agent`,
+`/opt/shapebox-node`, `/etc/shapebox-node`) (`existing installation path
+requires explicit reconciliation`). A loaded or enabled node or helper unit, or any drop-in, is
 refused as `foreign service or drop-ins exist`. With managed forwarding, an
 existing network unit or `DATA/service-network` is refused too. Otherwise it
 does the following:

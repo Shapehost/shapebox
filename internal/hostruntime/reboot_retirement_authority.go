@@ -54,7 +54,7 @@ func (p RebootRecoveryPolicy) authorizeCollection(in RebootCollectionExecution, 
 	if !in.Valid() || !in.Command.CurrentGenerationAllowed(current) {
 		return ErrInvalid
 	}
-	if e := p.allowsRoot(in.Command.Registration, in.Graph); e != nil {
+	if e := p.allowsRootOnDevice(in.Command.Registration, in.Graph, current.Generation); e != nil {
 		return e
 	}
 	return executiongrant.VerifyCheckpointFor(p.PublicKey, in.Grant, executiongrant.RebootCollectionScope, in.Authority.SHA256(), p.NodeID, current.SHA256, in.Command.OperationID, now)
@@ -63,6 +63,9 @@ func (p RebootRecoveryPolicy) authorizeCollection(in RebootCollectionExecution, 
 // allowsRoot applies administrator configuration only: the request cannot
 // enlarge AllowedParents or alias the private registry into retained storage.
 func (p RebootRecoveryPolicy) allowsRoot(r RecoveryRootRegistration, g RecoveryGraph) error {
+	return p.allowsRootOnDevice(r, g, r.CurrentGeneration)
+}
+func (p RebootRecoveryPolicy) allowsRootOnDevice(r RecoveryRootRegistration, g RecoveryGraph, current HostGeneration) error {
 	if !p.StateDirectoryIdentity.Valid() || !filepath.IsAbs(p.StateDirectory) || filepath.Clean(p.StateDirectory) != p.StateDirectory || p.StateDirectory == "/" {
 		return ErrInvalid
 	}
@@ -89,6 +92,12 @@ func (p RebootRecoveryPolicy) allowsRoot(r RecoveryRootRegistration, g RecoveryG
 		}
 	}
 	for _, identity := range identities {
+		if r.CurrentGeneration.WorkspaceFilesystemUUID != "" {
+			if !r.CurrentGeneration.workspaceStamp().Matches(identity.Device, current.WorkspaceDevice, current.workspaceStamp()) {
+				return ErrInvalid
+			}
+			identity.Device = current.WorkspaceDevice
+		}
 		if p.StateDirectoryIdentity == identity {
 			return ErrInvalid
 		}
@@ -160,6 +169,20 @@ func rebootRootKey(root string) string {
 
 func persistentProfileLock(p Profile) (*os.File, error) {
 	f, e := persistentLock(p.Workspace)
+	if e != nil {
+		return nil, e
+	}
+	if e = recoveryAdmissionFence(p); e != nil {
+		f.Close()
+		return nil, e
+	}
+	return f, nil
+}
+
+// persistentProfileLockAt is persistentProfileLock of the owner workspace
+// pinned as ws (SEC-90 slice 5f: the snapshot restore).
+func persistentProfileLockAt(ws *os.File, p Profile) (*os.File, error) {
+	f, e := persistentLockAt(ws)
 	if e != nil {
 		return nil, e
 	}

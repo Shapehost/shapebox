@@ -678,3 +678,18 @@ func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, befor
 	}
 	return command.Start()
 }
+
+// persistentLockAt is persistentLock of the pinned directory dir (SEC-90
+// slice 5f): a fresh open file description of it, opened below its
+// descriptor, so the lock is released when the returned file is closed.
+func persistentLockAt(dir *os.File) (*os.File, error) {
+	f, e := openJournalBeneath(dir, ".")
+	if e != nil {
+		return nil, e
+	}
+	if e = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); e != nil {
+		f.Close()
+		return nil, ErrBusy
+	}
+	return f, nil
+}

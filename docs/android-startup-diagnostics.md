@@ -27,7 +27,7 @@ error text. Stages locate a failed phase, not a proven underlying cause. No new
 retry, repair, restart or cleanup behavior is introduced.
 
 Private retained evidence:
-`/Users/cristian/.local/share/agents-cloud-android-cold-6bf8778-kphp_obf/retained-container-profile.log`
+`$HOME/.local/share/agents-cloud-android-cold-6bf8778-kphp_obf/retained-container-profile.log`
 and adjacent `retained-container-state.log` / `retained-disk-inspection.log`.
 The Python diagnostic's User/WorkingDir equality booleans compared missing JSON
 with empty strings; they are not evidence of a Go profile mismatch, because Go
@@ -51,8 +51,8 @@ sanitized stage failures. Executed binary SHA-256 values matched:
 - Guest protocol: `75268dc7ec5f5502d67e06585e9116ac496905223ca81b6df96f159c4ff3e0e7`.
 
 Private evidence is retained at
-`/Users/cristian/.local/share/agents-cloud-reboot-atomic-358a170-runtime-ynm0cqbo`
-and `/Users/cristian/.local/share/agents-cloud-reboot-atomic-358a170-guest-8dnpvwus`.
+`$HOME/.local/share/agents-cloud-reboot-atomic-358a170-runtime-ynm0cqbo`
+and `$HOME/.local/share/agents-cloud-reboot-atomic-358a170-guest-8dnpvwus`.
 Both runs preserved original containers and removed their owned test container.
 This supersedes the pending actual Linux execution statement above. A rebuilt
 candidate and fresh cold/managed two/100-cycle acceptance remain pending; the

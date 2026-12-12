@@ -37,10 +37,9 @@ func TestHelperChildProcessesSetExplicitEnvironment(t *testing.T) {
 		}
 	}
 	// The scan must see the known exec sites (jailer, ip, nft, systemctl,
-	// version probes, installer systemctl, docker, adb); zero means it no
-	// longer finds them.
-	if sites < 9 {
-		t.Fatalf("found %d exec sites, want at least 9", sites)
+	// version probes, docker, adb); zero means it no longer finds them.
+	if sites < 8 {
+		t.Fatalf("found %d exec sites, want at least 8", sites)
 	}
 }
 

@@ -74,7 +74,7 @@ go test -tags=integration -count=1 -v ./internal/machines -run 'TestAndroidAutho
 ```
 
 The documentation agent read and hashed all three retained logs under
-`/Users/cristian/.local/share/agents-cloud-android-uninstall-tests`:
+`$HOME/.local/share/agents-cloud-android-uninstall-tests`:
 
 | Log | SHA-256 |
 | --- | --- |

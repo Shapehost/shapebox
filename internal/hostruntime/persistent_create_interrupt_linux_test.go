@@ -1012,7 +1012,7 @@ func (x *createInterrupt) requireGone(f *PersistentFleet, m *PersistentManager) 
 	if n, e := m.retainedCount(history); e != nil || n != 0 {
 		x.violation("retained count %d err=%v", n, e)
 	}
-	if open, e := tenantNetworkOpenRecoveries(m.p.Workspace); e != nil || len(open) != 0 {
+	if open, e := tenantOpenRecoveriesByPath(m.p.Workspace); e != nil || len(open) != 0 {
 		x.violation("open recovery intents %v err=%v", open, e)
 	}
 }
@@ -1357,7 +1357,7 @@ func TestCreateInterruptTerminalWithoutReceiptHoldsProofs(t *testing.T) {
 	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); err == nil || calls != 1 {
 		t.Fatal("failed drain", err, calls)
 	}
-	if open, e := tenantNetworkOpenRecoveries(m.p.Workspace); e != nil || !open[r.OperationID] {
+	if open, e := tenantOpenRecoveriesByPath(m.p.Workspace); e != nil || !open[r.OperationID] {
 		t.Fatal("recovery intent not open", open, e)
 	}
 	// A valid never-started terminal (an invalid one is refused earlier, by
@@ -1419,7 +1419,7 @@ func TestCreateInterruptReceiptCauseBindsStartProof(t *testing.T) {
 // step order to the production create path.
 func TestCreateInterruptDriverMirrorsProductionOrder(t *testing.T) {
 	for file, needles := range map[string][]string{
-		"fleet.go":            {`f.writeRoute(id, v)`, `m, e := f.manager(v)`, `return m.Start(ctx, id, hash)`},
+		"fleet.go":            {`f.writeRouteAt(fleet, id, v)`, `m, e := f.managerAt(fleet, v)`, `return m.Start(ctx, id, hash)`},
 		"persistent.go":       {`lock, e := persistentProfileLock(m.p)`, `root, e := pinPersistentWorkspace(m.lock, m.p.Workspace)`, `journal, e := openPersistentJournalIfExists(root, persistentJournalName)`, `history, e := m.historyAt(journal, "")`, `m.checkRetained(history)`, `dir, e := ensurePersistentJournal(root, persistentJournalName, journal)`, `if e = syncJournalDir(root); e != nil {`, `writeExclusiveAt(dir, id+".intent.json", status)`, `startPersistentSession(withCreateWindowLock(startCtx, m.lock), m.p, id, commandSHA256)`, `writeExclusiveAt(dir, id+".started.json", m.active)`},
 		"persistent_linux.go": {`os.Mkdir(parent, 0700)`, `os.Mkdir(s.work, 0700)`, `copyPinned(ctx, item.a, item.path, 0555, 0, 0)`, `os.MkdirAll(s.jail, 0700)`, `reflinkPinned(ctx, item.a, dest`, `if e = syncDir(dir); e != nil`, `s.recordCreateKernelIntent(commandSHA)`, `window = withCreateWindowLock(ctx, windowLock)`, `fixedCommand(window, "netns", "add", s.namespace)`, `s.network.Setup(window, p.UID)`, `createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())`, `s.prepareOwnership(ctx, commandSHA, cgFile)`, `startGuardedPersistentCommand(ctx, s.command, beforeSpawn, s.releaseUnspawned)`, `s.recordLaunchedOwnership()`},
 		"network_pool_linux.go": {`writePool(n.workspace, ".intent.json", n.claim)`, `"/usr/sbin/nft", "-f", "-"); e != nil {
@@ -1469,7 +1469,7 @@ func TestCreateInterruptProductionAbsenceProof(t *testing.T) {
 		t.Fatal(e)
 	}
 	id := hex.EncodeToString(b)
-	for _, path := range []string{filepath.Join(persistentCgroup, id), filepath.Join(legacyPersistentCgroup, id), filepath.Join("/run/netns", "ac-persistent-"+id)} {
+	for _, path := range []string{filepath.Join(persistentCgroup, id), filepath.Join("/run/netns", "ac-persistent-"+id)} {
 		if _, e := os.Lstat(path); !os.IsNotExist(e) {
 			t.Skip("host has an object named after the random operation id", path)
 		}
@@ -1545,7 +1545,7 @@ func TestCreateInterruptLiveLaunchedProcessRefuses(t *testing.T) {
 	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatal("recovery retired a create whose recorded VMM is alive", err)
 	}
-	if open, e := tenantNetworkOpenRecoveries(m.p.Workspace); e != nil || len(open) != 0 {
+	if open, e := tenantOpenRecoveriesByPath(m.p.Workspace); e != nil || len(open) != 0 {
 		t.Fatal("refused recovery wrote its intent", open, e)
 	}
 	createInterruptStop(x.vmm)

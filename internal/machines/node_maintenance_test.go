@@ -1,6 +1,8 @@
 package machines
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -238,5 +240,18 @@ func TestNodeMaintenanceTransitionAssessment(t *testing.T) {
 	assessNodeMaintenance(&plan)
 	if m := plan.Machines[0]; !slices.Equal(m.Choices, []string{ChoiceWait}) || !slices.Equal(m.Refusals, []string{RefuseCheckpointInProgress}) {
 		t.Fatal("transition_running without facts", m)
+	}
+}
+
+// R8 drill 2 (D6): the refusal for a node without a capacity row is typed,
+// names its reason and keeps the conflict class, also when wrapped.
+func TestNodeMaintenanceRefusalIsTypedConflict(t *testing.T) {
+	var e error = fmt.Errorf("maintenance: %w", &NodeMaintenanceRefusal{Reason: NodeCapacityUnset})
+	var refusal *NodeMaintenanceRefusal
+	if !errors.Is(e, ErrConflict) || errors.Is(e, ErrInvalid) || !errors.As(e, &refusal) || refusal.Reason != "node_capacity_unset" {
+		t.Fatal("refusal class or reason", e)
+	}
+	if refusal.Error() != "node maintenance transition refused: node_capacity_unset" {
+		t.Fatal("refusal message", refusal.Error())
 	}
 }

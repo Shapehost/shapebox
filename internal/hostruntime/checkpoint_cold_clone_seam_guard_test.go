@@ -18,7 +18,19 @@ import (
 // fixtures need; a silent byte-copy fallback in the product would change cold
 // disk semantics.
 func TestCheckpointColdDiskCloneSeamIsReflinkInProduct(t *testing.T) {
-	const seam = "checkpointColdDiskClone"
+	reflinkSeamInProduct(t, "checkpointColdDiskClone", "checkpoint_cold_linux.go")
+}
+
+// TestSnapshotRestoreDiskCloneSeamIsReflinkInProduct pins the snapshot
+// restore's clone seam (SEC-90 slice 5f fixtures) the same way: declared
+// once as exactly unix.IoctlFileClone and only called in product code.
+func TestSnapshotRestoreDiskCloneSeamIsReflinkInProduct(t *testing.T) {
+	reflinkSeamInProduct(t, "snapshotRestoreDiskClone", "persistent_snapshot_linux.go")
+}
+
+// reflinkSeamInProduct checks the reflink seam declared in file.
+func reflinkSeamInProduct(t *testing.T, seam, file string) {
+	t.Helper()
 	names, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -54,8 +66,8 @@ func TestCheckpointColdDiskCloneSeamIsReflinkInProduct(t *testing.T) {
 					}
 					declName[id.Pos()] = true
 					decls++
-					if name != "checkpoint_cold_linux.go" {
-						t.Errorf("%s declares %s; only checkpoint_cold_linux.go may", name, seam)
+					if name != file {
+						t.Errorf("%s declares %s; only %s may", name, seam, file)
 					}
 					if v.Type != nil || len(v.Values) != len(v.Names) {
 						t.Errorf("%s: %s must be declared as var %s = unix.IoctlFileClone", name, seam, seam)
@@ -90,7 +102,7 @@ func TestCheckpointColdDiskCloneSeamIsReflinkInProduct(t *testing.T) {
 			}
 			return true
 		})
-		if name == "checkpoint_cold_linux.go" {
+		if name == file {
 			for _, cg := range f.Comments {
 				for _, c := range cg.List {
 					if strings.HasPrefix(c.Text, "//go:build") && strings.TrimSpace(strings.TrimPrefix(c.Text, "//go:build")) != "linux" {

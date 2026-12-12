@@ -298,7 +298,7 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 		case "templates":
 			path += "machine-templates"
 		case "machines":
-			path += "machines"
+			return c.MachineInventory(ctx, project, "all", "", 100, false)
 		case "publications":
 			path += "publications"
 		case "publication":

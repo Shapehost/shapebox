@@ -30,7 +30,7 @@ separate from the guest report's cleanup claim.
 
 [Curated receipt](evidence/network-cdc7-clock-rejection/result.json). Exact private
 source artifacts remain under
-`/Users/cristian/.local/share/agents-cloud-network-run-cdc7ad8a`:
+`/Users/<user>/.local/share/agents-cloud-network-run-cdc7ad8a`:
 `controller-attempt4/`, `launcher-attempt4/`, `post-run-evidence/`, and the three
 parent baseline/observation files. The original controller did not save fetched
 reports before validation; root subsequently fetched them read-only with the

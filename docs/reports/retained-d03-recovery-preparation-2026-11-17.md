@@ -27,7 +27,7 @@ The proposed unit SHA256 is `845caf6f041c5865d1875018e5b58eca51163a30c4f2b7c70d3
 
 Historical helper/VMM PIDs4462/17967 were absent. The network prerequisite remains active/exited with its original successful PID4439 and start08:15:51 UTC. The node certificate expired10:01:09 UTC; supported identity-preserving certificate recovery is still required. Original operator session and server certificate validity must be rechecked at use.
 
-Raw protected operator evidence is under `/Users/cristian/.local/share/agents-cloud-network-run-d03ddde7/`; build manifest and package are under `/Users/cristian/.local/share/agents-cloud-tools/retained-d03-recovery-a0432516-20261117/`. The backup/isolated restore and subsequent service startup are recorded below. The retained payloads and endpoint journal remain preserved. At this preparation point, typed recovery/cleanup, final teardown and full M0–M7 acceptance remained open; see the later sections for current status.
+Raw protected operator evidence is under `/Users/<user>/.local/share/agents-cloud-network-run-d03ddde7/`; build manifest and package are under `/Users/<user>/.local/share/agents-cloud-tools/retained-d03-recovery-a0432516-20261117/`. The backup/isolated restore and subsequent service startup are recorded below. The retained payloads and endpoint journal remain preserved. At this preparation point, typed recovery/cleanup, final teardown and full M0–M7 acceptance remained open; see the later sections for current status.
 
 
 ## Corrected installed backup verified

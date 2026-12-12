@@ -191,11 +191,13 @@ execution public key. The result goes into `status.json` as
 | `unavailable` | The file could not be read or is malformed (`custody_identity_unavailable: …`) | non-zero; the verified entry is kept |
 | `skipped` | The run produced no verified entry, so nothing was compared | non-zero (the run itself failed) |
 
-An `unexported` or `unavailable` run is still a verified run for
-retention: it ranks its entry and deletes older entries on the usual
-schedule. Those older entries are the ones the existing bundle can still
-restore by takeover, so export the keys again before `retention.daily`
-days pass. Fenced restores never need a bundle.
+An `unexported` or `unavailable` run keeps all verified backups, including
+the last recovery point compatible with the previous bundle. Incomplete
+attempts still rotate. The backup root may exceed its byte limit while
+verified pruning is paused. Monitor free space and export the new bundle
+promptly. Normal pruning resumes on the next verified run whose keys match
+the configured custody identity. Without this optional file the scheduler
+cannot detect key rotation and applies ordinary retention.
 
 The textfile carries `shapebox_backup_key_identity_check_configured`
 and `shapebox_backup_key_identity_unexported`, and
@@ -220,7 +222,9 @@ systemctl daemon-reload
 systemctl enable --now shapebox-control-plane-backup.timer
 ```
 
-The service runs as `shapebox-cp` with the control plane's sandbox,
+The service runs as `shapebox-cp` with the control plane's sandbox
+(including a read-only `/run`,
+[INS-45](../security/findings-register.md#ins-45)),
 writes only its state directory and the metrics directory, and runs at low
 CPU and I/O priority. The timer fires daily at 02:30 UTC with up to 30
 minutes of random delay, and catches up after downtime (`Persistent=true`).
@@ -307,7 +311,9 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
   `SHAPEBOX_BACKUP_SEALED` (the `backup.sealed` path) and
   `SHAPEBOX_BACKUP_RECORD` (`verification.json`). The environment is
   otherwise empty except `PATH`, `LANG` and `LC_ALL`; the hook reads its own
-  destination configuration and credentials.
+  destination configuration and credentials. It runs in the backup unit's
+  sandbox, where `/run` (with `/run/lock` and `/var/lock`) is read-only: take
+  any lock in the backup state directory, not with `flock /var/lock/…`.
 - Exit status 0 is success. Its stdout and stderr are discarded so a
   destination or credential cannot reach the journal; log from the hook
   itself (for example with `logger`).

@@ -1,0 +1,39 @@
+## console tail while the machine exists 2026-12-11T07:17:28Z
+/var/lib/shapebox-helper
+/var/lib/shapebox-helper/console
+/var/lib/shapebox-helper/console/<id>
+/var/lib/shapebox-helper/console/<id>/<id>.log.1
+/var/lib/shapebox-helper/console/<id>/<id>.log
+## stop
+stop rc=0
+operation ID required
+## delete
+delete rc=0
+operation ID required
+{"machines":[{"assignment_epoch":1,"assignment_id":"fd856a30881dbcccf30aa0f5d91e9e80","checkpoint_held":false,"cold_pending":false,"cold_recovered":false,"cold_source_held":false,"created_at":"2026-12-11T07:16:53.086098Z","current_operation_id":"85ccc217982bdcb3071a49997c930e7b","desired_state":"del
+
+ac-persistent-85ccc217982bdcb3071a49997c930e7b (id: 0)
+alias count: 1
+/sys/fs/cgroup/system.slice/shapebox-helper.service/persistent/85ccc217982bdcb3071a49997c930e7b
+/var/lib/shapebox/workspace
+/var/lib/shapebox/workspace/fleet
+/var/lib/shapebox/workspace/fleet/<id>.json
+/var/lib/shapebox/workspace/fleet/<id>
+/var/lib/shapebox/workspace/fleet/<id>/persistent
+/var/lib/shapebox/workspace/fleet/<id>/persistent-disks
+/var/lib/shapebox/workspace/fleet/<id>/persistent-ownership
+/var/lib/shapebox/workspace/runtime-base-profile.json
+/var/lib/shapebox/workspace/qualification
+/var/lib/shapebox/workspace/qualification/operations
+/var/lib/shapebox/workspace/qualification/operations/<id>.intent.json
+/var/lib/shapebox/workspace/qualification/operations/<id>.receipt.json
+/var/lib/shapebox/workspace/qualification/runs
+/var/lib/shapebox/workspace/persistent-network
+/var/lib/shapebox/workspace/persistent-network/<id>.intent.json
+/var/lib/shapebox/workspace/persistent-network/<id>.active.json
+/var/lib/shapebox/workspace/persistent-network/<id>.released.json
+/var/lib/shapebox/workspace/persistent-network/<id>.intent.json
+/var/lib/shapebox/workspace/persistent-network/<id>.active.json
+/var/lib/shapebox/workspace/qualification-provenance
+/var/lib/shapebox/workspace/qualification-provenance/<id>.capture.json
+/var/lib/shapebox/workspace/qualification-provenance/<id>.accepted.json

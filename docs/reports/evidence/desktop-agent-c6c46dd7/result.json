@@ -3,7 +3,7 @@
   "source_build_inputs_unchanged": true,
   "worktree_documentation_edits_only": true,
   "toolchain": "go version go1.27.3 darwin/arm64",
-  "command": "CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOFLAGS=-buildvcs=false TMPDIR=/tmp /Users/cristian/.local/share/mise/installs/go/1.26.9/bin/go build -o /Users/cristian/.local/share/agents-cloud-tools/desktop-agent-c6c46dd7-20261117/guest-agent ./cmd/guest-agent",
+  "command": "CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOFLAGS=-buildvcs=false TMPDIR=/tmp /Users/<user>/.local/share/mise/installs/go/1.26.9/bin/go build -o /Users/<user>/.local/share/agents-cloud-tools/desktop-agent-c6c46dd7-20261117/guest-agent ./cmd/guest-agent",
   "binary_sha256": "57bd68541f8f0b57b4e8ace6fb6cca518cf973bd9812cc314b74e1a2978a0686",
   "bytes": 7681027,
   "elf_machine": 62,

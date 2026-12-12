@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -191,6 +192,12 @@ func (c *Client) SetNodeMaintenanceMode(ctx context.Context, node, from, to stri
 		return nil, e
 	}
 	raw, _, e := c.request(ctx, "/v1/nodes/"+node+"/maintenance-mode", "POST", body, true)
+	var api *APIError
+	if errors.As(e, &api) && api.Status == 409 && api.Reason == machines.NodeCapacityUnset {
+		// R8 drill 2 (D6): say why, and what records a cordon instead. The
+		// wrapped *APIError keeps its status, code and reason.
+		return nil, fmt.Errorf("%w: the node has no capacity row, so it already takes no placement; node-capacity-set with \"maintenance\": true records it in maintenance", e)
+	}
 	return raw, e
 }
 

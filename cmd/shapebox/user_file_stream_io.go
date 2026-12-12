@@ -87,7 +87,7 @@ func newStreamDownload(path string) (*streamDownload, error) {
 		unix.Close(dir)
 		return nil, err
 	}
-	temp := ".agents-cloud-download-" + hex.EncodeToString(random[:])
+	temp := ".shapebox-download-" + hex.EncodeToString(random[:])
 	fd, err := unix.Openat(dir, temp, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
 		unix.Close(dir)

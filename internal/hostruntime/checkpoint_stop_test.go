@@ -10,7 +10,12 @@ import (
 	"time"
 )
 
-func TestCheckpointAuthorizedStopReplaysExactDedicatedProof(t *testing.T) {
+// checkpointStoppedReplayFixture is a checkpoint-owned workspace whose
+// resumed runtime already completed its checkpoint stop: an authorized stop
+// with stopID replays the stopped status through the checkpoint stop path
+// only (the ordinary path has no history for it).
+func checkpointStoppedReplayFixture(t *testing.T) (*PersistentManager, PersistentStatus, string) {
+	t.Helper()
 	p, s, c, put := checkpointProjectionFixture(t)
 	status := observationFixture()
 	status.RuntimeProfile = &c.Manifest.Resources
@@ -39,7 +44,13 @@ func TestCheckpointAuthorizedStopReplaysExactDedicatedProof(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	m := &PersistentManager{ctx: context.Background(), p: p}
+	return &PersistentManager{ctx: context.Background(), p: p}, status, stopID
+}
+
+func TestCheckpointAuthorizedStopReplaysExactDedicatedProof(t *testing.T) {
+	m, status, stopID := checkpointStoppedReplayFixture(t)
+	p := m.p
+	dir := filepath.Join(p.Workspace, "persistent-checkpoints")
 	got, e := m.StopAuthorized(context.Background(), status.OperationID, status.CommandSHA256, stopID)
 	if e != nil || got.State != "stopped" || got.Shutdown.StopOperationID != stopID {
 		t.Fatal("exact stopped replay", e)
@@ -50,7 +61,7 @@ func TestCheckpointAuthorizedStopReplaysExactDedicatedProof(t *testing.T) {
 	if _, e = os.Stat(filepath.Join(p.Workspace, "persistent")); !os.IsNotExist(e) {
 		t.Fatal("checkpoint stop fabricated cold history", e)
 	}
-	if e = os.Remove(filepath.Join(dir, c.Identity.OperationID+".resume-exited.json")); e != nil {
+	if e = os.Remove(filepath.Join(dir, status.OperationID+".resume-exited.json")); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = m.StopAuthorized(context.Background(), status.OperationID, status.CommandSHA256, stopID); e == nil {

@@ -16,8 +16,8 @@ cancellation record). It is accepted **only with `use: lab_drill`**, and the rec
 [node teardown apply](../operator/node-teardown-apply.md). Several decisions belong to the
 human owner. §8 lists them, and every section that depends on one marks it **HUMAN**.
 
-Base: `codex/network-retention-integration` at `c8c1e6b9` (after #723 and #739). Every
-`path:line` citation is against that commit.
+Base: `codex/network-retention-integration` at `c8c1e6b9` (after #723 and #739). Unpinned
+`path:line` citations name current lines; one followed by "at `<commit>`" keeps that commit.
 
 Finding: [CKP-02](../security/findings-register.md#ckp-02), "No reviewed teardown for failed
 installations; bespoke per-run tools" (high). The register's next action is "generic typed
@@ -98,21 +98,21 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | Object | Created by | Evidence of ownership today | Removed by |
 |---|---|---|---|
 | Units `shapebox-{helper,node}.service`, optional `shapebox-network.service`, enablement links | Installer, exclusive writes (`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/apply.go:502-504`; enable `:264-268`) | Plan bytes (`Plan.NodeUnit`, `Plan.HelperUnit`); per-file record in `complete.json` only on success | d03, m3, r4, e604 (archive); OPS-36 (`mv`) |
-| `/etc/shapebox-services/` (`node.json`, `ticket`, `helper.json`, `preflight.json`, trust, optional `network.json` and publication credentials) | Installer (`internal/serviceinstall/plan.go:26`, `internal/serviceinstall/apply.go:221-235`) | Same | d03, m3, r4, e604, OPS-36 |
+| `/etc/shapebox-services/` (`node.json`, `ticket`, `helper.json`, `preflight.json`, trust, optional `network.json` and publication credentials) | Installer (`internal/serviceinstall/plan.go:26`, `internal/serviceinstall/apply.go:215-228`) | Same | d03, m3, r4, e604, OPS-36 |
 | `/opt/shapebox-services/releases/<sha256>/node-agent` | Installer (`internal/serviceinstall/plan.go:27`, `internal/serviceinstall/units.go:11`) | Same, plus the agent pin in the plan | d03, m3, r4, e604, OPS-36 |
 | `DATA/service-install/` (`intent.json`, `complete.json`) | Installer (`internal/serviceinstall/apply.go:148`, `:210`, `:281`) | Is itself the ownership proof; replay accepts exactly two files (`internal/serviceinstall/replay.go:68-76`) | d03, m3, r4, e604, OPS-36 |
-| `DATA/service-agent/` (identity and private key, certificate, sequence, command inbox, journals, `revoked.json`) | Installer creates the directory (`internal/serviceinstall/apply.go:149`, `:221-240`); node agent fills it | Directory record in `complete.json` (`internal/serviceinstall/apply.go:239`); contents are node-agent records | d03, m3, r4 (archive), purge (secrets); OPS-36 |
+| `DATA/service-agent/` (identity and private key, certificate, sequence, command inbox, journals, `revoked.json`) | Installer creates the directory (`internal/serviceinstall/apply.go:149`, `:215-234`); node agent fills it | Directory record in `complete.json` (`internal/serviceinstall/apply.go:239`); contents are node-agent records | d03, m3, r4 (archive), purge (secrets); OPS-36 |
 | `DATA/service-network/` and the forwarding sysctls | Installer forwarding transaction (`internal/serviceinstall/forwarding.go:173`) | Journal per boot; rollback is a product command (`internal/serviceinstall/forwarding.go:138`, `cmd/shapebox/services.go:28-35`), same boot only | d03, m3, r4 run `network-recover`, then archive; OPS-36 runs it by hand |
 | `/var/lib/shapebox-node` bind target | Installer (`internal/serviceinstall/apply.go:315`, `:243`) | Record in `complete.json` | d03 (optional entry), OPS-36 (`rmdir`) |
-| `/run/shapebox-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:74`) | Removed by systemd at stop | none needed; d03 checks absence |
+| `/run/shapebox-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:77`) | Removed by systemd at stop | none needed; d03 checks absence |
 | Account `shapebox` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:25-34`, `docs/operator/uninstall.md:54`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1803`) |
 | Reboot-recovery state directory and parents | **Pre-provisioned**; verified by record (`internal/serviceinstall/reboot_recovery.go:104-119`) | Plan records | none |
-| Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:96`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:272`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
-| Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:235`) | Range in the fleet limits | archived with the workspace |
-| Delegated cgroups `…/shapebox-helper.service/{smoke,persistent}/<id>` | Helper (`internal/hostruntime/cgroup.go:3-8`) | Inode pinned in the prepared ownership record | systemd stop kills the unit's processes; typed deletion removes the directory (`internal/hostruntime/persistent_delete_linux.go:15`) |
-| netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:142`, `:234`; `internal/hostruntime/network_linux.go:34`; `internal/hostruntime/network_pool_linux.go:83`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:326`) | typed deletion and recovery; **nothing** in the LNX-18 window |
+| Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:94`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:272`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
+| Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:156`) | Range in the fleet limits | archived with the workspace |
+| Delegated cgroups `…/shapebox-helper.service/{smoke,persistent}/<id>` | Helper (`internal/hostruntime/cgroup.go:3-6`) | Inode pinned in the prepared ownership record | systemd stop kills the unit's processes; typed deletion removes the directory (`internal/hostruntime/persistent_delete_linux.go:15`) |
+| netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:142`, `:273`; `internal/hostruntime/network_linux.go:34`; `internal/hostruntime/network_pool_linux.go:83`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:326`) | typed deletion and recovery; the LNX-18 window only by N3 recovery (`docs/lnx-01-interrupted-create.md:143-196`) |
 | Lab only: loop-mounted XFS data filesystem, sshd fragment, extra service accounts, CP database and role | Lab installers | Lab install journal | m3, r4 (`internal/m3teardown/spec.go:1-16`, `internal/m3teardown/m5.go:3-20`, `internal/m3teardown/sql.go:1-20`) |
-| CP: `nodes` row, node certificates, enrollment ticket, capacities, machines, reservations, checkpoint holds, artifact policies | CP | CP rows | **none on the CP**: revoke sets state only (`internal/enrollment/store.go:417-445`); d03 never issues SQL (`internal/d03teardown/spec.go:1-6`); m3/r4 dump and may drop a lab database |
+| CP: `nodes` row, node certificates, enrollment ticket, capacities, machines, reservations, checkpoint holds, artifact policies | CP | CP rows | **none on the CP**: revoke deletes no row; it sets state, records any accepted checkpoint-hold leak and withdraws the node's publication credential holders (`internal/enrollment/store.go:481-512`); d03 never issues SQL (`internal/d03teardown/spec.go:1-6`); m3/r4 dump and may drop a lab database |
 | Certificates: node leaf (one hour), server and node CA pins in the config root | CP issues the leaf; installer pins the CAs | Leaf in `service-agent`; pins in the plan | archived with their directories; purge removes the private key |
 
 Two gaps follow from this table. The product removes none of it, and the docs say so
@@ -127,7 +127,7 @@ Under the lock it re-observes the host (`internal/serviceinstall/apply.go:138-14
 refuses if any installation path exists (`internal/serviceinstall/apply.go:181-185`) or if a
 foreign unit or drop-in exists (`internal/serviceinstall/apply.go:186-194`). It then writes
 `intent.json` with only the plan digest and the account IDs
-(`internal/serviceinstall/apply.go:210-218`). From that point on, "any error intentionally
+(`internal/serviceinstall/apply.go:210-212,289-297`). From that point on, "any error intentionally
 retains intent and owned resources" (`internal/serviceinstall/apply.go:213-214`). Files are
 created `O_EXCL` (`internal/serviceinstall/plan.go:361`) and recorded in memory
 (`internal/serviceinstall/apply.go:360-383`). They reach disk only in `complete.json`, after
@@ -151,7 +151,7 @@ credentials are read at apply time with `protected.ReadSecret`, not pinned
 (`internal/serviceinstall/apply.go:497`, `internal/serviceinstall/publication_config.go:109`).
 Both are recorded with `noHash`, so `complete.json` has no `sha256` for them either
 (`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/publication_config.go:119`,
-`internal/serviceinstall/replay.go:15-26`). The first d03 teardown stopped on exactly this:
+`internal/serviceinstall/replay.go:16-31`). The first d03 teardown stopped on exactly this:
 its plan listed the ticket as `install_file_drift`
 (`docs/reports/retained-d03-installation-teardown-2026-11-17.md:274-293`). The node
 configuration and preflight file are derived from pinned *source* files
@@ -163,7 +163,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 ### 1.3 What the runtime side proves
 
 - A helper stop ends every microVM. The VMMs run in the helper unit's delegated cgroup
-  (`internal/hostruntime/cgroup.go:3`, `internal/serviceinstall/units.go:70`). The unit sets
+  (`internal/hostruntime/cgroup.go:3`, `internal/serviceinstall/units.go:73`). The unit sets
   no `KillMode`, so systemd's default `control-group` stop kills every process in it,
   orphan `ip` children included.
 - The installer's drain verifier proves a workspace drained, or refuses with
@@ -171,22 +171,22 @@ while those sources still exist with their pinned hashes. Enablement links are m
   (`internal/serviceinstall/upgrade_preflight.go:18-25`, `:33-42`).
 - The reboot inventory reader is the only typed reader of a whole retained root. It accepts
   some families and refuses the rest, with a typed reason or `unsupported_family`
-  (`docs/reboot-inventory-reader.md:9-30`). `TestRebootInventoryFamilyAuditCoversWriters`
+  (`docs/reboot-inventory-reader.md:9-31`). `TestRebootInventoryFamilyAuditCoversWriters`
   (`internal/hostruntime/reboot_inventory_family_audit_linux_test.go:121`) keeps that table
   complete. It is read-only. It was built for reboot retirement and authorizes nothing.
-- The fleet directory is bounded at 2,048 entries (`internal/hostruntime/fleet.go:167`).
+- The fleet directory is bounded at 2,048 entries (`internal/hostruntime/fleet_journal.go:132`).
   Terminal records of an old identity are never selected by the new one
-  (`docs/runbooks/node-ca-replacement.md:557-573`).
-- Interrupted-create recovery refuses the LNX-18 window
-  (`internal/hostruntime/persistent_recovery_interrupted.go:25-35`), and no operator action
-  clears it (`docs/lnx-01-interrupted-create.md:86-97`).
+  (`docs/runbooks/node-ca-replacement.md:565-581`).
+- Interrupted-create recovery refuses the LNX-18 window unless it has an N3 attribution (the
+  create's kernel intent or an operator evidence record); with one it removes the objects by
+  derived name (`internal/hostruntime/persistent_recovery_interrupted.go:32-39`, `docs/lnx-01-interrupted-create.md:143-196`).
 
 ### 1.4 Control-plane side
 
 - `node-revoke` requires `--confirm` with the same node ID and takes an optional reason
   (`cmd/shapebox/user_node_admin.go:48-49`). `RevokeWithReason` sets `Revoked` and records
   `node.revoke` with the reason in the same transaction
-  (`internal/enrollment/store.go:417-445`, `internal/audit/actions.go:56`, `:245-246`).
+  (`internal/enrollment/store.go:422-528`, `internal/audit/actions.go:102`, `:245-246`).
 - Revocation does not stop runtimes and does not release reservations
   (`docs/operator/nodes.md:127-128`). Checkpoint holds on a revoked node are counted
   separately, and "no receipt can release them" (`internal/machines/observability.go:228-230`,
@@ -211,7 +211,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 | `renameat2(RENAME_NOREPLACE)`, never unlink | `internal/d03teardown/rename_linux.go:13` |
 | Refuse every symlink except a reviewed fixture list; the first d03 run refused a busybox link before writing anything | `internal/d03teardown/spec.go:157-164`; `docs/reports/retained-d03-installation-teardown-2026-11-17.md:9-12` |
 | A secret input with no recorded hash (the ticket) shows up as drift; drift outside the runbook stops the operator | `docs/reports/retained-d03-installation-teardown-2026-11-17.md:22-25`, `:274-293` |
-| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:490-503` |
+| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:490-513` |
 | A revocation that cannot be reached needs a reviewed decision record | `internal/m3teardown/teardown.go:180-197` |
 | Secret purge is a later, separate step, derived from the teardown's own records | `internal/m5purge/spec.go:1-20`, `internal/m3purge/spec.go:1-10` |
 | String-replacing a one-run tool for another run is unsafe | `docs/reports/network-741-terminal-failure-2026-11-16.md:23` |
@@ -274,7 +274,7 @@ Each planned object carries exactly one attribution. The planner tries them in t
 | **J** journal | Files and directories in `complete.json` | Device, inode, owner, mode and, where the record has one, hash equal to the record (as replay does, `internal/serviceinstall/replay.go:30-57`). The ticket and publication credentials have no hash (§1.2): they are attributed by identity alone and marked `secret` in the plan |
 | **P** plan | Intent-only shape: each path the plan's apply would create | The plan's digest equals the intent's. The path is in the plan's derived path set. Its bytes equal the plan-derived bytes or the pinned hash; for the node configuration and preflight file that needs their pinned source files still present, otherwise the path is unattributed. The two secrets cannot be compared with anything: they are attributed by path, a regular root-owned `0600` file and inode only, marked `secret`, and never hashed into the plan. Owner and mode are as `Apply` sets them. Not a symlink. Its inode is recorded in the teardown plan and must be unchanged at apply. A planned path that is **absent** is recorded as `not_created` (apply stopped before it). A path present with **other** bytes is unattributed |
 | **D** directory content | Contents of a J- or P-attributed directory that the installer created empty and a service fills: `DATA/service-agent/` (node agent), `DATA/service-network/` (forwarding) | The directory itself is J or P. It is archived by **one** rename of the directory, so its contents move with it and are never walked for deletion. The walk is read-only, for the receipt: no mount point or other filesystem inside, no device or FIFO, and each entry's identity listed. Symlinks inside are recorded, not followed and not refused. A compromised node agent controls these bytes, so the purge (T6) never follows a path or name read from them |
-| **R** runtime | Runtime workspace content | Either the installer drain verifier passes (`internal/serviceinstall/upgrade_preflight.go:33-42`) and the inventory reader accepts the root, so every file belongs to an accepted family; or the workspace is absent. Any refused family makes the workspace unattributed |
+| **R** runtime | Runtime workspace content | Either the installer drain verifier passes (`internal/serviceinstall/upgrade_preflight.go:33-42`) and the inventory reader accepts the root, so every file belongs to an accepted family; or the workspace is absent. Any refused family makes the workspace unattributed. A root without owners is attributed without the reader when it holds only `runtime-base-profile.json`, `fleet/`, `persistent-network/` and, for a never-enrolled install only, the empty `qualification/` lane the helper's first start creates (`0700` root:61002, no entry; `internal/nodeteardown/workspace_linux.go`). **Changed 2026-12-11 (P4, [design](teardown-inventory-request.md) option C, accepted by the coordinator):** owners, an enrolled node's `qualification/` lane and its `qualification-provenance/` are also attributed without the reader, as `drain_verified_retained`: each directory has its writer's shape, and every owner is a completed machine delete unless the decision record says `loss_accepted`. Such a workspace is retained in place and never purged on that attribution. A supplied inventory request still decides owners, and is the only way to attribute a root child that needs the reader's content checks; without one that child is unattributed |
 | **K** kernel | cgroups, netns, veth, nft table, TAP | An identity pinned in a prepared or launched ownership record (cgroup inode, netns inode) that equals the live object. Objects made before that record fall under §5 |
 | **E** evidence | Only what §5 and Q2 allow | A reviewed evidence record, bound into the plan digest, in the shape of `RevocationDecision` (`internal/m3teardown/teardown.go:180-189`) |
 
@@ -289,8 +289,10 @@ enablement links whose target equals the installed unit path.
 Canonical JSON, version 1, strict decoder (unknown fields refused, as in
 `internal/serviceinstall/plan.go:86-96`). Fields:
 
-- `host`: machine-id hash, boot ID, data directory device, inode and mount ID. These are the
-  fields of `sameHost` (`internal/serviceinstall/apply.go:105-107`), plus hostname.
+- `host`: machine-id hash, boot ID, data directory device, inode, mount ID and filesystem
+  UUID. These are the fields of `sameHost` (`internal/serviceinstall/apply.go:105-107`), plus
+  hostname. The mount ID and the device bind only within the recorded boot; across a
+  reboot the UUID and inode decide (`CompareDataIdentity`, `internal/installer/host_identity.go`).
 - `install`: shape (`complete` or `intent_only`), SHA-256 of `intent.json` and of
   `complete.json` (absent for intent-only), and the install plan digest.
 - `cp`: the readiness statement digest, or the decision record digest (§3.6).
@@ -318,14 +320,14 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
    its postcondition.
 4. Stop order: node unit, then helper unit, both through systemd. A failed install often
    leaves a unit `failed` or in its `Restart=on-failure` back-off
-   (`internal/serviceinstall/units.go:30`, `:77`). Stop cancels the back-off, and a unit
+   (`internal/serviceinstall/units.go:30`, `:80`). Stop cancels the back-off, and a unit
    that is then `failed` with no process gets `reset-failed`, as d03 and m3 did
    (`internal/d03teardown/teardown.go:339`, `internal/m3teardown/spec.go:658`). Then
    require that the helper unit's cgroup subtree is unpopulated (`cgroup.events`
    `populated 0` on `DelegatedCgroupRoot`, which covers the delegated children,
    `internal/hostruntime/cgroup.go:3`) and `/run/shapebox-helper` is absent. Then roll back
    forwarding through `RecoverIPv4Forwarding` and stop the network oneshot
-   (`docs/runbooks/node-ca-replacement.md:490-503`).
+   (`docs/runbooks/node-ca-replacement.md:490-513`).
 5. Kernel actions (K, and E under §5) go through the existing typed removers. Apply has no
    new removal code for kernel objects.
 6. Archive with `renameat2(RENAME_NOREPLACE)` into one anchor per filesystem that holds a
@@ -444,13 +446,13 @@ netns, a claim, a veth, an nft table, a TAP or a cgroup, and none of them has a 
 identity. Names come from the operation ID (`internal/hostruntime/persistent_linux.go:142`,
 `internal/hostruntime/network_linux.go:34`, `internal/hostruntime/network_pool_linux.go:83`).
 The race: the `ip` child (`internal/hostruntime/runner_support_linux.go:54`) outlives the
-helper.
+helper. Since #865 it inherits the owner lock (`docs/lnx-01-interrupted-create.md:150-154`).
 
 **Can the model attribute them?** Not by identity. By name, within one installation and
 under conditions the planner can check:
 
 1. The operation has a start intent in this installation's workspace and no prepared
-   record. That is the W1 shape (`docs/lnx-01-interrupted-create.md:99-108`).
+   record. That is the W1 shape (`docs/lnx-01-interrupted-create.md:129-137`).
 2. The helper unit is stopped and its cgroup subtree is unpopulated (§3.4 step 4). Systemd's `control-group` stop
    killed every process in the unit, the orphan `ip` child included (§1.3). The race in
    LNX-18 needs a live helper restarted on top of the orphan, and that cannot happen during
@@ -469,13 +471,13 @@ under conditions the planner can check:
 6. The live identities (netns inode, ifindex, nft handle, cgroup inode) are recorded in the
    plan and must be unchanged at apply. Review then approves exactly those objects.
 
-Together these make an **E** attribution. That is the by-name removal rule LNX-18 leaves to
-a human ("by-name removal rule under the owner lock with the dead-helper proof and no
-surviving helper child"). So T7 implements it only after Q2 (decided 2026-12-05, §8). The better fix is LNX-18
-option (a): record an identity intent before `netns add`. New creates would then carry **K**
-attribution, and §5 would apply only to hosts that already have the window. The interrupted
-intent stays the only record of the operation, and the teardown archives it with the
-workspace.
+Together these make an **E** attribution. Owner decision N3 (`docs/decisions-brief.md:292-297`)
+accepted it for hosts that already have the window, and LNX-18 option (a) for new creates.
+#865 implements both in the helper's explicit recovery: a new create writes a kernel intent
+before `netns add`, and recovery removes the window's objects by derived name on that intent
+or on an `UnpinnedCreateEvidence` record (`docs/lnx-01-interrupted-create.md:143-196`). T7 can
+bind the same record into a plan. The interrupted intent stays the only record of the
+operation, and the teardown archives it with the workspace.
 
 ## 6. Slices
 
@@ -514,7 +516,7 @@ Items marked **[security design]** decide security properties. The others are op
    bytes in the workspace archived (proposed: yes, always, in T3) and purged only by T6
    under an explicit retention period? Or may an "accept the loss" machine's disks be
    removed in apply? Who holds the archived private key and the ticket until purge, and for
-   how long (the OPS-36 runbook says custody rules, `docs/runbooks/node-ca-replacement.md:536-538`)?
+   how long (the OPS-36 runbook says custody rules, `docs/runbooks/node-ca-replacement.md:544-546`)?
 2. **[security design] LNX-18 by-name rule.** Accept the §5 conditions with an operator
    evidence record for hosts that already have the window? Or require LNX-18 option (a)
    first and leave such hosts fenced? Is condition 5 acceptable as an attestation?

@@ -1,0 +1,65 @@
+## node records before the control-plane removal 2026-12-11T15:48:15Z
+4fd065647a132fb43c5a7b18d36b1415 Ready 2026-12-11T15:46:39.588928Z linux_microvm
+ac7df713b1b2ba93cf25dfd51fc394e3 Ready 2026-12-11T15:47:33.051786Z linux_microvm
+## stop units again, control-plane removal 2026-12-11T15:48:15Z
+Id=shapebox-network.service
+ActiveState=active
+
+Id=shapebox-helper.service
+ActiveState=inactive
+
+Id=shapebox-node.service
+ActiveState=inactive
+Removed "/etc/systemd/system/multi-user.target.wants/shapebox-control-plane.service".
+Removed "/etc/systemd/system/timers.target.wants/shapebox-control-plane-backup.timer".
+Id=shapebox-control-plane.service
+ActiveState=inactive
+UnitFileState=disabled
+
+Id=shapebox-control-plane-backup.timer
+ActiveState=inactive
+UnitFileState=disabled
+## step 11 sweep torn-down 2026-12-11T15:48:15Z
+0 /root/drill/sweep-torn-down/names.txt
+0 /root/drill/sweep-torn-down/units.txt
+0 /root/drill/sweep-torn-down/kernel-objects.txt
+0 /root/drill/sweep-torn-down/environment.txt
+0 /root/drill/sweep-torn-down/journal.txt
+0 /root/drill/sweep-torn-down/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+/dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/netns /run/user/0 
+anchors: 4
+-- teardown files with an old name:
+## what is left (names)
+/etc/shapebox
+/etc/shapebox-input
+/etc/shapebox-services
+/etc/systemd/system/shapebox-control-plane-backup.service
+/etc/systemd/system/shapebox-control-plane-backup.timer
+/etc/systemd/system/shapebox-control-plane.service
+/etc/systemd/system/shapebox-control-plane.service.d
+/etc/systemd/system/shapebox-helper.service
+/etc/systemd/system/shapebox-network.service
+/etc/systemd/system/shapebox-node.service
+/opt/shapebox
+/opt/shapebox-input
+/opt/shapebox-services
+/run/shapebox-fleet-identity.lock
+/run/shapebox-helper-network.lock
+/var/lib/shapebox
+/var/lib/shapebox-backup
+/var/lib/shapebox-backup-metrics
+/var/lib/shapebox-helper
+/var/lib/shapebox-node
+.shapebox-node-teardown-ab6f7652044b00ce0f4e19b0ce77648d9f12921509b070d489361582d483a6e8
+drill-inputs
+service-agent
+service-install
+service-network
+service-teardown
+workspace
+shapebox:61002
+shapebox-cp:61003

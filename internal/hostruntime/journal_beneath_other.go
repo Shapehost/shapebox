@@ -20,7 +20,6 @@ func createTrustedJournalAt(string, string) (*os.File, error) {
 	return nil, errJournalRequiresLinux
 }
 func createTrustedBeneath(*os.File, string) (*os.File, error) { return nil, errJournalRequiresLinux }
-func openFleetJournal(string) (*os.File, error)               { return nil, errJournalRequiresLinux }
 func readJournalAt(*os.File, string, bool) ([]byte, error)    { return nil, errJournalRequiresLinux }
 func syncJournalDir(*os.File) error                           { return errJournalRequiresLinux }
 func writeExclusiveAt(*os.File, string, any) error            { return errJournalRequiresLinux }
@@ -41,4 +40,5 @@ func renameJournalAt(*os.File, string, string) error    { return errJournalRequi
 func journalStat(*os.File) (unix.Stat_t, error)         { return unix.Stat_t{}, errJournalRequiresLinux }
 func journalTrustedDirectory(unix.Stat_t) bool          { return false }
 func journalPrivateDirectory(unix.Stat_t) bool          { return false }
+func journalFleetDirectory(unix.Stat_t) bool            { return false }
 func journalLinkRefused(error) bool                     { return false }

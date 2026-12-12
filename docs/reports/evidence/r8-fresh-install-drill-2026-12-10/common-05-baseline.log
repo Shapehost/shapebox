@@ -1,0 +1,15 @@
+## step 2 baseline 2026-12-11T07:13:55Z
+shapebox-drill-01
+var-lib-shapebox.mount                       generated       -
+/var/lib/shapebox
+0 /root/drill/sweep-baseline/names.txt
+0 /root/drill/sweep-baseline/units.txt
+0 /root/drill/sweep-baseline/kernel-objects.txt
+0 /root/drill/sweep-baseline/environment.txt
+0 /root/drill/sweep-baseline/journal.txt
+0 /root/drill/sweep-baseline/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+/dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /run/user/0 /var/lib/shapebox 

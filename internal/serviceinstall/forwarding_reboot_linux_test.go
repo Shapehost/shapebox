@@ -34,7 +34,7 @@ func TestForwardingNotPreparedAfterReboot(t *testing.T) {
 	}
 	setup := func(t *testing.T) string {
 		t.Helper()
-		root, e := os.MkdirTemp("/run", "agents-cloud-reboot-forwarding-")
+		root, e := os.MkdirTemp("/run", "shapebox-reboot-forwarding-")
 		if e != nil {
 			t.Fatal(e)
 		}

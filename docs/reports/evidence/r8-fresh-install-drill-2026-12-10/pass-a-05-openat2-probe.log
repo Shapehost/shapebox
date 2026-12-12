@@ -1,0 +1,10 @@
+plain:
+openat2 -> ok
+systemd-run -p RestrictSUIDSGID=yes:
+openat2 -> Function not implemented
+systemd-run -p MemoryDenyWriteExecute=yes:
+openat2 -> ok
+systemd-run -p LockPersonality=yes:
+openat2 -> ok
+systemd-run -p RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6:
+openat2 -> ok

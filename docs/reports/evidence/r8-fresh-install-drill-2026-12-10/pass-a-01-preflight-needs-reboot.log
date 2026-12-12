@@ -1,0 +1,65 @@
+## step 5 observers + plan + apply 2026-12-11T07:05:24Z
+Attaching 1 probe...
+## preflight
+{
+  "machine_id_hash": "914c00698bba45447a41d77d527907d97f69ca99340405db4f31dd892488f15c",
+  "os_id": "ubuntu",
+  "os_version": "24.04",
+  "architecture": "amd64",
+  "kernel": "6.8.0-147-generic",
+  "data_dir": "/var/lib/shapebox",
+  "filesystem": "xfs",
+  "mount_id": "84",
+  "data_device": 64784,
+  "data_inode": 128,
+  "memory_total_bytes": 12540764160,
+  "memory_available_bytes": 11781021696,
+  "disk_available_bytes": 41821741056,
+  "cpu_virtualization": true,
+  "kvm_accessible": true,
+  "cgroup_controllers": [
+    "cpu",
+    "cpuset",
+    "hugetlb",
+    "io",
+    "memory",
+    "misc",
+    "pids",
+    "rdma"
+  ],
+  "systemd": true,
+  "clock_synchronized": true,
+  "reboot_required": true,
+  "artifacts": [
+    {
+      "kind": "node-agent",
+      "path": "/opt/shapebox-input/node-agent",
+      "sha256": "097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c",
+      "size_bytes": 32472216
+    }
+  ],
+  "findings": [
+    {
+      "code": "storage.reflink_unverified",
+      "status": "Observed",
+      "detail": "Read-only inspection does not prove reflink or full-copy behavior"
+    },
+    {
+      "code": "kernel.reboot_required",
+      "status": "NeedsReboot",
+      "detail": "Host reports a pending reboot; this tool never reboots"
+    },
+    {
+      "code": "qualification.pending",
+      "status": "Observed",
+      "detail": "No VM boot, isolation, network, installation or Ready-state qualification performed"
+    }
+  ],
+  "status": "NeedsReboot",
+  "observed_at": "2026-12-11T07:05:32.795933142Z"
+}
+preflight has unmet prerequisites; inspect findings
+preflight rc=1
+## service-plan
+apply planning requires passed preflight, node config and systemd-safe data path
+service-plan rc=1

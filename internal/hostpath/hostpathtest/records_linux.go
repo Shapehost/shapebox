@@ -62,6 +62,11 @@ type Record struct {
 	// the genuine tree, so RunAncestorRaces checks only that the sentinel
 	// tree, which holds the faithful copy, was neither touched nor changed.
 	Writes bool
+	// Base, when set, is the layout base instead of Root's parent (SEC-90
+	// slice 5d: a fleet owner's workspace is a child of the fleet directory,
+	// whose listing refuses any other entry). It must be an existing
+	// directory on Root's filesystem that no reader lists.
+	Base string
 }
 
 // Reader names a reader and builds its tree.
@@ -415,7 +420,11 @@ func build(t *testing.T, r Reader) (*Layout, Record) {
 	if err, hung := call(fx.Read); hung || err != nil {
 		t.Fatalf("control read = %v (blocked %v)", err, hung)
 	}
-	l := NewLayoutAt(t, filepath.Dir(fx.Root))
+	base := filepath.Dir(fx.Root)
+	if fx.Base != "" {
+		base = fx.Base
+	}
+	l := NewLayoutAt(t, base)
 	for _, d := range []string{l.Root, l.Outside} {
 		if err := os.Chmod(d, 0o700); err != nil {
 			t.Fatal(err)

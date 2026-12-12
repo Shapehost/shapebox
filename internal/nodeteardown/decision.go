@@ -41,7 +41,7 @@ type Decision struct {
 
 const (
 	DecisionVersion = 1
-	DecisionKind    = "agents-cloud-node-teardown-decision"
+	DecisionKind    = "shapebox-node-teardown-decision"
 	// MaxDecisionBytes bounds a decision record file.
 	MaxDecisionBytes = 16384
 	// Workload teardown attestations (enrolled shape).

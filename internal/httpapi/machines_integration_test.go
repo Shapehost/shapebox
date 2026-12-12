@@ -103,6 +103,14 @@ func TestMachineHTTPProjectRolesAndCSRF(t *testing.T) {
 		}
 	}
 	path := "/v1/projects/" + project + "/machines"
+	for _, query := range []string{"?view=active&limit=1", "?view=history&after=a", "?id=a"} {
+		if status := request("GET", path+query, nil, viewer.SessionToken, ""); status != 200 {
+			t.Fatal(query, status)
+		}
+		if status := request("GET", "/v1/projects/foreign/machines"+query, nil, viewer.SessionToken, ""); status != 403 {
+			t.Fatal(query, status)
+		}
+	}
 	stopPath := path + "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/stop"
 	for _, test := range []struct {
 		session, csrf string

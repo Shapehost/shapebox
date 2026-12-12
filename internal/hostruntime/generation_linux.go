@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
@@ -137,6 +138,11 @@ func observeHostGenerationWithCgroups(ctx context.Context, p Profile, verify fun
 		return g, e
 	}
 	g = HostGeneration{RuntimeProfile: cloneRuntimeProfile(p.RuntimeProfile), RuntimeProfileSHA256: p.RuntimeProfileSHA256, Version: 1, BootID: strings.TrimSpace(string(boot)), MachineIDHash: generationDigest([]byte(machineText)), Architecture: runtime.GOARCH, Kernel: unix.ByteSliceToString(uname.Release[:]) + " " + unix.ByteSliceToString(uname.Version[:]), CPUIdentitySHA256: cpuHash, HelperSHA256: helperSHA, ProfileSHA256: profileHash(p), WorkspaceDevice: uint64(st.Dev), WorkspaceInode: st.Ino, FilesystemType: int64(fs.Type)}
+	stamp, e := fsidentity.ObservePath(p.Workspace, g.WorkspaceDevice, g.WorkspaceInode)
+	if e != nil || stamp.BootID != "" && stamp.BootID != g.BootID {
+		return HostGeneration{}, ErrRecoveryRequired
+	}
+	g.WorkspaceFilesystemUUID = stamp.FilesystemUUID
 	g.CgroupDevice, g.CgroupInode, e = verify(ctx, p)
 	if e != nil {
 		return HostGeneration{}, e

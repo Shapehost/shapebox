@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"context"
 	"errors"
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
@@ -165,12 +166,16 @@ func TestIdleBoundedCandidatePageDoesNotStarveAfterRefusal(t *testing.T) {
 	if _, e := s.SetIdlePolicy(ctx, p, execProject, c.MachineID, IdlePolicy{1, 60, 0}); e != nil {
 		t.Fatal(e)
 	}
+	var first string
 	for i := 0; i < 64; i++ {
 		tx, e := db.BeginTx(ctx, nil)
 		if e != nil {
 			t.Fatal(e)
 		}
 		mid, _ := id()
+		if i == 0 {
+			first = mid
+		}
 		op, _ := id()
 		assignment, _ := id()
 		if _, e := tx.ExecContext(ctx, `INSERT INTO operations SELECT (jsonb_populate_record(NULL::operations,to_jsonb(o)||jsonb_build_object('id',$2::text,'idempotency_key',$2::text))).* FROM operations o WHERE id=$1`, c.OperationID, op); e != nil {
@@ -195,10 +200,20 @@ func TestIdleBoundedCandidatePageDoesNotStarveAfterRefusal(t *testing.T) {
 	if _, e := db.ExecContext(ctx, `WITH interval_update AS(UPDATE machine_running_intervals SET accepted_at=clock_timestamp()-interval '90 seconds' WHERE machine_id=$1) UPDATE machine_idle_policies SET last_activity_at=clock_timestamp()-interval '90 seconds' WHERE machine_id=$1`, c.MachineID); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.ReconcileIdle(ctx); e != nil {
+	held, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Rollback()
+	if err := idleLock(ctx, held, first); err != nil {
+		t.Fatal(err)
+	}
+	pass, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if e := s.ReconcileIdle(pass); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.ReconcileIdle(ctx); e != nil {
+	if e := s.ReconcileIdle(pass); e != nil {
 		t.Fatal(e)
 	}
 	state, e := s.GetIdlePolicy(ctx, p, execProject, c.MachineID)

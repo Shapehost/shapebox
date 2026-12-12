@@ -1,0 +1,16 @@
+## pass B: node inputs (full configuration) 2026-12-11T07:15:31Z
+shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin
+/dev/vdb xfs    /var/lib/shapebox
+ticket rc=0
+{'id': '5e49969ebf157300780a7652d3c0a877', 'pool': 'lab', 'reserved_node_id': '74042ebc2f1e380857dcfbe2ede58972', 'expires_at': '2026-12-11T08:15:31.612047Z'}
+root 600 N bytes
+total   
+-rw-r--r-- root root node-ca.pem
+-rw------- root root node.json
+-rw------- root root preflight.json
+-rw------- root root runtime-trust.json
+-rw-r--r-- root root server-ca.pem
+-rw------- root root services.json
+-rw------- root root smoke-profile.json
+-rw------- root root ticket
+/etc/shapebox-input/node.json:0 /etc/shapebox-input/preflight.json:0 /etc/shapebox-input/runtime-trust.json:0 /etc/shapebox-input/services.json:0 /etc/shapebox-input/smoke-profile.json:0 

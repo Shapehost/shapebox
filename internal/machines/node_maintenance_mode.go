@@ -33,6 +33,25 @@ const (
 	maintenanceSourceCheckpointDamage = "checkpoint_damage"
 )
 
+// NodeCapacityUnset is the reason a typed maintenance transition is refused
+// on a node without a capacity row (R8 drill 2, D6). Such a node already takes
+// no placement (admission joins node_capacities), so it has nothing to drain
+// or cordon. node-capacity-set with "maintenance": true creates the row in
+// maintenance.
+const NodeCapacityUnset = "node_capacity_unset"
+
+// NodeMaintenanceRefusal is a typed maintenance transition refusal. It keeps
+// the conflict class and names its reason.
+type NodeMaintenanceRefusal struct {
+	Reason string
+}
+
+func (e *NodeMaintenanceRefusal) Error() string {
+	return "node maintenance transition refused: " + e.Reason
+}
+
+func (e *NodeMaintenanceRefusal) Unwrap() error { return ErrConflict }
+
 // NodeMaintenanceTransition is a compare-and-set request: From must equal the
 // node's current mode. Leaving maintenance (To=active) is not a typed
 // transition; it requires current capacity evidence through the capacity
@@ -95,7 +114,7 @@ func (s *Store) SetNodeMaintenanceMode(ctx context.Context, actor, node string, 
 	}
 	var maintenance, drain bool
 	if e = tx.QueryRowContext(ctx, `SELECT maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&maintenance, &drain); errors.Is(e, sql.ErrNoRows) {
-		return out, ErrConflict
+		return out, &NodeMaintenanceRefusal{Reason: NodeCapacityUnset}
 	} else if e != nil {
 		return out, e
 	}

@@ -1,0 +1,11 @@
+drwx------ root:root /var/lib/shapebox/workspace
+drwx------ root:shapebox /var/lib/shapebox/workspace/fleet
+-rw------- root:shapebox /var/lib/shapebox/workspace/runtime-base-profile.json
+drwx------ root:shapebox /var/lib/shapebox/workspace/qualification
+[
+ {
+  "object": "/var/lib/shapebox/workspace/qualification",
+  "reason": "inventory_request_required"
+ }
+]
+[]

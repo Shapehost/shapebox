@@ -496,7 +496,7 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 	if ok {
 		current = st.Backup
 	}
-	st.Retention = s.prune(ok, current)
+	st.Retention = s.pruneRun(st.Success, current, st.KeyIdentity)
 	clock.end()
 	st.Stages = clock.stages
 	st.FinishedAt = s.now()
@@ -532,8 +532,8 @@ func sanitizeReason(err error) string {
 	return msg
 }
 
-func (s ScheduleRun) offsite(ctx context.Context, entry, name string, last *time.Time) OffsiteStatus {
-	out := OffsiteStatus{Configured: true, Result: "failed", LastSuccessAt: last}
+func (s ScheduleRun) offsite(ctx context.Context, entry, name string, last *time.Time) (out OffsiteStatus) {
+	out = OffsiteStatus{Configured: true, Result: "failed", LastSuccessAt: last}
 	h := s.Config.Offsite
 	started := time.Now()
 	defer func() { out.Millis = time.Since(started).Milliseconds() }()
@@ -803,6 +803,14 @@ func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool, c
 		kept = append(kept, a)
 	}
 	return kept, st
+}
+
+// Sealed entries cannot be matched against the custodian's keys without
+// opening them. Preserve every verified recovery point until the current
+// verified backup is covered. Incomplete attempts still rotate normally.
+func (s ScheduleRun) pruneRun(ok bool, current string, identity *KeyIdentityStatus) RetentionStatus {
+	covered := s.Config.CustodyIdentityFile == "" || (identity != nil && identity.Result == KeyIdentityExported)
+	return s.prune(ok && covered, current)
 }
 
 // prune applies at most MaxDeletionsPerRun planned deletions, logging each.

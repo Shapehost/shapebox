@@ -4,7 +4,7 @@ Coordinator source review found no blockers in single-machine API fixture PR184 
 
 A fresh local bundle was built from an exact Git archive of merged source `feb90b5823d412c81dc023ad0e3499df92e8253d`, with 3901 tracked files. All four product binaries compiled with Go 1.27.3 for Linux AMD64, CGO disabled, trimpath, no VCS injection and an empty build ID. ELF inspection confirmed AMD64 and the absence of interpreter/dynamic segments. The source file hashes were unchanged after building.
 
-Bundle directory: `/Users/cristian/.local/share/agents-cloud-android-final-feb90b5-7l4x72_d`.
+Bundle directory: `/Users/<user>/.local/share/agents-cloud-android-final-feb90b5-7l4x72_d`.
 
 | Artifact | SHA-256 |
 | --- | --- |

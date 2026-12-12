@@ -472,9 +472,22 @@ func readTeardownPlan(path string) (Plan, error) {
 	return ParsePlan(b)
 }
 
+// labM0CgroupRoot is not a product name. It is the cgroup parent of the M0
+// lab tools (scripts/lab/boot_timing.py, boot_smoke.py, checkpoint_smoke.py
+// and checkpoint_cycles.py), which run jailed Firecracker VMs in its
+// children on a lab host that may also carry a product install
+// (docs/runbooks/m0-baseline-measurement-tools.md). The drain verifier walks
+// it so that forwarding recovery is refused while such a VM runs. The
+// product never creates or removes it; it is renamed together with those
+// lab scripts (docs/design/rename-shapebox.md, R8 notes).
+const labM0CgroupRoot = "/sys/fs/cgroup/agents-cloud-m0"
+
 // forwardingCgroupRoots are the runtime cgroup roots the drain verifier walks
-// (forwardingRuntimeResidue).
-var forwardingCgroupRoots = []string{hostruntime.DelegatedCgroupRoot, "/sys/fs/cgroup/agents-cloud-m0", "/sys/fs/cgroup/agents-cloud-helper-smoke", "/sys/fs/cgroup/agents-cloud-helper-persistent"}
+// (forwardingRuntimeResidue): the helper's delegated root and the lab tools'
+// M0 root. The two pre-service helper roots (helper-smoke and
+// helper-persistent beside the M0 root) are gone: no build that can be
+// installed creates them (the rename release is a fresh reinstall, Q3).
+var forwardingCgroupRoots = []string{hostruntime.DelegatedCgroupRoot, labM0CgroupRoot}
 
 // TeardownCgroupRoots returns a copy of the runtime cgroup roots the drain
 // verifier walks, for the frozen-layout check of the historical lab teardown

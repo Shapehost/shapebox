@@ -22,7 +22,7 @@ func TestForwardingDrainCheckpointHistoryCannotBeSkippedByName(t *testing.T) {
 	for _, family := range []string{"ordinary-resume-cleanups", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-network", "checkpoint-collections"} {
 		for _, mode := range []string{"empty", "partial", "symlink", "payload", "foreign_completion"} {
 			t.Run(family+"/"+mode, func(t *testing.T) {
-				root, e := os.MkdirTemp("/run", "agents-cloud-checkpoint-drain-")
+				root, e := os.MkdirTemp("/run", "shapebox-checkpoint-drain-")
 				if e != nil {
 					t.Fatal(e)
 				}

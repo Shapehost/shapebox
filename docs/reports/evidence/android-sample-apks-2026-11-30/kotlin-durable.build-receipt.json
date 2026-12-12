@@ -28,27 +28,27 @@
   "kotlin_version": "2.4.21",
   "min_api": 26,
   "runtime_inputs_sha256": {
-    "/Users/cristian/Library/Android/sdk/platforms/android-34/android.jar": "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad",
-    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/lib/d8.jar": "a26ee56252adcff6752c379ae255a0ad538ebec60189e078ec6855487107637d",
-    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/lib/apksigner.jar": "2defad215d7ff52968a409cde528cdaef7918b115e276b8e3378ca7a178e4180",
-    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/source.properties": "fbd87c8567afbc6dc78e140097fcde234f4a61fa7065e85081d43e442ccd3d24",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/lib/modules": "bf4cd2bc7f1b80595f62ab9b33cfb58242d43cd111a49a16a568ab0d29a7772a",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/release": "d68c3995604bcac4e0386781fdfb8ee268ab7369cd167dca84edad3f88dd8c04",
-    "/Users/cristian/Library/Android/sdk/ndk/27.1.12297006/source.properties": "e9b907b9c90bc2f0aaa87049580cc0c3ee0bb6aff50b58e4d1a8876ba3aeb026",
-    "/Users/cristian/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/include/jni.h": "5df9074457c041b372f2c68ff646d6e8600cd673a223885e8df21c44c94ec667",
-    "/Users/cristian/.local/share/kotlinc-2.4.21/kotlinc/lib/kotlin-compiler.jar": "dc96436fac5160a39a071f3b82d7683f2912bbbf19fe7e26be66533c045a824e",
-    "/Users/cristian/.local/share/kotlinc-2.4.21/kotlinc/lib/kotlin-stdlib.jar": "bd8250210584cb659847dce9cda660f8e9906e5def7fbebcea93dc6dcb6a88a3",
-    "/Users/cristian/.local/share/kotlinc-2.4.21/kotlinc/build.txt": "075a589a01b14d0b837a87bc735a66d6d9d7cd1507743c9b76741b379f4256b2"
+    "/Users/<user>/Library/Android/sdk/platforms/android-34/android.jar": "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad",
+    "/Users/<user>/Library/Android/sdk/build-tools/37.0.0/lib/d8.jar": "a26ee56252adcff6752c379ae255a0ad538ebec60189e078ec6855487107637d",
+    "/Users/<user>/Library/Android/sdk/build-tools/37.0.0/lib/apksigner.jar": "2defad215d7ff52968a409cde528cdaef7918b115e276b8e3378ca7a178e4180",
+    "/Users/<user>/Library/Android/sdk/build-tools/37.0.0/source.properties": "fbd87c8567afbc6dc78e140097fcde234f4a61fa7065e85081d43e442ccd3d24",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/lib/modules": "bf4cd2bc7f1b80595f62ab9b33cfb58242d43cd111a49a16a568ab0d29a7772a",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/release": "d68c3995604bcac4e0386781fdfb8ee268ab7369cd167dca84edad3f88dd8c04",
+    "/Users/<user>/Library/Android/sdk/ndk/27.1.12297006/source.properties": "e9b907b9c90bc2f0aaa87049580cc0c3ee0bb6aff50b58e4d1a8876ba3aeb026",
+    "/Users/<user>/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/include/jni.h": "5df9074457c041b372f2c68ff646d6e8600cd673a223885e8df21c44c94ec667",
+    "/Users/<user>/.local/share/kotlinc-2.4.21/kotlinc/lib/kotlin-compiler.jar": "dc96436fac5160a39a071f3b82d7683f2912bbbf19fe7e26be66533c045a824e",
+    "/Users/<user>/.local/share/kotlinc-2.4.21/kotlinc/lib/kotlin-stdlib.jar": "bd8250210584cb659847dce9cda660f8e9906e5def7fbebcea93dc6dcb6a88a3",
+    "/Users/<user>/.local/share/kotlinc-2.4.21/kotlinc/build.txt": "075a589a01b14d0b837a87bc735a66d6d9d7cd1507743c9b76741b379f4256b2"
   },
   "tool_sha256": {
-    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/aapt2": "13a206c0b022ba3b92f21b6f142f3a4b2d0f3bb1ac0bddfa820ee2c6b00c4c99",
-    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/d8": "b773a721be3d4988dea9660815a9e441b76100e5b0f5c72b5893cfadadc76c6f",
-    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/zipalign": "6d99a9d16c7116850414910b04cffd5ba3aaff86db7a6346179d678abe6d25d1",
-    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/apksigner": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/bin/java": "de7045580bdfc8281d64f5db2b32b8c2eb07c1327803cea08abed826f2661216",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/bin/javac": "9bf49c1393c540a4d8ae868aec5f7a2f4d438b89e78c4403db39af0130fb2c21",
-    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/bin/keytool": "95db9d329b3672dc751d91f21d606ba66f34a8fcb6ccce284c62de067ba1936b",
-    "/Users/cristian/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang": "fbe84dfae24c22167b678d074d12b1786b7e6750d5087e417abdb8a73752f00d",
-    "/Users/cristian/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip": "b84d153da8cff8686f1808e1ceb6a54000c26efe10cfc4a8185cf3a0b5ff0cfb"
+    "/Users/<user>/Library/Android/sdk/build-tools/37.0.0/aapt2": "13a206c0b022ba3b92f21b6f142f3a4b2d0f3bb1ac0bddfa820ee2c6b00c4c99",
+    "/Users/<user>/Library/Android/sdk/build-tools/37.0.0/d8": "b773a721be3d4988dea9660815a9e441b76100e5b0f5c72b5893cfadadc76c6f",
+    "/Users/<user>/Library/Android/sdk/build-tools/37.0.0/zipalign": "6d99a9d16c7116850414910b04cffd5ba3aaff86db7a6346179d678abe6d25d1",
+    "/Users/<user>/Library/Android/sdk/build-tools/37.0.0/apksigner": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/bin/java": "de7045580bdfc8281d64f5db2b32b8c2eb07c1327803cea08abed826f2661216",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/bin/javac": "9bf49c1393c540a4d8ae868aec5f7a2f4d438b89e78c4403db39af0130fb2c21",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/bin/keytool": "95db9d329b3672dc751d91f21d606ba66f34a8fcb6ccce284c62de067ba1936b",
+    "/Users/<user>/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang": "fbe84dfae24c22167b678d074d12b1786b7e6750d5087e417abdb8a73752f00d",
+    "/Users/<user>/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip": "b84d153da8cff8686f1808e1ceb6a54000c26efe10cfc4a8185cf3a0b5ff0cfb"
   }
 }

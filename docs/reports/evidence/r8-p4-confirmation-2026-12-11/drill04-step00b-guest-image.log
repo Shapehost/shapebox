@@ -1,0 +1,20 @@
+## guest image build 2026-12-11T15:41:28Z
+e2fsck 1.47.0 (5-Feb-2023)
+e2fsck 1.47.0 (5-Feb-2023)
+6c437a4eea75782d504504338ed7bc57aee201a099f3f6b3a2c958db13c684dc  linux-root.ext4
+93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17  linux-data.ext4
+GUEST_IMAGE_OK
+9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61  firecracker
+86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33  jailer
+93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17  linux-data.ext4
+6c437a4eea75782d504504338ed7bc57aee201a099f3f6b3a2c958db13c684dc  linux-root.ext4
+e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2  vmlinux
+total 316724
+drwxr-xr-x 2 root root        100 Dec 11 15:41 .
+drwx------ 3 root root         26 Dec 11 15:41 ..
+-rwxr-xr-x 1 root root    3527104 Dec 11 15:41 firecracker
+-rwxr-xr-x 1 root root    2181256 Dec 11 15:41 jailer
+-r--r--r-- 1 root root 1073741824 Dec 11 15:41 linux-data.ext4
+-r--r--r-- 1 root root 2147483648 Dec 11 15:41 linux-root.ext4
+-rw-r--r-- 1 root root   44279576 Dec 11 15:41 vmlinux
+INPUTS_DONE

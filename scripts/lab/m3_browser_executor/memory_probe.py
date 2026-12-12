@@ -34,7 +34,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LAB = HERE.parent
-DOCKER = '/Users/cristian/.local/bin/docker'
+DOCKER = os.path.expanduser('~/.local/bin/docker')  # the supported Mac's Docker client
 CAP_MIB = 768
 BUDGET_MIB = 600  # measured 383-484 MiB on 18 November 2026; see the runbook
 KILL_STAGE = 'desktop_control'

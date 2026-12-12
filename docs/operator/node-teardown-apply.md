@@ -27,7 +27,19 @@ to a **drained** failed installation:
 
 What T3 does not do: purge archived bytes (T6), remove kernel objects (T4 and T7),
 remove the `shapebox` account (Q3, retained), touch the runtime workspace (retained
-under Q1), or call the control plane (T5).
+under Q1, including the empty qualification lane of a never-enrolled install, see
+[plan](node-teardown-plan.md#a-never-enrolled-install-whose-helper-started), and the
+history of a node that qualified or ran machines, see
+[plan](node-teardown-plan.md#a-node-that-qualified-or-ran-machines)), or call
+the control plane (T5). Teardown does not touch the control plane: for an enrolled
+node that will not return, revoke its identity afterwards
+([nodes](nodes.md#revocation)).
+
+After apply the host can be installed again in place: the install journal and every
+installation path are archived, so a fresh `service-plan` + `service-apply` no
+longer answers `split service installation requires explicit recovery`. That
+install re-runs the drain verifier on the retained workspace before it installs
+over it, and enrolls with a new ticket.
 
 ## 1. Before you start
 
@@ -36,17 +48,30 @@ under Q1), or call the control plane (T5).
    never redeemed its ticket (`"enrollment": "never_enrolled"` in the plan), cancel
    the ticket instead: `shapebox user enrollment-ticket-cancel --reason withdrawn`
    ([nodes](nodes.md)).
+   You need not stop the node and helper units first: apply stops them. But apply
+   refuses any difference from the reviewed plan (`plan_changed`), and a serving
+   node agent keeps writing its state directory, so either stop both units before
+   the plan or let a failing unit reach `failed`, and start neither between plan
+   and apply. In the [R8 drill](../reports/r8-fresh-install-drill-2026-12-10.md) a
+   plan made with the node unit `failed` and the helper still active applied
+   cleanly.
 2. Write the decision record as a root-owned file, not group- or world-writable,
    with no symlink on its path:
 
 ```json
-{"version": 1, "kind": "agents-cloud-node-teardown-decision", "use": "lab_drill",
+{"version": 1, "kind": "shapebox-node-teardown-decision", "use": "lab_drill",
  "hostname": "lab02-node", "machine_id_hash": "<64 hex, as in the plan host block>",
  "install_plan_sha256": "<install plan digest>",
  "enrollment": "enrolled", "node_id": "<node id>",
  "workload_teardown": "typed_teardown_completed",
  "reason": "…", "decided_by": "…", "reference": "…"}
 ```
+
+   On a node that ran machines, `typed_teardown_completed` is checked on disk: the
+   plan refuses each owner that is not a completed machine delete with
+   `owner_not_deleted`. A machine that is only stopped keeps its disks; delete it
+   with the typed command, or write `"workload_teardown": "loss_accepted"` to
+   retain it as it is.
 
    For a never-enrolled install, set `"enrollment": "never_enrolled"` and replace
    `node_id` and `workload_teardown` with `"ticket_id"`, `"reserved_node_id"` and
@@ -85,8 +110,13 @@ What apply refuses, before it changes anything:
 - a `--confirm` that is not the plan's hostname (`confirmation_mismatch`), or a
   decision record or install plan that is not the one the plan binds
   (`plan_input_mismatch`);
-- another machine, `DATA` filesystem, mount or hostname, or a reboot when the plan
-  rolls back forwarding (`host_changed`);
+- another machine, `DATA` filesystem or hostname, another mount in the plan's boot,
+  or a reboot when the plan rolls back forwarding (`host_changed`, with the field
+  as its path; [host identity across a reboot](node-teardown-plan.md#host-identity-across-a-reboot)).
+  A first run after a reboot is refused with `plan_changed`, because the plan binds
+  its boot and mount ID: plan again. A run that resumes a committed journal after
+  a reboot (a crash or power loss during apply) continues when the `DATA`
+  filesystem is the same and the plan has no forwarding rollback;
 - **any** difference between the plan re-derived now and the reviewed file
   (`plan_changed`), for example a new file, a swapped inode or changed bytes. A unit
   that is still restarting can change its state directory. Wait until it stays

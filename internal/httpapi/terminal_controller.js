@@ -86,6 +86,7 @@
         // A lost create response retains this immutable idempotency key. Only an
         // explicit user retry repeats it, including after disconnect.
         let created = await this.api.create(pending.project, pending.machine, pending.spec, pending.key);
+        if (generation !== this.generation || this.disposed) return false;
         if (created.status === "resuming") {
           this.state("connecting", "Waking from the saved checkpoint…");
           if (typeof this.api.waitRunning !== "function") throw Error("wake_pending");

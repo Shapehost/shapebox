@@ -134,7 +134,7 @@ func newUnpinnedFixture(t *testing.T) *unpinnedFixture {
 	if e := os.Chmod(base, 0755); e != nil {
 		t.Fatal(e)
 	}
-	for _, d := range []string{"cg", "legacy", "netns", "helper"} {
+	for _, d := range []string{"cg", "netns", "helper"} {
 		if e := os.Mkdir(filepath.Join(base, d), 0755); e != nil {
 			t.Fatal(e)
 		}
@@ -181,7 +181,7 @@ func newUnpinnedFixture(t *testing.T) *unpinnedFixture {
 		t.Fatal(e)
 	}
 	f.h = &unpinnedHost{t: t, id: id, nsPath: nsPath, outer: &poolLink{Name: "acpo" + id[:10], Index: 7, Alias: "shapebox:" + id}, table: 5, nsLinks: []string{"lo", "acpi" + id[:10], "tap0"}, nsTable: true}
-	f.k = unpinnedKernel{exec: f.h.exec, cgroupRoot: filepath.Join(base, "cg"), legacyCgroupRoot: filepath.Join(base, "legacy"), netnsDir: filepath.Join(base, "netns"),
+	f.k = unpinnedKernel{exec: f.h.exec, cgroupRoot: filepath.Join(base, "cg"), netnsDir: filepath.Join(base, "netns"),
 		namespace: func(_ context.Context, file *os.File, identity ObjectIdentity, name string) error {
 			f.h.namespaceCalls++
 			if f.h.namespaceRefusesAt != 0 && f.h.namespaceCalls >= f.h.namespaceRefusesAt {
@@ -288,11 +288,6 @@ func TestN3UnpinnedKernelRefusals(t *testing.T) {
 		}},
 		{"unknown-kind", func(_ *testing.T, f *unpinnedFixture) { f.a.Kind = "other" }},
 		{"kernel-with-evidence", func(_ *testing.T, f *unpinnedFixture) { f.a.Evidence = &UnpinnedCreateEvidence{} }},
-		{"legacy-cgroup", func(t *testing.T, f *unpinnedFixture) {
-			if e := os.Mkdir(filepath.Join(f.k.legacyCgroupRoot, f.id), 0755); e != nil {
-				t.Fatal(e)
-			}
-		}},
 		{"cgroup-task", func(t *testing.T, f *unpinnedFixture) {
 			if e := os.WriteFile(filepath.Join(f.cgPath, "cgroup.procs"), []byte("1\n"), 0644); e != nil {
 				t.Fatal(e)

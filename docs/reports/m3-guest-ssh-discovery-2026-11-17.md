@@ -35,6 +35,6 @@ end-to-end TLS and the ordinary-user M3 workflow remain unverified.
 
 [Sanitized observations and original receipt hashes](evidence/m3-guest-ssh-discovery/result.json)
 bind this report to retained local evidence under
-`/Users/cristian/.local/share/agents-cloud-tools/m3-guest-readonly-discovery-20261117`
+`/Users/<user>/.local/share/agents-cloud-tools/m3-guest-readonly-discovery-20261117`
 and `m3-guest-ssh-socket-discovery-20261117`. These are read-only observations, not
 an application-health or workload-acceptance report.

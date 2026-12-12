@@ -3,7 +3,7 @@
   "qga_pid": 71068,
   "outcome": "failed_before_backup_creation",
   "reason": "root_filesystem_below_5_GiB_free_gate",
-  "original_local_receipt_directory": "/Users/cristian/.local/share/agents-cloud-tools/retained-13345-backup-x8w08ixn",
+  "original_local_receipt_directory": "/Users/<user>/.local/share/agents-cloud-tools/retained-13345-backup-x8w08ixn",
   "original_sanitized_observation_bytes": 0,
   "failure_retained_separately": true
 }

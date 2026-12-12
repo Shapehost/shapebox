@@ -58,7 +58,7 @@ const DESKTOP_SESSION_MS=30*60*1000;
 const liveTickets=d=>{const now=Date.now();for(const [t,until] of d.tickets)if(until<=now)d.tickets.delete(t);return d.tickets.size;};
 const liveSessions=filter=>[...desktops.values()].filter(d=>d.expires>Date.now()&&filter(d)).length;
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const roleOf=req=>{const m=/__Host-agents-cloud=([a-z]+)/.exec(req.headers.cookie||'');return m&&cfg.users[m[1]]?m[1]:null;};
+const roleOf=req=>{const m=/__Host-shapebox=([a-z]+)/.exec(req.headers.cookie||'');return m&&cfg.users[m[1]]?m[1]:null;};
 const json=(res,status,value)=>{res.statusCode=status;res.setHeader('content-type','application/json');res.end(JSON.stringify(value));};
 const types={'.js':'text/javascript; charset=utf-8','.css':'text/css','.html':'text/html; charset=utf-8','.json':'application/json'};
 const stored=new Map([[cfg.file_name,Buffer.from(cfg.file_hex,'hex')]]);
@@ -243,11 +243,11 @@ const server=https.createServer({key:readFileSync(keyFile),cert:readFileSync(cer
 server.on('upgrade',(req,socket)=>{
  socket.on('error',()=>{});const role=roleOf(req);const path=new URL(req.url,'https://x').pathname;
  let m=/^\/v1\/projects\/([0-9a-f]{32})\/machines\/([0-9a-f]{32})\/terminals\/([0-9a-f]{32})\/attach$/.exec(path);
- if(m){if(role!=='operator'||!terminals.has(m[3]))return refuse(socket,403);return terminalSocket(wsAccept(req,socket,'agents-cloud-terminal-v1'),terminals.get(m[3]));}
+ if(m){if(role!=='operator'||!terminals.has(m[3]))return refuse(socket,403);return terminalSocket(wsAccept(req,socket,'shapebox-terminal-v1'),terminals.get(m[3]));}
  m=/^\/v1\/projects\/([0-9a-f]{32})\/machines\/([0-9a-f]{32})\/desktops\/([0-9a-f]{32})\/attach$/.exec(path);
- if(m){if(!role||!member(role,m[1])||!desktops.has(m[3]))return refuse(socket,403);if(D.view_upgrade_status&&desktops.get(m[3]).mode==='view')return refuse(socket,D.view_upgrade_status);return desktopSocket(wsAccept(req,socket,'agents-cloud-desktop-v1'),desktops.get(m[3]),role);}
+ if(m){if(!role||!member(role,m[1])||!desktops.has(m[3]))return refuse(socket,403);if(D.view_upgrade_status&&desktops.get(m[3]).mode==='view')return refuse(socket,D.view_upgrade_status);return desktopSocket(wsAccept(req,socket,'shapebox-desktop-v1'),desktops.get(m[3]),role);}
  m=/^\/v1\/projects\/([0-9a-f]{32})\/machines\/([0-9a-f]{32})\/file-transfers\/([0-9a-f]{32})\/stream$/.exec(path);
- if(m){if(role!=='operator')return refuse(socket,403);const r=transfers.get(m[3]);const ws=wsAccept(req,socket,'agents-cloud-file-stream-v2');let first=true,parts=[],acc=Buffer.alloc(0);
+ if(m){if(role!=='operator')return refuse(socket,403);const r=transfers.get(m[3]);const ws=wsAccept(req,socket,'shapebox-file-stream-v2');let first=true,parts=[],acc=Buffer.alloc(0);
   const meta=v=>{const b=Buffer.from(JSON.stringify(v));const out=Buffer.alloc(b.length+4);out.writeUInt32BE(b.length);b.copy(out,4);return out;};
   const receipt=state=>({version:2,transfer_id:r.id,command_sha256:r.descriptor.command_sha256,descriptor_sha256:sha(Buffer.from(JSON.stringify({version:2,transfer_id:r.id,command_sha256:r.descriptor.command_sha256,size:r.descriptor.size,content_sha256:r.descriptor.content_sha256}))),state,completed_at:new Date().toISOString()});
   const fr=(offset,bytes=Buffer.alloc(0))=>{const h=Buffer.alloc(12);h.writeBigUInt64BE(BigInt(offset));h.writeUInt32BE(bytes.length,8);return Buffer.concat([h,bytes]);};

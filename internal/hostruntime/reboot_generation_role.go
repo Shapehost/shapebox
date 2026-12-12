@@ -24,7 +24,18 @@ func (g RecoveryGraph) validGenerationRole() bool {
 	if g.Version == 1 {
 		return g.GenerationWorkspaceRole == "" && g.QualifiedGeneration == nil && g.FleetProfileSHA256 == ""
 	}
-	return g.Version == 2 && g.GenerationWorkspaceRole == RecoveryQualificationLane && g.OldProfileSHA256 == "" && g.QualifiedGeneration != nil && len(g.QualificationDirectories) == 3 && qualifiedLaneBinding(g.FleetProfile, *g.QualifiedGeneration, g.QualificationDirectories[0])
+	return g.Version == 2 && g.GenerationWorkspaceRole == RecoveryQualificationLane && g.OldProfileSHA256 == "" && g.QualifiedGeneration != nil && len(g.QualificationDirectories) == 3 && g.registeredLaneBinding()
+}
+
+// The graph uses the registration boot's device. The generation remains
+// in the old boot. wellFormed verifies the two UUIDs and the registration
+// device, and boundTo binds this graph to that root.
+func (g RecoveryGraph) registeredLaneBinding() bool {
+	d := g.QualificationDirectories[0]
+	if g.QualifiedGeneration.WorkspaceFilesystemUUID != "" && d.Identity.Device == g.FleetDirectory.Identity.Device {
+		d.Identity.Device = g.QualifiedGeneration.WorkspaceDevice
+	}
+	return qualifiedLaneBinding(g.FleetProfile, *g.QualifiedGeneration, d)
 }
 func qualifiedLaneBinding(base Profile, generation HostGeneration, directory RecoveryRootComponent) bool {
 	lane := qualificationLaneProfile(base)

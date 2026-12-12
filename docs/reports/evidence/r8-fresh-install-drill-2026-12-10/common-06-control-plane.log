@@ -1,0 +1,36 @@
+## step 3 control plane 2026-12-11T07:13:57Z
+apt postgresql-16 rc=0
+16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
+Creating group 'shapebox-cp' with GID 61003.
+Creating user 'shapebox-cp' (Shapebox control plane) with UID 61003 and GID 61003.
+uid=61003(shapebox-cp) gid=61003(shapebox-cp) groups=61003(shapebox-cp)
+shapebox-cp:x:61003:61003:Shapebox control plane:/nonexistent:/usr/sbin/nologin
+shapebox_cp
+shapebox_owner
+shapebox|shapebox_owner
+## node-ca-init
+Node issuer created; distribute only ca.pem through a trusted channel.
+rc=0
+total   
+-rw------- shapebox-cp shapebox-cp ca-key.pem
+-rw------- shapebox-cp shapebox-cp ca.pem
+subject=CN = Shapebox node CA
+notAfter=Dec 11 07:13:58 2029 GMT
+## execution-key-init
+rc=0
+{"public_key":"04JSQXT3REoo1wVGoKf_6N88Z
+## db migrate
+{"migrated_version":98,"runtime_role":"shapebox_cp","security_floor":0,"security_floor_raised":false}
+rc=0
+## unit
+systemd-analyze verify rc=0
+Created symlink /etc/systemd/system/multi-user.target.wants/shapebox-control-plane.service → /etc/systemd/system/shapebox-control-plane.service.
+NRestarts=0
+User=shapebox-cp
+Description=Shapebox control plane
+ActiveState=active
+Started shapebox-control-plane.service - Shapebox control plane.
+Shapebox control plane is serving
+## metrics
+238
+0

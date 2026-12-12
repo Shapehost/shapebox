@@ -2,9 +2,14 @@
 
 package hostruntime
 
-import "context"
+import (
+	"context"
+	"os"
+)
 
-func publicationImportPairAbsent(Profile, PublicationRestoreSpec) error { return ErrInvalid }
-func removePublicationImportPair(context.Context, Profile, PublicationRestoreSpec) error {
+func publicationImportPairAbsentAt(*os.File, Profile, PublicationRestoreSpec) error {
+	return ErrInvalid
+}
+func removePublicationImportPair(context.Context, *os.File, Profile, PublicationRestoreSpec) error {
 	return ErrInvalid
 }

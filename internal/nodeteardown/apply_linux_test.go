@@ -41,11 +41,12 @@ type applyFixture struct {
 type applyOptions struct {
 	intentOnly bool
 	forwarding bool
+	workspace  bool
 }
 
 func newApplyFixture(t *testing.T, o applyOptions) *applyFixture {
 	t.Helper()
-	f := &applyFixture{fixture: newFixture(t, fixtureOptions{enable: !o.intentOnly, forwarding: o.forwarding})}
+	f := &applyFixture{fixture: newFixture(t, fixtureOptions{enable: !o.intentOnly, forwarding: o.forwarding, workspace: o.workspace})}
 	if o.intentOnly {
 		f.intent()
 	} else {
@@ -400,12 +401,12 @@ func TestApplyRefusals(t *testing.T) {
 			f.env.Lock = func(string) (io.Closer, error) { return nil, errors.New("busy") }
 		}, RefusalInstallerLockBusy},
 		"changed machine": {func(f *applyFixture, in *ApplyInput) {
-			f.facts(func(h *HostFacts) { h.MachineIDHash = strings.Repeat("e", 64) })
+			f.facts(func(h *liveHost) { h.MachineIDHash = strings.Repeat("e", 64) })
 		}, RefusalHostChanged},
-		"changed host":  {func(f *applyFixture, in *ApplyInput) { f.facts(func(h *HostFacts) { h.Hostname = "td-other" }) }, RefusalHostChanged},
-		"changed mount": {func(f *applyFixture, in *ApplyInput) { f.facts(func(h *HostFacts) { h.MountID = "43" }) }, RefusalHostChanged},
+		"changed host":  {func(f *applyFixture, in *ApplyInput) { f.facts(func(h *liveHost) { h.Hostname = "td-other" }) }, RefusalHostChanged},
+		"changed mount": {func(f *applyFixture, in *ApplyInput) { f.facts(func(h *liveHost) { h.MountID = "43" }) }, RefusalHostChanged},
 		"rebooted": {func(f *applyFixture, in *ApplyInput) {
-			f.facts(func(h *HostFacts) { h.BootID = "11111111-89ab-cdef-0123-456789abcdef" })
+			f.facts(func(h *liveHost) { h.BootID = "11111111-89ab-cdef-0123-456789abcdef" })
 		}, RefusalHostChanged},
 		"file added after plan": {func(f *applyFixture, in *ApplyInput) {
 			f.write(serviceinstall.TeardownConfigRoot+"/planted", []byte("x"), 0600, 0, 0)
@@ -443,11 +444,7 @@ func TestApplyRefusals(t *testing.T) {
 	}
 }
 
-func (f *applyFixture) facts(edit func(*HostFacts)) {
-	h := HostFacts{MachineIDHash: fxMachine, BootID: fxBoot, Hostname: "td-host", MountID: "42"}
-	edit(&h)
-	f.env.Facts = func(context.Context, serviceinstall.Plan) (HostFacts, error) { return h, nil }
-}
+func (f *applyFixture) facts(edit func(*liveHost)) { f.live(edit) }
 
 // The CP interlock: no decision → cp_unbound; any use but the lab drill is
 // refused when the record is decoded (Q4); a record for another host, plan
@@ -487,7 +484,7 @@ func TestApplyDecisionInterlock(t *testing.T) {
 		}
 	}
 	for name, raw := range map[string]string{
-		"unknown field": `{"version":1,"kind":"agents-cloud-node-teardown-decision","use":"lab_drill","extra":1}`,
+		"unknown field": `{"version":1,"kind":"shapebox-node-teardown-decision","use":"lab_drill","extra":1}`,
 		"trailing":      string(mustJSON(f.decision)) + "{}",
 		"no reason":     strings.Replace(string(mustJSON(f.decision)), `"reason":"lab drill of a deliberately failed install"`, `"reason":""`, 1),
 		"bad workload":  strings.Replace(string(mustJSON(f.decision)), WorkloadTeardownCompleted, "skipped", 1),

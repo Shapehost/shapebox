@@ -1,0 +1,140 @@
+## pass A2: account, ticket, minimal service-install inputs 2026-12-11T07:14:26Z
+useradd warning: shapebox's uid 61002 outside of the UID_MIN 1000 and UID_MAX 60000 range.
+shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin
+ticket rc=0
+{'id': '50cf1e0433cf0367f57db35eef6a1cdb', 'pool': 'lab', 'reserved_node_id': '9c9b3047820e64a22e028c9cdd1cf9ea', 'expires_at': '2026-12-11T07:24:26.371667Z'}
+## preflight
+      "code": "storage.reflink_unverified",
+      "status": "Observed",
+      "code": "qualification.pending",
+      "status": "Observed",
+  "status": "PreflightPassed",
+rc=0
+## service-plan
+{
+  "version": 1,
+  "created_at": "2026-12-11T07:14:26.503793372Z",
+  "config": {
+    "installer": {
+      "enable_service": true,
+      "data_dir": "/var/lib/shapebox",
+      "artifacts": [
+        {
+          "kind": "node-agent",
+          "path": "/opt/shapebox-input/node-agent",
+          "sha256": "097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c"
+        }
+      ],
+      "min_memory_bytes": 1073741824,
+      "min_disk_bytes": 4294967296,
+      "node_config_file": "/etc/shapebox-input/node.json"
+    },
+    "helper_preflight_file": "/etc/shapebox-input/preflight.json"
+  },
+  "snapshot": {
+    "machine_id_hash": "902c974290f6350f2bb8476800902a6fcb23cd769aabdb37880646cca96b68f1",
+    "os_id": "ubuntu",
+    "os_version": "24.04",
+    "architecture": "amd64",
+    "kernel": "6.8.0-155-generic",
+    "data_dir": "/var/lib/shapebox",
+    "filesystem": "xfs",
+    "mount_id": "59",
+    "data_device": 64784,
+    "data_inode": 128,
+    "memory_total_bytes": 12540751872,
+    "memory_available_bytes": 11893673984,
+    "disk_available_bytes": 41703280640,
+    "cpu_virtualization": true,
+    "kvm_accessible": true,
+    "cgroup_controllers": [
+      "cpu",
+      "cpuset",
+      "hugetlb",
+      "io",
+      "memory",
+      "misc",
+      "pids",
+      "rdma"
+    ],
+    "systemd": true,
+    "clock_synchronized": true,
+    "reboot_required": false,
+    "artifacts": [
+      {
+        "kind": "node-agent",
+        "path": "/opt/shapebox-input/node-agent",
+        "sha256": "097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c",
+        "size_bytes": 32472216
+      }
+    ],
+    "findings": [
+      {
+        "code": "storage.reflink_unverified",
+        "status": "Observed",
+        "detail": "Read-only inspection does not prove reflink or full-copy behavior"
+      },
+      {
+        "code": "qualification.pending",
+        "status": "Observed",
+        "detail": "No VM boot, isolation, network, installation or Ready-state qualification performed"
+      }
+    ],
+    "status": "PreflightPassed",
+    "observed_at": "2026-12-11T07:14:26.483338899Z"
+  },
+  "agent": {
+    "kind": "node-agent",
+    "path": "/opt/shapebox-input/node-agent",
+    "sha256": "097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c"
+  },
+  "node_config": {
+    "path": "/etc/shapebox-input/node.json",
+    "sha256": "55694e03c7d2cac3432f7fdf002142dbb2d5d251ef9ac19ede54e47316b605aa"
+  },
+  "server_ca": {
+    "path": "/etc/shapebox-input/server-ca.pem",
+    "sha256": "ad80254c7a1276ce28b4a029ab9ba89f122057b3796f0b74dd8800e148355fe1"
+  },
+  "node_ca": {
+    "path": "/etc/shapebox-input/node-ca.pem",
+    "sha256": "ca5ee5e4825f66cd52a45e7bf7c94e2d59efe4ec6a3ed029e5642a51d03ba69c"
+  },
+  "helper_preflight": {
+    "path": "/etc/shapebox-input/preflight.json",
+    "sha256": "f5e1213002394e915f62f9c4671183ac603f4b7e7d347c85be0c464a52e6b7f1"
+  },
+  "account": {
+    "name": "shapebox",
+    "uid": 61002,
+    "gid": 61002,
+    "home": "/nonexistent",
+    "shell": "/usr/sbin/nologin"
+  },
+  "node_unit": "[Unit]\nDescription=Shapebox unprivileged inventory agent\nAfter=network-online.target shapebox-helper.service\nWants=network-online.target\nRequires=shapebox-helper.service\nStartLimitIntervalSec=300\nStartLimitBurst=5\n[Service]\nType=simple\nUser=61002\nGroup=61002\nExecStart=/opt
+  "helper_unit": "[Unit]\nDescription=Shapebox privileged local helper\nAfter=local-fs.target\nStartLimitIntervalSec=300\nStartLimitBurst=5\n[Service]\nType=notify\nNotifyAccess=main\nDelegate=cpu memory pids\nUser=root\nGroup=61002\nExecStart=/opt/shapebox-services/releases/097be551e0a721fcd1290611
+  "proposed_actions": [
+    "Require pre-provisioned shapebox UID/GID61002 with /usr/sbin/nologin and /nonexistent home; do not create accounts.",
+    "Write fresh-only durable intent and completion receipt under /var/lib/shapebox/service-install; interrupted intent requires explicit recovery.",
+    "Install pinned node-agent at /opt/shapebox-services/releases/097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c/node-agent.",
+    "Store root-private node.json, ticket, server-ca.pem, node-ca.pem, helper.json and preflight.json under /etc/shapebox-services; optional smoke-profile.json; rewrite helper node-agent artifact to installed pin and NodeConfigFile to installed node.json; other operator artifact paths must remain av
+    "Create UID61002 private state /var/lib/shapebox/service-agent and bind into node service at /var/lib/shapebox-node; retain DATA permissions; explicitly create reserved empty root0700 bind target /var/lib/shapebox-node and record its inode.",
+    "Install and verify /etc/systemd/system/shapebox-node.service and shapebox-helper.service; reject foreign units and drop-ins.",
+    "Reload systemd, start helper then node; boot enablement=true. Service health is not enrollment or Ready proof."
+  ],
+  "plan_sha256": "cd7bfbc0a35311cac88b030842316674b09b71afaa8637d09626f66174480a57"
+}
+rc=0
+old-name count in plan: 0
+## service-apply
+service not verified active under owned unit
+service-apply rc=1
+active activating 
+      2 node agent failed: openat2 /var/lib/shapebox-node/lock: function not implemented
+total   
+drwx------ root root .
+drwxr-xr-x root root ..
+drwx------ root root artifacts
+drwx------ root root images
+drwx------ shapebox shapebox service-agent
+drwx------ root root service-install

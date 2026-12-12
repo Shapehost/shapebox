@@ -26,8 +26,8 @@ The builder uses installed SDK platform/build-tools 34 and JDK 17 without depend
 
 ```sh
 python3 scripts/lab/build_android_counter_apk.py \
-  --sdk /Users/cristian/Library/Android/sdk \
-  --jdk /Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10 \
+  --sdk $HOME/Library/Android/sdk \
+  --jdk $HOME/.local/share/mise/installs/java/temurin-17.0.19+10 \
   --output <new-private-output-directory>
 python3 -m unittest discover -s scripts/lab -p test_android_counter_contract.py -v
 ```

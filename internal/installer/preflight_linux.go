@@ -4,6 +4,7 @@ package installer
 
 import (
 	"errors"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"os"
 	"syscall"
 )
@@ -34,6 +35,13 @@ func probeKVM() error {
 		return errors.New("KVM device changed")
 	}
 	return nil
+}
+func owner(info os.FileInfo) (uint32, bool) {
+	s, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return s.Uid, true
 }
 func identity(info os.FileInfo) (uint64, uint64) {
 	s, ok := info.Sys().(*syscall.Stat_t)
@@ -66,3 +74,35 @@ func cgroupV2() bool {
 	var s syscall.Statfs_t
 	return syscall.Statfs("/sys/fs/cgroup", &s) == nil && s.Type == 0x63677270
 }
+
+// filesystemUUID returns the XFS superblock UUID (sb_uuid, stored on disk,
+// what blkid and xfs_admin -u show) of the filesystem holding the directory
+// path, which must still be the directory (device, inode) observed: the
+// ioctl runs on the descriptor whose fstat gave that identity. The all-zero
+// UUID is refused.
+func filesystemUUID(path string, device, inode uint64) (string, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return "", err
+	}
+	defer syscall.Close(fd)
+	var st syscall.Stat_t
+	if err = syscall.Fstat(fd, &st); err != nil {
+		return "", err
+	}
+	if uint64(st.Dev) != device || st.Ino != inode {
+		return "", errDataDirectoryChanged
+	}
+	return FilesystemUUIDOf(fd)
+}
+
+// FilesystemUUIDOf returns the XFS superblock UUID of the filesystem that
+// holds the open descriptor fd. A caller that compares the UUID with an
+// object's identity must pass the descriptor it fstat'd for that identity,
+// never one found by path, by-uuid, blkid or a mountinfo scan (INS-43).
+// Any filesystem but XFS answers ENOTTY; the all-zero UUID is refused.
+func FilesystemUUIDOf(fd int) (string, error) {
+	return fsidentity.XFSUUID(fd)
+}
+
+var errDataDirectoryChanged = errors.New("data directory changed during observation")

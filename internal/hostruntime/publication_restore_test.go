@@ -49,7 +49,12 @@ func TestPublicationPreparedCrashBoundarySealsWrites(t *testing.T) {
 		t.Fatal(e)
 	}
 	// Crash before publication-import-prepared must never reopen writes.
-	recovered, e := readPublicationImport(work)
+	ws, e := pinPublicationRoot(work)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer ws.Close()
+	recovered, e := readPublicationImport(ws)
 	if e != nil || recovered.State != "prepared" || !recovered.ValidFor(s) {
 		t.Fatal(recovered, e)
 	}

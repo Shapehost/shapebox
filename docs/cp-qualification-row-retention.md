@@ -2,7 +2,7 @@
 
 **Status:** investigation and design proposal (#628). It answers the claim
 in #627 ("This should be verified and tracked separately"). Read at
-`0996befc` (`codex/network-retention-integration`). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit. Where `REV_S3`
+`0996befc` (`codex/network-retention-integration`). Unpinned `path:line` citations name current lines (re-mapped since 2026-12-06 with `scripts/ci/doc_citations.py` and by hand); a citation written `path:N` at `<commit>` keeps that commit. Where `REV_S3`
 `3cadf7d1` differs, this doc says so. No lab access and no PG run was used for
 §1–§6. Everything there comes from reading the code. **A.1 (the control-plane
 part) is implemented for the release after `REV_S3`**, migration `0069`; see
@@ -55,8 +55,8 @@ must ship in the same release (§3).
 
 `internal/enrollment/qualification.go` (the same at `3cadf7d1`):
 
-- `:89-97`, in `Challenge`, under the identity lock, after the
-  idempotent `request_key` lookup (`:76`):
+- `internal/enrollment/qualification.go:89-97` at `0996befc`, in `Challenge`, under the identity lock, after the
+  idempotent `request_key` lookup (`internal/enrollment/qualification.go:76` at `0996befc`):
   `SELECT count(*), bool_or(<pending>) FROM node_qualifications WHERE node_id=$1`,
   then `if count >= 1024 || pending { return ErrUnavailable }`. The count
   covers all rows of the node: every epoch, accepted, unaccepted-expired and
@@ -73,7 +73,7 @@ must ship in the same release (§3).
   `0006`–`0008` (schema and the inventory view) and three lab read scripts.
   No `cmd/` admin tool, r4 or the purge tool touches it, and its FK to
   `nodes` has no `ON DELETE`. `qualification_recovery.go:111` only
-  sets `retired_at`. `docs/operator/nodes.md:668` documents "never deletes
+  sets `retired_at`. `docs/operator/nodes.md:363` at `0996befc` documents "never deletes
   these rows" as a property. `build-execution.md:284` listed the limit back in
   M1 ("Safe retention remains necessary … 1,024 qualification rows/node").
 - #557 and #577 (`36399907`, `f5950659`) changed only `internal/hostruntime`
@@ -125,7 +125,7 @@ must ship in the same release (§3).
 - **1,024 rows × 867.5 s = 10.28 days.** The bounds are 856 s (10.15 d) and
   890 s (10.55 d).
 
-Every renewal is one row: each accepted renewal makes a new key (`:558-566`),
+Every renewal is one row: each accepted renewal makes a new key (`internal/nodeclient/qualification.go:722-730`),
 and each new key is one `INSERT`. A replayed key inserts nothing.
 
 These make the cap come sooner:
@@ -135,7 +135,7 @@ These make the cap come sooner:
 - each failed or expired renewal (a new key once the old progress is
   resolved);
 - a heartbeat that answers `linux_smoke_current=false` while an acceptance
-  is still valid. The agent then renews on every iteration (`:555`), and a
+  is still valid. The agent then renews on every iteration (`internal/nodeclient/qualification.go:719`), and a
   sustained mismatch would fill the table in hours.
 
 The count is **per node ID, for the node's whole life**. It is not per boot,
@@ -150,12 +150,12 @@ node can add up to ≈ 3.2 MB a day.
 `internal/nodeclient/recovery.go:369-375` at `0996befc` (`:259-263` at `3cadf7d1`):
 `archiveQualification` refuses to write a new archive once
 `<state>/qualification-history` holds 1,024 entries. Each renewal and each
-generation change writes one archive (`internal/nodeclient/qualification.go:708`, `:722`).
-Nothing prunes this directory.
+generation change writes one archive (`internal/nodeclient/qualification.go:544` at `0996befc`, `:558` at `0996befc`).
+At `0996befc` nothing pruned this directory; A.2 now prunes it ([Implementation of A.2](#implementation-of-a2)).
 
-The refusal is a **plain error**, not a typed deferral. It comes back from
+At `0996befc` the refusal is a **plain error**, not a typed deferral (A.2 types it). It comes back from
 `prepareQualificationLocked` through `qualify`, and
-`qualificationHeartbeatError` passes it through unchanged. `cmd/node-agent/main.go:697`
+`qualificationHeartbeatError` passes it through unchanged. `cmd/node-agent/main.go:630` at `0996befc`
 then returns it because it is neither accepted nor retryable. The agent
 **exits 1**. The next start finds the same full directory and exits again,
 until systemd's start limit stops the unit. Rotation stops, and the 1-h
@@ -183,7 +183,7 @@ Three paths reach it:
   1,026 − k, which is at or before the CP-cap renewal (key 1,025; the archive
   runs before the challenge), instead of deferring.
 - **A generation change after the CP cap.** Progress 1,025 has only a key. A
-  new generation archives it (`:544`) as entry 1,025, which is refused. The
+  new generation archives it (`internal/nodeclient/qualification.go:544` at `0996befc`) as entry 1,025, which is refused. The
   node dies.
 - **A CP-only fix.** Renewal 1,026 needs archive 1,025, which is refused. The
   node dies about 10.3 days after enrollment instead of going `Validating`.
@@ -194,9 +194,9 @@ Three paths reach it:
 | Reader | Needs |
 | --- | --- |
 | `nodes.qualification_id` FK (`0006:23`) and every `JOIN … q.id=n.qualification_id` | The current row |
-| `Challenge` idempotence (`:76`), `QualificationStatus`/`RetireQualification` (`qualification_recovery.go:35`) | The row of the key the node holds. The node holds one key, always its newest. With no row, recovery ends typed as `qualificationRecordMissing` / `errQualificationKeyUnknown` (`internal/nodeclient/recovery.go:487-506`). That is safe, but it needs inspection, so the newest rows must never be removed |
-| `restart_generation.go:28` | The newest accepted row per `(node, generation_sha256)` |
-| `reboot_ownership.go:61`, `machines/checkpoint_transition_preparation.go:156` | At least one accepted row per `(node, generation_sha256, receipt->'host_generation')`, **retired rows included** |
+| `Challenge` idempotence (`internal/enrollment/qualification.go:76` at `0996befc`), `QualificationStatus`/`RetireQualification` (`qualification_recovery.go:35`) | The row of the key the node holds. The node holds one key, always its newest. With no row, recovery ends typed as `qualificationRecordMissing` / `errQualificationKeyUnknown` (`internal/nodeclient/recovery.go:487-506`). That is safe, but it needs inspection, so the newest rows must never be removed |
+| `restart_generation.go:26` at `0996befc` | The newest accepted row per `(node, generation_sha256)` |
+| `reboot_ownership.go:49` at `0996befc`, `machines/checkpoint_transition_preparation.go:140` at `0996befc` | At least one accepted row per `(node, generation_sha256, receipt->'host_generation')`, **retired rows included** |
 | Multi-generation v3 completeness (`design/multi-generation-reboot-contract.md` §4, Proposed) | `DISTINCT generation_sha256` of accepted rows per old boot, retired and expired rows included. One anchor per generation keeps that set unchanged |
 | `observe-qualification.sh:591-593`, `observe-terminal.sh:81` | The newest **40** rows (`ORDER BY issued_at DESC LIMIT 40`) and the pending ones (`LIMIT 8`). A keep window smaller than 40 only shortens their output, but the runbook compares these rows across windows, so keep at least 40 |
 | Node-local `qualification-history` | No product reader: only `archiveQualification` itself (replay check) and the lab `service_split_smoke.py` read it |
@@ -204,7 +204,7 @@ Three paths reach it:
 
 ## 5. Impact on `REV_S3` and M5
 
-- `REV_S3` `3cadf7d1` has the same code (`count >= 1024` at `:95` at `3cadf7d1`, archive cap
+- `REV_S3` `3cadf7d1` has the same code (`count >= 1024` at `internal/enrollment/qualification.go:95` at `3cadf7d1`, archive cap
   at `nodeclient/recovery.go:259` at `3cadf7d1`, the same cadence). The defect is in the frozen release.
 - **The runbook's premise is wrong.**
   - `docs/runbooks/m5-lab02-installed-transition.md:7159` at
@@ -274,7 +274,7 @@ A row is removed only if **all** of these hold:
 5. it is not an **anchor**. An anchor is the newest accepted row
    (retired rows included) for each distinct
    `(generation_sha256, receipt->'host_generation')` of the node. That keeps
-   the results of `restart_generation.go:28`, both `EXISTS` checks and the v3
+   the results of `restart_generation.go:26` at `0996befc`, both `EXISTS` checks and the v3
    `DISTINCT` set unchanged;
 6. it is not retired. Retired rows are rare (one per operator recovery) and
    are recovery evidence, kept like #557's fences.
@@ -287,7 +287,7 @@ is not enough (review, #628):
   copy of those fields is left, and the chain cannot be checked against
   anything. It would only prove that *something* was removed.
 - Removing a row also frees its `(node_id, request_key)`. Today a replayed
-  expired or retired key gets `ErrUnavailable` (`:82`); after a prune the
+  expired or retired key gets `ErrUnavailable` (`internal/enrollment/qualification.go:83`); after a prune the
   same key would get a **new** row. The node never replays an old key in
   normal operation (rule 2 keeps its newest), but a rolled-back or restored
   state directory would. The invariant "one key, one challenge, forever"

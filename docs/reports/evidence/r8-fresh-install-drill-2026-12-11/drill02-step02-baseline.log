@@ -1,0 +1,29 @@
+## step 2 clean-host baseline 2026-12-11T09:54:11Z
+no-reboot-required
+shapebox-drill-02
+var-lib-shapebox.mount                       generated       -
+/var/lib/shapebox
+0 /root/drill/sweep-baseline/names.txt
+0 /root/drill/sweep-baseline/units.txt
+0 /root/drill/sweep-baseline/kernel-objects.txt
+0 /root/drill/sweep-baseline/environment.txt
+0 /root/drill/sweep-baseline/journal.txt
+0 /root/drill/sweep-baseline/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+## mounts.txt
+/dev
+/run
+/
+/dev/shm
+/run/lock
+/sys/fs/cgroup
+/boot
+/boot/efi
+/var/lib/shapebox
+/run/user/0
+6.8.0-155-generic
+systemd 255 (255.4-1ubuntu8.19)
+Ubuntu 24.04.5 LTS

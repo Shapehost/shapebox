@@ -62,7 +62,7 @@ container with networking disabled, a read-only root and scoped tmpfs:
 ```
 
 The exact binary pins in
-`/Users/cristian/.local/share/agents-cloud-android-logcat-tests` were:
+`$HOME/.local/share/agents-cloud-android-logcat-tests` were:
 
 - `androidops.test`: `0a7b7997f1dee634cb35901cf4c47512457a5d21adf93b4ae09fb4ff77ce2c29`.
 - `guestprotocol.test`: `946139c14007f2dd5cd1a1a03de8ba7e1211f723638aface194128001ff123f5`.
@@ -80,7 +80,7 @@ go test -tags=integration -count=1 -v ./internal/machines -run 'TestAndroidAutho
 
 Both top-level tests passed, with no skips; package time was 3.779 seconds.
 The documentation agent read the retained log at
-`/Users/cristian/.local/share/agents-cloud-android-logcat-tests/pg-review.log`
+`$HOME/.local/share/agents-cloud-android-logcat-tests/pg-review.log`
 and verified its SHA-256: `93354e58264c4d7a22321bcf0c7d023c8a8ff8f4ff68c0ad86b94e6bb6db211c`.
 The authority test exercised foreign project, viewer and foreign session denial;
 the queue test exercised session binding and late revocation. This supersedes

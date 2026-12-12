@@ -30,7 +30,7 @@ package 0.990s, with all seven sections successfully captured from the real
 migrated schema and seeded failed-peer/hold assertions satisfied. Root reviewed
 the capture and integration test at that revision without blocking findings.
 Private log:
-`/Users/cristian/.local/share/agents-cloud-tools/failure-summary-pg-f9a8ef7.log`.
+`$HOME/.local/share/agents-cloud-tools/failure-summary-pg-f9a8ef7.log`.
 This supersedes the pending PostgreSQL statement above. Installed failed-run
 capture and fresh disk/network reliability acceptance remain separate gates.
 

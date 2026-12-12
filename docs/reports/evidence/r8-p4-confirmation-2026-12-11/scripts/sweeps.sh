@@ -1,0 +1,2 @@
+cd /root/drill
+for s in sweep-*; do printf '%s names=%s units=%s kernel=%s env=%s journal=%s netns=%s journal_unfiltered=%s find_errors=%s mounts4=%s\n' "${s#sweep-}" $(wc -l < $s/names.txt) $(wc -l < $s/units.txt) $(wc -l < $s/kernel-objects.txt) $(wc -l < $s/environment.txt) $(wc -l < $s/journal.txt) $(wc -l < $s/netns-objects.txt) $(cat $s/journal-unfiltered-count.txt) $(grep -vc 'No such file or directory' $s/find-errors.txt) $(grep -cE '^(/|/run|/sys/fs/cgroup|/var/lib/shapebox)$' $s/mounts.txt); echo "  mounts: $(tr '\n' ' ' < $s/mounts.txt)"; done

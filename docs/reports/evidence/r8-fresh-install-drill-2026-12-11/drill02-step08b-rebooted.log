@@ -1,0 +1,41 @@
+## step 8 after reboot 2026-12-11T10:00:42Z, up 20 s
+no-reboot-required
+Id=shapebox-control-plane.service
+ActiveState=active
+
+Id=shapebox-network.service
+ActiveState=active
+
+Id=shapebox-helper.service
+ActiveState=active
+
+Id=shapebox-node.service
+ActiveState=active
+persistent
+smoke
+supervisor
+srw-rw----  1 root shapebox   0 Dec 11 10:00 /run/shapebox-helper/helper.sock
+
+/run/credentials/shapebox-node.service/:
+total 16
+-r--r-----+ 1 root root 485 Dec 11 10:00 node-ca.pem
+-r--r-----+ 1 root root 692 Dec 11 10:00 node.json
+-r--r-----+ 1 root root 639 Dec 11 10:00 server-ca.pem
+-r--r-----+ 1 root root  44 Dec 11 10:00 ticket
+shapebox-fleet-identity.lock
+shapebox-helper
+shapebox-helper-network.lock
+4de2da158e39e0d3ee324690521cd6fa lab Ready smoke True policy True last_heartbeat None
+0 /root/drill/sweep-rebooted/names.txt
+0 /root/drill/sweep-rebooted/units.txt
+0 /root/drill/sweep-rebooted/kernel-objects.txt
+0 /root/drill/sweep-rebooted/environment.txt
+0 /root/drill/sweep-rebooted/journal.txt
+0 /root/drill/sweep-rebooted/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+48 b4f81450-2baf-4969-94f8-775752f5dae7
+48 b4f81450-2baf-4969-94f8-775752f5dae7
+dea3d609-9c64-4e97-9a6f-031462af3fdd

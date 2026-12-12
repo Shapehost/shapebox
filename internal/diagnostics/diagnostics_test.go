@@ -124,6 +124,10 @@ func TestKernelSettingsAllowListOnly(t *testing.T) {
 
 func TestHeaderAndBoundedVersion(t *testing.T) {
 	h := NewHeader("control-plane", time.Unix(0, 0))
+	// The bundle format is a Shapebox name; the pre-rename one is not written.
+	if Format != "shapebox-diagnostics/v1" {
+		t.Fatalf("Format = %q", Format)
+	}
 	if h.Format != Format || h.Component != "control-plane" || h.GeneratedAt.Location() != time.UTC || h.Build.GoVersion == "" {
 		t.Fatal(h)
 	}

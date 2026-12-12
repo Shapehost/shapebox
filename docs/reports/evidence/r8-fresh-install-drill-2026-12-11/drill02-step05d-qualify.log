@@ -1,0 +1,17 @@
+## step 5 artifact policy 2026-12-11T09:58:14Z
+policy rc=0
+policy id 843e4f7584d58cc533dabfce69550c73 pool lab
+09:58:14 Validating False False
+09:58:24 Ready True True
+## observers
+17
+      1 add table inet acpn_<id>
+      1 delete table inet acpn_<id>
+     20 /usr/sbin/nft -j list table inet acpn_<id>
+     16 /usr/sbin/nft -j list table inet shapebox_probe
+      9 /usr/sbin/nft -j list tables
+      6 /usr/sbin/nft -j list ruleset
+      4 /usr/sbin/nft -f -
+      2 /usr/sbin/nft -j list table arp acpn_<id>
+      1 /usr/sbin/nft delete table inet shapebox_probe
+      1 /usr/sbin/nft delete table inet acpn_<id>

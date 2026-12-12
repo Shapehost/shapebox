@@ -62,7 +62,7 @@ one running container ID/PID/start-time/configuration. Existing foreign paths,
 symlinks, hardlinks or content are refused rather than overwritten.
 
 The reviewed candidate artifact is built locally at:
-`/Users/cristian/.local/share/agents-cloud-text-ime-v4-20261116/android-text-ime.apk`.
+`$HOME/.local/share/agents-cloud-text-ime-v4-20261116/android-text-ime.apk`.
 Its SHA-256 is
 `4fea37d592247f66c6c34127846cb097677d2bd6344cbb1bf554040abdf107de`
 and its size is 16,849 bytes. The adjacent `build-receipt.json` pins sources,
@@ -133,7 +133,7 @@ go test -tags=integration -count=1 -v ./internal/machines -run 'TestAndroidAutho
 ```
 
 The documentation agent read and hashed these four retained logs under
-`/Users/cristian/.local/share/agents-cloud-text-ime-tests`:
+`$HOME/.local/share/agents-cloud-text-ime-tests`:
 
 | Log | SHA-256 |
 | --- | --- |

@@ -28,7 +28,7 @@ func sec16InspectionLayout(t *testing.T) (*hostpathtest.Layout, Profile) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned protected namespace required")
 	}
-	base, err := os.MkdirTemp("/run", "agents-cloud-sec16-")
+	base, err := os.MkdirTemp("/run", "shapebox-sec16-")
 	if err != nil {
 		t.Fatal(err)
 	}

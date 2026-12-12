@@ -1,0 +1,6 @@
+## inputs 2026-12-11T15:41:15Z
+fc.tgz: OK
+/var/lib/shapebox/drill-inputs/firecracker: OK
+/var/lib/shapebox/drill-inputs/jailer: OK
+/var/lib/shapebox/drill-inputs/vmlinux: OK
+## guest image build 2026-12-11T15:41:28Z

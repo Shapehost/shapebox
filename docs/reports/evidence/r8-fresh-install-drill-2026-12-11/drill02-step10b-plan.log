@@ -1,0 +1,44 @@
+## step 10 decision and plan 2026-12-11T10:01:30Z
+root:root 600
+{
+  "status": "planned_not_applicable",
+  "output": "/root/teardown-plan.json",
+  "plan_sha256": "7903a0453a319775864e5e2a88de5440935e09dbd890abd15610c228aa89f426",
+  "digest": "d7bdab8f26fc92b9a0470fbd74ba870a8197278746f123fa7427fad8c684486a",
+  "applicable": false,
+  "shape": "complete",
+  "enrollment": "enrolled",
+  "objects": 44,
+  "actions": 20,
+  "unattributed": 1,
+  "cp_binding": "decision_record",
+  "scope": "drained_archive_t3_lab_only"
+}
+plan rc=0
+shapebox-node-teardown-plan False decision_record
+/var/lib/shapebox/workspace inventory_request_required
+retained: ['account:shapebox:61002']
+refused: None
+## workspace layout (names only, ids masked)
+      1 /var/lib/shapebox/workspace
+      1 /var/lib/shapebox/workspace/fleet
+      1 /var/lib/shapebox/workspace/fleet/<id>
+      1 /var/lib/shapebox/workspace/fleet/<id>.json
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-deletions
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-disks
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-ownership
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-shutdown
+      1 /var/lib/shapebox/workspace/persistent-network
+      3 /var/lib/shapebox/workspace/persistent-network/<id>.active.json
+      3 /var/lib/shapebox/workspace/persistent-network/<id>.intent.json
+      3 /var/lib/shapebox/workspace/persistent-network/<id>.released.json
+      1 /var/lib/shapebox/workspace/qualification
+      1 /var/lib/shapebox/workspace/qualification-provenance
+      2 /var/lib/shapebox/workspace/qualification-provenance/<id>.accepted.json
+      2 /var/lib/shapebox/workspace/qualification-provenance/<id>.capture.json
+      1 /var/lib/shapebox/workspace/qualification/operations
+      2 /var/lib/shapebox/workspace/qualification/operations/<id>.intent.json
+      2 /var/lib/shapebox/workspace/qualification/operations/<id>.receipt.json
+      1 /var/lib/shapebox/workspace/qualification/runs
+      1 /var/lib/shapebox/workspace/runtime-base-profile.json

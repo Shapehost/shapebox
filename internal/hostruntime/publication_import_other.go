@@ -2,12 +2,17 @@
 
 package hostruntime
 
-import "context"
+import (
+	"context"
+	"os"
+)
 
-func allocatePublicationPair(context.Context, Profile, PublicationRestoreSpec) error {
+func allocatePublicationPairAt(context.Context, *os.File, Profile, PublicationRestoreSpec, func(string) error) error {
 	return ErrInvalid
 }
-func writePublicationChunk(context.Context, Profile, PublicationRestoreSpec, string, int64, []byte) error {
+func writePublicationChunk(context.Context, *os.File, Profile, PublicationRestoreSpec, string, int64, []byte) error {
 	return ErrInvalid
 }
-func sealPublicationPair(context.Context, Profile, PublicationRestoreSpec) error { return ErrInvalid }
+func sealPublicationPair(context.Context, *os.File, Profile, PublicationRestoreSpec) error {
+	return ErrInvalid
+}

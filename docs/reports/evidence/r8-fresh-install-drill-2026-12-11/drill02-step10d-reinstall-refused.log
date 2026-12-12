@@ -1,0 +1,19 @@
+## extra: reinstall on the host whose teardown needs an inventory request 2026-12-11T10:02:38Z
+plan rc=0
+iness.",
+    "Opt in to fresh helper resource-envelope observations; bind policy, host total, initialized fleet/reserve and fixed effective cgroup limits. No compressed-v2 readiness or automatic cap changes."
+  ],
+  "plan_sha256": "7e756773ac62952a36a4f9c0c063ea0bab4de8a62fb640a2ed7b97be2fed52ff"
+}
+
+plan_sha256 7e756773ac62952a36a4f9c0c063ea0bab4de8a62fb640a2ed7b97be2fed52ff
+split service installation requires explicit recovery
+apply rc=1
+## original plan replay
+service not verified active under owned unit
+ replay rc=1
+Id=shapebox-helper.service
+ActiveState=inactive
+
+Id=shapebox-node.service
+ActiveState=inactive

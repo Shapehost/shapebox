@@ -26,7 +26,10 @@ func ProductionEnvironment() Environment {
 		ServiceUID: serviceinstall.UID,
 		ServiceGID: serviceinstall.GID,
 		Facts:      productionFacts,
-		Units:      serviceinstall.InspectUnit,
+		// The fd-based reader: the UUID of the DATA directory descriptor
+		// the planner or the applier has just fstat'd (never by path).
+		FilesystemUUID: installer.FilesystemUUIDOf,
+		Units:          serviceinstall.InspectUnit,
 		Lock: func(data string) (io.Closer, error) {
 			return serviceinstall.LockInstallData(data)
 		},

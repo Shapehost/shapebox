@@ -291,7 +291,7 @@ func n3KernelIntent(t *testing.T, m *PersistentManager, id string) CreateKernelI
 // every kernel object in place.
 func n3RequireUntouched(t *testing.T, x *createInterrupt, m *PersistentManager, before []string) {
 	t.Helper()
-	if open, e := tenantNetworkOpenRecoveries(m.p.Workspace); e != nil || len(open) != 0 {
+	if open, e := tenantOpenRecoveriesByPath(m.p.Workspace); e != nil || len(open) != 0 {
 		t.Fatal("a refused recovery wrote its intent", open, e)
 	}
 	if after := createKernel(x.in.Kernel).objects(x.in.Entry.OperationID); fmt.Sprint(after) != fmt.Sprint(before) {

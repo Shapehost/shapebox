@@ -217,7 +217,7 @@ test("preview admission wake retries exact spec only after current runtime",asyn
  const h=harness(async(path,method,body)=>{
   calls.push({path,method,body});
   if(path.endsWith('/previews'))return ++creates===1?{status:'resuming'}:{preview:{id}};
-  if(path.endsWith('/machines'))return {machines:[{id:'m',runtime_current:true,desired_state:'running',observed_state:'running'}]};
+  if(path.endsWith('/machines?id=m'))return {machines:[{id:'m',runtime_current:true,desired_state:'running',observed_state:'running'}]};
   return {bootstrap_url:origin+'/_agents/bootstrap',origin,ticket:'one-use',expires_at:new Date(Date.now()+20000).toISOString()};
  });
  await h.ui.prepare();

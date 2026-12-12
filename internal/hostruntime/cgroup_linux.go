@@ -144,11 +144,6 @@ func PrepareDelegatedCgroups(ctx context.Context, p Profile, limits ...FleetLimi
 	if e := cloneIntoCgroupAvailable(); e != nil {
 		return e
 	}
-	for _, legacy := range []string{legacySmokeCgroup, legacyPersistentCgroup} {
-		if _, e := os.Lstat(legacy); !os.IsNotExist(e) {
-			return errors.New("legacy runtime cgroup requires explicit recovery")
-		}
-	}
 	entries, e := cgroupEntries(DelegatedCgroupRoot)
 	if e != nil {
 		return e

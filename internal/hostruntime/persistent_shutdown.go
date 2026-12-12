@@ -119,8 +119,13 @@ func (m *PersistentManager) recordShutdown(phase string, evidence ShutdownEviden
 func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, stopID string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := checkpointLifecycleFence(m.p.Workspace); err != nil {
+	// Only the fence's checkpoint ownership selects the checkpoint stop
+	// (CKP-121). Any other refusal fails closed with the fence's error, as
+	// Start, Stop and Restart do.
+	if owned, err := checkpointStopFence(m.p.Workspace); owned {
 		return m.stopCheckpointAuthorizedLocked(ctx, id, commandSHA, stopID)
+	} else if err != nil {
+		return PersistentStatus{}, err
 	}
 	if e := ctx.Err(); e != nil {
 		return PersistentStatus{}, e
@@ -196,7 +201,10 @@ func (f *PersistentFleet) StopAuthorized(ctx context.Context, id, hash, stopID s
 		f.mu.Unlock()
 		return PersistentStatus{}, ErrProfileConflict
 	}
-	if checkpointLifecycleFence(m.p.Workspace) != nil {
+	// Only a checkpoint-owned workspace takes the checkpoint activity; any
+	// other fence refusal reaches the manager, which re-runs the fence and
+	// fails closed with its error.
+	if owned, _ := checkpointStopFence(m.p.Workspace); owned {
 		work, done, err := f.beginCheckpointLocked(ctx, entry.Owner)
 		f.mu.Unlock()
 		if err != nil {

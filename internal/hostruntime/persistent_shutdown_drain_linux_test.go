@@ -17,7 +17,7 @@ func TestCompletedShutdownDrainBindsBothBoots(t *testing.T) {
 	}
 	for _, change := range []string{"valid", "missing_request", "missing_stop", "wrong_stop", "wrong_epoch", "unknown_phase", "forged_progress", "symlink", "hardlink", "canceled"} {
 		t.Run(change, func(t *testing.T) {
-			root, e := os.MkdirTemp("/run", "agents-cloud-shutdown-drain-")
+			root, e := os.MkdirTemp("/run", "shapebox-shutdown-drain-")
 			if e != nil {
 				t.Fatal(e)
 			}

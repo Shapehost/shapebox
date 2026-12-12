@@ -260,7 +260,7 @@ The wrapper admits the supported `certificate-recovery-prepare` command with emp
 
 Use the existing [certificate recovery procedure](../node-certificate-recovery.md) to issue the administrator-authorized ticket between preparation and redemption. This wrapper retains its running historical-helper requirement and preserves the original installed credentials/state, closed ordinary node, one-shot invocation and explicit uncertain-delivery recovery. It does not issue tickets, enroll nodes or restart ordinary processing. After verified redemption, retain sanitized identity/accounting proof and remove only the owned ticket through the operator procedure.
 
-Local validation: 17 adapter tests pass. An actual isolated systemd container exercised both synthetic certificate selectors as UID/GID61002, read the installed configuration/state and node-owned protected ticket, and left the original node stopped and helper unchanged (1.515s). The container had no network, host mounts or KVM; its private cgroups/run filesystem were bounded to1CPU/512MiB/128tasks. It was removed and absence verified. This proves delivery bindings only, not installed certificate recovery. Evidence: `/Users/cristian/.local/share/agents-cloud-tools/stopped-delivery-systemd/certificate-selectors-20261117/`.
+Local validation: 17 adapter tests pass. An actual isolated systemd container exercised both synthetic certificate selectors as UID/GID61002, read the installed configuration/state and node-owned protected ticket, and left the original node stopped and helper unchanged (1.515s). The container had no network, host mounts or KVM; its private cgroups/run filesystem were bounded to1CPU/512MiB/128tasks. It was removed and absence verified. This proves delivery bindings only, not installed certificate recovery. Evidence: `$HOME/.local/share/agents-cloud-tools/stopped-delivery-systemd/certificate-selectors-20261117/`.
 
 ### Recovery executable behind a private ancestor
 
@@ -293,7 +293,7 @@ inode and entries were unchanged; no host target remained and the ordinary node
 stayed stopped. The first trial's newly-created mountpoint residue was retained
 as failed test evidence and corrected by using the existing `/run/lock` mountpoint.
 
-Evidence: `/Users/cristian/.local/share/agents-cloud-tools/stopped-delivery-systemd/private-executable-20261117/`.
+Evidence: `$HOME/.local/share/agents-cloud-tools/stopped-delivery-systemd/private-executable-20261117/`.
 The owned disposable container was removed and absence verified; it had no
 network, host mounts or KVM. This proves the synthetic delivery adapter, not an
 installed certificate renewal. Only `ordinary_recovery_delivery.py` changes at

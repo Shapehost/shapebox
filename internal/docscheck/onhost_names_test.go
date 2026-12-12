@@ -19,10 +19,12 @@ import (
 // shapebox:<claim ID>, the operator environment (SHAPEBOX_LOG_FORMAT, the
 // SHAPEBOX_BACKUP_* hook variables, the compose SHAPEBOX_* settings), the
 // compose and example database names and roles, the installer's owner marker,
-// the node teardown anchors and the recovery tools' PostgreSQL application
-// name and temporary directory. The rename release is a fresh reinstall
-// (Q3): nothing reads, adopts or migrates an old name, so the old names must
-// not come back in code, tests, packaging or live documentation.
+// the node teardown anchors, the recovery tools' PostgreSQL application
+// name and temporary directory, the user CLI's download temporary file
+// (.shapebox-download-<random>) and the tests' workspaces on /run. The
+// rename release is a fresh reinstall (Q3): nothing reads, adopts or
+// migrates an old name, so the old names must not come back in code, tests,
+// packaging or live documentation.
 //
 // Not checked (onHostSkipped): records of the past (dated reports, the M5
 // runbooks), the lab tooling and lab infrastructure (scripts/lab/, the CI
@@ -52,10 +54,19 @@ var onHostPatterns = []struct {
 	{"link alias or account entry", `agents-cloud:`, onHostIdent + "-", "", "shapebox:<claim ID>, shapebox:x:61002:…", nil},
 	{"env", `AGENTS_(?:CLOUD_LOG_FORMAT|CLOUD_BACKUP_[A-Z_]*|CONTROL_PLANE_IMAGE|POSTGRES_IMAGE|HTTPS_PORT|PLATFORM)`, onHostIdent, onHostIdent, "SHAPEBOX_LOG_FORMAT, SHAPEBOX_BACKUP_*, SHAPEBOX_CONTROL_PLANE_IMAGE, SHAPEBOX_POSTGRES_IMAGE, SHAPEBOX_HTTPS_PORT, SHAPEBOX_PLATFORM", nil},
 	{"database", `agents_cloud(?:_owner|_cp|_backup_verify|_missing_db|_backup\.prom|_probe2|_probe)?`, onHostIdent, onHostIdent + ".", "shapebox, shapebox_owner, shapebox_cp, shapebox_backup_verify, shapebox_backup.prom, shapebox_probe", nil},
-	{"marker", `\.agents-cloud-(?:owner|owned-|write-|node-teardown-)`, "", "", ".shapebox-owner, .shapebox-node-teardown-<plan sha256>", nil},
+	{"marker", `\.agents-cloud-(?:owner|owned-|write-|node-teardown-|download-)`, "", "", ".shapebox-owner, .shapebox-node-teardown-<plan sha256>, .shapebox-download-<random>", nil},
 	{"description", `(?:Description=|u shapebox-cp 61003 ")Agents Cloud`, "", "", "Description=Shapebox …, the GECOS \"Shapebox control plane\"", nil},
 	// The recovery tools' PostgreSQL application name and temporary directory.
 	{"recovery name", `PGAPPNAME=agents-cloud-recovery|agents-cloud-restore-list-`, "", "", "PGAPPNAME=shapebox-recovery, shapebox-restore-list-", nil},
+	// The pre-service runtime cgroup roots. No build that can be installed
+	// creates the two helper roots, so no live file names them. The M0 root is
+	// the lab tools' cgroup parent (scripts/lab/boot_timing.py and others): the
+	// forwarding drain verifier walks it, and only the files listed in
+	// onHostAllowed may name it, until it is renamed with those lab scripts.
+	{"pre-service cgroup root", `agents-cloud-helper-(?:smoke|persistent)`, onHostIdent, onHostIdent + "-", "nothing: the helper's only runtime root is system.slice/shapebox-helper.service", nil},
+	{"lab M0 cgroup root", `cgroup/agents-cloud-m0`, "", onHostIdent + "-", "nothing in product code beyond the drain verifier's one constant (serviceinstall.labM0CgroupRoot)", nil},
+	// Test workspaces created on the host's /run (the post-R8 slice).
+	{"temporary name", `(?:MkdirTemp|CreateTemp)\("/run", "agents-cloud-`, "", "", `os.MkdirTemp("/run", "shapebox-…")`, nil},
 }
 
 const onHostIdent = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
@@ -112,7 +123,7 @@ var onHostAllowed = map[string]map[string]bool{
 	"docs/runbooks/lw4-create-family-kills.md":               {"path": true, "unit": true},
 	"docs/runbooks/lw4-create-kill-tool.md":                  {"path": true},
 	"docs/runbooks/lw7-oom-drill.md":                         {"path": true, "unit": true},
-	"docs/runbooks/m0-baseline-measurement-tools.md":         {"path": true},
+	"docs/runbooks/m0-baseline-measurement-tools.md":         {"lab M0 cgroup root": true, "path": true},
 	"docs/runbooks/m1-follow-on-release-n.md":                {"unit": true},
 	"docs/runbooks/m3-lab02-fresh-cycle.md":                  {"account": true, "path": true, "unit": true},
 	"docs/runbooks/m3-lab02-installation.md":                 {"account": true, "path": true, "unit": true},
@@ -131,8 +142,10 @@ var onHostAllowed = map[string]map[string]bool{
 	"docs/implementation-tracker.md":     {"path": true, "unit": true},
 	"docs/security/findings-register.md": {"database": true, "path": true, "unit": true},
 	// The guest image's own /etc/agents-cloud (guest-side names change with
-	// the next image rebuild, rename slice R9, §4.5).
+	// the next image rebuild, rename slice R9, §4.5). The drill runbook names
+	// it in the list of identifiers its old-name sweep filters out.
 	"docs/fork-semantics.md":                      {"path": true},
+	"docs/runbooks/r8-fresh-install-drill.md":     {"path": true},
 	"internal/guestbootstrap/reset_linux_test.go": {"path": true},
 	// The qualified lane captured on lab02 (installation 442922) is a recorded
 	// pre-rename host fact; its test binds it to the live helper cgroup root.
@@ -148,6 +161,12 @@ var onHostAllowed = map[string]map[string]bool{
 	// The M5 delivery unit goldens are frozen pre-rename records; the test maps
 	// their names to the live ones.
 	"internal/serviceinstall/m5_delivery_units_test.go": {"path": true, "unit": true},
+	// The M0 lab tools' cgroup parent, a lab-tool name and not a product name:
+	// the one constant the forwarding drain verifier walks, the test that pins
+	// the verifier's roots, and the lab tools' own runbook. Nothing else may
+	// name it (the runbook's entry is with the lab runbooks above).
+	"internal/serviceinstall/forwarding_teardown.go":           {"lab M0 cgroup root": true},
+	"internal/serviceinstall/forwarding_journal_linux_test.go": {"lab M0 cgroup root": true},
 }
 
 func onHostWithin(path string, prefixes []string) bool {
@@ -264,9 +283,9 @@ func TestOnHostNameGuardRefuses(t *testing.T) {
 			for name := range names {
 				text = append(text, map[string]string{
 					"unit": "agents-cloud-helper.service", "account": "agents-cloud-cp", "path": "/var/lib/agents-cloud",
+					"description": "Description=Agents Cloud", "lab M0 cgroup root": "/sys/fs/cgroup/agents-cloud-m0",
 					"systemd directory": "RuntimeDirectory=agents-cloud-helper", "link alias or account entry": "agents-cloud:",
 					"env": "AGENTS_PLATFORM", "database": "agents_cloud_probe", "marker": ".agents-cloud-owner",
-					"description": "Description=Agents Cloud",
 				}[name])
 			}
 			files = append(files, repoText{file, strings.Join(text, "\n") + "\n"})
@@ -281,7 +300,7 @@ func TestOnHostNameGuardRefuses(t *testing.T) {
 		repoText{"migrations/0001_x.sql", "-- agents_cloud\n"},
 		// Other slices' names and glued names are not on-host names.
 		repoText{"internal/x/x.go", strings.Join([]string{
-			`"agents-cloud/audit/v1\x00"`, "agents-cloud-node-teardown-plan", "agents-cloud-helper-smoke",
+			`"agents-cloud/audit/v1\x00"`, "agents-cloud-node-teardown-plan", "agents-cloud-m0-01", "images/agents-cloud-m0/data.raw",
 			"/opt/agents-cloud-lab", "/var/lib/agents-cloud-soak", "/run/agents-cloud-android-display",
 			"agents_cloud_test", "agents_cloud.audit_head", "AGENTS_CLOUD_TEST_DATABASE_URL", "AGENTS_PLATFORMS",
 			"stop_unit_agents_cloud_node", "agents-cloud-network-witness", "/etc/agents-cloud-network-witness",
@@ -334,6 +353,12 @@ func TestOnHostNameGuardRefuses(t *testing.T) {
 		"recovery app name":  {only(repoText{"internal/cprecovery/pg.go", `"PGAPPNAME=agents-cloud-recovery",`}), "old recovery name"},
 		"restore temp name":  {only(repoText{"internal/cprecovery/restoreprivileges.go", `os.MkdirTemp("", "agents-cloud-restore-list-")`}), "old recovery name"},
 		"owner marker":       {only(repoText{"internal/installer/apply.go", `".agents-cloud-owner"`}), "old marker"},
+		"helper smoke root":  {only(repoText{"internal/hostruntime/cgroup.go", `const legacySmokeCgroup = "/sys/fs/cgroup/agents-cloud-helper-smoke"`}), "old pre-service cgroup root"},
+		"helper persistent":  {only(repoText{"internal/serviceinstall/forwarding_teardown.go", `"/sys/fs/cgroup/agents-cloud-helper-persistent"`}), "old pre-service cgroup root"},
+		"M0 root elsewhere":  {only(repoText{"internal/hostruntime/cgroup.go", `const m0Cgroup = "/sys/fs/cgroup/agents-cloud-m0"`}), "old lab M0 cgroup root"},
+		"M0 root in a doc":   {only(repoText{"docs/operator/uninstall.md", "remove `/sys/fs/cgroup/agents-cloud-m0`"}), "old lab M0 cgroup root"},
+		"download temp":      {only(repoText{"cmd/shapebox/user_file_stream_io.go", `temp := ".agents-cloud-download-" + hex.EncodeToString(random[:])`}), "old marker"},
+		"test workspace":     {only(repoText{"internal/serviceinstall/forwarding_journal_linux_test.go", `dir, e := os.MkdirTemp("/run", "agents-cloud-drain-test-")`}), "old temporary name"},
 		"teardown anchor":    {only(repoText{"internal/nodeteardown/receipt.go", `AnchorPrefix = ".agents-cloud-node-teardown-"`}), "old marker"},
 		"unit description":   {only(repoText{"internal/serviceinstall/units.go", "Description=Agents Cloud privileged local helper"}), "old description"},
 		"gecos":              {only(repoText{"packaging/sysusers.d/shapebox-control-plane.conf", `u shapebox-cp 61003 "Agents Cloud control plane" /nonexistent /usr/sbin/nologin`}), "old description"},

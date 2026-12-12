@@ -1,0 +1,57 @@
+## step 7 sweep running 2026-12-11T15:44:01Z
+0 /root/drill/sweep-running/names.txt
+0 /root/drill/sweep-running/units.txt
+0 /root/drill/sweep-running/kernel-objects.txt
+0 /root/drill/sweep-running/environment.txt
+0 /root/drill/sweep-running/journal.txt
+0 /root/drill/sweep-running/netns-objects.txt
+0 total
+journal unfiltered count: 1
+find errors: 0
+4
+/dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/user/0 /run/credentials/shapebox-node.service /run/netns 
+## content checks
+-- systemctl cat:
+-- data dir json/service files with an old name:
+## netns content
+ac-persistent-b65ade5cab102e622dedfc131becf4d6: lo               DOWN           <mac> <LOOPBACK> 
+ac-persistent-b65ade5cab102e622dedfc131becf4d6: tap0             UP             <mac> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+ac-persistent-b65ade5cab102e622dedfc131becf4d6: acpib65ade5cab@if6 UP             <mac> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+ac-persistent-b65ade5cab102e622dedfc131becf4d6: table inet acpn_b65ade5cab10
+ac-persistent-b65ade5cab102e622dedfc131becf4d6: table arp acpn_b65ade5cab10
+## console tail while the machine exists
+/var/lib/shapebox-helper/console/<id>/<id>.log
+/var/lib/shapebox-helper/console/<id>/<id>.log.1
+## stop observers
+34
+## stop 2026-12-11T15:44:03Z
+stop rc=0
+top-level keys ['replayed', 'stop']
+stop.operation_id d82f5b32cf90d16872984cdded35d470
+watch rc=0
+0.482059543Z",
+      "version": 1
+    },
+    "stop_operation_id": "d82f5b32cf90d16872984cdded35d470"
+  },
+  "ProjectID": "ca8eda754dfd8af308f8788bf238e4a8",
+  "Revision": 2,
+  "Status": "succeeded"
+}
+## delete 2026-12-11T15:44:31Z
+delete rc=0
+top-level keys ['deletion', 'replayed']
+deletion.operation_id ea61284e247d0894b68a181128286494
+watch rc=0
+798cd9b0f73a",
+    "runtime_stopped": true,
+    "scope": "persistent_linux_delete",
+    "version": 1
+  },
+  "ProjectID": "ca8eda754dfd8af308f8788bf238e4a8",
+  "Revision": 2,
+  "Status": "succeeded"
+}
+machine 71f57a81b396eb25d45389a610500b81 desired deleted observed deleted
+## host objects after delete 2026-12-11T15:45:02Z
+0

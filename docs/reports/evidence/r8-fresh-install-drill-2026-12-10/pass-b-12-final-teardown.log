@@ -1,0 +1,89 @@
+## pass B step 10: final teardown-plan 2026-12-11T07:19:37Z
+NODE_ID=74042ebc2f1e380857dcfbe2ede58972
+{"node_id":"74042ebc2f1e380857dcfbe2ede58972","pool":"lab","inventory_state":"Ready","cordoned":false,"maintenance_mode":"active","last_maintenance_transition":{"sequence":1,"from":"unconfigured","to":"active","source":"capacity","actor_id":"95921b7109d4ddb0405da0a3cc88059b","at":"2026-12-11T07:16:52.14738Z"},"heartbeat_current":true,"last_heartbeat":"2026-12-11T07:19:07.745388Z","reported_generat
+
+{"node_id":"74042ebc2f1e380857dcfbe2ede58972","mode":"cordoned","sequence":2,"changed_at":"2026-12-11T07:19:37.248535Z","replayed":false}
+ cordon rc=0
+ActiveState=inactive  ActiveState=inactive 
+teardown plan refused: host_changed
+plan-0 rc=1
+{"status":"refused","reason":"host_changed","applicable":false,"unattributed":0,"scope":"drained_archive_t3_lab_only"}
+plan rc=1
+absent
+{"status":"refused","reason":"invalid_decision","path":"/root/b-teardown-decision.json","applicable":false,"unattributed":0,"scope":"drained_archive_t3_lab_only"}
+      1 /var/lib/shapebox/workspace
+      1 /var/lib/shapebox/workspace/fleet
+      1 /var/lib/shapebox/workspace/fleet/<id>
+      1 /var/lib/shapebox/workspace/fleet/<id>.json
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-deletions
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-disks
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-ownership
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-shutdown
+      1 /var/lib/shapebox/workspace/persistent-network
+      3 /var/lib/shapebox/workspace/persistent-network/<id>.active.json
+      3 /var/lib/shapebox/workspace/persistent-network/<id>.intent.json
+      3 /var/lib/shapebox/workspace/persistent-network/<id>.released.json
+      1 /var/lib/shapebox/workspace/qualification
+      1 /var/lib/shapebox/workspace/qualification-provenance
+      2 /var/lib/shapebox/workspace/qualification-provenance/<id>.accepted.json
+      2 /var/lib/shapebox/workspace/qualification-provenance/<id>.capture.json
+      1 /var/lib/shapebox/workspace/qualification/operations
+      2 /var/lib/shapebox/workspace/qualification/operations/<id>.intent.json
+      2 /var/lib/shapebox/workspace/qualification/operations/<id>.receipt.json
+      1 /var/lib/shapebox/workspace/qualification/runs
+      1 /var/lib/shapebox/workspace/runtime-base-profile.json
+## control plane: stop and disable (docs/operator/uninstall.md has no control-plane procedure)
+Removed "/etc/systemd/system/multi-user.target.wants/shapebox-control-plane.service".
+Removed "/etc/systemd/system/timers.target.wants/shapebox-control-plane-backup.timer".
+inactive inactive inactive inactive active 
+## step 11 sweep after the final state
+0 /root/drill/sweep-final/names.txt
+0 /root/drill/sweep-final/units.txt
+0 /root/drill/sweep-final/kernel-objects.txt
+0 /root/drill/sweep-final/environment.txt
+0 /root/drill/sweep-final/journal.txt
+0 /root/drill/sweep-final/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+what is left on the host (names):
+var-lib-shapebox.mount                       generated       -
+shapebox-control-plane-backup.service        static          -
+shapebox-control-plane.service               disabled        enabled
+shapebox-helper.service                      enabled         enabled
+shapebox-network.service                     static          -
+shapebox-node.service                        enabled         enabled
+shapebox-control-plane-backup.timer          disabled        enabled
+/etc/.shapebox-node-teardown-<sha>
+/etc/shapebox
+/etc/shapebox-input
+/etc/shapebox-services
+/etc/systemd/system/shapebox-control-plane-backup.service
+/etc/systemd/system/shapebox-control-plane-backup.timer
+/etc/systemd/system/shapebox-control-plane.service
+/etc/systemd/system/shapebox-control-plane.service.d
+/etc/systemd/system/shapebox-helper.service
+/etc/systemd/system/shapebox-network.service
+/etc/systemd/system/shapebox-node.service
+/etc/systemd/system/shapebox-node.service.d
+/opt/.shapebox-node-teardown-<sha>
+/opt/shapebox
+/opt/shapebox-input
+/opt/shapebox-services
+/run/shapebox-fleet-identity.lock
+/run/shapebox-helper-network.lock
+/usr/local/libexec/shapebox-backup-offsite
+/var/lib/.shapebox-node-teardown-<sha>
+/var/lib/shapebox
+/var/lib/shapebox-backup
+/var/lib/shapebox-backup-metrics
+/var/lib/shapebox-helper
+/var/lib/shapebox-node
+shapebox-cp:x:61003:61003:Shapebox control plane:/nonexistent:/usr/sbin/nologin
+shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin
+shapebox_backup_verify
+shapebox_cp
+shapebox_owner
+shapebox

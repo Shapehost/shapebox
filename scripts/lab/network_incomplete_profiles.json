@@ -12,7 +12,7 @@
     "minimum_sequence": 1262,
     "endpoint_unit_sha256": "5e0bf3f606699ae590d6d3fd07296c32fb04d1488a94a23cda2c270076c67a7e",
     "controller_outcome": "incomplete_no_final_receipt",
-    "original_directory": "/Users/cristian/.local/share/agents-cloud-network-run-7d0b22c6",
+    "original_directory": "$HOME/.local/share/agents-cloud-network-run-7d0b22c6",
     "artifacts": [
       {
         "name": "command.json",

@@ -40,8 +40,8 @@ func TestPublicationPreparedCrashChild(t *testing.T) {
 		t.Fatal(e)
 	}
 	f := preparedReopen(in)
-	_, e = f.sealPublicationRestore(context.Background(), in.Spec, func(dir, name string, v any) error {
-		return publicationAtomicWrite(dir, name, v, func(point string) error {
+	_, e = f.sealPublicationRestore(context.Background(), in.Spec, func(dir *os.File, name string, v any) error {
+		return publicationAtomicWriteAt(dir, name, v, func(point string) error {
 			if name == in.Record && point == in.Boundary {
 				os.Stdout.WriteString("prepared-boundary\n")
 				for {
@@ -147,7 +147,7 @@ func TestPublicationPreparedSealSIGKILLRecovery(t *testing.T) {
 						if e != nil || snapshotHash(again) != snapshotHash(result) {
 							t.Fatal("seal replay changed", again, e)
 						}
-						if e = sealPublicationPair(ctx, m.p, s); e != nil {
+						if e = sealPublicationPairOf(ctx, m.p, s); e != nil {
 							t.Fatal("prepared bytes differ", e)
 						}
 					} else {
@@ -175,7 +175,7 @@ func TestPublicationPreparedSealRequiresFullPairBeforePublishing(t *testing.T) {
 		t.Fatal(e)
 	}
 	published := false
-	_, e := f.sealPublicationRestore(context.Background(), s, func(string, string, any) error { published = true; return nil })
+	_, e := f.sealPublicationRestore(context.Background(), s, func(*os.File, string, any) error { published = true; return nil })
 	if e == nil || published {
 		t.Fatal("corrupt bytes reached receipt publication", e)
 	}

@@ -1,0 +1,40 @@
+## step 12 compose surface (on the drill VM, after the on-host steps) 2026-12-11T07:20:19Z
+apt docker rc=0
+Docker version 29.1.3, build 29.1.3-0ubuntu3~24.04.2
+Docker Compose version 2.40.3+ds1-0ubuntu1~24.04.1
+1ca5ee0e842c122c6f8e4ec37a3606f59a84641c
+docker build rc=0
+#15 unpacking to docker.io/library/shapebox-control-plane:drill
+#15 unpacking to docker.io/library/shapebox-control-plane:drill 0.2s done
+#15 DONE 3.2s
+postgres image: postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+env old names:
+config rc=0
+config old-name count: 0
+initialize rc=0
+0
+
+[exited with code 0]
+## compose, continued 2026-12-11T07:23:28Z (the first script lost its stdin to docker compose run)
+ Volume shapebox-dev_config  Creating
+ Volume shapebox-dev_config  Created
+ Volume shapebox-dev_database-secret  Creating
+ Volume shapebox-dev_database-secret  Created
+up rc=0
+shapebox-dev-control-plane-1 running
+shapebox-dev-postgres-1 running
+shapebox-dev_config
+shapebox-dev_database
+shapebox-dev_database-secret
+shapebox-dev_backend
+shapebox-dev_frontend
+shapebox|shapebox
+OCI runtime exec failed: exec failed: unable to start container process: exec: "ls": executable file not found in $PATH 
+/root/compose-tls.crt
+healthz 200
+logs old-name count: 0
+control-plane-1  | audit_role_split: off: the control plane's database role owns the audit tables and can disable their triggers; configure database_runtime_role and migration_database_url_file (docs/
+control-plane-1  | Shapebox control plane is serving
+container env names with old prefix:
+down rc=0
+0

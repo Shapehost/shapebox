@@ -57,11 +57,18 @@ type PersistentManager struct {
 }
 
 func NewPersistentManager(serviceCtx context.Context, p Profile) (*PersistentManager, error) {
+	return newPersistentManagerWith(serviceCtx, p, profileWorkspace)
+}
+
+// newPersistentManagerWith is NewPersistentManager with the profile's check
+// of its workspace given (validateProfileWith): the fleet's manager build
+// checks the owner workspace on descriptors (SEC-90 slice 5g).
+func newPersistentManagerWith(serviceCtx context.Context, p Profile, workspace func(Profile) error) (*PersistentManager, error) {
 	p = copyPreviewPolicy(p)
 	if e := recoveryAdmissionFence(p); e != nil {
 		return nil, e
 	}
-	if e := validateProfile(serviceCtx, p); e != nil {
+	if e := validateProfileWith(serviceCtx, p, workspace); e != nil {
 		return nil, e
 	}
 	ctx, cancel := context.WithCancel(serviceCtx)
@@ -169,7 +176,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if len(history) >= 1024 {
 		return PersistentStatus{}, ErrRecoveryRequired
 	}
-	restored, e := restorePrepared(ctx, m.p, id, commandSHA256)
+	restored, e := restorePreparedAt(ctx, root, m.p, id, commandSHA256)
 	if e != nil {
 		return PersistentStatus{}, e
 	}

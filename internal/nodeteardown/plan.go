@@ -23,12 +23,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"io"
+	"strings"
+
+	"github.com/shapehost/shapebox/internal/installer"
 )
 
 const (
 	PlanVersion = 1
-	PlanKind    = "agents-cloud-node-teardown-plan"
+	PlanKind    = "shapebox-node-teardown-plan"
 	// PlanScope says what this plan can be used for in this revision: the T3
 	// apply of a drained installation, archive only, lab use only (Q4).
 	PlanScope = "drained_archive_t3_lab_only"
@@ -95,7 +99,21 @@ const (
 	RefusalInvalidDecision       = "invalid_decision"
 	RefusalDecisionMismatch      = "decision_mismatch"
 	RefusalDecisionProductionUse = "decision_production_use_refused"
+	// RefusalRetentionViolation: a plan would act on (or not retain) an
+	// object attributed AttributionDrainVerifiedRetained. Build and Decode
+	// refuse it; no valid planner output has that shape.
+	RefusalRetentionViolation = "retention_violation"
 )
+
+// AttributionDrainVerifiedRetained marks a workspace object attributed
+// without an inventory request: the installer's drain verifier passed,
+// every path is in a family the inventory reader accepts, and each owner is
+// a completed machine delete or its loss was accepted by the decision record
+// (workspace_linux.go; design docs/design/teardown-inventory-request.md).
+// The evidence is local and unsigned, so such an object is only ever
+// retained in place: no action may touch it or an ancestor, and a later
+// purge (T6) must never delete it on this attribution (PurgeMayRemove).
+const AttributionDrainVerifiedRetained = "drain_verified_retained"
 
 // Reasons an object is unattributed (the plan is then not applicable).
 const (
@@ -131,6 +149,18 @@ const (
 	ReasonInventoryRequestMismatch = "inventory_request_mismatch"
 	ReasonInventoryRefused         = "inventory_refused"
 	ReasonWorkspaceBound           = "workspace_bound"
+	// ReasonQualificationLaneNotInitial: a never-enrolled install's
+	// workspace has a qualification lane directory that is not exactly the
+	// empty one the helper's first start creates (workspace_linux.go).
+	ReasonQualificationLaneNotInitial = "qualification_lane_not_initial"
+	// ReasonOwnerNotDeleted: a workspace owner that is not a completed
+	// machine delete, while the decision record attests
+	// typed_teardown_completed or no decision is bound (completedDelete).
+	ReasonOwnerNotDeleted = "owner_not_deleted"
+	// ReasonRetainedShape: an enrolled node's qualification lane or
+	// provenance directory that does not have the shape its writer leaves
+	// (drainVerifiedChild).
+	ReasonRetainedShape = "retained_object_shape"
 )
 
 // Refusal is a typed whole-plan refusal. Path names the object, never its
@@ -150,6 +180,7 @@ func (r *Refusal) Error() string {
 // Identity is an observed object identity. SHA256 is absent for secrets and
 // directory content (D); Target is a symlink's text, never followed.
 type Identity struct {
+	fsidentity.Stamp
 	Type   string `json:"type"`
 	Device uint64 `json:"device"`
 	Inode  uint64 `json:"inode"`
@@ -162,15 +193,38 @@ type Identity struct {
 }
 
 // Host binds the plan to one host and DATA filesystem (sameHost fields plus
-// boot and hostname).
+// boot and hostname). The mount ID and DataDevice bind only within BootID;
+// FilesystemUUID and DataInode bind in every boot
+// (installer.CompareDataIdentity). A Host without FilesystemUUID binds
+// every field in every boot.
+// FilesystemUUID is omitted when empty, so a receipt written before it was
+// recorded keeps its digest.
 type Host struct {
-	MachineIDHash string `json:"machine_id_hash"`
-	BootID        string `json:"boot_id"`
-	Hostname      string `json:"hostname"`
-	DataDir       string `json:"data_dir"`
-	DataDevice    uint64 `json:"data_device"`
-	DataInode     uint64 `json:"data_inode"`
-	MountID       string `json:"mount_id"`
+	MachineIDHash  string `json:"machine_id_hash"`
+	BootID         string `json:"boot_id"`
+	Hostname       string `json:"hostname"`
+	DataDir        string `json:"data_dir"`
+	DataDevice     uint64 `json:"data_device"`
+	DataInode      uint64 `json:"data_inode"`
+	MountID        string `json:"mount_id"`
+	FilesystemUUID string `json:"filesystem_uuid,omitempty"`
+}
+
+func (h Host) dataIdentity() installer.DataIdentity {
+	return installer.DataIdentity{MachineIDHash: h.MachineIDHash, BootID: h.BootID, FilesystemUUID: h.FilesystemUUID, MountID: h.MountID, DataDevice: h.DataDevice, DataInode: h.DataInode}
+}
+
+// hostRefusal maps a CompareDataIdentity result to a refusal: an incomplete
+// fresh observation is observation_failed, any difference host_changed with
+// the field that differs.
+func hostRefusal(diff string) error {
+	switch diff {
+	case "":
+		return nil
+	case installer.IdentityUnobserved:
+		return &Refusal{Reason: RefusalObservationFailed, Path: "host"}
+	}
+	return &Refusal{Reason: RefusalHostChanged, Path: diff}
 }
 
 // Install binds the plan to the install journal and the reviewed install plan.
@@ -223,8 +277,10 @@ type Unit struct {
 // Object is one classified object. ArchivedWith names the archived top-level
 // object that carries it; State is "present" or "not_created".
 type Object struct {
-	Path         string    `json:"path"`
-	Class        string    `json:"class"`
+	Path  string `json:"path"`
+	Class string `json:"class"`
+	// Attribution is empty, or AttributionDrainVerifiedRetained.
+	Attribution  string    `json:"attribution,omitempty"`
 	Evidence     string    `json:"evidence"`
 	State        string    `json:"state"`
 	Disposition  string    `json:"disposition"`
@@ -320,9 +376,55 @@ func Decode(b []byte) (Plan, error) {
 	if p.Applicable != (len(p.Unattributed) == 0) {
 		return p, errors.New("applicability does not match unattributed objects")
 	}
+	if err := p.checkRetention(); err != nil {
+		return p, err
+	}
 	again, err := Encode(p)
 	if err != nil || !bytes.Equal(again, b) {
 		return p, errors.New("non-canonical teardown plan")
 	}
 	return p, nil
+}
+
+// checkRetention refuses a plan in which an object attributed
+// AttributionDrainVerifiedRetained is not a retained runtime object, is not
+// listed as retained, or is the object of an action, inside one, or below
+// one (an archive of an ancestor would move it).
+func (p Plan) checkRetention() error {
+	retained := map[string]bool{}
+	for _, r := range p.Retained {
+		retained[r.Object] = true
+	}
+	for _, o := range p.Objects {
+		if o.Attribution == "" {
+			continue
+		}
+		if o.Attribution != AttributionDrainVerifiedRetained || o.Disposition != DispositionRetain || o.Class != ClassRuntime || PurgeMayRemove(o) {
+			return errors.New("drain-verified object not retained")
+		}
+		covered := false
+		for r := range retained {
+			covered = covered || o.Path == r || strings.HasPrefix(o.Path, r+"/")
+		}
+		if !covered {
+			return errors.New("drain-verified object not listed as retained")
+		}
+		for _, a := range p.Actions {
+			if a.Object == o.Path || strings.HasPrefix(a.Object, o.Path+"/") || strings.HasPrefix(o.Path, a.Object+"/") {
+				return errors.New("action on a drain-verified object")
+			}
+		}
+	}
+	return nil
+}
+
+// PurgeMayRemove reports whether a later purge (slice T6) may delete the
+// bytes of a planned object. Only archived objects are candidates. A
+// retained object never is, and an object attributed
+// AttributionDrainVerifiedRetained never is, whatever its disposition: its
+// attribution rests on local, unsigned evidence. Deleting workspace bytes
+// needs an inventory reader graph or a control-plane statement (T5) for
+// exactly those owners.
+func PurgeMayRemove(o Object) bool {
+	return o.Disposition == DispositionArchive && o.Attribution == ""
 }

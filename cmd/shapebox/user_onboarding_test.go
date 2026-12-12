@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 func TestUserOperatorCLIAuthenticatedConfiguration(t *testing.T) {
@@ -173,5 +176,36 @@ func TestUserOperatorCLINodeMaintenanceSet(t *testing.T) {
 	}
 	if calls != 1 || !strings.Contains(output.String(), `"mode":"draining"`) {
 		t.Fatal("transition output", calls, output.String())
+	}
+}
+
+// R8 drill 2 (D6): a cordon refused on a node without a capacity row says
+// why in the CLI message and keeps the typed API error.
+func TestUserOperatorCLINodeMaintenanceSetCapacityUnset(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "session", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "admin"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(409)
+		json.NewEncoder(w).Encode(map[string]string{"error": "conflict", "reason": "node_capacity_unset"})
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	dir, _ = filepath.EvalSymlinks(dir)
+	common := []string{"--origin", server.URL, "--dev-loopback", "--state-dir", dir}
+	var output bytes.Buffer
+	if e := userCommandInput(append(append([]string{"login"}, common...), "--email", "admin@example.test", "--password-stdin"), strings.NewReader("private-password\n"), &output); e != nil {
+		t.Fatal(e)
+	}
+	output.Reset()
+	e := userCommandInput(append(append([]string{"node-maintenance-set"}, common...), "--node", "node1", "--from", "active", "--to", "cordoned"), strings.NewReader(""), &output)
+	var api *userclient.APIError
+	want := `API request rejected: conflict (reason: node_capacity_unset): the node has no capacity row, so it already takes no placement; node-capacity-set with "maintenance": true records it in maintenance`
+	if e == nil || e.Error() != want || !errors.As(e, &api) || api.Status != 409 || api.Code != "conflict" || api.Reason != "node_capacity_unset" || output.Len() != 0 {
+		t.Fatal("capacity-unset refusal", e, output.String())
 	}
 }

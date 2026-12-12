@@ -120,7 +120,7 @@ func pinPrivate(path string) (Pin, error) {
 }
 func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error) {
 	var p Plan
-	base, e := installer.BuildApplyPlan(ctx, c.Installer, s)
+	base, e := installer.PinNodeInputs(ctx, c.Installer, s)
 	if e != nil {
 		return p, e
 	}
@@ -175,6 +175,11 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 	p.RebootRecovery, e = buildRebootRecoveryPlan(c.RebootRecovery)
 	if e != nil {
 		return p, e
+	}
+	// The registry carries the reboot fence. Until the ext4 UUID ioctl is
+	// qualified on the supported kernel, require the pinned XFS DATA disk.
+	if r := p.RebootRecovery; r != nil && (r.State.FilesystemUUID == "" || r.State.FilesystemUUID != s.FilesystemUUID || r.State.Device != s.DataDevice || r.State.BootID != s.BootID) {
+		return p, errors.New("pre-provision recovery state on the XFS data filesystem")
 	}
 	if err := validateRuntimeTrustNode(p, nc); err != nil {
 		return p, err

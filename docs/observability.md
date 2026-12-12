@@ -459,7 +459,7 @@ shapebox diagnostics --config /etc/shapebox/control-plane.json [--operations 50]
 node-agent diagnostics --config /etc/shapebox/node.json
 ```
 
-Both commands print one JSON document (`format: agents-cloud-diagnostics/v1`)
+Both commands print one JSON document (`format: shapebox-diagnostics/v1`)
 to stdout. Both are read-only. `shapebox` never runs migrations. It checks the
 schema with `migrations.Verify`. `node-agent diagnostics` does not open the
 node identity, does not take the node lock and does not contact the control

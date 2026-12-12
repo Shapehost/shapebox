@@ -76,7 +76,7 @@ Root then ran native Linux ARM64 binaries against root-owned fixtures:
   `1b4bb4c3e2976a62c11f139814addab8ac2e177c032e48e25d3560ecbff4936a`
   passed all 34 guest-file subcases and all 17 existing guest-exec subcases,
   without skips, test process exit 0. Private evidence:
-  `/Users/cristian/.local/share/agents-cloud-reboot-atomic-b25d2da-after-hp7s3oha`.
+  `/Users/<user>/.local/share/agents-cloud-reboot-atomic-b25d2da-after-hp7s3oha`.
 - The outer after-run harness assertion **failed** because its all-container
   before/after comparison reported `original_containers_preserved=false`.
   Root's Docker event inspection showed concurrent unrelated `cw-render-*`
@@ -90,7 +90,7 @@ one diagnostic-only wrapper. It requires root and an explicit environment target
 match, and calls only `drainedWorkspace` with a 60-second context for the fixed
 retained e604 workspace. It is not vmctl/network-recover, performs no release or
 forwarding mutation, and has not been executed by this agent. Its metadata lives
-under `/Users/cristian/.local/share/agents-cloud-tools/forwarding-drain-diagnostic-b25d2da-wnxguu8q`.
+under `/Users/<user>/.local/share/agents-cloud-tools/forwarding-drain-diagnostic-b25d2da-wnxguu8q`.
 Root subsequently verified the diagnostic binary SHA256
 `99ea11da096d149d326c56780027c8a5454a228ace12bc65f8a0e0f97f43f038`,
 uploaded it to the explicitly owned diagnostic directory and ran only the fixed
@@ -128,9 +128,9 @@ Parent snapshots were independently compared locally and are identical excluding
 `observed_at`, covering containers, services, normalized firewall hash and VM UUID.
 The retained private inputs are:
 
-- `/Users/cristian/.local/share/agents-cloud-tools/e604-recovery-parent-before.json`,
+- `/Users/<user>/.local/share/agents-cloud-tools/e604-recovery-parent-before.json`,
   SHA256 `aa7c4b28a0c0aca688a81cfb2585bb7a81a90ef6d56bba4649afe1c4b3b13e47`.
-- `/Users/cristian/.local/share/agents-cloud-tools/e604-recovery-parent-after.json`,
+- `/Users/<user>/.local/share/agents-cloud-tools/e604-recovery-parent-after.json`,
   SHA256 `f5cdbec0b81a373e640aba30490efcecd85ea3f4ec1eb651bb9e03d7dd086884`.
 
 This later parent comparison does not replace the earlier Colima test-runner's

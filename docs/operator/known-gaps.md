@@ -113,3 +113,9 @@ with unit and PostgreSQL tests, not installed-host evidence.
 | Node inventory failed above 1,000 nodes. | Cursor pagination: `GET /v1/nodes?limit=N&after=ID`, and `shapebox user nodes` follows it ([nodes](nodes.md#inventory)). |
 | Node revocation had no `shapebox` subcommand. | `shapebox user node-revoke --node ID --confirm ID` ([nodes](nodes.md#revocation)). |
 | Expired-certificate recovery tickets could not be cancelled (register INS-08). | `shapebox user certificate-recovery-cancel`, `POST /v1/nodes/{node}/certificate-recoveries/{id}/cancel` ([nodes](nodes.md#cancelling-a-certificate-recovery-ticket)). |
+
+## Removed commands
+
+| Removed | What to do |
+| --- | --- |
+| `shapebox node install --plan-for-apply` and `--apply-plan`, the root inventory-agent installer, with no deprecation period (owner decision 2026-12-11, [INS-44](../security/findings-register.md#ins-44)). | Install with `shapebox node service-plan`/`service-apply`. An existing inventory-agent installation is not migrated and no teardown covers it: remove it by hand, then reinstall ([removed workflow](../node-installer-apply.md), [install](install.md#3-node-preflight-plan-apply)). |

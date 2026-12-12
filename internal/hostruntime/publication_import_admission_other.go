@@ -2,4 +2,6 @@
 
 package hostruntime
 
-func publicationAdmissionWrite(string, string, any) error { return ErrInvalid }
+import "os"
+
+func publicationAdmissionWriteAt(*os.File, string, any) error { return ErrInvalid }

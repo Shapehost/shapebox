@@ -25,16 +25,22 @@ import (
 // earlier values are the preOOMPolicy* constants in oom_policy_test.go);
 // helper.json and the node unit kept theirs. The on-host rename (rename slice
 // R8) changed the unit, path and account names in every fixture, so all values
-// were re-measured with it.
+// were re-measured with it. INS-42 replaced RestrictSUIDSGID=yes in the node
+// unit with a comment, NoExecPaths=, ExecPaths= and BindReadOnlyPaths= for
+// the agent, and so changed both plans' bytes and digests and both node units
+// (their earlier values are the preINS42* constants in unit_openat2_test.go);
+// the helper unit and helper.json kept theirs. INS-45 added ReadOnlyPaths=/run
+// to the node unit, with the same effect (earlier values: the preINS45*
+// constants in unit_run_readonly_test.go).
 const (
-	legacyPlanBytesSHA   = "adb42352d4350ddfcdeb7838aba915a2afe5b96d3068ec0155f61790a44e1d97"
-	legacyPlanDigest     = "5863f82fe809687a6b8f776f5b71aaae614c7bdc8566ef0dd45941bb08be4a6f"
+	legacyPlanBytesSHA   = "ac577c10122ca6cd11bcda8fd866c2256044045a4d59c98f04110514a3bac299"
+	legacyPlanDigest     = "7b111a357f5473a96e071e860d19c5a167bd386553e87e2ef8d2f70a2f501b0b"
 	legacyHelperSHA      = "a22bc2f5dfdc586d2cb65c71afa177ab68874f354040579670e45f1428925873"
-	legacyNodeUnitSHA    = "3b6f4c5c5166852aca7d2dfd8db95258fc19c4201b5927380b21cc7d8677a38b"
-	envelopePlanBytesSHA = "b61edefd13a5393c22028fea54acf882ac13f4540fe06e8363e5ac8bba2232f3"
-	envelopePlanDigest   = "dca6b7cd671704e4256bed3906bc6e45cc0202e04579c14d072fb25c9689c8d9"
+	legacyNodeUnitSHA    = "e3ea044da3d89ab766de7e4c4d1fd362c5f3e5068d32d6b22a96905be354b64d"
+	envelopePlanBytesSHA = "7aa3f7d6e8a7554e68372b6f23853c4071824b7ecd7149c3f058973012324f86"
+	envelopePlanDigest   = "fb407fea1f07c5124f4d2177f39c7895b30f4c0ad60a149742150603a9566bc5"
 	envelopeHelperSHA    = "11b586b51193174ab5e75376abc64e42b18d336526a71f568326556861832cdd"
-	envelopeNodeUnitSHA  = "905f783fdb46bbddd1bc8e0f85832b2170f875dd0f20af0ab7baf2cb050d5db4"
+	envelopeNodeUnitSHA  = "6bb6ad6f07a5a09cbcc0fcd214bdc5765f9fd4dc078a22b9f26ef71ea75e8b99"
 	helperUnitSHA        = "8fc1db9ab8861aefbfb75a7d0763445576dd293e5d8e8ef2fc241520a217998c"
 )
 

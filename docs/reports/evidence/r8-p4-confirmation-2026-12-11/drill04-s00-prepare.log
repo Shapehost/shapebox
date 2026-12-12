@@ -1,0 +1,18 @@
+## host preparation 2026-12-11T15:38:27Z
+shapebox-drill-04
+mkfs-rc=0
+/dev/vdb xfs    rw,relatime,attr2,inode64,logbufs=8,logbsize=32k,prjquota /var/lib/shapebox
+reflink=1
+root:root 700 /var/lib/shapebox
+reflink-copy-ok
+0
+kvm-present
+cgroup2fs
+full-upgrade-rc=0
+install-rc=0
+Synchronizing state of unattended-upgrades.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install disable unattended-upgrades
+Removed "/etc/systemd/system/multi-user.target.wants/unattended-upgrades.service".
+Removed "/etc/systemd/system/timers.target.wants/apt-daily.timer".
+Removed "/etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer".
+/var/run/reboot-required

@@ -114,7 +114,7 @@ Names used below:
   appears in `ip netns list` when the machine starts is `ac-persistent-<ID>`
   (`internal/hostruntime/network_pool.go:40-42`). The claim file
   `$WS/persistent-network/<ID>.intent.json` gives `slot` and `limits`
-  (`internal/hostruntime/network_pool_linux.go:32-42`). `$WS` is the helper's
+  (`internal/hostruntime/network_pool_linux.go:32-52`). `$WS` is the helper's
   runtime workspace.
 - `T1`, `T2`: the table name `acpn_<first 12 characters of ID>`
   (`internal/hostruntime/network_pool_linux.go:83`). The VM namespace holds an
@@ -133,7 +133,7 @@ shapebox user exec --project "$P1" --machine "$M1" --request "lw6-<case>" --comm
 ```
 
 The argv form, `--command-stdin` and the 30 s default come from
-`cmd/shapebox/user.go:185-203` and `internal/machines/guest_exec.go:22-28`.
+`cmd/shapebox/user.go:188-206` and `internal/machines/guest_exec.go:22-28`.
 Use exec jobs (`shapebox user exec-job-start … --wait`) for any probe longer
 than 25 s. Use a fresh `--request` name per case. Reuse a name only to replay
 exactly the same start.
@@ -259,7 +259,7 @@ guest probe, read the counters (after), then check the expected deltas and
 that `M2`'s counters did not move. A case passes only if the expected
 counter rose. "No reply" alone is not firewall evidence: the production probe
 requires a counter increase for every refusal
-(`internal/hostruntime/network_pool_linux.go:1432-1451`).
+(`internal/hostruntime/network_pool_linux.go:1476-1491`).
 
 ## A. Pre-checks
 
@@ -292,7 +292,7 @@ refusal would be meaningless.
 ## B. IPv4 destination, metadata, host and inter-tenant denial
 
 Source: `internal/hostruntime/network_policy_kernel_linux_test.go:111-135`, the production pool probe
-(`internal/hostruntime/network_pool_linux.go:1451-1482`), and the deny set
+(`internal/hostruntime/network_pool_linux.go:1492-1506`), and the deny set
 `deniedNetworks` (`internal/hostruntime/network_policy.go:11`).
 
 | Case | Guest probe (`M1`, BusyBox `nc`) | Expected | Counter (VM namespace) |
@@ -338,13 +338,13 @@ namespace. Instead, record what the table holds before, and check that no
 
 After C9 restore the guest's link with the exact production configuration
 string `poolGuestConfiguration`
-(`internal/hostruntime/network_pool_linux.go:1570-1572`) for `M1`'s slot and the
+(`internal/hostruntime/network_pool_linux.go:1596-1598`) for `M1`'s slot and the
 gateway MAC (tap0's address in the host reads), then rerun A.4. A failing A.4 here is a stop condition.
 
 ## D. IPv6 and neighbour discovery (SEC-25)
 
 Source: `internal/hostruntime/network_policy_kernel_linux_test.go:182-189`, the production probe's
-IPv6 stage (`internal/hostruntime/network_pool_linux.go:1490-1496`), and the
+IPv6 stage (`internal/hostruntime/network_pool_linux.go:1516-1522`), and the
 guard rule `meta nfproto ipv6 … ipv6_drops drop`
 (`internal/hostruntime/network_policy.go:98`). The helper enables IPv6 on the
 VM namespace's `tap0` and disables it on the transit link
@@ -373,10 +373,10 @@ the production probe does (`internal/hostruntime/network_pool_linux.go:1434`).
 Source: `internal/hostruntime/network_policy_kernel_linux_test.go:150-180` and the production
 probe strings `smokeSpoofIPConfiguration` / `poolSpoofMACConfiguration`
 (`internal/hostruntime/network_linux.go:417-426`,
-`internal/hostruntime/network_pool_linux.go:1573-1575`). Pin the gateway
+`internal/hostruntime/network_pool_linux.go:1599-1601`). Pin the gateway
 neighbour after every link change with
 `/bin/busybox arp -i eth0 -s <gateway1> <gateway MAC>`
-(`internal/hostruntime/network_pool_linux.go:1565-1569`). Without the pin the
+(`internal/hostruntime/network_pool_linux.go:1591-1595`). Without the pin the
 guard drops the guest's own ARP, and the case tests ARP instead of IPv4.
 
 | Case | Guest probe | Expected | Counter |

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -69,6 +70,13 @@ func TestStreamDownloadAtomicCreateOnlyAndCleanup(t *testing.T) {
 	}
 	if _, e = os.Stat(p); !os.IsNotExist(e) {
 		t.Fatal("output visible before commit")
+	}
+	// The temporary file beside the output carries the product's name.
+	if !strings.HasPrefix(d.temp, ".shapebox-download-") || len(d.temp) != len(".shapebox-download-")+32 {
+		t.Fatalf("temporary name %q", d.temp)
+	}
+	if st, e := os.Lstat(filepath.Join(dir, d.temp)); e != nil || !st.Mode().IsRegular() {
+		t.Fatal("temporary file missing", e)
 	}
 	d.file.Write([]byte("verified"))
 	if e = d.publish(); e != nil {

@@ -1,0 +1,51 @@
+## pass B step 8: after reboot 2026-12-11T07:18:56Z, uptime 48.96s
+ActiveState=active  ActiveState=active  ActiveState=active  ActiveState=active 
+persistent smoke supervisor 
+srw-rw---- 1 root shapebox 0 Dec 11 07:18 /run/shapebox-helper/helper.sock
+node-ca.pem node.json server-ca.pem ticket 
+shapebox-fleet-identity.lock shapebox-helper shapebox-helper-network.lock 
+net.ipv4.ip_forward = 1
+{'id': '74042ebc2f1e380857dcfbe2ede58972', 'state': 'Ready', 'linux_smoke_current': True, 'artifact_policy_approved': True, 'last_heartbeat': '2026-12-11T07:19:07.745388Z', 'sequence': 5}
+2026-12-11T07:19:16Z
+0 /root/drill/sweep-rebooted/names.txt
+0 /root/drill/sweep-rebooted/units.txt
+0 /root/drill/sweep-rebooted/kernel-objects.txt
+0 /root/drill/sweep-rebooted/environment.txt
+0 /root/drill/sweep-rebooted/journal.txt
+0 /root/drill/sweep-rebooted/netns-objects.txt
+0 total
+journal unfiltered count: 0
+find errors: 0
+4
+## step 9: diagnostics
+cp diagnostics rc=0
+"format": "agents-cloud-diagnostics/v1"
+  "format": "agents-cloud-diagnostics/v1",
+node diagnostics rc=0
+"format": "agents-cloud-diagnostics/v1"
+  "format": "agents-cloud-diagnostics/v1",
+old-name strings in both diagnostics (unfiltered):
+      2 agents-cloud-diagnostics/v1
+cp diagnostics keys: ['aggregates', 'build', 'component', 'config', 'database', 'excluded', 'format', 'generated_at', 'kernel', 'num_cpu', 'recent_operations', 'release']
+## step 9: console tail
+/var/lib/shapebox-helper/console/<id>/<id>.log.1
+/var/lib/shapebox-helper/console/<id>/<id>.log
+left after the runbook's frozen filter:
+      1          Stopping \x1b[0;1;39mguest-agent.service\x1b[0m - Agents Cloud Linux guest control...\x0d\x0d
+      1 Ubuntu 24.04.5 LTS agents-cloud-linux ttyS0\x0d
+      1 [\x1b[0;32m  OK  \x1b[0m] Started \x1b[0;1;39mguest-agent.service\x1b[0m - Agents Cloud Linux guest control.\x0d\x0d
+      1 [\x1b[0;32m  OK  \x1b[0m] Started \x1b[0;1;39mguest-file-stream.service\x1b[0m - Agents Cloud guest file streaming.\x0d\x0d
+      1 [\x1b[0;32m  OK  \x1b[0m] Stopped \x1b[0;1;39mguest-agent.service\x1b[0m - Agents Cloud Linux guest control.\x0d\x0d
+      1 [\x1b[0;32m  OK  \x1b[0m] Stopped \x1b[0;1;39mguest-file-stream.service\x1b[0m - Agents Cloud guest file streaming.\x0d\x0d
+      1 agents-cloud-linux login: 2026-12-11T07:17:13.056710211 [85ccc217982bdcb3071a49997c930e7b:fc_api] The API server received a Get request on "/".
+      1 systemd[1]: Hostname set to <agents-cloud-linux>.\x0d
+all old-name strings in the console tail:
+      2 Agents Cloud Linux guest control.
+      1 Agents Cloud Linux guest control...
+      2 Agents Cloud guest file streaming.
+      1 agents-cloud-linux
+      1 agents-cloud-linux login
+      1 agents-cloud-linux ttyS0
+drwx------ root shapebox
+drwx------ root shapebox
+drwx------ root shapebox

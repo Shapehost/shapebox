@@ -1,0 +1,65 @@
+## teardown: ticket cancel + plan 2026-12-11T07:08:38Z
+{"ticket_id":"6a7592ca78ac16d201c035f3d564756d","pool":"lab","reserved_node_id":"40430a4fa8316c84a95d7997885544a6","reason":"withdrawn","cancelled_by":"864171c9aa8132c4254f1fbac1a8a06f","cancelled_at":"2026-12-11T07:08:38.921498Z","replayed":false}
+cancel rc=0
+## plan 0 (no decision; units as service-apply left them: helper active, node failed)
+active failed active 
+{
+  "status": "planned_not_applicable",
+  "output": "/root/teardown-plan-0.json",
+  "plan_sha256": "c5f614752cf7c862f325b09afb256aafce242a3dadacf89e7b96859420a8b74a",
+  "digest": "c967f4804b50dc408b6dcaed0d8059a7a8e8754ba63f3d9732249ba77b4d8032",
+  "applicable": false,
+  "shape": "intent_only",
+  "enrollment": "never_enrolled",
+  "objects": 28,
+  "actions": 20,
+  "unattributed": 1,
+  "cp_binding": "unbound",
+  "scope": "drained_archive_t3_lab_only"
+}
+plan-0 rc=0
+agents-cloud-node-teardown-plan shapebox-drill-01 914c00698bba45447a41d77d527907d97f69ca99340405db4f31dd892488f15c 66ac4115280b29b72dbe3793008f2ea1105b9f61c6c84c148905863e10bd1b5d never_enrolled 
+decision written, kind agents-cloud-node-teardown-decision
+## plan (with decision)
+{
+  "status": "planned_not_applicable",
+  "output": "/root/teardown-plan.json",
+  "plan_sha256": "e46faaa82813d5b49a6bf3784555d0ba7832f2b9338cf90e4679872cd9fc9796",
+  "digest": "979ee46ecf8e4ec7b96a6d4fc9113d5b187ae1b82e401fb43bda6ec278ae3b06",
+  "applicable": false,
+  "shape": "intent_only",
+  "enrollment": "never_enrolled",
+  "objects": 28,
+  "actions": 20,
+  "unattributed": 1,
+  "cp_binding": "ticket_cancellation_record",
+  "scope": "drained_archive_t3_lab_only"
+}
+plan rc=0
+kind agents-cloud-node-teardown-plan | cp {'enrollment': 'never_enrolled', 'required_step': 'enrollment_ticket_cancel', 'binding': 'ticket_cancellation_record', 'ticket_id': '6a7592ca78ac16d201c035f3d564756d', 'reserved_node_id': '40430a4fa8316c84a95d7997885544a6', 'verification': 'cp_unverified', 'use': 'lab_drill'}
+actions:
+   unit_stop 
+   unit_stop 
+   reset_failed 
+   reset_failed 
+   verify_stopped 
+   forwarding_rollback 
+   unit_stop_oneshot 
+   reset_failed 
+   archive 
+   archive 
+   archive 
+   archive 
+   archive 
+   archive 
+   archive 
+   archive 
+   archive 
+   archive 
+   archive 
+   daemon_reload 
+retained: [{'object': 'account:shapebox:61002', 'reason': 'pre-provisioned account; the installer only verifies it (Q3)'}]
+unattributed: [{'object': '/var/lib/shapebox/workspace/qualification', 'reason': 'inventory_request_required'}]
+objects by class: {'J': 1, 'P': 24, 'D': 3, 'R': 0}
+old-name strings in the plan:
+      1 agents-cloud-node-teardown-plan

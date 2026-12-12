@@ -1,0 +1,27 @@
+## guest image build 2026-12-11T09:56:20Z
+e2fsck 1.47.0 (5-Feb-2023)
+e2fsck 1.47.0 (5-Feb-2023)
+081867b365f49661fc582ca6b3fb1b81e9169dcada8139a5e31bdcfd29c0c725  linux-root.ext4
+93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17  linux-data.ext4
+GUEST_IMAGE_OK
+systemd-sysv=255.4-1ubuntu8.18
+udev=255.4-1ubuntu8.18
+apt=2.8.4ubuntu0.1
+ca-certificates=20260816ubuntu0.24.04.2
+iproute2=6.1.0-1ubuntu6.4
+procps=2:4.0.4-4ubuntu3.3
+util-linux=2.39.3-9ubuntu6.6
+e2fsprogs=1.47.0-2.4~exp1ubuntu4.1
+curl=8.5.0-2ubuntu10.16
+9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61  firecracker
+86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33  jailer
+93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17  linux-data.ext4
+081867b365f49661fc582ca6b3fb1b81e9169dcada8139a5e31bdcfd29c0c725  linux-root.ext4
+e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2  vmlinux
+INPUTS_DONE
+## inputs 2026-12-11T09:54:26Z
+bd04e26952d4e158085778c6230a0b383d2619c319182e27eaa9d61a212e92d6  fc.tgz
+/var/lib/shapebox/drill-inputs/firecracker: OK
+/var/lib/shapebox/drill-inputs/jailer: OK
+/var/lib/shapebox/drill-inputs/vmlinux: OK
+sh: 1: /run/drill-guest-agent-build.sh: Permission denied

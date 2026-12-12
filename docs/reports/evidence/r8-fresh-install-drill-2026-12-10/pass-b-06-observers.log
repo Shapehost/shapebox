@@ -1,0 +1,23 @@
+## observers after qualification 2026-12-11T07:16:39Z
+3461 nft monitor tables
+3462 bpftrace -e tracepoint:syscalls:sys_enter_execve /str(a
+   2 /root/drill/nft-monitor-host.log
+  60 /root/drill/nft-exec.log
+  62 total
+host nft monitor tables log:
+add table inet acpn_b99128033364
+delete table inet acpn_b99128033364
+old_names on both (must be empty):
+nft exec lines naming shapebox_probe: 17
+distinct nft command lines (ids masked):
+     20 /usr/sbin/nft -j list table inet acpn_<id>
+     16 /usr/sbin/nft -j list table inet shapebox_probe
+      9 /usr/sbin/nft -j list tables
+      6 /usr/sbin/nft -j list ruleset
+      4 /usr/sbin/nft -f -
+      2 /usr/sbin/nft -j list table arp acpn_<id>
+      1 Attaching 1 probe...
+      1 /usr/sbin/nft delete table inet shapebox_probe
+      1 /usr/sbin/nft delete table inet acpn_<id>
+tables in host namespace now:
+0

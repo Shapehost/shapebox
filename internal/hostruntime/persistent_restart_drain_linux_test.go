@@ -16,7 +16,7 @@ func TestDeletedRestartDrainRequiresCompleteExactTerminalChain(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	root, e := os.MkdirTemp("/run", "agents-cloud-restart-drain-")
+	root, e := os.MkdirTemp("/run", "shapebox-restart-drain-")
 	if e != nil {
 		t.Fatal(e)
 	}

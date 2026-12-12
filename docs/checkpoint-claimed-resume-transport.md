@@ -43,7 +43,7 @@ the existing mTLS boundary. They cannot be called as browser lifecycle actions.
   changed result bytes.
 - Actual PostgreSQL `TestCheckpointResumeRetirementHTTPAuthority` passed all five
   denial cases, including unknown fields and invalid ownership, with no operation
-  created. Log: `/Users/cristian/.local/share/agents-cloud-tools/checkpoint-retry-http-pg.log`.
+  created. Log: `$HOME/.local/share/agents-cloud-tools/checkpoint-retry-http-pg.log`.
 - Actual PostgreSQL retirement/retry accounting passed at CP `647f778`; enhanced
   pre48 backfill preservation passed at `f01119a`. These results do not establish
   actual runtime recovery.
@@ -51,14 +51,14 @@ the existing mTLS boundary. They cannot be called as browser lifecycle actions.
   prepared ownership and pinned quarantine trees. The protected fixture parent
   used a root-owned 512 MiB tmpfs because each store fixture contains 128 MiB of
   memory. Initial runner configuration failures are retained separately. Logs:
-  `/Users/cristian/.local/share/agents-cloud-tools/claimed-retirement-1da70f4`.
+  `$HOME/.local/share/agents-cloud-tools/claimed-retirement-1da70f4`.
 
 The corrected complete-manager fixture at `ecc1b0f` passed all six actual Linux
 boundary cases. At executor `161d0d4`, all 14 actual Linux cases passed: six durable
 repair boundaries (10.04s), three cancellation/substitution cases (3.80s), and five
 real subprocess crash/replay boundaries (8.76s). The isolated root container used
 no network, a read-only root filesystem and a dedicated 1 GiB protected tmpfs.
-Log: `/Users/cristian/.local/share/agents-cloud-tools/claimed-retirement-crash/linux-161d0d4.log`.
+Log: `$HOME/.local/share/agents-cloud-tools/claimed-retirement-crash/linux-161d0d4.log`.
 These tests do not establish power-loss durability or installed lab recovery.
 
 Node completion now follows durable removal of the exact superseded resume
@@ -72,7 +72,7 @@ and a missing fresh-resume authorization in the warm-cleanup test. After correct
 the tests, actual PostgreSQL retirement/retry accounting passed (2.15s), and cleanup
 across a retired attempt passed (2.41s), package 5.018s at `cef6ae7`. No production
 authorization check was relaxed. Log:
-`/Users/cristian/.local/share/agents-cloud-tools/checkpoint-retry-composed-fixed-pg.log`.
+`$HOME/.local/share/agents-cloud-tools/checkpoint-retry-composed-fixed-pg.log`.
 Final source review and a same-RAM retry in the lab remain required. Typed disposal of preserved staging
 copies is a separate unfinished requirement; legacy collection must not release
 those holds or delete their data.
@@ -85,7 +85,7 @@ Linux rerun passed the same 14 cases plus both pinned-tree top-level tests:
 manager 9.56s, cancellation/substitution 3.88s, process crash/replay 7.86s.
 The subprocess-only child is intentionally skipped when directly selected and
 executes through the five parent crash cases. Log:
-`/Users/cristian/.local/share/agents-cloud-tools/claimed-retirement-fsync/linux-6b1ff82.log`.
+`$HOME/.local/share/agents-cloud-tools/claimed-retirement-fsync/linux-6b1ff82.log`.
 This exercises process termination and replay, not simulated physical power loss.
 
 
@@ -105,8 +105,8 @@ package tests passed (75.751s/1.530s/0.490s/10.828s/0.970s). The actual PostgreS
 checkpoint/resume/warm-cleanup regression selection passed in 113.674s, covering
 existing cold recovery, cleanup races, collection, ordinary suspend/resume,
 authorization refresh and retained resource holds. Logs:
-`/Users/cristian/.local/share/agents-cloud-tools/checkpoint-retirement-delivery-regression.log`
-and `/Users/cristian/.local/share/agents-cloud-tools/checkpoint-retirement-pg-regression.log`.
+`$HOME/.local/share/agents-cloud-tools/checkpoint-retirement-delivery-regression.log`
+and `$HOME/.local/share/agents-cloud-tools/checkpoint-retirement-pg-regression.log`.
 
 
 ## Final source review

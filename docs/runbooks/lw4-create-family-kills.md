@@ -100,7 +100,7 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
   3. On the trigger, freeze the helper's own cgroup
      (`$H/supervisor/cgroup.freeze` = 1). The helper and the commands it runs
      (`ip`, `nft`, copies) are in `supervisor`; VMMs are not
-     (`internal/hostruntime/cgroup_linux.go:164-189`). Freezing therefore
+     (`internal/hostruntime/cgroup_linux.go:159-184`). Freezing therefore
      stops the create where it is, without touching other VMMs.
   4. While frozen, take the [§B record set](#b-names-and-reads). Then decide:
      - **thaw, do not kill**, if any route, intent, started or ownership
@@ -153,8 +153,8 @@ the same ID:
 
 | Resource | Path or name | Source |
 |---|---|---|
-| fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:235`, `internal/hostruntime/fleet.go:601` |
-| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:247` |
+| fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:156`, `internal/hostruntime/fleet.go:557` |
+| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:856` |
 | lifecycle records | `$WS/fleet/<OWN>/persistent/<OP>.{intent,started,stopped}.json` | step map rows 5, 6, 12 |
 | disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:144`, `internal/hostruntime/persistent_linux.go:231-232` |
 | ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{prepared,launched,receipt}.json` | `internal/hostruntime/persistent_linux.go:191` |
@@ -230,7 +230,7 @@ which is LNX-02). None runs here.
    machine, and run the row again on a new machine, at most three times. Three
    misses: record the row as not reached.
 4. Wait for both units to be `active` again (helper `RestartSec=10s`,
-   `internal/serviceinstall/units.go:77-78`; node `Restart=on-failure`,
+   `internal/serviceinstall/units.go:80-81`; node `Restart=on-failure`,
    `internal/serviceinstall/units.go:30`). Check `$H/supervisor/cgroup.freeze`
    reads `0`.
 5. **Full-create rows:** wait for the CP to show `running`. Take the read set:
@@ -266,18 +266,18 @@ which is LNX-02). None runs here.
 
 The CP admits a create against the node's reported capacity. It never reads
 the host's free memory. The helper checks that itself before anything of the
-create exists. Fleet admission (`internal/hostruntime/fleet.go:593`, function
-at `internal/hostruntime/fleet.go:450-502`) sums the memory budget
+create exists. Fleet admission (`internal/hostruntime/fleet.go:549`, function
+at `internal/hostruntime/fleet.go:371-434`) sums the memory budget
 (`memory_mib + overhead_mib`) of every active runtime, adds the new one and the
 qualification reserve, checks the ancestor cgroups, and refuses with `ErrBusy`
 when `MemAvailable` is below that sum plus 256 MiB
 (`internal/hostruntime/qualification_lane.go:139-169`,
 `internal/hostruntime/fleet_linux.go:15-41`). This happens before the route
-record is written (`internal/hostruntime/fleet.go:601`). `ErrBusy`'s text is
+record is written (`internal/hostruntime/fleet.go:557`). `ErrBusy`'s text is
 `smoke busy` (`internal/hostruntime/journal.go:16`). If fleet admission
 passes, `persistentAdmission` checks the one runtime again before the start
 intent (`internal/hostruntime/persistent_linux.go:34-75`, called at
-`internal/hostruntime/persistent.go:194`). No real node has exercised either
+`internal/hostruntime/persistent.go:201`). No real node has exercised either
 check ([scheduling evidence](../scheduling-capacity-evidence.md#still-requires-two-physical-hosts-m2-gate)).
 Nothing in them needs a second host.
 
@@ -393,7 +393,7 @@ apply. In addition, stop, keep every file and report when:
 - `$H/supervisor/cgroup.freeze` reads `1` after a row, or the freeze lasted
   more than 5 s;
 - a helper restart loop (`NRestarts` rises by more than one per kill), or the
-  unit hits `StartLimitBurst=5` (`internal/serviceinstall/units.go:66`). Pace
+  unit hits `StartLimitBurst=5` (`internal/serviceinstall/units.go:69`). Pace
   helper kills at least 70 s apart: five starts in 300 s trips the limit;
 - a VMM of the killed create is still alive after the helper restart (K8–K10).
 

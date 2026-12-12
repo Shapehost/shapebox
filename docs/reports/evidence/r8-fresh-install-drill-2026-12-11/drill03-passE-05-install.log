@@ -1,0 +1,29 @@
+## pass E: minimal enrolled install 2026-12-11T10:05:33Z
+no-reboot-required
+shapebox:x:61002:61002::/nonexistent:/usr/sbin/nologin
+/dev/vdb xfs    /var/lib/shapebox
+ticket rc=0
+{'id': '<ticket id>', 'pool': 'lab', 'reserved_node_id': '46646f6f2bd6270358e6973e6fb6e6ed', 'expires_at': '2026-12-11T10:15:33.747125Z'}
+services keys ['helper_preflight_file', 'installer'] installer.enable_service True
+## plan 2026-12-11T10:05:33Z
+plan rc=0
+0
+True True plan_sha256 2459b8929ab2bcc76e279df81bbf5ba2aeebca4c0c571223645d9be069f22119
+## apply 2026-12-11T10:05:33Z
+apply rc=0
+SplitServicesRunning node active no-dropins helper active replayed False
+NRestarts=0
+RestrictSUIDSGID=no
+Id=shapebox-helper.service
+ActiveState=active
+UnitFileState=enabled
+
+NRestarts=0
+RestrictSUIDSGID=no
+Id=shapebox-node.service
+ActiveState=active
+UnitFileState=enabled
+LoadState=not-found
+ls: cannot access '/var/lib/shapebox/workspace': No such file or directory
+10:05:34 46646f6f2bd6270358e6973e6fb6e6ed:Validating
+{'id': '46646f6f2bd6270358e6973e6fb6e6ed', 'pool': 'lab', 'state': 'Validating', 'last_heartbeat': '2026-12-11T10:05:34.627584Z', 'linux_smoke_current': False, 'artifact_policy_approved': False}

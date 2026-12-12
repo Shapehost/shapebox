@@ -1,0 +1,103 @@
+## step 10 reinstall 2026-12-11T15:47:24Z
+-- nodes before
+4fd065647a132fb43c5a7b18d36b1415 lab Ready smoke True policy True
+-- inputs left from step 5 (names only)
+node-ca.pem
+node.json
+preflight.json
+runtime-trust.json
+server-ca.pem
+services.json
+smoke-profile.json
+ticket
+ls: cannot access '/var/lib/shapebox/service-agent': No such file or directory
+-- new enrollment ticket
+ticket rc=0
+new reserved node id ac7df713b1b2ba93cf25dfd51fc394e3 (old 4fd065647a132fb43c5a7b18d36b1415)
+/etc/shapebox-input/node.json expected_node_id set
+/etc/shapebox-input/runtime-trust.json node_id set
+## service-plan 2026-12-11T15:47:24Z
+plan rc=0
+0
+plan_sha256 7bcf51dc0e1f33714ad5929162e86f24e06ceb7faedd7da15c78378d8de29261
+## service-apply 2026-12-11T15:47:27Z
+apply rc=0
+SplitServicesRunning node active enabled '' helper active replayed False
+
+NRestarts=0
+Id=shapebox-network.service
+ActiveState=active
+
+NRestarts=0
+Id=shapebox-helper.service
+ActiveState=active
+
+NRestarts=0
+Id=shapebox-node.service
+ActiveState=active
+## wait for the node 2026-12-11T15:47:31Z
+15:47:31 Validating False False
+15:47:41 Validating False False
+15:47:51 Ready True True
+4fd065647a132fb43c5a7b18d36b1415 lab Ready smoke True policy True maintenance None
+ac7df713b1b2ba93cf25dfd51fc394e3 lab Ready smoke True policy True maintenance None
+## retained workspace after the reinstall
+4c4
+< drwx------ 2 0 61002 4096 Dec 11 15:45 persistent-network
+---
+> drwx------ 2 0 61002 4096 Dec 11 15:47 persistent-network
+6c6
+< drwx------ 2 0 61002  220 Dec 11 15:45 qualification-provenance
+---
+> drwx------ 2 0 61002  327 Dec 11 15:47 qualification-provenance
+49c49
+< total 36
+---
+> total 48
+55a56,58
+> -rw------- 1 0 61002 606 Dec 11 15:47 <id>.active.json
+> -rw------- 1 0 61002 408 Dec 11 15:47 <id>.intent.json
+> -rw------- 1 0 61002 606 Dec 11 15:47 <id>.released.json
+62,63c65,66
+< drwx------ 2 0 61002 216 Dec 11 15:45 operations
+< drwx------ 2 0 61002   6 Dec 11 15:45 runs
+---
+> drwx------ 2 0 61002 321 Dec 11 15:47 operations
+> drwx------ 2 0 61002   6 Dec 11 15:47 runs
+66c69
+< total 24
+---
+> total 36
+68a72,73
+> -rw------- 1 0 61002  268 Dec 11 15:47 <id>.intent.json
+> -rw------- 1 0 61002 4291 Dec 11 15:47 <id>.receipt.json
+76c81
+< total 32
+---
+> total 48
+78a84,85
+> -rw------- 1 0 61002  1104 Dec 11 15:47 <id>.accepted.json
+> -rw------- 1 0 61002 11036 Dec 11 15:47 <id>.capture.json
+diff rc=1
+      1 /var/lib/shapebox/workspace
+      1 /var/lib/shapebox/workspace/fleet
+      1 /var/lib/shapebox/workspace/fleet/<id>
+      1 /var/lib/shapebox/workspace/fleet/<id>.json
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-deletions
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-disks
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-ownership
+      1 /var/lib/shapebox/workspace/fleet/<id>/persistent-shutdown
+      1 /var/lib/shapebox/workspace/persistent-network
+      4 /var/lib/shapebox/workspace/persistent-network/<id>.active.json
+      4 /var/lib/shapebox/workspace/persistent-network/<id>.intent.json
+      4 /var/lib/shapebox/workspace/persistent-network/<id>.released.json
+      1 /var/lib/shapebox/workspace/qualification
+      1 /var/lib/shapebox/workspace/qualification-provenance
+      3 /var/lib/shapebox/workspace/qualification-provenance/<id>.accepted.json
+      3 /var/lib/shapebox/workspace/qualification-provenance/<id>.capture.json
+      1 /var/lib/shapebox/workspace/qualification/operations
+      3 /var/lib/shapebox/workspace/qualification/operations/<id>.intent.json
+      3 /var/lib/shapebox/workspace/qualification/operations/<id>.receipt.json
+      1 /var/lib/shapebox/workspace/qualification/runs
+      1 /var/lib/shapebox/workspace/runtime-base-profile.json

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
@@ -48,6 +49,10 @@ type planner struct {
 	mounts       []string
 	bootID       string
 	ownJournal   string
+	// workload is the bound decision record's workload_teardown attestation
+	// (enrolled shape), empty without one. The drain-verified workspace
+	// rule checks it against the owners on disk (ownersRetained).
+	workload string
 }
 
 // Build observes one installation and returns its teardown plan, or a typed
@@ -58,7 +63,7 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	if serviceinstall.ValidatePlan(ip) != nil {
 		return empty, &Refusal{Reason: RefusalInvalidInstallPlan}
 	}
-	if env.Root == "" || env.Facts == nil || env.Units == nil {
+	if env.Root == "" || env.Facts == nil || env.FilesystemUUID == nil || env.Units == nil {
 		return empty, &Refusal{Reason: RefusalObservationFailed}
 	}
 	fs, err := openFS(env.Root, env.RootUID)
@@ -69,12 +74,10 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	p := &planner{ctx: ctx, env: env, fs: fs, ip: ip, layout: serviceinstall.TeardownLayoutOf(ip), objects: map[string]Object{}, ownJournal: in.ownJournal}
 	fs.owned = map[string]uint32{p.layout.State: env.ServiceUID}
 	data := p.layout.DataDir
-	dataObs, err := fs.lookup(data)
+	dataStat, dataUUID, err := observeData(env, fs, data)
 	if err != nil {
 		return empty, &Refusal{Reason: RefusalUnsafeDataDirectory, Path: data}
 	}
-	dataStat := dataObs.st
-	dataObs.close()
 	if dataStat.Mode&unix.S_IFMT != unix.S_IFDIR || dataStat.Uid != env.RootUID || dataStat.Mode&07777 != 0700 {
 		return empty, &Refusal{Reason: RefusalUnsafeDataDirectory, Path: data}
 	}
@@ -89,12 +92,14 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	if err != nil || !bootIDPattern.MatchString(facts.BootID) || facts.Hostname == "" || len(facts.Hostname) > 253 {
 		return empty, &Refusal{Reason: RefusalObservationFailed, Path: "host"}
 	}
-	s := ip.Snapshot
-	if facts.MachineIDHash != s.MachineIDHash || facts.MountID != s.MountID || uint64(dataStat.Dev) != s.DataDevice || dataStat.Ino != s.DataInode {
-		return empty, &Refusal{Reason: RefusalHostChanged}
+	host := Host{MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, Hostname: facts.Hostname, DataDir: data, DataDevice: uint64(dataStat.Dev), DataInode: dataStat.Ino, MountID: facts.MountID, FilesystemUUID: dataUUID}
+	// The install plan's snapshot may be of an earlier boot: its mount ID
+	// (P3 of the R8 drill) and its DATA device number (INS-43) count only in
+	// that boot.
+	if err = hostRefusal(installer.CompareDataIdentity(ip.Snapshot.DataIdentity(), host.dataIdentity())); err != nil {
+		return empty, err
 	}
 	p.bootID = facts.BootID
-	host := Host{MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, Hostname: facts.Hostname, DataDir: data, DataDevice: uint64(dataStat.Dev), DataInode: dataStat.Ino, MountID: facts.MountID}
 	install, err := p.readJournal()
 	if err != nil {
 		return empty, err
@@ -121,6 +126,9 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	if p.cp, err = bindDecision(p.cp, host, ip.Digest, in.Decision, in.DecisionSHA256); err != nil {
 		return empty, err
 	}
+	if in.Decision != nil && p.cp.Binding == BindingDecisionRecord {
+		p.workload = in.Decision.WorkloadTeardown
+	}
 	p.classifyKernel()
 	p.classifyWorkspace()
 	p.retained = append(p.retained, Retained{Object: "account:shapebox:61002", Reason: "pre-provisioned account; the installer only verifies it (Q3)"})
@@ -129,6 +137,16 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	}
 	plan := Plan{Version: PlanVersion, Kind: PlanKind, Scope: PlanScope, Host: host, Install: install, CP: p.cp, Units: p.units, Retained: p.retained}
 	for _, o := range p.objects {
+		if o.Identity != nil && o.Disposition == DispositionArchive {
+			base := o.Path
+			if o.ArchivedWith != "" {
+				base = o.ArchivedWith
+			}
+			o.Identity.Stamp, err = fs.stamp(base, o.Identity.Device)
+			if err != nil {
+				return empty, &Refusal{Reason: RefusalObservationFailed, Path: o.Path}
+			}
+		}
 		plan.Objects = append(plan.Objects, o)
 	}
 	sort.Slice(plan.Objects, func(i, j int) bool { return plan.Objects[i].Path < plan.Objects[j].Path })
@@ -139,6 +157,9 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	}
 	sort.Slice(plan.Retained, func(i, j int) bool { return plan.Retained[i].Object < plan.Retained[j].Object })
 	plan.Applicable = len(plan.Unattributed) == 0
+	if plan.checkRetention() != nil {
+		return empty, &Refusal{Reason: RefusalRetentionViolation}
+	}
 	plan.Digest = plan.digest()
 	return plan, nil
 }
@@ -250,8 +271,8 @@ func (p *planner) readJournal() (Install, error) {
 }
 
 // recordMatches compares a live identity with a complete.json record.
-func recordMatches(st unix.Stat_t, r serviceinstall.InstallRecord) bool {
-	return uint64(st.Dev) == r.Device && st.Ino == r.Inode && st.Uid == r.UID && st.Gid == r.GID && st.Mode&07777 == r.Mode
+func (p *planner) recordMatches(st unix.Stat_t, r serviceinstall.InstallRecord) bool {
+	return p.fs.deviceMatches(r.Path, r.Stamp, r.Device, uint64(st.Dev)) && st.Ino == r.Inode && st.Uid == r.UID && st.Gid == r.GID && st.Mode&07777 == r.Mode
 }
 
 // archivedWith names the top-level archived object that carries path.
@@ -290,7 +311,7 @@ func (p *planner) classifyDirectories() {
 				r = p.completion.MountTarget
 			}
 			class, evidence = ClassJournal, "complete.json directory record"
-			ok = ok && id.Device == r.Device && id.Inode == r.Inode
+			ok = ok && p.fs.deviceMatches(d.Path, r.Stamp, r.Device, id.Device) && id.Inode == r.Inode
 		}
 		if !ok {
 			p.refuse(d.Path, ReasonIdentityMismatch, kind)
@@ -416,7 +437,7 @@ func (p *planner) classifyFiles() {
 		}
 		obj := Object{Path: f.Path, State: "present", Disposition: DispositionArchive, ArchivedWith: p.archivedWithTop(f.Path), Secret: f.Secret, Identity: id}
 		if r, ok := p.records[f.Path]; ok {
-			if !recordMatches(o.st, r) {
+			if !p.recordMatches(o.st, r) {
 				o.close()
 				p.refuse(f.Path, ReasonIdentityMismatch, kind)
 				continue

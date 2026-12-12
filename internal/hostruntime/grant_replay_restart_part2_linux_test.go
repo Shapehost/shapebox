@@ -450,11 +450,11 @@ func TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart(t *testing.T) {
 			var e error
 			if crash {
 				writes := 0
-				first, e = f.sealPublicationRestore(ctx, s, func(dir, name string, v any) error {
+				first, e = f.sealPublicationRestore(ctx, s, func(dir *os.File, name string, v any) error {
 					if writes++; name == "publication-import-prepared.json" {
 						return errors.New("simulated crash")
 					}
-					return publicationAdmissionWrite(dir, name, v)
+					return publicationAdmissionWriteAt(dir, name, v)
 				})
 				if e == nil || writes != 2 {
 					t.Fatal("crash not reported", e, writes)

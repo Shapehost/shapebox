@@ -1,0 +1,23 @@
+## step 5 observers + plan + apply 2026-12-11T07:15:33Z
+Attaching 1 probe...
+## preflight
+preflight rc=0
+## service-plan
+service-plan rc=0
+old-name count in plan: 0
+plan version 1 sha 0667327a17945ed1ffdfb53be3c85d512903c9955285f5f9206a16454bb145e1 auto_q True account {'name': 'shapebox', 'uid': 61002, 'gid': 61002, 'home': '/nonexistent', 'shell': '/usr/sbin/nologin'}
+ - Require pre-provisioned shapebox UID/GID61002 with /usr/sbin/nologin and /nonexistent home; do not create accounts.
+ - Write fresh-only durable intent and completion receipt under /var/lib/shapebox/service-install; interrupted intent requires explicit recovery.
+ - Install pinned node-agent at /opt/shapebox-services/releases/097be551e0a721fcd1290611d842c792e0617d7ad7d5d4d5f165255e67e25a9c/node-agent.
+ - Store root-private node.json, ticket, server-ca.pem, node-ca.pem, helper.json and preflight.json under /etc/shapebox-services; optional smoke-profile.json; rewr
+ - Create UID61002 private state /var/lib/shapebox/service-agent and bind into node service at /var/lib/shapebox-node; retain DATA permissions; explicitly create r
+ - Install and verify /etc/systemd/system/shapebox-node.service and shapebox-helper.service; reject foreign units and drop-ins.
+ - Reload systemd, start helper then node; boot enablement=true. Service health is not enrollment or Ready proof.
+ - Enable automatic qualification: observe helper generation, run challenged restricted-network jailed microVMs, retain retry progress and refresh accepted evidenc
+ - Opt in to owned per-boot IPv4 forwarding: enable global/default/interface forwarding, preserve all.accept_redirects, reject LRO and unknown kernel fields; inter
+ - Install pinned root-private runtime trust and explicit fleet capacity; qualification reserve must match the node mode.
+ - Enforce explicit node process MemoryMax and zero swap; verify systemd and kernel cgroup readback on fresh install and replay. This is not compressed publication
+ - Opt in to fresh helper resource-envelope observations; bind policy, host total, initialized fleet/reserve and fixed effective cgroup limits. No compressed-v2 re
+## service-apply
+service not verified active under owned unit
+service-apply rc=1

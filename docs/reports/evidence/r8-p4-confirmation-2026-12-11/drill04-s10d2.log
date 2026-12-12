@@ -1,0 +1,5 @@
+## node records after the reinstall 2026-12-11T15:48:07Z
+{'artifact_policy_approved': True, 'linux_smoke_current': True, 'id': '4fd065647a132fb43c5a7b18d36b1415', 'state': 'Ready', 'last_heartbeat': '2026-12-11T15:46:39.588928Z', 'certificate_expires_at': '2026-12-11T16:42:49Z'}
+{'artifact_policy_approved': True, 'linux_smoke_current': True, 'id': 'ac7df713b1b2ba93cf25dfd51fc394e3', 'state': 'Ready', 'last_heartbeat': '2026-12-11T15:47:33.051786Z', 'certificate_expires_at': '2026-12-11T16:47:31Z'}
+['artifact_policy_approved', 'capabilities', 'certificate_expires_at', 'id', 'last_heartbeat', 'linux_smoke_current', 'pool', 'readiness_scope', 'sequence', 'state']
+usage: shapebox user … nodes|node-maintenance-plan|node-maintenance-set|node-revoke|node-ca-rotation|… enrollment-ticket|enrollment-ticket-cancel|… (line trimmed; it lists no command that lists tickets)

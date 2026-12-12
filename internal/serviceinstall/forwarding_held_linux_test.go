@@ -59,7 +59,7 @@ func preparedJournal(t *testing.T, before ForwardingSnapshot, sha string) string
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-held-verify-")
+	dir, e := os.MkdirTemp("/run", "shapebox-held-verify-")
 	if e != nil {
 		t.Fatal(e)
 	}

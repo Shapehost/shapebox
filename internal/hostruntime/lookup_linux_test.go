@@ -15,7 +15,7 @@ func TestInspectionLoaderDoesNotRequireArtifactFiles(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned protected namespace required")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-inspection-test-")
+	dir, e := os.MkdirTemp("/run", "shapebox-inspection-test-")
 	if e != nil {
 		t.Fatal(e)
 	}

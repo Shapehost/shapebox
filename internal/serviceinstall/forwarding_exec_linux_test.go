@@ -20,7 +20,7 @@ func TestForwardingDrainCompletedExecRequiresStoppedOwner(t *testing.T) {
 	}
 	for _, change := range []string{"valid", "missing_result", "hash", "start", "missing_stop", "cleanup", "late_result", "symlink", "expired", "expired_after_stopped_retention", "expired_hash", "expired_time", "expired_output", "expired_missing_stop", "expired_future", "expired_after_stop", "expired_with_invalid_result"} {
 		t.Run(change, func(t *testing.T) {
-			dir, e := os.MkdirTemp("/run", "agents-cloud-exec-drain-")
+			dir, e := os.MkdirTemp("/run", "shapebox-exec-drain-")
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -116,7 +116,7 @@ func TestForwardingDrainDoesNotSkipUnfinishedModernLineage(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-lineage-drain-")
+	dir, e := os.MkdirTemp("/run", "shapebox-lineage-drain-")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -140,7 +140,7 @@ func TestForwardingDrainDoesNotSkipUnfinishedShutdown(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned /run fixture required")
 	}
-	dir, e := os.MkdirTemp("/run", "agents-cloud-shutdown-drain-")
+	dir, e := os.MkdirTemp("/run", "shapebox-shutdown-drain-")
 	if e != nil {
 		t.Fatal(e)
 	}

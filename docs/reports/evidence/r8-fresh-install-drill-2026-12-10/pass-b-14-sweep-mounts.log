@@ -1,0 +1,7 @@
+sweep-baseline: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /run/user/0 /var/lib/shapebox  | sizes 0 | unfiltered 0
+sweep-failed-a2: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/user/0  | sizes 0 | unfiltered 1
+sweep-final: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/netns /run/user/0  | sizes 0 | unfiltered 0
+sweep-rebooted: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/credentials/shapebox-node.service /run/netns /run/user/0  | sizes 0 | unfiltered 0
+sweep-running: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/user/0 /run/credentials/shapebox-node.service /run/netns  | sizes 0 | unfiltered 1
+sweep-torn-down-a2: /dev /run / /dev/shm /run/lock /sys/fs/cgroup /boot /boot/efi /var/lib/shapebox /run/user/0  | sizes 0 | unfiltered 1
+22051

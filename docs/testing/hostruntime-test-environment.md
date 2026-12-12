@@ -112,6 +112,8 @@ The product clones cold-recovery disks with `FICLONE` (`checkpointColdDiskClone`
 
 Two tests keep the product rule visible. `TestCheckpointColdFixtureFallbackBranches` drives the fallback with a scripted clone: success and every other errno are never followed by a copy. `TestCheckpointColdProductCloneRequiresReflink` probes `FICLONE` in the fixture workspace and runs cold disk preparation with the product seam: without reflink it must refuse with the unsupported-reflink errno, and the fallback must copy both disks; with reflink it must succeed and the fallback must copy nothing. The subtest for the other filesystem kind skips and names the probe result. `TestCheckpointColdDiskCloneSeamIsReflinkInProduct` still pins the product seam to `unix.IoctlFileClone`.
 
+The snapshot restore clones its paired snapshot the same way (`snapshotRestoreDiskClone`, always `unix.IoctlFileClone` in the product), and `TestMain` gives it the same fallback, so the SEC-90 slice 5f fixtures restore where the workspace cannot reflink. `TestSnapshotRestoreDiskCloneSeamIsReflinkInProduct` pins that seam to `unix.IoctlFileClone`.
+
 Before this fallback, the `TestCheckpointCold*`, `TestColdContained*` and CKP-100 cold tests (13 to 19 of them, depending on root) failed with `operation not supported` on tmpfs, on the lab host and on Colima.
 
 ## Expected environment failures

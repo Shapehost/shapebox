@@ -4,12 +4,23 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile,lstat,mkdir,rename,rm} from 'node:fs/promises';
 import {resolve,dirname,join,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {createRequire} from 'node:module';
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 
 export async function privatePath(path,directory=false){assert(isAbsolute(path)&&resolve(path)===path,'absolute clean path required');const s=await lstat(path);assert(!s.isSymbolicLink()&&(directory?s.isDirectory():s.isFile())&&s.uid===process.getuid()&&(s.mode&0o777)===(directory?0o700:0o600),'private owner-only path required');return s;}
-export async function loadBrowser(explicit){const require=createRequire(import.meta.url);const candidates=explicit?[explicit]:['playwright','/Users/cristian/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs'];for(const name of candidates){try{return await import(isAbsolute(name)?pathToFileURL(name).href:require.resolve(name));}catch{}}throw Error('Installed Playwright library unavailable; supply --playwright absolute module path. No packages were installed.');}
+export async function loadBrowser(explicit){
+ const candidates=explicit?[explicit]:['playwright','/Users/cristian/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs'];
+ for(const name of candidates){
+  try{
+   // Let import select Playwright's ESM export. An explicit CommonJS
+   // entry point can instead expose Chromium through the default export.
+   const mod=await import(isAbsolute(name)?pathToFileURL(name).href:name);
+   const api=mod.chromium?mod:mod.default;
+   if(typeof api?.chromium?.launch==='function')return api;
+  }catch{}
+ }
+ throw Error('Installed Playwright library unavailable; supply --playwright absolute module path. No packages were installed.');
+}
 const diagnosticStages=new Set(['browser_context','operator_login','projection_checks','desktop_render','mobile_render','cli_setup','cli_login','cli_human','cli_json','cli_compare','cli_logout','cancellation_retry','stale_snapshot','stale_publication','project_fencing','membership_revocation','viewer_access','foreign_access','completion','cleanup']);
 export function failureDiagnostic(stage,error,cleanup={browser_closed:false,cli_state_removed:false}) {
  const classification=error?.name==='TimeoutError'?'browser_timeout':error?.code==='ERR_ASSERTION'?'assertion_failed':['EACCES','EPERM','ENOENT','EEXIST','ENOSPC'].includes(error?.code)?'filesystem_error':'check_failed';

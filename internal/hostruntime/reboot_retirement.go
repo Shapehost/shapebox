@@ -439,7 +439,11 @@ func (r RecoveryRootRegistration) wellFormed() bool {
 		return false
 	}
 	root := r.Root.Components[len(r.Root.Components)-1]
-	return root.Identity.Device == r.OldGeneration.WorkspaceDevice && (r.Version != 1 || root.Identity.Inode == r.OldGeneration.WorkspaceInode) && r.Root.FilesystemType == r.OldGeneration.FilesystemType
+	old, now := r.OldGeneration, r.CurrentGeneration
+	if now.WorkspaceFilesystemUUID != "" && root.Identity.Device != now.WorkspaceDevice {
+		return false
+	}
+	return old.workspaceStamp().Matches(old.WorkspaceDevice, root.Identity.Device, now.workspaceStamp()) && (r.Version != 1 || root.Identity.Inode == r.OldGeneration.WorkspaceInode) && r.Root.FilesystemType == r.OldGeneration.FilesystemType
 }
 func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
 	return r.valid() && g.Valid() && r.boundTo(g)

@@ -104,7 +104,6 @@ var testEnvAllowed = map[string]map[string]bool{
 	// its executor and test, and the runbooks that set its variable.
 	"scripts/lab/persistent_workflow_browser.mjs":         {"AGENTS_CLOUD_PLAYWRIGHT_MODULE": true},
 	"scripts/lab/m3_browser_executor/executor.py":         {"AGENTS_CLOUD_PLAYWRIGHT_MODULE": true},
-	"scripts/lab/m3_fm_t2_browser_test.mjs":               {"AGENTS_CLOUD_PLAYWRIGHT_MODULE": true},
 	"docs/runbooks/linux-user-workflow.md":                {"AGENTS_CLOUD_PLAYWRIGHT_MODULE": true},
 	"docs/runbooks/m3-persistent-workflow-preparation.md": {"AGENTS_CLOUD_PLAYWRIGHT_MODULE": true},
 	// The M5 G7 real-systemd delivery harness and the suites it starts.
