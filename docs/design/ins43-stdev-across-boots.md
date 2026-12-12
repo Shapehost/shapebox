@@ -3,7 +3,10 @@
 <!-- citations pinned at 6fc78657 -->
 
 Status: **Proposed.** Design only. This document changes no code, wire format, on-disk record
-or migration. The decisions that belong to the owner are in §6.
+or migration. The decisions that belong to the owner are in §6. The owner decided them on
+2026-12-12: D1 yes; D2 option 1 once the ext4 ioctl is confirmed on a 6.8 kernel, with the
+fallback that the helper state directory must be on the XFS `DATA` disk; D3 one slice at a
+time. S1 is implemented: see [INS-43](../security/findings-register.md#ins-43).
 
 Base: `codex/network-retention-integration` at `6fc78657` (after #1059). Every `path:line`
 citation is against that commit.
