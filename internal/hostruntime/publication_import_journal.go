@@ -111,34 +111,6 @@ func (f *PersistentFleet) pinPublicationNetworkForImport() (*os.File, error) {
 	return network, e
 }
 
-// openPublicationFleet opens the fleet directory below the pinned network
-// workspace. A fleet directory that is not the network workspace's child
-// (only package fixtures build one) is opened below its own parent, pinned
-// as the network workspace is.
-func (f *PersistentFleet) openPublicationFleet(network *os.File) (*os.File, error) {
-	if filepath.Dir(f.dir) == filepath.Clean(network.Name()) {
-		return openPublicationDir(network, filepath.Base(f.dir))
-	}
-	parent, e := pinPublicationRoot(filepath.Dir(f.dir))
-	if e != nil {
-		return nil, e
-	}
-	defer parent.Close()
-	return openPublicationDir(parent, filepath.Base(f.dir))
-}
-
-// openPublicationOwnerBelow opens the fleet directory and the owner
-// workspace below the pinned network workspace and returns the owner
-// workspace, which the caller closes.
-func (f *PersistentFleet) openPublicationOwnerBelow(network *os.File, owner string) (*os.File, error) {
-	fleet, e := f.openPublicationFleet(network)
-	if e != nil {
-		return nil, e
-	}
-	defer fleet.Close()
-	return openPublicationDir(fleet, owner)
-}
-
 // pinPublicationOwner pins the fleet directory's parent (the network
 // workspace) and opens the fleet directory and the owner workspace below it,
 // for the operations that read no abort (the lookup and the accounting's

@@ -198,30 +198,11 @@ func createTrustedBeneath(root *os.File, name string) (*os.File, error) {
 	return dir, nil
 }
 
-// openFleetJournal opens the fleet directory beneath its pinned workspace
-// and checks both as entries does (SEC-85): directories owned by the current
-// user that are not group- or other-writable.
-func openFleetJournal(fleet string) (*os.File, error) {
-	root, e := openJournalRoot(filepath.Dir(fleet))
-	if e != nil {
-		return nil, e
-	}
-	defer root.Close()
-	dir, e := openJournalBeneath(root, filepath.Base(fleet))
-	if e != nil {
-		return nil, e
-	}
-	for _, f := range []*os.File{root, dir} {
-		st, e := journalStat(f)
-		if e == nil && (st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0o022 != 0 || st.Uid != uint32(os.Geteuid())) {
-			e = ErrRecoveryRequired
-		}
-		if e != nil {
-			dir.Close()
-			return nil, e
-		}
-	}
-	return dir, nil
+// journalFleetDirectory is entries' rule of the fleet directory and its
+// parent (SEC-85), on a stat result: a directory of the current user that is
+// not group- or other-writable.
+func journalFleetDirectory(st unix.Stat_t) bool {
+	return st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Mode&0o022 == 0 && st.Uid == uint32(os.Geteuid())
 }
 
 // journalRecordStat is journalRecordFile on a stat result.

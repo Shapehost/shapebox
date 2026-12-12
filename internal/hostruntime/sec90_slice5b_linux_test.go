@@ -1696,6 +1696,10 @@ type sec90GuardRules struct {
 	// workspaceFields are further selectors that name the workspace path
 	// (slice 5d: the tenant prune's owner workspace, o.wsPath).
 	workspaceFields map[string]bool
+	// banned are further callees the guarded functions must not use
+	// (slice 5f: the fleet's readers and writers that pin the fleet
+	// directory again, f.entries, f.manager and f.writeRoute).
+	banned map[string]bool
 }
 
 // sec90Slice5bGuardRules are slice 5b's: the lifecycle and deletion
@@ -1749,6 +1753,9 @@ func sec90JournalGuardViolations(fset *token.FileSet, f *ast.File, names map[str
 	}
 	for _, n := range []string{"ReadFile", "WriteFile", "ReadDir", "TempFile", "TempDir"} {
 		banned["ioutil."+n] = true
+	}
+	for n := range rules.banned {
+		banned[n] = true
 	}
 	for _, n := range []string{"Walk", "WalkDir", "Glob", "EvalSymlinks"} {
 		banned["filepath."+n] = true

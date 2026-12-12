@@ -169,7 +169,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if len(history) >= 1024 {
 		return PersistentStatus{}, ErrRecoveryRequired
 	}
-	restored, e := restorePrepared(ctx, m.p, id, commandSHA256)
+	restored, e := restorePreparedAt(ctx, root, m.p, id, commandSHA256)
 	if e != nil {
 		return PersistentStatus{}, e
 	}

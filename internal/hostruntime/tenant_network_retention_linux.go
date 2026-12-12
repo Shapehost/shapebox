@@ -643,20 +643,6 @@ func (f *PersistentFleet) holdTenantNetworkOwner(o *tenantNetworkOwner, snapshot
 	return unlock, err
 }
 
-// ownerProfile is the owner runtime profile f.manager would build for route
-// v, without creating a manager.
-func (f *PersistentFleet) ownerProfile(v fleetEntry) Profile {
-	p := f.p
-	p.RuntimeProfile = cloneRuntimeProfile(v.RuntimeProfile)
-	p.RuntimeProfileSHA256 = v.RuntimeProfileSHA256
-	p.Workspace = filepath.Join(f.dir, v.Owner)
-	p.UID = v.RuntimeUID
-	p.GID = v.RuntimeGID
-	p.PersistentNetworkMode = v.NetworkMode
-	p.networkWorkspace = f.p.Workspace
-	return p
-}
-
 // tenantNetworkOpenRecoveries lists the operations with an ordinary stopped
 // recovery intent and no receipt (persistent-recovery). recoverStopped runs
 // cleanup in that state without checking for a stopped record, so those

@@ -85,3 +85,14 @@ func (f *PersistentFleet) publicationImportFence(s PublicationRestoreSpec) error
 	defer network.Close()
 	return f.publicationImportFenceAt(network, s)
 }
+
+// publicationImportManager is publicationImportManagerAt below a pin of the
+// fleet directory of its own (the slice 5e path forms and the fixtures).
+func (f *PersistentFleet) publicationImportManager(s PublicationRestoreSpec) (*PersistentManager, error) {
+	fleet, err := f.pinFleet()
+	if err != nil {
+		return nil, err
+	}
+	defer fleet.Close()
+	return f.publicationImportManagerAt(fleet, s)
+}
