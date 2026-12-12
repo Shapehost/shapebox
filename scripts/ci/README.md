@@ -63,6 +63,24 @@ When a listed file fails, the output has one `UNLISTED FAILURE <id>` or `LISTED 
 
 The tests get a private temporary directory under `TMPDIR`. Some tools under test refuse a directory with a group- or world-writable ancestor, which `/tmp` is; start the script with `TMPDIR` set to a directory that has none (CI uses the runner's temporary directory, macOS already has one).
 
+## node-tests.sh
+
+Runs every tracked Node test file (`*_test.mjs`, `*.test.mjs`, `test_*.mjs`); it is the hosted job `node-tests` ([docs/ci.md](../../docs/ci.md#node-tests)). The tests need only Node's built-in modules: no `npm install`.
+
+```sh
+scripts/ci/node-tests.sh            # run everything; one line per file, then the totals
+scripts/ci/node-tests.sh --list     # each file and its class, nothing runs
+NODE=/path/to/node JOBS=4 FILE_TIMEOUT=60 scripts/ci/node-tests.sh
+```
+
+Each file runs through `node:test`'s `run()` in its own child process; a small launcher collects the name of every failing test (a test inside `describe()` or `t.test()` is named by its path, joined with ` > `). A file that defines no test, does not load, crashes or runs longer than `FILE_TIMEOUT` (120 s) fails. The script unsets every `NODE*` variable except its own `NODE`, sets `umask 022` and gives the tests a private `TMPDIR`.
+
+A new test file needs no entry. The lists at the top of the script hold the exceptions, with the same rules as in `python-tests.sh` (plain lines, no empty field, a tracked test file, at most one list per file):
+
+- `KNOWN_FAILURES`, one `path|test name|reason` per failing test (a file with two failing tests has two lines). The file runs, and the set of its failing tests must be exactly the listed names. Another failing test, a file that does not load, a crash or a timeout fails the script; so does a listed test that passes, and then its line has to go.
+- `NORUN`, `path|reason`: never started (needs a browser, a host or the network).
+
+There is no retry list: no Node test has been seen to fail intermittently.
 ## doc_citations.py
 
 Documents cite code as `` `path/to/file.go:123` `` (also `:12-30`, a comma list, or a bare `` `:45` `` that continues a file cited earlier in the same paragraph or table row). Code moves under them all the time. `doc_citations.py` scans every non-dated document (`README.md`, `SECURITY.md` and `docs/**/*.md`, except `docs/reports/**/*-YYYY-MM-DD.md`, the historical `docs/runbooks/m5-*.md` and anything under `private/`) and checks each citation two ways:

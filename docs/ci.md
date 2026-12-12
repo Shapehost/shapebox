@@ -23,7 +23,7 @@ run of a commit pushed while an earlier run was still going.
 
 Every regular job runs on a GitHub-hosted `ubuntu-24.04` runner. The repository
 is public (since 2026-12-10), so these runners cost no Actions minutes, and
-the thirteen jobs of a run start in parallel; a run takes about 25 minutes,
+the fourteen jobs of a run start in parallel; a run takes about 25 minutes,
 set by its two longest jobs.
 
 The repository variable `AGENTS_CLOUD_CI_PILOT_ENABLED` is `false`, so no
@@ -99,6 +99,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
 | `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
+| `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | — | HOSTED_TIME |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
 
 The hosted column is run [47680906258](https://github.com/Shapehost/shapebox/actions/runs/47680906258)
@@ -167,6 +168,42 @@ test refuse a directory with a world-writable ancestor, which `/tmp` is. One
 file (`scripts/release/test_verify_bootstrap.py`) asserts that refusal, so the
 script gives it `/tmp`.
 
+### Node tests
+
+`node-tests` ("Node tests (dashboard and lab tooling)") runs the Node tests of
+the dashboard (`internal/httpapi`) and of the lab tooling (`scripts/lab`),
+which no other job starts. Like `python-tests` it has no routing expression
+(`runs-on: ubuntu-24.04`). It uses no container, no secret, no `npm install`
+and no network after checkout and `actions/setup-node` (pinned by commit SHA,
+`package-manager-cache: false`). Node is pinned to 22.22.3, the version the M3
+and M5 reports cite. The tests use only Node's built-in modules.
+
+[`scripts/ci/node-tests.sh`](../scripts/ci/README.md#node-testssh) runs each
+file through `node:test` and prints one line per file. Known failures are
+listed per test, with the same rules as `python-tests`: in a listed file the
+set of failing tests must be exactly the listed test names. The script fails
+when any other test fails, when a file does not load, crashes, times out
+(120 s per file) or runs no test, when a listed test passes and when a listed
+file no longer exists. A new test file needs no entry: it runs. Nothing is
+retried: no Node test has been seen to fail intermittently. On the base of
+2026-12-12, of 20 tracked files, 18 ran and passed: 251 tests, of which 2
+were skipped by their own preconditions and 1 failed as listed.
+
+| Listed | Tests | Why |
+| --- | --- | --- |
+| `scripts/lab/persistent_workflow_browser_signals_test.mjs` | 1 (`desktop transport paths and protocol match the dashboard and gateway`) | It asserts that `desktop_ui.js` and the pinned M3 adapter (`persistent_workflow_browser.mjs`, digest-pinned by `stage.py`) use the same desktop subprotocol name. R6 renamed the dashboard's; the adapter keeps the old one and cannot change ([#1056](https://github.com/Shapehost/shapebox/pull/1056)) |
+| `scripts/lab/persistent_workflow_browser_desktop_test.mjs` | — | Never started. It launches Chromium through `loadBrowser()` of the pinned `snapshot_recovery_browser.mjs`, which looks only for the `playwright` package and one operator-machine path, neither of which a hosted runner has. Where a browser exists its 13 Chromium tests fail anyway: the M3 executor fake `memory_probe_fake.mjs` (recorded by digest) upgrades with the subprotocol names from before R6 (#1056) |
+| `scripts/lab/persistent_workflow_browser_integration_test.mjs` | — | Never started: it launches Chromium the same way |
+
+`scripts/lab/m3_fm_t2_browser_test.mjs` skips its two end-to-end tests, which
+need a Playwright module named by an environment variable and `openssl`; the
+job sets none. The `skip` column of the script's table shows them.
+
+The script sets `umask 022` and unsets every `NODE*` variable except its own
+`NODE` (`NODE_OPTIONS` would load code into every node process the tests
+start). Each file gets a private `TMPDIR` under the runner's temporary
+directory.
+
 ### Why `cmd/shapebox` has its own job
 
 `cmd/shapebox`'s database tests (`TestOIDCMappingCLIActualPostgreSQL`,
@@ -232,7 +269,8 @@ otherwise add its name to `GUARD_PATTERN`.
 | `internal/hostruntime` `checkpoint_transition_validation_race_test.go` (`//go:build race`) | Only built with `-race` | Lab host |
 | `-race` | Not measured for this workflow; the race detector slows the already longest jobs (`checkpoint`, machines) several times over on a 2-vCPU runner. A later scheduled job could add it | Lab host, as in [development](development.md) |
 | The Python tests that `python-tests` lists as known failures, and the files it never starts ([Python tests](#python-tests)) | Pinned records, guard tests that do not stub the host identity, macOS-only operator tooling and one root-only fixture script | The operator Mac or the lab host |
-| Node tests (`*_test.mjs` under `scripts/lab` and `internal/httpapi`) and the tests under `tools/` | Out of scope: no hosted job starts Node | Lab host |
+| The Node tests that `node-tests` lists as known failures, and the browser tests it never starts ([Node tests](#node-tests)) | A pinned M3 adapter and executor fake that keep the subprotocol names from before R6; no Playwright or Chromium on hosted runners | The operator Mac or the lab host |
+| The `tools/terminal-assets` check (`node vendor.mjs --check`) | It reads the vendored packages from `node_modules`, which needs `npm install`; the job installs nothing | Lab host |
 | KVM, Firecracker, guest images, installed hosts, Android | Not available on hosted runners | Lab |
 
 Tests that need root but no extra capability run, because the container user is
@@ -276,7 +314,7 @@ never print a secret, a credential path's contents or private evidence.
 The workflow runs as soon as it is on a base branch, but nothing requires it,
 and both base branches are unprotected. These are repository settings that only
 an owner or admin can change. The repository is public, so hosted runs use no
-Actions minutes; one run is thirteen jobs.
+Actions minutes; one run is fourteen jobs.
 
 The owner decided on 2026-12-05 (decisions brief G1, GOV-01): the fast jobs are
 required, the long jobs stay optional, and `main` and the integration branch
@@ -296,6 +334,7 @@ are protected with pull requests required and a recorded owner bypass.
 | `unit tests (internal/nodeclient)` | no (about 29 min on the shared 4-CPU lab host, TST-137; 5 min hosted) |
 | `PostgreSQL 16 integration (httpapi)`, `(enrollment)`, `(other)`, `PostgreSQL 16 integration (cmd/shapebox, loopback)` | no: not in the G1 list. They take a few minutes each, so the owner may add them |
 | `Python tests (lab and release tooling)` | no: added on 2026-12-11, after the G1 decision, so it is not in the G1 list. It takes about 6 minutes, so the owner may add it |
+| `Node tests (dashboard and lab tooling)` | no: added on 2026-12-12, after the G1 decision, so it is not in the G1 list. It takes about a minute, so the owner may add it |
 
 An optional check still runs on every pull request and shows red when it
 fails; a reviewer should not merge over a red optional check without saying why.
