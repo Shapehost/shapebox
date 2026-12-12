@@ -174,6 +174,30 @@ func (f *fsys) lookup(abs string) (*observed, error) {
 	return o, nil
 }
 
+// observeData observes the DATA directory for the host check: its fstat
+// and the filesystem UUID read with env.FilesystemUUID on the same
+// descriptor, never through a path, by-uuid, blkid or mountinfo (INS-43). A
+// UUID read failure leaves the UUID empty, which CompareDataIdentity refuses
+// as unobserved. Anything but a directory is returned unopened, with no
+// UUID, for the caller's mode check to refuse.
+func observeData(env Environment, f *fsys, data string) (unix.Stat_t, string, error) {
+	o, err := f.lookup(data)
+	if err != nil {
+		return unix.Stat_t{}, "", err
+	}
+	defer o.close()
+	st, uuid := o.st, ""
+	if o.fd >= 0 && st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		if u, err := env.FilesystemUUID(o.fd); err == nil {
+			uuid = u
+		}
+	}
+	if env.renumber != nil {
+		st.Dev = env.renumber(st.Dev)
+	}
+	return st, uuid, nil
+}
+
 // stat observes abs by fstatat(AT_SYMLINK_NOFOLLOW) alone: the ancestors
 // are checked as in lookup, but the object itself is never opened. It is
 // used for secrets and for identity-only checks of archived objects.

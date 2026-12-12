@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +44,10 @@ type fixture struct {
 	nodeCA  []byte
 	profile []byte
 	mounts  []string
+	// recordDevice is the install writer's stat seam: it maps the device
+	// numbers record writes into complete.json (records written in an
+	// earlier boot under another device number). nil: the live number.
+	recordDevice func(uint64) uint64
 }
 
 type fixtureOptions struct {
@@ -104,14 +109,56 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 		f.units[u] = serviceinstall.ServiceState{LoadState: "not-found", ActiveState: "inactive"}
 	}
 	f.env = Environment{Root: f.root, RootUID: 0, RootGID: 0, ServiceUID: serviceinstall.UID, ServiceGID: serviceinstall.GID,
-		Facts: func(context.Context, serviceinstall.Plan) (HostFacts, error) {
-			return HostFacts{MachineIDHash: fxMachine, BootID: fxBoot, Hostname: "td-host", MountID: "42", FilesystemUUID: fxFSUUID}, nil
-		},
 		Units:      func(_ context.Context, u string) (serviceinstall.ServiceState, error) { return f.units[u], nil },
 		Mounts:     func() ([]string, error) { return f.mounts, nil },
 		Drain:      func(context.Context, hostruntime.Profile) error { return nil },
 		CgroupRoot: "/sys/cgroup/helper", NetnsDir: "/run/netns"}
+	f.live(func(*liveHost) {})
 	return f
+}
+
+// liveHost is the fixture's live host: the facts, the DATA filesystem UUID
+// and whether DATA's device number was renumbered (a reboot that gave the
+// same filesystem another st_dev, INS-43).
+type liveHost struct {
+	HostFacts
+	FilesystemUUID string
+	Renumbered     bool
+}
+
+// renumberedDevice is the st_dev a renumbered device gets in these tests: a
+// minor 16 apart, like dm 253:16 and 253:0.
+func renumberedDevice(dev uint64) uint64 { return dev ^ 0x10 }
+
+// live installs the edited default live host as env.Facts,
+// env.FilesystemUUID and the renumber seam. The UUID reader answers only for
+// a descriptor of the directory now at DATA (same device and inode): a UUID
+// read on any other descriptor, such as the parent's or the root's, fails,
+// so every plan and apply test pins the same-descriptor rule.
+func (f *fixture) live(edit func(*liveHost)) {
+	h := liveHost{HostFacts: HostFacts{MachineIDHash: fxMachine, BootID: fxBoot, Hostname: "td-host", MountID: "42"}, FilesystemUUID: fxFSUUID}
+	edit(&h)
+	f.env.Facts = func(context.Context, serviceinstall.Plan) (HostFacts, error) { return h.HostFacts, nil }
+	f.env.FilesystemUUID = func(fd int) (string, error) {
+		var got, data syscall.Stat_t
+		if err := syscall.Fstat(fd, &got); err != nil {
+			return "", err
+		}
+		if err := syscall.Lstat(f.host(fxData), &data); err != nil {
+			return "", err
+		}
+		if got.Dev != data.Dev || got.Ino != data.Ino {
+			return "", errors.New("fixture: UUID read on a descriptor other than DATA")
+		}
+		if h.FilesystemUUID == "" {
+			return "", syscall.ENOTTY
+		}
+		return h.FilesystemUUID, nil
+	}
+	f.env.renumber = nil
+	if h.Renumbered {
+		f.env.renumber = renumberedDevice
+	}
 }
 
 func (f *fixture) host(p string) string { return filepath.Join(f.root, p) }
@@ -224,6 +271,9 @@ func (f *fixture) loadUnits() {
 func (f *fixture) record(path string, mode uint32, hashed bool) serviceinstall.InstallRecord {
 	st := f.stat(path)
 	r := serviceinstall.InstallRecord{Path: path, Mode: mode, Device: uint64(st.Dev), Inode: st.Ino, UID: st.Uid, GID: st.Gid}
+	if f.recordDevice != nil {
+		r.Device = f.recordDevice(r.Device)
+	}
 	if hashed {
 		b, err := os.ReadFile(f.host(path))
 		if err != nil {
