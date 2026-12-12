@@ -279,8 +279,10 @@ func deleteSnapshotPair(ctx context.Context, dir string, r snapshotRecord) error
 	return unix.Fsync(fd)
 }
 
-func verifyRestoredPair(ctx context.Context, p Profile, r snapshotRestoreRecord) error {
-	root, data, e := sealRetainedPair(ctx, p, r.Spec.OperationID)
+// verifyRestoredPairAt checks the restored pair in the jail below the pinned
+// owner workspace ws against the restore's manifest (SEC-90 slice 5f).
+func verifyRestoredPairAt(ctx context.Context, ws *os.File, p Profile, r snapshotRestoreRecord) error {
+	root, data, e := sealRetainedPairAt(ctx, ws, p, r.Spec.OperationID)
 	if e != nil {
 		return e
 	}
@@ -289,6 +291,7 @@ func verifyRestoredPair(ctx context.Context, p Profile, r snapshotRestoreRecord)
 	}
 	return nil
 }
+
 // snapshotRestoreDiskClone reflinks one disk of the paired snapshot into the
 // restore's jail. It is always unix.IoctlFileClone in the product; tests
 // whose workspace has no reflink (tmpfs, overlayfs) substitute a byte copy
@@ -296,7 +299,10 @@ func verifyRestoredPair(ctx context.Context, p Profile, r snapshotRestoreRecord)
 // (docs/testing/hostruntime-test-environment.md).
 var snapshotRestoreDiskClone = unix.IoctlFileClone
 
-func cloneSnapshotRestore(ctx context.Context, dir string, source snapshotRecord, p Profile, r snapshotRestoreRecord) error {
+// cloneSnapshotRestore clones the paired snapshot into the restore's jail,
+// created below the pinned owner workspace ws (SEC-90 slice 5f), and checks
+// the clone there.
+func cloneSnapshotRestore(ctx context.Context, dir string, source snapshotRecord, ws *os.File, p Profile, r snapshotRestoreRecord) error {
 	if e := verifySnapshotPair(ctx, dir, source); e != nil {
 		return e
 	}
@@ -305,7 +311,7 @@ func cloneSnapshotRestore(ctx context.Context, dir string, source snapshotRecord
 		return e
 	}
 	defer unix.Close(src)
-	dest, e := makeRestartJail(p, r.Spec.OperationID)
+	dest, e := makeRestartJailAt(ws, r.Spec.OperationID)
 	if e != nil {
 		return e
 	}
@@ -356,7 +362,7 @@ func cloneSnapshotRestore(ctx context.Context, dir string, source snapshotRecord
 	if e = unix.Fsync(dest); e != nil {
 		return e
 	}
-	if e = verifyRestoredPair(ctx, p, r); e != nil {
+	if e = verifyRestoredPairAt(ctx, ws, p, r); e != nil {
 		return e
 	}
 	return verifySnapshotPair(ctx, dir, source)

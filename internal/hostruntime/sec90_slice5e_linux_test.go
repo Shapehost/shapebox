@@ -182,7 +182,11 @@ func (x *sec90Import) routeAlias() error {
 		return err
 	}
 	defer network.Close()
-	fleet, err := x.f.openPublicationFleet(network)
+	// The fleet directory is opened below the pinned network workspace
+	// without a check: Begin reads the routes (entriesAt, which checks it)
+	// before it publishes the alias; the alias alone is checked as the
+	// record writer checks its directory.
+	fleet, err := openPublicationDir(network, filepath.Base(x.f.dir))
 	if err != nil {
 		return err
 	}
@@ -647,11 +651,12 @@ func TestSEC90Slice5eActsBelowOpenedDirectory(t *testing.T) {
 			}
 		}},
 		// The network workspace moves at the operation's pin, before its
-		// abort fence: the fence and the owner workspace are read below that
-		// pin, not pinned again by path, so the copy at the path (its owner
-		// records garbled, and a closing record that is not one in its abort
-		// journal) is never read. The fleet's own route read (entries, by
-		// path) reads the copy's routes: those cases check the trees.
+		// abort fence: the fence, the routes (SEC-90 slice 5f) and the owner
+		// workspace are read below that pin, not pinned again by path, so
+		// the copy at the path (its owner records garbled, and a closing
+		// record that is not one in its abort journal) is never read. The
+		// fleet's accounting (releaseIdle) reads the copy through pins of
+		// its own: those cases check the trees.
 		{name: "begin-replay-network", op: "begin-replay", stage: sec90ImportBegun, phases: replaced, opened: net, move: net, garbage: netRecords, prepare: journals, epilogue: true},
 		{name: "chunk-network", op: "chunk", stage: sec90ImportBegun, phases: replaced, opened: net, move: net, garbage: netRecords, prepare: journals, epilogue: true, check: func(t *testing.T, x *sec90Import, moved string) {
 			rel, _ := filepath.Rel(x.net, filepath.Join(x.jail(), "root.ext4"))
@@ -1512,7 +1517,7 @@ func sec90Slice5eGuardRules() sec90GuardRules {
 		workspaceCallees:  map[string]bool{"pinPublicationRoot": true, "readPublicationImportAborts": true},
 		workspaceFields:   map[string]bool{"dir": true},
 		extraWorkspaceCallees: map[string]map[string]bool{
-			"openPublicationFleet": {"filepath.Dir": true, "filepath.Base": true}, "pinPublicationOwner": {"filepath.Dir": true, "filepath.Base": true},
+			"pinPublicationOwner": {"filepath.Dir": true, "filepath.Base": true},
 		},
 		allowedBanned: map[string]map[string]bool{
 			"pinPublicationRoot": {"openJournalRoot": true},
@@ -1538,7 +1543,7 @@ var sec90Slice5eGuarded = map[string]map[string]bool{
 	"publication_import_abort.go":            {"readPublicationImportAborts": true, "readPublicationImportAbortsAt": true, "readPublicationImportAbortsIn": true, "publicationImportFenceAt": true, "LookupPublicationRestoreAbort": true, "AbortPublicationRestore": true},
 	"publication_import_abort_linux.go":      {"publicationImportPairAbsentAt": true, "removePublicationImportPair": true},
 	"publication_import_admission_linux.go":  {"publicationAdmissionWriteAt": true},
-	"publication_import_journal.go": {"pinPublicationRoot": true, "openPublicationDir": true, "pinPublicationNetwork": true, "pinPublicationNetworkForImport": true, "openPublicationFleet": true, "openPublicationOwnerBelow": true, "pinPublicationOwner": true,
+	"publication_import_journal.go": {"pinPublicationRoot": true, "openPublicationDir": true, "pinPublicationNetwork": true, "pinPublicationNetworkForImport": true, "pinPublicationOwner": true,
 		"publicationTrusted": true, "openPublicationTrustedDir": true, "ensurePublicationTrustedDir": true, "publicationNeverStartedAt": true, "publicationAbortSettled": true, "readRestoreAt": true, "snapshotWriteAt": true},
 	"persistent_restart_linux.go": {"openRetainedJailAt": true, "makeRestartJailAt": true, "sealRetainedPairAt": true},
 }

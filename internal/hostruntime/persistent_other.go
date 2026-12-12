@@ -11,6 +11,9 @@ import (
 func persistentLock(string) (*os.File, error) {
 	return nil, errors.New("persistent runtime requires Linux")
 }
+func persistentLockAt(*os.File) (*os.File, error) {
+	return nil, errors.New("persistent runtime requires Linux")
+}
 func persistentAdmission(Profile, int) error { return errors.New("persistent runtime requires Linux") }
 func startPersistentSession(context.Context, Profile, string, string) (persistentBackend, error) {
 	return nil, errors.New("persistent runtime requires Linux")

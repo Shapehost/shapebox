@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -151,132 +149,11 @@ func fleetMode(mode string) string {
 	}
 	return mode
 }
-func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
-	result := map[string]fleetEntry{}
-	// NewPersistentFleet checked the fleet directory and its workspace once
-	// (trusted). Refuse either one replaced since by a symlink or another
-	// object (SEC-85): the fleet directory is opened by descriptor beneath the
-	// pinned workspace, both are checked on their descriptors, and the records
-	// are listed, read and made durable relative to it (SEC-86).
-	dir, e := openFleetJournal(f.dir)
-	if e != nil {
-		return nil, ErrRecoveryRequired
-	}
-	defer dir.Close()
-	files, e := dir.ReadDir(-1)
-	if e != nil || len(files) > 2048 {
-		return nil, ErrRecoveryRequired
-	}
-	slices.SortFunc(files, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
-	for _, file := range files {
-		if file.IsDir() {
-			if !operationPattern.MatchString(file.Name()) {
-				return nil, ErrRecoveryRequired
-			}
-			continue
-		}
-		name := file.Name()
-		if len(name) != 37 || name[32:] != ".json" {
-			return nil, ErrRecoveryRequired
-		}
-		raw, e := readJournalAt(dir, name, true)
-		var v fleetEntry
-		if e != nil || decode(raw, &v) != nil || !f.validRouteRecord(v, name[:32]) {
-			return nil, ErrRecoveryRequired
-		}
-		result[v.OperationID] = v
-	}
-	// One directory barrier for every record read above (see scanJournal).
-	if len(result) > 0 {
-		if e := syncJournalDir(dir); e != nil {
-			return nil, e
-		}
-	}
-	for _, file := range files {
-		if file.IsDir() {
-			owner, ok := result[file.Name()]
-			if !ok || owner.Owner != file.Name() {
-				return nil, ErrRecoveryRequired
-			}
-		}
-	}
-	uids := map[uint32]string{}
-	for _, v := range result {
-		owner, ok := result[v.Owner]
-		if !ok || owner.Owner != v.Owner || owner.NetworkMode != v.NetworkMode || !sameRuntimeProfile(owner.RuntimeProfile, v.RuntimeProfile) || owner.RuntimeUID != v.RuntimeUID || owner.RuntimeGID != v.RuntimeGID {
-			return nil, ErrRecoveryRequired
-		}
-		if other, ok := uids[v.RuntimeUID]; ok && other != v.Owner {
-			return nil, ErrRecoveryRequired
-		}
-		uids[v.RuntimeUID] = v.Owner
-	}
-	return result, nil
-}
-
-// writeRoute publishes the route record id below the fleet directory
-// descriptor (SEC-90): the fleet directory opened beneath the pinned
-// workspace and both checked on their descriptors as entries does (SEC-85),
-// then the record created there with O_EXCL and the directory fsynced
-// through the same descriptor. A fleet directory or workspace replaced since
-// entries read it is refused like a refused read.
-func (f *PersistentFleet) writeRoute(id string, v fleetEntry) error {
-	dir, e := openFleetJournal(f.dir)
-	if e != nil {
-		return ErrRecoveryRequired
-	}
-	defer dir.Close()
-	return writeExclusiveAt(dir, id+".json", v)
-}
 
 // validRouteRecord is the per-record rule of a route, live or retired
 // (fleet_route_retired.go): the same fields bind both forms.
 func (f *PersistentFleet) validRouteRecord(v fleetEntry, id string) bool {
 	return v.Version == 1 && (v.RestoreManifestSHA256 == "" || digestPattern.MatchString(v.RestoreManifestSHA256)) && validRuntimeProfile(v.RuntimeProfile, v.RuntimeProfileSHA256) && v.OperationID == id && operationPattern.MatchString(v.OperationID) && operationPattern.MatchString(v.Owner) && digestPattern.MatchString(v.CommandSHA256) && v.ProfileSHA256 == profileHash(f.p) && v.RuntimeUID >= f.limits.UIDBase && v.RuntimeUID < f.limits.UIDBase+1024 && v.RuntimeGID == f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) && (v.NetworkMode == "isolated_no_nic" || v.NetworkMode == "restricted_ipv4_egress")
-}
-func (f *PersistentFleet) manager(v fleetEntry) (*PersistentManager, error) {
-	if m := f.managers[v.Owner]; m != nil {
-		if !sameRuntimeProfile(m.p.RuntimeProfile, v.RuntimeProfile) || m.p.RuntimeProfileSHA256 != v.RuntimeProfileSHA256 {
-			return nil, ErrRecoveryRequired
-		}
-		return m, nil
-	}
-	p := f.p
-	p.RuntimeProfile = cloneRuntimeProfile(v.RuntimeProfile)
-	p.RuntimeProfileSHA256 = v.RuntimeProfileSHA256
-	p.Workspace = filepath.Join(f.dir, v.Owner)
-	p.UID = v.RuntimeUID
-	p.GID = v.RuntimeGID
-	p.PersistentNetworkMode = v.NetworkMode
-	p.networkWorkspace = f.p.Workspace
-	if e := durableNamespace("mkdir", "owner-workspace", func() error { return os.Mkdir(p.Workspace, 0700) }); e != nil && !os.IsExist(e) {
-		return nil, e
-	}
-	if e := syncDir(f.dir); e != nil {
-		return nil, e
-	}
-	m, e := newFleetManager(f.ctx, p)
-	if e != nil {
-		return nil, e
-	}
-	f.managers[v.Owner] = m
-	return m, nil
-}
-
-// fleetManagerHook is test-only: when set, the fleet builds a new owner's
-// manager with it instead of NewPersistentManager, whose profile check needs
-// the pinned Firecracker release and launchable artifacts, so package
-// fixtures run the fleet's operations past the owner workspace's creation.
-// It is nil in production and never configured from the environment.
-var fleetManagerHook func(context.Context, Profile) (*PersistentManager, error)
-
-// newFleetManager is NewPersistentManager, or fleetManagerHook when a test
-// set it.
-func newFleetManager(ctx context.Context, p Profile) (*PersistentManager, error) {
-	if fleetManagerHook != nil {
-		return fleetManagerHook(ctx, p)
-	}
-	return NewPersistentManager(ctx, p)
 }
 
 // Accounting is reconstructed from immutable routing records and exact root
@@ -555,7 +432,14 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 	if f.closed || (shape != nil && !shape.Valid()) || !operationPattern.MatchString(id) || !digestPattern.MatchString(hash) || (mode != "isolated_no_nic" && mode != "restricted_ipv4_egress") || mode == "restricted_ipv4_egress" && !f.p.RestrictedNetwork {
 		return zero, ErrInvalid
 	}
-	entries, e := f.entries()
+	// SEC-90 slice 5f: the routes are read, the route written and the owner
+	// workspace created below one pin of the fleet directory.
+	fleet, e := f.pinFleet()
+	if e != nil {
+		return zero, e
+	}
+	defer fleet.Close()
+	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return zero, e
 	}
@@ -583,7 +467,7 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 		return zero, ErrProfileConflict
 	}
 	if exists {
-		m, e := f.manager(v)
+		m, e := f.managerAt(fleet, v)
 		if e != nil {
 			return zero, e
 		}
@@ -610,11 +494,11 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 			return zero, e
 		}
 		v = want
-		if e = f.writeRoute(id, v); e != nil {
+		if e = f.writeRouteAt(fleet, id, v); e != nil {
 			return zero, e
 		}
 	}
-	m, e := f.manager(v)
+	m, e := f.managerAt(fleet, v)
 	if e != nil {
 		return zero, e
 	}
@@ -634,7 +518,14 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if f.closed || (shape != nil && !shape.Valid()) || !s.valid() {
 		return zero, ErrInvalid
 	}
-	entries, e := f.entries()
+	// SEC-90 slice 5f: the routes are read, the route written and the owner
+	// workspace created below one pin of the fleet directory.
+	fleet, e := f.pinFleet()
+	if e != nil {
+		return zero, e
+	}
+	defer fleet.Close()
+	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return zero, e
 	}
@@ -642,7 +533,7 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if !ok || previous.Owner != s.DiskOwnerOperationID || previous.CommandSHA256 != s.PreviousCommandSHA256 || previous.NetworkMode != mode || !sameRuntimeProfile(previous.RuntimeProfile, shape) {
 		return zero, ErrProfileConflict
 	}
-	checkpointManager, err := f.manager(previous)
+	checkpointManager, err := f.managerAt(fleet, previous)
 	if err != nil {
 		return zero, err
 	}
@@ -657,7 +548,7 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if exists && !sameFleetEntry(existing, want) {
 		return zero, ErrProfileConflict
 	}
-	m, e := f.manager(previous)
+	m, e := f.managerAt(fleet, previous)
 	if e != nil {
 		return zero, e
 	}
@@ -701,7 +592,7 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 		if e = f.rootHistoryAdmission(); e != nil {
 			return zero, e
 		}
-		if e = f.writeRoute(s.OperationID, want); e != nil {
+		if e = f.writeRouteAt(fleet, s.OperationID, want); e != nil {
 			return zero, e
 		}
 	}
@@ -712,7 +603,14 @@ func (f *PersistentFleet) lookup(id string) (*PersistentManager, fleetEntry, err
 	if !operationPattern.MatchString(id) {
 		return nil, zero, ErrInvalid
 	}
-	entries, e := f.entries()
+	// SEC-90 slice 5f: the routes are read and the owner workspace created
+	// below one pin of the fleet directory.
+	fleet, e := f.pinFleet()
+	if e != nil {
+		return nil, zero, e
+	}
+	defer fleet.Close()
+	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return nil, zero, e
 	}
@@ -720,7 +618,7 @@ func (f *PersistentFleet) lookup(id string) (*PersistentManager, fleetEntry, err
 	if !ok {
 		return nil, zero, ErrNotFound
 	}
-	m, e := f.manager(v)
+	m, e := f.managerAt(fleet, v)
 	return m, v, e
 }
 func (f *PersistentFleet) Inspect(ctx context.Context, id string) (PersistentStatus, error) {

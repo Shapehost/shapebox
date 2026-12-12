@@ -44,8 +44,12 @@ func readPublicationImport(ws *os.File) (PublicationImportStatus, error) {
 	}
 	return s, nil
 }
-func (f *PersistentFleet) publicationImportManager(s PublicationRestoreSpec) (*PersistentManager, error) {
-	entries, e := f.entries()
+
+// publicationImportManagerAt is the import owner's manager, its route read
+// and its workspace created below the pinned fleet directory (SEC-90 slice
+// 5f).
+func (f *PersistentFleet) publicationImportManagerAt(fleet *os.File, s PublicationRestoreSpec) (*PersistentManager, error) {
+	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return nil, e
 	}
@@ -56,7 +60,7 @@ func (f *PersistentFleet) publicationImportManager(s PublicationRestoreSpec) (*P
 	if v.Owner != s.Restore.OperationID || v.CommandSHA256 != s.Restore.CommandSHA256 || v.RestoreManifestSHA256 != s.Restore.ManifestSHA256 || v.NetworkMode != s.Restore.NetworkMode || !sameRuntimeProfile(v.RuntimeProfile, s.Restore.RuntimeProfile) {
 		return nil, ErrProfileConflict
 	}
-	return f.manager(v)
+	return f.managerAt(fleet, v)
 }
 func (f *PersistentFleet) LookupPublicationRestore(ctx context.Context, s PublicationRestoreSpec) (PublicationImportStatus, bool, error) {
 	f.mu.Lock()
@@ -129,16 +133,19 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 	if source.InitrdSHA256 != profileInitrdHash(f.p) || source.KernelSHA256 != f.p.Kernel.SHA256 || source.RootFSSHA256 != f.p.RootFS.SHA256 || source.DataDiskSHA256 != f.p.DataDisk.SHA256 {
 		return z, ErrProfileConflict
 	}
-	entries, e := f.entries()
-	if e != nil {
-		return z, e
-	}
-	v, exists := entries[s.Restore.OperationID]
-	fleet, e := f.openPublicationFleet(network)
+	// SEC-90 slice 5f: the routes are read, the route alias written and the
+	// owner workspace created below the fleet directory opened beneath the
+	// same pin.
+	fleet, e := f.openFleetAt(network)
 	if e != nil {
 		return z, e
 	}
 	defer fleet.Close()
+	entries, e := f.entriesAt(fleet)
+	if e != nil {
+		return z, e
+	}
+	v, exists := entries[s.Restore.OperationID]
 	if !exists {
 		if len(entries) >= 1024 {
 			return z, ErrBusy
@@ -174,7 +181,7 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 	if e = observe("route-only"); e != nil {
 		return z, e
 	}
-	m, e := f.publicationImportManager(s)
+	m, e := f.publicationImportManagerAt(fleet, s)
 	if e != nil {
 		return z, e
 	}
@@ -246,11 +253,16 @@ func (f *PersistentFleet) WritePublicationRestoreChunk(ctx context.Context, s Pu
 	if f.publicationImportLease != nil {
 		return ErrBusy
 	}
-	m, e := f.publicationImportManager(s)
+	fleet, e := f.openFleetAt(network)
 	if e != nil {
 		return e
 	}
-	ws, e := f.openPublicationOwnerBelow(network, s.Restore.OperationID)
+	defer fleet.Close()
+	m, e := f.publicationImportManagerAt(fleet, s)
+	if e != nil {
+		return e
+	}
+	ws, e := openPublicationDir(fleet, s.Restore.OperationID)
 	if e != nil {
 		return e
 	}
@@ -292,11 +304,16 @@ func (f *PersistentFleet) sealPublicationRestore(ctx context.Context, s Publicat
 	if f.publicationImportLease != nil {
 		return z, ErrBusy
 	}
-	m, e := f.publicationImportManager(s)
+	fleet, e := f.openFleetAt(network)
 	if e != nil {
 		return z, e
 	}
-	ws, e := f.openPublicationOwnerBelow(network, s.Restore.OperationID)
+	defer fleet.Close()
+	m, e := f.publicationImportManagerAt(fleet, s)
+	if e != nil {
+		return z, e
+	}
+	ws, e := openPublicationDir(fleet, s.Restore.OperationID)
 	if e != nil {
 		return z, e
 	}
@@ -376,13 +393,19 @@ func (f *PersistentFleet) StartPublicationRestore(ctx context.Context, s Publica
 		network.Close()
 		return z, ErrBusy
 	}
-	m, e := f.publicationImportManager(s)
+	// SEC-90 slice 5f: the owner's route and the routes the admission
+	// counts are read below one fleet directory, opened beneath the pin.
+	fleet, e := f.openFleetAt(network)
+	network.Close()
 	if e != nil {
-		network.Close()
 		return z, e
 	}
-	ws, e := f.openPublicationOwnerBelow(network, s.Restore.OperationID)
-	network.Close()
+	defer fleet.Close()
+	m, e := f.publicationImportManagerAt(fleet, s)
+	if e != nil {
+		return z, e
+	}
+	ws, e := openPublicationDir(fleet, s.Restore.OperationID)
 	if e != nil {
 		return z, e
 	}
@@ -403,7 +426,7 @@ func (f *PersistentFleet) StartPublicationRestore(ctx context.Context, s Publica
 		return z, e
 	}
 	defer f.releaseIdle()
-	entries, e := f.entries()
+	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return z, e
 	}

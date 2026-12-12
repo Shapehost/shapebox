@@ -58,7 +58,7 @@ var fleetRouteIndexSites = map[string]string{
 	"checkpoint_transition_repair_linux.go publishTransitionTerminalClaim c.Resume.Manifest.Source.StartOperationID": "C",
 	"checkpoint_transition_terminal_session.go PrepareTransitionTerminal q.Command.Resume.Identity.OperationID":      "C",
 	"persistent_snapshot_store.go Snapshot c.SourceStartOperationID":                                                 "C",
-	"publication_import.go publicationImportManager s.Restore.OperationID":                                           "C",
+	"publication_import.go publicationImportManagerAt s.Restore.OperationID":                                         "C",
 	"publication_import_abort.go AbortPublicationRestore a.Spec.Restore.OperationID":                                 "C",
 	// The tenant prune's D2 and its owner checks: a pool ID without a live
 	// restricted route, or a tenant whose route names another owner, is
@@ -147,7 +147,9 @@ func scanCalls(fn *ast.FuncDecl) map[string]bool {
 }
 
 // routeMapNames are the identifiers in fn bound to the live route map: a
-// result of f.entries(), or a map[string]fleetEntry parameter.
+// result of f.entries() or f.entriesAt(fleet) (SEC-90 slice 5f: the routes
+// read below the operation's pinned fleet directory), or a
+// map[string]fleetEntry parameter.
 func routeMapNames(fn *ast.FuncDecl) map[string]bool {
 	names := map[string]bool{}
 	if fn.Type.Params != nil {
@@ -167,10 +169,10 @@ func routeMapNames(fn *ast.FuncDecl) map[string]bool {
 			return true
 		}
 		call, ok := as.Rhs[0].(*ast.CallExpr)
-		if !ok || len(call.Args) != 0 {
+		if !ok {
 			return true
 		}
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "entries" {
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "entries" && len(call.Args) == 0 || sel.Sel.Name == "entriesAt" && len(call.Args) == 1) {
 			if id, ok := as.Lhs[0].(*ast.Ident); ok {
 				names[id.Name] = true
 			}
@@ -239,10 +241,11 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 				return true
 			}
 			// f.writeRoute publishes a route below the fleet directory
-			// descriptor (SEC-90), and f.writeImportRoute the publication
-			// import's atomic route below the pinned fleet directory (SEC-90
-			// slice 5e).
-			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "writeRoute" || sel.Sel.Name == "writeImportRoute") {
+			// descriptor (SEC-90), f.writeRouteAt below the operation's
+			// pinned fleet directory (SEC-90 slice 5f), and
+			// f.writeImportRoute the publication import's atomic route below
+			// the pinned fleet directory (SEC-90 slice 5e).
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "writeRoute" || sel.Sel.Name == "writeRouteAt" || sel.Sel.Name == "writeImportRoute") {
 				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" {
 					writes = true
 				}

@@ -19,6 +19,7 @@ import (
 // applies the fence or is classified here.
 var nonOwnerLockSites = map[string]string{
 	"internal/hostruntime/persistent_linux.go:persistentLock":                                      "primitive; callers are checked: fleet-directory locks or persistentProfileLock",
+	"internal/hostruntime/persistent_linux.go:persistentLockAt":                                    "primitive below a pinned workspace (SEC-90 slice 5f); only persistentProfileLockAt calls it",
 	"internal/hostruntime/lookup.go:lookup":                                                        "read-only smoke receipt lookup; writes nothing under the lock",
 	"internal/hostruntime/fleet_linux.go:fleetIdentityLock":                                        "host-global fleet identity lock under /run, not a workspace",
 	"internal/hostruntime/network_linux.go:smokeNetwork.preflight":                                 "host-global helper network lock under /run",
@@ -184,6 +185,11 @@ func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, si
 					if call.Pos() > lastFence {
 						lastFence = call.Pos()
 					}
+				case "persistentLockAt":
+					// The pinned-workspace primitive: only its fenced wrapper.
+					if fn.Recv != nil || fn.Name.Name != "persistentProfileLockAt" {
+						violations = append(violations, fset.Position(call.Pos()).String()+": "+funcName(fn)+" locks "+text(call)+" without the reboot recovery fence; use persistentProfileLockAt")
+					}
 				case "persistentLock":
 					wrapper := fn.Recv == nil && fn.Name.Name == "persistentProfileLock"
 					if !wrapper && (len(call.Args) != 1 || !persistentLockArgs[text(call.Args[0])]) {
@@ -195,7 +201,7 @@ func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, si
 			// persistentLock or a lock primitive used as a value (alias, callback,
 			// field) escapes the call-site checks above.
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && (id.Name == "persistentLock" || lockPrimitiveNames[id.Name]) && !called[id] {
+				if id, ok := n.(*ast.Ident); ok && (id.Name == "persistentLock" || id.Name == "persistentLockAt" || lockPrimitiveNames[id.Name]) && !called[id] {
 					violations = append(violations, fset.Position(id.Pos()).String()+": "+funcName(fn)+" uses "+id.Name+" as a value")
 				}
 				return true
@@ -330,6 +336,9 @@ func TestOwnerLockGuardRejectsUnfencedPrimitives(t *testing.T) {
 }`,
 		"workspace through persistentLock": `func (m *PersistentManager) directLock() (*os.File, error) {
 	return persistentLock(m.p.Workspace)
+}`,
+		"pinned workspace through persistentLockAt": `func (m *PersistentManager) pinnedLock(ws *os.File) (*os.File, error) {
+	return persistentLockAt(ws)
 }`,
 		"aliased persistentLock": `func aliasLock(p Profile) (*os.File, error) {
 	var lock func(string) (*os.File, error)
