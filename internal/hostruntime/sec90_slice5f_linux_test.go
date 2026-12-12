@@ -1423,9 +1423,9 @@ func sec90Slice5fGuardRules() sec90GuardRules {
 
 // sec90Slice5fGuarded are the slice's functions, by file.
 var sec90Slice5fGuarded = map[string]map[string]bool{
-	"fleet_journal.go":               {"checkFleetPin": true, "openFleetBelow": true, "pinFleet": true, "openFleetAt": true, "entries": true, "entriesAt": true, "writeRoute": true, "writeRouteAt": true, "manager": true, "builtManager": true, "managerAt": true, "newFleetManager": true},
+	"fleet_journal.go":               {"checkFleetPin": true, "openFleetBelow": true, "pinFleet": true, "openFleetAt": true, "entries": true, "entriesAt": true, "writeRoute": true, "writeRouteAt": true, "manager": true, "builtManager": true, "managerAt": true, "managerWithNetworkAt": true, "newFleetManager": true},
 	"fleet.go":                       {"StartProfile": true, "RestartProfile": true, "lookup": true},
-	"persistent_snapshot_restore.go": {"persistentBootSource": true, "restorePreparedAt": true, "snapshotRestoreReferencesAbsent": true, "snapshotRestorePreparedAt": true, "restoreSnapshot": true, "snapshotRestoreWriteAt": true, "snapshotRestoreUnlinkTornAt": true, "snapshotRestoreTornRouteAt": true, "snapshotRestoreNotStartedAt": true},
+	"persistent_snapshot_restore.go": {"persistentBootSource": true, "restorePreparedAt": true, "snapshotRestoreReferencesAbsent": true, "snapshotRestorePreparedAt": true, "restoreSnapshot": true, "snapshotRestoreWriteAt": true, "snapshotRestoreUnlinkTornAt": true, "snapshotRestoreTornRouteAt": true, "snapshotRestoreNotStartedAt": true, "snapshotRestoreMayCreateAt": true},
 	"persistent_snapshot_linux.go":   {"verifyRestoredPairAt": true, "cloneSnapshotRestore": true},
 	"persistent_linux.go":            {"persistentLockAt": true},
 	"reboot_retirement_authority.go": {"persistentProfileLockAt": true},
@@ -1464,7 +1464,7 @@ func TestSEC90Slice5fJournalPathPrimitivesGuard(t *testing.T) {
 // fleet directory pinned again by path, and the owner locked by path.
 func TestSEC90Slice5fJournalPathPrimitivesGuardRejectsBypasses(t *testing.T) {
 	const header = "package hostruntime\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n\n\t\"golang.org/x/sys/unix\"\n)\n\nvar _ = os.Getpid\nvar _ = filepath.Join\nvar _ = unix.Getpid\n\n"
-	names := map[string]bool{"managerAt": true, "restorePreparedAt": true, "snapshotRestoreReferencesAbsent": true, "entriesAt": true, "restoreSnapshot": true}
+	names := map[string]bool{"managerAt": true, "managerWithNetworkAt": true, "restorePreparedAt": true, "snapshotRestoreReferencesAbsent": true, "entriesAt": true, "restoreSnapshot": true}
 	for _, c := range []struct{ name, src string }{
 		{"owner workspace by path", `func (f *PersistentFleet) managerAt(fleet *os.File, p Profile) error {
 	return os.Mkdir(p.Workspace, 0700)

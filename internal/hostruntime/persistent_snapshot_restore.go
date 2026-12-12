@@ -213,10 +213,7 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 		if !sameFleetEntry(v, snapshotRestoreRoute(f.p, s, v.RuntimeUID, v.RuntimeGID)) {
 			return z, ErrProfileConflict
 		}
-		// Whether the owner workspace existed before this replay: the fleet
-		// creates a missing one (managerAt).
-		_, wsErr := lstatJournalAt(fleet, s.OperationID)
-		m, e := f.managerAt(fleet, v)
+		m, e := f.managerWithNetworkAt(network, fleet, v, !exists)
 		if e != nil {
 			return z, e
 		}
@@ -237,7 +234,7 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 			// other than the one they hold. A workspace that holds anything
 			// else, or that was missing while the reference exists, is not
 			// that state and is refused, as before.
-			if e = snapshotRestoreNotStartedAt(network, ws, s.OperationID, wsErr == nil); e != nil {
+			if e = snapshotRestoreNotStartedAt(ws); e != nil {
 				return z, e
 			}
 			if _, e = m.Inspect(ctx, s.OperationID); !errors.Is(e, ErrNotFound) {
@@ -330,7 +327,7 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 			return z, e
 		}
 	}
-	m, e := f.managerAt(fleet, v)
+	m, e := f.managerWithNetworkAt(network, fleet, v, !exists)
 	if e != nil {
 		return z, e
 	}
@@ -419,11 +416,11 @@ func snapshotRestoreUnlinkTornAt(dir *os.File, name string) error {
 // no restore.json (or a torn one) is a restore that died before its
 // restore.json (SNP-58): its workspace ws holds nothing but that torn
 // record (no clone, no lifecycle journal), and, when the restore's reference
-// exists, the workspace existed before this replay (the restore creates it,
+// exists, managerWithNetworkAt proved the workspace existed (the restore creates it,
 // and fsyncs the fleet directory, before it writes the reference). Anything
 // else, such as a restored owner whose workspace or restore.json was
 // removed, is ErrProfileConflict, as the replay answered before.
-func snapshotRestoreNotStartedAt(network, ws *os.File, id string, existed bool) error {
+func snapshotRestoreNotStartedAt(ws *os.File) error {
 	names, e := listJournalAt(ws, 2)
 	if e != nil {
 		return ErrProfileConflict
@@ -433,9 +430,12 @@ func snapshotRestoreNotStartedAt(network, ws *os.File, id string, existed bool) 
 			return ErrProfileConflict
 		}
 	}
-	if existed {
-		return nil
-	}
+	return nil
+}
+
+// A reference is published only after the workspace is durable. Never
+// recreate a missing workspace while that evidence survives.
+func snapshotRestoreMayCreateAt(network *os.File, id string) error {
 	refs, e := openPublicationDir(network, snapshotRestoreDirectory)
 	if e == nil {
 		_, e = lstatJournalAt(refs, id+".json")

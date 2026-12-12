@@ -474,8 +474,27 @@ func TestSnapshotRestoreReplayRefusesARemovedRestore(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			x := newSEC90Fleet(t, c.stage, false)
 			c.damage(t, x)
-			if err := snp58Replay(x, x.s); !errors.Is(err, ErrProfileConflict) {
-				t.Fatalf("replay: %v, want ErrProfileConflict", err)
+			if x.f.runtimeLock != nil {
+				x.f.runtimeLock.Close()
+				x.f.runtimeLock = nil
+			}
+			for attempt := 1; attempt <= 2; attempt++ {
+				if err := snp58Replay(x, x.s); !errors.Is(err, ErrProfileConflict) {
+					t.Fatalf("replay %d: %v, want ErrProfileConflict", attempt, err)
+				}
+				if strings.HasSuffix(c.name, "workspace-removed") {
+					snp58Absent(t, x.ws, c.name)
+					in := snapshotRestoreCrashInput{Base: x.f.p, Directory: x.f.dir, Limits: x.f.limits, Spec: x.s}
+					f := in.fleet()
+					entries, err := f.entries()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, _, err = f.usage(entries); err == nil {
+						t.Fatal("accounting accepted missing workspace")
+					}
+					snp58Absent(t, x.ws, c.name)
+				}
 			}
 			if raw, err := os.ReadFile(x.marker(restoreMarkerName)); err == nil && len(raw) > 0 {
 				t.Errorf("the refused replay wrote restore.json")

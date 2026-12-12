@@ -866,7 +866,7 @@ var sec90AccountingRepinCallees = map[string]bool{"admission": true, "resourceUs
 // the owner workspaces by path (the cold receipts, the checkpoint
 // projection, the deletion receipts, Inspect), which later slices move.
 var sec90Slice5gGuarded = map[string]map[string]bool{
-	"fleet_journal.go": {"managerAt": true, "ownerWorkspaceAt": true, "newFleetManager": true},
+	"fleet_journal.go": {"managerAt": true, "managerWithNetworkAt": true, "ownerWorkspaceAt": true, "newFleetManager": true},
 	"fleet.go":         {"usageAt": true, "resourceUsageAt": true, "admissionAt": true, "releaseIdle": true, "releaseIdleAt": true},
 }
 
@@ -898,7 +898,7 @@ func TestSEC90Slice5gJournalPathPrimitivesGuard(t *testing.T) {
 // forms.
 func TestSEC90Slice5gJournalPathPrimitivesGuardRejectsBypasses(t *testing.T) {
 	const header = "package hostruntime\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\nvar _ = os.Getpid\nvar _ = filepath.Join\n\n"
-	names := map[string]bool{"ownerWorkspaceAt": true, "managerAt": true, "releaseIdleAt": true, "admissionAt": true, "newFleetManager": true}
+	names := map[string]bool{"ownerWorkspaceAt": true, "managerAt": true, "managerWithNetworkAt": true, "releaseIdleAt": true, "admissionAt": true, "newFleetManager": true}
 	for _, c := range []struct{ name, src string }{
 		{"workspace stat by path", `func (f *PersistentFleet) ownerWorkspaceAt(fleet *os.File, owner string) error {
 	_, e := os.Stat(filepath.Join(f.dir, owner))

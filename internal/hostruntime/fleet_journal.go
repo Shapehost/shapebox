@@ -228,10 +228,34 @@ func (f *PersistentFleet) builtManager(m *PersistentManager, v fleetEntry) (*Per
 // workspace below the same descriptor (ownerWorkspaceAt, SEC-90 slice 5g),
 // where it checked it by path.
 func (f *PersistentFleet) managerAt(fleet *os.File, v fleetEntry) (*PersistentManager, error) {
+	return f.managerWithNetworkAt(nil, fleet, v, false)
+}
+
+func (f *PersistentFleet) managerWithNetworkAt(network, fleet *os.File, v fleetEntry, newRoute bool) (*PersistentManager, error) {
 	if m := f.managers[v.Owner]; m != nil {
 		return f.builtManager(m, v)
 	}
 	p := f.ownerProfile(v)
+	// Accounting builds managers too. A scan between retries must never
+	// turn a lost workspace into an apparently interrupted restore.
+	// A restart route aliases its owner without carrying its manifest.
+	if !newRoute && (v.RestoreManifestSHA256 != "" || v.OperationID != v.Owner) {
+		if _, err := lstatJournalAt(fleet, v.Owner); err != nil {
+			if !os.IsNotExist(err) {
+				return nil, ErrProfileConflict
+			}
+			if network == nil {
+				network, err = pinPublicationRoot(f.p.Workspace)
+				if err != nil {
+					return nil, ErrProfileConflict
+				}
+				defer network.Close()
+			}
+			if err := snapshotRestoreMayCreateAt(network, v.Owner); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if e := durableNamespace("mkdir", "owner-workspace", func() error { return mkdirJournalAt(fleet, v.Owner) }); e != nil && !os.IsExist(e) {
 		return nil, e
 	}
