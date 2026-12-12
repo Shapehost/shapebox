@@ -100,6 +100,13 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	dev := flags.Bool("dev-loopback", false, "allow literal loopback HTTP only")
 	jsonOutput := flags.Bool("json", false, "JSON output for snapshot-recovery")
 	project := flags.String("project", "", "project ID")
+	var view, after string
+	var limit int
+	if action == "machines" {
+		flags.StringVar(&view, "view", "all", "machine inventory: active, history or all")
+		flags.StringVar(&after, "after", "", "exclusive machine ID cursor")
+		flags.IntVar(&limit, "limit", 100, "read one page of 1..1000 machines")
+	}
 	template := flags.String("template", "", "template ID for create")
 	machine := flags.String("machine", "", "machine ID")
 	acknowledgeTermination := flags.Bool("acknowledge-termination", false, "authorize termination only within the exact owned contained launch cgroup")
@@ -266,7 +273,19 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		_, e = fmt.Fprintln(out, "Signed out. Local session cleared.")
 		return e
-	case "checkpoint-cold-status", "checkpoint", "projects", "templates", "machines", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication", "publication-retention":
+	case "machines":
+		singlePage := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "limit" || f.Name == "after" {
+				singlePage = true
+			}
+		})
+		data, err := c.MachineInventory(ctx, *project, view, after, limit, singlePage)
+		if err != nil {
+			return err
+		}
+		return print(data)
+	case "checkpoint-cold-status", "checkpoint", "projects", "templates", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication", "publication-retention":
 		id := *operation
 		if action == "checkpoint-cold-status" {
 			id = *machine

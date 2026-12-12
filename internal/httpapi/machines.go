@@ -6,6 +6,8 @@ import (
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/telemetry"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -151,12 +153,17 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 		annotateMachine(r.Context(), m, "machine.create")
 		writeJSON(w, 202, map[string]any{"machine": m, "replayed": replayed})
 	case projectMachines && r.Method == http.MethodGet:
-		list, err := h.machines.List(r.Context(), actor, parts[0])
+		q, ok := machinePageQuery(r.URL.RawQuery)
+		if !ok {
+			machineError(w, machines.ErrInvalid)
+			return true
+		}
+		list, err := h.machines.ListPage(r.Context(), actor, parts[0], q)
 		if err != nil {
 			machineError(w, err)
 			return true
 		}
-		writeJSON(w, 200, map[string]any{"machines": list})
+		writeJSON(w, 200, list)
 	default:
 		failure(w, 405, "method_not_allowed")
 	}
@@ -245,4 +252,49 @@ func machineError(w http.ResponseWriter, err error) {
 	default:
 		failure(w, 503, "temporarily_unavailable")
 	}
+}
+
+func machineInventoryQuery(r *http.Request) bool {
+	parts := strings.Split(r.URL.Path, "/")
+	_, ok := machinePageQuery(r.URL.RawQuery)
+	return ok && r.Method == http.MethodGet && len(parts) == 5 && parts[0] == "" && parts[1] == "v1" && parts[2] == "projects" && parts[3] != "" && parts[4] == "machines" && r.URL.RawQuery != "" && !r.URL.ForceQuery
+}
+
+func machinePageQuery(raw string) (machines.InventoryQuery, bool) {
+	q := machines.InventoryQuery{View: "all", Limit: machines.MaxMachinePage}
+	if raw == "" {
+		return q, true
+	}
+	if len(raw) > 256 {
+		return q, false
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil || len(values) == 0 {
+		return q, false
+	}
+	for key, v := range values {
+		if len(v) != 1 || v[0] == "" {
+			return q, false
+		}
+		switch key {
+		case "limit":
+			q.Limit, err = strconv.Atoi(v[0])
+			if err != nil || strconv.Itoa(q.Limit) != v[0] {
+				return q, false
+			}
+		case "view":
+			q.View = v[0]
+		case "after":
+			q.After = v[0]
+		case "id":
+			if len(values) != 1 {
+				return q, false
+			}
+			q.ID = v[0]
+			q.Limit = 1
+		default:
+			return q, false
+		}
+	}
+	return q, q.Valid()
 }

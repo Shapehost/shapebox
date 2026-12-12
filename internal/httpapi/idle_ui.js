@@ -14,7 +14,7 @@ export async function wakeForAccess({ api, project, machine, current, pause = ms
   const deadline = Date.now() + 90000;
   for (let i = 0; i < attempts && Date.now() < deadline; i++) {
     if (!current()) return null;
-    const result = await api(base + "/machines");
+    const result = await api(base + "/machines?id=" + encodeURIComponent(machine));
     if (!current()) return null;
     const fresh = result.machines?.find(m => m.id === machine);
     if (fresh?.desired_state === "running" && fresh.observed_state === "running" && fresh.runtime_current === true) return fresh;
