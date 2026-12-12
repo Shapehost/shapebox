@@ -17,10 +17,12 @@ package hostruntime
 // runs in the process death matrix (hjDeathKinds,
 // TestSnapshotRestoreCrashChild).
 //
-// A restore interrupted after its route and before restore.json is refused
-// on replay with ErrProfileConflict (the route names an owner with no
-// restore record), as on the base: the sequence counts that refusal as
-// failing closed.
+// A restore interrupted after its route and before restore.json, or with
+// one of its records torn by a death between its create and its write,
+// rolls forward on the same restore's replay (SNP-58); on the base the
+// replay was refused (ErrProfileConflict, ErrRecoveryRequired) and the
+// sequence counted it as failing closed. Every replay now completes
+// (TestSnapshotRestoreInterruptedReplayCompletesAtEveryDeath).
 
 import (
 	"context"

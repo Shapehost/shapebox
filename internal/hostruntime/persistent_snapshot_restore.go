@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"golang.org/x/sys/unix"
 )
 
 type SnapshotRestoreSpec struct {
@@ -184,6 +186,13 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 		return z, e
 	}
 	defer fleet.Close()
+	// SNP-58: a restore that died between its route's create and its
+	// write left the route torn, which every route read refuses; only this
+	// operation's replay removes it, and only before the restore wrote
+	// anything else.
+	if e = snapshotRestoreTornRouteAt(network, fleet, s.OperationID); e != nil {
+		return z, e
+	}
 	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return z, e
@@ -199,6 +208,16 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 		if v.Owner != s.OperationID || v.CommandSHA256 != s.CommandSHA256 || v.RestoreManifestSHA256 != s.ManifestSHA256 {
 			return z, ErrProfileConflict
 		}
+		// SNP-58: the route must be the one this spec publishes (its
+		// network mode and runtime profile too), so a replay that rolls
+		// forward before restore.json binds the spec rolls this spec's
+		// route forward.
+		if !sameFleetEntry(v, snapshotRestoreRoute(f.p, s, v.RuntimeUID, v.RuntimeGID)) {
+			return z, ErrProfileConflict
+		}
+		// Whether the owner workspace existed before this replay: the fleet
+		// creates a missing one (managerAt).
+		_, wsErr := lstatJournalAt(fleet, s.OperationID)
 		m, e := f.managerAt(fleet, v)
 		if e != nil {
 			return z, e
@@ -210,36 +229,66 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 			return z, ErrProfileConflict
 		}
 		ws = owner
-		r, e := readRestoreAt(ws)
-		if e != nil || snapshotHash(r.Spec) != snapshotHash(s) {
-			return z, ErrProfileConflict
-		}
-		status, e := m.Inspect(ctx, s.OperationID)
-		if e == nil {
-			return status, nil
-		}
-		if !errors.Is(e, ErrNotFound) {
-			return z, e
-		}
-		prepared, readErr := readJournalModeAt(ws, restorePreparedMarkerName, true)
-		if readErr == nil {
-			if !snapshotEqual(prepared, r) {
-				return z, ErrRecoveryRequired
-			}
-			if e = verifyRestoredPairAt(ctx, ws, m.p, r); e != nil {
+		raw, e := readJournalModeAt(ws, restoreMarkerName, true)
+		if os.IsNotExist(e) || (e == nil && len(raw) == 0) {
+			// SNP-58: the restore died after its route and before its
+			// restore.json was written (absent, or torn by a death between
+			// its create and its write): nothing was cloned and no launch
+			// ran. The same restore rolls forward below (its route checked
+			// above); the reference and restore.json writes refuse a spec
+			// other than the one they hold. A workspace that holds anything
+			// else, or that was missing while the reference exists, is not
+			// that state and is refused, as before.
+			if e = snapshotRestoreNotStartedAt(network, ws, s.OperationID, wsErr == nil); e != nil {
 				return z, e
 			}
-			if e = f.acquireRuntime(); e != nil {
+			if _, e = m.Inspect(ctx, s.OperationID); !errors.Is(e, ErrNotFound) {
+				if e == nil {
+					return z, ErrProfileConflict
+				}
 				return z, e
 			}
-			defer f.releaseIdle()
-			if e = f.admission(entries, s.OperationID, false, s.RuntimeProfile); e != nil {
+		} else {
+			if e != nil {
+				return z, ErrProfileConflict
+			}
+			var r snapshotRestoreRecord
+			if decode(raw, &r) != nil || !r.valid() || snapshotHash(r.Spec) != snapshotHash(s) {
+				return z, ErrProfileConflict
+			}
+			status, e := m.Inspect(ctx, s.OperationID)
+			if e == nil {
+				return status, nil
+			}
+			if !errors.Is(e, ErrNotFound) {
 				return z, e
 			}
-			return start(m)
-		}
-		if !os.IsNotExist(readErr) {
-			return z, readErr
+			prepared, readErr := readJournalModeAt(ws, restorePreparedMarkerName, true)
+			// SNP-58: a restore-prepared.json torn by a death between its
+			// create and its write rolls forward as a missing one: the
+			// clone is verified again before it is rewritten.
+			if readErr == nil && len(prepared) == 0 {
+				readErr = os.ErrNotExist
+			}
+			if readErr == nil {
+				if !snapshotEqual(prepared, r) {
+					return z, ErrRecoveryRequired
+				}
+				if e = verifyRestoredPairAt(ctx, ws, m.p, r); e != nil {
+					return z, e
+				}
+				if e = f.acquireRuntime(); e != nil {
+					return z, e
+				}
+				defer f.releaseIdle()
+				if e = f.admission(entries, s.OperationID, false, s.RuntimeProfile); e != nil {
+					return z, e
+				}
+				return start(m)
+			}
+			if !os.IsNotExist(readErr) {
+				return z, readErr
+			}
 		}
 	}
 	states, e := readSnapshots(filepath.Join(f.p.Workspace, "paired-snapshots"))
@@ -278,7 +327,7 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 		if e = f.rootHistoryAdmission(); e != nil {
 			return z, e
 		}
-		v = fleetEntry{Version: 1, Owner: s.OperationID, OperationID: s.OperationID, CommandSHA256: s.CommandSHA256, ProfileSHA256: profileHash(f.p), RuntimeUID: uid, RuntimeGID: f.limits.GIDBase + uid - f.limits.UIDBase, NetworkMode: s.NetworkMode, RuntimeProfile: cloneRuntimeProfile(s.RuntimeProfile), RuntimeProfileSHA256: profileRuntimeHash(s.RuntimeProfile), RestoreManifestSHA256: s.ManifestSHA256}
+		v = snapshotRestoreRoute(f.p, s, uid, f.limits.GIDBase+uid-f.limits.UIDBase)
 		if e = f.writeRouteAt(fleet, s.OperationID, v); e != nil {
 			return z, e
 		}
@@ -298,7 +347,7 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 	if e = syncJournalDir(network); e != nil {
 		return z, e
 	}
-	if e = snapshotWriteAt(refs, s.OperationID+".json", r); e != nil {
+	if e = snapshotRestoreWriteAt(refs, s.OperationID+".json", r); e != nil {
 		return z, e
 	}
 	if ws == nil {
@@ -314,12 +363,12 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 		m.mu.Unlock()
 		return z, e
 	}
-	e = snapshotWriteAt(ws, restoreMarkerName, r)
+	e = snapshotRestoreWriteAt(ws, restoreMarkerName, r)
 	if e == nil {
 		e = cloneSnapshotRestore(ctx, filepath.Join(f.p.Workspace, "paired-snapshots"), state.Intent, ws, m.p, r)
 	}
 	if e == nil {
-		e = snapshotWriteAt(ws, restorePreparedMarkerName, r)
+		e = snapshotRestoreWriteAt(ws, restorePreparedMarkerName, r)
 	}
 	lock.Close()
 	m.mu.Unlock()
@@ -327,4 +376,102 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 		return z, e
 	}
 	return start(m)
+}
+
+// snapshotRestoreRoute is the route a restore of s publishes, with the
+// runtime identity uid and gid.
+func snapshotRestoreRoute(p Profile, s SnapshotRestoreSpec, uid, gid uint32) fleetEntry {
+	return fleetEntry{Version: 1, Owner: s.OperationID, OperationID: s.OperationID, CommandSHA256: s.CommandSHA256, ProfileSHA256: profileHash(p), RuntimeUID: uid, RuntimeGID: gid, NetworkMode: s.NetworkMode, RuntimeProfile: cloneRuntimeProfile(s.RuntimeProfile), RuntimeProfileSHA256: profileRuntimeHash(s.RuntimeProfile), RestoreManifestSHA256: s.ManifestSHA256}
+}
+
+// snapshotRestoreWriteAt is snapshotWriteAt for the restore's own records
+// (SNP-58): a record of zero length, the state a death between its
+// O_EXCL create and its write leaves (or a write the writer poisoned), holds
+// no value any reader accepted, so it is unlinked, the directory fsynced,
+// and the record written again. A record with content must be the same
+// value, as before.
+func snapshotRestoreWriteAt(dir *os.File, name string, v any) error {
+	raw, e := readJournalModeAt(dir, name, true)
+	if e == nil && len(raw) > 0 {
+		if !snapshotEqual(raw, v) {
+			return ErrProfileConflict
+		}
+		return nil
+	}
+	if e == nil {
+		if e = snapshotRestoreUnlinkTornAt(dir, name); e != nil {
+			return e
+		}
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	return writeExclusiveAt(dir, name, v)
+}
+
+// snapshotRestoreUnlinkTornAt unlinks the torn record name below dir and
+// makes the removal durable before anything is written again.
+func snapshotRestoreUnlinkTornAt(dir *os.File, name string) error {
+	if e := durableNamespace("unlink", "torn:"+name, func() error { return unlinkJournalAt(dir, name) }); e != nil {
+		return e
+	}
+	return syncJournalDir(dir)
+}
+
+// snapshotRestoreNotStartedAt is the proof that an owner with a route and
+// no restore.json (or a torn one) is a restore that died before its
+// restore.json (SNP-58): its workspace ws holds nothing but that torn
+// record (no clone, no lifecycle journal), and, when the restore's reference
+// exists, the workspace existed before this replay (the restore creates it,
+// and fsyncs the fleet directory, before it writes the reference). Anything
+// else, such as a restored owner whose workspace or restore.json was
+// removed, is ErrProfileConflict, as the replay answered before.
+func snapshotRestoreNotStartedAt(network, ws *os.File, id string, existed bool) error {
+	names, e := listJournalAt(ws, 2)
+	if e != nil {
+		return ErrProfileConflict
+	}
+	for _, name := range names {
+		if name != restoreMarkerName {
+			return ErrProfileConflict
+		}
+	}
+	if existed {
+		return nil
+	}
+	refs, e := openPublicationDir(network, snapshotRestoreDirectory)
+	if e == nil {
+		_, e = lstatJournalAt(refs, id+".json")
+		refs.Close()
+	}
+	if os.IsNotExist(e) {
+		return nil
+	}
+	return ErrProfileConflict
+}
+
+// snapshotRestoreTornRouteAt removes the restore id's route when a death
+// between its create and its write left it torn (a record of the current
+// user, mode 0600, as the writer creates it, of zero length), and only
+// while the restore wrote nothing after it: no owner workspace below the
+// fleet directory and no reference below the network workspace (SNP-58).
+// Any other route, readable or not, is left to the route read; the check is
+// an lstat, so a restore with no torn route performs no durable operation
+// here.
+func snapshotRestoreTornRouteAt(network, fleet *os.File, id string) error {
+	st, e := lstatJournalAt(fleet, id+".json")
+	if e != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0o777 != 0o600 || st.Uid != uint32(os.Geteuid()) || st.Size != 0 {
+		return nil
+	}
+	if _, e = lstatJournalAt(fleet, id); !os.IsNotExist(e) {
+		return ErrRecoveryRequired
+	}
+	refs, e := openPublicationDir(network, snapshotRestoreDirectory)
+	if e == nil {
+		_, e = lstatJournalAt(refs, id+".json")
+		refs.Close()
+	}
+	if !os.IsNotExist(e) {
+		return ErrRecoveryRequired
+	}
+	return snapshotRestoreUnlinkTornAt(fleet, id+".json")
 }
