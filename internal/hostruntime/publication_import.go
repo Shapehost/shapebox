@@ -153,8 +153,8 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 		if e = f.acquireRuntime(); e != nil {
 			return z, e
 		}
-		defer f.releaseIdle()
-		if e = f.admission(entries, s.Restore.OperationID, true, s.Restore.RuntimeProfile); e != nil {
+		defer f.releaseIdleAt(fleet)
+		if e = f.admissionAt(fleet, entries, s.Restore.OperationID, true, s.Restore.RuntimeProfile); e != nil {
 			return z, e
 		}
 		uid := f.limits.UIDBase
@@ -425,12 +425,12 @@ func (f *PersistentFleet) StartPublicationRestore(ctx context.Context, s Publica
 	if e = f.acquireRuntime(); e != nil {
 		return z, e
 	}
-	defer f.releaseIdle()
+	defer f.releaseIdleAt(fleet)
 	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return z, e
 	}
-	if e = f.admission(entries, s.Restore.OperationID, false, s.Restore.RuntimeProfile); e != nil {
+	if e = f.admissionAt(fleet, entries, s.Restore.OperationID, false, s.Restore.RuntimeProfile); e != nil {
 		return z, e
 	}
 	return m.Start(ctx, s.Restore.OperationID, s.Restore.CommandSHA256)

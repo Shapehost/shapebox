@@ -74,6 +74,15 @@ func LoadProfile(path string) (Profile, error) {
 	return p, validateProfile(context.Background(), p)
 }
 func validateProfile(ctx context.Context, p Profile) error {
+	return validateProfileWith(ctx, p, profileWorkspace)
+}
+
+// validateProfileWith is validateProfile with its check of the workspace
+// given: profileWorkspace (by path) for every caller except the fleet's
+// manager build, which checks the owner workspace it created on descriptors
+// below the fleet directory it pinned (SEC-90 slice 5g, ownerWorkspaceAt).
+// The check is made at the same point of the validation as before.
+func validateProfileWith(ctx context.Context, p Profile, workspace func(Profile) error) error {
 	if !validAndroidBootProfile(p) {
 		return ErrInvalid
 	}
@@ -110,15 +119,8 @@ func validateProfile(ctx context.Context, p Profile) error {
 	if p.Version != 1 || p.UID == 0 || p.GID == 0 {
 		return errors.New("version1 and reserved nonzero UID/GID required")
 	}
-	if e := trusted(p.Workspace, true); e != nil {
+	if e := workspace(p); e != nil {
 		return e
-	}
-	s, e := os.Stat(p.Workspace)
-	if e != nil {
-		return e
-	}
-	if s.Mode().Perm() != 0700 {
-		return errors.New("workspace must have mode0700")
 	}
 	seen := map[string]bool{}
 	for role, a := range profileArtifacts(p) {
@@ -141,6 +143,26 @@ func validateProfile(ctx context.Context, p Profile) error {
 	// Pin the exact release exercised by the lab, not an arbitrary executable claiming a version.
 	if p.Firecracker.SHA256 != "" && (p.Firecracker.SHA256 != firecrackerSHA || p.Jailer.SHA256 != jailerSHA) {
 		return errors.New("Firecracker/jailer v1.16.0 pins required")
+	}
+	return nil
+}
+
+// errWorkspaceMode is validateProfile's refusal of a workspace whose
+// permission bits are not 0700.
+var errWorkspaceMode = errors.New("workspace must have mode0700")
+
+// profileWorkspace is validateProfile's check of the workspace, by path:
+// every component trusted, and the workspace's permission bits 0700.
+func profileWorkspace(p Profile) error {
+	if e := trusted(p.Workspace, true); e != nil {
+		return e
+	}
+	s, e := os.Stat(p.Workspace)
+	if e != nil {
+		return e
+	}
+	if s.Mode().Perm() != 0700 {
+		return errWorkspaceMode
 	}
 	return nil
 }

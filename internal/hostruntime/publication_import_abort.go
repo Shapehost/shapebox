@@ -335,7 +335,7 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 	if e = snapshotWriteAt(dir, a.Spec.Restore.OperationID+".receipt.json", z); e != nil {
 		return PublicationImportAbortReceipt{}, e
 	}
-	f.releaseIdle()
+	f.releaseIdleAt(fleet)
 	return z, nil
 }
 

@@ -224,8 +224,9 @@ func (f *PersistentFleet) builtManager(m *PersistentManager, v fleetEntry) (*Per
 // managerAt returns the owner's manager. A new one gets its workspace
 // created below the pinned fleet directory (mkdirat, mode 0700, an existing
 // one accepted, as the path form's os.Mkdir) and the fleet directory fsynced
-// through the same descriptor; the manager then checks its workspace as it
-// always did (newFleetManager).
+// through the same descriptor; the manager's profile check then checks that
+// workspace below the same descriptor (ownerWorkspaceAt, SEC-90 slice 5g),
+// where it checked it by path.
 func (f *PersistentFleet) managerAt(fleet *os.File, v fleetEntry) (*PersistentManager, error) {
 	if m := f.managers[v.Owner]; m != nil {
 		return f.builtManager(m, v)
@@ -237,7 +238,7 @@ func (f *PersistentFleet) managerAt(fleet *os.File, v fleetEntry) (*PersistentMa
 	if e := syncJournalDir(fleet); e != nil {
 		return nil, e
 	}
-	m, e := newFleetManager(f.ctx, p)
+	m, e := newFleetManager(f.ctx, p, func(Profile) error { return f.ownerWorkspaceAt(fleet, v.Owner) })
 	if e != nil {
 		return nil, e
 	}
@@ -245,18 +246,70 @@ func (f *PersistentFleet) managerAt(fleet *os.File, v fleetEntry) (*PersistentMa
 	return m, nil
 }
 
+// ownerWorkspaceAt is the profile check of a new owner's workspace
+// (profileWorkspace: trusted, then mode 0700) for the manager managerAt
+// builds, made on descriptors (SEC-90 slice 5g). The owner workspace is
+// opened below the pinned fleet directory (openat2: no symlink or magic link
+// in any component, never above the fleet directory) and checked on its
+// descriptor with trusted's rule; the fleet directory is checked on its
+// descriptor with trusted's rule; the components above the fleet directory
+// are checked by path, as trusted checked them (a pin does not show a
+// symlinked ancestor, which trusted refuses; pinFleet and openFleetAt checked
+// the fleet directory's parent on its descriptor when they pinned it); then
+// the owner workspace's permission bits must be 0700. The refusals are
+// trusted's and profileWorkspace's, in trusted's order (the workspace first,
+// then each ancestor, then the mode). A symlink or another object where the
+// owner workspace belongs is trusted's refusal of a symlink
+// (errUntrustedNamespace); the path form refused another object untyped.
+func (f *PersistentFleet) ownerWorkspaceAt(fleet *os.File, owner string) error {
+	ws, e := openJournalBeneath(fleet, owner)
+	if journalLinkRefused(e) {
+		return errUntrustedNamespace
+	}
+	if e != nil {
+		return e
+	}
+	defer ws.Close()
+	st, e := journalStat(ws)
+	if e != nil {
+		return e
+	}
+	if !journalTrustedDirectory(st) {
+		return errUntrustedNamespace
+	}
+	parent, e := journalStat(fleet)
+	if e != nil {
+		return e
+	}
+	if !journalTrustedDirectory(parent) {
+		return errUntrustedNamespace
+	}
+	if e = trusted(filepath.Dir(f.dir), true); e != nil {
+		return e
+	}
+	if st.Mode&0o777 != 0o700 {
+		return errWorkspaceMode
+	}
+	return nil
+}
+
 // fleetManagerHook is test-only: when set, the fleet builds a new owner's
 // manager with it instead of NewPersistentManager, whose profile check needs
 // the pinned Firecracker release and launchable artifacts, so package
-// fixtures run the fleet's operations past the owner workspace's creation.
-// It is nil in production and never configured from the environment.
+// fixtures run the fleet's operations past the owner workspace's creation
+// (and its check, which newFleetManager still makes). It is nil in
+// production and never configured from the environment.
 var fleetManagerHook func(context.Context, Profile) (*PersistentManager, error)
 
-// newFleetManager is NewPersistentManager, or fleetManagerHook when a test
-// set it.
-func newFleetManager(ctx context.Context, p Profile) (*PersistentManager, error) {
+// newFleetManager is NewPersistentManager with the given check of the owner
+// workspace (newPersistentManagerWith), or, when a test set fleetManagerHook,
+// that check and then the hook.
+func newFleetManager(ctx context.Context, p Profile, workspace func(Profile) error) (*PersistentManager, error) {
 	if fleetManagerHook != nil {
+		if e := workspace(p); e != nil {
+			return nil, e
+		}
 		return fleetManagerHook(ctx, p)
 	}
-	return NewPersistentManager(ctx, p)
+	return newPersistentManagerWith(ctx, p, workspace)
 }

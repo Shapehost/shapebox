@@ -158,11 +158,40 @@ func (f *PersistentFleet) validRouteRecord(v fleetEntry, id string) bool {
 
 // Accounting is reconstructed from immutable routing records and exact root
 // terminal/deletion proofs. Missing or ambiguous history reserves resources.
+//
+// SEC-90 slice 5g: an operation that holds the fleet directory (it read its
+// routes below it) accounts below it too: the managers the accounting builds
+// are built below that descriptor (resourceUsageAt, admissionAt), and the
+// runtime lock's release reads the routes and builds them below it
+// (releaseIdleAt). The forms without a descriptor (usage, resourceUsage,
+// admission) build each manager through a pin of its own (f.manager), as
+// before, for the operations that hold no fleet directory; releaseIdle pins
+// the fleet directory once for its routes and its managers.
 func (f *PersistentFleet) usage(entries map[string]fleetEntry) (int64, int64, error) {
 	a, r, _, e := f.resourceUsage(entries)
 	return a, r, e
 }
+
+// usageAt is usage below the fleet directory the caller holds.
+func (f *PersistentFleet) usageAt(fleet *os.File, entries map[string]fleetEntry) (int64, int64, error) {
+	a, r, _, e := f.resourceUsageAt(fleet, entries)
+	return a, r, e
+}
+
+// resourceUsage is the accounting of an operation that holds no fleet
+// directory: each manager it builds pins the fleet directory of its own.
 func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, int64, fleetResources, error) {
+	return f.resourceUsageWith(entries, f.manager)
+}
+
+// resourceUsageAt is the accounting below the fleet directory the caller
+// holds: the managers it builds are built below that descriptor.
+func (f *PersistentFleet) resourceUsageAt(fleet *os.File, entries map[string]fleetEntry) (int64, int64, fleetResources, error) {
+	return f.resourceUsageWith(entries, func(v fleetEntry) (*PersistentManager, error) { return f.managerAt(fleet, v) })
+}
+
+// resourceUsageWith is the accounting with the manager build given.
+func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manager func(fleetEntry) (*PersistentManager, error)) (int64, int64, fleetResources, error) {
 	aborts, abortErr := readPublicationImportAborts(f.p.Workspace)
 	if abortErr != nil {
 		return 0, 0, fleetResources{}, abortErr
@@ -215,7 +244,7 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 		} else if !os.IsNotExist(err) {
 			return 0, 0, fleetResources{}, err
 		}
-		m, e := f.manager(v)
+		m, e := manager(v)
 		if e != nil {
 			return 0, 0, fleetResources{}, e
 		}
@@ -336,7 +365,20 @@ func (f *PersistentFleet) resourceUsage(entries map[string]fleetEntry) (int64, i
 	resources.DiskMiB += snapshots + exports + checkpointDisk
 	return int64(len(active)), int64(len(retained)), resources, nil
 }
+// admission is the admission of an operation that holds no fleet directory:
+// each manager it builds pins the fleet directory of its own.
 func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
+	return f.admissionWith(f.manager, entries, owner, newOwner, shapes...)
+}
+
+// admissionAt is the admission below the fleet directory the caller holds:
+// the managers it builds are built below that descriptor.
+func (f *PersistentFleet) admissionAt(fleet *os.File, entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
+	return f.admissionWith(func(v fleetEntry) (*PersistentManager, error) { return f.managerAt(fleet, v) }, entries, owner, newOwner, shapes...)
+}
+
+// admissionWith is the admission with the manager build given.
+func (f *PersistentFleet) admissionWith(manager func(fleetEntry) (*PersistentManager, error), entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
 	if f.checkpointActivities[owner] != nil {
 		return ErrBusy
 	}
@@ -356,7 +398,7 @@ func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string,
 	if len(shapes) > 0 {
 		shape = shapes[0]
 	}
-	_, _, resources, e := f.resourceUsage(entries)
+	_, _, resources, e := f.resourceUsageWith(entries, manager)
 	if e != nil {
 		return e
 	}
@@ -364,7 +406,7 @@ func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string,
 	already := false
 	for _, v := range entries {
 		if v.Owner == owner {
-			m, e := f.manager(v)
+			m, e := manager(v)
 			if e != nil {
 				return e
 			}
@@ -404,15 +446,31 @@ func (f *PersistentFleet) acquireRuntime() error {
 	f.runtimeLock = lock
 	return nil
 }
+// releaseIdle releases the runtime lock when no owner is active, for the
+// operations that hold no fleet directory: the routes are read and the
+// managers built below one pin of the fleet directory of its own.
 func (f *PersistentFleet) releaseIdle() {
 	if f.qualification != nil {
 		return
 	}
-	entries, e := f.entries()
+	fleet, e := f.pinFleet()
 	if e != nil {
 		return
 	}
-	active, _, e := f.usage(entries)
+	defer fleet.Close()
+	f.releaseIdleAt(fleet)
+}
+
+// releaseIdleAt is releaseIdle below the fleet directory the caller holds.
+func (f *PersistentFleet) releaseIdleAt(fleet *os.File) {
+	if f.qualification != nil {
+		return
+	}
+	entries, e := f.entriesAt(fleet)
+	if e != nil {
+		return
+	}
+	active, _, e := f.usageAt(fleet, entries)
 	if e == nil && active == 0 && f.runtimeLock != nil {
 		f.runtimeLock.Close()
 		f.runtimeLock = nil
@@ -485,8 +543,8 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 	if e = f.acquireRuntime(); e != nil {
 		return zero, e
 	}
-	defer f.releaseIdle()
-	if e = f.admission(entries, id, !exists, shape); e != nil {
+	defer f.releaseIdleAt(fleet)
+	if e = f.admissionAt(fleet, entries, id, !exists, shape); e != nil {
 		return zero, e
 	}
 	if !exists {
@@ -584,8 +642,8 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if e = f.acquireRuntime(); e != nil {
 		return zero, e
 	}
-	defer f.releaseIdle()
-	if e = f.admission(entries, previous.Owner, false, shape); e != nil {
+	defer f.releaseIdleAt(fleet)
+	if e = f.admissionAt(fleet, entries, previous.Owner, false, shape); e != nil {
 		return zero, e
 	}
 	if !exists {
