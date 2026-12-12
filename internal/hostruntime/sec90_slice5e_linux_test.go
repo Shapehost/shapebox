@@ -1186,9 +1186,9 @@ func sec90ImportAbortRecords(t *testing.T, x *sec90Import, from, n int) {
 }
 
 // SEC-90 slice 5e: the abort journal's listing is bounded as before: 2048
-// entries (1024 aborts) are read, and a 2049th refuses. A listing one entry
-// too narrow refuses 2048. (One too wide is equivalent: a 2049th entry is a
-// 1025th abort or a name that is not one, each refused on its own.)
+// entries (1024 aborts) are read, and a 2049th refuses. A bound one entry
+// too narrow refuses 2048; a listing one entry too narrow or too wide is
+// TestSEC90Slice5eAbortListingBoundRefusesBeforeReading's.
 func TestSEC90Slice5eAbortListingBound(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("the journals require root-owned ancestors")
@@ -1207,6 +1207,41 @@ func TestSEC90Slice5eAbortListingBound(t *testing.T) {
 	}
 	if _, err := readPublicationImportAborts(x.net); !errors.Is(err, ErrRecoveryRequired) {
 		t.Errorf("2049 entries: %v, want ErrRecoveryRequired", err)
+	}
+}
+
+// SEC-90 slice 5e (rv1057): the abort journal's listing bound refuses a
+// 2049-entry journal before it reads any record, as the path form did
+// (os.ReadDir listed every entry and the bound refused before the loop). A
+// listing one entry too narrow (2048) passes the bound, sorts what it listed
+// and reads the first record durably before it refuses (or, when the
+// directory order leaves out the 2049th entry, accepts); one too wide reads
+// them all. The reads are observable through durableHook whatever the
+// directory order.
+func TestSEC90Slice5eAbortListingBoundRefusesBeforeReading(t *testing.T) {
+	x := newSEC90Import(t, sec90ImportNone, false)
+	sec90ImportAbortRecords(t, x, 0, 1024)
+	if err := os.WriteFile(filepath.Join(x.abortsDir(), sec90ID(400000)+".closing.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(sec90DirNames(t, x.abortsDir())); n != 2049 {
+		t.Fatalf("fixture holds %d entries", n)
+	}
+	reads := 0
+	durableHook = func(op durableOp) error {
+		if !op.Done && op.Kind == "fsync" && strings.HasPrefix(op.Label, "read:") {
+			reads++
+		}
+		return nil
+	}
+	t.Cleanup(func() { durableHook = nil })
+	_, err := readPublicationImportAborts(x.net)
+	durableHook = nil
+	if !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("2049 entries: %v, want ErrRecoveryRequired", err)
+	}
+	if reads != 0 {
+		t.Fatalf("2049 entries: %d records read before the refusal, want none", reads)
 	}
 }
 
