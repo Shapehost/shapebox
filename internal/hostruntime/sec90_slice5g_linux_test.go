@@ -46,7 +46,7 @@ func (x *sec90Fleet) plantAccountingOwner(t *testing.T, workspace bool) {
 		}
 	}
 	delete(x.f.managers, sec90AccountingOwner)
-	x.f.limits.VCPUs *= 8
+	x.f.limits.VCPUs = 16 // the most FleetLimits.Valid accepts
 	x.f.limits.MemoryMiB *= 8
 	x.f.limits.DiskMiB *= 8
 }
