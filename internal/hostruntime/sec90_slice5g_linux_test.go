@@ -921,10 +921,24 @@ func TestSEC90Slice5gJournalPathPrimitivesGuardRejectsBypasses(t *testing.T) {
 // sec90AccountingRepins names the calls of the accounting's own-pin forms
 // in fn.
 func sec90AccountingRepins(fset *token.FileSet, fn *ast.FuncDecl) []string {
+	return sec90FleetCallsOf(fset, fn, sec90AccountingRepinCallees)
+}
+
+// sec90AccountingBodies are the accounting's bodies (fleet.go): they build
+// managers only through the build they are given, never through a pin of
+// their own (f.manager) nor the accounting's own-pin forms.
+var sec90AccountingBodies = []string{"admissionWith", "resourceUsageWith"}
+
+// sec90AccountingBodyRepins are the callees sec90AccountingBodies must not
+// use.
+var sec90AccountingBodyRepins = map[string]bool{"manager": true, "entries": true, "admission": true, "resourceUsage": true, "usage": true, "releaseIdle": true}
+
+// sec90FleetCallsOf names the selectors f.<name> in fn for the names given.
+func sec90FleetCallsOf(fset *token.FileSet, fn *ast.FuncDecl, names map[string]bool) []string {
 	var out []string
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok {
-			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" && sec90AccountingRepinCallees[sel.Sel.Name] {
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "f" && names[sel.Sel.Name] {
 				out = append(out, fmt.Sprintf("%s: %s uses f.%s", fset.Position(sel.Pos()), fn.Name.Name, sel.Sel.Name))
 			}
 		}
@@ -935,8 +949,9 @@ func sec90AccountingRepins(fset *token.FileSet, fn *ast.FuncDecl) []string {
 
 // SEC-90 slice 5g: the operations that hold a fleet directory (slice 5f's
 // table) account below it: they never call the accounting's own-pin forms
-// (f.admission, f.resourceUsage, f.usage, f.releaseIdle), and the guard sees
-// such a call.
+// (f.admission, f.resourceUsage, f.usage, f.releaseIdle); the accounting's
+// bodies build managers only through the build they are given; and the
+// guard sees such calls.
 func TestSEC90Slice5gAccountingRepinGuard(t *testing.T) {
 	fset := token.NewFileSet()
 	seen, want := 0, 0
@@ -957,6 +972,31 @@ func TestSEC90Slice5gAccountingRepinGuard(t *testing.T) {
 	}
 	if seen != want {
 		t.Fatalf("found %d of the %d operations: the table is stale", seen, want)
+	}
+	// The accounting's bodies build managers only through the build given.
+	fleetFile, err := parser.ParseFile(fset, "fleet.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := 0
+	for _, d := range fleetFile.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil && slices.Contains(sec90AccountingBodies, fn.Name.Name) {
+			bodies++
+			for _, bad := range sec90FleetCallsOf(fset, fn, sec90AccountingBodyRepins) {
+				t.Error(bad)
+			}
+		}
+	}
+	if bodies != len(sec90AccountingBodies) {
+		t.Fatalf("found %d of the %d accounting bodies: the table is stale", bodies, len(sec90AccountingBodies))
+	}
+	body := "package hostruntime\n\nfunc (f *PersistentFleet) admissionWith() { f.manager(fleetEntry{}); f.entries() }\n"
+	bodyBypass, err := parser.ParseFile(fset, "bypass.go", body, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sec90FleetCallsOf(fset, bodyBypass.Decls[0].(*ast.FuncDecl), sec90AccountingBodyRepins); len(got) != 2 {
+		t.Fatalf("the guard saw %d of 2 re-pins in an accounting body: %v", len(got), got)
 	}
 	src := "package hostruntime\n\nfunc (f *PersistentFleet) StartProfile() { defer f.releaseIdle(); f.admission(nil, \"\", false); f.resourceUsage(nil); f.usage(nil) }\n"
 	bypass, err := parser.ParseFile(fset, "bypass.go", src, parser.SkipObjectResolution)
