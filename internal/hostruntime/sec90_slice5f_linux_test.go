@@ -1425,7 +1425,7 @@ func sec90Slice5fGuardRules() sec90GuardRules {
 var sec90Slice5fGuarded = map[string]map[string]bool{
 	"fleet_journal.go":               {"checkFleetPin": true, "openFleetBelow": true, "pinFleet": true, "openFleetAt": true, "entries": true, "entriesAt": true, "writeRoute": true, "writeRouteAt": true, "manager": true, "builtManager": true, "managerAt": true, "newFleetManager": true},
 	"fleet.go":                       {"StartProfile": true, "RestartProfile": true, "lookup": true},
-	"persistent_snapshot_restore.go": {"persistentBootSource": true, "restorePreparedAt": true, "snapshotRestoreReferencesAbsent": true, "snapshotRestorePreparedAt": true, "restoreSnapshot": true},
+	"persistent_snapshot_restore.go": {"persistentBootSource": true, "restorePreparedAt": true, "snapshotRestoreReferencesAbsent": true, "snapshotRestorePreparedAt": true, "restoreSnapshot": true, "snapshotRestoreWriteAt": true, "snapshotRestoreUnlinkTornAt": true, "snapshotRestoreTornRouteAt": true, "snapshotRestoreNotStartedAt": true},
 	"persistent_snapshot_linux.go":   {"verifyRestoredPairAt": true, "cloneSnapshotRestore": true},
 	"persistent_linux.go":            {"persistentLockAt": true},
 	"reboot_retirement_authority.go": {"persistentProfileLockAt": true},
