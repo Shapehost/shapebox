@@ -486,3 +486,30 @@ func TestSnapshotRestoreReplayRefusesARemovedRestore(t *testing.T) {
 		})
 	}
 }
+
+// The not-started proof of a route whose owner workspace was missing reads
+// the reference journal below the network workspace: a journal it cannot
+// open as a directory there (a symlink) is not an absent reference, and the
+// replay is ErrProfileConflict, before anything is written.
+func TestSnapshotRestoreNotStartedRefusesAnUnreadableReferenceJournal(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	x := newSEC90Fleet(t, sec90FleetNone, false)
+	snp58Interrupt(t, x, "mkdir", "owner-workspace", 1)
+	other := x.refsDir() + "-other"
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(other), x.refsDir()); err != nil {
+		t.Fatal(err)
+	}
+	// The fleet creates the missing workspace before the proof reads the
+	// references (a restore that died before its workspace).
+	if err := snp58Replay(x, x.s); !errors.Is(err, ErrProfileConflict) {
+		t.Fatalf("replay: %v, want ErrProfileConflict", err)
+	}
+	snp58Absent(t, filepath.Join(other, x.id()+".json"), "references-symlink")
+	snp58Absent(t, x.marker(restoreMarkerName), "references-symlink")
+}
+
