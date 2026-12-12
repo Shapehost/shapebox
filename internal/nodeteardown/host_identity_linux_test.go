@@ -202,9 +202,9 @@ func TestPlanRenumberedDataStillBindsInstallRecords(t *testing.T) {
 		reason, path string
 		applicable   bool
 	}{
-		"live device, same boot":                 {func(*liveHost) {}, false, RefusalHostChanged, installer.IdentityDevice, false},
-		"new boot, same filesystem":              {rebooted, false, "", "", false},
-		"new boot, other filesystem":             {func(h *liveHost) { rebooted(h); h.FilesystemUUID = fxFSUUIDB }, false, RefusalHostChanged, installer.IdentityFilesystem, false},
+		"live device, same boot":                   {func(*liveHost) {}, false, RefusalHostChanged, installer.IdentityDevice, false},
+		"new boot, same filesystem":                {rebooted, false, "", "", false},
+		"new boot, other filesystem":               {func(h *liveHost) { rebooted(h); h.FilesystemUUID = fxFSUUIDB }, false, RefusalHostChanged, installer.IdentityFilesystem, false},
 		"new boot, records under the live numbers": {rebooted, true, "", "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
