@@ -83,7 +83,7 @@ work. None widens what an authority path accepts beyond §2.
 The only writer is `PersistentManager.deleteLocked` (`persistent_delete.go:39-201`).
 It is reached through `PersistentFleet.Delete` (`fleet.go:649-669`), and through
 `DeleteRetainedStopped` for a typed retained peer (`retained_peer_linux.go:121-138`).
-The workspace is the owner directory `fleet/<O>/` (`fleet_journal.go:256`). The call is keyed by
+The workspace is the owner directory `fleet/<O>/` (`fleet.go:796`). The call is keyed by
 the machine's **current** operation `H` (the *head*). The CP passes
 `machine_deletions.create_operation_id`, which is `machines.current_operation_id` at
 delete time (`internal/machines/deletion.go:163`). `H == O` only when the machine was

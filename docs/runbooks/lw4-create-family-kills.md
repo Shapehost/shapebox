@@ -154,7 +154,7 @@ the same ID:
 | Resource | Path or name | Source |
 |---|---|---|
 | fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:156`, `internal/hostruntime/fleet.go:497` |
-| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet_journal.go:256` |
+| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:796` |
 | lifecycle records | `$WS/fleet/<OWN>/persistent/<OP>.{intent,started,stopped}.json` | step map rows 5, 6, 12 |
 | disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:144`, `internal/hostruntime/persistent_linux.go:231-232` |
 | ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{prepared,launched,receipt}.json` | `internal/hostruntime/persistent_linux.go:191` |

@@ -784,3 +784,19 @@ func fleetLegacyClear(p Profile, lock *os.File) error {
 	}
 	return nil
 }
+
+// ownerProfile is the owner runtime profile f.manager builds for route v
+// (the tenant prune reads it without creating a manager): the fleet's, with
+// the owner's workspace below the fleet directory (named by path, as the
+// manager's own operations pin it) and the owner's runtime identity.
+func (f *PersistentFleet) ownerProfile(v fleetEntry) Profile {
+	p := f.p
+	p.RuntimeProfile = cloneRuntimeProfile(v.RuntimeProfile)
+	p.RuntimeProfileSHA256 = v.RuntimeProfileSHA256
+	p.Workspace = filepath.Join(f.dir, v.Owner)
+	p.UID = v.RuntimeUID
+	p.GID = v.RuntimeGID
+	p.PersistentNetworkMode = v.NetworkMode
+	p.networkWorkspace = f.p.Workspace
+	return p
+}
