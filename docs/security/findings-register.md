@@ -88,10 +88,10 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **75** · medium: **279** · low: **330**
-- Status: open: **136** · needs-lab-evidence: **50** · accepted-risk-proposed: **1** · accepted-risk: **54** · fixed: **454**
-- Category: security: **162** · reliability: **272** · operability: **102** · test-infra: **159**
-- Found by review and fixed: **177**. Found by review and not yet fixed: **13**.
+- Severity (proposed): blocker: **11** · high: **75** · medium: **279** · low: **331**
+- Status: open: **136** · needs-lab-evidence: **50** · accepted-risk-proposed: **1** · accepted-risk: **54** · fixed: **455**
+- Category: security: **162** · reliability: **273** · operability: **102** · test-infra: **159**
+- Found by review and fixed: **178**. Found by review and not yet fixed: **13**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | accepted-risk | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -101,15 +101,15 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 23 | 0 | 4 | 15 | 4 | 2 | 6 | 0 | 3 | 12 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 83 | 1 | 3 | 42 | 37 | 12 | 12 | 0 | 11 | 48 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 57 | 0 | 6 | 36 | 15 | 19 | 7 | 0 | 5 | 26 |
-| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 120 | 0 | 27 | 65 | 28 | 23 | 7 | 1 | 4 | 85 |
+| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 121 | 0 | 27 | 65 | 29 | 23 | 7 | 1 | 4 | 86 |
 | [AND](#and--m6-android) M6 Android | 9 | 0 | 3 | 2 | 4 | 2 | 2 | 0 | 1 | 4 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 40 | 3 | 11 | 18 | 8 | 14 | 3 | 0 | 3 | 20 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 57 | 0 | 0 | 22 | 35 | 17 | 4 | 0 | 4 | 32 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 150 | 0 | 0 | 19 | 131 | 9 | 1 | 0 | 0 | 140 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 1 | 0 | 0 | 0 | 2 |
-| **Total** | **695** | **11** | **75** | **279** | **330** | **136** | **50** | **1** | **54** | **454** |
+| **Total** | **696** | **11** | **75** | **279** | **331** | **136** | **50** | **1** | **54** | **455** |
 
-The counts above are generated from the rows at `6e5c72fd` by `python3 scripts/ci/register_counts.py --fix`; rows added or changed since then are not counted yet. So are each section's "N findings." line and the two counts under [Findings fixed during review](#findings-fixed-during-review). A PR that adds or changes rows never edits a generated count: the coordinator refreshes them in its own PRs ([scripts/ci/README.md](../../scripts/ci/README.md#register_countspy)).
+The counts above are generated from the rows at `ece34268` by `python3 scripts/ci/register_counts.py --fix`; rows added or changed since then are not counted yet. So are each section's "N findings." line and the two counts under [Findings fixed during review](#findings-fixed-during-review). A PR that adds or changes rows never edits a generated count: the coordinator refreshes them in its own PRs ([scripts/ci/README.md](../../scripts/ci/README.md#register_countspy)).
 
 Most `fixed` rows are fixed in source with local tests only. The open security and reliability work is concentrated in installed-host evidence, durability and the human decisions below.
 
@@ -333,7 +333,7 @@ Still open:
 
 ## Findings fixed during review
 
-**177** register entries were found by a review pass and fixed before or at
+**178** register entries were found by a review pass and fixed before or at
 merge. Another 13 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
@@ -894,7 +894,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### CKP — M5 checkpoints, recovery and reboot retirement
 
-120 findings.
+121 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
