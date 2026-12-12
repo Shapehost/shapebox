@@ -32,3 +32,20 @@ test('original failure phase survives cleanup failure and success waits for both
  await assert.rejects(finalizeAcceptance({failure,closeBrowser:async()=>{throw Error('close');},removeOwnedState:async()=>{},publish:async()=>assert.fail('published failed checks')}),error=>error.diagnostic.stage==='cli_compare'&&error.diagnostic.cleanup.cli_state_removed===true);
  const order=[];await finalizeAcceptance({closeBrowser:async()=>{order.push('browser');},removeOwnedState:async()=>{order.push('state');},publish:async()=>{order.push('publish');}});assert.deepEqual(order,['browser','state','publish']);
 });
+
+test('browser loader accepts named and default Chromium exports and rejects an unusable module',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'browser-loader-'));
+ try{
+  for(const [name,source] of [
+   ['named.mjs','export const chromium={launch:()=>42};'],
+   ['default.cjs','module.exports={chromium:{launch:()=>42}};']
+  ]){
+   const path=join(dir,name);
+   await writeFile(path,source);
+   assert.equal((await loadBrowser(path)).chromium.launch(),42);
+  }
+  const invalid=join(dir,'invalid.mjs');
+  await writeFile(invalid,'export const chromium={};');
+  await assert.rejects(loadBrowser(invalid),/unavailable/);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

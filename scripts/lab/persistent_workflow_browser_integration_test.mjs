@@ -22,7 +22,7 @@ async function fixture(){
    if(req.url.startsWith('/vendor/')){const file=resolve(vendor,req.url.slice('/vendor/'.length));assert(file.startsWith(vendor+'/'));res.setHeader('content-type','text/javascript');res.end(await readFile(file));return;}
    res.setHeader('content-type','application/json');
    if(req.url==='/v1/session'){const cookie=req.headers.cookie||'';const user=cookie.includes('viewer')?id('3'):cookie.includes('foreign')?id('4'):id('2');res.end(JSON.stringify({user:{id:user,platform_admin:false},csrf:'test-csrf'}));return;}
-   if(req.url.endsWith('/machines')&&req.method==='GET'){res.end(JSON.stringify({machines:[{id:id('b'),generation:1,runtime_current:!retired,observed_state:retired?'stopped':'running'}]}));return;}
+   if(req.url==='/v1/projects/'+id('a')+'/machines?id='+id('b')&&req.method==='GET'){res.end(JSON.stringify({machines:[{id:id('b'),generation:1,runtime_current:!retired,observed_state:retired?'stopped':'running'}]}));return;}
    if(req.url.endsWith('/desktops')&&req.method==='POST'){res.statusCode=202;res.end(JSON.stringify({desktop:{id:id('5')}}));return;}
    if(req.url.endsWith('/tickets')){res.statusCode=retired?409:201;res.end(JSON.stringify(retired?{error:'conflict'}:{ticket:'test-ticket'}));return;}
    res.setHeader('content-type','text/html');res.end('<!doctype html><title>controlled fixture</title><div id="workspace">controlled</div>');
