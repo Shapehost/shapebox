@@ -232,8 +232,8 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 			if e = f.acquireRuntime(); e != nil {
 				return z, e
 			}
-			defer f.releaseIdle()
-			if e = f.admission(entries, s.OperationID, false, s.RuntimeProfile); e != nil {
+			defer f.releaseIdleAt(fleet)
+			if e = f.admissionAt(fleet, entries, s.OperationID, false, s.RuntimeProfile); e != nil {
 				return z, e
 			}
 			return start(m)
@@ -257,8 +257,8 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 	if e = f.acquireRuntime(); e != nil {
 		return z, e
 	}
-	defer f.releaseIdle()
-	if e = f.admission(entries, s.OperationID, !exists, s.RuntimeProfile); e != nil {
+	defer f.releaseIdleAt(fleet)
+	if e = f.admissionAt(fleet, entries, s.OperationID, !exists, s.RuntimeProfile); e != nil {
 		return z, e
 	}
 	if !exists {

@@ -43,7 +43,7 @@ Paths without a directory are in `internal/hostruntime/`.
   - the retained-peer guard counts an owner's routes
     (`retained_peer_linux.go:29-33`);
   - resource accounting finds a deleted owner through the route named by
-    its delete receipt (`fleet.go:287-295`);
+    its delete receipt (`fleet.go:316-324`);
   - graph validation and collection assume every route node sits at
     `fleet/<op>.json` (`internal/hostruntime/reboot_retirement.go:302` at `f611573e`,
     `internal/hostruntime/reboot_collection.go:226` at `f611573e`, `reboot_collection_linux.go:577-581` at `f611573e`);
@@ -77,8 +77,8 @@ W1, W2 and W7 create the route with `f.writeRouteAt` (`fleet_journal.go:196-198`
 
 | # | Writer | Absence check | Owner of the new route |
 | --- | --- | --- | --- |
-| W1 | `StartProfile` (`fleet.go:497`) | `entries[id]` (`:446`) | itself, new UID (`:453-464`) |
-| W2 | `RestartProfile` (`fleet.go:595`) | `entries[s.OperationID]` (`:547`) | the previous route's owner |
+| W1 | `StartProfile` (`fleet.go:557`) | `entries[id]` (`:506`) | itself, new UID (`:513-524`) |
+| W2 | `RestartProfile` (`fleet.go:655`) | `entries[s.OperationID]` (`:607`) | the previous route's owner |
 | W3 | Warm resume alias, `resume` (`fleet_checkpoint.go:248`) | `entries[want.OperationID]` (`:206`) | the source's owner |
 | W4 | Cold recovery (`checkpoint_cold_manager.go:313`) | `entries[id]` (`:214`) | itself, new UID (`:279-288`) |
 | W5 | Transition resume, `ExecuteTransitionResume` (`checkpoint_transition_launch_linux.go:308`) | `entries[want.OperationID]` refuses if present (`:272`) | the source's owner |
@@ -94,14 +94,14 @@ and W6 create non-owner routes, the only possible victims.
 | # | Reader | What it needs | Safe if a non-owner `X` is retired? |
 | --- | --- | --- | --- |
 | R1 | `f.entries()` (`fleet_journal.go:111-180`), under `f.mu` and the process-wide fleet lock (`fleet.go:112`) | Every live route, at most 2,048 entries, with one directory barrier (`fleet_journal.go:155-159`), each owner route present (`fleet_journal.go:160-173`), one UID per owner (`fleet_journal.go:174-177`). | Yes. A retired route is simply absent. Midpoints (§3.2) leave either the live file or nothing in `fleet/`. |
-| R2 | **Class A, absence means a new operation**: W1–W8 above | Absence of `X`. | **No.** A replayed command for a retired `X` would write `fleet/X.json` again. W2, W3, W5 and W6 then reach owner records that replay or refuse (`persistent.go:151-163`, restart lineage, checkpoint receipts). W1, W4, W7 and W8 would make `X` a **new owner** with a new UID and workspace `fleet/X/`. Defense in depth: **every class A site checks the retired copy** (§3.3). |
+| R2 | **Class A, absence means a new operation**: W1–W8 above | Absence of `X`. | **No.** A replayed command for a retired `X` would write `fleet/X.json` again. W2, W3, W5 and W6 then reach owner records that replay or refuse (`persistent.go:158-170`, restart lineage, checkpoint receipts). W1, W4, W7 and W8 would make `X` a **new owner** with a new UID and workspace `fleet/X/`. Defense in depth: **every class A site checks the retired copy** (§3.3). |
 | R3 | **Class B, absence proves "never delivered"**: transition never-terminal with `NoDelivery` (`checkpoint_transition_never_linux.go:202-213`); prepare-transition (`checkpoint_transition_launch_linux.go:108-112`) | Absence of the transition op's route, together with absence of `<op>.transition-execution.json`. | Not reached by victims: transition operations are kept (K5). The class B sites still get the retired-copy check, so a missed case fails closed. |
-| R4 | **Class C, lookup by ID; absence fails closed**: `lookup` for `Inspect`/`Stop`/`Delete` (`fleet.go:601-669`); checkpoint sources (`fleet_checkpoint.go:112`, `checkpoint_abort_manager.go:289`, `checkpoint_transition_launch_linux.go:102`, `internal/hostruntime/checkpoint_transition_evidence.go:108`, `checkpoint_transition_repair_linux.go:92`, `checkpoint_transition_never.go:31-33`); probes (`checkpoint_recovery_probe_manager.go:25`, `checkpoint_transition_probe_manager.go:26`, `internal/hostruntime/checkpoint_suspend_abort.go:205`); transition terminal (`checkpoint_transition_terminal_session.go:55`); snapshot source (`persistent_snapshot_store.go:258`); cold targets (`checkpoint_cold_contained_manager.go:125`, `checkpoint_cold_launch_manager.go:154`, `checkpoint_cold_disposal_manager.go:157`, `checkpoint_cold_manager.go:346`); publication (`publication_import.go:56`, `publication_import_abort.go:243`); contained startup (`cgroup_contained_startup_linux.go:48`, `:66`, fleet lock taken at `:35`) | The route of the operation the command names. | A retired `X` returns `ErrNotFound`, `ErrProfileConflict` or `ErrRecoveryRequired`, never a wrong success. That is acceptable only if no live CP command can still name `X`. The keep rules (§4) are built for that. Cold, publication, restore and retained targets are owner routes, never retired. |
+| R4 | **Class C, lookup by ID; absence fails closed**: `lookup` for `Inspect`/`Stop`/`Delete` (`fleet.go:661-729`); checkpoint sources (`fleet_checkpoint.go:112`, `checkpoint_abort_manager.go:289`, `checkpoint_transition_launch_linux.go:102`, `internal/hostruntime/checkpoint_transition_evidence.go:108`, `checkpoint_transition_repair_linux.go:92`, `checkpoint_transition_never.go:31-33`); probes (`checkpoint_recovery_probe_manager.go:25`, `checkpoint_transition_probe_manager.go:26`, `internal/hostruntime/checkpoint_suspend_abort.go:205`); transition terminal (`checkpoint_transition_terminal_session.go:55`); snapshot source (`persistent_snapshot_store.go:258`); cold targets (`checkpoint_cold_contained_manager.go:125`, `checkpoint_cold_launch_manager.go:154`, `checkpoint_cold_disposal_manager.go:157`, `checkpoint_cold_manager.go:346`); publication (`publication_import.go:56`, `publication_import_abort.go:243`); contained startup (`cgroup_contained_startup_linux.go:48`, `:66`, fleet lock taken at `:35`) | The route of the operation the command names. | A retired `X` returns `ErrNotFound`, `ErrProfileConflict` or `ErrRecoveryRequired`, never a wrong success. That is acceptable only if no live CP command can still name `X`. The keep rules (§4) are built for that. Cold, publication, restore and retained targets are owner routes, never retired. |
 | R5 | `checkpointPrelaunchManagerWith` alias check (shared by `checkpointPrelaunchManager` and the damage probe's `checkpointDamageProbeManager`) (`checkpoint_abort_manager.go:297-305`) | If the alias route exists, it must equal the expected one. If absent, the check is skipped. | Treat it as class A: compare against the retired copy when the live route is absent. |
 | R6 | **Class D, counting an owner's routes**: `retainedPeer` (`retained_peer_linux.go:29-33`) refuses an owner that has any route other than its owner route | Every route of `O`. | **No. It widens.** An owner whose restart routes are all retired would pass a guard that refuses it today. **It must also refuse when `fleet/O/retired-routes/` is non-empty** (§8 item 1). |
 | R7 | Pending-alias loops: `checkpointPrelaunchManagerWith` (`checkpoint_abort_manager.go:325-329`), `CleanupCheckpoint` (`checkpoint_cleanup_manager.go:465-472`) | Live routes for which `checkpointRoutePending` holds (`fleet_checkpoint.go:281`). | Yes. A victim is never pending, because it has terminal evidence (D2). |
-| R8 | UID allocation (`fleet.go:453-464`, `checkpoint_cold_manager.go:279-288`, `persistent_snapshot_restore.go:265-273`, `publication_import.go:160-168`) | The highest UID among live routes. | Yes, because owner routes are never retired and every route of `O` carries `O`'s UID (`fleet_journal.go:171`). **Mutation: retiring an owner route must be killed.** It would lower the high-water mark and reuse a UID. |
-| R9 | **Accounting**, `resourceUsage` (`fleet.go:165-338`) and `admission` (`:365-379`) | Per route: the cold receipts by owner (`:188-217`), the checkpoint graph by owner (`:218-286`), the **delete receipt `persistent-deletions/<v.OperationID>.receipt.json`** (`:287-295`), or `Inspect(v.OperationID)` (`:299-312`). | Partly. A retired stopped route adds nothing today. **The route that a delete receipt is keyed by must not be retired.** Without it the owner is no longer marked deleted, and its disk is reserved again (§8 item 2). |
+| R8 | UID allocation (`fleet.go:513-524`, `checkpoint_cold_manager.go:279-288`, `persistent_snapshot_restore.go:265-273`, `publication_import.go:160-168`) | The highest UID among live routes. | Yes, because owner routes are never retired and every route of `O` carries `O`'s UID (`fleet_journal.go:171`). **Mutation: retiring an owner route must be killed.** It would lower the high-water mark and reuse a UID. |
+| R9 | **Accounting**, `resourceUsage` (`fleet.go:183-367`) and `admission` (`:408-422`) | Per route: the cold receipts by owner (`:217-246`), the checkpoint graph by owner (`:247-315`), the **delete receipt `persistent-deletions/<v.OperationID>.receipt.json`** (`:316-324`), or `Inspect(v.OperationID)` (`:328-341`). | Partly. A retired stopped route adds nothing today. **The route that a delete receipt is keyed by must not be retired.** Without it the owner is no longer marked deleted, and its disk is reserved again (§8 item 2). |
 | R10 | `NewPersistentFleet`, `releaseIdle`, `qualification_lane.go:214`, export admission (`persistent_snapshot_export.go:330`), `qualification_provenance_retention.go:357`, `retained_recovery_fleet.go:116`, `workspace_profile.go:48-59` | Live routes for accounting, owner workspaces, or an empty fleet at bind time. | Yes. |
 
 ### 1.3 Reboot inventory, graph, CP and collection
@@ -262,11 +262,11 @@ States that must never appear, and that every reader must refuse:
   which returns the decoded copy or absence, and refuses damage.
   - The non-owner writers W2, W3, W5 and W6 check it under the known owner
     before they write. If a copy exists, they return the manager's replay
-    when the owner's records hold one (for example `persistent.go:151`),
+    when the owner's records hold one (for example `persistent.go:158`),
     or `ErrProfileConflict`. **They never re-create `fleet/X.json`.**
   - The owner-creating writers W1, W4, W7 and W8 check every owner's
     `retired-routes/<id>.json`. That is one `lstat` per owner route in
-    `entries`, at most 1,024 (`fleet.go:462`). This runs only on the
+    `entries`, at most 1,024 (`fleet.go:522`). This runs only on the
     first-admission path.
   - R3 and R5 use the same helper.
 - **R6 retained peer.** It also refuses when `fleet/O/retired-routes/`
@@ -387,7 +387,7 @@ A victim also needs all of these:
 - **K4. Pins.** It is not one of these:
   - the source of any suspend whose checkpoint is not cleanup-completed
     or collected (`checkpointCleanupCompleted`, `transitionCleanupCompleted`,
-    `ordinaryCleanupCompleted`, `fleet.go:231-236`). Repeated
+    `ordinaryCleanupCompleted`, `fleet.go:260-265`). Repeated
     `resume_retryable` attempts keep naming that source;
   - the key of a delete receipt (D5);
   - the subject of any guest-exec record that is not terminal;
@@ -515,7 +515,7 @@ A restricted ordinary launch that the CP later stops leaves at least:
 
 - 1 route;
 - 4 `persistent/` records (`.intent`, `.started`, `.stop-intent`,
-  `.stopped`; `persistent.go:209`, `:239`, `:360`, `:377`);
+  `.stopped`; `persistent.go:216`, `:246`, `:367`, `:384`);
 - 2–3 `persistent-ownership/` records (`.prepared`, `.launched`, and
   `.containment` for contained starts only, `persistent_linux.go:330`);
 - 2–3 `persistent-shutdown/` records (`<op>.intent`, then `<op>.request`
@@ -579,8 +579,8 @@ graph size feeds the CP registration and collection limits
 | Ceiling | Where | Counts | Runway |
 | --- | --- | --- | --- |
 | Root inventory ≤ 16,384 entries and edges (reboot registration), drain walk ≤ 16,384 | `internal/hostruntime/reboot_retirement.go:23-24`; `internal/serviceinstall/forwarding_runtime_linux.go:385` | Every history file under the base | about 1,200–1,800 lifetime launches; **binds first** for reboot registration (once the families below are inventoried) |
-| Owner history < 1,024 operations | `persistent.go:169`; `persistent/` ≤ 4,096 files (`persistent.go:436-450`); `persistent-ownership/` write refused at 2,048 entries (`persistent_ownership.go:244`, read ≤ 3,072 at `:167`); lineage ≤ 5,120 files and 1,024 records (`persistent_restart.go:94`, `:131`) | Launches of one machine | about 85 days at 12 launches a day for one machine |
-| Owners: runtime UID < base + 1,024 | `fleet.go:462`, `persistent_snapshot_restore.go:271`, `checkpoint_cold_manager.go:285`, `publication_import.go:166` | Machines created on the node. UIDs are never reused while the owner route stays. | about 1,000 machine creations between reboot collections |
+| Owner history < 1,024 operations | `persistent.go:176`; `persistent/` ≤ 4,096 files (`persistent.go:443-457`); `persistent-ownership/` write refused at 2,048 entries (`persistent_ownership.go:244`, read ≤ 3,072 at `:167`); lineage ≤ 5,120 files and 1,024 records (`persistent_restart.go:94`, `:131`) | Launches of one machine | about 85 days at 12 launches a day for one machine |
+| Owners: runtime UID < base + 1,024 | `fleet.go:522`, `persistent_snapshot_restore.go:271`, `checkpoint_cold_manager.go:285`, `publication_import.go:166` | Machines created on the node. UIDs are never reused while the owner route stays. | about 1,000 machine creations between reboot collections |
 | `fleet/` ≤ 2,048 entries | `fleet_journal.go:132` | After this design: 2 per owner (directory and owner route), plus kept routes | about 900 owners. **Deleted machines keep their directory, owner route and delete-key route until reboot collection**, about 680 deleted machines |
 | Publication import: < 1,024 live routes | `publication_import.go:150` | Every live route, owner or not | Today about 1,000 launches of any kind, before the 2,048 cap. After this design it counts live routes only, so it moves with the `fleet/` row |
 
@@ -611,7 +611,7 @@ design). Root-level directories outside `fleet/` are already covered:
 1. **The retained-peer guard counts routes** (`retained_peer_linux.go:29-33`).
    Once an owner's restart routes are retired, `LookupRetainedStopped` and
    `DeleteRetainedStopped` accept an owner they refuse today. Fix: R6.
-2. **A delete receipt is found through a route** (`fleet.go:287-295`).
+2. **A delete receipt is found through a route** (`fleet.go:316-324`).
    Retiring the route a delete was issued against makes the deleted
    owner's disk count as retained again, so admission refuses with
    `ErrBusy`. Fix: D5 and K4.
