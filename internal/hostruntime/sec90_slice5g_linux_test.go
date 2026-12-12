@@ -77,6 +77,11 @@ type sec90AccountingOp struct {
 	// fails is set when the answer is the manager's refusal of the
 	// fixture's profile (startNew, restartNew).
 	fails bool
+	// moveAnswer is unset when the operation's answer with its fleet
+	// directory moved away is not checked: after its admission and its
+	// route, Begin reads the owner's records by path (slice 5e's other
+	// families), which the copy at the path does not hold.
+	moveAnswer bool
 	// build returns the fixture, the operation and the label of the
 	// durable operation after the admission at which the fixture's
 	// qualification lane is dropped, so the deferred release runs
@@ -89,24 +94,24 @@ func sec90AccountingOps() []sec90AccountingOp {
 	return []sec90AccountingOp{
 		// A new owner's start: the admission builds the second owner's
 		// manager; the start's route is the last write before the release.
-		{"start-new", true, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
+		{"start-new", true, true, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
 			x := newSEC90Fleet(t, sec90FleetRestored, path)
 			x.plantAccountingOwner(t, true)
 			return x, x.startNew, newRoute
 		}},
-		{"restart-new", true, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
+		{"restart-new", true, true, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
 			x := newSEC90Fleet(t, sec90FleetRestored, path)
 			x.plantAccountingOwner(t, true)
 			return x, x.restartNew, newRoute
 		}},
 		// A new restore: the admission, then the restore's route.
-		{"restore", false, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
+		{"restore", false, true, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
 			x := newSEC90Fleet(t, sec90FleetNone, path)
 			x.plantAccountingOwner(t, true)
 			return x, x.restore, "exclusive:" + x.id() + ".json"
 		}},
 		// A prepared restore's replay: its admission (no write follows it).
-		{"restore-replay", false, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
+		{"restore-replay", false, true, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
 			x := newSEC90Fleet(t, sec90FleetRestored, path)
 			delete(x.f.managers, x.id())
 			x.plantAccountingOwner(t, true)
@@ -116,7 +121,7 @@ func sec90AccountingOps() []sec90AccountingOp {
 		// fixture's lane is dropped once the route is published ("route-only").
 		// The rest of Begin refuses the fixture's profile or not alike in the
 		// product and its path form.
-		{"import-begin", false, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
+		{"import-begin", false, false, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
 			x := newSEC90Fleet(t, sec90FleetNone, path)
 			x.plantAccountingOwner(t, true)
 			if err := os.Mkdir(filepath.Join(x.net, publicationAbortsName), 0o700); err != nil {
@@ -139,7 +144,7 @@ func sec90AccountingOps() []sec90AccountingOp {
 			}, "boundary"
 		}},
 		// The release of an operation that holds no fleet directory.
-		{"release-idle", false, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
+		{"release-idle", false, true, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
 			x := newSEC90Fleet(t, sec90FleetRestored, path)
 			x.plantAccountingOwner(t, true)
 			return x, x.release, "*"
@@ -224,7 +229,7 @@ func TestSEC90Slice5gAccountsBelowOpenedFleet(t *testing.T) {
 			if !hooked.Load() {
 				t.Fatal("the operation did not open the fleet directory")
 			}
-			if (err != nil) != op.fails {
+			if op.moveAnswer && (err != nil) != op.fails {
 				t.Fatalf("operation: %v", err)
 			}
 			if len(bad) != 0 {
@@ -290,7 +295,7 @@ func TestSEC90Slice5gAccountsBelowOpenedFleet(t *testing.T) {
 	t.Run("start-new/new-workspace", func(t *testing.T) {
 		x := newSEC90Fleet(t, sec90FleetRestored, false)
 		x.plantAccountingOwner(t, false)
-		moved := sec90OnFleetOpen(t, x.fleet, x.fleet, nil)
+		moved := sec90OnFleetOpen(t, x.fleet, x.fleet, func(moved string) { sec90CopyTree(t, moved, x.fleet) })
 		err := x.startNew()
 		fleetOpenedHook, publicationJournalOpenedHook = nil, nil
 		if err == nil {
@@ -299,8 +304,8 @@ func TestSEC90Slice5gAccountsBelowOpenedFleet(t *testing.T) {
 		if st, err := os.Lstat(filepath.Join(moved, sec90AccountingOwner)); err != nil || !st.IsDir() {
 			t.Errorf("the second owner's workspace was not created in the moved fleet directory: %v", err)
 		}
-		if _, err := os.Lstat(x.fleet); !os.IsNotExist(err) {
-			t.Errorf("a fleet directory was created at the path: %v", err)
+		if _, err := os.Lstat(filepath.Join(x.fleet, sec90AccountingOwner)); !os.IsNotExist(err) {
+			t.Errorf("the second owner's workspace was created at the path: %v", err)
 		}
 	})
 }
