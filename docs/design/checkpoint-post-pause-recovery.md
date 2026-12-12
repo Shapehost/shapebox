@@ -157,7 +157,7 @@ disk, and it is already treated as a fence.
 | CP suspend authority | `AuthorizeSuspend` needs state `suspending` and `checkpointFreshSuspend`. That calls `execRuntimeDesired`, which needs `observed_state='running'` and `runtime_current` | `internal/machines/checkpoint_delivery.go:157-187`, `:51-63`; `internal/machines/guest_exec.go:119`, `:138` |
 | CP abort or cancel | `AbortCheckpointResume` admits only `resuming` with a refusal observation, and `CancelCheckpointDiscovery` only `discovering` with no suspend command. Nothing admits `suspending` | `internal/machines/checkpoint_prelaunch.go:199-211`; `internal/machines/checkpoint_cancel.go:69-71` |
 | Lifecycle lookup | `persistentSession.Inspect` requires `State == "Running"`. `LookupSuspended` requires a retained session to be `suspended` | `internal/hostruntime/persistent_linux.go:509-512`; `internal/hostruntime/persistent_suspended_lookup.go:55-57` |
-| Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:40-111`; `internal/hostruntime/persistent.go:100`, `:292` |
+| Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:40-111`; `internal/hostruntime/persistent.go:107`, `:299` |
 | Helper shutdown | an uncertain suspend reports `ErrRecoveryRequired`. The deferred fence kills the live child and keeps the intent | `internal/hostruntime/persistent_checkpoint_shutdown.go:64-69`, `:16-24` |
 | Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:1014-1016` (the suspend records are read at `:658-673`; the neighbouring `:945-949` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:872` at `3cadf7d1` |
 | Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:733-735`, `:950`; `internal/machines/checkpoint_delivery.go:410` |
@@ -555,7 +555,7 @@ lookup after a lost response.
     record for the operation (`checkpoint_stop.go:58-60`) and refuses with `ErrProfileConflict`
     otherwise. W3″'s owner was its create operation, which has no resume record;
   - the cold `Start`, `Stop`, `Delete`, restart and recovery paths refuse at the fence
-    (`persistent.go:100`, `:292`; `persistent_delete.go:40`; `persistent_restart.go:253`;
+    (`persistent.go:107`, `:299`; `persistent_delete.go:40`; `persistent_restart.go:253`;
     `persistent_recovery.go:122`);
   - helper shutdown treats a fenced, running owner without a resume intent as an uncertain suspend:
     it reports `ErrRecoveryRequired` and kills the child (`persistent_checkpoint_shutdown.go:31`,
