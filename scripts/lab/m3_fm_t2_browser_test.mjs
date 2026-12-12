@@ -97,9 +97,9 @@ test('evaluate passes only the documented T2 answer',()=>{
 });
 
 // ---- end-to-end against the real dashboard ----
-// AGENTS_CLOUD_PLAYWRIGHT_MODULE names an installed Playwright module; the
+// SHAPEBOX_PLAYWRIGHT_MODULE names an installed Playwright module; the
 // end-to-end tests are skipped without it.
-function playwrightPath(){const p=process.env.AGENTS_CLOUD_PLAYWRIGHT_MODULE;return p&&existsSync(p)?p:null;}
+function playwrightPath(){const p=process.env.SHAPEBOX_PLAYWRIGHT_MODULE;return p&&existsSync(p)?p:null;}
 function openssl(dir,...args){execFileSync('openssl',args,{cwd:dir,stdio:'ignore'});}
 function pki(dir,name){
  writeFileSync(join(dir,name+'-ca.ext'),'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n');

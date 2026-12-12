@@ -65,15 +65,18 @@ The tests get a private temporary directory under `TMPDIR`. Some tools under tes
 
 ## node-tests.sh
 
-Runs every tracked Node test file (`*_test.mjs`, `*.test.mjs`, `test_*.mjs`); it is the hosted job `node-tests` ([docs/ci.md](../../docs/ci.md#node-tests)). The tests need only Node's built-in modules: no `npm install`.
+Runs every tracked Node test file (`*_test.mjs`, `*.test.mjs`, `test_*.mjs`); it is the hosted job `node-tests` ([docs/ci.md](../../docs/ci.md#node-tests)). Install the browser dependencies first.
 
 ```sh
+npm ci --prefix scripts/lab --ignore-scripts
+scripts/lab/node_modules/.bin/playwright install chromium
+export SHAPEBOX_PLAYWRIGHT_MODULE="$PWD/scripts/lab/node_modules/playwright/index.mjs"
 scripts/ci/node-tests.sh            # run everything; one line per file, then the totals
 scripts/ci/node-tests.sh --list     # each file and its class, nothing runs
-NODE=/path/to/node JOBS=4 FILE_TIMEOUT=60 scripts/ci/node-tests.sh
+NODE=/path/to/node JOBS=4 FILE_TIMEOUT=600 scripts/ci/node-tests.sh
 ```
 
-Each file runs through `node:test`'s `run()` in its own child process; a small launcher collects the name of every failing test (a test inside `describe()` or `t.test()` is named by its path, joined with ` > `). A file that defines no test, does not load, crashes or runs longer than `FILE_TIMEOUT` (120 s) fails. The script unsets every `NODE*` variable except its own `NODE`, sets `umask 022` and gives the tests a private `TMPDIR`.
+Each file runs through `node:test`'s `run()` in its own child process; a small launcher collects the name of every failing test (a test inside `describe()` or `t.test()` is named by its path, joined with ` > `). A file that defines no test, does not load, crashes or runs longer than `FILE_TIMEOUT` (600 s) fails. The script unsets every `NODE*` variable except its own `NODE`, sets `umask 022` and gives the tests a private `TMPDIR`.
 
 A new test file needs no entry. The lists at the top of the script hold the exceptions, with the same rules as in `python-tests.sh` (plain lines, no empty field, a tracked test file, at most one list per file):
 

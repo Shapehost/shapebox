@@ -494,7 +494,7 @@ jobs:
         run: bash scripts/ci/python-tests.sh
 
   # The Node tests of the dashboard (internal/httpapi) and the lab tooling
-  # (scripts/lab), built-in modules only. Always a GitHub-hosted runner, like
+  # (scripts/lab), including Chromium workflows. Always a GitHub-hosted runner, like
   # python-tests. What is excluded and why: the lists in
   # scripts/ci/node-tests.sh.
   node-tests:
@@ -511,14 +511,20 @@ jobs:
       # No check-cpu-only.sh step: like python-tests this job runs on the
       # runner VM, not in a container, and the hosted VM itself has /dev/dri.
       # The version the M3 and M5 reports cite. No package.json at the root,
-      # so nothing is cached or installed; package-manager-cache says so.
+      # so install the locked browser dependency in scripts/lab.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.22.3"
           package-manager-cache: false
+      - name: Install Chromium for workflow tests
+        working-directory: scripts/lab
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --with-deps chromium
       - name: node:test on every Node test file
         env:
           TMPDIR: ${{ runner.temp }}
+          SHAPEBOX_PLAYWRIGHT_MODULE: ${{ github.workspace }}/scripts/lab/node_modules/playwright/index.mjs
         run: bash scripts/ci/node-tests.sh
 
   pilot-acceptance:

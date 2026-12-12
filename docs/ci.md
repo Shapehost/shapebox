@@ -170,34 +170,13 @@ script gives it `/tmp`.
 
 ### Node tests
 
-`node-tests` ("Node tests (dashboard and lab tooling)") runs the Node tests of
-the dashboard (`internal/httpapi`) and of the lab tooling (`scripts/lab`),
-which no other job starts. Like `python-tests` it has no routing expression
-(`runs-on: ubuntu-24.04`). It uses no container, no secret, no `npm install`
-and no network after checkout and `actions/setup-node` (pinned by commit SHA,
-`package-manager-cache: false`). Node is pinned to 22.22.3, the version the M3
-and M5 reports cite. The tests use only Node's built-in modules.
-
-[`scripts/ci/node-tests.sh`](../scripts/ci/README.md#node-testssh) runs each
-file through `node:test` and prints one line per file. Known failures are
-listed per test, with the same rules as `python-tests`: in a listed file the
-set of failing tests must be exactly the listed test names. The script fails
-when any other test fails, when a file does not load, crashes, times out
-(120 s per file) or runs no test, when a listed test passes and when a listed
-file no longer exists. A new test file needs no entry: it runs. Nothing is
-retried: no Node test has been seen to fail intermittently. On the base of
-2026-12-12, of 20 tracked files, 18 ran and passed: 251 tests, of which 2
-were skipped by their own preconditions and 1 failed as listed.
-
-| Listed | Tests | Why |
-| --- | --- | --- |
-| `scripts/lab/persistent_workflow_browser_signals_test.mjs` | 1 (`desktop transport paths and protocol match the dashboard and gateway`) | It asserts that `desktop_ui.js` and the pinned M3 adapter (`persistent_workflow_browser.mjs`, digest-pinned by `stage.py`) use the same desktop subprotocol name. R6 renamed the dashboard's; the adapter keeps the old one and cannot change ([#1056](https://github.com/Shapehost/shapebox/pull/1056)) |
-| `scripts/lab/persistent_workflow_browser_desktop_test.mjs` | — | Never started. It launches Chromium through `loadBrowser()` of the pinned `snapshot_recovery_browser.mjs`, which looks only for the `playwright` package and one operator-machine path, neither of which a hosted runner has. Where a browser exists its 13 Chromium tests fail anyway: the M3 executor fake `memory_probe_fake.mjs` (recorded by digest) upgrades with the subprotocol names from before R6 (#1056) |
-| `scripts/lab/persistent_workflow_browser_integration_test.mjs` | — | Never started: it launches Chromium the same way |
-
-`scripts/lab/m3_fm_t2_browser_test.mjs` skips its two end-to-end tests, which
-need a Playwright module named by an environment variable and `openssl`; the
-job sets none. The `skip` column of the script's table shows them.
+The hosted Ubuntu job runs the dashboard and lab tests under Node 22.22.3.
+It installs Playwright from the lockfile under `scripts/lab`, installs
+Chromium and sets `SHAPEBOX_PLAYWRIGHT_MODULE` for the end-to-end
+fixtures. The desktop workflows and transport contract run on every normal
+build. The [runner](../scripts/ci/README.md#node-testssh) gives each file
+600 seconds, reports skipped tests and fails on unexpected failures.
+No failures are currently expected.
 
 The script sets `umask 022` and unsets every `NODE*` variable except its own
 `NODE` (`NODE_OPTIONS` would load code into every node process the tests
@@ -269,7 +248,6 @@ otherwise add its name to `GUARD_PATTERN`.
 | `internal/hostruntime` `checkpoint_transition_validation_race_test.go` (`//go:build race`) | Only built with `-race` | Lab host |
 | `-race` | Not measured for this workflow; the race detector slows the already longest jobs (`checkpoint`, machines) several times over on a 2-vCPU runner. A later scheduled job could add it | Lab host, as in [development](development.md) |
 | The Python tests that `python-tests` lists as known failures, and the files it never starts ([Python tests](#python-tests)) | Pinned records, guard tests that do not stub the host identity, macOS-only operator tooling and one root-only fixture script | The operator Mac or the lab host |
-| The Node tests that `node-tests` lists as known failures, and the browser tests it never starts ([Node tests](#node-tests)) | A pinned M3 adapter and executor fake that keep the subprotocol names from before R6; no Playwright or Chromium on hosted runners | The operator Mac or the lab host |
 | The `tools/terminal-assets` check (`node vendor.mjs --check`) | It reads the vendored packages from `node_modules`, which needs `npm install`; the job installs nothing | Lab host |
 | KVM, Firecracker, guest images, installed hosts, Android | Not available on hosted runners | Lab |
 

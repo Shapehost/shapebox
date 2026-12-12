@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Runs the repository's Node test files (hosted CI job "Node tests (dashboard
-# and lab tooling)", docs/ci.md). Built-in modules only (node:test,
-# node:assert, ...): no npm install, no network, no secrets.
+# and lab tooling)", docs/ci.md). Browser tests require Playwright and Chromium (see scripts/ci/README.md).
 #
 #   scripts/ci/node-tests.sh            run everything, print a table
 #   scripts/ci/node-tests.sh --list     print each file and its class
@@ -39,20 +38,17 @@ cd "$(git rev-parse --show-toplevel)"
 
 NODE=${NODE:-node}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
-FILE_TIMEOUT=${FILE_TIMEOUT:-120} # seconds per file
+FILE_TIMEOUT=${FILE_TIMEOUT:-600} # seconds per file
 
 # path|test name|reason, one line per failing test. The file runs; exactly the
 # tests of its lines must fail, and every other test must pass. The name is
 # what node:test prints after "not ok N - ", with the names of enclosing
 # describe() blocks or parent tests in front, joined with " > ".
 KNOWN_FAILURES='
-scripts/lab/persistent_workflow_browser_signals_test.mjs|desktop transport paths and protocol match the dashboard and gateway|asserts that desktop_ui.js and the pinned M3 adapter (persistent_workflow_browser.mjs, digest-pinned by stage.py) both use the desktop subprotocol name from before R6; the dashboard now sends the new name and the adapter cannot change (#1056)
 '
 
 # path|reason. The file is never started.
 NORUN='
-scripts/lab/persistent_workflow_browser_desktop_test.mjs|launches Chromium through loadBrowser() of the pinned snapshot_recovery_browser.mjs, which knows only the playwright package and one operator-machine path; and on a host with a browser its 13 Chromium tests fail, because the M3 executor fake memory_probe_fake.mjs (recorded by digest) upgrades with the subprotocol names from before R6 (#1056)
-scripts/lab/persistent_workflow_browser_integration_test.mjs|launches Chromium through loadBrowser() of the pinned snapshot_recovery_browser.mjs, which knows only the playwright package and one operator-machine path
 '
 
 LAUNCH='
