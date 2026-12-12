@@ -508,8 +508,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require CPU-only tests
-        run: bash scripts/ci/check-cpu-only.sh
+      # No check-cpu-only.sh step: like python-tests this job runs on the
+      # runner VM, not in a container, and the hosted VM itself has /dev/dri.
       # The version the M3 and M5 reports cite. No package.json at the root,
       # so nothing is cached or installed; package-manager-cache says so.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
