@@ -566,7 +566,7 @@ workspace. This is read from the source and not yet observed on a host (the
   workspace to a node ID. `service-apply` checks only that it is drained
   (`internal/serviceinstall/upgrade_preflight_linux.go:15-28`).
 - The helper opens the workspace without a node ID
-  (`internal/hostruntime/fleet.go:82-146`). It binds the workspace to the
+  (`internal/hostruntime/fleet.go:80-144`). It binds the workspace to the
   exact smoke profile in `runtime-base-profile.json`
   (`internal/hostruntime/workspace_profile.go:26-32`). So **re-install with the
   same smoke profile**. A changed profile is refused at helper start with
@@ -578,7 +578,7 @@ workspace. This is read from the source and not yet observed on a host (the
   node's commands name, so no command to the new node selects them.
 - They still count toward the fleet directory's bound of 2,048 entries, above
   which the helper refuses to open the fleet with `smoke recovery required`
-  (`internal/hostruntime/fleet.go:154-168`, `internal/hostruntime/journal.go:17`).
+  (`internal/hostruntime/fleet_journal.go:124-134`, `internal/hostruntime/journal.go:17`).
 
 ### 5.2 New ticket, new inputs with the new `ca.pem`
 
