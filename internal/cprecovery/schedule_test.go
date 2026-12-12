@@ -609,7 +609,7 @@ func TestOffsiteHook(t *testing.T) {
 	if st = run(bad, time.Minute); st.Result != "failed" || st.ExitCode != 3 || st.LastSuccessAt != nil {
 		t.Fatal(st)
 	}
-	if st = run(slow, 200*time.Millisecond); st.Result != "timed_out" {
+	if st = run(slow, 200*time.Millisecond); st.Result != "timed_out" || st.Millis < 100 {
 		t.Fatal(st)
 	}
 	// The hook's output reaches neither the job's stderr (the journal) nor
@@ -862,5 +862,23 @@ func TestSealFramesAreBoundToTheirPosition(t *testing.T) {
 		if _, err := read(fs...); err == nil {
 			t.Errorf("%s frames accepted", name)
 		}
+	}
+}
+
+func TestRetentionProtectsVerifiedEntriesUntilCustodyMatches(t *testing.T) {
+	root := privateDir(t)
+	old := fakeEntry(t, root, day0, day0, true, 1024)
+	now := day0.Add(time.Hour)
+	fresh := fakeEntry(t, root, now, now, true, 1024)
+	run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, CustodyIdentityFile: "configured", Retention: RetentionPolicy{Daily: 7, Weekly: 4, MaxTotalBytes: 1, MaxDeletionsPerRun: 16}}}
+	for _, result := range []string{KeyIdentityUnexported, KeyIdentityUnavailable} {
+		st := run.pruneRun(true, fresh.Name, &KeyIdentityStatus{Result: result})
+		if !st.OverBound || st.Verified != 2 || len(st.Deleted) != 0 {
+			t.Fatalf("%s: %+v", result, st)
+		}
+	}
+	st := run.pruneRun(true, fresh.Name, &KeyIdentityStatus{Result: KeyIdentityExported})
+	if st.Verified != 1 || len(st.Deleted) != 1 || st.Deleted[0].Name != old.Name {
+		t.Fatalf("after export: %+v", st)
 	}
 }
