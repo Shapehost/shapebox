@@ -169,3 +169,17 @@ func persistentProfileLock(p Profile) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// persistentProfileLockAt is persistentProfileLock of the owner workspace
+// pinned as ws (SEC-90 slice 5f: the snapshot restore).
+func persistentProfileLockAt(ws *os.File, p Profile) (*os.File, error) {
+	f, e := persistentLockAt(ws)
+	if e != nil {
+		return nil, e
+	}
+	if e = recoveryAdmissionFence(p); e != nil {
+		f.Close()
+		return nil, e
+	}
+	return f, nil
+}

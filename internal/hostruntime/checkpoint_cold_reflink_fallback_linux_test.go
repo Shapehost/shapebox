@@ -35,7 +35,14 @@ var checkpointColdCopyFallbacks atomic.Int64
 // TestCheckpointColdProductCloneRequiresReflink).
 func installCheckpointColdFixtureFallback() {
 	checkpointColdDiskClone = checkpointColdCloneOrCopy(checkpointColdProductClone)
+	// The snapshot restore's clone (SEC-90 slice 5f fixtures) falls back the
+	// same way.
+	snapshotRestoreDiskClone = checkpointColdCloneOrCopy(snapshotRestoreProductClone)
 }
+
+// snapshotRestoreProductClone is the product value of
+// snapshotRestoreDiskClone, captured before TestMain installs the fallback.
+var snapshotRestoreProductClone = snapshotRestoreDiskClone
 
 // reflinkUnsupported reports whether a FICLONE error means that the
 // filesystem (or the pair of filesystems) cannot reflink at all, rather than

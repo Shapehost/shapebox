@@ -227,7 +227,14 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 			}
 		}
 	}
-	entries, e := f.entries()
+	// SEC-90 slice 5f: the routes are read and the owner workspace opened
+	// below the fleet directory opened beneath the same pin.
+	fleet, e := f.openFleetAt(network)
+	if e != nil {
+		return z, e
+	}
+	defer fleet.Close()
+	entries, e := f.entriesAt(fleet)
 	if e != nil {
 		return z, e
 	}
@@ -242,7 +249,7 @@ func (f *PersistentFleet) AbortPublicationRestore(ctx context.Context, a Publica
 		owner = &p
 		// A routed owner whose workspace is missing holds no lifecycle
 		// journal, no import and no pair, as the path forms found.
-		if ws, e = f.openPublicationOwnerBelow(network, v.Owner); os.IsNotExist(e) {
+		if ws, e = openPublicationDir(fleet, v.Owner); os.IsNotExist(e) {
 			owner, ws = nil, nil
 		} else if e != nil {
 			return z, e
