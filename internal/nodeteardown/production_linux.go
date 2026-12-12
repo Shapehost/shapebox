@@ -26,6 +26,9 @@ func ProductionEnvironment() Environment {
 		ServiceUID: serviceinstall.UID,
 		ServiceGID: serviceinstall.GID,
 		Facts:      productionFacts,
+		// The fd-based reader: the UUID of the DATA directory descriptor
+		// the planner or the applier has just fstat'd (never by path).
+		FilesystemUUID: installer.FilesystemUUIDOf,
 		Units:      serviceinstall.InspectUnit,
 		Lock: func(data string) (io.Closer, error) {
 			return serviceinstall.LockInstallData(data)
@@ -55,7 +58,7 @@ func productionFacts(ctx context.Context, p serviceinstall.Plan) (HostFacts, err
 	if err != nil {
 		return HostFacts{}, err
 	}
-	return HostFacts{MachineIDHash: s.MachineIDHash, BootID: strings.TrimSpace(boot), Hostname: strings.TrimSpace(host), MountID: s.MountID, FilesystemUUID: s.FilesystemUUID}, nil
+	return HostFacts{MachineIDHash: s.MachineIDHash, BootID: strings.TrimSpace(boot), Hostname: strings.TrimSpace(host), MountID: s.MountID}, nil
 }
 
 func boundedRead(path string, limit int64) (string, error) {

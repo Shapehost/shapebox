@@ -8,15 +8,19 @@ import (
 
 // DataIdentity is the host and data filesystem a plan or record is bound to.
 //
-// MountID (the mountinfo mount ID) is numbered per boot: the same XFS
-// filesystem mounted at the same path can get another mount ID after a
-// reboot, and two boots can give the same number to different mounts.
-// FilesystemUUID (the XFS
+// MountID (the mountinfo mount ID) and DataDevice (st_dev, the block device
+// number) are numbered per boot: the same XFS filesystem can get another
+// mount ID and, when its device-mapper, NVMe or SCSI device is renumbered at
+// probe or activation time, another st_dev after a reboot. Two boots can
+// also give one number to different filesystems. FilesystemUUID (the XFS
 // superblock UUID) and the data directory's inode are stored on disk and
-// survive a reboot. DataDevice (st_dev, the block device number) is kept
-// across boots too: the reboot-recovery records and every object identity
-// in the install and teardown records also bind it, so a renumbered device
-// refuses here instead of further on.
+// survive a reboot (INS-43, docs/design/ins43-stdev-across-boots.md).
+//
+// Only this host check stops binding DataDevice across boots (step S1 of the
+// design). The install and teardown object records and the reboot-recovery
+// records still bind st_dev in every boot, so a renumbered DATA device is
+// still refused, by those records instead of here, until they record the
+// UUID too.
 type DataIdentity struct {
 	MachineIDHash  string
 	BootID         string
@@ -53,15 +57,17 @@ var uuidPattern = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0
 // first differing field (the Identity* constants).
 //
 //   - now must be complete: machine-ID hash, boot ID, XFS UUID, mount ID and
-//     inode (IdentityUnobserved otherwise).
-//   - Always compared: machine-ID hash, XFS UUID, data device and inode.
-//   - The mount ID is compared only in the recorded boot. After a reboot it
-//     is renumbered, and the UUID and inode say whether it is still the same
-//     filesystem and directory.
+//     inode (IdentityUnobserved otherwise). now's UUID must be read with the
+//     ioctl on the descriptor whose fstat gave its device and inode.
+//   - Always compared: machine-ID hash, XFS UUID and inode.
+//   - The data device and the mount ID are compared only in the recorded
+//     boot. After a reboot both can be renumbered, and the UUID and inode
+//     say whether it is still the same filesystem and directory.
 //   - A record without a UUID was written before the UUID was bound. It has
 //     no boot-independent filesystem identity, so it compares every field
-//     including the mount ID, as before: after a reboot it refuses with
-//     IdentityMount. Its install must be planned again (a fresh reinstall).
+//     including the data device and the mount ID, as before: after a reboot
+//     it refuses (IdentityDevice or IdentityMount). Its install must be
+//     planned again (a fresh reinstall).
 //   - A record with a UUID but no valid boot ID is malformed: IdentityBoot.
 func CompareDataIdentity(recorded, now DataIdentity) string {
 	if !validDigest(now.MachineIDHash) || !uuidPattern.MatchString(now.BootID) || !uuidPattern.MatchString(now.FilesystemUUID) || now.MountID == "" || now.DataInode == 0 {
@@ -79,13 +85,14 @@ func CompareDataIdentity(recorded, now DataIdentity) string {
 			return IdentityFilesystem
 		}
 	}
-	if recorded.DataDevice != now.DataDevice {
+	recordedBoot := legacy || recorded.BootID == now.BootID
+	if recordedBoot && recorded.DataDevice != now.DataDevice {
 		return IdentityDevice
 	}
 	if recorded.DataInode != now.DataInode {
 		return IdentityInode
 	}
-	if (legacy || recorded.BootID == now.BootID) && recorded.MountID != now.MountID {
+	if recordedBoot && recorded.MountID != now.MountID {
 		return IdentityMount
 	}
 	return ""

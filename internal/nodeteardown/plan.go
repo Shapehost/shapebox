@@ -191,8 +191,10 @@ type Identity struct {
 }
 
 // Host binds the plan to one host and DATA filesystem (sameHost fields plus
-// boot and hostname). The mount ID binds only within BootID; FilesystemUUID,
-// DataDevice and DataInode bind in every boot (installer.CompareDataIdentity).
+// boot and hostname). The mount ID and DataDevice bind only within BootID;
+// FilesystemUUID and DataInode bind in every boot
+// (installer.CompareDataIdentity). A Host without FilesystemUUID binds
+// every field in every boot.
 // FilesystemUUID is omitted when empty, so a receipt written before it was
 // recorded keeps its digest.
 type Host struct {

@@ -90,10 +90,15 @@ const (
 	xfsGeometryUUIDAt = 64
 )
 
+// errDataDirectoryChanged: the directory opened for the UUID is not the one
+// whose device and inode were observed.
+var errDataDirectoryChanged = errors.New("data directory changed during observation")
+
 // filesystemUUID returns the XFS superblock UUID (sb_uuid, stored on disk,
 // what blkid and xfs_admin -u show) of the filesystem holding the directory
-// path, which must still be the directory (device, inode) observed. The
-// all-zero UUID is refused.
+// path, which must still be the directory (device, inode) observed: the
+// ioctl runs on the descriptor whose fstat gave that identity. The all-zero
+// UUID is refused.
 func filesystemUUID(path string, device, inode uint64) (string, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
@@ -105,8 +110,17 @@ func filesystemUUID(path string, device, inode uint64) (string, error) {
 		return "", err
 	}
 	if uint64(st.Dev) != device || st.Ino != inode {
-		return "", errors.New("data directory changed during observation")
+		return "", errDataDirectoryChanged
 	}
+	return FilesystemUUIDOf(fd)
+}
+
+// FilesystemUUIDOf returns the XFS superblock UUID of the filesystem that
+// holds the open descriptor fd. A caller that compares the UUID with an
+// object's identity must pass the descriptor it fstat'd for that identity,
+// never one found by path, by-uuid, blkid or a mountinfo scan (INS-43).
+// Any filesystem but XFS answers ENOTTY; the all-zero UUID is refused.
+func FilesystemUUIDOf(fd int) (string, error) {
 	var geometry [xfsFSGeometrySize]byte
 	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), xfsIocFSGeometry, uintptr(unsafe.Pointer(&geometry))); e != 0 {
 		return "", e

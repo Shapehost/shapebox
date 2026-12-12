@@ -63,7 +63,7 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	if serviceinstall.ValidatePlan(ip) != nil {
 		return empty, &Refusal{Reason: RefusalInvalidInstallPlan}
 	}
-	if env.Root == "" || env.Facts == nil || env.Units == nil {
+	if env.Root == "" || env.Facts == nil || env.FilesystemUUID == nil || env.Units == nil {
 		return empty, &Refusal{Reason: RefusalObservationFailed}
 	}
 	fs, err := openFS(env.Root, env.RootUID)
@@ -74,12 +74,10 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	p := &planner{ctx: ctx, env: env, fs: fs, ip: ip, layout: serviceinstall.TeardownLayoutOf(ip), objects: map[string]Object{}, ownJournal: in.ownJournal}
 	fs.owned = map[string]uint32{p.layout.State: env.ServiceUID}
 	data := p.layout.DataDir
-	dataObs, err := fs.lookup(data)
+	dataStat, dataUUID, err := observeData(env, fs, data)
 	if err != nil {
 		return empty, &Refusal{Reason: RefusalUnsafeDataDirectory, Path: data}
 	}
-	dataStat := dataObs.st
-	dataObs.close()
 	if dataStat.Mode&unix.S_IFMT != unix.S_IFDIR || dataStat.Uid != env.RootUID || dataStat.Mode&07777 != 0700 {
 		return empty, &Refusal{Reason: RefusalUnsafeDataDirectory, Path: data}
 	}
@@ -94,9 +92,10 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	if err != nil || !bootIDPattern.MatchString(facts.BootID) || facts.Hostname == "" || len(facts.Hostname) > 253 {
 		return empty, &Refusal{Reason: RefusalObservationFailed, Path: "host"}
 	}
-	host := Host{MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, Hostname: facts.Hostname, DataDir: data, DataDevice: uint64(dataStat.Dev), DataInode: dataStat.Ino, MountID: facts.MountID, FilesystemUUID: facts.FilesystemUUID}
+	host := Host{MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, Hostname: facts.Hostname, DataDir: data, DataDevice: uint64(dataStat.Dev), DataInode: dataStat.Ino, MountID: facts.MountID, FilesystemUUID: dataUUID}
 	// The install plan's snapshot may be of an earlier boot: its mount ID
-	// counts only in that boot (P3 of the R8 drill).
+	// (P3 of the R8 drill) and its DATA device number (INS-43) count only in
+	// that boot.
 	if err = hostRefusal(installer.CompareDataIdentity(ip.Snapshot.DataIdentity(), host.dataIdentity())); err != nil {
 		return empty, err
 	}
