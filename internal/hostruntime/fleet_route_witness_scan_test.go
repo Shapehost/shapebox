@@ -298,7 +298,7 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 func TestRebootRoutePathLiteralsAreListed(t *testing.T) {
 	allowed := map[string]int{
 		// The live route record loop and the owner route's own hash.
-		"reboot_inventory_linux.go inspectRecoveryInventoryPinned": 2,
+		"reboot_inventory_linux.go inspectRecoveryInventoryWithStamp": 2,
 		// routePath's default and the T1 twin and its edge.
 		"reboot_inventory_retired_routes_linux.go routePath":            1,
 		"reboot_inventory_retired_routes_linux.go consumeRetiredRoutes": 2,
