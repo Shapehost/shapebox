@@ -9,8 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-
-	"golang.org/x/sys/unix"
 )
 
 type SnapshotRestoreSpec struct {
@@ -454,12 +452,13 @@ func snapshotRestoreNotStartedAt(network, ws *os.File, id string, existed bool) 
 // user, mode 0600, as the writer creates it, of zero length), and only
 // while the restore wrote nothing after it: no owner workspace below the
 // fleet directory and no reference below the network workspace (SNP-58).
-// Any other route, readable or not, is left to the route read; the check is
+// (0o170000 and 0o100000 are S_IFMT and S_IFREG, the same on Linux and
+// Darwin.) Any other route, readable or not, is left to the route read; the check is
 // an lstat, so a restore with no torn route performs no durable operation
 // here.
 func snapshotRestoreTornRouteAt(network, fleet *os.File, id string) error {
 	st, e := lstatJournalAt(fleet, id+".json")
-	if e != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0o777 != 0o600 || st.Uid != uint32(os.Geteuid()) || st.Size != 0 {
+	if e != nil || st.Mode&0o170000 != 0o100000 || st.Mode&0o777 != 0o600 || st.Uid != uint32(os.Geteuid()) || st.Size != 0 {
 		return nil
 	}
 	if _, e = lstatJournalAt(fleet, id); !os.IsNotExist(e) {
