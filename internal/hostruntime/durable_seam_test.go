@@ -13,7 +13,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Production code must never install the test-only journal seam.
+// Production code must never install the test-only journal seam or the
+// fleet's test-only manager hook.
 func TestHostruntimeDurableSeamIsOnlyInstalledByTests(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -22,6 +23,7 @@ func TestHostruntimeDurableSeamIsOnlyInstalledByTests(t *testing.T) {
 	if len(files) < 100 {
 		t.Fatalf("run from the package directory (found %d files)", len(files))
 	}
+	testOnlyHooks := map[string]bool{"durableHook": true, "fleetManagerHook": true}
 	fset := token.NewFileSet()
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -38,24 +40,24 @@ func TestHostruntimeDurableSeamIsOnlyInstalledByTests(t *testing.T) {
 				targets = a.Lhs
 			case *ast.ValueSpec:
 				for i, id := range a.Names {
-					if id.Name == "durableHook" && i < len(a.Values) {
-						t.Errorf("%s initialises durableHook", fset.Position(a.Pos()))
+					if testOnlyHooks[id.Name] && i < len(a.Values) {
+						t.Errorf("%s initialises %s", fset.Position(a.Pos()), id.Name)
 					}
 				}
 			case *ast.UnaryExpr:
-				if id, ok := a.X.(*ast.Ident); ok && a.Op == token.AND && id.Name == "durableHook" {
-					t.Errorf("%s takes the address of durableHook", fset.Position(a.Pos()))
+				if id, ok := a.X.(*ast.Ident); ok && a.Op == token.AND && testOnlyHooks[id.Name] {
+					t.Errorf("%s takes the address of %s", fset.Position(a.Pos()), id.Name)
 				}
 			}
 			for _, lhs := range targets {
-				if id, ok := lhs.(*ast.Ident); ok && id.Name == "durableHook" {
-					t.Errorf("%s assigns durableHook", fset.Position(n.Pos()))
+				if id, ok := lhs.(*ast.Ident); ok && testOnlyHooks[id.Name] {
+					t.Errorf("%s assigns %s", fset.Position(n.Pos()), id.Name)
 				}
 			}
 			return true
 		})
 	}
-	if durableHook != nil {
+	if durableHook != nil || fleetManagerHook != nil {
 		t.Fatal("seam installed at package initialisation")
 	}
 }

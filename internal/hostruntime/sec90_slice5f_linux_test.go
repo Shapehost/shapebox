@@ -1605,3 +1605,38 @@ func TestSEC90FleetRefusesSymlinkBeneathNetworkWorkspace(t *testing.T) {
 		t.Fatal(bad)
 	}
 }
+
+// SEC-90 slice 5f: a new restore of an owner whose workspace another holder locks
+// (exclusively or shared) once the fleet created it (fleetManagerHook runs
+// after the mkdirat and before the restore's own lock; no Inspect runs on
+// this path) must be busy at the restore's own owner lock without writing
+// restore.json.
+func TestSEC90Slice5fRestoreOwnLockIsTheOwnerWorkspace(t *testing.T) {
+	for _, how := range []int{unix.LOCK_EX, unix.LOCK_SH} {
+		x := newSEC90Fleet(t, sec90FleetNone, false)
+		var held *os.File
+		fleetManagerHook = func(ctx context.Context, p Profile) (*PersistentManager, error) {
+			f, err := os.Open(p.Workspace)
+			if err != nil {
+				return nil, err
+			}
+			if err = unix.Flock(int(f.Fd()), how|unix.LOCK_NB); err != nil {
+				f.Close()
+				return nil, err
+			}
+			held = f
+			return sec90FleetManager(ctx, p)
+		}
+		err := x.restore()
+		if held == nil {
+			t.Fatalf("lock %d: the manager hook did not run: %v", how, err)
+		}
+		held.Close()
+		if !errors.Is(err, ErrBusy) {
+			t.Fatalf("lock %d: a restore of a locked owner workspace: %v, want ErrBusy", how, err)
+		}
+		if _, err := os.Lstat(x.marker(restoreMarkerName)); !os.IsNotExist(err) {
+			t.Fatalf("lock %d: a restore of a locked owner wrote restore.json: %v", how, err)
+		}
+	}
+}
