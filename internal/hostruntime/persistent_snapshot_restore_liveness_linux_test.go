@@ -512,4 +512,3 @@ func TestSnapshotRestoreNotStartedRefusesAnUnreadableReferenceJournal(t *testing
 	snp58Absent(t, filepath.Join(other, x.id()+".json"), "references-symlink")
 	snp58Absent(t, x.marker(restoreMarkerName), "references-symlink")
 }
-
