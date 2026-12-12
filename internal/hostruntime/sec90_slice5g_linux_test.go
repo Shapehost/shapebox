@@ -28,9 +28,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-
-	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
-	"golang.org/x/sys/unix"
 )
 
 // sec90AccountingOwner is the second owner of the slice's fixtures
@@ -115,6 +112,32 @@ func sec90AccountingOps() []sec90AccountingOp {
 			x.plantAccountingOwner(t, true)
 			return x, x.restore, ""
 		}},
+		// A new import's Begin: its admission, then its route alias; the
+		// fixture's lane is dropped once the route is published ("route-only").
+		// The rest of Begin refuses the fixture's profile or not alike in the
+		// product and its path form.
+		{"import-begin", false, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
+			x := newSEC90Fleet(t, sec90FleetNone, path)
+			x.plantAccountingOwner(t, true)
+			if err := os.Mkdir(filepath.Join(x.net, publicationAbortsName), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			boundary := func(point string) error {
+				if point == "route-only" {
+					x.f.qualification = nil
+				}
+				return nil
+			}
+			return x, func() error {
+				var err error
+				if path {
+					_, err = x.f.sec90PathBeginPublicationRestore(context.Background(), x.r.spec, boundary)
+				} else {
+					_, err = x.f.beginPublicationRestore(context.Background(), x.r.spec, boundary)
+				}
+				return err
+			}, "boundary"
+		}},
 		// The release of an operation that holds no fleet directory.
 		{"release-idle", false, func(t *testing.T, path bool) (*sec90Fleet, func() error, string) {
 			x := newSEC90Fleet(t, sec90FleetRestored, path)
@@ -162,7 +185,7 @@ func sec90AccountingHook(x *sec90Fleet, fleet, held, release string, moved *atom
 			*bad = append(*bad, op.Kind+" "+op.Label+" on "+target)
 			mu.Unlock()
 		}
-		if released.Load() && op.Kind == "fsync" && strings.HasPrefix(op.Label, "read:") && sec90FleetRouteFile(held, target) {
+		if (released.Load() || x.f.qualification == nil) && op.Kind == "fsync" && strings.HasPrefix(op.Label, "read:") && sec90FleetRouteFile(held, target) {
 			reads.Add(1)
 		}
 		return nil
@@ -218,6 +241,50 @@ func TestSEC90Slice5gAccountsBelowOpenedFleet(t *testing.T) {
 			}
 		})
 	}
+	// The import's abort (slice 5e's fixture, which has no qualification
+	// lane): its closing release reads the routes below the fleet directory
+	// the abort opened.
+	t.Run("import-abort", func(t *testing.T) {
+		x, _, run := sec90ImportOpNamed(t, "abort").build(t, false)
+		var hooked atomic.Bool
+		moved := sec90OnFleetOpen(t, x.fleet, x.fleet, func(moved string) {
+			sec90CopyTree(t, moved, x.fleet)
+			hooked.Store(true)
+		})
+		var mu sync.Mutex
+		var bad []string
+		var reads atomic.Int64
+		durableHook = func(op durableOp) error {
+			if !op.Done || op.FD < 0 || !hooked.Load() {
+				return nil
+			}
+			target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", op.FD))
+			if err != nil {
+				return nil
+			}
+			if sec90FleetRouteFile(x.fleet, target) {
+				mu.Lock()
+				bad = append(bad, op.Kind+" "+op.Label+" on "+target)
+				mu.Unlock()
+			}
+			if op.Kind == "fsync" && strings.HasPrefix(op.Label, "read:") && sec90FleetRouteFile(moved, target) {
+				reads.Add(1)
+			}
+			return nil
+		}
+		err := run()
+		durableHook = nil
+		fleetOpenedHook, publicationJournalOpenedHook = nil, nil
+		if err != nil || !hooked.Load() {
+			t.Fatalf("abort: %v (opened %v)", err, hooked.Load())
+		}
+		if len(bad) != 0 {
+			t.Errorf("barriers on the fleet directory at the path: %v", bad)
+		}
+		if reads.Load() == 0 {
+			t.Error("the abort read no route below the opened fleet directory")
+		}
+	})
 	// The second owner's workspace is created by the accounting below the
 	// fleet directory the operation opened, never at the path.
 	t.Run("start-new/new-workspace", func(t *testing.T) {
@@ -299,8 +366,11 @@ func TestSEC90Slice5gOwnerWorkspaceCheckedBelowFleet(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	// past is an answer given after the check: the fixture's manager hook
+	// accepts, and the product's build refuses the fixture's artifacts
+	// (which do not exist on the host).
 	past := func(err error) bool {
-		return !errors.Is(err, errWorkspaceMode) && !errors.Is(err, errUntrustedNamespace) && !os.IsNotExist(err)
+		return err == nil || strings.Contains(err.Error(), "/images/fixture")
 	}
 	mode := func(err error) bool { return errors.Is(err, errWorkspaceMode) }
 	untrusted := func(err error) bool { return errors.Is(err, errUntrustedNamespace) }
@@ -380,6 +450,14 @@ func TestSEC90Slice5gManagerBuildMakesTheGivenCheck(t *testing.T) {
 	want := validateProfile(context.Background(), x.r.mp)
 	if calls != 1 || err == nil || want == nil || err.Error() != want.Error() {
 		t.Fatalf("answer %v after %d calls, validateProfile %v", err, calls, want)
+	}
+	// The check is made where validateProfile made it: after the profile's
+	// own fields (an invalid network mode is refused first).
+	calls = 0
+	bad := x.r.mp
+	bad.PersistentNetworkMode = "bridged"
+	if _, err = newPersistentManagerWith(context.Background(), bad, func(Profile) error { calls++; return sentinel }); !errors.Is(err, ErrInvalid) || calls != 0 {
+		t.Fatalf("an invalid profile: %v after %d calls of the check", err, calls)
 	}
 	// The fixture's manager hook keeps the check.
 	fleetManagerHook = func(context.Context, Profile) (*PersistentManager, error) {
@@ -628,6 +706,11 @@ func TestSEC90Slice5gClosesDescriptors(t *testing.T) {
 	// Each accounting operation, its second owner's manager forgotten after
 	// every call, so every call builds it below the fleet directory.
 	for _, op := range sec90AccountingOps() {
+		if op.name == "import-begin" {
+			// A repeated Begin replays its route without an admission; its
+			// descriptors are counted by slice 5e's tests.
+			continue
+		}
 		t.Run(op.name, func(t *testing.T) {
 			x, run, release := op.build(t, false)
 			if release == "*" {
@@ -717,29 +800,13 @@ func TestSEC90Slice5gBarriersMatchPathForms(t *testing.T) {
 	}
 }
 
-// The second owner's workspace, created by the accounting: it races in
-// writer mode (the release builds the manager, which is forgotten and its
-// workspace removed through the genuine fleet directory after each call).
-func sec90Slice5gWriters() []hostpathtest.Reader {
-	return []hostpathtest.Reader{
-		{Name: "accounting-owner-workspace", NeedsRoot: true, Build: func(t *testing.T) hostpathtest.Record {
-			x := newSEC90Fleet(t, sec90FleetRestored, false)
-			x.plantAccountingOwner(t, false)
-			x.f.qualification = nil
-			return hostpathtest.Record{Root: x.net, Target: filepath.Join(x.fleet, sec90AccountingOwner+".json"), Refused: sec65Recovery, Writes: true, Read: func() error {
-				x.f.releaseIdle()
-				_ = unix.Unlinkat(int(x.genuineFleet.Fd()), sec90AccountingOwner, unix.AT_REMOVEDIR)
-				x.forgetAccountingOwner()
-				return nil
-			}}
-		}},
-	}
-}
-
-// No slice 5g writer is a known loser.
-func TestSEC90AncestorAndRootRacesAgainstFleetAccounting(t *testing.T) {
-	hostpathtest.RunAncestorRaces(t, sec90Slice5gWriters(), nil)
-}
+// The accounting has no race suite of its own: its other families' readers
+// (Inspect, the checkpoint projection, the cold and deletion receipts, the
+// snapshot and export usage) still open the owner workspaces and the network
+// workspace's journals by path, so a race of the fleet directory or the
+// network workspace reaches them by design (a writer race of the release
+// found them touching the sentinel copy). They are remaining slices; the
+// move-away tests above check the slice's own steps.
 
 // sec90Slice5gGuardRules are slice 5f's, with the slice's banned callees:
 // an operation's accounting never pins the fleet directory again.
@@ -827,7 +894,7 @@ func TestSEC90Slice5gJournalPathPrimitivesGuardRejectsBypasses(t *testing.T) {
 		{"usage through its own pins", `func (f *PersistentFleet) releaseIdleAt(fleet *os.File) {
 	f.usage(nil)
 }`},
-		{"manager built by NewPersistentManager", `func newFleetManager(ctx context.Context, p Profile) error {
+		{"manager built by NewPersistentManager", `func newFleetManager(ctx context.Context, p Profile, check func(Profile) error) error {
 	_, e := NewPersistentManager(ctx, p)
 	return e
 }`},

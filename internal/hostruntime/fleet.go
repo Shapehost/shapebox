@@ -365,6 +365,7 @@ func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manag
 	resources.DiskMiB += snapshots + exports + checkpointDisk
 	return int64(len(active)), int64(len(retained)), resources, nil
 }
+
 // admission is the admission of an operation that holds no fleet directory:
 // each manager it builds pins the fleet directory of its own.
 func (f *PersistentFleet) admission(entries map[string]fleetEntry, owner string, newOwner bool, shapes ...*runtimeprofile.Shape) error {
@@ -446,6 +447,7 @@ func (f *PersistentFleet) acquireRuntime() error {
 	f.runtimeLock = lock
 	return nil
 }
+
 // releaseIdle releases the runtime lock when no owner is active, for the
 // operations that hold no fleet directory: the routes are read and the
 // managers built below one pin of the fleet directory of its own.

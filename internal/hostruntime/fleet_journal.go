@@ -304,12 +304,12 @@ var fleetManagerHook func(context.Context, Profile) (*PersistentManager, error)
 // newFleetManager is NewPersistentManager with the given check of the owner
 // workspace (newPersistentManagerWith), or, when a test set fleetManagerHook,
 // that check and then the hook.
-func newFleetManager(ctx context.Context, p Profile, workspace func(Profile) error) (*PersistentManager, error) {
+func newFleetManager(ctx context.Context, p Profile, check func(Profile) error) (*PersistentManager, error) {
 	if fleetManagerHook != nil {
-		if e := workspace(p); e != nil {
+		if e := check(p); e != nil {
 			return nil, e
 		}
 		return fleetManagerHook(ctx, p)
 	}
-	return newPersistentManagerWith(ctx, p, workspace)
+	return newPersistentManagerWith(ctx, p, check)
 }
