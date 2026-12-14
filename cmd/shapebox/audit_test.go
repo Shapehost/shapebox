@@ -69,3 +69,13 @@ func TestAuditReceiptOffline(t *testing.T) {
 		reject(args)
 	}
 }
+
+func TestAuditRetentionUsage(t *testing.T) {
+	for _, args := range [][]string{nil, {"--database-url-file", "/unused", "--allow-writer"}, {"--database-url-file", "/unused", "--from-seq", "2"}, {"--database-url-file", "/unused", "--timeout", "0s"}} {
+		var out bytes.Buffer
+		err := run(append([]string{"audit", "check-retention"}, args...), &out)
+		if err == nil || !strings.HasPrefix(err.Error(), "usage: shapebox audit check-retention") || out.Len() != 0 {
+			t.Fatal(args, err)
+		}
+	}
+}

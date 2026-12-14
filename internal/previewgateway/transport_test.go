@@ -37,7 +37,10 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 			defer c.CloseNow()
 			kind, data, e := c.Read(r.Context())
 			if e == nil {
-				c.Write(r.Context(), kind, data)
+				if c.Write(ctx, kind, data) == nil {
+					// Keep the guest open until the client ends the stream.
+					_, _, _ = c.Read(ctx)
+				}
 			}
 			return
 		}
@@ -127,10 +130,28 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 	g.ctx = ctx
 	g.broker = broker
 	f.a = machines.PreviewAttachment{Identity: guestpreview.Identity{Runtime: guestpreview.Runtime{ProjectID: strings.Repeat("a", 32), MachineID: strings.Repeat("b", 32), AssignmentID: strings.Repeat("c", 32), StartOperationID: strings.Repeat("d", 32), StartCommandSHA256: strings.Repeat("e", 64), NodeID: "node-a", NodeGenerationSHA256: strings.Repeat("f", 64), MachineGeneration: 1, AssignmentEpoch: 1}, Target: guestpreview.Target{Port: 8080, Protocol: guestpreview.ProtocolHTTP}, Epochs: guestpreview.Epochs{GuestBootID: "11111111-1111-1111-1111-111111111111", AgentEpoch: strings.Repeat("a", 32)}, RouteID: strings.Repeat("b", 32), AttachmentID: strings.Repeat("c", 32)}, ExpiresAt: time.Now().UTC().Add(30 * time.Second)}
+	finished := make(chan string, 4)
+	waitReleased := func(path string) {
+		t.Helper()
+		// Reading the final HTTP byte can precede the broker close
+		// acknowledgement and deferred slot release in ServeHTTP.
+		select {
+		case got := <-finished:
+			if got != path {
+				t.Fatalf("finished %q, want %q", got, path)
+			}
+		case <-ctx.Done():
+			t.Fatalf("waiting for %s cleanup: %v", path, ctx.Err())
+		}
+		if slots, users, projects := g.slots.InUse(); slots != 0 || users != 0 || projects != 0 {
+			t.Fatal("finished handler retained capacity", path, slots, users, projects)
+		}
+	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = host
 		r.TLS.ServerName = host
 		g.ServeHTTP(w, r)
+		finished <- r.URL.Path
 	}))
 	defer server.Close()
 	client := server.Client()
@@ -156,6 +177,7 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 		}
 		body, e := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		waitReleased(path)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -197,6 +219,8 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 	if slots, users, projects := g.slots.InUse(); slots != 1 || users != 1 || projects != 1 {
 		t.Fatal("open stream holds no slot", slots, users, projects)
 	}
+	conn.CloseNow()
+	waitReleased("/ws")
 }
 func TestAggregateBudgetAndCloseJoin(t *testing.T) {
 	a, b := net.Pipe()

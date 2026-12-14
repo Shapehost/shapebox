@@ -207,6 +207,10 @@ SELECT EXISTS (
 // REPEATABLE READ snapshot, so concurrent appends do not move the head under
 // it. It refuses a role that can write the audit tables unless allowWriter.
 func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool) (Receipt, error) {
+	return verifyDatabase(ctx, db, fromSeq, allowWriter, nil)
+}
+
+func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool, retention *RetentionReport) (Receipt, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Receipt{}, err
@@ -236,6 +240,15 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 	if err = tx.QueryRowContext(ctx, `SELECT seq,row_hash FROM `+t.head).Scan(&headSeq, &headHash); err != nil {
 		return Receipt{}, err
 	}
+	if retention != nil {
+		// Read the writer's clock after the repeatable-read snapshot was
+		// established so a concurrent append cannot appear future-dated.
+		if err = tx.QueryRowContext(ctx, `SELECT pg_catalog.clock_timestamp()`).Scan(&retention.CheckedAt); err != nil {
+			return Receipt{}, err
+		}
+		retention.CheckedAt = retention.CheckedAt.UTC()
+		retention.Cutoff = retention.CheckedAt.Add(-eventRetention)
+	}
 	v := NewVerifier(fromSeq)
 	after := max(fromSeq, 1) - 1
 	for !v.Failed() {
@@ -251,6 +264,9 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 				return Receipt{}, err
 			}
 			v.Add(r)
+			if retention != nil {
+				retention.observe(r.OccurredAt)
+			}
 			after = r.Seq
 			n++
 		}
