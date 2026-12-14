@@ -23,12 +23,13 @@ func (r QualificationReserve) Valid() bool {
 }
 
 type qualificationLane struct {
-	profile  Profile
-	reserve  QualificationReserve
-	blocked  bool
-	done     chan struct{}
-	capacity func(string, int64, int64) error
-	residue  func(context.Context, Profile) error
+	profile   Profile
+	reserve   QualificationReserve
+	blocked   bool
+	blockedAt string // fixed diagnostic labels only, guarded by f.mu
+	done      chan struct{}
+	capacity  func(string, int64, int64) error
+	residue   func(context.Context, Profile) error
 	// retention counts the retention prunes' outcomes (guarded by f.mu).
 	retention qualificationRetentionState
 	// probeRetryReport receives the smoke's allow-probe retry decisions
@@ -116,7 +117,8 @@ func (f *PersistentFleet) EnableQualificationLane(reserve QualificationReserve) 
 	f.qualification = lane
 	// Uncertain lane history blocks starts/qualification, but startup deliberately
 	// succeeds so the owner can still inspect/stop/delete existing tenant guests.
-	lane.blocked = lane.clean(f.ctx) != nil
+	check, err := lane.clean(f.ctx)
+	lane.recordCheck("startup", check, err)
 	return p, nil
 }
 func qualificationArtifactsFit(p Profile, diskMiB int64) error {
@@ -144,10 +146,10 @@ func (f *PersistentFleet) qualificationResourceCapacity(memoryMiB, diskMiB int64
 		}
 		if f.qualification.done == nil {
 			ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
-			e := f.qualification.clean(ctx)
+			check, e := f.qualification.clean(ctx)
 			cancel()
 			if e != nil {
-				f.qualification.blocked = true
+				f.qualification.recordCheck("admission", check, e)
 				return e
 			}
 		}
@@ -262,7 +264,7 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 	runCtx, cancel := context.WithCancel(withAllowProbeRetryReport(ctx, probeRetryReport))
 	stop := context.AfterFunc(f.ctx, cancel)
 	var receipt Receipt
-	runErr := lane.clean(runCtx)
+	_, runErr := lane.clean(runCtx)
 	if runErr == nil {
 		receipt, runErr = execute(runCtx, p, id, policy)
 	}
@@ -359,25 +361,45 @@ func (f *PersistentFleet) fenceQualification(ctx context.Context, id string, exe
 }
 func (f *PersistentFleet) finishQualification(p Profile, lane *qualificationLane, done chan struct{}) error {
 	cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	journalErr := lane.clean(cleanCtx)
+	check, journalErr := lane.clean(cleanCtx)
 	cleanCancel()
 	f.mu.Lock()
-	lane.blocked = journalErr != nil
+	lane.recordCheck("finish", check, journalErr)
 	lane.done = nil
 	close(done)
 	f.mu.Unlock()
 	return journalErr
 }
 
-func (l *qualificationLane) clean(ctx context.Context) error {
+// Only the checks that already fence admission call recordCheck. Never retain
+// the underlying error for shutdown logging: it can include paths or IDs.
+func (l *qualificationLane) recordCheck(phase, check string, err error) {
+	l.blocked = err != nil
+	l.blockedAt = ""
+	if err == nil {
+		return
+	}
+	class := "error"
+	switch {
+	case errors.Is(err, ErrRecoveryRequired):
+		class = "recovery"
+	case errors.Is(err, context.DeadlineExceeded):
+		class = "deadline"
+	case errors.Is(err, context.Canceled):
+		class = "canceled"
+	}
+	l.blockedAt = phase + " " + check + " " + class
+}
+
+func (l *qualificationLane) clean(ctx context.Context) (string, error) {
 	if e := laneJournalClean(ctx, l.profile); e != nil {
-		return e
+		return "journal", e
 	}
 	check := qualificationIdleResidue
 	if l.residue != nil {
 		check = l.residue
 	}
-	return check(ctx, l.profile)
+	return "residue", check(ctx, l.profile)
 }
 
 func qualificationConfigurationFits(p Profile, limits FleetLimits, reserve QualificationReserve, cpus int64) bool {

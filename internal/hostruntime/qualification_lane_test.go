@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -92,7 +93,7 @@ func TestQualificationUnfinishedJournalBlocksStartButKeepsCleanupAvailable(t *te
 	dir := filepath.Join(p.Workspace, "operations")
 	os.Mkdir(dir, 0700)
 	writeExclusive(dir, testID+".intent.json", intent{OperationID: testID, ProfileSHA256: profileHash(p), GenerationSHA256: strings.Repeat("a", 64), StartedAt: time.Now()})
-	if e := f.qualification.clean(context.Background()); !errors.Is(e, ErrRecoveryRequired) {
+	if _, e := f.qualification.clean(context.Background()); !errors.Is(e, ErrRecoveryRequired) {
 		t.Fatal("orphan intent accepted", e)
 	}
 	f.qualification.blocked = true
@@ -268,6 +269,96 @@ func TestQualificationInventoryDoesNotRelaxSetupNamespaceChecks(t *testing.T) {
 			if _, e = candidate.preflight(ctx, map[string]poolEntry{}, owner); !errors.Is(e, ErrRecoveryRequired) {
 				t.Fatal("setup candidate residue accepted", e)
 			}
+		})
+	}
+}
+
+// A shutdown diagnostic must neither expose the original error nor change the
+// recovery fence. Use private lease directories instead of the host identity lock.
+func TestQualificationCloseDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name, diagnostic string
+	}{
+		{"canceled", "qualification blocked (admission residue canceled)"},
+		{"deadline", "qualification blocked (admission residue deadline)"},
+		{"journal", "qualification blocked (admission journal recovery)"},
+		{"residue", "qualification blocked (finish residue recovery)"},
+		{"other", "qualification blocked (finish residue error)"},
+		{"wait", "qualification close wait deadline"},
+		{"clean", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := laneTestFleet(t)
+				lane := f.qualification
+				identity := t.TempDir()
+				for slot, dir := range map[**os.File]string{&f.lock: f.dir, &f.identityLock: identity} {
+					lease, err := persistentLock(dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					*slot = lease
+					t.Cleanup(func() {
+						if *slot != nil {
+							(*slot).Close()
+						}
+					})
+				}
+				switch tc.name {
+				case "canceled", "deadline", "journal":
+					want := ErrRecoveryRequired
+					if tc.name == "journal" {
+						if err := os.Mkdir(filepath.Join(lane.profile.Workspace, "operations"), 0700); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						want = context.DeadlineExceeded
+						if tc.name == "canceled" {
+							want = context.Canceled
+							f.cancel()
+						}
+						lane.residue = func(ctx context.Context, _ Profile) error {
+							<-ctx.Done()
+							return ctx.Err()
+						}
+					}
+					if err := f.qualificationCapacity(0, 0); !errors.Is(err, want) {
+						t.Fatalf("admission returned %v, want %v", err, want)
+					}
+				case "residue", "other", "clean":
+					var cause error
+					if tc.name != "clean" {
+						cause = errors.New("/private/operation/" + testID)
+						if tc.name == "residue" {
+							cause = errors.Join(cause, ErrRecoveryRequired)
+						}
+					}
+					lane.residue = func(context.Context, Profile) error { return cause }
+					lane.done = make(chan struct{})
+					if err := f.finishQualification(lane.profile, lane, lane.done); err != cause {
+						t.Fatalf("finish error changed: %v", err)
+					}
+				case "wait":
+					lane.done = make(chan struct{})
+				}
+				err := f.Close()
+				if tc.diagnostic == "" {
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else if !errors.Is(err, ErrRecoveryRequired) || err.Error() != tc.diagnostic+": "+ErrRecoveryRequired.Error() {
+					t.Fatalf("unexpected shutdown error: %v", err)
+				}
+				for _, dir := range []string{f.p.Workspace, f.dir, identity} {
+					lease, lockErr := persistentLock(dir)
+					if lease != nil {
+						lease.Close()
+					}
+					if err == nil && lockErr != nil || err != nil && !errors.Is(lockErr, ErrBusy) {
+						t.Fatalf("close=%v, reacquire %s: %v", err, dir, lockErr)
+					}
+				}
+			})
 		})
 	}
 }
