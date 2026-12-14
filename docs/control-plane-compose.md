@@ -1,10 +1,12 @@
 # Development control-plane container and Compose
 
-Native ARM64 development Compose passed [administrator form entry](reports/s10-browser-compose-2026-12-14.md),
+Development Compose passed on native [AMD64](reports/s10-amd64-compose-2026-12-14.md)
+and [ARM64](reports/s10-compose-arm64-2026-12-14.md). Both targets passed
+[administrator form entry](reports/s10-browser-compose-2026-12-14.md),
 [certificate reload](reports/s10-dashboard-renewal-2026-12-14.md) and
-[restart persistence](reports/s10-compose-arm64-2026-12-14.md).
+session and project persistence across service recreation.
 The [original validation](reports/m1-control-plane-compose-2026-11-14.md)
-used a cookie handoff. Native AMD64, production trust and high availability
+used a cookie handoff. Production trust and high availability
 remain unqualified. The [beta distribution](supported-versions.md#beta-release-policy) ships the control plane and node agent together in a signed archive. Compose remains development-only.
 
 The bundle runs the explicitly selected native-target control plane as UID/GID 61003 using the scratch image's control-plane and shapebox executables. PostgreSQL 16 has no host-published port and is reachable only through the internal backend network. Only the control plane also joins a normal frontend bridge so Docker can publish its loopback HTTPS port; this provides ordinary development control-plane outbound networking and is not full network isolation. The dashboard listens on 0.0.0.0:8443 inside its container while Compose publishes only 127.0.0.1:8443, with external origin `https://localhost:8443`.
@@ -73,7 +75,14 @@ Verify and explicitly trust the development certificate for the intended local t
 
 `docker compose -f packaging/compose.yaml down` stops this project while retaining named data volumes. Adding `--volumes` is destructive and removes this project's database/configuration/secret volumes; use it only for an explicitly disposable installation after verifying the project identity and required data retention. No generic Docker prune or host directory chown is part of this procedure.
 
-The YAML fixes development CPU/memory limits (control plane and PostgreSQL each 512 MiB/one CPU). Loopback HTTPS publishing, initialization, API authentication, browser rendering and persistence passed in the bounded native ARM64 qualification; this does not qualify every platform or deployment. No container registry publication is performed by this workflow.
+The YAML limits the control plane and PostgreSQL to 512 MiB and one CPU each.
+The native AMD64 and ARM64 runs verified those limits, loopback HTTPS
+publishing, initialization and API authentication. A separate AMD64
+[R8 Compose check](reports/s10-amd64-compose-2026-12-14.md) found no legacy
+names in the rendered configuration or logs. It confirmed the database
+and user were both `shapebox`, received HTTP 200 from `/healthz` and left
+no project containers, networks or volumes after teardown. These results
+cover the tested development images only. The workflow publishes no images.
 
 ## Development Go memory targets
 
@@ -92,4 +101,9 @@ docker compose -f packaging/compose.yaml --profile tools run --rm --no-deps rene
 docker compose -f packaging/compose.yaml cp control-plane:/run/shapebox/tls.crt /ABSOLUTE/PRIVATE/shapebox-setup/renewed.crt
 ```
 
-Verify the new certificate through the trusted local Docker host and refresh the development client's trust. Restart the control plane with `docker compose -f packaging/compose.yaml restart --no-deps control-plane`. Verify HTTPS with the renewed certificate before removing the old trust entry. A failed renewal requires inspecting the existing volume and certificate pair. Do not initialize the volumes again. The [native ARM64 drill](reports/s10-dashboard-renewal-2026-12-14.md) verified the in-place dashboard restart and then recreated both services on retained volumes. Native amd64 remains open.
+Verify the new certificate through the trusted local Docker host and refresh the development client's trust. Restart the control plane with `docker compose -f packaging/compose.yaml restart --no-deps control-plane`. Verify HTTPS with the renewed certificate before removing the old trust entry. A failed renewal requires inspecting the existing volume and certificate pair. Do not initialize the volumes again.
+
+The [ARM64](reports/s10-dashboard-renewal-2026-12-14.md) and
+[AMD64](reports/s10-amd64-compose-2026-12-14.md) drills verified the
+renewed certificate after restarting only the dashboard and again after
+recreating both services on retained volumes.

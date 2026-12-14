@@ -1,5 +1,9 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**14 December 2026** · [The Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14.md)
+confirmed the helper readiness fix. Step 5 failed during qualification
+after enrollment. No workload ran.
+
 **13 December 2026** · [The fourth drill](../reports/r8-fresh-install-drill-2026-12-13.md)
 passed the R8 install through revocation on `eb20ab604`. The report also
 covers a separate post-resume snapshot failure outside the R8 steps.
