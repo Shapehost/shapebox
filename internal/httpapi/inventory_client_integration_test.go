@@ -26,6 +26,11 @@ func TestInventoryClientEmptyContinuationDuringDeletion(t *testing.T) {
 // Set SHAPEBOX_INVENTORY_CLI to the absolute path of a built cmd/shapebox
 // to exercise flag parsing, saved sessions and the formatter across processes.
 func TestInventoryCLIEmptyContinuationDuringDeletion(t *testing.T) {
+	checkInventoryContinuation(t, inventoryCLIPath(t))
+}
+
+func inventoryCLIPath(t *testing.T) string {
+	t.Helper()
 	bin := os.Getenv("SHAPEBOX_INVENTORY_CLI")
 	if bin == "" {
 		t.Skip("set SHAPEBOX_INVENTORY_CLI to a built shapebox executable")
@@ -33,7 +38,7 @@ func TestInventoryCLIEmptyContinuationDuringDeletion(t *testing.T) {
 	if !filepath.IsAbs(bin) || filepath.Clean(bin) != bin {
 		t.Fatal("SHAPEBOX_INVENTORY_CLI must be a clean absolute path")
 	}
-	checkInventoryContinuation(t, bin)
+	return bin
 }
 
 func checkInventoryContinuation(t *testing.T, bin string) {
@@ -83,21 +88,7 @@ func checkInventoryContinuation(t *testing.T, bin string) {
 		t.Fatal(err)
 	}
 	get := compatibilityGet(t, f)
-	run := func(action string, flags ...string) []byte {
-		t.Helper()
-		args := []string{"user", action, "--origin", f.server.URL, "--dev-loopback", "--state-dir", filepath.Join(root, "cli")}
-		cmd := exec.CommandContext(f.ctx, bin, append(args, flags...)...)
-		cmd.Dir = root
-		cmd.Env = []string{"HOME=" + root}
-		if action == "login" {
-			cmd.Stdin = strings.NewReader("long HTTP events password\n")
-		}
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("user %s: %v", action, err)
-		}
-		return out
-	}
+	run := inventoryCLI(t, f, bin, root)
 	checkCLI := func(api []byte, flags ...string) {
 		t.Helper()
 		out := run("machines", append([]string{"--project", f.project}, flags...)...)
@@ -183,5 +174,24 @@ func checkInventoryContinuation(t *testing.T, bin string) {
 	}
 	if err := c.Logout(f.ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func inventoryCLI(t *testing.T, f *eventFixture, bin, root string) func(string, ...string) []byte {
+	t.Helper()
+	return func(action string, flags ...string) []byte {
+		t.Helper()
+		args := []string{"user", action, "--origin", f.server.URL, "--dev-loopback", "--state-dir", filepath.Join(root, "cli")}
+		cmd := exec.CommandContext(f.ctx, bin, append(args, flags...)...)
+		cmd.Dir = root
+		cmd.Env = []string{"HOME=" + root}
+		if action == "login" {
+			cmd.Stdin = strings.NewReader("long HTTP events password\n")
+		}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("user %s: %v", action, err)
+		}
+		return out
 	}
 }

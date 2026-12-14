@@ -379,6 +379,26 @@ Inspect the private `result.json` for the following evidence.
 The installed drill requires a reviewed runner pin from the merged revision.
 Historical receipts cannot establish the added checks.
 
+A local contract test replays the CLI responses for all four operations through
+the Python lifecycle checks, including the implicit stop during deletion.
+It uses the loopback HTTP API, synthetic node reports and a disposable
+PostgreSQL 16 database. It does not exercise a guest, browser or package install.
+From the repository root, with Python 3 available and `SHAPEBOX_TEST_DATABASE_URL`
+set to the disposable database, run the following in a subshell.
+
+```sh
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  go build -o "$work/shapebox" ./cmd/shapebox
+  SHAPEBOX_INVENTORY_CLI="$work/shapebox" go test -tags integration -count=1 -v \
+    -run '^TestPersistentWorkflowLifecycleContract$' ./internal/httpapi
+)
+```
+
+Require the named test to pass. A missing database or executable setting skips it.
+
 Failures retain the private result and CLI request journals, with the failed
 stage and exception category. There is **no automatic failure deletion or rerun**.
 A lost create may have admitted a machine even without a returned machine ID;
