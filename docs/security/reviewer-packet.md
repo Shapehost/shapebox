@@ -189,7 +189,7 @@ site separately for each deployment that enables previews.
 | K5 Fenced restore key disposition | OPS-05 Q5, Q5a, Q5b | `docs/decisions-brief.md:208` |
 | K6 K7 successor key in beta | OPS-05 Q8 | `docs/decisions-brief.md:213` |
 | K7 Anti-rollback policy | REL-05 Q1–Q6 | `docs/decisions-brief.md:219` |
-| K8 Audit log security design | SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12 | `docs/decisions-brief.md:227` |
+| K8 Audit log security design ([Q3b scope confirmed on 14 December 2026](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)) | SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12 | `docs/decisions-brief.md:227` |
 | S1 Object store contract | D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1 | `docs/decisions-brief.md:242` |
 | S5 Damaged checkpoint security questions (decided 2026-12-05/06) | CKP-10 Q3, Q5, Q6, Q8 | `docs/decisions-brief.md:258` |
 | N1 Guest egress model | SEC-06, SEC-25 | `docs/decisions-brief.md:283` |

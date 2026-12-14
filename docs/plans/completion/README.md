@@ -171,7 +171,7 @@ Use the [window plan](../../lab-evidence-plan.md), [current hardware assessment]
 | Second compute host | Confirm an independent physical failure domain, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
 | Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
 | Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |
-| Release and governance | Confirm measured D-06 objectives, remaining legal retention decision, branch protection evidence and human security review. Track egress and encryption requirements before wider release. |
+| Release and governance | Confirm measured D-06 objectives, enforcement of [audit retention](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion), branch protection evidence and human security review. Track egress and encryption requirements before wider release. |
 
 **Time planning.** Use actual throughput after the first two review batches for forecasts. Re-estimate when candidate or hardware changes. Do not set a completion date until an independent host, Android capacity and uninterrupted testing windows are available. Use the runbook durations as preliminary estimates.
 

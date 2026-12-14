@@ -675,11 +675,12 @@ them.
     50,000 events per day: about 30 MiB per day, about 11 GiB per year.
   - The lab02 database volume has headroom for that. Slice S6 adds a capacity line to the
     capacity evidence doc.
-- **Layout.** `audit_events` is range-partitioned by `seq`, one partition per million rows,
+- **Proposed layout.** Range-partition `audit_events` by `seq`, one partition per million rows,
   so a prune is a partition drop, not a long `DELETE`.
-- **Retention.** **HUMAN** (Q3). Proposal: 400 days for `audit_events` (a year plus a
-  quarter, for annual review), 90 days for the side table. A prune is the `audit.prune`
-  action:
+- **Retention (Q3).** The owner chose 400 days from each event's `occurred_at`
+  and a separate 90-day period for the proposed side table. S6 must handle
+  partitions that span the cutoff. Waiting for a million rows could keep
+  older events past their deadline. The proposed `audit.prune` action would
   1. choose the boundary `B`, the first `seq` of the oldest partition that is kept, so whole
      partitions below it are dropped;
   2. force a checkpoint at `B-1`, the **last removed row**, and export it. That checkpoint's
@@ -719,9 +720,14 @@ them.
   the side-table rows exist. The §4.2 suppression key uses an unsalted in-memory digest that
   is never stored. The product has no user-erasure path today (§1.2). When one is
   added, it deletes the side-table rows for that user. The chain needs no change.
-- **Tenant data deletion** (project or machine deletion) does not delete audit events. The
-  events reference IDs only, and the security-logging purpose survives the tenant's data.
-  Whether that holds under the operator's legal basis is **HUMAN** (Q3b).
+- **Account deletion (Q3b).** On 14 December 2026 the owner confirmed legal
+  approval to retain pseudonymous audit events after account deletion for
+  up to 400 days from each event. For example, an event already 390 days
+  old has ten days left. Neither deletion nor restore resets its age.
+  Pseudonymous IDs can still be linkable. This decision covers no direct
+  identifiers, side-table values, raw logs, backups or other data. It grants
+  no separate approval for project or machine deletion. Operators must assess
+  their own deployments.
 
 ## 5. Access
 
@@ -791,10 +797,9 @@ operational.
 2. **[security design] External anchor target and sink.** Which off-host anchor target for
    beta: a WORM bucket with a put-only credential, a separate host, or manual? Is a full
    event sink, option (b) and slice S7, wanted, and which one?
-3. **[security design] Retention period.** How long are audit events kept (400 days
-   proposed) and side-table values (90 days proposed)?
-   - **3b.** Is retaining pseudonymous events after tenant or user deletion acceptable under
-     the operator's legal basis?
+3. **[security design] Retention period, decided.** See §4.3 for Q3.
+   - **3b.** The owner confirmed the limited account-deletion approval
+     in [§4.4](#44-personal-data-and-gdpr-style-deletion) on 14 December 2026.
 4. **Checkpoint cadence.** N minutes and M events, 5 and 10,000 proposed. This sets the A2
    detection window in §3.4.
 5. **[security design] Tenant visibility.** May project owners and admins read their own
@@ -1268,7 +1273,16 @@ blocker:
     needs design review before it is built;
   - the cross-node matrix assertion for node routes that write events (§6, S3).
 - **S5 (Q5):** the read API and export.
-- **S6 (Q3):** retention and partitions.
+- **S6 (Q3 and Q3b) remains open.** The [writer](../../internal/audit/record.go)
+  assigns `occurred_at` from the PostgreSQL clock. [Migration 0078](../../migrations/0078_audit_events.sql)
+  creates an unpartitioned table with triggers that refuse updates, deletes
+  and truncation. No automatic 400-day expiry, subject table or account
+  erasure workflow exists. Rows can remain past the approved period.
+  Test expiry on both sides of the cutoff, mixed-age partitions, clock
+  corrections, failed checkpoint export and restored data. Verify that
+  pruning preserves chain verification and account deletion never extends
+  retention. The [append-only tests](../../internal/audit/record_integration_test.go)
+  cover the existing guards only.
 - **Q12 (decided yes, K8):** built (the role split above). Development Compose still runs
   the CP as the server superuser without the split and logs `audit_role_split: off`.
 - **Q11 (decided closed, K8):** fail closed is the only mode built; no fail-open mode will
