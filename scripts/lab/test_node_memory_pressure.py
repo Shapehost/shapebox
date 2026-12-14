@@ -24,7 +24,7 @@ class MemoryPressureTests(unittest.TestCase):
         for raw in ['MemTotal: 9000000 kB','MemAvailable: 1048575 kB','MemAvailable: 1048576 MB','MemAvailable: 1048576 kB\nMemAvailable: 1048576 kB']:
             with patch.object(m,'read',return_value=raw),self.assertRaises(RuntimeError):m.headroom()
     def test_foreign_members_rejected_before_pressure_fork(self):
-        expected=dict(pid=123,start_ticks='9',state='T',executable='/opt/agents-cloud-services/releases/'+'a'*64+'/node-agent',cgroup_identity=[1,2],oom_policy='stop',oom_group='0',node_oom_score_adj='0')
+        expected=dict(pid=123,start_ticks='9',state='T',executable='/opt/shapebox-services/releases/'+'a'*64+'/node-agent',cgroup_identity=[1,2],oom_policy='stop',oom_group='0',node_oom_score_adj='0')
         with patch.object(m,'host_guard'),patch.object(m,'headroom',return_value=1<<30),patch.object(m,'protected_directory',return_value=[1,2]),patch.object(m,'properties',return_value={'MainPID':'123','OOMPolicy':'stop'}),patch.object(m,'process',return_value={'pid':123,'start_ticks':'9','state':'T'}),patch.object(m,'read',side_effect=[str(m.LIMIT),'0','123 456']),patch.object(m.os,'fork') as fork:
             with self.assertRaisesRegex(RuntimeError,'Foreign'):m.supervise(expected)
             fork.assert_not_called()

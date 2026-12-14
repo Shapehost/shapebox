@@ -2,11 +2,10 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import signal
 import stat
 
-from publication_crash_fixture import Runtime as CrashRuntime, HEX32, HEX64, check, wait_for
+from publication_crash_fixture import Runtime as CrashRuntime, HEX32, check, node_executable, wait_for
 
 
 class Runtime(CrashRuntime):
@@ -64,9 +63,9 @@ class Runtime(CrashRuntime):
 
 def make_callback(*, work, workspace, gateway_pid, observer_binary, request, sql, wait,
                   expected_node_sha256, progress=None, runtime=None):
-    check(HEX64.fullmatch(expected_node_sha256 or ''), 'Invalid owned node digest')
+    executable = node_executable(expected_node_sha256)
     progress = {} if progress is None else progress
-    runtime = runtime or Runtime(work, workspace, Path('/opt/agents-cloud-services/releases')/expected_node_sha256/'node-agent', gateway_pid, observer_binary)
+    runtime = runtime or Runtime(work, workspace, executable, gateway_pid, observer_binary)
 
     def cancel(publication):
         check(HEX32.fullmatch(publication.get('id', '')) and publication.get('state') == 'pending', 'Invalid cancellation source')

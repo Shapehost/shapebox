@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-UNIT = 'agents-cloud-node.service'
+UNIT = 'shapebox-node.service'
 CG = '/system.slice/'+UNIT
 LEAF = '/sys/fs/cgroup'+CG
 UUID = '7d884427-4524-4109-a73b-fc847229a72d'
@@ -193,7 +193,7 @@ def supervise(expected):
     host_guard();headroom()
     check(expected.get('node_oom_score_adj')!='-1000','Node cannot be an OOM victim')
     check(set(expected)=={'pid','start_ticks','state','executable','cgroup_identity','oom_policy','oom_group','node_oom_score_adj'},'Invalid pressure identity')
-    check(re.fullmatch(r'/opt/agents-cloud-services/releases/[0-9a-f]{64}/node-agent',expected['executable']),'Unexpected executable path')
+    check(re.fullmatch(r'/opt/shapebox-services/releases/[0-9a-f]{64}/node-agent',expected['executable']),'Unexpected executable path')
     check(read(LEAF+'/memory.max').strip()==str(LIMIT) and read(LEAF+'/memory.swap.max').strip()=='0','Effective limits differ')
     check(protected_directory(LEAF)==expected['cgroup_identity'],'Node cgroup replaced')
     props=properties(True)
@@ -262,7 +262,7 @@ def induce_node_oom(expected_executable, workdir, *, expected_identity=None):
     check(workdir.is_absolute() and workdir.stat().st_mode & 0o077 == 0,'Private work directory required')
     protected_directory(workdir)
     executable=str(expected_executable)
-    check(re.fullmatch(r'/opt/agents-cloud-services/releases/[0-9a-f]{64}/node-agent',executable),'Unexpected executable path')
+    check(re.fullmatch(r'/opt/shapebox-services/releases/[0-9a-f]{64}/node-agent',executable),'Unexpected executable path')
     protected_directory(Path(executable).parent)
     check(hashlib.sha256(Path(executable).read_bytes()).hexdigest()==Path(executable).parent.name,'Installed executable hash differs')
     props=properties(True);pid=int(props['MainPID']);before=process(pid,executable);cg=protected_directory(LEAF)
