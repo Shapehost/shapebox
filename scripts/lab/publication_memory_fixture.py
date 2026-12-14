@@ -1,9 +1,8 @@
 """Fresh-install publication resume after attributed OOM at a frozen chunk boundary."""
 import hashlib
-from pathlib import Path
 import signal
 
-from publication_crash_fixture import Runtime,HEX32,HEX64,check,wait_for
+from publication_crash_fixture import Runtime,HEX32,HEX64,check,node_executable,wait_for
 from runtime_install_fixture import installed_configuration_hashes,publication_credential_identity
 
 
@@ -16,8 +15,7 @@ class PublicationRuntime(Runtime):
 
 
 def make_callback(*,work,workspace,gateway_pid,observer_binary,request,sql,expected_node_sha256,progress,runtime=None,recover_node=None):
-    check(HEX64.fullmatch(expected_node_sha256 or ''),'Invalid node executable digest')
-    executable=Path('/opt/agents-cloud-services/releases')/expected_node_sha256/'node-agent'
+    executable = node_executable(expected_node_sha256)
     runtime=runtime or PublicationRuntime(work,workspace,executable,gateway_pid,observer_binary)
     if recover_node is None:
         from node_memory_recovery import recover

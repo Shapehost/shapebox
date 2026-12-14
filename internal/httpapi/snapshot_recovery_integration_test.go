@@ -141,4 +141,53 @@ func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {
 			t.Fatal("unexpected authoritative response", method, resp.StatusCode, err)
 		}
 	}
+	t.Run("restore prerequisite", func(t *testing.T) {
+		// Make the seeded policy match both disks and the kernel, with no
+		// immutable initramfs. Capacity alone cannot admit this fork.
+		if _, err := db.ExecContext(ctx, `INSERT INTO node_capacities(node_id,vcpus,memory_mib,disk_mib)
+            VALUES('seeded-recovery-node',8,8192,8192);
+            UPDATE node_artifact_policies SET manifest=jsonb_build_object('architecture','amd64',
+            'helper',repeat('a',64),'firecracker',repeat('a',64),'jailer',repeat('a',64),
+            'kernel',repeat('a',64),'rootfs',repeat('a',64),'data_disk',repeat('a',64)) WHERE pool='seeded'`); err != nil {
+			t.Fatal(err)
+		}
+		id := ids["ready_snapshot"]
+		for _, tc := range []struct {
+			session, csrf string
+			status        int
+		}{{viewer.SessionToken, viewer.CSRFToken, 403}, {admin.SessionToken, admin.CSRFToken, 409}, {admin.SessionToken, admin.CSRFToken, 409}} {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/v1/projects/"+project+"/snapshots/"+id+"/restore", bytes.NewBufferString(`{"key":"no-initramfs"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: tc.session})
+			req.Header.Set("Origin", origin)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-CSRF-Token", tc.csrf)
+			resp, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			var answer map[string]string
+			if err != nil || resp.StatusCode != tc.status || resp.Header.Get("Cache-Control") != "no-store" || json.Unmarshal(body, &answer) != nil {
+				t.Fatalf("restore status %d, want %d", resp.StatusCode, tc.status)
+			}
+			if tc.status == 409 {
+				if len(answer) != 2 || answer["error"] != "no_capacity" || answer["reason"] != "snapshot_initramfs_required" {
+					t.Fatal("missing prerequisite", answer)
+				}
+			} else if len(answer) != 1 || answer["error"] == "" || answer["error"] == "no_capacity" {
+				t.Fatal("viewer received placement details")
+			}
+			var refs, ops, held int
+			if err = db.QueryRowContext(ctx, `SELECT
+                (SELECT count(*) FROM snapshot_restore_references WHERE snapshot_id=$1),
+                (SELECT count(*) FROM operations WHERE project_id=$2 AND action='machine.restore'),
+                (SELECT count(*) FROM snapshot_reservations WHERE snapshot_id=$1 AND disk_mib=256 AND released_at IS NULL)`, id, project).Scan(&refs, &ops, &held); err != nil || refs != 0 || ops != 0 || held != 1 {
+				t.Fatal("restore refusal changed reservations or admitted work", refs, ops, held, err)
+			}
+		}
+	})
 }

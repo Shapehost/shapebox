@@ -32,6 +32,17 @@ longer blocks other transfers. A torn `commit.json` after a publish is reported
 as `inconsistent`, entry `commit.json`; it also holds only itself. You may
 still move it with this procedure, as a whole transfer, to clean the journal.
 
+A journal record with duplicate JSON keys or unexpected field casing is
+`unreadable_record`. This includes nested fields in commands, descriptors and
+receipts. A partial write that already contains a duplicate key also needs
+review. Check the named transfer and its workspace before choosing an entry
+or whole-transfer repair. An unreadable commit receipt alone cannot establish
+whether publication occurred.
+
+If pruning reports unreadable **quarantine evidence**, preserve the evidence
+and the associated object for investigation. This procedure only moves
+objects from the active journal. See the [filesystem checks](../reports/s19-transfer-endpoint-recovery-2026-12-14.md#ambiguous-journal-records-after-reopen).
+
 ## Before you start
 
 - You are root on the node. The command talks only to the helper's root-only

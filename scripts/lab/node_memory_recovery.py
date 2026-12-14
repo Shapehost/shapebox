@@ -2,7 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
-from publication_crash_fixture import Runtime, check, wait_for
+from publication_crash_fixture import Runtime, STATE, UNIT, check, wait_for
 from runtime_install_fixture import installed_configuration_hashes
 
 
@@ -17,7 +17,7 @@ def recover(*, work, expected_node_exe, gateway_pid, progress, induce=None):
     peers=runtime.peers()
     configs=installed_configuration_hashes()
     server_hash=hashlib.sha256((Path(work)/'server.json').read_bytes()).hexdigest()
-    identity_path=Path('/var/lib/agents-cloud/service-agent/identity.json')
+    identity_path=STATE/'identity.json'
     identity=json.loads(identity_path.read_text())
     check(identity.get('node_id') and identity.get('sequence',0)>0,'Node has no established heartbeat identity')
     progress.update(stage='inducing_node_oom',old_pid=old['pid'],old_start_time=old['start_time'],restarts_before=old['restarts'])
@@ -41,7 +41,7 @@ def recover(*, work, expected_node_exe, gateway_pid, progress, induce=None):
         check(all(current.get(k)==identity.get(k) for k in ('node_id','key_pem','csr_pem','certificate_pem')),'Node identity changed after OOM')
         return current.get('sequence',0)>identity['sequence']
     wait_for(identity_recovered,'Node heartbeat did not advance after OOM',45)
-    leaf=Path('/sys/fs/cgroup/system.slice/agents-cloud-node.service')
+    leaf=Path('/sys/fs/cgroup/system.slice')/UNIT
     check((leaf/'memory.max').read_text().strip()==str(256<<20) and (leaf/'memory.swap.max').read_text().strip()=='0','Replacement node memory policy differs')
     progress.update(completed=True,stage='replacement_ready',new_pid=new['pid'],new_start_time=new['start_time'],restarts_after=new['restarts'],automatic_restart=True,identity_preserved=True,heartbeat_advanced=True,helper_gateway_preserved=True,configuration_unchanged=True,publication_recovery_qualified=False,compressed_v2_qualified=False)
     return dict(progress)

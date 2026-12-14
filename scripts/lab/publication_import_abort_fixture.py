@@ -6,7 +6,7 @@ from pathlib import Path
 import signal
 import stat
 
-from publication_crash_fixture import Runtime, HEX32, HEX64, check, wait_for
+from publication_crash_fixture import Runtime, HEX32, check, node_executable, wait_for
 
 
 def directory(path):
@@ -91,8 +91,9 @@ def observe(workspace, operation, publication, expected):
 
 
 def make_callback(*, work, workspace, gateway_pid, expected_node_sha256, request, wait, state, sql, runtime=None):
-    check(HEX64.fullmatch(expected_node_sha256 or '') and isinstance(gateway_pid,int) and gateway_pid>0,'Invalid owned abort process')
-    runtime = runtime or Runtime(work,workspace,Path('/opt/agents-cloud-services/releases')/expected_node_sha256/'node-agent',gateway_pid,'/unused')
+    executable = node_executable(expected_node_sha256)
+    check(type(gateway_pid) is int and gateway_pid > 0, 'Invalid owned abort process')
+    runtime = runtime or Runtime(work,workspace,executable,gateway_pid,'/unused')
     def abort_import(*, admitted, published, expected, progress):
         operation, machine, publication = admitted['operation_id'], admitted['id'], published['id']
         check(all(HEX32.fullmatch(v) for v in (operation,machine,publication)), 'Invalid abort identities')

@@ -86,3 +86,25 @@ All four cases passed three times with Go 1.27.3 and the race detector
 on Linux ARM64. The macOS run could not open the Linux journal. This
 fixture does not exercise a live helper, provider or second host.
 M4-02 remains open.
+
+## Local restore prerequisite through TLS
+
+At `cdd0977e8` the [HTTP integration test](../../internal/httpapi/snapshot_recovery_integration_test.go)
+used a ready paired snapshot with a matching kernel and disk policy, available
+capacity and no immutable initramfs. The authenticated viewer received 403
+without a placement reason. Both authorized attempts with the same request
+key returned 409 with `no_capacity` and `snapshot_initramfs_required`.
+Every response prohibited caching. After each request PostgreSQL showed
+zero restore operations, zero references to the pair and one active 256 MiB
+snapshot reservation.
+
+The following test passed three times with race detection on macOS ARM64
+against a temporary PostgreSQL 16 cluster. Set `SHAPEBOX_TEST_DATABASE_URL`
+to a disposable database before running it.
+
+```sh
+go test -race -count=3 -v -tags integration -run '^TestSnapshotRecoveryHTTPProjectIsolation$' ./internal/httpapi
+```
+
+The test seeds database records and uses a loopback TLS server. SNP-60
+still requires the installed L02 check.
