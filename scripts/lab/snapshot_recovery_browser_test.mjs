@@ -16,6 +16,7 @@ test('diagnostics expose only allowlisted phase/class and cleanup booleans',asyn
  assert.deepEqual(result,{completed:false,stage:'cli_compare',classification:'assertion_failed',cleanup:{browser_closed:true,cli_state_removed:false}});
  assert(!JSON.stringify(result).includes(secret));
  assert.equal(failureDiagnostic(secret,{message:secret}).stage,'unknown');
+ assert.equal(failureDiagnostic('manifest_damage',{message:secret}).stage,'manifest_damage');
  assert.equal(failureDiagnostic('viewer_access',{name:'TimeoutError',message:secret}).classification,'browser_timeout');
 });
 

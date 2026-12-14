@@ -37,7 +37,7 @@ export async function loadBrowser(explicit){
  }
  throw Error('Installed Playwright library unavailable; supply --playwright absolute module path. No packages were installed.');
 }
-const diagnosticStages=new Set(['browser_context','operator_login','projection_checks','desktop_render','mobile_render','cli_setup','cli_login','cli_human','cli_json','cli_compare','cli_logout','cancellation_retry','stale_snapshot','stale_publication','project_fencing','membership_revocation','viewer_access','foreign_access','completion','cleanup']);
+const diagnosticStages=new Set(['browser_context','operator_login','projection_checks','desktop_render','mobile_render','cli_setup','cli_login','cli_human','cli_json','cli_compare','cli_logout','cancellation_retry','stale_snapshot','stale_publication','manifest_damage','project_fencing','membership_revocation','viewer_access','foreign_access','completion','cleanup']);
 export function failureDiagnostic(stage,error,cleanup={browser_closed:false,cli_state_removed:false}) {
  const classification=error?.name==='TimeoutError'?'browser_timeout':error?.code==='ERR_ASSERTION'?'assertion_failed':['EACCES','EPERM','ENOENT','EEXIST','ENOSPC'].includes(error?.code)?'filesystem_error':'check_failed';
  return {completed:false,stage:diagnosticStages.has(stage)?stage:'unknown',classification,cleanup:{browser_closed:cleanup.browser_closed===true,cli_state_removed:cleanup.cli_state_removed===true}};
@@ -86,7 +86,7 @@ export async function main(args){
  const {chromium}=await loadBrowser(options['--playwright']);
  const browser=await chromium.launch({headless:true,args:['--ignore-certificate-errors-spki-list='+pin]});
  let ownedCLIState=null,stage="browser_context",failure=null;const cleanupOutcome={browser_closed:false,cli_state_removed:true};
- const report={scope:'seeded control-plane browser and CLI; no runtime or off-host durability proof',browser_certificate_qualification:false,cli_ca_validation:true,desktop:false,mobile:false,api:false,cli:false,stale_actions:false,completed:false};
+ const report={scope:'seeded control-plane browser and CLI; no runtime or off-host durability proof',browser_certificate_qualification:false,cli_ca_validation:true,desktop:false,mobile:false,api:false,cli:false,stale_actions:false,manifest_damage:false,completed:false};
  try{
  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}});
  let foreign=false;
@@ -146,7 +146,7 @@ export async function main(args){
   const expected='Snapshot '+id+': '+snapshot(v,id).snapshot.state+'; consistency offline; historical durability local_ready; local available '+available;
   assert(human.split('\n').includes(expected),'CLI recovery row disagrees with snapshot state');
  }
- assert.match(human,/verified; source export released/);assert.match(human,/off-host durability NOT qualified/);assert(human.includes('Source machine: "'+machine+'"'));assert(human.includes('Captured disk sizes: root 134217728 bytes, data 134217728 bytes'));assert(human.includes('Source snapshot: "'+ids.deleted_snapshot+'"'));assert(human.includes('Deleting a local snapshot leaves its publications and their remote reservations in place.'));stage='cli_json';const json=JSON.parse(cli('snapshot-recovery',['--project',h.project_id,'--json']));stage='cli_compare';for(const category of ['snapshots','publications','restores'])assert.deepEqual(json[category],v[category]);assert.equal(json.project_id,v.project_id);stage='cli_logout';cli('logout');report.cli=true;
+ assert.match(human,/verified; source export released/);assert.match(human,/off-host durability NOT qualified/);assert(human.includes('Source machine: "'+machine+'"'));assert(human.includes('Captured disk sizes: root 134217728 bytes, data 134217728 bytes'));assert(human.includes('Source snapshot: "'+ids.deleted_snapshot+'"'));assert(human.includes('Deleting a local snapshot leaves its publications and their remote reservations in place.'));stage='cli_json';const json=JSON.parse(cli('snapshot-recovery',['--project',h.project_id,'--json']));stage='cli_compare';for(const category of ['snapshots','publications','restores'])assert.deepEqual(json[category],v[category]);assert.equal(json.project_id,v.project_id);
  async function control(action){const id=randomBytes(8).toString('hex');const temporary=h.control_file+'.driver';await writeFile(temporary,JSON.stringify({id,action}),{mode:0o600,flag:'wx'});await rename(temporary,h.control_file);const end=Date.now()+15000;while(Date.now()<end){try{await privatePath(h.control_result_file);const r=JSON.parse(await readFile(h.control_result_file,'utf8'));if(r.id===id&&r.completed===true)return;}catch(e){if(e.code!=='ENOENT')throw e;}await new Promise(r=>setTimeout(r,100));}throw Error('fixture control timeout');}
  // Lose only the first accepted cancellation reply; retry must keep its key.
  stage='cancellation_retry';const cancelPath=base+'/publications/'+ids.pending_publication+'/cancel';
@@ -169,6 +169,72 @@ export async function main(args){
   assert.equal(response.status(),409);await page.waitForFunction(()=>document.getElementById('recovery-message').textContent.includes('Request rejected'));
  }
  report.stale_actions=true;
+ // Refresh existing rows after the fixture replaces only their manifests.
+ stage='manifest_damage';
+ await control('damage_manifests');
+ await page.locator('#refresh-recovery').click();
+ await page.waitForFunction('recoveryBusy===false && recoveryRequest===null');
+ const after=(await api(base+'/snapshot-recovery')).value;
+ const damagedHuman=cli('snapshot-recovery',['--project',h.project_id]);
+ const damagedJSON=JSON.parse(cli('snapshot-recovery',['--project',h.project_id,'--json']));
+ for(const key of ['snapshots','publications'])assert.deepEqual(damagedJSON[key],after[key]);
+ const lines=damagedHuman.split('\n');
+ const damaged=[[ids.stale_snapshot,'ready',256,1],[ids.deleted_snapshot,'deleted',0,0]];
+ for(const [id,state,charge,refs] of damaged){
+  const item=snapshot(after,id);
+  assert.equal(item.snapshot.state,state);
+  assert.equal(item.manifest_invalid,true);
+  assert.equal(item.local_available,false);
+  assert.equal(item.consistency,'unknown');
+  assert.equal(item.durability,'unknown');
+  assert.equal(item.local_reserved_mib,charge);
+  assert.equal(item.transfer_references,refs);
+  const first=lines.indexOf('Snapshot '+id+': '+state+'; consistency unknown; historical durability unknown; local available false');
+  assert(first>=0);
+  assert.equal(lines[first+2],'  Captured disk sizes: unavailable');
+  assert.equal(lines[first+3],'  Current local reservation: '+charge+' MiB; restore references 0; transfer references '+refs);
+  for(const action of ['restore','publish','delete']){
+   const {eligible,reason}=item.actions[action];
+   assert.equal(eligible,false);
+   assert.match(reason,/manifest failed validation/);
+   assert(lines.slice(first+4,first+7).includes('  '+action+': unavailable — '+reason));
+  }
+ }
+ const retained=publication(after,ids.released_publication);
+ assert.equal(retained.remote_reserved_mib,256);
+ assert.equal(retained.actions.restore.eligible,false);
+ assert.match(retained.actions.restore.reason,/source snapshot manifest/);
+ const pubStart=lines.findIndex(line=>line.startsWith('Publication '+ids.released_publication+': verified; source export released;'));
+ assert(pubStart>=0);
+ assert.match(lines[pubStart+2],/^  Current remote reservation: 256 MiB; staging 0 MiB;/);
+ assert(lines.slice(pubStart+4,pubStart+8).includes('  restore: unavailable — '+retained.actions.restore.reason));
+ assert.equal(snapshot(after,ids.ready_snapshot).actions.delete.eligible,true);
+ for(const [width,height] of [[1440,900],[390,844]]){
+  await page.setViewportSize({width,height});
+  for(const [id,state,charge,refs] of damaged){
+   assert.equal(await field(id,/^State$/),state);
+   assert.equal(await field(id,/^Local available$/),'No');
+   assert.equal(await field(id,/^Consistency$/),'unknown');
+   assert.equal(await field(id,/^Historical durability$/),'unknown');
+   assert.equal(await field(id,/^Captured disk sizes$/),'Unavailable');
+   assert.equal(await field(id,/^Current local reservation$/),charge+' MiB');
+   assert.equal(await field(id,/^Transfer references$/),String(refs));
+   for(const name of ['Restore','Publish','Delete']){
+    const button=row(id).getByRole('button',{name,exact:true});
+    assert(await button.isDisabled());
+    assert.equal(await button.locator('xpath=following-sibling::p[1]').innerText(),snapshot(after,id).actions[name.toLowerCase()].reason);
+   }
+  }
+  assert.equal(await field(ids.released_publication,/^Current remote reservation$/),'256 MiB');
+  assert(await row(ids.released_publication).getByRole('button',{name:'Restore',exact:true}).isDisabled());
+  assert((await row(ids.released_publication).innerText()).includes(retained.actions.restore.reason));
+  assert.equal(await field(ids.ready_snapshot,/^Local available$/),'Yes');
+  assert(await row(ids.ready_snapshot).getByRole('button',{name:'Delete',exact:true}).isEnabled());
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'damaged catalog overflow');
+ }
+ await page.setViewportSize({width:1440,height:900});
+ report.manifest_damage=true;
+ stage='cli_logout';cli('logout');report.cli=true;
  stage='project_fencing';await page.locator('#project-select').selectOption(h.empty_project_id);await page.waitForFunction(()=>document.getElementById('recovery-list').textContent.includes('No snapshots'));assert(!(await page.locator('#recovery-list').textContent()).includes(ids.released_publication));
  await page.locator('#project-select').selectOption(h.project_id);await page.locator('#recovery-list li').first().waitFor();stage='membership_revocation';await control('revoke_operator');await page.locator('#refresh-recovery').click();await page.locator('#recovery-area').waitFor({state:'hidden'});assert.equal(await page.locator('#recovery-list li').count(),0);
  for(const email of [h.viewer_email,h.foreign_email]){stage=email===h.viewer_email?'viewer_access':'foreign_access';const loggedOut=page.waitForEvent('load');await page.locator('#logout').click();await loggedOut;await login(email);assert.equal((await api(base+'/snapshot-recovery')).status,403);assert.equal(await page.locator('#recovery-list li').count(),0);}

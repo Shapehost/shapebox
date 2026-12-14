@@ -183,10 +183,11 @@ The driver consumes `handoff.json` from that directory. The handoff identifies t
 actual origin, login credentials, CA, owned fixture IDs and private control/result/
 completion paths. Do not copy it into reports. Control actions are strictly limited
 to changing these seeded rows (`hold_snapshot`, `verify_publication`,
-`revoke_operator`); no fixture HTTP endpoint is installed. The driver must confirm
-API, CLI, desktop, mobile and stale-action checks before writing completion. The
-server removes credential handoff/control files, closes its listener and drops only
-its generated schema. `fixture-result.json` contains sanitized completion and schema
+`damage_manifests` and `revoke_operator`). No fixture HTTP endpoint is installed.
+The driver must confirm API, CLI, desktop, mobile, stale-action and
+[damaged manifest](reports/m4-recovery-display-2026-12-14.md) checks before
+writing completion. The server removes credential handoff/control files,
+closes its listener and drops only its generated schema. `fixture-result.json` contains sanitized completion and schema
 cleanup results. Source compilation or an opt-in test skip is not fixture execution.
 
 ## Follow-up measurement queue
