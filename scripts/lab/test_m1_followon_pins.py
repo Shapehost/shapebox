@@ -20,7 +20,7 @@ from pathlib import Path
 LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 RUNBOOK = ROOT / 'docs/runbooks/m1-follow-on-release-n.md'
-AWAITING = True
+AWAITING = False
 PLACEHOLDER = '<pinned at merge>'
 HEADING = '## Pins of the M1 follow-on files'
 PINNED = ('scripts/lab/m1_followon/m1f-restart.sh', 'scripts/lab/m1_followon/m1f-installer-negative.sh',

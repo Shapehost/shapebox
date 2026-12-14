@@ -602,3 +602,25 @@ bytes. The inventory occupied 1,046,621 bytes with 1,955 bytes left.
 Its SHA-256 was `07437784b83e7098494b49557a202b97e0c12dcfa31dfd204efeb19ff44707ca`.
 The native resolver and isolated Linux checks passed and both checks
 rejected a modified observer. Tar ignored macOS provenance attributes.
+
+## Offline extraction rehearsal
+
+On 14 December the [Mac rehearsal](../runbooks/release-n-format4.md#rehearse-extraction-on-the-mac)
+rechecked the retained signed archive from `1072f7adf` against the build
+record above. The [receipt](evidence/s09-extract-2026-12-14.json) covers
+the Mac CLI. A wrong version left the scratch directory empty. All 17
+file names, sizes, modes and hashes matched. The signed manifest and the
+packaged service files, license and notice passed the legacy name checks.
+The temporary extraction was removed.
+
+A separate run used the pinned Linux AMD64 companion under emulation
+in an isolated Linux ARM64 container with networking disabled and temporary
+storage. The verification receipt SHA-256 was
+`796b3706083d7822b91bd8eeea3bfa9ee4207e7a6da28ed19ad4571a35239bb0`.
+The wrong version was refused without a destination. Both extractors
+produced receipt SHA-256
+`fc804122c080b2793f4f156addcaa5a189f630b6d5cd969627d5a23c504337d2`.
+All 17 extracted files and their directories matched. Tar ignored macOS
+provenance attributes during transfer. The container was removed on exit.
+This checks the earlier disposable build only. Native installation,
+qualification and production signing remain open.

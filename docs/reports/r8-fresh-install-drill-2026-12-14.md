@@ -200,8 +200,10 @@ with both `linux_smoke_current` and `artifact_policy_approved` false.
 
 The smoke receipt covers 11:05:35 to 11:06:21 UTC. Guest readiness,
 the block probe and cleanup were verified. The receipt recorded
-`smoke_failed` at `ipv6-deny`, with `ipv6_denied=false` and zero
-recorded IPv6 drops. This result leaves the cause open. The node journal
+`smoke_failed` at `ipv6-deny`, with `ipv6_denied=false`. The last
+successful check recorded zero IPv6 drops. The failed check did not
+update those counters. Denial was unverified, and both the count during
+the failed check and the cause remain unknown. The node journal
 required explicit recovery. The operator stopped the readiness polling
 loop after confirming the retained failure, without retrying enrollment
 or changing the qualification result.
