@@ -39,7 +39,12 @@ class InventoryTest(unittest.TestCase):
         self.raw = dict(host, arch='x86_64', disk='nvme1n1', dev='259:1', transport='pcie', model='ssd',
                         sectors='976562500', pci_vendor='0x144d', cgroup='cgroup2', memory='MemTotal: 1024000 kB', product='server', build='build',
                         bios_date='01/01/2026', os='ID=ubuntu\nVERSION_ID="24.04"\n',
-                        topology='{"lscpu":[{"field":"Architecture:","data":"x86_64"}]}',
+                        topology=json.dumps({'lscpu': [
+                            {'field': 'Architecture:', 'data': 'x86_64'},
+                            {'field': 'Socket(s):', 'data': '1'},
+                            {'field': 'Core(s) per socket:', 'data': '1'},
+                            {'field': 'Thread(s) per core:', 'data': '1'},
+                            {'field': 'NUMA node(s):', 'data': '1'}]}),
                         cpu='processor: 0\nvendor_id: GenuineIntel\ncpu family: 6\nmodel: 1\nmodel name: Xeon\n'
                             'stepping: 2\nmicrocode: 0x49\nflags: vmx sse',
                         packages=''.join(f'{name}\t1.0\tamd64\tinstall ok installed\n' for name in self.packages),
@@ -333,6 +338,68 @@ class InventoryTest(unittest.TestCase):
         self.assertFalse(result['kernel_packages_match'])
         self.assertIn('kernel_modules_package', result['differences'])
         self.assertFalse(result['admission'])
+
+    def test_nested_inventory_identity(self):
+        rows = json.loads(self.raw['topology'])['lscpu']
+        for field, value in [('Hypervisor vendor:', 'KVM'), ('Architecture:', 'x86_64')]:
+            section = {'field': 'Details:', 'children': [{'field': '  ' + field, 'data': value}]}
+            raw = dict(self.raw, topology=json.dumps({'lscpu': rows + [section]}))
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'topology'):
+                self.verify(raw)
+
+    def test_pair_observed_topology(self):
+        first = inv.receipt(self.raw), self.pins, self.directory
+        doc, pins, directory = self.pair()
+        rows = json.loads(doc['raw']['topology'])['lscpu']
+
+        def compare(entries):
+            raw = dict(doc['raw'], topology=json.dumps({'lscpu': entries}))
+            return inv.compare(first, (inv.receipt(raw), pins, directory))
+
+        # Formatting, lscpu section nesting and frequency are immaterial.
+        nested = [rows[0], {'field': 'Vendor ID:', 'data': 'GenuineIntel', 'children': [
+            dict(row, data=1) for row in reversed(rows[1:])]}, {'field': 'CPU MHz:', 'data': '1234.5'}]
+        self.assertEqual(compare(nested)['differences'], [])
+        for i, label in enumerate(('sockets', 'cores_per_socket', 'threads_per_core', 'numa_nodes'), 1):
+            # Do not infer the reported counts from the online /proc/cpuinfo rows.
+            changed = rows.copy()
+            changed[i] = dict(rows[i], data='2')
+            with self.subTest(label=label):
+                result = compare(changed)
+                self.assertEqual(result['differences'], [label])
+                self.assertTrue(result['kernel_packages_match'])
+                self.assertFalse(result['admission'])
+
+    def test_pair_refuses_missing_or_ambiguous_topology(self):
+        first = inv.receipt(self.raw), self.pins, self.directory
+        doc, pins, directory = self.pair()
+        rows = json.loads(doc['raw']['topology'])['lscpu']
+        for field in rows[1:]:
+            rest = [r for r in rows if r != field]
+            for entries in [rest, rows + [field], rows + [
+                    {'field': 'Topology:', 'data': '', 'children': [dict(field, data='2')]}],
+                    *[rest + [dict(field, data=v)] for v in (None, '', 0, -1, True, 1.5, '2 or 4', '01')]]:
+                with self.subTest(field=field, entries=entries), self.assertRaisesRegex(ValueError, 'topology'):
+                    raw = dict(doc['raw'], topology=json.dumps({'lscpu': entries}))
+                    inv.compare(first, (inv.receipt(raw), pins, directory))
+
+    def test_pair_compares_complete_package_bytes_without_exposing_them(self):
+        first = inv.receipt(self.raw), self.pins, self.directory
+        doc, pins, directory = self.pair()
+        original = doc['raw']['packages']
+        for packages in (original + 'private-package\t1.2\tamd64\tinstall ok installed\n',
+                         ''.join(reversed(original.splitlines(keepends=True))),
+                         original.replace('install ok', 'hold ok')):
+            raw = dict(doc['raw'], packages=packages)
+            with self.subTest(packages=packages):
+                result = inv.compare(first, (inv.receipt(raw), pins, directory))
+                self.assertEqual(result, dict(scope='inventory-comparison-only', differences=['packages_sha256'],
+                                              kernel_packages_match=True, physical_independence_verified=False,
+                                              checkpoint_class_verified=False, admission=False))
+
+        for packages in ('', original * 2, original.split('\n', 1)[1]):
+            with self.subTest(packages=packages), self.assertRaises(ValueError):
+                inv.compare(first, (inv.receipt(dict(doc['raw'], packages=packages)), pins, directory))
 
     def test_ambiguous_processors(self):
         cpu = self.raw['cpu']

@@ -188,6 +188,19 @@ def processors(raw):
     return rows
 
 
+def topology_rows(text):
+    # lscpu reports fields either directly or under nested sections.
+    pending = decode(text)['lscpu']
+    check(isinstance(pending, list), 'invalid topology')
+    while pending:
+        row = pending.pop()
+        check(isinstance(row, dict) and isinstance(row.get('field'), str), 'invalid topology row')
+        children = row.get('children', [])
+        check(isinstance(children, list), 'ambiguous topology section')
+        pending.extend(children)
+        yield row['field'].strip().removesuffix(':'), row
+
+
 def inspect(document):
     raw = document['raw']
     fields = set(FILES) | set(COMMANDS) | {
@@ -208,9 +221,9 @@ def inspect(document):
     identifiers = [line for line in raw['os'].splitlines() if line.startswith(('ID=', 'VERSION_ID='))]
     check(raw['arch'] == 'x86_64' and sorted(identifiers) == ['ID=ubuntu', 'VERSION_ID="24.04"']
           and raw['cgroup'].strip() == 'cgroup2', 'unsupported host profile')
-    topology = decode(raw['topology'])['lscpu']
-    check([row['data'] for row in topology if row['field'].removesuffix(':') == 'Architecture'] == [raw['arch']]
-          and not any(row['field'].removesuffix(':') == 'Hypervisor vendor' and row['data'] for row in topology)
+    topology = list(topology_rows(raw['topology']))
+    check([row['data'] for label, row in topology if label == 'Architecture'] == [raw['arch']]
+          and not any(label == 'Hypervisor vendor' and row['data'] for label, row in topology)
           and re.search(r'^MemTotal:\s+[1-9]\d* kB$', raw['memory'], re.M),
           'missing topology or memory')
     cpus = processors(raw)
@@ -283,8 +296,25 @@ def reviewed_inputs(inventory, inventory_sha256, pins, pins_sha256, directory):
     return pinned(inventory, inventory_sha256), pinned(pins, pins_sha256), Path(directory)
 
 
+def topology_counts(text):
+    # lscpu can group fields under sections. Compare only reported counts,
+    # never frequency counters or a product inferred from online CPUs.
+    labels = {'Socket(s)': 'sockets', 'Core(s) per socket': 'cores_per_socket',
+              'Thread(s) per core': 'threads_per_core', 'NUMA node(s)': 'numa_nodes'}
+    counts = {}
+    for label, row in topology_rows(text):
+        key = labels.get(label)
+        if key is not None:
+            value = row.get('data')
+            check(key not in counts and type(value) in (str, int) and re.fullmatch(r'[1-9][0-9]*', str(value)),
+                  'ambiguous topology count')
+            counts[key] = int(value)
+    check(len(counts) == len(labels), 'missing topology count')
+    return counts
+
+
 def comparison_fields(document, pins, directory):
-    verify(document, pins, directory)
+    summary = verify(document, pins, directory)
     raw = document['raw']
     # Compare stable fields with flags attached to their own processor.
     # Ignore the enumeration order and changing counters such as CPU MHz.
@@ -294,7 +324,9 @@ def comparison_fields(document, pins, directory):
               'bios_vendor', 'bios_version', 'bios_date', 'model', 'firmware_rev', 'pci_vendor', 'sectors')}
     totals = re.findall(r'^MemTotal:\s+([1-9][0-9]*) kB$', raw['memory'], re.M)
     check(len(totals) == 1, 'ambiguous memory inventory')
-    fields.update(processors=cpus, memory_kib=int(totals[0]), microcode=int(raw['microcode'], 16),
+    fields.update(topology_counts(raw['topology']))
+    fields.update(packages_sha256=summary['packages_sha256'], processors=cpus, memory_kib=int(totals[0]),
+                  microcode=int(raw['microcode'], 16),
                   os_image=pins['artifacts']['os.img'], bios_image=pins['artifacts']['bios.bin'])
     for name, metadata in pins['packages'].items():
         label = ('kernel_image' if name.startswith('linux-image-') else

@@ -1,6 +1,10 @@
 # Lab qualification report — template
 
-**Blank template: no qualification result.** Copy to a dated file under `docs/reports/` when a run begins. Link the completed report from the [tracker](implementation-tracker.md); follow [prerequisites](prerequisites.md). Keep raw logs in restricted storage where needed and commit only sanitized evidence.
+**Blank template. No qualification result.** Copy to a dated file under
+`docs/reports/` when a run begins. Adjust relative links for that directory
+and link the completed report from the [tracker](implementation-tracker.md).
+Follow [prerequisites](prerequisites.md). Keep identifying inventories and
+logs in restricted storage and commit only sanitized evidence.
 
 ## Run identity and authorization
 
@@ -11,7 +15,11 @@
 - Report visibility and protected artifact reference (no credentials or signed URLs): pending
 - Reproduction commands and expected assertions: pending
 
-## Start-gate evidence
+## Prerequisite evidence
+
+P0-01 through P0-08 cover starting M0. P0-09 through P0-12 cover completion.
+For [LW18](runbooks/lw18-two-host-lab.md), record the applicable §0 answers
+in the protected report and reference them here.
 
 | Requirement | Named owner | Evidence | Result |
 |---|---|---|---|
@@ -30,24 +38,45 @@
 
 ## Exact compatibility fingerprint
 
-Duplicate rows as needed. Record each host independently. Distinguish candidate/tested/qualified/rejected; missing evidence is not a pass.
+Record the LW18 tier, host roles, evidence of physical independence and
+any nested reference measurements. Use protected references for host
+identifiers. Where the [pre-install inventory](runbooks/lw18-preinstall-inventory.md)
+applies, record the inventory and pin file digests, same-boot review and
+verification results per host. Record paired differences and remaining
+unknowns separately from any checkpoint class assessment.
 
-| Component or property | Host A / guest profile | Host B / guest profile | Source/digest/config | Status |
+- Host A role, inventory and verification evidence: pending
+- Host B role, inventory and verification evidence: pending
+- Tier, independence evidence, differences and candidate pool rationale: pending
+
+Use a separate row for each configuration or guest profile. Give each
+version a source and artifact digest or state the gap. Track candidate,
+tested, qualified or rejected status separately for each host. Mark
+inapplicable items with a reason.
+
+| Component or property | A version / evidence | A status | B version / evidence | B status |
 |---|---|---|---|---|
-| OS/kernel/architecture | Pending | Pending | Pending | Candidate |
-| CPU vendor/model/features/microcode | Pending | Pending | Pending | Candidate |
-| KVM/cgroup/security configuration | Pending | Pending | Pending | Candidate |
-| Device/filesystem/reflink/mount | Pending | Pending | Pending | Candidate |
-| Network rules and IPv6 policy | Pending | Pending | Pending | Candidate |
-| Firecracker / matching jailer / snapshot format | Pending | Pending | Pending | Candidate |
-| Go / SDK or typed adapter | Pending | Pending | Pending | Candidate |
-| Guest kernel/source/config | Pending | Pending | Pending | Candidate |
-| Root/data images and device order/paths | Pending | Pending | Pending | Candidate |
-| Guest agent / vsock protocol | Pending | Pending | Pending | Candidate |
-| Android/ReDroid/container runtime | Pending | Pending | Pending | Candidate |
-| ADB/scrcpy/software graphics/desktop | Pending | Pending | Pending | Candidate |
-| Object store / SDK / checksum contract | Pending | Pending | Pending | Candidate |
-| vCPU/RAM/device layout/CPU template | Pending | Pending | Pending | Candidate |
+| OS image / architecture / kernel build and command line digest | Pending | Not checked | Pending | Not checked |
+| Kernel image and modules packages / firmware packages | Pending | Not checked | Pending | Not checked |
+| BIOS vendor / version / date / image | Pending | Not checked | Pending | Not checked |
+| CPU model / stepping / flags / topology / microcode | Pending | Not checked | Pending | Not checked |
+| Memory / ECC if available | Pending | Not checked | Pending | Not checked |
+| KVM API and module parameters / cgroups / security settings | Pending | Not checked | Pending | Not checked |
+| Data device model / firmware / capacity | Pending | Not checked | Pending | Not checked |
+| Installed XFS / reflink / mount options | Pending | Not checked | Pending | Not checked |
+| NIC driver and firmware / network rules / IPv6 policy | Pending | Not checked | Pending | Not checked |
+| Release commit / signed manifest / installation receipt | Pending | Not checked | Pending | Not checked |
+| Firecracker / matching jailer / snapshot format | Pending | Not checked | Pending | Not checked |
+| Go / SDK or typed adapter | Pending | Not checked | Pending | Not checked |
+| Guest kernel / source / config | Pending | Not checked | Pending | Not checked |
+| Root and data images / device order and paths | Pending | Not checked | Pending | Not checked |
+| Guest agent / vsock protocol | Pending | Not checked | Pending | Not checked |
+| vCPU / RAM / device layout / CPU template | Pending | Not checked | Pending | Not checked |
+| Android / ReDroid / container runtime | Pending | Not checked | Pending | Not checked |
+| Binder / binderfs / memory sharing / software renderer | Pending | Not checked | Pending | Not checked |
+| ADB / scrcpy / sample APK and source | Pending | Not checked | Pending | Not checked |
+| Desktop server / client / acceptance browser executable | Pending | Not checked | Pending | Not checked |
+| Independent object store / TLS / SDK / checksum contract | Pending | Not checked | Pending | Not checked |
 
 ## Capacity and reproducibility
 
@@ -69,13 +98,29 @@ Duplicate rows as needed. Record each host independently. Distinguish candidate/
 | Clock/vsock/agent reconnect | Pending | Readiness and reconnection recover explicitly | Not run | Pending |
 | Android boot/display/ADB/Binder | Pending | Staged readiness and software-display interaction | Not run | Pending |
 | Repeated Linux cycles | Pending | At least 100 with no unexplained state loss | Not run | Pending |
-| Repeated Android cycles | Pending | At least 100 with app/display/clock state assertions | Not run | Pending |
+| Repeated Android cycles | Pending | At least 100 with display, ADB, Binder, app state and clock assertions | Not run | Pending |
 
-Record attempted, passed and failed cycles separately for each profile. Preserve failure evidence and the exact commit/fingerprint used for any rerun; do not hide initial failures by reporting only the last successful run.
+### Cycle evidence
+
+Copy a row for each host, run and rerun. Reference the exact release,
+harness commit and profile above. Link the original failure to its
+diagnosis, fix and rerun. Explain interrupted or unverified cycles.
+Record cold readiness with Android's two-cycle run. Keep each campaign's
+counts separate, including failed attempts and cleanup results.
+
+| Campaign | Host / profile / run ID | Attempted | Passed | Failed | Assertions / failures / cleanup receipts |
+|---|---|---|---|---|---|
+| Linux disk, 100 | Pending | — | — | — | Not run |
+| Linux network, 2 | Pending | — | — | — | Not run |
+| Linux network, 100 | Pending | — | — | — | Not run |
+| Android cold readiness and 2 cycles | Pending | — | — | — | Not run |
+| Android, 100 | Pending | — | — | — | Not run |
 
 ## Measurements
 
-For each metric report hardware/profile, sample count, concurrency, cold/cached condition, units and distribution (including tail behavior where the sample supports it). Do not invent p99 estimates from insufficient samples.
+Use a separate row for each host, guest image and cold or cached condition.
+Include the workload, concurrency, link measurements where relevant, sample
+count, units and distribution. Report tails only where sample size supports them.
 
 | Metric | Conditions/sample count | Result | Evidence |
 |---|---|---|---|
@@ -102,6 +147,17 @@ Mark measurements outside the run's implemented scope as **not measured**, with 
 
 ## Gate decision
 
+For M0-12, record each decision independently. Leave unreviewed areas
+pending. Identify the candidate, limitations and open findings for each
+decision and record the reviewer and owner sign-off against this revision.
+
+| Area | Proceed or revise | Scope, evidence and rationale | Reviewer / owner / date |
+|---|---|---|---|
+| Linux | Pending | Pending | Pending |
+| Android | Pending | Pending | Pending |
+| Storage | Pending | Pending | Pending |
+| Checkpoints | Pending | Pending | Pending |
+
 - Linux cycle totals, assertions and unexplained failures: pending
 - Android cycle totals, assertions and unexplained failures: pending
 - Two-host reproducibility and exact supported scope: pending
@@ -110,6 +166,7 @@ Mark measurements outside the run's implemented scope as **not measured**, with 
 - Reviewer and exact reviewed commit/report revision: pending
 - Accepted/rejected profiles, blocking findings and rationale: pending
 - M0 decision: **not assessed** (pass / fail / revise scope)
-- Updated capacity expectations, roadmap estimate and next authorized work: pending
+- Revised capacity and delivery estimate using measured throughput, remaining work and authorized windows: pending
+- Next authorized work: pending
 
 Completing M0 establishes a regression baseline. It does not establish public production readiness, universally portable RAM snapshots or arbitrary APK compatibility.
