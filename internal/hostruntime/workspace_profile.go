@@ -85,15 +85,17 @@ func VerifyFleetWorkspace(p Profile, limits FleetLimits) error {
 	if e := validateInspectionProfile(p); e != nil {
 		return e
 	}
-	lock, e := persistentProfileLock(p)
+	// A configured qualification lane holds the workspace lease even
+	// when idle. Pin the directory for inspection without taking that lease.
+	root, e := pinPersistentWorkspace(nil, p.Workspace)
 	if e != nil {
 		return e
 	}
-	defer lock.Close()
-	if e = checkFleetBinding(lock, p, false); e != nil {
+	defer root.Close()
+	if e = checkFleetBinding(root, p, false); e != nil {
 		return e
 	}
-	fleet, e := openJournalBeneath(lock, "fleet")
+	fleet, e := openJournalBeneath(root, "fleet")
 	if os.IsNotExist(e) {
 		return nil
 	}

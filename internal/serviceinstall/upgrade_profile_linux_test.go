@@ -14,6 +14,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/runtimeprofile"
+	"golang.org/x/sys/unix"
 )
 
 func TestUpgradePreflightFleetProfile(t *testing.T) {
@@ -70,6 +71,19 @@ func TestUpgradePreflightFleetProfile(t *testing.T) {
 	original := write(binding, map[string]any{"version": 1, "profile_sha256": hash(raw)})
 	if err := check(base, limits); err != nil {
 		t.Fatal("matching profile", err)
+	}
+	// Even an idle qualification lane holds the workspace lease for its
+	// lifetime. Planning must inspect without acquiring the helper's lease.
+	lease, err := os.Open(base.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	if err := unix.Flock(int(lease.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(base, limits); err != nil {
+		t.Fatal("matching profile under qualification lease", err)
 	}
 	changed := base
 	changed.RootFS.SHA256 = strings.Repeat("b", 64)
