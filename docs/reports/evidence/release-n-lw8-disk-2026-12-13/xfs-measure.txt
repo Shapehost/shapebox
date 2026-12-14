@@ -1,0 +1,90 @@
+Rocky Linux release 9.7 (Blue Onyx)
+Linux 5.14.0-611.5.1.el9_7.aarch64 aarch64 GNU/Linux
+/dev/vda3 xfs
+         =                       reflink=1    bigtime=1 inobtcount=1 nrext64=0
+0:0:550
++ mkdir -m 700 /root/payload /root/tmp /root/input
++ mount -t iso9660 -o ro,nosuid,nodev,noexec /dev/vdb /root/input
++ install -m 700 /root/input/check /root/check
++ sha256sum -c
++ echo '0c5bd01b68158300b69dc39efa611c155ba4ad3295e25a28600999a69d9a7ea9  /root/check'
+/root/check: OK
++ export SHAPEBOX_XFS_RESTORE_MEASURE=1 HOME=/root TMPDIR=/root/tmp SHAPEBOX_CHECKPOINT_TEST_PARENT=/root/payload
++ SHAPEBOX_XFS_RESTORE_MEASURE=1
++ HOME=/root
++ TMPDIR=/root/tmp
++ SHAPEBOX_CHECKPOINT_TEST_PARENT=/root/payload
++ /root/check -test.count=1 -test.run '^TestLocalCheckpointRestorePrivatePayload$' -test.v -test.timeout=60s
+=== RUN   TestLocalCheckpointRestorePrivatePayload
+=== RUN   TestLocalCheckpointRestorePrivatePayload/xfs_measure
+    checkpoint_xfs_measure_linux_test.go:74: XFS_SAMPLE phase=baseline elapsed_us=41 available_bytes=8361250816 free_bytes=8361250816 free_inodes=4645759 delta_used_bytes=0
+    checkpoint_xfs_measure_linux_test.go:134: XFS_SAMPLE phase=before_clone elapsed_us=130497 available_bytes=8294125568 free_bytes=8294125568 free_inodes=4645752 delta_used_bytes=67125248
+    checkpoint_xfs_measure_linux_test.go:143: XFS_SAMPLE phase=after_clone elapsed_us=232631 available_bytes=8294072320 free_bytes=8294072320 free_inodes=4645702 delta_used_bytes=67178496
+    checkpoint_xfs_measure_linux_test.go:179: XFS_SAMPLE phase=after_full_copy elapsed_us=297378 available_bytes=8226766848 free_bytes=8226766848 free_inodes=4645531 delta_used_bytes=134483968
+    checkpoint_xfs_measure_linux_test.go:180: XFS_COPY guarded_restore_us=102083 clone_delta_bytes=53248 dense_control_us=64687 dense_delta_bytes=67305472
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_1_disk_0 elapsed_us=349438 available_bytes=8222523392 free_bytes=8222523392 free_inodes=4645488 delta_used_bytes=138727424
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_1_disk_1 elapsed_us=384599 available_bytes=8218329088 free_bytes=8218329088 free_inodes=4645483 delta_used_bytes=142921728
+    checkpoint_xfs_measure_linux_test.go:202: XFS_PAIR generation=1 bytes_written_per_disk=4194304 root_sha256=c6ea3f6672e7e305d749f3129a45114b5f70a48027f6d1fb80f6286d61199df8 data_sha256=e9490f0518509b7c1f064c1dd658ea80a1e81d65db804891f9c4b766ea71eee9
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_2_disk_0 elapsed_us=443472 available_bytes=8213934080 free_bytes=8213934080 free_inodes=4645447 delta_used_bytes=147316736
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_2_disk_1 elapsed_us=471632 available_bytes=8209707008 free_bytes=8209707008 free_inodes=4645447 delta_used_bytes=151543808
+    checkpoint_xfs_measure_linux_test.go:202: XFS_PAIR generation=2 bytes_written_per_disk=8388608 root_sha256=afb1259b6c476e0be589c3d2b7fda2ee47ad30f4c340ea7159616c0b7293c747 data_sha256=481523f70ccab254c1a143979886f4623ed88ca9dc292fe92ca100c0aa36ce84
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_3_disk_0 elapsed_us=521410 available_bytes=8205508608 free_bytes=8205508608 free_inodes=4645442 delta_used_bytes=155742208
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_3_disk_1 elapsed_us=549484 available_bytes=8201314304 free_bytes=8201314304 free_inodes=4645439 delta_used_bytes=159936512
+    checkpoint_xfs_measure_linux_test.go:202: XFS_PAIR generation=3 bytes_written_per_disk=12582912 root_sha256=6bcdf03f209fbddd11d6289df2a4f45be75655247cde745f9f0a4cc35c779141 data_sha256=87ee40f1ccb69b5d9cd3a3f25545e5387fe965b5182997bed6794e454b865430
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_4_disk_0 elapsed_us=598597 available_bytes=8197120000 free_bytes=8197120000 free_inodes=4645434 delta_used_bytes=164130816
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_4_disk_1 elapsed_us=623504 available_bytes=8192925696 free_bytes=8192925696 free_inodes=4645432 delta_used_bytes=168325120
+    checkpoint_xfs_measure_linux_test.go:202: XFS_PAIR generation=4 bytes_written_per_disk=16777216 root_sha256=a6d7710cc97acb5b9848b23ebcd389fcbb37457442e80d2a6bebf39af860b247 data_sha256=a64349f951ace756fb37c9fefdebd0ad9b03014ae2038f5c9b9dcf6d7cedbffb
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_5_disk_0 elapsed_us=673644 available_bytes=8188665856 free_bytes=8188665856 free_inodes=4645376 delta_used_bytes=172584960
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_5_disk_1 elapsed_us=701406 available_bytes=8184496128 free_bytes=8184496128 free_inodes=4645366 delta_used_bytes=176754688
+    checkpoint_xfs_measure_linux_test.go:202: XFS_PAIR generation=5 bytes_written_per_disk=20971520 root_sha256=9e38895050ec0e6ea1ab812f7ebba5bbbfa9af74d8bb15ab8cf833ccc086740b data_sha256=9d64e62aba5faf895de9c2a7e554048a9106eb9af78843daedf4a750278d76cf
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_6_disk_0 elapsed_us=747524 available_bytes=8180297728 free_bytes=8180297728 free_inodes=4645358 delta_used_bytes=180953088
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_6_disk_1 elapsed_us=779497 available_bytes=8176103424 free_bytes=8176103424 free_inodes=4645353 delta_used_bytes=185147392
+    checkpoint_xfs_measure_linux_test.go:202: XFS_PAIR generation=6 bytes_written_per_disk=25165824 root_sha256=de76e689058c8ad59ec1a513f7a111284ce081ee683c67359803719b5ccb14ca data_sha256=79f53de81bf6dd3e481a4defce6b03b33724a0f91f51d4e5441d4d27f2c56900
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_7_disk_0 elapsed_us=827438 available_bytes=8171823104 free_bytes=8171823104 free_inodes=4645318 delta_used_bytes=189427712
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_7_disk_1 elapsed_us=860466 available_bytes=8167493632 free_bytes=8167493632 free_inodes=4645281 delta_used_bytes=193757184
+    checkpoint_xfs_measure_linux_test.go:202: XFS_PAIR generation=7 bytes_written_per_disk=29360128 root_sha256=ddb8a076d0056b113cccac829cf46a2fed414a2d3304ef6e9e33438a1d4a022e data_sha256=0d270de1e5e16f8181ae9b3ad0bacfaf40f61d2f715617abd58d62ed77ac09ee
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_8_disk_0 elapsed_us=910633 available_bytes=8163262464 free_bytes=8163262464 free_inodes=4645255 delta_used_bytes=197988352
+    checkpoint_xfs_measure_linux_test.go:199: XFS_SAMPLE phase=write_8_disk_1 elapsed_us=944515 available_bytes=8158912512 free_bytes=8158912512 free_inodes=4645233 delta_used_bytes=202338304
+    checkpoint_xfs_measure_linux_test.go:202: XFS_PAIR generation=8 bytes_written_per_disk=33554432 root_sha256=57bfc728b5ae6b2bcb6f472b4e056dce3168b5a4e1335b7f964bea5b55429511 data_sha256=d2d70e3f335d7bd558757bb3b5b11a596bea7788535ef1b60191ca8e698bcb9d
+    checkpoint_xfs_measure_linux_test.go:209: XFS_SAMPLE phase=before_cleanup elapsed_us=981661 available_bytes=8158932992 free_bytes=8158932992 free_inodes=4645230 delta_used_bytes=202317824
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_0 elapsed_us=997700 available_bytes=8158932992 free_bytes=8158932992 free_inodes=4645230 delta_used_bytes=202317824
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_1 elapsed_us=1248206 available_bytes=8360054784 free_bytes=8360054784 free_inodes=4645238 delta_used_bytes=1196032
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_2 elapsed_us=1498626 available_bytes=8359931904 free_bytes=8359931904 free_inodes=4645082 delta_used_bytes=1318912
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_3 elapsed_us=1748975 available_bytes=8359698432 free_bytes=8359698432 free_inodes=4645002 delta_used_bytes=1552384
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_4 elapsed_us=1999343 available_bytes=8358838272 free_bytes=8358838272 free_inodes=4644993 delta_used_bytes=2412544
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_5 elapsed_us=2249707 available_bytes=8351404032 free_bytes=8351404032 free_inodes=4644993 delta_used_bytes=9846784
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_6 elapsed_us=2500074 available_bytes=8342974464 free_bytes=8342974464 free_inodes=4644993 delta_used_bytes=18276352
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_7 elapsed_us=2750442 available_bytes=8342974464 free_bytes=8342974464 free_inodes=4644993 delta_used_bytes=18276352
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_8 elapsed_us=3000812 available_bytes=8342974464 free_bytes=8342974464 free_inodes=4644993 delta_used_bytes=18276352
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_9 elapsed_us=3251182 available_bytes=8326131712 free_bytes=8326131712 free_inodes=4644993 delta_used_bytes=35119104
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_10 elapsed_us=3502132 available_bytes=8306098176 free_bytes=8306098176 free_inodes=4645673 delta_used_bytes=55152640
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_11 elapsed_us=3752585 available_bytes=8307757056 free_bytes=8307757056 free_inodes=4645743 delta_used_bytes=53493760
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_12 elapsed_us=4003281 available_bytes=8320954368 free_bytes=8320954368 free_inodes=4645765 delta_used_bytes=40296448
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_13 elapsed_us=4255650 available_bytes=8362418176 free_bytes=8362418176 free_inodes=4645767 delta_used_bytes=-1167360
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_14 elapsed_us=4506937 available_bytes=8362418176 free_bytes=8362418176 free_inodes=4645767 delta_used_bytes=-1167360
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_15 elapsed_us=4757827 available_bytes=8362418176 free_bytes=8362418176 free_inodes=4645767 delta_used_bytes=-1167360
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_16 elapsed_us=5011223 available_bytes=8362418176 free_bytes=8362418176 free_inodes=4645767 delta_used_bytes=-1167360
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_17 elapsed_us=5264222 available_bytes=8362418176 free_bytes=8362418176 free_inodes=4645767 delta_used_bytes=-1167360
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_18 elapsed_us=5516813 available_bytes=8362418176 free_bytes=8362418176 free_inodes=4645767 delta_used_bytes=-1167360
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_19 elapsed_us=5768251 available_bytes=8362418176 free_bytes=8362418176 free_inodes=4645767 delta_used_bytes=-1167360
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_20 elapsed_us=6022317 available_bytes=8362418176 free_bytes=8362418176 free_inodes=4645767 delta_used_bytes=-1167360
+    checkpoint_xfs_measure_linux_test.go:225: XFS_SAMPLE phase=post_cleanup_21 elapsed_us=6273454 available_bytes=8362418176 free_bytes=8362418176 free_inodes=4645767 delta_used_bytes=-1167360
+    checkpoint_xfs_measure_linux_test.go:239: XFS_RECLAIM first_return_us=3269955 confirmed_us=5287774
+    checkpoint_xfs_measure_linux_test.go:247: XFS_SETTLEMENT cleanup_end_us=985738 sampled_us=5287774 samples=22
+    checkpoint_xfs_measure_linux_test.go:248: XFS_RESULT pairs=8 cleanup_us=4056 min_available_bytes=8158912512 peak_sampled_growth_bytes=202338304 final_delta_bytes=-1167360 reclaim=observed elapsed_ms=6273
+--- PASS: TestLocalCheckpointRestorePrivatePayload (6.27s)
+    --- PASS: TestLocalCheckpointRestorePrivatePayload/xfs_measure (6.27s)
+PASS
++ grep -q -- '--- PASS: TestLocalCheckpointRestorePrivatePayload/xfs_measure' /root/test.log
++ rmdir /root/payload
++ echo empty_payload_removed
+empty_payload_removed
++ umount /root/input
++ finish
++ rc=0
++ set +e
++ echo fixture_rc=0
+fixture_rc=0
+++ blockdev --getsize64 /dev/vdc
++ test 2097152 = 2097152
++ dd if=/root/test.log of=/dev/vdc bs=4096 conv=fsync status=none

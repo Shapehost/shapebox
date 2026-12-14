@@ -296,6 +296,14 @@ the sweep never asks for URL-encoded keys and does not decode them, so a
 provider that encodes them anyway gets nothing aborted. The sweep reports only
 counts and logs no key names.
 
+If a listing reaches the page or inspection limit with more work pending,
+the node records a publication worker error and logs the generic
+`Publication incomplete` warning. The next eligible idle sweep starts a fresh
+listing after the usual six-hour interval. An
+unchanged backlog of skipped uploads can repeatedly fill the limit and
+leave later uploads unseen. Check provider-side stale-upload expiry if
+this persists.
+
 Provider behaviour differs:
 
 | Provider | Multipart listing | Effect on the sweep |

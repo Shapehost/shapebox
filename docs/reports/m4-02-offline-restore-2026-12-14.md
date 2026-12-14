@@ -30,6 +30,44 @@ M4-02 still needs installed recovery on an independent host with the
 source unavailable, independent storage and guest verification. The
 same-host beta scope is unchanged.
 
+## Recovery across two MinIO processes
+
+At `a227caf26` the [two-store test](../testing/s3-contract-suite.md#paired-disk-recovery-from-a-second-store)
+passed three race-enabled repetitions for each manifest version on macOS
+ARM64 with Go 1.27.3. The two MinIO processes used separate temporary
+data directories and loopback ports. Neither endpoint listed the other
+endpoint's objects under its test prefix.
+
+Each publication recovered from cancellation after each object write.
+The fixture removed the synthetic disk files, copied the two chunks to
+the second store and retained the verified manifest in memory. It purged
+the original prefix before checking that the second store still reported
+the publication missing. After the manifest write, a fresh client restored
+both disks to their original sizes and SHA-256 digests. The destination
+had three objects and the source prefix remained empty. Both processes
+were removed after the test.
+
+The [SDK response-loss test](../../internal/snapshotstore/publication_test.go)
+also closed the HTTP connection after storing the manifest. Exact readback
+returned the committed pin. HTTP 503 or corrupt readback withheld the pin.
+Conditional replay recovered the same pin and both disks without another
+chunk upload for either version.
+
+## Multipart sweep limits
+
+The [collector test](../../internal/nodeclient/publication_multipart_retry_test.go)
+used eleven stale uploads on eleven simulated pages. The node had reported
+success after ten pages. It now reports an incomplete sweep and releases
+the transfer slot. An immediate call leaves the store closed. Moving the
+recorded sweep time back by the normal interval allowed the next listing
+to remove the eleventh upload. The [operator guide](../operator/bucket-protection.md)
+describes the remaining risk from repeatedly skipped entries.
+
+The storage suite passed under the race detector. The node multipart tests
+passed five race-enabled runs. These results cover local process separation
+and injected responses. Installed collection, provider replication, a second
+physical host and guest boot remain unverified.
+
 ## S3 client recovery after a full store
 
 The [SDK test](../../internal/snapshotstore/publication_test.go) uses the
