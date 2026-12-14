@@ -69,9 +69,7 @@ def rehearse(cfg, pin, run):
         require(bad.returncode == 1 and not bad.stdout and 'release extract failed: invalid release artifact' in bad.stderr
                 and not os.listdir(scratch), 'wrong-version extraction did not refuse cleanly')
         result = run(*args, '--destination', dest, '--version', cfg.version)
-        receipt = json.loads(result.stdout)
-        require(build.record_text(receipt) == build.record_text(dict(operation='extract', manifest=manifest)),
-                'unexpected extract receipt')
+        build.check_receipt(result.stdout, dict(operation='extract', manifest=manifest), 'unexpected extract receipt')
         require(os.listdir(scratch) == ['release'], 'unexpected extractor residue')
         check_tree(dest, manifest)
     return dict(scope='offline-format4-extraction', rev=cfg.rev, version=cfg.version, record_sha256=pin,

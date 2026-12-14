@@ -17,6 +17,7 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/hoststack"
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/snapshotstore"
 	"github.com/shapehost/shapebox/internal/telemetry"
 	"io"
 	"math"
@@ -108,7 +109,8 @@ type Client struct {
 	publicationRestoreClock    func() time.Time
 	publicationMu              sync.Mutex
 	publicationBackend         publicationBackendSettings
-	publicationMultipartSweep  time.Time // guarded by publicationMu
+	publicationMultipartCursor snapshotstore.MultipartCursor // guarded by publicationMu
+	publicationMultipartSweep  time.Time                     // guarded by publicationMu
 	// publicationRetireRefused remembers, per publication, when the control
 	// plane last refused to retire its journal record (guarded by
 	// publicationMu). It only spaces out retries; it is never authority.

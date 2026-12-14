@@ -44,6 +44,7 @@ func (c *Client) SetPublicationBackend(identity machines.PublicationBackend, ope
 	defer c.publicationMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.publicationMultipartCursor = snapshotstore.MultipartCursor{}
 	c.publicationBackend = publicationBackendSettings{Identity: identity, Open: open, Role: c.publicationBackend.Role}
 	return nil
 }
@@ -63,6 +64,9 @@ func (c *Client) SetPublicationCredentialRole(role string) error {
 	defer c.publicationMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.publicationBackend.Role != role {
+		c.publicationMultipartCursor = snapshotstore.MultipartCursor{}
+	}
 	c.publicationBackend.Role = role
 	return nil
 }

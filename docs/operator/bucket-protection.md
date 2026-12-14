@@ -280,7 +280,7 @@ and lifecycle expiration is performed by the provider, not by a principal.
 
 ## Stale multipart sweep
 
-At most every 6 h, when it has no collection, every node aborts multipart uploads older than 24 hours whose keys are under
+At most every 6 h, when it has no collection, a collector or a node with no named role aborts multipart uploads older than 24 hours whose keys are under
 the destination prefix and have the publication shape
 (`internal/snapshotstore/maintenance.go:148`; cadence and age `internal/nodeclient/publication_collection.go:21-24`, `:232`; the store itself refuses an age under one hour). The product never makes
 multipart uploads itself, so this only reclaims space left by interrupted
@@ -298,11 +298,17 @@ counts and logs no key names.
 
 If a listing reaches the page or inspection limit with more work pending,
 the node records a publication worker error and logs the generic
-`Publication incomplete` warning. The next eligible idle sweep starts a fresh
-listing after the usual six-hour interval. An
-unchanged backlog of skipped uploads can repeatedly fill the limit and
-leave later uploads unseen. Check provider-side stale-upload expiry if
-this persists.
+`Publication incomplete` warning. After a page limit with no successful abort, the
+S3 collector keeps the provider’s in-prefix key and upload markers in
+memory for the next eligible idle sweep. This lets it pass an unchanged
+range of recent or foreign uploads. Ownership and age checks still apply
+to every result. An abort, completed pass, listing error, backend change,
+role change or process restart clears that progress. Earlier keys are
+revisited on a fresh pass.
+
+Providers that ignore pagination or return no usable marker can still
+leave later uploads unseen. Monitor repeated warnings and check
+provider-side expiry. No markers are written to the sweep report.
 
 Provider behaviour differs:
 

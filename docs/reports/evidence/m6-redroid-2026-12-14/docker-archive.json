@@ -1,0 +1,14 @@
+{
+  "archive_bytes": 2097311744,
+  "archive_sha256": "caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8",
+  "config_digest": "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392",
+  "layers": [
+    {
+      "bytes": 2097304576,
+      "diff_id": "sha256:1510cf8b3200b6e4812e52d1acf556fdf6030d07c4f49b4882d7ebe9cbbf730f"
+    }
+  ],
+  "platform": "linux/amd64",
+  "scope": "offline_docker_archive",
+  "verified": true
+}

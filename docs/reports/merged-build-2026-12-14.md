@@ -76,7 +76,34 @@ from PR #1088 rejected modified sysusers content, a wrong guest-agent
 mode, an extra hard link and an unexpected file. The repaired copy
 passed with the same normalized tree SHA-256 as the extraction
 (`95f2bb9124a6ea2a3bc6fada9cb4b9db1ebc20e8e927e39620c722414135353f`).
-Native Linux AMD64 validation remains open.
+
+## Native Linux AMD64 validation
+
+On 14 December the retained archive passed without emulation in a
+network-disabled Linux x86_64 container on the lab parent. The cached
+Python 3.11.13 image had ID
+`86adf8dbadc3d6e82ee5dd2c74bec2e1c2467cdad47886280501df722372d2e1`.
+The root filesystem was read-only with a private executable tmpfs for
+the test. No build or signing step ran.
+
+The independently recorded build record digest matched. Its public key
+and all four artifact digests matched before bootstrap verification with
+OpenSSL. The original AMD64 companion rejected the wrong version for both
+operations without a success receipt or extraction. Both successful
+receipt hashes matched the table above. The
+[tree and receipt checker](../../scripts/ci/check_release_extract.py)
+at `3bda96d8e` verified the exact manifest bytes in both receipts and
+all 17 files, including ownership, modes, sizes and digests.
+The independent copy matched the normalized tree digest above.
+Modified sysusers content, a changed guest-agent mode, an extra hard
+link and an unexpected file each failed comparison. The repaired copy
+passed again.
+
+The container was removed. Both lab nodes stayed off and the CI guest
+retained its running identity. Parent free space after cleanup was
+124,473,798,656 bytes with 70,468,694,016 bytes projected after reserving
+lab02 growth. This closes native archive verification for this build.
+The earlier emulation fault remains unexplained.
 
 ## Cleanup and limits
 

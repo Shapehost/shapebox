@@ -1,5 +1,65 @@
 # ReDroid archive provenance, 14 December 2026
 
+## Recovered copy verified offline
+
+A later check of a private copy recovered from lab01 matched the
+[M0 receipt](evidence/m0-android/candidate-inputs.json) and release-N pin.
+The [sanitized result](evidence/m6-redroid-2026-12-14/docker-archive.json)
+contains the measured Docker archive, configuration and layer digests.
+Verification read the copy locally with Python 3.9 and 3.12. Both produced
+identical results. The verifier did not contact the lab, extract files,
+load an image or run Android.
+
+| Bytes checked | Size in bytes | SHA-256 |
+| --- | ---: | --- |
+| Complete Docker archive | 2,097,311,744 | `caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8` |
+| Linux amd64 image configuration | 507 | `639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392` |
+| Single uncompressed layer | 2,097,304,576 | `1510cf8b3200b6e4812e52d1acf556fdf6030d07c4f49b4882d7ebe9cbbf730f` |
+
+M0 recorded the first two hashes. The layer digest comes from hashing
+the raw layer bytes and matches the configuration's only `rootfs.diff_ids`
+entry and the Docker manifest's layer filename. The manifest references
+the expected configuration and tag `docker.io/library/redroid-m0:14-pinned`.
+The [checker](../../scripts/lab/android_archive_check.py) accepts this
+specific seven-entry Docker archive layout. It reads one MiB at a time,
+limits metadata to 16 KiB per entry and checks the legacy link as text
+without following it.
+
+From a trusted checkout, point `REDROID_ARCHIVE` at a protected regular
+file with no concurrent writers. Exit 0 requires all checks to pass.
+
+```sh
+python3 -IB scripts/lab/android_archive_check.py --archive "$REDROID_ARCHIVE"
+python3 -IB scripts/lab/test_android_archive_check.py
+```
+
+This check establishes the content of the retained copy. The registry
+manifest and compressed registry layer are separate inputs. Their bytes
+were outside this check. Matching the archive cannot establish the chain
+of custody or reproduce Skopeo's original serialization from a fresh pull.
+The [producer directory checks](../runbooks/release-n-lab02-install-tooling.md#check-the-android-kernel-and-redroid-outputs-offline),
+host admission and installed Android gates remain separate.
+
+## Registry metadata recheck
+
+On 14 December a separate HTTPS metadata request for the pinned manifest
+of `docker.io/redroid/redroid` returned 505 bytes. SHA-256 over the raw
+response matched M0's `11d58a64bfbde2253d1cce81bff409ff58174980222d1bada232d9ef59181191`.
+The OCI manifest names the same 507-byte configuration measured above.
+Its one gzip layer descriptor lists 873,334,931 bytes and digest
+`sha256:86b52fe148613a2f8ff3696f7b23eec65409ebe64c1dfdfe0438357695c594ad`.
+The request fetched metadata only. The compressed blob was neither
+downloaded nor independently hashed.
+
+The Ubuntu base checksum list still named the builder's pinned 24.04.5
+AMD64 archive. Docker's public signing key matched the pinned SHA-256
+and its Noble AMD64 package index still listed Docker CE and CLI
+`5:29.9.3-1~ubuntu.24.04~noble` and containerd.io
+`2.4.2-3~ubuntu.24.04~noble`. The admitted guest must verify the
+signatures and installability during the build.
+
+## Earlier search
+
 **The original acquisition was on lab01.** At `572d0746b`, no copy of
 the 2,097,311,744-byte archive was found by name or size in the local
 project outputs, application data, caches or temporary worktrees checked.

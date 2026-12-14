@@ -62,6 +62,14 @@ FAKE_NFT = r'''#!/usr/bin/python3
 import json, os, re, sys
 fake = os.environ['FAKE']
 st = os.path.join(fake, 'table.json')
+
+# The signal test polls concurrently. Publish only complete snapshots.
+def publish(table):
+    tmp = st + '.' + str(os.getpid())
+    with open(tmp, 'w') as stream:
+        json.dump(table, stream)
+    os.replace(tmp, st)
+
 with open(os.path.join(fake, 'calls.log'), 'a') as f:
     f.write('nft ' + ' '.join(sys.argv[1:]) + '\n')
 a = sys.argv[1:]
@@ -87,13 +95,13 @@ if a == ['-f', '-']:
         uid, fam, daddr, port, comment = m.groups()
         addrs = [x.strip() for x in daddr.strip('{} ').split(',')] if daddr.startswith('{') else daddr
         rules.append({'uid': int(uid), 'family': fam, 'daddr': addrs, 'port': int(port), 'comment': comment})
-    json.dump({'rules': rules, 'packets': 0}, open(st, 'w')); sys.exit(0)
+    publish({'rules': rules, 'packets': 0}); sys.exit(0)
 if a == ['-j', 'list', 'table', 'inet', 'agents_cloud_drill']:
     if os.path.exists(os.path.join(fake, 'garbled')):
         print('{not json'); sys.exit(0)
     if not os.path.exists(st):
         sys.stderr.write('Error: No such file or directory\n'); sys.exit(1)
-    s = json.load(open(st)); s['packets'] += 3; json.dump(s, open(st, 'w'))
+    s = json.load(open(st)); s['packets'] += 3; publish(s)
     mut = os.environ.get('NFT_MUTATE', '')
     items = [{'metainfo': {'version': '1.1.3', 'json_schema_version': 1}},
              {'table': {'family': 'inet', 'name': 'agents_cloud_drill', 'handle': 1}},

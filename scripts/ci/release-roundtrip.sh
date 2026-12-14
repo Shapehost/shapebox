@@ -5,6 +5,7 @@ umask 077
 [[ $(uname -sm) == 'Linux x86_64' ]]
 work=$(mktemp -d /root/release-test.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
+commit=$(git rev-parse HEAD)
 version=v0.0.0-ci
 base=$work/out/shapebox-$version-linux-amd64
 
@@ -28,17 +29,34 @@ python3 -IB scripts/release/verify-bootstrap-v4.py "${auth[@]}" \
     --companion "$base.shapebox" --version "$version" --openssl /usr/bin/openssl
 chmod 700 "$base.shapebox"
 args=("${auth[@]}" --archive "$base.tar.gz" --os linux --arch amd64)
+mkdir "$work/scratch"
+tree=$work/scratch/tree
+shopt -s dotglob nullglob
+for op in verify extract; do
+    extra=()
+    if [[ $op == extract ]]; then extra=(--destination "$tree"); fi
+    status=0
+    "$base.shapebox" release "$op" "${args[@]}" --version v0.0.0-wrong "${extra[@]}" \
+        > "$work/refused" 2> "$work/error" || status=$?
+    [[ $status == 1 && ! -s $work/refused ]]
+    grep -Fxq "release $op failed: invalid release artifact" "$work/error"
+    entries=("$work/scratch"/*)
+    [[ ${#entries[@]} == 0 ]]
+done
 "$base.shapebox" release verify "${args[@]}" --version "$version" > "$work/verify"
-if "$base.shapebox" release extract "${args[@]}" --version v0.0.0-wrong \
-    --destination "$work/tree" 2>"$work/error"; then
-    echo 'Wrong version extracted' >&2
-    exit 1
-fi
-grep -q 'invalid release artifact' "$work/error"
-[[ ! -e $work/tree && ! -L $work/tree ]]
 "$base.shapebox" release extract "${args[@]}" --version "$version" \
-    --destination "$work/tree" > "$work/extract"
-cmp "$base.shapebox" "$work/tree/bin/shapebox"
-cmp LICENSE "$work/tree/LICENSE"
-cmp NOTICE "$work/tree/NOTICE"
-sha256sum "$base.shapebox" "$base.tar.gz" "$work/verify" "$work/extract"
+    --destination "$tree" > "$work/extract"
+entries=("$work/scratch"/*)
+[[ ${#entries[@]} == 1 && ${entries[0]} == "$tree" ]]
+python3 -IB scripts/ci/check_release_extract.py --manifest "$base.manifest.json" \
+    --verify "$work/verify" --extract "$work/extract" --tree "$tree" \
+    --version "$version" --commit "$commit"
+cmp "$base.shapebox" "$tree/bin/shapebox"
+cmp LICENSE "$tree/LICENSE"
+cmp NOTICE "$tree/NOTICE"
+for path in systemd/shapebox-control-plane{,-backup}.service \
+    systemd/shapebox-control-plane-backup.timer sysusers.d/shapebox-control-plane.conf; do
+    cmp "packaging/$path" "$tree/share/$path"
+done
+sha256sum "$base.shapebox" "$base.tar.gz" "$base.manifest.json" "$base.manifest.sig" \
+    "$work/verify" "$work/extract"

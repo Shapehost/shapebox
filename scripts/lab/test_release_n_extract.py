@@ -94,7 +94,12 @@ class Extraction(unittest.TestCase):
                 tool.check_tree(dest, manifest)
         elif self.fault == 'receipt':
             manifest['source_commit'] = 'a' * 40
-        return subprocess.CompletedProcess(args, 0, json.dumps(dict(operation='extract', manifest=manifest)), '')
+        receipt = json.dumps(dict(operation='extract', manifest=manifest))
+        if self.fault == 'duplicate operation':
+            receipt = '{"operation":"verify",' + receipt[1:]
+        elif self.fault == 'duplicate mode':
+            receipt = receipt.replace('"mode":', '"mode":0,"mode":', 1)
+        return subprocess.CompletedProcess(args, 0, receipt, '')
 
     def invoke(self, ok=False):
         out, err = io.StringIO(), io.StringIO()
@@ -133,7 +138,8 @@ class Extraction(unittest.TestCase):
 
     def test_refusals_and_partial_output_are_cleaned(self):
         for fault in ('refusal residue', 'wrong refusal', 'accepted wrong version', 'digest', 'size', 'mode',
-                      'directory mode', 'extra', 'missing', 'file link', 'directory link', 'hard link', 'legacy notice', 'receipt'):
+                      'directory mode', 'extra', 'missing', 'file link', 'directory link', 'hard link', 'legacy notice',
+                      'receipt', 'duplicate operation', 'duplicate mode'):
             with self.subTest(fault=fault):
                 self.fault = fault
                 self.invoke()
