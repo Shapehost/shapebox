@@ -61,13 +61,16 @@ Neither tool produces a capacity figure or an SLO (D-06 stays open).
      `marks_seconds[name]`, measured from just before launch. Once the ready
      mark is seen, `fincore` runs again on the kernel, initrd and `shared-ro`
      drives (`resident_after_ready`) before teardown starts.
-   - *Ready* is the last mark. A missing earlier mark, a VMM exit, more than
-     2 MiB of serial output or the profile deadline fails the sample. Marks
+   - *Ready* is the last mark. The deadline runs from just before launch.
+     A timeout or a late mark fails the sample. Missing earlier marks,
+     VMM exit before ready, serial capture errors and output over 2 MiB
+     also fail it. Check the console through EOF after shutdown. Marks
      seen out of order complete the sample but make it invalid.
    - *Teardown* (`teardown_seconds`): SIGTERM, then a 10 s wait, then SIGKILL.
      Remove the namespace, the cgroup leaf and the run files. If the cgroup
      still lists a process, everything is kept and `cleanup_verified` is
-     false.
+     false. If cleanup cannot be verified, the run stops immediately.
+     Retain the receipt and investigate before starting any further samples.
 4. A failed sample ends the run. The receipt is still written, with that
    sample's error. Exit status: 0 when every sample is valid, 1 when the run
    finished but a sample is invalid or failed, 2 on a refusal.
@@ -117,7 +120,10 @@ and printed on stdout. Each sample's console log sits beside it as
 - **Run:** `run_id`, `passed`, `tool_sha256`, `started_at`, `finished_at`.
 - **Host:** hostname, SMBIOS UUID, kernel, the first CPU's vendor, family,
   model, stepping and microcode, `hypervisor_flag`, `MemTotal`, `nested`.
-  `parent_cache_controlled` is `false` on a nested lab.
+  The two original lab VMs remain nested even if the CPU flags omit
+  the hypervisor bit. The tool records `parent_cache_controlled=false`
+  because it controls only this node's cache. Use the independent
+  [host inventory](lw18-preinstall-inventory.md) to classify hardware.
 - **Inputs:** the runtime pins, and the profile (path, SHA-256 and every
   input digest).
 - **`samples[]`:** `kind`, `prepare_seconds`, `drop_seconds`, `residency[]`,
