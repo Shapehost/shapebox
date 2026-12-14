@@ -161,3 +161,56 @@ func TestArtifactPolicyAuthorizationReplayAndConcurrency(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// An expired heartbeat and a missing generation both remove readiness.
+// Only the latter invalidates the qualification even after a fresh probe.
+func TestHeartbeatExpiryAndMissingGenerationRecovery(t *testing.T) {
+	s, db, ctx, _, _, identity := enrolled(t)
+	cert := leaf(t, identity)
+	g := qualificationDigest()
+	heartbeat := func(seq int64, caps []byte) {
+		t.Helper()
+		if _, err := s.Heartbeat(ctx, cert, seq, caps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(seq int64, state string, current, approved bool) {
+		t.Helper()
+		nodes, err := s.List(ctx, "admin")
+		if err != nil || len(nodes) != 1 {
+			t.Fatal(nodes, err)
+		}
+		n := nodes[0]
+		if n.Sequence != seq || n.State != state || n.LinuxSmokeCurrent != current || n.ArtifactPolicyApproved != approved {
+			t.Fatalf("unexpected inventory at sequence %d: %+v", seq, n)
+		}
+	}
+	qualify := func(key string) {
+		t.Helper()
+		q, err := s.Challenge(ctx, cert, strings.Repeat(key, 32), g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AcceptQualification(ctx, cert, qualificationReceipt(q)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heartbeat(1, qualificationCaps(g))
+	qualify("1")
+	if _, err := s.ApproveArtifacts(ctx, "admin", "pool", strings.Repeat("2", 32), *qualificationGeneration().Artifacts); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "Ready", true, true)
+	if _, err := db.ExecContext(ctx, "UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '145 seconds' WHERE id=$1", identity.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "Validating", false, true)
+	heartbeat(2, qualificationCaps(g))
+	check(2, "Ready", true, true)
+	heartbeat(3, []byte(`{}`))
+	check(3, "Validating", false, false)
+	heartbeat(4, qualificationCaps(g))
+	check(4, "Validating", false, false)
+	qualify("3")
+	check(4, "Ready", true, true)
+}
