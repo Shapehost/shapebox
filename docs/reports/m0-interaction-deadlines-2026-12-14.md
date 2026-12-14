@@ -8,8 +8,9 @@ updates. Local tests reproduced these cases before the fix.
 
 The terminal now shares one timeout across the input acknowledgement and
 all echo polls. A drain has a separate timeout shared by its reads. The
-desktop now bounds the pointer write, requires a nonempty rectangle and
-checks the timestamps of the matching update even if the event wins a race
+desktop now bounds the pointer write, requires a nonempty rectangle
+intersecting a square extending 32 pixels in each direction from the
+pointer and checks the timestamps of the matching update even if the event wins a race
 against the timer. The measured latency still ends at the update header.
 The complete pixel payload must arrive within the same sample window.
 
@@ -19,13 +20,30 @@ deadline. With one extra nanosecond, neither supplied a successful sample.
 The terminal case retained the preceding warmup and the summary count
 remained zero. A blocked pointer write timed out on a local pipe.
 
-Go 1.27.3 on macOS ARM64 passed vet and all 15 tests three times under
+## Initial display and quiet time
+
+The client previously accepted a quiet interval extending past the
+30 second settle budget. It could also start measuring before any
+initial pixels arrived. A synthetic server that waited for the first
+measured pointer move produced a successful sample on the previous code.
+
+Setup now requires coverage of the entire initial screen and a full
+150 ms quiet interval within the settle budget. The tests confirmed
+that repeated and overlapping tiles with one pixel missing failed,
+and that the last pixel in a separate update completed coverage.
+Setup pointer and full-frame request writes share a five second window.
+Incremental request writes during settling are bounded by five seconds
+and the remaining settle budget. Earlier parent deadlines take precedence.
+Tests blocked each of these three writes on a pipe with a 50 ms parent
+deadline. All three expired before the one second safety close.
+
+Go 1.27.3 on macOS ARM64 passed vet and all 19 tests three times under
 the race detector without skips. The suite includes loopback receipts
 for both modes.
 
 ```sh
 go vet ./scripts/lab/interaction-latency-client
-go test -count=3 -race -shuffle=1797267662615168000 ./scripts/lab/interaction-latency-client
+go test -count=3 -race -shuffle=1797267885450725000 ./scripts/lab/interaction-latency-client
 ```
 
 These synthetic clocks, pipes and loopback sessions verify the measurement

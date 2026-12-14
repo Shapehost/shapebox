@@ -271,6 +271,7 @@ type rfbServer struct {
 	nameLen     uint32
 	noise       bool // a far update precedes every near one
 	never       bool // only far updates
+	omitInitial bool // no pixels arrive until the first measured input
 	badEncoding bool
 	mu          sync.Mutex
 	pointers    [][2]int
@@ -360,7 +361,7 @@ func (s *rfbServer) serve(c net.Conn) {
 			s.requests++
 			s.mu.Unlock()
 			outstanding++
-			if b[0] == 0 {
+			if b[0] == 0 && !s.omitInitial {
 				queue = append(queue, rect{0, 0, s.w, s.h})
 			}
 			send()
@@ -372,7 +373,11 @@ func (s *rfbServer) serve(c net.Conn) {
 			x, y := int(binary.BigEndian.Uint16(b[1:])), int(binary.BigEndian.Uint16(b[3:]))
 			s.mu.Lock()
 			s.pointers = append(s.pointers, [2]int{x, y})
+			omit := s.omitInitial && len(s.pointers) == 1
 			s.mu.Unlock()
+			if omit {
+				continue
+			}
 			if s.noise || s.never {
 				queue = append(queue, rect{0, 0, 2, 2})
 			}
@@ -852,5 +857,90 @@ func TestDesktopSampleBoundsBlockedPointerWrite(t *testing.T) {
 	var s Sample
 	if err := d.pointerSample(t.Context(), &s, 100, 100); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatal("write did not time out", err)
+	}
+}
+
+func TestDesktopSettleRequiresFullQuietWindow(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	const quiet = time.Millisecond
+	start := time.Unix(1, 0)
+	now := start
+	d := display{conn: a, events: make(chan update), quiet: quiet, now: func() time.Time {
+		current := now
+		now = start.Add(30*time.Second - quiet/2)
+		return current
+	}}
+	if err := d.settle(t.Context(), false); err == nil {
+		t.Fatal("quiet interval beyond the settle deadline accepted")
+	}
+}
+
+func TestDesktopBoundsSetupAndSettleWrites(t *testing.T) {
+	for _, stage := range []string{"initial pointer", "full request", "incremental request"} {
+		t.Run(stage, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer a.Close()
+			defer b.Close()
+			safety := time.AfterFunc(time.Second, func() { b.Close() })
+			defer safety.Stop()
+			d := display{conn: a, width: 320, height: 200, now: time.Now, quiet: time.Millisecond}
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			var err error
+			if stage == "incremental request" {
+				d.events = make(chan update, 1)
+				d.events <- update{}
+				err = d.settle(ctx, false)
+			} else {
+				if stage == "full request" {
+					go io.CopyN(io.Discard, b, 6) // consume only the initial pointer
+				}
+				_, err = d.measure(ctx, 0, 1, 0)
+			}
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatal("blocked write did not expire at the parent deadline", err)
+			}
+		})
+	}
+}
+
+func TestDesktopWaitsForInitialPixelsBeforeMeasuring(t *testing.T) {
+	server := &rfbServer{w: 320, h: 200, bpp: 32, omitInitial: true}
+	d, err := pipeDisplay(t, server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.quiet = 5 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	samples, err := d.measure(ctx, 0, 1, 0)
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if err == nil || len(samples) != 0 || len(server.pointers) != 1 {
+		t.Fatal("measured before initial frame", samples, err, server.pointers)
+	}
+}
+
+func TestDesktopSetupCountsDistinctPixelsAcrossUpdates(t *testing.T) {
+	for _, complete := range []bool{false, true} {
+		a, b := net.Pipe()
+		defer a.Close()
+		defer b.Close()
+		go io.Copy(io.Discard, b)
+		d := display{conn: a, width: 4, height: 2, now: time.Now, events: make(chan update, 4), quiet: 10 * time.Millisecond}
+		d.events <- update{}
+		d.events <- update{rects: []rect{{0, 0, 3, 2}}}
+		d.events <- update{rects: []rect{{0, 0, 3, 2}, {3, 0, 1, 1}}}
+		if complete {
+			d.events <- update{rects: []rect{{3, 1, 1, 1}}}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		err := d.settle(ctx, true)
+		cancel()
+		if (err == nil) != complete {
+			t.Fatal("initial coverage", complete, err)
+		}
 	}
 }

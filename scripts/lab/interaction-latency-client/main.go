@@ -172,7 +172,7 @@ type Receipt struct {
 }
 
 var terminalMethod = "Each sample sends one printable byte as a terminal input frame and then polls read frames back to back until that byte appears in the output. latency_ns runs from just before the input frame is written to the read response that contains the echo; ack_ns is the input frame round trip; last_poll_ns is the final read round trip, which bounds the polling resolution."
-var desktopMethod = "Each sample moves the pointer to the other of two fixed points with one PointerEvent while one incremental FramebufferUpdateRequest is outstanding. latency_ns runs from just before the event is written to the header of the first FramebufferUpdate with a rectangle within 32 px of the new pointer position; complete_ns is when that update's pixels were fully read."
+var desktopMethod = "Each sample moves the pointer to the other of two fixed points with one PointerEvent while one incremental FramebufferUpdateRequest is outstanding. latency_ns runs from just before the event is written to the header of the first FramebufferUpdate with a nonempty rectangle intersecting the square extending 32 px in each direction from the new pointer position; complete_ns is when that update's pixels were fully read."
 var commonLimits = []string{
 	"Client-observed latency over the product route (browser route, gateway, node, guest). It excludes browser rendering and display refresh.",
 	"Measured from one client host; the client-to-gateway network path is part of every sample and is not separated.",
@@ -828,18 +828,81 @@ func (d *display) next(ctx context.Context, wait time.Duration) (update, bool, e
 	}
 }
 
+// A context alone cannot interrupt a blocked net.Conn.Write.
+func (d *display) boundWrites(ctx context.Context, budget time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(budget)
+	if outer, ok := ctx.Deadline(); ok && outer.Before(deadline) {
+		deadline = outer
+	}
+	return d.conn.SetWriteDeadline(deadline)
+}
+
+func (d *display) initialFrame(ctx context.Context, x, y int) error {
+	if err := d.boundWrites(ctx, sampleDeadline); err != nil {
+		return err
+	}
+	defer d.conn.SetWriteDeadline(time.Time{})
+	if err := d.pointer(x, y); err != nil {
+		return err
+	}
+	return d.request(false)
+}
+
 // settle consumes updates until none arrives for d.quiet. Exactly one
-// incremental request stays outstanding throughout.
-func (d *display) settle(ctx context.Context) error {
+// incremental request stays outstanding after each update. During setup,
+// a tiled or delayed first frame must cover the screen before quiet counts.
+func (d *display) settle(ctx context.Context, initial bool) error {
 	deadline := d.now().Add(30 * time.Second)
-	for d.now().Before(deadline) {
-		_, got, e := d.next(ctx, d.quiet)
+	var covered []bool
+	if initial {
+		// Handshake bounds the display to 1280 by 800. The reader checks
+		// rectangle bounds and publishes only fully consumed pixel data.
+		covered = make([]bool, d.width*d.height)
+	}
+	missing := len(covered)
+	defer d.conn.SetWriteDeadline(time.Time{})
+	for {
+		left := deadline.Sub(d.now())
+		if left < d.quiet {
+			break
+		}
+		if err := d.boundWrites(ctx, min(left, sampleDeadline)); err != nil {
+			return err
+		}
+		u, got, e := d.next(ctx, d.quiet)
 		if e != nil {
 			return e
 		}
-		if !got {
-			return nil
+		if missing > 0 {
+			for _, r := range u.rects {
+				for y := r.y; y < r.y+r.h; y++ {
+					start := y*d.width + r.x
+					row := covered[start : start+r.w]
+					for i, seen := range row {
+						if !seen {
+							row[i] = true
+							missing--
+						}
+					}
+				}
+				if missing == 0 {
+					break
+				}
+			}
+			continue
 		}
+		if !got {
+			if d.now().After(deadline) {
+				break
+			}
+			return ctx.Err()
+		}
+	}
+	if missing > 0 {
+		return errors.New("incomplete initial desktop frame")
 	}
 	return errors.New("desktop never went quiet")
 }
@@ -847,7 +910,7 @@ func (d *display) settle(ctx context.Context) error {
 // A ready event can win the timer race in next. Require both the header
 // and the complete pixel payload within the original sample window.
 func (d *display) pointerSample(ctx context.Context, s *Sample, x, y int) error {
-	if err := d.conn.SetWriteDeadline(time.Now().Add(sampleDeadline)); err != nil {
+	if err := d.boundWrites(ctx, sampleDeadline); err != nil {
 		return err
 	}
 	defer d.conn.SetWriteDeadline(time.Time{})
@@ -898,13 +961,10 @@ func (d *display) measure(ctx context.Context, warmup, samples int, interval tim
 	out := []Sample{}
 	cx, cy := d.width/2, d.height/2
 	points := [2][2]int{{max(cx-pointerOffset, 0), cy}, {min(cx+pointerOffset, d.width-1), cy}}
-	if e := d.pointer(points[1][0], points[1][1]); e != nil {
+	if e := d.initialFrame(ctx, points[1][0], points[1][1]); e != nil {
 		return out, e
 	}
-	if e := d.request(false); e != nil {
-		return out, e
-	}
-	if e := d.settle(ctx); e != nil {
+	if e := d.settle(ctx, true); e != nil {
 		return out, e
 	}
 	for i := 0; i < warmup+samples; i++ {
@@ -915,7 +975,7 @@ func (d *display) measure(ctx context.Context, warmup, samples int, interval tim
 		}
 		out = append(out, s)
 		d.sleep(interval)
-		if e := d.settle(ctx); e != nil {
+		if e := d.settle(ctx, false); e != nil {
 			return out, e
 		}
 	}
