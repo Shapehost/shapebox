@@ -2,7 +2,9 @@ package androidacceptance
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
+	"math"
 	"slices"
 	"testing"
 )
@@ -56,7 +58,20 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 		"repeated older checkpoint": func(r *Report) { r.Cycles[99].CheckpointID = r.Cycles[0].CheckpointID },
 		"failed cycle":              func(r *Report) { r.Cycles[99].Passed = false },
 		"contradictory status":      func(r *Report) { r.Cycles[0].Failures = []string{"lost state"} },
-		"missing clock":             func(r *Report) { r.Cycles[99].ClockSkewMS = nil },
+		"missing clock sample":      func(r *Report) { r.Cycles[99].ClockSample = nil },
+		"missing tolerance":         func(r *Report) { r.ClockToleranceMS = 0 },
+		"overflow tolerance":        func(r *Report) { r.ClockToleranceMS = math.MaxInt64 },
+		"different machine":         func(r *Report) { r.Cycles[99].ClockSample.MachineID = "unrelated" },
+		"reversed bracket":          func(r *Report) { r.Cycles[99].ClockSample.HostAfterUnixM = 1 },
+		"guest overflow":            func(r *Report) { r.Cycles[99].ClockSample.GuestUnixS = math.MaxInt64/1000 + 1 },
+		"outside tolerance with matching skew": func(r *Report) {
+			c := &r.Cycles[99]
+			c.ClockSample.GuestUnixS += 60
+			skew := *c.ClockSkewMS + 60000
+			c.ClockSkewMS = &skew
+		},
+		"inconsistent skew": func(r *Report) { skew := int64(1<<63 - 1); r.Cycles[99].ClockSkewMS = &skew },
+		"missing clock":     func(r *Report) { r.Cycles[99].ClockSkewMS = nil },
 		"missing final input": func(r *Report) {
 			r.Assertions = slices.DeleteFunc(r.Assertions, func(a Assertion) bool { return a.Cycle == 100 && a.ID == "M0-10.input_after_resume" })
 		},
@@ -89,6 +104,8 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := *control
 			r.Cycles = slices.Clone(control.Cycles)
+			last := *control.Cycles[99].ClockSample
+			r.Cycles[99].ClockSample = &last
 			r.Assertions = slices.Clone(control.Assertions)
 			r.samples = maps.Clone(control.samples)
 			r.Teardown = maps.Clone(control.Teardown)
@@ -120,5 +137,36 @@ func TestTeardownRefusesPartialRuntimeScan(t *testing.T) {
 	}
 	if !slices.Contains(report.Teardown["operations"].([]string), w.lastRuntime) {
 		t.Fatal("lost the requested runtime from the failed report")
+	}
+}
+
+func TestResumeClockEvidence(t *testing.T) {
+	sample := ClockSample{Version: 1, Verb: "clock", MachineID: "m", GuestUnixS: 1, HostBeforeUnixM: 1001, HostAfterUnixM: 2001}
+	if skew, ok := sample.compare(1); !ok || skew != -501 {
+		t.Fatalf("valid interval edge rejected: %d %v", skew, ok)
+	}
+	sample.HostBeforeUnixM = math.MaxInt64 - 1
+	sample.HostAfterUnixM = math.MaxInt64
+	sample.GuestUnixS = math.MaxInt64 / 1000
+	if skew, ok := sample.compare(1000); !sample.validFor("m") || !ok || skew != -806 {
+		t.Fatalf("large bracket: %d %v", skew, ok)
+	}
+	var old Report
+	if err := json.Unmarshal([]byte(`{"version":1,"cycles":[{"cycle":1,"clock_skew_ms":-10}]}`), &old); err != nil || old.Cycles[0].ClockSample != nil || *old.Cycles[0].ClockSkewMS != -10 {
+		t.Fatalf("legacy clock evidence: %+v %v", old, err)
+	}
+	report := run(t, nil, 2)
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Report
+	if err := json.Unmarshal(raw, &saved); err != nil || !saved.Passed || saved.ClockToleranceMS != 5000 || len(saved.Cycles) != 2 {
+		t.Fatalf("saved report: %v %v", err, saved.Failures)
+	}
+	for _, c := range saved.Cycles {
+		if c.ClockSample == nil || !c.ClockSample.validFor(saved.Identity["machine_id"]) || c.ClockSkewMS == nil {
+			t.Fatalf("lost clock evidence: %+v", c)
+		}
 	}
 }

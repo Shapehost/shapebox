@@ -436,7 +436,7 @@ Blocks: nothing. The lab01 exclusion (M2) works around it at A.P.
 ### Process and governance
 
 **G1. CI and branch protection** (GOV-01, #697), top 5. **Decided 2026-12-05: as recommended (batch A).**
-#697 is open with all 11 hosted checks passing; `main` reports "Branch not protected".
+At decision time #697 was open and `main` was unprotected. [G1 took effect on 14 December](ci.md#enabling-required-checks-and-branch-protection-human-step).
 **Recommend:**
 - merge #697;
 - make the fast jobs required (`gofmt, vet, docscheck`, `unit tests`, `hostruntime source guards`, `promtool check/test rules`, the PostgreSQL `migrations` job) and keep the long jobs optional to save minutes (`unit tests (internal/checkpoint)` takes about 37 minutes, and `machines` about 15);

@@ -298,7 +298,7 @@ and the same files. The output directory contains:
 - `report.json`: run identity (origin, project, template, machine/fork/snapshot
   IDs, node, APK/observer pins, driver VCS revision), every assertion with its
   observed value and time, staged readiness timings per phase (`cold`, `fork`,
-  `cold_restart`), per-cycle suspend/resume/verify/collect seconds and clock skew,
+  `cold_restart`), per-cycle suspend/resume/verify/collect seconds, clock samples and skew,
   measurements, skipped steps, failures in order, and the teardown result.
 - `report.md`: the "Runtime and correctness results", staged readiness,
   "Measurements" and "Failure analysis and cleanup" sections of
@@ -429,6 +429,24 @@ See the [cleanup regressions](../reports/s31-android-fork-write-2026-12-14.md#re
 A final consistency failure appears under `checkpoint_cycles` in the
 failure list. The [offline rehearsal](../reports/m0-10-checkpoint-identity-2026-12-14.md#cycle-completion-and-input-continuity)
 covers simulated reports only.
+
+### Reviewing the clock readings
+
+Check `clock_tolerance_ms` in the report against the approved configuration.
+Zero or omission in the configuration selects the 5,000 ms default. Negative
+values and values that would overflow a Go duration are refused.
+
+Each successful cycle records `clock_sample` for the source machine. Convert
+`guest_unix_s` to milliseconds and compare it with the interval from
+`host_before_unix_ms` to `host_after_unix_ms`. A reading inside the interval
+passes. Outside it, the distance to the nearer endpoint must be at most
+the tolerance. The separate `clock_skew_ms` equals guest milliseconds minus
+the host midpoint rounded down. Its magnitude can exceed the tolerance
+when the interval is wide.
+
+The driver repeats these checks before issuing a pass. Older version 1
+reports without the sample remain readable, but the skew alone cannot
+reconstruct the host interval. See the [clock tests](../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence).
 
 ### Checkpoint receipt validation
 

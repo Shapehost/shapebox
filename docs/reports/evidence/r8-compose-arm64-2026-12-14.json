@@ -1,0 +1,73 @@
+{
+  "browser": {
+    "version": 1,
+    "project": "ac-accept-9007e2f44384200b",
+    "accepted": true,
+    "scope": "native development Compose API and restart persistence",
+    "stage": "complete",
+    "destroy_on_success": true,
+    "browser_verified": true,
+    "runtime_node_verified": false,
+    "architecture": "arm64",
+    "declared_image_revision": "d59f16339d161dd82c3d1564c08d3473ea42f452",
+    "control_plane_image": "sha256:aeba71a047a5f5749d8597b5d2a3c0fb92a41731db65333b88e748ff10f4e02c",
+    "postgres_image": "sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a",
+    "compose_sha256": "3cea23e354e2c721b3be75450cc7424f59aaeebc74337d0ab298457b72c911a5",
+    "executables": {
+      "control-plane": {
+        "sha256": "6d19246495f22b9f1b6a19a6793ac3a011f7645c72a605e54a8718672cfce81e",
+        "architecture": "arm64"
+      },
+      "shapebox": {
+        "sha256": "f914364673509bcfb43fb7c4689c96e5bd3b2dbc5d2efa6b3ecc90f99b891ed2",
+        "architecture": "arm64"
+      },
+      "dev-compose-init": {
+        "sha256": "56f1a6bc5ca2f1fdd9822bb4bb643624fc8d10df81bf9a2281275d5560326ffa",
+        "architecture": "arm64"
+      }
+    },
+    "initializer_replay_refused": true,
+    "initial_readiness_passed": true,
+    "chromium_version": "151.0.7922.34",
+    "bootstrap_login_project_passed": true,
+    "dashboard_only_renewal_passed": true,
+    "restart_readiness_passed": true,
+    "tls_renewal_reload_passed": true,
+    "session_project_restart_passed": true,
+    "existing_running_containers_preserved": true,
+    "concurrent_added_containers": [],
+    "volumes_retained": false
+  },
+  "r8_step12": {
+    "project": "shapebox-dev-2e512ebcf738",
+    "revision": "d59f16339d161dd82c3d1564c08d3473ea42f452",
+    "platform": "linux/arm64",
+    "browser_project_removed": true,
+    "project_absent_before": true,
+    "agents_env_count": 0,
+    "config_legacy_count": 0,
+    "config_quiet": true,
+    "containers_running": 2,
+    "volumes": 3,
+    "networks": 2,
+    "names_prefixed": true,
+    "database": "shapebox|shapebox",
+    "certificate_copied": true,
+    "health": 200,
+    "logs_legacy_count": 0,
+    "published": [
+      "127.0.0.1:38443"
+    ],
+    "project_absent_after": true,
+    "certificate_removed": true,
+    "prior_running_preserved": true
+  },
+  "owned_image_tag_removed": true,
+  "private_workspace_removed": true,
+  "driver_unchanged": true,
+  "build": "Go 1.27.3 cross-compiled offline linux/arm64 binaries, cached CA, scratch stage with local rootfs",
+  "scope": "Native ARM64 Colima development Compose only. Excludes AMD64, release builder, KVM and fresh-host qualification.",
+  "docker": "29.2.1",
+  "compose": "5.1.3"
+}

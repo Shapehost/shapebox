@@ -693,7 +693,7 @@ TST-147,low,fixed,G7,,G7,../../security/findings-register.md#tst-147,verify on i
 TST-148,low,fixed,G7,,G7,../../security/findings-register.md#tst-148,verify on impact,
 TST-149,low,fixed,G7,,G7,../../security/findings-register.md#tst-149,verify on impact,
 TST-150,low,fixed,G7,,G7,../../security/findings-register.md#tst-150,verify on impact,
-GOV-01,high,open,S39,,G7,../../security/findings-register.md#gov-01,both base branches unprotected - owner action pending,../../ci.md#enabling-required-checks-and-branch-protection-human-step
+GOV-01,high,open,S39,,G7,../../security/findings-register.md#gov-01,G1 active on both branches under ruleset 29519131 - G2 review evidence pending,../../ci.md#enabling-required-checks-and-branch-protection-human-step
 GOV-02,low,fixed,G7,,G7,../../security/findings-register.md#gov-02,verify on impact,
 GOV-03,low,fixed,G7,,G7,../../security/findings-register.md#gov-03,verify on impact,
 INS-46,high,open,S01,L14,G1,../../security/findings-register.md#ins-46,mixed histories and restricted assignment review passed - installed issuer and L14 open,../../design/teardown-freshness.md

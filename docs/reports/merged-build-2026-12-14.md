@@ -135,3 +135,59 @@ versions. Python 3.9 and 3.12 each passed 44 checks across the source,
 build and extraction suites. The opt-in rebuild was skipped on each.
 This replay used existing disposable-key artifacts. Release review and
 production signing remain open.
+
+## Offline comparison of browser versions
+
+At `b515e35f0`, changing a component version to `99.99.99` in both the
+SPDX package and the corresponding licence heading passed the offline
+check for pako, xterm.js and addon-fit. The
+[updated checker](../signed-release-archives.md#automated-comparison-for-a-release-on-main)
+refused all three substitutions. It also rejected inconsistent xterm
+manifest rows and an ambiguous pako README even when the test recomputed
+the README digests in provenance and SPDX.
+
+From a clean export on macOS ARM64, Python 3.9.6, 3.11.15, 3.12.13 and
+3.13.13 each passed all 26 offline checks.
+
+```sh
+python3 -IB -W error -m unittest discover -s scripts/lab -p 'test_release_source*.py'
+```
+
+A separate disposable test called the Go 1.27.3 builder's
+`vendoredComponents`, `buildSBOM` and `buildNotices` with the repository's
+browser files and synthetic binary metadata. All 63 SPDX vendor digests
+matched the exported files. The Python check accepted the four licence
+blocks and versions using ten local files. No binary, key or public
+download was involved. The ten-file public check still needs to run
+against the authenticated distribution candidate.
+
+## Public browser version comparison
+
+On 14 December at 19:24 UTC the CLI built from `4fc0e2b0d` verified
+and extracted the retained lab archive from `5319f8aec` with its
+disposable public key and the manifest digest above. All 17 extracted
+files matched their signed lengths and SHA-256 values on readback.
+
+The [ten anonymous downloads](evidence/browser-versions-5319f8aec-2026-12-14.json)
+matched the source commit, an ancestor of public main at `2bc99aaba`.
+All eight earlier file digests matched. The additional xterm manifest
+and pako README let the checker compare the four browser versions with
+source records independently of the notice headings and SPDX versions.
+This covers the earlier lab archive only. Repeat for the distribution
+candidate with independently authenticated signing material.
+
+## Offline follow-up on duplicate browser attributions
+
+At `8191f63f8` the checker accepted a conflicting licence heading before
+or after the correct block for each of the four browser components.
+It also accepted a second pako heading in a group shared with another
+package. The checker now rejects all nine cases. A different package
+named `pako-helper` remains distinct.
+
+The source test command above passed all 28 checks on macOS ARM64 with
+Python 3.9.6, 3.11.15, 3.12.13 and 3.13.13. A separate offline replay
+matched the retained archive and manifest digests, checked the notices
+and control-plane SPDX file against the manifest, and compared the ten
+local Git blobs with the earlier public digests. The notice result
+matched the earlier comparison. This replay made no public requests
+and did not repeat signature verification.

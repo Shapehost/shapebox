@@ -281,7 +281,7 @@ The host path guard failed at `c06b5346e` because the standalone observer and pl
 
 - **S03 and S08.** The [issuer history verifier](../../design/upgrade-issuer.md) at `673f7b422` and `6581e527c` reconciles consumed grants against a pinned prefix. It refuses invalid release order even for unused grants. Durable issuance remains open.
 - **S16.** The [sizing calculator](../../reports/release-n-minimal-sizing-2026-12-13.md) at `a042a46fe` can check the policy, maintenance, project eligibility, slots and quota for an empty node and project. Omitted placement inputs leave that check unperformed.
-- **S23 and S24.** The [managed publisher CA](../../design/managed-publisher-ca.md) at `cbb6c10de` binds the source, service credential, replay and teardown. The [LW9 review](../../reports/lw9-service-review-2026-12-13.md) at `ccb27bfbe` and `955cb5e03` verifies supplied observations. The [A8b driver](../../scripts/lab/lw9_lab02/lw9_restore_race.py) at `02eae6405` and `2061eb1ae` checks the start receipt, original operations, grace and collection timing. No provider or fault drill ran on the installed host.
+- **S23 and S24.** The [managed publisher CA](../../design/managed-publisher-ca.md) at `cbb6c10de` binds the source, service credential, replay and teardown. The [LW9 review](../../reports/lw9-service-review-2026-12-13.md) at `ccb27bfbe` and `955cb5e03` verifies supplied observations. The [A8b driver](../../../scripts/lab/lw9_lab02/lw9_restore_race.py) at `02eae6405` and `2061eb1ae` checks the start receipt, original operations, grace and collection timing. No provider or fault drill ran on the installed host.
 - **Verification.** Two administrator guards failed at `c06b5346e` on the new offline witness check. At `cde893ef4` the audit inventory records its read-only scope. Eight affected packages passed with the race detector. PostgreSQL integration passed 122 service installation tests and 51 selected machine tests without skips. A working-directory documentation run scanned generated lab artifacts and failed. The strict check passed with the tracked sources and documentation isolated from generated files.
 
 ### Linux verification after settlement
@@ -463,7 +463,11 @@ Do not start lab01 or attempt automatic removal.
 
 The [repository setting check](../../ci.md#enabling-required-checks-and-branch-protection-human-step)
 confirmed private reporting and external workflow approval. Neither base
-branch required checks or had protection. No remote setting changed.
+branch required checks or had protection during that review.
+A separate owner-authorized change on 14 December at 20:41:12 UTC
+enabled ruleset `29519131`. Both branches returned the required rules.
+The [G2 review evidence](../../ci.md#integration-review-still-open)
+remains outstanding for GOV-01.
 At `f63e7b358` the clean Linux arm64 selection passed 48 test executions
 and the portable race selection passed 159. The Linux amd64 service
 installer compiled and passed vet. These were isolated checks only.
@@ -1077,7 +1081,7 @@ These results do not qualify installed recovery.
 
 ## Publication capacity and retry evidence
 
-At `af95aea3b` the [node counter](../../cmd/node-agent/metrics.go)
+At `af95aea3b` the [node counter](../../../cmd/node-agent/metrics.go)
 starts at zero and reports a subset of publication worker errors. The
 [dashboard](../../../packaging/grafana/node-agent.json) charts failed
 passes with an explicit HTTP 507 write refusal and no verified readback.
@@ -1970,10 +1974,11 @@ These checks leave all tracker states and gate decisions unchanged.
 | Task | Earlier evidence | Follow-up |
 | --- | --- | --- |
 | M0-05 | [Per-cycle space and 31 stable post-exit readings](../../reports/release-n-lw8-disk-2026-12-13.md) at `185d6fd5f` | [`fb6ae964f`](../../reports/release-n-lw8-disk-2026-12-13.md#paired-disk-growth-and-cleanup-on-14-december) |
+| M0-10 | [Checkpoint and cleanup receipts](../../reports/m0-10-checkpoint-identity-2026-12-14.md) at `d7c595d4f` | [`1cf1c9dce`](../../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence) |
 | M4-02 | [Paired restoration after 36 client exits](../../reports/local-storage-recovery-2026-12-13.md#paired-disks-after-process-death-on-14-december) at `7fc89536d` | [`a0cbcbedd`](../../reports/m4-02-offline-restore-2026-12-14.md) |
 | M4-04 | [Collection deferral during restore completion](../../reports/local-storage-recovery-2026-12-13.md#collection-during-restore-completion) at `f9896c734` | [`9561fc610`](../../reports/s22-s24-snapshot-release-2026-12-14.md#quota-changes-during-collection) |
 | M5-02 | [Resume and predecessor collection evidence](../../reports/release-n-lw8-disk-2026-12-13.md#restore-evidence-review) at `a12fc416f` | [`fb6ae964f`](../../reports/release-n-lw8-disk-2026-12-13.md#paired-disk-growth-and-cleanup-on-14-december) |
-| M6-04 | [Typed APK refusals, fork identity and cleanup](execution.md#parallel-source-checks) at `dc754a624` | [`4c242a0b5`](../../reports/s31-android-fork-write-2026-12-14.md#final-source-readback) |
+| M6-04 | [Typed APK refusals, fork identity and cleanup](execution.md#parallel-source-checks) at `dc754a624` and [final source readback](../../reports/s31-android-fork-write-2026-12-14.md#final-source-readback) at `4c242a0b5` | [`bd6b670fd`](../../reports/s31-android-graphics-2026-12-14.md) |
 | M6-05 | [Template limitations and copied identifiers](../../android-limitations-and-fork.md) | [`e12fe12d8`](../../runbooks/android-managed-acceptance.md#local-validation-no-lab) |
 | M7-01 | [Sealed recovery and scratch identity](../../reports/scheduled-copy-2026-12-14.md) at `6a64a7267` and [scoring at `6f154436b`](../../runbooks/control-plane-dr-drill.md#measurements-this-produces) | [Local interrupted takeover and fresh retry at `8e3b11c6a`](../../reports/s32-interrupted-restore-2026-12-14.md) |
 | M7-02 | [Issuer outage and per-tenant checks](execution.md#integrated-build-and-interruption-tests) | [Local create and stop during database outages at `36cf6e6e0`](../../reports/s35-database-outage-http-2026-12-14.md) |
@@ -2060,6 +2065,22 @@ used two disposable PostgreSQL clusters on one computer. The same signed
 issuer head described snapshots before and after a completion, with
 different outcomes. Both refused the later issuer head. The completion
 and node journal were synthetic. No upgrade or rollback ran on a node.
+
+## Evidence checks on 14 December
+
+- S31 retained [clock observations](../../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence)
+  at `1cf1c9dce`. The simulation now rejects a changed final skew and
+  invalid tolerances. The Android command and acceptance suites passed
+  under the race detector in a combined local export. Installed M0-10
+  evidence is still required.
+- S39 verified [journal content](../../reports/s39-parent-capacity-rechecks-2026-12-14.md#linux-journal-verification)
+  at `9a5910ef0` using synthetic callbacks. Both Linux and macOS passed
+  all 56 parent tests. A 220-unit Linux run rejected a same-size change
+  in the second block. Preserve the existing lab archives.
+- S09 compared the [four browser versions](../../reports/merged-build-2026-12-14.md#public-browser-version-comparison)
+  with the public source at `5319f8aec` using `4fc0e2b0d`. All 17
+  extracted files matched the signed manifest. Repeat with the selected
+  distribution build before approving delivery.
 
 ## Next dispatch
 
