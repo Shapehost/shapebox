@@ -17,9 +17,10 @@ import release_n_android as release  # noqa: E402
 from release_n_build import sha_file  # noqa: E402
 
 RECEIPT = LAB.parents[1] / 'docs/reports/evidence/m0-android/candidate-inputs.json'
-# M0 builder at f16f4b437, from tool checks through end of file. Host
-# admission changed independently. No historical script needs to be run.
+# M0 producers at f16f4b437, from the first line after host admission
+# through end of file. No historical script needs to be run.
 KERNEL_STEPS_SHA256 = '493fc080994b4ed71c8ef9c456c9e634ed54baf1408ee39d024f5a44153093f8'
+REDROID_STEPS_SHA256 = '622de7f6c3e41deb0c6960936de3101d7750d2a0e7d6b46d1fe8c670fa6c3cc6'
 
 
 def sums(text, expected):
@@ -46,20 +47,20 @@ def pins():
             or image['archive'] != 'redroid14.tar' or image['platform'] != 'linux/amd64'):
         raise ValueError('inconsistent reference pins')
 
-    for script, expected in (
-            ('build-android-kernel.sh', {'commit': metadata['source_commit'], 'tag': metadata['source_tag'],
-                                         'config_sha': metadata['config_sha256']}),
-            ('acquire-redroid.sh', {'manifest_digest': image['registry_manifest_digest'],
-                                    'config_digest': image['expected_loaded_image_id']})):
-        source = (LAB / script).read_text(encoding='utf-8')
+    for script, first_line, steps_sha, expected in (
+            ('build-android-kernel.sh', b'\nfor tool in git ', KERNEL_STEPS_SHA256,
+             {'commit': metadata['source_commit'], 'tag': metadata['source_tag'],
+              'config_sha': metadata['config_sha256']}),
+            ('acquire-redroid.sh', b'\nif [[ ${1:-} != --worker ]]; then\n', REDROID_STEPS_SHA256,
+             {'manifest_digest': image['registry_manifest_digest'], 'config_digest': image['expected_loaded_image_id']})):
+        raw = (LAB / script).read_bytes()
+        source = raw.decode('utf-8')
         for key, value in expected.items():
             if re.findall('^' + key + '=(.*)$', source, re.MULTILINE) != [value]:
                 raise ValueError('producer pin drift')
-
-    kernel_script = (LAB / 'build-android-kernel.sh').read_bytes()
-    start = kernel_script.index(b'\nfor tool in git ') + 1
-    if hashlib.sha256(kernel_script[start:]).hexdigest() != KERNEL_STEPS_SHA256:
-        raise ValueError('kernel build steps differ from M0')
+        start = raw.index(first_line) + 1
+        if hashlib.sha256(raw[start:]).hexdigest() != steps_sha:
+            raise ValueError(script + ' steps differ from M0')
 
     builder = (LAB / 'build-android-rootfs.sh').read_text(encoding='utf-8')
     marker = """cat > "$root/etc/agents-cloud/android-profile.json" <<'JSON'"""

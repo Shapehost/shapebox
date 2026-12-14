@@ -30,8 +30,16 @@ cannot establish that the original archive remains available.
 
 From a checkout with the original history, compare the producer scripts
 without running either one. Both matched on 14 December. The repository
-pin check passed with an empty `checked_outputs` object and all six
+pin check passed with an empty `checked_outputs` object and all eight
 producer checker tests passed.
+
+The historical and current ReDroid scripts both hash to
+`622de7f6c3e41deb0c6960936de3101d7750d2a0e7d6b46d1fe8c670fa6c3cc6`
+from the worker dispatch line after host checks through the end of the file.
+The checker now rejects changes to worker dispatch, compressed layer size,
+target architecture, archive tag and expected diff-ID count. All five edits
+previously passed with unchanged digest assignments. This comparison
+leaves host admission, installed tool versions and archive bytes unverified.
 
 ```sh
 python3 -IB - <<'PY'
@@ -47,6 +55,10 @@ for script, section, label in [
     if line not in record[section].splitlines():
         raise SystemExit('mismatch: ' + script)
     print(script, 'matched')
+    if script == 'acquire-redroid.sh':
+        marker = b'\nif [[ ${1:-} != --worker ]]; then\n'
+        for name, raw in [('M0', data), ('checkout', pathlib.Path('scripts/lab', script).read_bytes())]:
+            print(name, hashlib.sha256(raw[raw.index(marker) + 1:]).hexdigest())
 PY
 python3 -IB scripts/lab/android_producer_check.py --pins-only
 python3 -IB scripts/lab/test_android_producer_check.py

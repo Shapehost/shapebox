@@ -50,6 +50,22 @@ class Producers(unittest.TestCase):
                     builder.write_bytes(source.replace(before, after))
                     self.assertEqual(self.invoke('--pins-only')[0], 1)
 
+    def test_redroid_acquisition_steps_match_the_recorded_recipe(self):
+        self.copy_producers()
+        producer = self.root / 'acquire-redroid.sh'
+        source = producer.read_bytes()
+        with patch.object(check, 'LAB', self.root):
+            self.assertEqual(self.invoke('--pins-only')[0], 0)
+            for before, after in ((b'!= --worker', b'!= --other'),
+                                  (b'873334931', b'873334932'),
+                                  (b'--override-arch amd64', b'--override-arch arm64'),
+                                  (b'redroid-m0:14-pinned', b'redroid-m0:14-other'),
+                                  (b"['diff_ids'])==1", b"['diff_ids'])==2")):
+                with self.subTest(step=before):
+                    self.assertIn(before, source)
+                    producer.write_bytes(source.replace(before, after))
+                    self.assertEqual(self.invoke('--pins-only')[0], 1)
+
     def test_rootfs_profile_must_use_the_acquired_image(self):
         self.copy_producers()
         builder = self.root / 'build-android-rootfs.sh'
