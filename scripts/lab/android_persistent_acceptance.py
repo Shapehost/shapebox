@@ -128,6 +128,12 @@ def validate_manifest(raw):
     return rows
 
 
+def validate_profile(raw):
+    profile = json.loads(raw, object_pairs_hook=unique_object)
+    # Python equality alone also accepts JSON true and 1.0 as version 1.
+    require(profile == PROFILE and type(profile['version']) is int, 'Unexpected Android profile')
+
+
 def validate_candidate(path, agent_sha):
     require(path.parent == IMAGE_BASE and re.fullmatch(r'candidate-[A-Za-z0-9]+', path.name)
             and path.resolve() == path, 'Invalid candidate path')
@@ -146,8 +152,7 @@ def validate_candidate(path, agent_sha):
         require(digest(file) == expected, 'Candidate checksum mismatch: '+name)
     for name, size in GEOMETRY.items():
         require((path/name).stat().st_size == size, 'Unexpected disk geometry')
-    require(json.loads(private_read(path/'android-profile.json', 4096), object_pairs_hook=unique_object)
-            == PROFILE, 'Unexpected Android profile')
+    validate_profile(private_read(path/'android-profile.json', 4096))
     return rows
 
 
