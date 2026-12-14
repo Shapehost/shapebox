@@ -507,6 +507,12 @@ class Plan(unittest.TestCase):
                                         '%s/<candidate> --guest-agent-sha256 %s' % (ra.IMAGE_BASE, AGENT)])
         self.assertEqual(out['inputs'][ra.KERNEL_PATH], ra.KERNEL_SHA)
 
+    def test_plan_requires_distinct_inputs(self):
+        for changes in ({'archive': '/root/rn/guest-agent'}, {'text_ime': ra.KERNEL_PATH},
+                        {'guest_agent': '/usr/bin/busybox'}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ra.Refused, 'distinct'):
+                self.plan(**changes)
+
     def test_plan_refusals(self):
         for over, message in (({'host': 'lab-android'}, 'build host'), ({'guest_agent': 'rn/guest-agent'}, '--guest-agent'),
                               ({'archive': '/a/../b'}, '--archive'), ({'text_ime': '/a//b'}, '--text-ime')):

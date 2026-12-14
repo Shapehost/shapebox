@@ -89,6 +89,9 @@ class BuildInputs(unittest.TestCase):
             self.assertEqual(result['inputs']['sample_jni-durable'], 'hash_mismatch')
             self.assertEqual(result['inputs']['sample_arm-only'], 'missing_or_not_regular')
             self.assertEqual(result['inputs']['sample_kotlin-durable'], 'matched')
+            for version in (True, 1.0, '1'):
+                index.write_text(json.dumps(dict(pins, version=version)))
+                self.assertEqual(inputs.sample_apks(self.root), {'sample_set': 'invalid_pin'})
             del pins['apks']['arm-only']
             index.write_text(json.dumps(pins))
             self.assertEqual(inputs.sample_apks(self.root), {'sample_set': 'invalid_pin'})

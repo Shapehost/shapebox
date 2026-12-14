@@ -251,11 +251,12 @@ def render_plan(record, host, guest_agent, archive, text_ime):
     require(host in BUILD_HOSTS, 'build host must be one of %s (the builder refuses any other)' % ' '.join(BUILD_HOSTS))
     for name, path in (('--guest-agent', guest_agent), ('--archive', archive), ('--text-ime', text_ime)):
         p = Path(path)
-        require(p.is_absolute() and str(p) == path and '..' not in p.parts, '%s must be a canonical absolute path' % name)
+        require(p.anchor == '/' and str(p) == path and '..' not in p.parts, '%s must be a canonical absolute path' % name)
     version, agent, helper = agent_pins(record)
     q = shlex.quote
     checks = [(BUILDER, BUILDER_SHA), (KERNEL_PATH, KERNEL_SHA), (guest_agent, agent), (archive, ARCHIVE_SHA),
               (text_ime, TEXT_IME_SHA), ('/usr/bin/busybox', BUSYBOX_SHA)]
+    require(len(dict(checks)) == len(checks), 'build inputs require distinct paths')
     commands = ['test "$(hostname)" = %s' % q(host)]
     commands += ['test "$(sha256sum %s | cut -d" " -f1)" = %s' % (q(p), s) for p, s in checks]
     commands.append('%s --persistent-android %s %s %s %s %s' % (q(BUILDER), q(guest_agent), q(archive), ARCHIVE_SHA,

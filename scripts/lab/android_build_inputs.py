@@ -45,7 +45,7 @@ def sample_apks(directory):
     try:
         index = android.read_json(SAMPLE_SET)
         apks = index['apks']
-        if (index['kind'] != 'android-sample-apk-set' or index['version'] != 1
+        if (index['kind'] != 'android-sample-apk-set' or type(index['version']) is not int or index['version'] != 1
                 or not isinstance(apks, dict) or set(apks) != set(SAMPLES)):
             raise ValueError('unexpected sample set')
         pins = {name: apks[name]['apk_sha256'] for name in SAMPLES}
