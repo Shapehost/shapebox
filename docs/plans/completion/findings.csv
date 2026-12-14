@@ -146,7 +146,7 @@ INS-36,low,fixed,G1,,G1,../../security/findings-register.md#ins-36,verify on imp
 INS-37,high,fixed,G1,,G1,../../security/findings-register.md#ins-37,verify on impact,
 INS-38,medium,fixed,G1,,G1,../../security/findings-register.md#ins-38,verify on impact,
 INS-39,medium,fixed,G1,,G1,../../security/findings-register.md#ins-39,verify on impact,
-INS-40,medium,open,S12,L04,G1,../../security/findings-register.md#ins-40,pending,
+INS-40,medium,open,S12,L04,G1,../../security/findings-register.md#ins-40,Exit warning and capacity preservation verified locally. Installed observation pending.,../../ins-04-oom-capacity.md#exit-report-presentation-on-14-december-2026
 INS-41,low,fixed,G1,,G1,../../security/findings-register.md#ins-41,verify on impact,
 INS-42,high,fixed,G1,,G1,../../security/findings-register.md#ins-42,verify on impact,
 INS-43,medium,fixed,G1,,G1,../../security/findings-register.md#ins-43,verify on impact,
@@ -183,12 +183,12 @@ BRW-05,high,fixed,G3,,G3,../../security/findings-register.md#brw-05,verify on im
 BRW-06,medium,open,S17,L02,G3,../../security/findings-register.md#brw-06,both desktop builds verified offline - installed workflow pending,../../reports/desktop-rebuild-2026-12-13.md
 BRW-07,medium,open,S18,L02,G3,../../security/findings-register.md#brw-07,Controller and gateway retries passed - installed process checks outstanding,../../reports/s18-early-reconnect-2026-12-14.md
 BRW-08,medium,open,S18,L02,G3,../../security/findings-register.md#brw-08,pending,
-BRW-80,medium,open,S19,L02,G3,../../security/findings-register.md#brw-80,pending,
+BRW-80,medium,open,S19,L02,G3,../../security/findings-register.md#brw-80,Process exits during quarantine tested locally. Installed recovery pending.,../../reports/brw80-journal-process-interruption-2026-12-14.md
 BRW-09,low,open,S20,L02,G3,../../security/findings-register.md#brw-09,pending,
 BRW-10,low,fixed,G3,,G3,../../security/findings-register.md#brw-10,verify on impact,
 BRW-11,low,fixed,G3,,G3,../../security/findings-register.md#brw-11,verify on impact,
 BRW-12,low,open,S12,L02,G3,../../security/findings-register.md#brw-12,Fresh qualification expected after cgroup replacement. Installed timing pending.,../../design/node-identity-liveness.md#helper-cgroup-replacement-on-14-december-2026
-BRW-13,low,open,S20,L02,G3,../../security/findings-register.md#brw-13,pending,
+BRW-13,low,open,S20,L02,G3,../../security/findings-register.md#brw-13,Loopback terminal echo measured. Native input methods and installed targets pending.,../../reports/brw-13-terminal-echo-2026-12-14.md
 BRW-14,low,fixed,G3,,G3,../../security/findings-register.md#brw-14,verify on impact,
 BRW-15,low,open,S21,L17,G3,../../security/findings-register.md#brw-15,fixed for installed private warm wake only at 21481528e,execution.md#private-preview-and-release-evidence
 BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Gateway isolation and idle membership removal verified locally - installed L03 pending,../../reports/s20-membership-revocation-2026-12-14.md

@@ -47,7 +47,46 @@ The peer simulates a TTY, including a 50 ms empty-read timer. Chromium
 used DevTools composition events. The optional Firefox run could not start
 with the expected Playwright build 1538 absent. Temporary launch overrides
 for local builds 1543 and 1532 failed at profile startup or timed out.
-No Firefox timing is claimed.
+These macOS runs produced no Firefox timing.
+
+## Linux rendering and echo after the terminal reveal fix
+
+The cached Linux ARM64 Playwright 1.62.1 image included the matching
+Firefox build. A run with the previous dashboard timed out waiting for
+the first held commit to appear after release. The peer had the exact
+three input bytes. xterm's buffer contained the expected character, but
+the terminal began at pixel 1104 in a viewport 1000 pixels tall. Scrolling
+the terminal into view made the character appear in the rendered row.
+Waiting for the row to attach to the DOM did not resolve this.
+
+The [dashboard](../../internal/httpapi/assets.go) now scrolls immediately
+and focuses the shell control without scrolling again. The test checks
+the first output row lies within the viewport before starting the timer.
+It never scrolls the output into view itself. With the same test and
+only the dashboard restored to `67bbb5ab5`, two of four Firefox runs
+timed out at that visibility check. All four passed with `f65f32886`.
+The original five-second watchdog still applies.
+
+The following command passed three times on `f65f32886` with Node
+24.18.1 in disposable containers with no external networking. All 12
+tests passed without skips. The 14 Firefox composition events per
+composition test were synthetic. Chromium reported 11 trusted events
+out of 14. These runs exercised Chromium 151.0.7922.34 and Firefox 153.0.
+
+```sh
+SHAPEBOX_DESKTOP_LIFECYCLE=1 node --test --test-name-pattern='terminal echo latency|terminal composition' scripts/lab/persistent_workflow_browser_desktop_test.mjs
+```
+
+Each row reports milliseconds for 20 keys and 20 composition commits.
+
+| Browser and run | Key p50 | Key p95 | Key max | Commit p50 | Commit p95 | Commit max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chromium 1 | 25.5 | 43.7 | 44.9 | 22.8 | 40.3 | 42.1 |
+| Chromium 2 | 25.7 | 40.6 | 44.1 | 23.2 | 44.4 | 60.5 |
+| Chromium 3 | 24.5 | 42.2 | 42.6 | 22.4 | 39.7 | 40.7 |
+| Firefox 1 | 26.0 | 42.0 | 44.0 | 13.0 | 31.0 | 35.0 |
+| Firefox 2 | 28.0 | 46.0 | 48.0 | 11.0 | 31.0 | 36.0 |
+| Firefox 3 | 24.0 | 45.0 | 46.0 | 13.0 | 30.0 | 39.0 |
 
 ## Remaining qualification
 

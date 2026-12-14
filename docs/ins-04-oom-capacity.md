@@ -167,3 +167,19 @@ The remaining work is an installed-host OOM drill. On an authorized lab host wit
 - force a helper OOM.
 
 For each, record the kernel records, the journal `persistent_vmm_exit` class, the header, the systemd unit result and the unchanged co-tenant VMMs (or, for the helper, recovery through `RecoverStopped`). Then confirm that the fence refuses admission after `systemctl set-property shapebox-helper.service MemoryMax=` is lowered. Natural-workload sizing and publication interruption under pressure remain separate gates.
+
+## Exit report presentation on 14 December 2026
+
+At `ab8d17fad`, a Chromium 159.0.8154.6 run used the embedded page,
+styles and script with simulated HTTP replies and optional browser
+modules disabled. At 390 and 1440 pixels wide a viewer saw both the
+last running observation and a reported memory limit exit. The Stop
+button stayed disabled. A refresh to a new generation without an exit
+report removed the warning. Neither width had horizontal overflow.
+
+The five `TestRecordVMMExit` tests in `internal/machines` and
+`TestVMMExitRouteBodyBound` in `internal/httpapi` each passed twice
+under the Go race detector against disposable PostgreSQL 16.16. They
+checked reporting, preservation of capacity and the current incarnation
+separately from rendering. A reported class records the helper's
+diagnosis. The tests did not kill a running guest.
