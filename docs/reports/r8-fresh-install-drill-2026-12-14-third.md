@@ -141,8 +141,9 @@ release outputs were removed. This partial run grants no release acceptance.
 
 ## Verification budget after the drill
 
-The change in `2ba48f1d1` keeps the independent 15-second cleanup
-deadline for network and cgroup teardown. Checking both source digests
+The change in `2ba48f1d1` keeps the independent 15-second context for
+network teardown. It cannot interrupt synchronous filesystem calls such
+as cgroup removal. Checking both source digests
 now uses the time left in the original run, capped at 90 seconds and
 subject to any earlier caller deadline. A changed, unreadable or
 unverified disk still fails qualification. No retry or new time allowance
@@ -153,5 +154,11 @@ the false storage flag with intact images. At `687bcce32` all six
 source verification tests passed on Linux AMD64, including a run
 deadline expiring during successful cleanup. The selection had 56
 top-level passes and one skip for a separate real-boot transition test.
+At `0e7675b4e` the same selection passed 57 top-level tests with the
+same skip. The added test gave a simulated 83-second run either 90 or
+82 seconds remaining under the helper deadline. Only the first passed
+qualification. Both receipts replayed without repeating the run. This
+does not measure the full helper on hardware.
+
 The simulated timeout does not explain the installed failure conclusively.
 Repeat the full installation with the new build before granting credit.
