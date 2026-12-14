@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 import persistent_user_workflow as f
 
-P, FOREIGN, TEMPLATE, MACHINE, OP = [c * 32 for c in 'abcde']
+P, FOREIGN, TEMPLATE, MACHINE, OP, STOP, START, DELETE = [c * 32 for c in 'abcde123']
+BOOT = '5eaa26a0-4bdf-455a-b1c0-f503eb6996c'
 
 
 class Base(unittest.TestCase):
@@ -153,36 +154,67 @@ class Fixture(Base):
     def fake_run(self, failure=None):
         outer = self
         class Run(f.Workflow):
-            def __init__(self): super().__init__(outer.c, outer.work); self.calls=[]
+            def __init__(self):
+                super().__init__(outer.c, outer.work)
+                self.calls = []
+                self.launch = dict(id=MACHINE, project_id=P, template_id=TEMPLATE,
+                                   operation_id=OP, current_operation_id=OP, generation=1)
+                self.row = None
             def cli(self, action, args=(), role='operator', **kw):
                 self.calls.append((action, list(args), role))
                 if action == 'session': return {'user':dict(id=self.c['profiles'][role]['user_id'], platform_admin=failure == 'admin' and role == 'operator')}
                 if action == 'projects': return {'projects':[{'id':FOREIGN if role=='foreign' else P,'role':role}]}
                 if action == 'templates': return {'can_manage':True,'templates':[{'id':TEMPLATE}]}
-                if action == 'machines': return {'machines':[]}
-                if action == 'create':
+                if action == 'machines': return {'machines': [self.row] if self.row else []}
+                if action == 'file-upload':
+                    self.file = Path(args[-1]).read_bytes()
+                    return {'phase': 'committed'}
+                if action == 'file-download':
+                    path = Path(args[-1])
+                    path.write_bytes(self.file)
+                    path.chmod(0o600)
+                    return {'phase': 'released'}
+                if action in ('create', 'start'):
                     if failure == 'lost_create': raise TimeoutError()
-                    return {'machine':dict(id=MACHINE,project_id=P,template_id=TEMPLATE,current_operation_id=OP)}
-                if action == 'stop': return {'stop':{'operation_id':OP}}
-                if action == 'start': return {'machine':{'current_operation_id':OP}}
-                if action == 'delete': return {'deletion':{'operation_id':OP}}
+                    if action == 'start':
+                        self.launch.update(current_operation_id=START, generation=3 if failure == 'generation_gap' else 2)
+                    self.row = dict(self.launch, lifecycle_operation_id=self.launch['current_operation_id'],
+                                    desired_state='running', observed_state='running', runtime_current=True)
+                    if action == 'start':
+                        if failure == 'other_start': self.row['current_operation_id'] = 'f' * 32
+                        if failure == 'generation_mismatch': self.row['generation'] = 3
+                    return {'machine': self.launch.copy()}
+                if action in ('stop', 'delete'):
+                    state, op = ('stopped', STOP) if action == 'stop' else ('deleted', DELETE)
+                    self.row.update(lifecycle_operation_id=op, desired_state=state, observed_state=state, runtime_current=False)
+                    if failure == 'other_stop': self.row['lifecycle_operation_id'] = 'f' * 32
+                    current = self.launch['current_operation_id']
+                    if failure == 'stale_delete' and action == 'delete': current = OP
+                    return {'stop' if action == 'stop' else 'deletion':
+                            dict(machine_id=MACHINE, operation_id=op, create_operation_id=current)}
                 raise AssertionError(action)
             def wait_operation(self, operation):
                 if failure == 'operation': raise RuntimeError('terminal failure')
-            def wait_machine(self, state):
-                return dict(generation=2 if self.report['stage']=='cold_restart' else 1,current_operation_id=('f'*32 if self.report['stage']=='cold_restart' else OP))
             def install_package(self):
                 if failure == 'install': raise RuntimeError('incomplete install')
             def execute(self, argv, suffix, timeout_ms=30000):
-                return '00000000-0000-0000-0000-00000000000' + ('2' if suffix=='boot-cold' else '1')
-            def check_persistence(self, phase):
-                if failure == 'persistence' and phase=='cold': raise RuntimeError('lost data')
+                if suffix.startswith('package-'):
+                    if failure == 'removed' and suffix == 'package-cold': return 'deinstall ok config-files\t2.10-3'
+                    return 'install ok installed\t2.10-3'
+                if suffix.startswith('marker-'):
+                    return '' if failure == 'persistence' and suffix == 'marker-cold' else self.report['run_id']
+                if suffix == 'boot-cold':
+                    return {'empty_boot': '', 'invalid_boot': 'partial', 'same_boot': BOOT + '1',
+                            'nil_boot': '00000000-0000-0000-0000-000000000000'}.get(failure, BOOT + '2\n')
+                return BOOT + '1\n'
             def browser(self, phase, generation):
                 if failure == 'browser' or failure == 'postdelete_browser' and phase=='deleted': raise RuntimeError('missing receipt')
         return Run()
 
     def test_failure_never_deletes_or_sweeps_machine(self):
-        for failure in ('admin', 'lost_create', 'operation', 'install', 'browser', 'persistence'):
+        for failure in ('admin', 'lost_create', 'operation', 'install', 'browser', 'persistence',
+                        'other_stop', 'other_start', 'generation_gap', 'generation_mismatch',
+                        'empty_boot', 'invalid_boot', 'same_boot', 'nil_boot', 'removed'):
             with self.subTest(failure=failure):
                 path = self.work / 'result.json'; path.unlink(missing_ok=True)
                 run = self.fake_run(failure)
@@ -198,6 +230,32 @@ class Fixture(Base):
         self.assertEqual(len(deletes),1)
         self.assertEqual(deletes[0][1][:4],['--project',P,'--machine',MACHINE])
         self.assertTrue(run.report['completed']); self.assertTrue(run.report['machine_deletion_observed'])
+
+        report = json.loads((self.work / 'result.json').read_text())
+        for phase in ('initial', 'cold'):
+            self.assertEqual(report['persistence'][phase]['package_status'], 'install ok installed')
+            self.assertEqual(report['persistence'][phase]['package_version'], '2.10-3')
+        self.assertEqual(report['guest_boot_ids'], {'initial': BOOT + '1', 'cold': BOOT + '2'})
+        for action, operation, launch, gen, state in [('create', OP, OP, 1, 'running'), ('stop', STOP, OP, 1, 'stopped'),
+                                                      ('start', START, START, 2, 'running'), ('delete', DELETE, START, 2, 'deleted')]:
+            self.assertEqual(report['lifecycle'][action], dict(operation_id=operation, current_operation_id=launch,
+                                                               generation=gen, observed_state=state))
+
+    def test_delete_on_old_incarnation_never_credits_cleanup(self):
+        run = self.fake_run('stale_delete')
+        with self.assertRaisesRegex(RuntimeError, 'targets another incarnation'):
+            run.run()
+        self.assertFalse(run.report['cleanup_completed'])
+        self.assertTrue(run.report['machine_may_remain'])
+        self.assertEqual(sum(call[0] == 'delete' for call in run.calls), 1)
+
+    def test_version_alone_cannot_prove_package_persistence(self):
+        run = f.Workflow(self.c, self.work)
+        for phase in ('initial', 'cold'):
+            for status in ('deinstall ok config-files', 'install ok unpacked', 'install reinstreq installed'):
+                with self.subTest(phase=phase, status=status), patch.object(run, 'execute', return_value=status+'\t2.10-3'):
+                    with self.assertRaisesRegex(RuntimeError, 'no longer installed'):
+                        run.check_persistence(phase)
 
     def test_postdelete_missing_browser_proof_is_not_full_acceptance(self):
         run = self.fake_run('postdelete_browser')

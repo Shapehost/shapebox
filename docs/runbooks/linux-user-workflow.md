@@ -363,6 +363,22 @@ resources or prove the full M2 zero-leak gate. It never sweeps project inventory
 deletes existing machines, closes the supplied accounts, or tears down the
 installation. Unrelated concurrent project activity is not mutated.
 
+Inspect the private `result.json` for the following evidence.
+
+- Each `lifecycle` entry for create, stop, start and delete records the successful
+  operation, current launch operation, generation and observed state. The same
+  inventory row must match the admitted template, original create operation,
+  current launch, lifecycle operation and desired state. Stop refers to the first
+  launch and delete to the second. Start must advance exactly one generation.
+- `guest_boot_ids.initial` and `guest_boot_ids.cold` must be distinct Linux
+  boot UUIDs from the guest. Empty or malformed output fails the run.
+- Both `persistence` records must show `package_status` equal to
+  `install ok installed` and the requested `package_version`. A package
+  removed with configuration files left behind may still have the same version.
+
+The installed drill requires a reviewed runner pin from the merged revision.
+Historical receipts cannot establish the added checks.
+
 Failures retain the private result and CLI request journals, with the failed
 stage and exception category. There is **no automatic failure deletion or rerun**.
 A lost create may have admitted a machine even without a returned machine ID;
