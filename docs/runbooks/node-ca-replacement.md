@@ -568,7 +568,7 @@ workspace. This is read from the source and not yet observed on a host (the
   checks drain, profile binding and retained top-level fleet routes.
   Keep runtime UID and GID allocations compatible with those routes.
 - The helper opens the workspace without a node ID
-  (`internal/hostruntime/fleet.go:80-144`). It binds the workspace to the
+  (`internal/hostruntime/fleet.go:81-145`). It binds the workspace to the
   exact smoke profile in `runtime-base-profile.json` for explicit shapes.
   **Re-install with the same smoke profile.** The helper repeats the
   [binding check](../../internal/hostruntime/workspace_profile.go)

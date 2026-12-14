@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/shapehost/shapebox/internal/runtimeprofile"
 	"os"
 	"path/filepath"
@@ -769,7 +770,7 @@ func (f *PersistentFleet) Close() error {
 		select {
 		case <-laneDone:
 		case <-time.After(30 * time.Second):
-			return ErrRecoveryRequired
+			return fmt.Errorf("qualification close wait deadline: %w", ErrRecoveryRequired)
 		}
 	}
 	f.mu.Lock()
@@ -779,7 +780,7 @@ func (f *PersistentFleet) Close() error {
 		result = errors.Join(result, m.Close())
 	}
 	if f.qualification != nil && f.qualification.blocked {
-		result = errors.Join(result, ErrRecoveryRequired)
+		result = errors.Join(result, fmt.Errorf("qualification blocked (%s): %w", f.qualification.blockedAt, ErrRecoveryRequired))
 	}
 	if result == nil {
 		if f.runtimeLock != nil {

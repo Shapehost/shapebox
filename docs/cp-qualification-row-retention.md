@@ -113,9 +113,11 @@ must ship in the same release (§3).
 
 - The acceptance is valid for 15 min (`internal/enrollment/qualification.go:190`).
 - The agent renews when `now + 1 min ≥ ValidUntil`
-  (`nodeclient/qualification.go:719`). It checks once per loop iteration, and
-  there are 30 s (`cmd/node-agent/main.go:30`) after each iteration's work.
-- So the next challenge comes 14 min 0–32 s after acceptance, and the
+  (`nodeclient/qualification.go:719`). It checks once per loop iteration.
+  The [current schedule](generation-measurement.md#heartbeat-timing)
+  targets 30 seconds between attempt starts. Long operations can delay renewal.
+- In the historical short-iteration model the next challenge comes
+  14 min 0–32 s after acceptance, and the
   challenge to acceptance takes the smoke time S.
 - Observed at M-B (`m5-node-renewal-crash.md` §1):
   - acceptance 09:58:33.28Z, next challenge 10:12:44.24Z, which is

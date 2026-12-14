@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**14 December 2026 · Execution continues.** The installed disk test
+**15 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -18,14 +18,18 @@ were removed. A [third Paris installation](../../reports/r8-fresh-install-drill-
 at `d59f16339` verified IPv6 denial but failed source disk verification.
 Teardown and revocation passed. A separate [Android builder](../../reports/android-builder-2026-12-14.md)
 verified both candidate disks for `5319f8aec`. The two guests, rented
-server and temporary key were removed. The Linux window ends on 15 December at 16:36 UTC,
+server and temporary key were removed. A [fourth Paris rehearsal](../../reports/r8-fresh-install-drill-2026-12-14-fourth.md)
+on `52ecfca9c` passed two smoke runs. The heartbeat expired before
+workload registration. Teardown, revocation and server removal passed
+after a helper shutdown error. Sustained readiness remains open.
+The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 
 ## Capability status
 
 | Area | Verified scope | Outstanding acceptance |
 | --- | --- | --- |
-| Installation | [AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) and [ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md) passed browser setup, dashboard-only renewal, recreation and session persistence. [Both image pairs](../../reports/desktop-rebuild-2026-12-14.md) reproduced byte for byte with the staged `5c2bfd537` guest agent. | Verify the selected release and both templates together in an installed workflow. A fresh installation through node qualification remains open. |
+| Installation | [AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) and [ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md) passed browser setup, dashboard-only renewal, recreation and session persistence. [Both image pairs](../../reports/desktop-rebuild-2026-12-14.md) reproduced byte for byte with the staged `5c2bfd537` guest agent. | Verify the selected release and both templates together in an installed workflow. Sustain node readiness through the installed workload and verify clean helper shutdown. |
 | Sign-in and previews | [Local sign-in and mobile recovery](../../reports/s39-dashboard-suite-2026-12-14.md) passed with synthetic accounts. [Local preview TLS](../../reports/s21-preview-root-rotation-2026-12-14.md) covered overlapping roots. | Each deployment chooses its own login, dashboard and preview settings. Public previews need a separate browser site and trusted TLS. Provider MFA is unverified. |
 | Machine lifecycle | [Placement, retries and cleanup](execution.md#browser-suite-and-history-checks) tested against disposable PostgreSQL. [CLI watch survived a control-plane restart](../../reports/s42-machine-replay-2026-12-14.md#local-control-plane-restart-and-cli-precision) with a synthetic operation. [Reboot checks](../../reports/reboot-readiness-2026-12-13.md) include cross-boot restart refusal. | [Installed launch cancellation and serial evidence](../../reports/m2-lifecycle-review-2026-12-14.md), physical cleanup and a qualified second host. |
 | Desktop, terminal and files | [Desktop retry timing](../../reports/s20-desktop-busy-2026-12-14.md), [browser lifecycle](../../reports/s20-browser-lifecycle-2026-12-14.md) and [Linux file transfers](../../design/scoped-file-access.md#local-recheck-on-14-december-2026) passed in fixtures. | Installed real-guest workflows, active revocation and cleanup. Delegated file access stays disabled. |

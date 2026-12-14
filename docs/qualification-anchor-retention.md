@@ -236,8 +236,8 @@ the current progress's key. No anchor-like rule exists, so the archive cannot
 become full for good. Two edges, neither permanent nor a product defect:
 
 - **Key-only archives are not bounded by the CP rate limit.** A generation that
-  flaps on every loop iteration (at most one archive per iteration, with 30 s
-  after each, `cmd/node-agent/main.go:30`) can archive about 2,880 a day. It
+  flaps on every loop iteration (at most one archive per iteration, targeting 30 s
+  between attempt starts, `cmd/node-agent/main.go:30`) can archive about 2,880 a day. It
   reaches the 1,024 cap only when more than one archive in about 84 s is
   sustained for 24 h. The result is the typed `qualificationHistoryFull`
   deferral (`run` keeps heartbeating), and it heals 24 h after the flapping

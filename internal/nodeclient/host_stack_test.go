@@ -302,3 +302,104 @@ func TestHeartbeatReportsHostStack(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+// A helper deadline leaves the heartbeat itself usable. Even if the helper
+// returned its last valid observation alongside the error, it must not be
+// advertised or used to start a smoke. Only a fresh observation restores it.
+func TestHeartbeatGenerationDeadlineRecovery(t *testing.T) {
+	for _, baseline := range []bool{false, true} {
+		name := "unbaselined"
+		if baseline {
+			name = "sanctioned"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newGenerationChangeFixture(t)
+			c := f.open()
+			defer c.Close()
+			ctx := context.Background()
+			if err := c.EnsureEnrolled(ctx); err != nil {
+				t.Fatal(err)
+			}
+			stack, ok := hostruntime.HostStackOf(f.g1.Generation)
+			if !ok {
+				t.Fatal("invalid fixture stack")
+			}
+			baselineSHA := ""
+			if baseline {
+				baselineSHA = sanctionTestStack(t, c, f.g1).StackSHA256
+			}
+			probes := 0
+			probe := c.generationProbe
+			c.SetQualificationHelpers(func(ctx context.Context, socket string) (hostruntime.GenerationObservation, error) {
+				probes++
+				g, err := probe(ctx, socket)
+				if probes == 2 {
+					return g, context.DeadlineExceeded
+				}
+				return g, err
+			}, c.qualificationSmoke)
+			// A different boot produces a different generation under the same
+			// host stack. A cached first observation cannot pass the third check.
+			for i, g := range []hostruntime.GenerationObservation{f.g1, f.g1, f.g2} {
+				g.RuntimeProfiles = []string{g.Generation.EffectiveRuntimeProfile().SHA256()}
+				f.switchGeneration(g)
+				err := c.Heartbeat(ctx)
+				f.cp.mu.Lock()
+				beat, challenges := f.cp.lastHeartbeat, f.cp.challenges
+				f.cp.mu.Unlock()
+				if probes != i+1 || beat.Sequence != int64(i+1) {
+					t.Fatalf("heartbeat %d: probes=%d sequence=%d", i+1, probes, beat.Sequence)
+				}
+				caps := beat.Capabilities
+				status, parseErr := hoststack.ParseStatus(caps["host_stack"])
+				if parseErr != nil || status.BaselineSHA256 != baselineSHA || len(status.ChangedFields) != 0 {
+					t.Fatalf("unexpected host stack: %+v, %v", status, parseErr)
+				}
+				wantState, wantCurrent := hoststack.StateUnbaselined, stack.SHA256()
+				if baseline {
+					wantState = hoststack.StateSanctioned
+				}
+				if i == 1 {
+					if !HeartbeatAccepted(err) || !Retryable(err) || QualificationRecoveryRequired(err) {
+						t.Fatalf("expected deferred heartbeat, got %v", err)
+					}
+					for _, key := range []string{"host_generation_sha256", "runtime_profiles", "runtime_profiles_generation_sha256"} {
+						if _, exists := caps[key]; exists {
+							t.Fatalf("deadline leaked %s", key)
+						}
+					}
+					wantCurrent = ""
+					if baseline {
+						wantState = hoststack.StateUnverified
+					}
+				} else {
+					if err != nil {
+						t.Fatal(err)
+					}
+					var profiles []string
+					if json.Unmarshal(caps["runtime_profiles"], &profiles) != nil || !slices.Equal(profiles, g.RuntimeProfiles) ||
+						string(caps["host_generation_sha256"]) != `"`+g.SHA256+`"` ||
+						string(caps["runtime_profiles_generation_sha256"]) != `"`+g.SHA256+`"` {
+						t.Fatal("missing or stale generation and profiles")
+					}
+				}
+				if status.State != wantState || status.CurrentSHA256 != wantCurrent {
+					t.Fatalf("heartbeat %d: unexpected status %+v", i+1, status)
+				}
+				gate := c.hostStackResumeGate()
+				var refusal *hoststack.Refusal
+				if wantState == hoststack.StateUnverified {
+					if !errors.As(gate, &refusal) || refusal.Reason != hoststack.ReasonUnverified {
+						t.Fatalf("unverified baseline did not block resume: %v", gate)
+					}
+				} else if gate != nil {
+					t.Fatal(gate)
+				}
+				want := []int{1, 1, 2}[i]
+				if smokes, _, results, _ := f.counts(); challenges != want || smokes != want || results != want {
+					t.Fatalf("heartbeat %d: challenges=%d smokes=%d results=%d", i+1, challenges, smokes, results)
+				}
+			}
+		})
+	}
+}

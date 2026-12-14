@@ -73,7 +73,7 @@ lasts a few seconds becomes an operator page and a readiness outage.
 | **One operation, one receipt.** The intent is written before the run, and the receipt with `writeExclusive` after it. A replay of the same operation ID returns the stored receipt. An intent without a receipt blocks the lane (`scanJournal`) | `internal/hostruntime/journal.go:94-131`, `internal/hostruntime/operations_journal.go:201-205` |
 | The CP binds the receipt to the challenge: `operation_id` is the challenge ID; the challenge expires 5 min after issue; `completed_at − started_at ≤ 2 min`; the digest is `sha256(json.Marshal(receipt))`; the same digest is idempotent, a different one is `conflict` | `enrollment/qualification.go:136-196` |
 | A new request key gets no challenge while another unaccepted, unretired and unexpired challenge exists for the epoch. **The count of live rows is capped at 1,024 per node.** At `0996befc` every challenge was a permanent row and no code deleted `node_qualifications` rows; since #632 each `Challenge` first moves old rows into tombstones (§8) | `enrollment/qualification.go:91-96` at `0996befc`; `internal/enrollment/qualification.go:105,117-119`, `internal/enrollment/qualification_retention.go:113` |
-| Renewal starts at the first accepted heartbeat with `valid_until − now ≤ 60 s`. The loop pauses 30 s **after** each iteration, and an iteration also spends time on the heartbeat, the helper generation probe and lifecycle reconciliation. So a renewal starts with at most 60 s and **more than (30 s − the previous iteration's own duration)** of validity left: about 30 s only while iterations are short. lab02's last one had 49 s | `nodeclient/qualification.go:719`, `cmd/node-agent/main.go:30,595-723` |
+| Renewal starts at the first accepted heartbeat with `valid_until − now ≤ 60 s`. The measured build paused 30 s **after** each iteration, and an iteration also spends time on the heartbeat, the helper generation probe and lifecycle reconciliation. So a renewal starts with at most 60 s and **more than (30 s − the previous iteration's own duration)** of validity left: about 30 s only while iterations are short. lab02's last one had 49 s | `nodeclient/qualification.go:719`, `cmd/node-agent/main.go:30,595-723` |
 | **Strict decoding everywhere.** Every reader of a receipt uses `DisallowUnknownFields`: the node for the helper's smoke, lookup and provenance replies (one decoder, `localhelper/client.go:132`); the CP for the result request (`httpapi/server.go:439-452`, 16 KiB body) and for the provenance authorization, whose `QualificationProvenance` embeds the receipt (`httpapi/qualification_provenance.go:26`, `internal/httpapi/checkpoint_transition.go:92-100`, 1 MiB); the CP's restart path, which re-reads the stored receipt JSONB (`machines/restart_generation.go:53-60`, 64 KiB). The node's `identity.json` (`nodeclient/client.go:421`), the helper journal (`hostruntime/profile.go:20-30`, used by `scanJournal`), the helper's provenance sidecars (which embed the receipt) and the smoke profile (`LoadProfile`) are strict too. Durable helper records embed the `Profile` as well (`hostruntime/reboot_retirement.go:227`, `fleet_profile`) | as listed |
 
 ## 3. Options
@@ -259,6 +259,10 @@ classifier, at a much higher cost.
 | Explicit-recovery contract | unchanged | relaxed: "explicit recovery" becomes automatic for one class (`docs/architecture/qualification-recovery.md:17-19`; the #596 review: "relaxes the explicit-recovery contract and needs its own design decision") |
 
 ### 4.3 Time budget
+
+The [current heartbeat schedule](generation-measurement.md#heartbeat-timing)
+counts inline work toward the interval. The following timing calculation
+applies to the original build only.
 
 A renewal starts with more than about 30 s of validity left while loop
 iterations are short (section 2; the bound is 30 s minus the previous
