@@ -553,6 +553,13 @@ func (r *Runner) admit(ctx context.Context, machine bool, submit func() (string,
 		}
 		return "", op, err
 	}
+	r.unconfirmedAdmission(machine)
+	// The HTTP client can replace a cancellation with a transport error.
+	// Keep the signal visible to preserve_on_failure for known resources.
+	return "", op, errors.Join(err, ctx.Err())
+}
+
+func (r *Runner) unconfirmedAdmission(machine bool) {
 	r.fleet.mu.Lock()
 	if machine {
 		r.fleet.pending--
@@ -566,9 +573,6 @@ func (r *Runner) admit(ctx context.Context, machine bool, submit func() (string,
 		r.stopSteady()
 	}
 	r.keepMu.Unlock()
-	// The HTTP client can replace a cancellation with a transport error.
-	// Keep the signal visible to preserve_on_failure for known resources.
-	return "", op, errors.Join(err, ctx.Err())
 }
 
 // runAction returns false when no machine met the action's precondition.

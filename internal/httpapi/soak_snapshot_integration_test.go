@@ -125,8 +125,16 @@ func TestSoakUserAPISnapshotRecovery(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || refusal.Code != "conflict" {
 		t.Fatal("expected conflict deleting a snapshot held by a transfer", err)
 	}
-	if _, err = api.DeleteSnapshot(ctx, ids["ready_snapshot"]); err != nil {
+	op, err := api.DeleteSnapshot(ctx, ids["ready_snapshot"])
+	if err != nil {
 		t.Fatal(err)
 	}
 	check("deleting")
+	var expected string
+	if err := db.QueryRowContext(ctx, "SELECT operation_id FROM snapshot_operations WHERE snapshot_id=$1 AND action='delete'", ids["ready_snapshot"]).Scan(&expected); err != nil {
+		t.Fatal(err)
+	}
+	if op == "" || op != expected {
+		t.Fatal("soak lost the admitted deletion operation")
+	}
 }

@@ -238,21 +238,53 @@ func (a *UserAPI) Act(ctx context.Context, action, machine string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	return actionOperation(action, data)
+}
+
+// Decode only the operation handles used for correlation. A resume reply
+// also carries the original suspend operation in its discovery record.
+func actionOperation(action string, data json.RawMessage) (string, error) {
+	type handle struct {
+		Operation string `json:"operation_id"`
+	}
 	var r struct {
-		Machine  *machines.Machine  `json:"machine"`
-		Stop     *machines.Deletion `json:"stop"`
-		Deletion *machines.Deletion `json:"deletion"`
+		Machine struct {
+			Current string `json:"current_operation_id"`
+		} `json:"machine"`
+		Stop       handle `json:"stop"`
+		Deletion   handle `json:"deletion"`
+		Operation  handle `json:"operation"`
+		Checkpoint struct {
+			Discovery struct {
+				Source struct {
+					Suspend string `json:"suspend_operation_id"`
+				} `json:"source"`
+			} `json:"discovery"`
+			Resume handle `json:"resume_command"`
+		} `json:"checkpoint"`
 	}
-	json.Unmarshal(data, &r)
-	switch {
-	case r.Machine != nil:
-		return r.Machine.CurrentOperationID, nil
-	case r.Stop != nil:
-		return r.Stop.OperationID, nil
-	case r.Deletion != nil:
-		return r.Deletion.OperationID, nil
+	if json.Unmarshal(data, &r) != nil {
+		return "", errors.New("invalid action response")
 	}
-	return "", nil
+	var id string
+	switch action {
+	case "start":
+		id = r.Machine.Current
+	case "stop":
+		id = r.Stop.Operation
+	case "delete":
+		id = r.Deletion.Operation
+	case "suspend":
+		id = r.Checkpoint.Discovery.Source.Suspend
+	case "resume":
+		id = r.Checkpoint.Resume.Operation
+	case "snapshot-delete":
+		id = r.Operation.Operation
+	}
+	if id == "" {
+		return "", errors.New("missing action operation")
+	}
+	return id, nil
 }
 
 func (a *UserAPI) CreateSnapshot(ctx context.Context, machine string) (string, string, error) {
@@ -272,10 +304,13 @@ func (a *UserAPI) CreateSnapshot(ctx context.Context, machine string) (string, s
 }
 
 func (a *UserAPI) DeleteSnapshot(ctx context.Context, snapshot string) (string, error) {
-	_, err := a.mutate(ctx, func(c *userclient.Client, name string) (json.RawMessage, error) {
+	data, err := a.mutate(ctx, func(c *userclient.Client, name string) (json.RawMessage, error) {
 		return c.Mutate(ctx, name, a.cfg.Project, "snapshot-delete", snapshot)
 	})
-	return "", err
+	if err != nil {
+		return "", err
+	}
+	return actionOperation("snapshot-delete", data)
 }
 
 func (a *UserAPI) RestoreSnapshot(ctx context.Context, snapshot string) (string, string, error) {
