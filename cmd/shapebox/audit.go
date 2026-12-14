@@ -26,6 +26,9 @@ var errAuditVerifyFailed = errors.New("audit chain verification failed")
 // There is no MAC, checkpoint, signature or anchor check yet (design Q1, Q2,
 // Q4), and the receipt says so.
 func auditCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "check-retention" {
+		return auditCheckRetention(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "verify-receipt" {
 		return auditVerifyReceipt(args[1:], out)
 	}
@@ -50,18 +53,11 @@ func auditCommand(args []string, out io.Writer) error {
 		}
 		path = c.DatabaseURLFile
 	}
-	secret, err := config.ReadSecret(path)
+	db, err := auditDB(path)
 	if err != nil {
-		return errors.New("database URL file unreadable")
-	}
-	dsn := strings.TrimSpace(string(secret))
-	clear(secret)
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		return errors.New("invalid database URL")
+		return err
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	receipt, err := audit.VerifyDatabase(ctx, db, *from, *allowWriter)
@@ -111,6 +107,54 @@ func writeAuditReceipt(out io.Writer, receipt audit.Receipt, digest string) erro
 	}
 	if receipt.Result == audit.ResultFail {
 		return errAuditVerifyFailed
+	}
+	return nil
+}
+
+func auditDB(path string) (*sql.DB, error) {
+	secret, err := config.ReadSecret(path)
+	if err != nil {
+		return nil, errors.New("database URL file unreadable")
+	}
+	dsn := strings.TrimSpace(string(secret))
+	clear(secret)
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, errors.New("invalid database URL")
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func auditCheckRetention(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("audit check-retention", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	path := flags.String("database-url-file", "", "private file holding a read-only database URL")
+	timeout := flags.Duration("timeout", 10*time.Minute, "overall time limit")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *path == "" || *timeout <= 0 {
+		return errors.New("usage: shapebox audit check-retention --database-url-file FILE [--timeout D]")
+	}
+	db, err := auditDB(*path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+	report, err := audit.CheckRetention(ctx, db)
+	switch {
+	case errors.Is(err, audit.ErrWriterRole):
+		return errors.New("audit retention check requires a read-only audit role")
+	case errors.Is(err, audit.ErrBrokenChain):
+		return errAuditVerifyFailed
+	case err != nil:
+		return errors.New("audit retention check could not read the chain")
+	}
+	if err = json.NewEncoder(out).Encode(report); err != nil {
+		return err
+	}
+	if report.Expired != 0 || report.Future != 0 {
+		return errors.New("audit timestamps require review")
 	}
 	return nil
 }

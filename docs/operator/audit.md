@@ -272,3 +272,35 @@ its contents or the person who ran the command. Different chains can
 produce identical summary fields. For current chain verification, run
 [`audit verify`](#verifying-the-chain) against the database. The
 [existing limits](#what-it-cannot-detect-yet) still apply.
+
+## Checking event age without pruning
+
+Use the [audit reader](#verifying-the-chain) against the database being
+reviewed, including after a restore. Check the PostgreSQL clock against a
+trusted time source first. A writer role, a partial range and a caller
+supplied cutoff are refused.
+
+```sh
+shapebox audit check-retention --database-url-file /etc/shapebox/audit-reader.url --timeout 10m
+```
+
+The command verifies the full chain and counts events in the same read-only
+snapshot. It takes one PostgreSQL clock reading (`checked_at`) and subtracts
+400 elapsed days of 24 hours each. Events at or before `cutoff_inclusive`
+count toward `at_or_beyond_400_days`. An account deletion or restore never
+restarts the clock. The report counts every event, including any subject
+to a hold, without exposing row contents. It does not evaluate holds,
+determine which accounts were deleted or authorize deletion.
+
+| Exit | Operator action |
+| --- | --- |
+| 0 | Both age counters are zero. Check `events` for the number examined. An empty chain gives no event evidence. |
+| 1 with a complete JSON report | Review expired events and `future_dated` events with the deployment owner. Check clock corrections and restore history. Respect any holds and preserve the chain. |
+| 1 without a complete report | Resolve the usage, role, database or output error and repeat the check. |
+| 4 | Chain verification failed. Follow the [failed verification procedure](#verifying-the-chain) before relying on timestamps. |
+
+The result describes one snapshot. The [hash-only limits](#what-it-cannot-detect-yet)
+apply to `chain`. Automatic expiry and account erasure remain unimplemented.
+The [400-day policy](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)
+covers pseudonymous audit events after account deletion. Review other stored
+data separately. Never disable database guards or edit rows to clear an alert.
