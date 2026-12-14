@@ -67,10 +67,48 @@ shapebox node network-recover --config /etc/shapebox-services/network.json
 It requires the node and helper services to be inactive, and the **same boot**
 and interface identities. It restores the original forwarding sysctls, writes a
 rollback tombstone and prints `{"status":"rolled_back","scope":"owned_same_boot_forwarding"}`.
-An interrupted rollback stays fail-closed for investigation. After a reboot,
-forwarding falls outside this contract
-([managed forwarding](../architecture/managed-ipv4-forwarding.md),
-`internal/serviceinstall/forwarding.go`).
+An interrupted rollback stays blocked for investigation. The command can
+change live settings. Do not use it as a status check.
+
+### Forwarding recovery after a reboot
+
+A reboot ends the previous rollback window. The helper can pull in
+`shapebox-network.service` again, which captures a **new** baseline for this
+boot. A rollback of that transaction can only restore this boot's baseline.
+It cannot restore the installation boot's network policy.
+
+Pause teardown and keep the node out of placement while reviewing the
+following evidence with the host network owner. Use a protected inventory
+from the same node and observation window. Keep the original files private
+and unchanged.
+
+1. Match the current `/proc/sys/kernel/random/boot_id` with directory names
+   under `DATA/service-network/`. Use the installed `network.json` value of
+   `data_dir` for `DATA`. Record the installed config digest, unit activity
+   and current boot logs for the network, helper and node services.
+2. Inventory the journal names for each boot. For a current intent, compare
+   its `before.boot_id` and `config_sha256` with the boot ID and digest of
+   the installed file. Preserve interrupted transactions from earlier boots
+   for separate investigation.
+3. Compare the observed namespace, interfaces and IPv4 settings with the
+   network owner's approved policy for this boot. Include global, default
+   and per-interface forwarding and redirect settings. An unchanged
+   `ip_forward` value alone cannot establish ownership or restoration.
+
+| Observation | Operator decision |
+| --- | --- |
+| `no forwarding journal for current boot` | Only older boot directories were found. There is no current rollback target. Have the network owner reconcile any drift against current policy through the host's change process. |
+| `forwarding intent does not belong to current boot`, missing evidence, unexpected files or conflicting identities | Stop and escalate with the preserved inventory. Never rename an old journal, copy an intent into the new boot or start preparation to create rollback evidence. |
+| Current `rollback.json` without `rolled-back.json` | Treat restoration as interrupted. Do not retry or remove the marker. Escalate for a comparison of the live settings against approved policy. |
+| Both rollback markers present for this boot | Preserve the tombstone. Verify current policy independently before resuming work. |
+| Matching current intent, with or without a matching completion, and no rollback markers | Only this transaction is a candidate for the explicit command above. First drain workloads and confirm inactive managed services. The command checks runtime residue and recognized live state. Stop on any refusal. |
+
+Record the boot ID, reviewed differences, owner decision and post-review
+state before returning the node to service. A policy match after a reboot
+does not establish that a previous rollback completed. The same-boot
+restriction remains open under [INS-09](../security/findings-register.md#ins-09).
+See [managed forwarding](../architecture/managed-ipv4-forwarding.md) for
+the transition and journal contract.
 
 ## Removing the remaining files
 
