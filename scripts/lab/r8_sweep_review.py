@@ -82,9 +82,9 @@ def sweep(fd):
             'journal_classification_needed': int(count) != 0}
 
 
-def review(layout, path):
-    require(layout in LAYOUTS and path.is_absolute() and '..' not in path.parts)
-    phases = LAYOUTS[layout]
+@contextlib.contextmanager
+def private_copy(path, expected):
+    require(path.is_absolute() and '..' not in path.parts)
     # Walk from / without following intermediate links. The input is a
     # quiescent, private copy made by the reviewer, never the active VM.
     parent = os.open('/', DIRECTORY)
@@ -93,23 +93,61 @@ def review(layout, path):
             child = os.open(name, DIRECTORY, dir_fd=parent)
             os.close(parent)
             parent = child
-        with directory(parent, path.name, ['sweep-' + p for p in phases]) as root:
-            results = {}
-            for phase in phases:
-                with directory(root, 'sweep-' + phase, FILES) as fd:
-                    results[phase] = sweep(fd)
+        with directory(parent, path.name, expected) as root:
+            yield root
     finally:
         os.close(parent)
+
+
+def review(layout, path):
+    require(layout in LAYOUTS)
+    phases = LAYOUTS[layout]
+    with private_copy(path, ['sweep-' + p for p in phases]) as root:
+        results = {}
+        for phase in phases:
+            with directory(root, 'sweep-' + phase, FILES) as fd:
+                results[phase] = sweep(fd)
     for phase in ('baseline', 'torn-down'):
         require('node_credentials' not in results[phase]['mounts'])
     return {'scope': 'offline_sweep_files_only', 'layout': layout, 'sweeps': results}
 
 
+def transcripts(counts, path):
+    # Independent counts from the operator log. Zero requires a reason.
+    require(re.fullmatch(r'(?:0|[1-9][0-9]{0,2})(?:,(?:0|[1-9][0-9]{0,2})){11}', counts))
+    expected = list(map(int, counts.split(',')))
+    require(any(expected))
+    names = [f'step-{step:02d}.jsonl' for step in range(1, 13)]
+    results = []
+    with private_copy(path, names) as root:
+        for name, count in zip(names, expected):
+            raw = read(root, name, 8 << 20)
+            require(raw.endswith(b'\n'))
+            lines = raw[:-1].split(b'\n')
+            require(len(lines) == max(count, 1))
+            failures = 0
+            for line in lines:
+                # Arrays avoid ambiguous duplicate JSON keys.
+                row = json.loads(line.decode('utf-8'))
+                require(type(row) is list and len(row) == (3 if count else 1))
+                require(type(row[0]) is str and row[0].strip())
+                if count:
+                    require(type(row[1]) is int and 0 <= row[1] <= 255)
+                    require(type(row[2]) is str)
+                    failures += int(row[1] != 0)
+            results.append({'commands': count, 'nonzero': failures, 'skipped': count == 0})
+    return {'scope': 'offline_transcript_structure_only', 'steps': results}
+
+
 def main(args):
     try:
-        require(len(args) == 2)
-        result = review(args[0], Path(args[1]))
-    except (ValueError, OSError):
+        if args[:1] == ['transcripts']:
+            require(len(args) == 3)
+            result = transcripts(args[1], Path(args[2]))
+        else:
+            require(len(args) == 2)
+            result = review(args[0], Path(args[1]))
+    except (ValueError, OSError, RecursionError):
         print('R8 sweep review refused', file=sys.stderr)
         return 1
     print(json.dumps(result, separators=(',', ':')))
