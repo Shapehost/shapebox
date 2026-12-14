@@ -56,6 +56,47 @@ passed on Python 3.9, 3.11, 3.12 and 3.13.
 
 No installed host was observed. This comparison cannot prove host, boot,
 run, observation origin or freshness. It performs no restore and grants
-no lab access. A reviewed current collector and the
+no lab access. A reviewed installed collection procedure and the
 [installed recovery drill](../runbooks/control-plane-dr-drill.md)
 remain outstanding.
+
+## Collector rehearsal in a disposable Linux filesystem
+
+The [collector](../../scripts/lab/release_n_dr_observe.py) accepts no
+arguments. Its only inputs are the three fixed program paths in the table.
+The parent directories must be root-owned with group root and deny group
+and other writes. Each program must be a nonempty root-owned regular file
+with group root, one link, mode `0755` and at most 128 MiB. The collector
+opens each component without following symlinks. It keeps descriptors
+open across all three bounded reads and rechecks names, device and inode,
+ownership, mode, size, link count and modification and change times.
+This detects observed changes during collection. It cannot provide an
+atomic snapshot or replace an exclusive collection window.
+
+The fixture ran Python 3.12.16 on Linux ARM64 in a disposable container
+with a read-only root filesystem, no network, no host mounts, no Linux
+capabilities and a private non-executable tmpfs at `/opt`. I streamed the
+three verified archive members and the collector and test scripts to the
+fixture. The fixture reproduced the [R8 installation layout](../runbooks/r8-fresh-install-drill.md#steps)
+without executing the Linux AMD64 programs.
+
+The collector's stdout matched the synthetic identity JSON byte for byte.
+The Mac review returned the same receipt, SHA-256
+`cf5ba243eadb9ac951c98f5d523bb0f40103884c6953bf504084fb6d98079de7`.
+Making the first program group-writable and then replacing it with a
+symlink to the unchanged bytes each produced exit 2 with empty stdout.
+The container, tmpfs and private observation copy were removed.
+
+The six [collector tests](../../scripts/lab/test_release_n_dr_observe.py)
+passed on Linux and on macOS with Python 3.9, 3.11, 3.12 and 3.13.
+They include a change to the first program during the last read and a
+directory replacement. Repeat the relocated tests from a trusted checkout
+without accessing installed programs.
+
+```sh
+python3 -I -B scripts/lab/test_release_n_dr_observe.py
+python3 -I -B scripts/lab/test_release_n_dr_review.py
+```
+
+Installed collection stays on hold. The collector does not check running
+processes, systemd units or backup results and does not replace LW12a.
