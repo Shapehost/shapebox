@@ -282,6 +282,58 @@ The original `6ubuntu3` package gave a different binary. The pinned
 Android kernel and ReDroid archive were unavailable for this check, so
 the inventory returned 1. No candidate was built.
 
+### Check the Android kernel and ReDroid outputs offline
+
+Before B.3a, compare the checkout with the
+[M0 receipt](../reports/evidence/m0-android/candidate-inputs.json). The first
+command checks the source commit, tag, base configuration, registry manifest,
+image ID and both release-N artifact hashes. The image ID must agree across
+the acquisition script, the receipt and the Android profile written by the
+rootfs builder. This command reads no build output.
+
+```sh
+python3 -IB scripts/lab/android_producer_check.py --pins-only
+```
+
+For a retained or independent build, use the directories printed by
+[the two producer scripts](../architecture/android-kernel-candidate.md#pipeline-and-resource-limits).
+The producers create root-only directories. For an unprivileged check,
+copy just the files listed below into private directories readable by the
+checker account. Preserve the relative names, including `output/vmlinux`,
+and leave the original permissions intact. Use regular files for the copies.
+
+You can check either directory separately by
+omitting the other option. The checker reads files locally without root,
+network access, extraction or Docker.
+
+```sh
+python3 -IB scripts/lab/android_producer_check.py \
+  --kernel-dir /ABS/kernel-builds/candidate-XXXXXXXX \
+  --redroid-dir /ABS/android-imports/redroid14-XXXXXXXX
+```
+
+- The kernel check compares `source-commit.txt`, `compiler.txt`, `base.config`,
+  `final.config` and `output/vmlinux`. A compiler or configuration mismatch
+  identifies a difference to investigate even when the source commit matches.
+- The ReDroid check compares `registry-manifest.json` and the complete
+  `redroid14.tar`. A matching manifest alone cannot establish that the Docker
+  archive has the pinned serialization. Preserve `skopeo-version.txt` for
+  comparison if a new acquisition produces different bytes.
+- The copied producer scripts (`build-script.sh` and `acquire-script.sh`) may
+  match the recorded or current checkout bytes. Only the script copies have
+  this allowance. The checker hashes outputs directly and ignores local
+  `SHA256SUMS` files.
+
+Exit 0 covers only the requested checks. Inspect `checked_outputs` for the
+directories checked. Exit 1 indicates inconsistent pins, missing files or
+different bytes. Preserve the build evidence and resolve any differences
+before staging. This check cannot prove the build history, admit a new host
+or qualify a kernel. The B.3a checks still apply.
+
+Use the checked `output/vmlinux` and `redroid14.tar` as `ANDROID_KERNEL`
+and `REDROID_ARCHIVE` in the [input inventory](#inventory-android-inputs-before-booking-hardware).
+The inventory also checks the guest agent, APKs, builder and BusyBox.
+
 ### Build and registration
 
 | Step | Where | Subcommand | Writes | Refuses |
