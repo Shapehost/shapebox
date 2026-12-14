@@ -146,6 +146,26 @@ const (
 // in-memory upload cache in one response) is bounded by maxMultipartInspected
 // and the listing response cap.
 func (s *Store) AbortStaleMultipartUploads(ctx context.Context, minAge time.Duration) (MultipartCleanup, error) {
+	return s.SweepMultipart(ctx, minAge, nil)
+}
+
+// MultipartCursor is an opaque in-memory continuation for one collector.
+// Never log it. It may contain provider object keys and upload identifiers.
+type MultipartCursor struct {
+	bucket, prefix, endpoint, region string
+	key, id                          string
+	fallback                         bool
+}
+
+// SweepMultipart uses the same limits and ownership checks as
+// AbortStaleMultipartUploads. Callers must serialize use of the cursor.
+// A fresh pass follows completion, errors, or a destination change.
+func (s *Store) SweepMultipart(ctx context.Context, minAge time.Duration, cursor *MultipartCursor) (MultipartCleanup, error) {
+	var resume MultipartCursor
+	if cursor != nil {
+		resume = *cursor
+		*cursor = MultipartCursor{}
+	}
 	var out MultipartCleanup
 	if s == nil || nilValue(s.api) || ctx == nil || minAge < MinMultipartAge || minAge > 365*24*time.Hour {
 		return out, ErrInvalid
@@ -162,18 +182,24 @@ func (s *Store) AbortStaleMultipartUploads(ctx context.Context, minAge time.Dura
 		now = s.now
 	}
 	cutoff := now().Add(-minAge)
-	returned, e := s.sweepMultipart(ctx, api, cutoff, &out, false)
+	if resume.key != "" && resume.bucket == s.bucket && resume.prefix == s.prefix && resume.endpoint == s.endpoint && resume.region == s.region {
+		out.Unprefixed = resume.fallback
+		_, e := s.sweepMultipart(ctx, api, cutoff, &out, resume, cursor)
+		return out, e
+	}
+	returned, e := s.sweepMultipart(ctx, api, cutoff, &out, MultipartCursor{}, cursor)
 	if e != nil || out.Truncated || returned != 0 {
 		return out, e
 	}
 	out.Unprefixed = true
-	_, e = s.sweepMultipart(ctx, api, cutoff, &out, true)
+	_, e = s.sweepMultipart(ctx, api, cutoff, &out, MultipartCursor{}, cursor)
 	return out, e
 }
 
 // sweepMultipart runs one bounded listing pass and returns how many uploads
 // the provider returned in it.
-func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff time.Time, out *MultipartCleanup, unprefixed bool) (int, error) {
+func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff time.Time, out *MultipartCleanup, resume MultipartCursor, cursor *MultipartCursor) (int, error) {
+	unprefixed := out.Unprefixed
 	in := &s3.ListMultipartUploadsInput{Bucket: aws.String(s.bucket), MaxUploads: aws.Int32(maxMultipartPerPage)}
 	if unprefixed {
 		// Keys sort after the marker on S3; every owned key is longer than,
@@ -182,9 +208,21 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 	} else {
 		in.Prefix = aws.String(s.prefix)
 	}
+	if resume.key != "" {
+		in.KeyMarker = aws.String(resume.key)
+		if resume.id != "" {
+			in.UploadIdMarker = aws.String(resume.id)
+		}
+	}
 	returned := 0
 	for page := 0; ; page++ {
 		if page >= maxMultipartPages {
+			// A successful abort shrinks the backlog. Only carry a marker
+			// across intervals when an unchanged leading range blocks progress.
+			key, id := aws.ToString(in.KeyMarker), aws.ToString(in.UploadIdMarker)
+			if cursor != nil && out.Aborted == 0 && strings.HasPrefix(key, s.prefix) && len(key) <= 1024 && len(id) <= maxMultipartUploadID {
+				*cursor = MultipartCursor{bucket: s.bucket, prefix: s.prefix, endpoint: s.endpoint, region: s.region, key: key, id: id, fallback: unprefixed}
+			}
 			out.Truncated = true
 			return returned, nil
 		}

@@ -675,3 +675,46 @@ func TestAbortStaleMultipartRequiresNoSuchUploadForAbsence(t *testing.T) {
 		})
 	}
 }
+
+func TestMultipartCursorAdvancesAcrossSkippedPages(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
+			s, f := newMaintenanceFixture(t)
+			f.prefixIgnored, f.pageSize = fallback, 1
+			old := time.Now().Add(-48 * time.Hour)
+			for i := 0; i < 2*maxMultipartPages; i++ {
+				f.uploads = append(f.uploads, multipartUpload{fmt.Sprintf("lab/snapshots/projects/p/scratch/%03d", i), fmt.Sprint("s", i), old})
+			}
+			owned := "lab/snapshots/projects/q/chunks/raw/" + strings.Repeat("a", 64)
+			f.uploads = append(f.uploads, multipartUpload{owned, "own-old", old})
+			var cursor MultipartCursor
+			for i := 1; i <= 2; i++ {
+				before := len(f.uploadLists)
+				r, err := s.SweepMultipart(t.Context(), 24*time.Hour, &cursor)
+				want := maxMultipartPages
+				if i == 1 && fallback {
+					want++
+				}
+				if err != nil || !r.Truncated || r.Aborted != 0 || r.SkippedForeign != maxMultipartPages || r.Unprefixed != fallback || len(f.uploadLists)-before != want || cursor.id != fmt.Sprint("s", i*maxMultipartPages-1) {
+					t.Fatalf("pass %d: %+v %v", i, r, err)
+				}
+			}
+			saved := cursor
+			failed := cursor
+			f.failList = true
+			if _, err := s.SweepMultipart(t.Context(), 24*time.Hour, &failed); err == nil || failed != (MultipartCursor{}) {
+				t.Fatal("failed listing retained a marker", err)
+			}
+			f.failList = false
+			r, err := s.SweepMultipart(t.Context(), 24*time.Hour, &cursor)
+			if err != nil || r.Truncated || r.Aborted != 1 || len(f.aborted) != 1 || f.aborted[0] != owned || cursor != (MultipartCursor{}) {
+				t.Fatal(r, err)
+			}
+			// A different endpoint must never receive the original provider's marker.
+			other, g := newMaintenanceFixture(t)
+			if _, err = other.SweepMultipart(t.Context(), 24*time.Hour, &saved); err != nil || len(g.uploadLists) == 0 || g.uploadLists[0] != "lab/snapshots/|" || saved != (MultipartCursor{}) {
+				t.Fatal(g.uploadLists, err)
+			}
+		})
+	}
+}

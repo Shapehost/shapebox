@@ -257,7 +257,16 @@ func (c *Client) sweepPublicationMultipart(ctx context.Context, settings publica
 	if !ok {
 		return nil
 	}
-	if sweep, err := janitor.AbortStaleMultipartUploads(ctx, publicationMultipartMinAge); err != nil || sweep.Truncated {
+	var sweep snapshotstore.MultipartCleanup
+	if pager, ok := janitor.(interface {
+		SweepMultipart(context.Context, time.Duration, *snapshotstore.MultipartCursor) (snapshotstore.MultipartCleanup, error)
+	}); ok {
+		sweep, e = pager.SweepMultipart(ctx, publicationMultipartMinAge, &c.publicationMultipartCursor)
+	} else {
+		c.publicationMultipartCursor = snapshotstore.MultipartCursor{}
+		sweep, e = janitor.AbortStaleMultipartUploads(ctx, publicationMultipartMinAge)
+	}
+	if e != nil || sweep.Truncated {
 		return errors.New("publication multipart sweep incomplete")
 	}
 	return nil
