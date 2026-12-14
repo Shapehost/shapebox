@@ -336,6 +336,7 @@ func m604FailureCases() []struct {
 func TestM604EveryAssertionFailsClosed(t *testing.T) {
 	for _, c := range m604FailureCases() {
 		t.Run(c.id+fmt.Sprint(c.faults), func(t *testing.T) {
+			parallelSimulation(t)
 			r, w := runM604(t, c.faults, 2)
 			if r.Passed {
 				t.Fatalf("run passed despite fault %v", c.faults)

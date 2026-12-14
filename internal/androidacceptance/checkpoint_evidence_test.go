@@ -189,6 +189,7 @@ func TestCheckpointCycleRejectsUnboundEvidence(t *testing.T) {
 	} {
 		for _, fault := range cases {
 			t.Run(fault, func(t *testing.T) {
+				parallelSimulation(t)
 				w := newWorld()
 				d := driver(w, 2)
 				d.API = alteredCheckpointAPI{d.API, fault}

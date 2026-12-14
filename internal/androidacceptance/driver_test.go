@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -653,8 +654,20 @@ const swipeTop, swipeBottom = 700, 1240
 
 const frameRead = 40 * time.Millisecond
 
-// frameCache shares immutable rendered frames; tests run sequentially.
-var frameCache = map[string][]byte{}
+// Keep concurrent full-resolution screenshot encodes bounded even on hosts
+// with many CPUs. Each subtest owns its world, clock and evidence sink.
+var simulationSlots = make(chan struct{}, 6)
+
+func parallelSimulation(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	simulationSlots <- struct{}{}
+	t.Cleanup(func() { <-simulationSlots })
+}
+
+// Only immutable rendered pixels are shared. Each read still samples the
+// world's current state and clock and returns a fresh Frame.
+var frameCache sync.Map // string -> []byte
 
 func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 	if e := ctx.Err(); e != nil {
@@ -677,19 +690,26 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 		if state == DurableOK {
 			check = DurableCheck(v.f.foreground, generation)
 		}
-		return &Frame{Width: 720, Height: 1280, Pix: renderDurable(720, 1280, statusBar, navBar, v.f.foreground, state, generation<<8|check), ReceivedAt: v.w.now}, nil
+		bits := generation<<8 | check
+		key := fmt.Sprintf("durable:%s:%s:%d", v.f.foreground, state, bits)
+		pix, ok := frameCache.Load(key)
+		if !ok {
+			pix = renderDurable(720, 1280, statusBar, navBar, v.f.foreground, state, bits)
+			frameCache.Store(key, pix)
+		}
+		return &Frame{Width: 720, Height: 1280, Pix: pix.([]byte), ReceivedAt: v.w.now}, nil
 	}
 	app := v.f.app
 	if v.frozen != nil {
 		app = v.frozen
 	}
 	launched := app.launched && !v.blank && !v.w.hit("blank_probe_frame")
-	key := fmt.Sprint(v.width, launched, app.taps, app.swipe)
-	if pix, ok := frameCache[key]; ok {
-		return &Frame{Width: v.width, Height: v.height, Pix: pix, ReceivedAt: v.w.now}, nil
+	key := fmt.Sprintf("probe:%d:%d:%t:%d:%s", v.width, v.height, launched, app.taps, app.swipe)
+	if pix, ok := frameCache.Load(key); ok {
+		return &Frame{Width: v.width, Height: v.height, Pix: pix.([]byte), ReceivedAt: v.w.now}, nil
 	}
 	f := &Frame{Width: v.width, Height: v.height, Pix: make([]byte, v.width*v.height*4), ReceivedAt: v.w.now}
-	defer func() { frameCache[key] = f.Pix }()
+	defer func() { frameCache.Store(key, f.Pix) }()
 	fill := func(y0, y1 int, c [3]int) {
 		for y := y0; y < y1 && y < v.height; y++ {
 			for x := 0; x < v.width; x++ {
@@ -1121,6 +1141,7 @@ var failureCases = []struct {
 func TestEveryAssertionFailsClosed(t *testing.T) {
 	for _, c := range failureCases {
 		t.Run(c.id, func(t *testing.T) {
+			parallelSimulation(t)
 			r := run(t, c.faults, 2)
 			if r.Passed {
 				t.Fatalf("run passed despite fault %v", c.faults)
