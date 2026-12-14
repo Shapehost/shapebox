@@ -65,6 +65,11 @@ before scheduling another host action.
 The [merged build rehearsal](../../reports/merged-build-2026-12-14.md)
 at `5319f8aec` reproduced both builds and matched five public files.
 Emulated Linux extraction passed only on retry after a runtime error.
+A [native Linux AMD64 CI run](https://github.com/Shapehost/shapebox/actions/runs/49324264510/job/151775668510)
+at `e519c19d7` verified and extracted a separate format-4 build with a disposable
+key. It compared the extracted CLI, LICENSE and NOTICE and refused extraction
+with the wrong version. The archive SHA-256 was
+`ff41042d102187e884b1c8aeba6cc7de898863809435422a53d1e6700524c402`.
 Native Linux AMD64 validation of `5319f8aec` and installed qualification remain open.
 
 ## What completion means
