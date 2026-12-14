@@ -1,0 +1,24 @@
+{
+  "checked_utc": "2026-12-14T17:29:18.366506+00:00",
+  "manifest_sha256": "4cbee524883e0f858c131fc4edaecefdf997f0be7b18fc2535fffa04a52aad65",
+  "notice_checks": {
+    "browser_licences": 4,
+    "rfb_sha256": "350b0ab402e1158bd8204b20335be13cc617b0aaf3f87c154adb15bc86ba1d0e",
+    "source_url": "https://github.com/Shapehost/shapebox/blob/5319f8aec2103fbec79c2f614210c37f472aebf6/internal/httpapi/vendor/novnc/core/rfb.js"
+  },
+  "public_ref": "refs/heads/main",
+  "public_sha256": {
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "NOTICE": "bdc30fadc1e3648ef428339ce4d723196d34ef0ff1beea8daad29e069e6e033f",
+    "internal/httpapi/vendor/addon-fit-LICENSE": "e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f",
+    "internal/httpapi/vendor/novnc/LICENSE.txt": "3ccd2242d7f5b6c5ae831a486f63cce1f18d8cd11c511f6a7a7251673763b2d1",
+    "internal/httpapi/vendor/novnc/core/rfb.js": "350b0ab402e1158bd8204b20335be13cc617b0aaf3f87c154adb15bc86ba1d0e",
+    "internal/httpapi/vendor/novnc/provenance.json": "7bfc1f3e4c977f4b1cdfb37095d0f2d6e2f5261d2b13d8014d5c74d3c44580e3",
+    "internal/httpapi/vendor/novnc/vendor/pako/LICENSE": "3bc404ffa7888053253eedcc5a667619aa08dc1be0bea400e5ff28c51602180f",
+    "internal/httpapi/vendor/xterm-LICENSE": "b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd"
+  },
+  "public_tip": "0df30501e194af8d14ca9277d9250711a047e9b6",
+  "review_required": true,
+  "source_commit": "5319f8aec2103fbec79c2f614210c37f472aebf6",
+  "source_url": "https://github.com/Shapehost/shapebox/commit/5319f8aec2103fbec79c2f614210c37f472aebf6"
+}
