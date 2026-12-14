@@ -386,3 +386,20 @@ func (n *NetworkEvidence) recordIPv6Observation(stage string, o denyProbeObserva
 		n.IPv6Observation = IPv6ObservationIncomplete
 	}
 }
+
+// Adding the address can return before duplicate address detection finishes.
+// Wait for the intended source route before sampling any deny counters.
+// Only configuration reads repeat, within the guest's 3s execution budget.
+const ipv6ProbeConfiguration = `set -eu
+/bin/busybox sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=0
+/bin/busybox ip -6 addr add 2001:db8::2/64 dev eth0
+i=0
+while :; do
+    route=$(/bin/busybox ip -6 route get 2001:db8::1)
+    case " $route " in
+        *" dev eth0 "*" src 2001:db8::2 "*|*" dev eth0 src 2001:db8::2 "*) exit 0 ;;
+    esac
+    [ "$i" -lt 22 ] || exit 1
+    i=$((i+1))
+    /bin/busybox sleep 0.1
+done`

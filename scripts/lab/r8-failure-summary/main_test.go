@@ -59,6 +59,11 @@ func TestRedactedFailure(t *testing.T) {
 	if !collect(bytes.NewReader(encode(t, r)), &out) || strings.Contains(out.String(), "ipv6_drops") {
 		t.Fatal("missing count reported as measured")
 	}
+	r.Evidence.Network.FailedStage = "ipv6-config"
+	out.Reset()
+	if !collect(bytes.NewReader(encode(t, r)), &out) || !strings.Contains(out.String(), `"failed_stage":"ipv6-config"`) || strings.Contains(out.String(), "ipv6_denied") {
+		t.Fatal("configuration failure misclassified")
+	}
 	r.Evidence.Network.FailedStage = "private-stage"
 	out.Reset()
 	if !collect(bytes.NewReader(encode(t, r)), &out) || strings.Contains(out.String(), "private") || !strings.Contains(out.String(), `"failed_stage":"other"`) {
