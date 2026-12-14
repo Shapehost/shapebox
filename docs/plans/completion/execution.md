@@ -1905,6 +1905,22 @@ needs the installed software and file persistence workflow.
 - **S07** found neither approved offer available in either Paris zone
   at 09:44 UTC. Both server lists were empty. No allocation was made.
 
+### Format-4 recovery and restart evidence on 14 December
+
+The [optional XFS recovery review](../../runbooks/release-n-format4.md#optional-xfs-recovery-layout)
+at `7bbaacd4a` passed 37 installer fixtures and the Python comparison
+against a compiled Go verifier. Changing either directory inode invalidated
+the synthetic review. The [R2 restart review](../../reports/m1-format4-2026-12-13.md#r2-observer-and-offline-verdict)
+now compares four observations against the approved plan, release and
+installed configurations. The command tests passed the same sealed fixtures
+through both Go reviewers with and without recovery. No host was installed,
+restarted or rebooted for these checks.
+
+Keep L01 held. The [Paris qualification failure](../../reports/r8-fresh-install-drill-2026-12-14.md)
+still needs investigation on a new authorized installation. Preserve the
+retained lab02 archives. Require the complete passive LW1 observation
+before any R2 workload. The R4 reviewer still excludes reboot recovery.
+
 ## Next dispatch
 
 1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.
