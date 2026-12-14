@@ -341,6 +341,65 @@ Use the checked `output/vmlinux` and `redroid14.tar` as `ANDROID_KERNEL`
 and `REDROID_ARCHIVE` in the [input inventory](#inventory-android-inputs-before-booking-hardware).
 The inventory also checks the guest agent, APKs, builder and BusyBox.
 
+### Prepare a disposable Android build guest offline
+
+For a separate **B.3a build only**, use
+[the disposable planner](../../scripts/lab/android_disposable_builder.py)
+from a trusted checkout on the Mac. It prepares a private copy of the
+rootfs builder and a plan. It never creates or contacts a guest.
+The original builder, kernel and archive producers, lab identity list,
+`plan-v4`, installation and runtime admission keep their existing host checks.
+
+Use the protected [format 4 build](release-n-format4.md) and independently
+retained B.1 stdout digest. Choose a new absolute `BUNDLE` path outside
+the checkout and release directory under a private parent with no other
+writers. Use the same reviewed checkout and release for both commands.
+
+```sh
+python3 -IB scripts/lab/android_disposable_builder.py prepare \
+  --rev "$REV" --day "$DAY" --tools "$TOOLS" \
+  --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE"
+```
+
+Keep stdout separately. Review `plan.json` and compare the copy with the
+original using `diff -u scripts/lab/build-android-rootfs.sh "$BUNDLE/build-android-disposable.sh"`.
+Expect one changed case arm. It replaces both lab identities with
+`shapebox-android-builder` and the fresh UUID from stdout, requires KVM
+and permits only the persistent build and its worker. Reject any other
+difference. Check all six input digests and the fixed guest paths against
+the [inventory](#inventory-android-inputs-before-booking-hardware), using
+the generated builder digest from stdout for the copy. The inventory
+checks the upstream builder. Set `PLAN_SHA256` from the separate stdout
+receipt after review. Never derive it from a bundle received for checking.
+
+```sh
+python3 -IB scripts/lab/android_disposable_builder.py verify \
+  --rev "$REV" --day "$DAY" --tools "$TOOLS" \
+  --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE" \
+  --plan-sha256 "$PLAN_SHA256"
+```
+
+Both commands recheck the B.1 release, the pinned upstream script and the
+exact generated files. Stop on any failure. A successful check establishes
+neither host approval nor readiness to build. Discard failed bundles and
+generate a fresh UUID for each new run. Never change an existing VM's
+identity or install the copy on the physical parent.
+
+Before any separately authorized build, confirm the pinned kernel and
+archive and their provenance. Use only a new isolated Ubuntu 24.04 x86-64
+KVM guest with that exact hostname and SMBIOS UUID, a dedicated
+`/var/lib/agents-cloud` mount, 24 GiB free after staging and 6 GiB available
+RAM. The build downloads Ubuntu and package inputs and requires the original
+builder's tools and trusted keyrings. Stage the reviewed copy and inputs at
+the plan's exact paths under root control. From the trusted guest checkout
+run the reviewed `build_commands` in order in one Bash process as root,
+stopping on any failure. Review the output and set `ANDROID_IMAGE_DIR` as
+described below before running the separate `candidate_check`. Retain the
+receipt, build log and verified candidate evidence for the separate pin
+review. Remove only the new guest and its disposable files after evidence
+and required artifacts are preserved. No installation, enrollment, policy
+registration, Android boot or managed acceptance follows from this plan.
+
 ### Build and registration
 
 On the Mac, set `V="$R/tools/shapebox-darwin"` to use the format 4 CLI
