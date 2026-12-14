@@ -40,6 +40,24 @@ of custody or reproduce Skopeo's original serialization from a fresh pull.
 The [producer directory checks](../runbooks/release-n-lab02-install-tooling.md#check-the-android-kernel-and-redroid-outputs-offline),
 host admission and installed Android gates remain separate.
 
+## Registry metadata recheck
+
+On 14 December a separate HTTPS metadata request for the pinned manifest
+of `docker.io/redroid/redroid` returned 505 bytes. SHA-256 over the raw
+response matched M0's `11d58a64bfbde2253d1cce81bff409ff58174980222d1bada232d9ef59181191`.
+The OCI manifest names the same 507-byte configuration measured above.
+Its one gzip layer descriptor lists 873,334,931 bytes and digest
+`sha256:86b52fe148613a2f8ff3696f7b23eec65409ebe64c1dfdfe0438357695c594ad`.
+The request fetched metadata only. The compressed blob was neither
+downloaded nor independently hashed.
+
+The Ubuntu base checksum list still named the builder's pinned 24.04.5
+AMD64 archive. Docker's public signing key matched the pinned SHA-256
+and its Noble AMD64 package index still listed Docker CE and CLI
+`5:29.9.3-1~ubuntu.24.04~noble` and containerd.io
+`2.4.2-3~ubuntu.24.04~noble`. The admitted guest must verify the
+signatures and installability during the build.
+
 ## Earlier search
 
 **The original acquisition was on lab01.** At `572d0746b`, no copy of
