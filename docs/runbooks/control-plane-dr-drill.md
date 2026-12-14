@@ -276,6 +276,20 @@ Zero is valid for a step shorter than a millisecond. Missing or malformed
 durations fail the drill and withhold the schedule RPO and objective
 judgment. Valid restore measurements remain visible.
 
+Each successful observation must match the [scheduled backup sequence](../../internal/cprecovery/schedule.go)
+in order, with each required stage appearing once. The sequence starts
+with `configuration`, `backup`, `verify_files` and `verify_restore`.
+Encrypted backups add `seal` before `record`. A configured custody
+identity adds `key_identity` after `record`. A configured offsite hook requires sealing
+and adds `offsite` even if it failed or timed out. Its duration counts
+toward the estimate without establishing a successful copy.
+`retention` must come last. An incomplete sequence at any observation
+withholds the schedule estimate and objective judgment. The observer
+reads current settings separately from the last backup status. After
+a configuration change, collect fresh observations once a successful
+backup reflects the new settings. Stage presence alone cannot prove
+that a key identity check passed.
+
 The [offline timing check](../reports/s32-recovery-timing-2026-12-14.md)
 matches the selected backup's snapshot to the restore receipt and checks
 both elapsed times against the recorded instants. It allows one millisecond
@@ -312,8 +326,8 @@ it is sent or run.
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `3981e42bb95018a786e9509aa74ece527ac58f257a138fa38dcbddeb24e235ff` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `436db152caea9bde4e47dafc855af1413dd731c3252caf7e2309df525f546fef` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `e61261ba82274cf7df336d3b4a0bd78d29d9561ddc23794a85d1d38b6fac1af7` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `f8f6f7a95eb2ca84a839782079fa3c10353b7fb6f263047e4b3f5269d0c478f9` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `b9ef428b0e358ecae3a55ae914ad23c6ce0f13f3f20baaf0b244ee53db3cc73f` |
 
 ## Disposable local comparison
 

@@ -69,6 +69,20 @@ def doc_of(out):
     return json.loads(lines[-1])
 
 
+def backup_stages(sealed=False, identity=False, offsite=False):
+    names = ['configuration', 'backup', 'verify_files', 'verify_restore']
+    if sealed:
+        names.append('seal')
+    names.append('record')
+    if identity:
+        names.append('key_identity')
+    if offsite:
+        names.append('offsite')
+    names.append('retention')
+    durations = {'backup': 4000, 'verify_restore': 3000, 'seal': 500, 'key_identity': 100, 'offsite': 1500}
+    return [{'name': name, 'duration_ms': durations.get(name, 0)} for name in names]
+
+
 # ------------------------------------------------------------------ fakes ----
 FAKE_RUNUSER = r'''#!/bin/sh
 # runuser -u USER -- CMD...: run CMD as ourselves
@@ -377,7 +391,7 @@ class Fixture:
              'restore_check': {'tables': 80, 'rows': 1234, 'duration_ms': 800, 'scratch_database_dropped': True},
              'retention': {'verified': 2, 'newest_verified': entries[-1], 'deleted': [], 'over_bound': False},
              'offsite': {'configured': False, 'result': 'not_configured'},
-             'stages': [{'name': 'backup', 'duration_ms': 4000}, {'name': 'verify_restore', 'duration_ms': 3000}]}), 0o600)
+             'stages': backup_stages(sealed)}), 0o600)
         return broot
 
     def custody(self, files=('keys.bundle', 'wrapping.key')):
@@ -1040,6 +1054,7 @@ class Observe(unittest.TestCase):
         self.assertEqual([e['name'] for e in d['entries']], [ENTRY1, ENTRY2])
         self.assertTrue(all(e['verified'] and e['encrypted'] for e in d['entries']))
         self.assertEqual(d['status']['success'], True)
+        self.assertEqual(record.backup_duration_s(d['status'], d['schedule']), 7.5)
         self.assertEqual(d['units']['agents-cloud-control-plane-backup.timer']['RandomizedDelayUSec'], '30min')
         self.assertIsNone(d['scratch_cluster'])
         f.provision()
@@ -1105,8 +1120,9 @@ class Record(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix='lw12e-'))
         self.addCleanup(shutil.rmtree, str(d), True)
         rel = {'control-plane': 'a' * 64, 'control-plane-recovery': 'b' * 64}
-        status = {'success': True, 'finished_at': '2026-12-14T03:03:27Z', 'stages': [{'name': 'backup', 'duration_ms': 4000},
-                                                                                     {'name': 'verify', 'duration_ms': 3000}]}
+        schedule = {'encrypted': False, 'custody_identity_configured': False, 'offsite_configured': False}
+        status = {'success': True, 'finished_at': '2026-12-14T03:03:27Z', 'encrypted': False,
+                  'offsite': {'result': 'not_configured'}, 'stages': backup_stages()}
         units = {'agents-cloud-control-plane.service': {'ActiveState': 'active'},
                  'agents-cloud-control-plane-backup.timer': {'ActiveState': 'active',
                                                              'TimersCalendar': '{ OnCalendar=*-*-* 02:30:00 UTC ; next_elapse=x }',
@@ -1120,9 +1136,9 @@ class Record(unittest.TestCase):
              'manifest_sha256': 'd' * 64, 'snapshot_at': '2026-12-14T02:03:20Z'},
         ]
         put('observe-before.json', {'observation': 'complete', 'run': RUN, 'release_sha256': dict(rel, vmctl='v' * 64), 'units': units,
-                                    'status': status, 'scratch_cluster': None, 'entries': inventory})
+                                    'schedule': schedule, 'status': status, 'scratch_cluster': None, 'entries': inventory})
         put('observe-final.json', {'observation': 'complete', 'run': RUN, 'release_sha256': rel, 'units': units,
-                                   'status': status, 'scratch_cluster': None})
+                                   'schedule': schedule, 'status': status, 'scratch_cluster': None})
         put('scratch-provision.json', {'verdict': 'provisioned', 'run': RUN, 'role_attributes': {'super': False}})
         put('scratch-destroy.json', {'verdict': 'destroyed', 'run': RUN})
         for n, index in enumerate(entries, 1):
@@ -1146,7 +1162,7 @@ class Record(unittest.TestCase):
                     'key_bundle_check': None if key_custody == 'offhost' else 1.0, 'verify_restore': 2.0,
                     'provision_target': 3.0, 'restore': 10.0, 'startup': 12.0}})
             put('cleanup-r%d.json' % n, {'verdict': 'clean', 'run': RUN, 'n': n})
-            put('observe-after-r%d.json' % n, {'observation': 'complete', 'run': RUN, 'units': units, 'status': status})
+            put('observe-after-r%d.json' % n, {'observation': 'complete', 'run': RUN, 'units': units, 'schedule': schedule, 'status': status})
             if key_custody == 'offhost':
                 put('key-bundle-r%d.json' % n, {'key_bundle': 'verified', 'keys': {}})
         return d
@@ -1229,28 +1245,77 @@ class Record(unittest.TestCase):
         baseline = self.evaluate(d, objectives=objectives)
         self.assertEqual(baseline['measured']['schedule_worst_case_rpo_s'], 88207)
         self.assertFalse(baseline['objectives']['rpo_met'])
-        first, second = doc['status'].pop('stages')
-        malformed = [None, [], {}, 'bad', [None], [first, []], [first, {'name': 'verify'}]]
+        stages = backup_stages()
+        del stages[3]['duration_ms']
+        malformed = [None, [], {}, 'bad', [None], [stages[0], []], stages]
         for bad in (None, True, False, -1, 0.1, '1000', 'bad', 2**63, 10**400):
-            malformed.append([first, dict(second, duration_ms=bad)])
+            stages = backup_stages()
+            stages[3]['duration_ms'] = bad
+            malformed.append(stages)
         for stages in malformed:
             with self.subTest(stages=stages):
                 doc['status']['stages'] = stages
                 path.write_text(json.dumps(doc) + '\n')
                 result = self.evaluate(d, objectives=objectives)
                 self.assertEqual(result['drill'], 'fail')
-                self.assertIn('invalid scheduled backup stage durations before the window', result['failures'])
+                self.assertIn('invalid scheduled backup stages before the window', result['failures'])
                 self.assertIsNone(result['measured']['schedule_worst_case_rpo_s'])
                 self.assertIsNone(result['measured']['schedule_worst_case_rpo_basis']['backup_duration_s'])
                 self.assertEqual(result['measured']['drill_rpo_s'], baseline['measured']['drill_rpo_s'])
                 self.assertEqual(result['objectives'], {'status': 'not judged: invalid backup schedule evidence'})
 
-        doc['status']['stages'] = [first, dict(second, duration_ms=0)]
+        doc['status']['stages'] = backup_stages()
+        doc['status']['stages'][3]['duration_ms'] = 0
         path.write_text(json.dumps(doc) + '\n')
         result = self.evaluate(d, objectives=objectives)
         self.assertEqual(result['failures'], [])
         self.assertEqual(result['measured']['schedule_worst_case_rpo_s'], 88204)
         self.assertTrue(result['objectives']['rpo_met'])
+
+    def test_schedule_stages_match_successful_producer_order(self):
+        for sealed, identity, result, duration in (
+                (False, False, 'not_configured', 7), (False, True, 'not_configured', 7.1),
+                (True, False, 'not_configured', 7.5), (True, True, 'not_configured', 7.6),
+                (True, False, 'succeeded', 9), (True, True, 'failed', 9.1), (True, True, 'timed_out', 9.1)):
+            with self.subTest(sealed=sealed, identity=identity, result=result):
+                configured = result != 'not_configured'
+                schedule = {'encrypted': sealed, 'custody_identity_configured': identity, 'offsite_configured': configured}
+                stages = backup_stages(sealed, identity, configured)
+                status = {'encrypted': sealed, 'offsite': {'result': result}, 'stages': stages}
+
+                def measured(**updates):
+                    return record.backup_duration_s(dict(status, **updates), schedule)
+
+                self.assertEqual(measured(), duration)
+                for i, stage in enumerate(stages):
+                    self.assertIsNone(measured(stages=stages[:i] + stages[i+1:]))
+                    self.assertIsNone(measured(stages=stages[:i] + [stage] + stages[i:]))
+                self.assertIsNone(measured(stages=stages[::-1]))
+                self.assertIsNone(measured(stages=stages + [{'name': 'other', 'duration_ms': 0}]))
+                self.assertIsNone(measured(encrypted=not sealed))
+                self.assertIsNone(measured(encrypted=int(sealed)))
+                self.assertIsNone(measured(offsite=None))
+                self.assertIsNone(measured(offsite={'result': 'skipped'}))
+                self.assertIsNone(measured(offsite={'result': 'not_configured' if configured else 'succeeded'}))
+                for flag in schedule:
+                    for invalid in (None, int(schedule[flag]), not schedule[flag]):
+                        self.assertIsNone(record.backup_duration_s(status, {**schedule, flag: invalid}))
+        self.assertIsNone(record.backup_duration_s(
+            {'encrypted': False, 'offsite': {'result': 'failed'}, 'stages': backup_stages(offsite=True)},
+            {'encrypted': False, 'offsite_configured': True, 'custody_identity_configured': False}))
+
+    def test_incomplete_schedule_stages_prevent_objective_judgment(self):
+        for observation in ('before', 'after-r1', 'final'):
+            with self.subTest(observation=observation):
+                d = self.evidence()
+                path = d / ('observe-%s.json' % observation)
+                doc = doc_of(path.read_text())
+                del doc['status']['stages'][3]
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives={'rpo_s': 88205, 'rto_s': 60, 'decided_by': 'fixture'})
+                self.assertEqual(result['drill'], 'fail')
+                self.assertIsNone(result['measured']['schedule_worst_case_rpo_s'])
+                self.assertEqual(result['objectives'], {'status': 'not judged: invalid backup schedule evidence'})
 
     def test_schedule_finish_order_uses_instants(self):
         for first, last, expected in (

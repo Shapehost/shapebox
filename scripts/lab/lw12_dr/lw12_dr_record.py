@@ -142,17 +142,39 @@ def schedule_interval_s(calendar):
     return 86400.0 if m else None
 
 
-def backup_duration_s(stages):
-    """Sum the scheduled backup's Go int64 millisecond fields without coercion."""
-    if not isinstance(stages, list) or not stages:
+def backup_duration_s(status, schedule):
+    """Match the successful ScheduleRun.Run sequence in internal/cprecovery/schedule.go."""
+    stages = status.get('stages')
+    encrypted, offsite = schedule.get('encrypted'), status.get('offsite')
+    identity = schedule.get('custody_identity_configured')
+    configured = schedule.get('offsite_configured')
+    if not all(type(flag) is bool for flag in (encrypted, identity, configured)):
         return None
-    total_ms = 0
+    if status.get('encrypted') is not encrypted or not isinstance(stages, list) or not isinstance(offsite, dict):
+        return None
+    names, total_ms = [], 0
     for stage in stages:
         ms = stage.get('duration_ms') if isinstance(stage, dict) else None
         if type(ms) is not int or not 0 <= ms < 2**63:
             return None
+        names.append(stage.get('name'))
         total_ms += ms
-    return total_ms / 1000
+
+    expected = ['configuration', 'backup', 'verify_files', 'verify_restore']
+    if encrypted:
+        expected.append('seal')
+    expected.append('record')
+    if identity:
+        expected.append('key_identity')
+    if configured:
+        # The local backup can succeed even when a configured hook fails.
+        if not encrypted or offsite.get('result') not in ('succeeded', 'failed', 'timed_out'):
+            return None
+        expected.append('offsite')
+    elif offsite.get('result') != 'not_configured':
+        return None
+    expected.append('retention')
+    return total_ms / 1000 if names == expected else None
 
 
 def objectives_from(args):
@@ -278,15 +300,17 @@ def evaluate(evidence, key_custody, objectives, tool):
         healthy = need(cp.get('ActiveState') == 'active', 'original control plane not active ' + when)
         healthy &= need(timer.get('ActiveState') == 'active', 'backup timer not active ' + when)
         healthy &= need(status.get('success') is True, 'last scheduled backup did not succeed ' + when)
+        duration = backup_duration_s(status, fields(observation.get('schedule')))
+        healthy &= need(duration is not None, 'invalid scheduled backup stages ' + when)
         try:
             finished = instant_ns(status.get('finished_at'))
         except (ValueError, TypeError):
             failures.append('invalid status.json finished_at ' + when)
             finished = None
-        return healthy and finished is not None, finished
+        return healthy and finished is not None, finished, duration
 
-    before_ok, first_finish = check_schedule(before, 'before the window')
-    final_ok, last_finish = check_schedule(final, 'after the window')
+    before_ok, first_finish, backup_s = check_schedule(before, 'before the window')
+    final_ok, last_finish, _ = check_schedule(final, 'after the window')
     schedule_ok = before_ok and final_ok
     if first_finish is not None and last_finish is not None:
         schedule_ok &= need(last_finish >= first_finish, 'status.json went backwards')
@@ -352,13 +376,12 @@ def evaluate(evidence, key_custody, objectives, tool):
             ok &= need(False, '%s: %s' % (tag, e))
         try:
             oa = get('observe-after-r%d.json' % n)
-            u = oa.get('units') or {}
-            ok &= need(oa.get('observation') == 'complete' and oa.get('run') == window
-                       and (u.get('agents-cloud-control-plane.service') or {}).get('ActiveState') == 'active'
-                       and (u.get('agents-cloud-control-plane-backup.timer') or {}).get('ActiveState') == 'active'
-                       and (oa.get('status') or {}).get('success') is True,
-                       '%s: the original or its backup schedule was not healthy after the run' % tag)
+            healthy, _, _ = check_schedule(oa, 'after ' + tag)
+            healthy &= oa.get('observation') == 'complete' and oa.get('run') == window
+            schedule_ok &= healthy
+            ok &= need(healthy, '%s: the original or its backup schedule was not healthy after the run' % tag)
         except Refused as e:
+            schedule_ok = False
             ok &= need(False, '%s: %s' % (tag, e))
         timing_ok = consistent_timing(r, key_custody)
         ok &= need(timing_ok, '%s: missing or inconsistent recovery timing' % tag)
@@ -391,14 +414,11 @@ def evaluate(evidence, key_custody, objectives, tool):
             if rx.search(text):
                 failures.append('%s: matches the no-secrets pattern %s' % (name, rx.pattern))
 
-    st_before = fields(before.get('status'))
     timer = fields(fields(before.get('units')).get('agents-cloud-control-plane-backup.timer'))
     interval = schedule_interval_s(timer.get('TimersCalendar'))
     delay = duration_s(timer.get('RandomizedDelayUSec'))
-    backup_s = backup_duration_s(st_before.get('stages'))
-    schedule_ok &= need(backup_s is not None, 'invalid scheduled backup stage durations before the window')
     worst = None
-    if interval is not None and delay is not None and backup_s is not None:
+    if schedule_ok and interval is not None and delay is not None:
         worst = round(interval + delay + backup_s, 3)
     rpos = [r['rpo_s'] for r in passed if isinstance(r['rpo_s'], (int, float))]
     rtos = [r['rto_s'] for r in passed if isinstance(r['rto_s'], (int, float))]
