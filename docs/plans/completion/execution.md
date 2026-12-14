@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**Batch four is underway in the renewed Linux window.** See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) still records 3 bounded completions, 44 tasks in progress and 3 TODO. No new task or milestone gate closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. There was no new rental or publication.
+**Batch four is underway in the renewed Linux window.** See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 5 completed tasks, 42 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. There was no new rental or publication.
 
 ## Batch one
 
@@ -1920,6 +1920,31 @@ Keep L01 held. The [Paris qualification failure](../../reports/r8-fresh-install-
 still needs investigation on a new authorized installation. Preserve the
 retained lab02 archives. Require the complete passive LW1 observation
 before any R2 workload. The R4 reviewer still excludes reboot recovery.
+
+## Milestone evidence updates on 14 December
+
+The [milestone ledger](milestones.csv) now points to the follow-up checks
+below. The earlier observations still apply within their original scope.
+These checks leave all tracker states and gate decisions unchanged.
+
+| Task | Earlier evidence | Follow-up |
+| --- | --- | --- |
+| M0-05 | [Per-cycle space and 31 stable post-exit readings](../../reports/release-n-lw8-disk-2026-12-13.md) at `185d6fd5f` | [`fb6ae964f`](../../reports/release-n-lw8-disk-2026-12-13.md#paired-disk-growth-and-cleanup-on-14-december) |
+| M4-02 | [Paired restoration after 36 client exits](../../reports/local-storage-recovery-2026-12-13.md#paired-disks-after-process-death-on-14-december) at `7fc89536d` | [`a0cbcbedd`](../../reports/m4-02-offline-restore-2026-12-14.md) |
+| M4-04 | [Collection deferral during restore completion](../../reports/local-storage-recovery-2026-12-13.md#collection-during-restore-completion) at `f9896c734` | [`9561fc610`](../../reports/s22-s24-snapshot-release-2026-12-14.md#quota-changes-during-collection) |
+| M5-02 | [Resume and predecessor collection evidence](../../reports/release-n-lw8-disk-2026-12-13.md#restore-evidence-review) at `a12fc416f` | [`fb6ae964f`](../../reports/release-n-lw8-disk-2026-12-13.md#paired-disk-growth-and-cleanup-on-14-december) |
+| M6-04 | [Typed APK refusals, fork identity and cleanup](execution.md#parallel-source-checks) at `dc754a624` | [`4c242a0b5`](../../reports/s31-android-fork-write-2026-12-14.md#final-source-readback) |
+| M6-05 | [Template limitations and copied identifiers](../../android-limitations-and-fork.md) | [`e12fe12d8`](../../runbooks/android-managed-acceptance.md#local-validation-no-lab) |
+| M7-01 | [Sealed recovery and scratch identity](../../reports/scheduled-copy-2026-12-14.md) at `6a64a7267` | [`6f154436b`](../../runbooks/control-plane-dr-drill.md#measurements-this-produces) |
+| M7-05 | [Absolute sysusers path build and staging](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build) at `1072f7adf` | [`5319f8aec`](../../reports/merged-build-2026-12-14.md) |
+
+M4-04 also includes the [quota reuse check](../../reports/local-storage-recovery-2026-12-13.md#collection-during-restore-completion)
+at `45e9b0142`. A lost acknowledgement after collection allowed one
+replacement. Replaying that replacement did not charge the project twice.
+The follow-up introduced a competing quota reduction.
+
+For M7-05, `5319f8aec` identifies the tested source. The build report
+landed separately at `3489349b4`. Distribution remains on hold.
 
 ## Next dispatch
 
