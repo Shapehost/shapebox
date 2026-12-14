@@ -619,6 +619,12 @@ evidence flags. The recorded stage `ipv6-deny` includes the denial flag and
 the last recorded drop count only if present. The producer updates the saved
 counters on success. A failed check leaves the earlier count in place.
 A false denial flag means the check did not verify denial.
+For a failed `ipv6-deny` check, the optional `ipv6_observation` field
+distinguishes an incomplete measurement (`incomplete`) from a completed
+measurement that did not establish denial (`unverified`). Neither value
+establishes the cause. Absence leaves the distinction unknown. Older
+strict readers reject receipts containing this field. Use the summary
+tool built from the same revision as the producer.
 Other nonempty stages become `other`.
 The summary omits identifiers, arbitrary strings and counter names.
 It cannot prove origin, explain the failure or authorize teardown.

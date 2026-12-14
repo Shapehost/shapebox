@@ -208,6 +208,10 @@ required explicit recovery. The operator stopped the readiness polling
 loop after confirming the retained failure, without retrying enrollment
 or changing the qualification result.
 
+This receipt predates the optional `ipv6_observation` diagnostic.
+Fixture tests for the later diagnostic cannot classify this failure
+or substitute for another installed run.
+
 The baseline sweep had zero matches in all seven files and zero
 unfiltered journal matches. Its mount list was `/dev`, `/run`, `/`,
 `/dev/shm`, `/run/lock`, `/sys/fs/cgroup`, `/boot`, `/boot/efi`,

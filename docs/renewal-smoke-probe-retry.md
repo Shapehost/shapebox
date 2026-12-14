@@ -124,7 +124,7 @@ firewall policy must allow. That is a policy decision, outside this change.
   `example.com:80` or `1.1.1.1:443`.
 - It asserts nothing about isolation. Isolation is proven only by the deny
   probes that follow, and `NetworkEvidence.Passed` still requires every deny
-  flag and every drop counter (`internal/hostruntime/types.go:92-94`; plus `inter_vm_drops` and
+  flag and every drop counter (`internal/hostruntime/types.go:103-105`; plus `inter_vm_drops` and
   `mac_spoof_ipv4_drops` in `persistentNetworkPassed`).
 - Their only failure source that is not a host defect is the public internet,
   which is what makes them flaky.
