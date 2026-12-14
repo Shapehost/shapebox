@@ -111,8 +111,8 @@ retaining the requirement that both checks pass.
   match. The live comparison reproduced the count and identified frozen
   rule 2, the control-plane backup and recovery format family. No residual
   legacy name remained. The count alone cannot identify the exact string.
-- **Step 12 skipped.** The separate ARM64 Compose rehearsal at
-  `4e696835a` reported zero legacy matches in configuration and logs,
+- **Step 12 skipped.** The separate ARM64 Compose rehearsal of `d59f16339`
+  recorded in `4e696835a` reported zero legacy matches in configuration and logs,
   with two containers, three volumes and two networks in the resource
   check. The prescribed interactive AMD64 transcript remains outstanding.
 
@@ -132,6 +132,26 @@ read. The transcript check verifies structure only. Raw transcripts,
 mount paths, system identifiers and journal contents remain private.
 
 Shutdown was confirmed before removal of the disposable VM. Available
-root space returned to 883 GiB at the reported precision. The parent
-was reused for separate Android work. Physical server deletion is
-outside this report. This partial run grants no new release acceptance.
+root space returned to 883 GiB at the reported precision. The [Android build](android-builder-2026-12-14.md) used a separate guest
+after removal of the first one. The second guest also shut down and was
+removed. The cleanup process verified removal of the physical server and
+temporary SSH key at 21:11 UTC. A separate project inventory across six
+zones found no servers or SSH keys. The local disposable key pair and
+release outputs were removed. This partial run grants no release acceptance.
+
+## Verification budget after the drill
+
+The change in `2ba48f1d1` keeps the independent 15-second cleanup
+deadline for network and cgroup teardown. Checking both source digests
+now uses the time left in the original run, capped at 90 seconds and
+subject to any earlier caller deadline. A changed, unreadable or
+unverified disk still fails qualification. No retry or new time allowance
+is granted.
+
+An offline control restored the original shared deadline and reproduced
+the false storage flag with intact images. At `687bcce32` all six
+source verification tests passed on Linux AMD64, including a run
+deadline expiring during successful cleanup. The selection had 56
+top-level passes and one skip for a separate real-boot transition test.
+The simulated timeout does not explain the installed failure conclusively.
+Repeat the full installation with the new build before granting credit.
