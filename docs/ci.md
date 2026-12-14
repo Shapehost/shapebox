@@ -2,8 +2,8 @@
 
 `.github/workflows/ci.yml` runs the repository's source checks on GitHub-hosted
 runners. It is the source part of [GOV-01](security/findings-register.md#gov-01).
-It does not make any check required and does not protect any branch. Those are
-owner settings (see [Enabling required checks and branch protection](#enabling-required-checks-and-branch-protection-human-step)).
+The [active branch ruleset](#enabling-required-checks-and-branch-protection-human-step)
+requires five jobs on both base branches.
 CI is source evidence only. It does not replace KVM, installed-host or lab
 acceptance, and a green run is not a review of the integration branch.
 
@@ -316,14 +316,18 @@ never print a secret, a credential path's contents or private evidence.
 
 ## Enabling required checks and branch protection (human step)
 
-The workflow runs as soon as it is on a base branch, but nothing requires it,
-and both base branches are unprotected. These are repository settings that only
-an owner or admin can change. The repository is public, so hosted runs use no
-Actions minutes; one run is fourteen jobs.
+**G1 is active on both base branches.** On 14 December 2026 at 20:41:12 UTC,
+`ccycv` enabled [repository ruleset 29519131](https://github.com/Shapehost/shapebox/rules/29519131)
+with the owner's authorization after the current merge queue cleared.
+The two targets were `main` at `f3b7566ea` and
+`codex/network-retention-integration` at `338161069`. No bypass was used.
 
-The owner decided on 2026-12-05 (decisions brief G1, GOV-01): the fast jobs are
-required, the long jobs stay optional, and `main` and the integration branch
-are protected with pull requests required and a recorded owner bypass.
+The GitHub API returned active enforcement and both branches reported
+`protected: true`. The effective rules for each branch matched the four
+stored rules and their source ID. This was a configuration check.
+It did not exercise a rejected push or an administrator bypass.
+
+### Earlier observations
 
 A read-only API check on 13 December 2026 at 22:28 UTC found that
 `main` at `eb20ab604` and `codex/network-retention-integration` at
@@ -331,12 +335,12 @@ A read-only API check on 13 December 2026 at 22:28 UTC found that
 The repository ruleset list, including inherited rules, was empty. Private
 vulnerability reporting was enabled and the approval policy for fork
 workflows was `all_external_contributors`. The [S39 review](plans/completion/delegation.md#s39)
-changed no repository settings. GOV-01 remains open.
+changed no repository settings.
 
 A second read-only check on 14 December at 17:29 UTC found `main`
 at `0df30501e` and the integration branch at `338161069`. Both still
 reported no protection or required checks. The ruleset list including
-inherited rules was empty. The owner settings below remain pending.
+inherited rules was empty. These observations predate activation.
 
 ### Required and optional checks
 
@@ -359,46 +363,43 @@ fails; a reviewer should not merge over a red optional check without saying why.
 
 ### Settings
 
-All pull requests come from the owner's account, and GitHub never lets an
-author approve their own pull request. A rule that requires one approval would
-therefore turn every merge into an owner bypass, and a bypass that happens on
-every merge records nothing. The recommended ruleset requires the pull request
-and the checks, not an approval; the bypass stays for the exceptional merge.
+The owner chose the five fast jobs on 5 December. The ruleset applies
+to the two exact branch names above with no exclusions.
 
-1. Merge this workflow into `codex/network-retention-integration` (and later
-   `main`), then let one run finish so that the check names exist.
-2. Settings → Rules → Rulesets → New branch ruleset, targeting `main` and
-   `codex/network-retention-integration`, enforcement Active:
-   - Restrict deletions; block force pushes.
-   - Require a pull request before merging, with **0 required approvals**
-     and conversation resolution required. Allowed merge method: merge
-     commit only (the project never squashes or rebases).
-   - Require status checks to pass, with the five required checks above.
-     Require branches to be up to date before merging.
-   - Bypass list: the owner (Repository admin role), mode "For pull requests
-     only", so a bypass is still a pull request and GitHub records it. With 0
-     required approvals a bypass is needed only to merge over a red or missing
-     required check (a hosted outage, a known flaky test).
-3. Record each bypass merge (pull request, reason) in the pull request itself,
-   and who enabled the ruleset and when in the GOV-01 row.
-4. Optionally require that actions are pinned by SHA
-   (Settings → Actions → General); this workflow already complies.
+- GitHub blocks branch deletion and force pushes.
+- Every change requires a pull request, resolved conversations and a
+  merge commit. Zero approvals are required because GitHub prevents
+  authors from approving their own changes. GitHub returned
+  `require_extra_approval_for_unattributed_changes: true`. This extra
+  Copilot review applies only with a nonzero approval count.
+- The five required checks above must come from GitHub Actions
+  (app ID `15368`). The branch must be up to date before merging.
+- Only the repository administrator role can bypass the rules, and only
+  through a pull request. Record the reason on each bypassed pull request.
 
-**Alternative: 1 required approval.** The same ruleset with 1 approval
-(dismiss stale approvals on new commits) is the stricter setting once a second
-maintainer or a review account can approve. With the owner as the only
-maintainer every merge then goes through the bypass, so the bypass log stops
-telling exceptional merges apart from ordinary ones. Switch to it when someone
-other than the author can approve.
-
-With the CLI (an admin token is needed; classic protection, example for the
-integration branch; a ruleset is the better fit because of the bypass list):
+To verify the settings again, use an account with ruleset write access
+so GitHub includes the bypass list. These requests only read settings.
+Check the stored targets, enforcement, bypass list and rules. Compare
+each branch's effective rules and source ID with the stored ruleset.
 
 ```sh
-gh api -X PUT repos/Shapehost/shapebox/branches/codex%2Fnetwork-retention-integration/protection \
-  --input protection.json   # required_status_checks.contexts = the five required checks
+repo=repos/Shapehost/shapebox
+gh api "$repo/rulesets/29519131"
+for branch in main codex%2Fnetwork-retention-integration; do
+  gh api "$repo/branches/$branch" --jq '{name,protected}'
+  gh api --paginate "$repo/rules/branches/$branch"
+done
 ```
 
-Turning this on does not by itself review the roughly one thousand commits
-already on the integration branch ([#138](https://github.com/Shapehost/shapebox/pull/138));
-that review is the other half of GOV-01.
+### Integration review still open
+
+[PR #1067](https://github.com/Shapehost/shapebox/pull/1067) merged the
+integration branch into `main` on 12 December, before enforcement began.
+Merge commit `eb20ab604` has second parent `338161069`. Both have tree
+`7692ddad0a3eff3c8832c653d0f02a6fe96f2cb6`. This establishes which
+content entered main. The [G2 plan](reports/g2-main-merge-plan-2026-12-06.md)
+and [secrets scan](reports/g2-secrets-scan-2026-12-06.md) leave the
+eight-area review against the register and the owner's sign-off to
+be evidenced. Keep [GOV-01](security/findings-register.md#gov-01)
+open until that evidence is recorded, including any review performed
+after the merge and changes since the reviewed tree.

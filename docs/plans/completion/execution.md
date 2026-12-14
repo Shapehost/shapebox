@@ -463,7 +463,11 @@ Do not start lab01 or attempt automatic removal.
 
 The [repository setting check](../../ci.md#enabling-required-checks-and-branch-protection-human-step)
 confirmed private reporting and external workflow approval. Neither base
-branch required checks or had protection. No remote setting changed.
+branch required checks or had protection during that review.
+A separate owner-authorized change on 14 December at 20:41:12 UTC
+enabled ruleset `29519131`. Both branches returned the required rules.
+The [G2 review evidence](../../ci.md#integration-review-still-open)
+remains outstanding for GOV-01.
 At `f63e7b358` the clean Linux arm64 selection passed 48 test executions
 and the portable race selection passed 159. The Linux amd64 service
 installer compiled and passed vet. These were isolated checks only.
