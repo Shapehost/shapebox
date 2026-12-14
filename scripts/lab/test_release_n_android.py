@@ -25,6 +25,7 @@ import android_persistent_acceptance as apa  # noqa: E402
 import android_smoke  # noqa: E402
 import release_n_android as ra  # noqa: E402
 import release_n_lab02_install as install  # noqa: E402
+import test_release_n_build as fixtures  # noqa: E402
 
 H = lambda c: c * 64  # noqa: E731
 NODE_AGENT = H('1')
@@ -528,6 +529,69 @@ class Plan(unittest.TestCase):
         (self.r / 'release-n-build.json').unlink()
         with self.assertRaisesRegex(ra.Refused, 'not a regular file'):
             self.plan()
+
+
+class Format4Plan(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.cfg, self.host = stack.enter_context(fixtures.setup())
+        self.record = fixtures.tool.build(self.cfg, self.host)
+        self.host.argvs.clear()
+        self.pin = fixtures.sha(fixtures.tool.record_text(self.record).encode())
+
+    def invoke(self, refused=None, **changes):
+        args = dict(tools=str(self.cfg.tools), rev=self.cfg.rev, day=self.cfg.day,
+                    key_mode='disposable-lab', record_sha256=self.pin,
+                    host=ra.BUILD_HOSTS[1], guest_agent='/root/guest-agent',
+                    archive='/root/redroid14.tar', text_ime='/root/ime.apk')
+        args.update(changes)
+        argv = ['plan-v4']
+        for k, v in args.items():
+            argv.extend(['--' + k.replace('_', '-'), v])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ra.main(argv, runner=self.host)
+        if refused:
+            self.assertEqual((code, out.getvalue()), (2, ''))
+            self.assertIn(refused, json.loads(err.getvalue())['refused'])
+            return
+        self.assertEqual(code, 0, err.getvalue())
+        return json.loads(out.getvalue())
+
+    def test_pins_come_from_checked_build(self):
+        before = sorted(self.cfg.release.rglob('*'))
+        result = self.invoke()
+        self.assertEqual(before, sorted(self.cfg.release.rglob('*')))
+        self.assertEqual(result['release'], {'format': 4, 'rev': self.cfg.rev, 'record_sha256': self.pin,
+                                            'archive_sha256': self.record['hashes']['archive']})
+        self.assertEqual(result['inputs']['/root/guest-agent'], self.record['manifest_files']['bin/guest-agent'])
+        self.assertEqual(result['node_agent_sha256'], self.record['manifest_files']['bin/node-agent'])
+        self.assertEqual(len(self.host.ran('verify')), 2)
+        self.assertEqual(len(self.host.argvs), 3)  # bootstrap and both Mac verification calls
+        self.assertTrue(result['creates_nothing'])
+        with self.assertRaisesRegex(ra.Refused, 'pins not filled'):
+            ra.require_pins()
+
+    def test_format_4_cannot_use_historical_plan(self):
+        with self.assertRaisesRegex(ra.Refused, 'plan-v4'):
+            ra.plan(self.cfg.release, ra.BUILD_HOSTS[1], '/guest', '/archive', '/ime')
+
+    def test_refusals_before_verifier(self):
+        self.invoke('build host', host='unknown')
+        self.invoke('custodian', key_mode='custodian')
+        self.invoke('build record differs', record_sha256='0' * 64)
+        self.record['manifest_files']['bin/guest-agent'] = '0' * 64
+        path = self.cfg.release / 'release-n-build.json'
+        path.write_text(fixtures.tool.record_text(self.record))
+        self.invoke('build record differs')
+        self.assertEqual(self.host.argvs, [])
+        self.invoke('release differs from build record', record_sha256=fixtures.tool.sha_file(path))
+
+    def test_verifier_and_full_commit_must_match(self):
+        self.invoke('manifest source_commit', rev=self.cfg.rev[:8] + 'f' * 32)
+        self.host.wrong_version_ok = True
+        self.invoke('wrong version')
 
 
 class CandidateVerify(unittest.TestCase):

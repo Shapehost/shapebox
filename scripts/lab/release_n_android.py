@@ -13,7 +13,10 @@ install tool, its payloads, the Linux candidate and every M5 pin are unchanged.
 Nothing here runs unless an operator calls it.
 
 Subcommands, in order:
-  plan             Mac, read-only: from B.1's R/release-n-build.json, print the B.3a
+  plan-v4          Mac, read-only: verify the disposable format 4 release
+                   against the independently retained record hash, then
+                   print the B.3a build commands. Executes the Mac verifier.
+  plan             Historical records only, read-only: from B.1's R/release-n-build.json, print the B.3a
                    host commands (input pins, build-android-rootfs.sh
                    --persistent-android with release N's guest agent, then
                    candidate-verify). Creates nothing.
@@ -206,8 +209,11 @@ def dumps(value):
 # ---- plan (B.3a, Mac) ------------------------------------------------------------
 
 def release_guest_agent(release_dir):
-    """Release N's bin/guest-agent and bin/node-agent from B.1's record."""
-    record = read_json(Path(release_dir) / 'release-n-build.json')
+    """Read agent pins for an offline inventory of a previously checked release."""
+    return agent_pins(read_json(Path(release_dir) / 'release-n-build.json'))
+
+
+def agent_pins(record):
     files = record.get('manifest_files') if isinstance(record, dict) else None
     require(isinstance(files, dict), 'release-n-build.json has no manifest_files')
     agent, helper = files.get('bin/guest-agent'), files.get('bin/node-agent')
@@ -218,12 +224,35 @@ def release_guest_agent(release_dir):
     return record['version'], agent, helper
 
 
+def checked_release(rev, day, tools, key_mode, record_sha256, openssl=None, runner=None):
+    """Use B.1's check on the Mac. Candidate verification on Linux needs no builder imports."""
+    import subprocess
+    import tarfile
+    import release_n_build as build
+
+    try:
+        cfg = build.Config(Path(__file__).resolve().parents[2], rev, day, tools, key_mode,
+                           openssl=build.MAC_OPENSSL if openssl is None else openssl)
+        record = build.check_release(cfg, runner or build.Runner(), record_sha256)
+    except (build.Refused, OSError, ValueError, tarfile.TarError, subprocess.TimeoutExpired) as exc:
+        raise Refused(str(exc)) from exc
+    require(record['format'] == 4, 'expected a format 4 build')
+    return cfg, record
+
+
 def plan(release_dir, host, guest_agent, archive, text_ime):
+    record = read_json(Path(release_dir) / 'release-n-build.json')
+    require(not isinstance(record, dict) or record.get('format', 3) == 3,
+            'use plan-v4 and the independent record digest for a format 4 release')
+    return render_plan(record, host, guest_agent, archive, text_ime)
+
+
+def render_plan(record, host, guest_agent, archive, text_ime):
     require(host in BUILD_HOSTS, 'build host must be one of %s (the builder refuses any other)' % ' '.join(BUILD_HOSTS))
     for name, path in (('--guest-agent', guest_agent), ('--archive', archive), ('--text-ime', text_ime)):
         p = Path(path)
         require(p.is_absolute() and str(p) == path and '..' not in p.parts, '%s must be a canonical absolute path' % name)
-    version, agent, helper = release_guest_agent(release_dir)
+    version, agent, helper = agent_pins(record)
     q = shlex.quote
     checks = [(BUILDER, BUILDER_SHA), (KERNEL_PATH, KERNEL_SHA), (guest_agent, agent), (archive, ARCHIVE_SHA),
               (text_ime, TEXT_IME_SHA), ('/usr/bin/busybox', BUSYBOX_SHA)]
@@ -390,15 +419,23 @@ def check_templates(templates, policy_id):
             'runtime_acceptance': limits['runtime_acceptance']}
 
 
-def main(argv=None, validator=default_validator):
+def main(argv=None, validator=default_validator, runner=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
     p = sub.add_parser('plan')
     p.add_argument('--release-dir', required=True, help="B.1's R (holds release-n-build.json)")
-    p.add_argument('--host', required=True, help='build VM hostname: ' + ' '.join(BUILD_HOSTS))
-    p.add_argument('--guest-agent', required=True, help="release N's bin/guest-agent on the build host")
-    p.add_argument('--archive', required=True, help='the pinned ReDroid Docker archive on the build host')
-    p.add_argument('--text-ime', required=True, help='the pinned managed text IME APK on the build host')
+    current = sub.add_parser('plan-v4')
+    current.add_argument('--rev', required=True, help='reviewed 40-hex source commit')
+    current.add_argument('--day', required=True, help='B.1 build date YYYYMMDD')
+    current.add_argument('--tools', required=True, help='absolute TOOLS directory from B.1')
+    current.add_argument('--key-mode', required=True, help='only disposable-lab proceeds')
+    current.add_argument('--record-sha256', required=True, help='independently retained B.1 record digest')
+    current.add_argument('--openssl', help='absolute trusted OpenSSL path, defaults to B.1 selection')
+    for planning in (p, current):
+        planning.add_argument('--host', required=True, help='build VM hostname: ' + ' '.join(BUILD_HOSTS))
+        planning.add_argument('--guest-agent', required=True, help="release N's bin/guest-agent on the build host")
+        planning.add_argument('--archive', required=True, help='the pinned ReDroid Docker archive on the build host')
+        planning.add_argument('--text-ime', required=True, help='the pinned managed text IME APK on the build host')
     p = sub.add_parser('candidate-verify')
     p.add_argument('--image-dir', required=True)
     p.add_argument('--guest-agent-sha256', required=True)
@@ -423,6 +460,14 @@ def main(argv=None, validator=default_validator):
     try:
         if args.command == 'plan':
             out = plan(args.release_dir, args.host, args.guest_agent, args.archive, args.text_ime)
+        elif args.command == 'plan-v4':
+            require(args.host in BUILD_HOSTS, 'build host not admitted')
+            _, record = checked_release(args.rev, args.day, args.tools, args.key_mode,
+                                        args.record_sha256, args.openssl, runner)
+            # Derive the entire plan from the verified object, without reopening the record.
+            out = render_plan(record, args.host, args.guest_agent, args.archive, args.text_ime)
+            out['release'] = {'format': 4, 'rev': record['rev'], 'record_sha256': args.record_sha256,
+                              'archive_sha256': record['hashes']['archive']}
         elif args.command == 'candidate-verify':
             out = candidate_verify(args.image_dir, args.guest_agent_sha256, validator)
         elif args.command == 'specs':

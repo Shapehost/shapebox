@@ -338,7 +338,7 @@ The inventory also checks the guest agent, APKs, builder and BusyBox.
 
 | Step | Where | Subcommand | Writes | Refuses |
 | --- | --- | --- | --- | --- |
-| B.3a plan | Mac | `plan --release-dir R --host H --guest-agent P --archive P --text-ime P` | nothing | a build host the builder does not admit (`agents-cloud-m0-01`, `agents-cloud-m0-02`); a non-canonical path; `R/release-n-build.json` without release N's `bin/guest-agent` and `bin/node-agent` pins, or naming a G3 release |
+| B.3a plan | Mac | [`plan-v4` with the reviewed B.1 inputs](../reports/m6-android-plan-2026-12-14.md#reproduce-the-plan) | nothing | an unverified release, an unlisted build host or a noncanonical input path. The historical `plan` accepts older records only. |
 | B.3a build | build VM, root | the printed commands: hostname, then six `sha256sum` checks (builder `9373ab7b…`, kernel `19d685f5…`, release N's guest agent, ReDroid archive `caf4bce4…`, text IME `4fea37d5…`, BusyBox `dbac288c…`), then `build-android-rootfs.sh --persistent-android` | a new `/var/lib/agents-cloud/android-images/candidate-*` | (the builder's own checks: 24 GiB free, 6 GiB available RAM, lab identity) |
 | B.3a verify | build VM, root | `candidate-verify --image-dir D --guest-agent-sha256 AGENT` | nothing | everything `android_persistent_acceptance.validate_candidate` refuses; a candidate outside the image base or one built before release N (`candidate-328cMHLe`); no BusyBox row (managed Android needs the eleven-file candidate); a guest agent other than release N's |
 | Android pin PR | no lab | fills `ANDROID_CANDIDATE_NAME`, `ANDROID_CANDIDATE_PINS` (`root.ext4`, `data.ext4`, `SHA256SUMS`, `android-profile.json`) and `ANDROID_INITRD_SHA` (a SHA-256, or `''` for no initrd) from the verify output, then the rows below | — | — |
@@ -386,7 +386,7 @@ the [capacity plan](../design/android-host-capacity-plan.md#template-promotion-d
 These rows are filled by the Android pin PR, from that PR's merge. While
 `ANDROID_AWAITING` in `scripts/lab/test_release_n_install_pins.py` is true, every
 row is `<pinned at merge>` and the Android pins are unfilled. In that state `specs`
-and `template` refuse. `plan`, `candidate-verify` and `check-templates` are
+and `template` refuse. `plan-v4`, `plan`, `candidate-verify` and `check-templates` are
 read-only and still run.
 
 | File | SHA-256 |
