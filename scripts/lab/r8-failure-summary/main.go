@@ -29,7 +29,7 @@ type summary struct {
 	CleanupVerified    bool      `json:"cleanup_verified"`
 	FailedStage        string    `json:"failed_stage,omitempty"`
 	IPv6Denied         *bool     `json:"ipv6_denied,omitempty"`
-	IPv6Drops          *uint64   `json:"ipv6_drops,omitempty"`
+	IPv6Drops          *uint64   `json:"last_recorded_ipv6_drops,omitempty"`
 }
 
 func collect(src io.Reader, dst io.Writer) bool {

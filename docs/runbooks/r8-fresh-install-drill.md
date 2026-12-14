@@ -120,11 +120,13 @@ Build the [offline failure summary](../../scripts/lab/r8-failure-summary/main.go
 from the same checkout as the release, on the build host. Record its hash,
 stage it separately in the guest at `/root/drill/r8-failure-summary` with
 mode `0700` and check its hash there before use. This lab tool stays outside
-the signed release.
+the signed release. Use a new private directory outside the checkout
+so the release builder still sees a clean tree.
 
 ```sh
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o r8-failure-summary ./scripts/lab/r8-failure-summary
-shasum -a 256 r8-failure-summary
+summary_dir=$(mktemp -d /tmp/r8-summary.XXXXXXXX) || exit 1
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$summary_dir/r8-failure-summary" ./scripts/lab/r8-failure-summary
+shasum -a 256 "$summary_dir/r8-failure-summary"
 ```
 
 The guest image itself still carries guest-side names (rename slice R9, at the
@@ -614,7 +616,9 @@ Only use the output on exit zero. The tool reads one unchanged version 2
 journal record, checks the generation and profile bindings and requires
 `smoke_failed` with verified cleanup. It reports UTC times and three
 evidence flags. The recorded stage `ipv6-deny` includes the denial flag and
-a drop count only if present. Other nonempty stages become `other`.
+the last recorded drop count only if present. This snapshot can predate
+the failed stage. Do not treat it as a measurement during that check.
+Other nonempty stages become `other`.
 The summary omits identifiers, arbitrary strings and counter names.
 It cannot prove origin, explain the failure or authorize teardown.
 If the input is missing, ambiguous or refused, record that finding and

@@ -45,7 +45,7 @@ func TestRedactedFailure(t *testing.T) {
 	if !collect(bytes.NewReader(encode(t, r)), &out) {
 		t.Fatal("valid receipt refused")
 	}
-	const want = `{"scope":"r8_qualification_failure","started_at":"2025-01-02T03:04:05.123456789Z","completed_at":"2025-01-02T03:04:51.123456789Z","error_code":"smoke_failed","guest_ready":true,"block_probe_verified":true,"cleanup_verified":true,"failed_stage":"ipv6-deny","ipv6_denied":false,"ipv6_drops":0}`
+	const want = `{"scope":"r8_qualification_failure","started_at":"2025-01-02T03:04:05.123456789Z","completed_at":"2025-01-02T03:04:51.123456789Z","error_code":"smoke_failed","guest_ready":true,"block_probe_verified":true,"cleanup_verified":true,"failed_stage":"ipv6-deny","ipv6_denied":false,"last_recorded_ipv6_drops":0}`
 	if out.String() != want+"\n" {
 		t.Fatalf("unexpected projection %s", out.String())
 	}
