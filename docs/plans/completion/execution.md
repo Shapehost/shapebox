@@ -2023,6 +2023,21 @@ records both initial disk hashes and retains the private run directory
 on uncertain cgroup cleanup. Five offline tests passed. No new installed
 boot or cleanup was attempted.
 
+## Timing and workspace checks on 14 December
+
+- M0-11 retains the [measured baseline](../../reports/m0-baseline-2026-12-14.md).
+  The [boot timing checks](../../reports/m0-boot-timing-2026-12-14.md)
+  at `6ed2c3909` and [terminal and desktop checks](../../reports/m0-interaction-deadlines-2026-12-14.md)
+  through `f0ee1930e` used simulated observations. Dedicated measurements remain open.
+- M1-04 and M7-02 now check a [drained workspace](../../reports/m1-fleet-preflight-2026-12-14.md)
+  against the proposed profile and retained routes at `81e46ff75`.
+  Five Linux installer tests passed three times with the pending completion
+  journal changes. Planning with a matching profile succeeded under the
+  idle helper lease. These fixtures did not exercise a live handoff.
+- M7-04 [HTTP percentile validation](../../reports/s34-http-ranks-2026-12-14.md)
+  at `a707ee77f` refused nine inconsistent summaries. The installed
+  capacity ladder, owner review and uninterrupted 72-hour soak remain open.
+
 ## Next dispatch
 
 1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.

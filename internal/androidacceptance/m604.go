@@ -287,10 +287,12 @@ func (d *Driver) verifyDurable(ctx context.Context, machine, phase string) bool 
 // graphicsSwipe reads complete frames back to back, with no poll sleep, until
 // the probe shows next on two consecutive frames. It returns the settled
 // screen and the receive time of the first frame of the matching run, and it
-// samples the interval between consecutive frame reads.
-func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button string, last *time.Time) (ProbeScreen, time.Time, error) {
-	end := d.Now().Add(d.Config.UITimeout)
-	var first time.Time
+// samples consecutive reads only within a single solo swipe. Intervals across
+// gestures include the paced drag, and concurrent viewers have a separate metric.
+func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button string, solo bool) (ProbeScreen, time.Time, error) {
+	start := d.Now()
+	end := start.Add(d.Config.UITimeout)
+	var first, last time.Time
 	var got ProbeScreen
 	matched := 0
 	for {
@@ -298,10 +300,16 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button strin
 		if e != nil {
 			return got, first, e
 		}
-		if !last.IsZero() && f.ReceivedAt.After(*last) {
-			d.r.sample("graphics_frame_interval", f.ReceivedAt.Sub(*last).Seconds())
+		if f.ReceivedAt.Before(start) || !f.ReceivedAt.After(last) {
+			return got, first, errors.New("invalid swipe frame timestamp")
 		}
-		*last = f.ReceivedAt
+		if f.ReceivedAt.After(end) {
+			return got, first, fmt.Errorf("deadline %s exceeded waiting for swipe %s", d.Config.UITimeout, next)
+		}
+		if solo && !last.IsZero() {
+			d.r.sample("graphics_frame_interval", f.ReceivedAt.Sub(last).Seconds())
+		}
+		last = f.ReceivedAt
 		s, le := LocateProbe(f)
 		switch {
 		case le == nil && s.Swipe == next && s.ButtonSHA256 == button && matched > 0:
@@ -328,18 +336,17 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button strin
 // evidence is missing.
 func (d *Driver) stepGraphicsProfile(ctx context.Context) error {
 	mark := len(d.r.Failures)
-	before, cpuErr := d.Observer.CPU(ctx, refOf(d.source))
 	v, _, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M6-04.graphics_viewer", "M6-04 graphics profile")
 	if !ok {
 		return errStop
 	}
 	defer v.Close()
 	want := d.expected
-	got, f, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == want.Swipe && s.ButtonSHA256 == want.ButtonSHA256 })
+	got, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == want.Swipe && s.ButtonSHA256 == want.ButtonSHA256 })
 	if !d.check("M6-04.graphics_probe_visible", "M6-04 graphics profile", "probe shows the established state before the script", e == nil, errText(e, "swipe "+got.Swipe)) {
 		return errStop
 	}
-	last := f.ReceivedAt
+	before, cpuErr := d.Observer.CPU(ctx, refOf(d.source))
 	n := d.Config.M604.GraphicsSwipes
 	for i := 1; i <= n; i++ {
 		next, x1, x2 := SwipeLeft, 540, 180
@@ -350,7 +357,7 @@ func (d *Driver) stepGraphicsProfile(ctx context.Context) error {
 		t := d.Now()
 		var seen time.Time
 		if e = v.Swipe(ctx, x1, mid, x2, mid); e == nil {
-			got, seen, e = d.graphicsSwipe(ctx, v, next, want.ButtonSHA256, &last)
+			got, seen, e = d.graphicsSwipe(ctx, v, next, want.ButtonSHA256, true)
 		}
 		if e != nil {
 			d.check("M6-04.graphics_script", "M6-04 graphics profile", fmt.Sprintf("%d alternating swipes each visible with unchanged tap count within %s", n, d.Config.UITimeout), false, fmt.Sprintf("swipe %d: %v", i, e))
@@ -402,18 +409,22 @@ func (d *Driver) stepConcurrentViewers(ctx context.Context) error {
 		next, x1, x2 = SwipeRight, 180, 540
 	}
 	mid := (want.SwipeTop + want.SwipeBottom) / 2
+	sent := d.Now()
 	if e := open[0].Swipe(ctx, x1, mid, x2, mid); e != nil {
 		d.fail("M6-04.concurrent_input_visible", "M6-04 concurrent viewers", e)
 		return errStop
 	}
 	var got ProbeScreen
 	for i, v := range open {
-		s, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == next && s.ButtonSHA256 == want.ButtonSHA256 })
+		s, _, e := d.graphicsSwipe(ctx, v, next, want.ButtonSHA256, false)
 		if !d.check("M6-04.concurrent_input_visible", fmt.Sprintf("M6-04 concurrent viewer %d of %d", i+1, n), "a swipe through viewer 1 is visible on every viewer with unchanged tap count", e == nil, errText(e, "swipe "+s.Swipe)) {
 			return errStop
 		}
 		got = s
 	}
+	// All streams stay open. Each viewer is read in turn, so this measures
+	// total confirmation time, including the driver's sequential reads.
+	d.r.sample("concurrent_swipe_to_all_confirmed", d.Now().Sub(sent).Seconds())
 	d.expected = got
 	extra, e := d.API.OpenViewer(ctx, d.source.ID, "portrait")
 	var refused *userclient.APIError

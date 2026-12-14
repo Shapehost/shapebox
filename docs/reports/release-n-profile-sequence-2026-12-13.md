@@ -79,7 +79,7 @@ completed teardown. The [retained archive comparison](../design/retained-teardow
 requires independent history and verified destinations. This observation
 provides neither and authorizes no installation, reuse, move or purge.
 
-The [R8 reinstall](../runbooks/r8-fresh-install-drill.md#10-teardown-25-min) used a new identity on the same configuration after completed deletes. It did not demonstrate a different profile on retained routes. [Fleet route validation](../../internal/hostruntime/fleet.go#L155) compares the recorded profile hash to the current base. Require a separately pinned clean workspace for the new base on qualified storage, with its own recovery bindings. Verify the old workspace independently first. [Install preflight](../../internal/serviceinstall/upgrade_preflight.go#L32) examines the selected workspace only.
+The [R8 reinstall](../runbooks/r8-fresh-install-drill.md#10-teardown-25-min) used a new identity on the same configuration after completed deletes. It did not demonstrate a different profile on retained routes. [Fleet route validation](../../internal/hostruntime/fleet.go#L155) compares the recorded profile hash to the current base. Require a separately pinned clean workspace for the new base on qualified storage, with its own recovery bindings. Verify the old workspace independently first. [Install preflight](../../internal/serviceinstall/upgrade_preflight.go#L32) examines the selected workspace only. The [14 December rehearsal](m1-fleet-preflight-2026-12-14.md) covers profile and route compatibility in that workspace.
 
 ## Evidence at each boundary
 

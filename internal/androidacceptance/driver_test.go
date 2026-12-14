@@ -653,6 +653,7 @@ type fakeViewer struct {
 const swipeTop, swipeBottom = 700, 1240
 
 const frameRead = 40 * time.Millisecond
+const pacedSwipe = 6 * 110 * time.Millisecond
 
 // Keep concurrent full-resolution screenshot encodes bounded even on hosts
 // with many CPUs. Each subtest owns its world, clock and evidence sink.
@@ -752,6 +753,9 @@ func (v *fakeViewer) Tap(ctx context.Context, x, y int) error {
 func (v *fakeViewer) Swipe(ctx context.Context, x1, y1, x2, y2 int) error {
 	if e := ctx.Err(); e != nil {
 		return e
+	}
+	if v.w.on("paced_swipe") {
+		v.w.now = v.w.now.Add(pacedSwipe)
 	}
 	if v.w.hit("swipe_ignored") || v.w.hit("swipe_at:"+v.f.phase) {
 		return nil

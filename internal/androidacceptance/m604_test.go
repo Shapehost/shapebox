@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // statusBar and navBar are the system bars around the fake durable screen,
@@ -207,7 +208,7 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 	// latency is the first matching frame (one read), never the confirming
 	// second read or a poll sleep; every interval is one read.
 	swipe, interval := metrics["graphics_swipe_to_frame"], metrics["graphics_frame_interval"]
-	if swipe.Samples != m604Swipes || swipe.Max != frameRead.Seconds() || interval.Samples != 2*m604Swipes || interval.Max != frameRead.Seconds() || metrics["graphics_node_cpu_cores"].Samples != 1 || metrics["graphics_node_cpu_cores"].Max != 0.25 {
+	if swipe.Samples != m604Swipes || swipe.Max != frameRead.Seconds() || interval.Samples != m604Swipes || interval.Max != frameRead.Seconds() || metrics["graphics_node_cpu_cores"].Samples != 1 || metrics["graphics_node_cpu_cores"].Max != 0.25 {
 		t.Fatalf("graphics metrics %+v", metrics)
 	}
 	for _, shot := range []string{"app-kotlin-durable-fresh", "app-kotlin-durable-written", "app-jni-durable-fork", "app-jni-durable-cold", "app-jni-durable-advanced", "app-kotlin-durable-advanced", "app-kotlin-durable-resumed", "app-jni-durable-resumed"} {
@@ -244,6 +245,75 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q", want)
 		}
+	}
+}
+
+func TestM604PacedSwipeMeasurementWindows(t *testing.T) {
+	r, w := runM604(t, map[string]int{"paced_swipe": -1}, 2)
+	if !r.Passed || w.openViewers != 0 {
+		t.Fatalf("failures %v viewers %d", r.Failures, w.openViewers)
+	}
+	metrics := map[string]Measurement{}
+	for _, m := range r.Measurements {
+		metrics[m.Metric] = m
+	}
+	// The first read shows the new colour and the second confirms it.
+	// Only reads within one gesture belong to the same cadence sample.
+	for _, tc := range []struct {
+		name    string
+		count   int
+		seconds float64
+	}{
+		{"graphics_swipe_to_frame", m604Swipes, (pacedSwipe + frameRead).Seconds()},
+		{"graphics_frame_interval", m604Swipes, frameRead.Seconds()},
+		{"concurrent_swipe_to_all_confirmed", 1, (pacedSwipe + 2*m604Viewers*frameRead).Seconds()},
+	} {
+		m := metrics[tc.name]
+		if m.Samples != tc.count || m.Unit != "s" || m.Min != tc.seconds || m.Max != tc.seconds || m.P95 != nil {
+			t.Errorf("%s measured %+v", tc.name, m)
+		}
+	}
+	wall := m604Swipes * (pacedSwipe + 2*frameRead)
+	for _, a := range r.Assertions {
+		if a.ID == "M6-04.graphics_cpu" {
+			if !strings.HasSuffix(a.Observed, fmt.Sprintf("over %dns", wall.Nanoseconds())) {
+				t.Errorf("CPU window includes setup or excludes work: %s", a.Observed)
+			}
+			return
+		}
+	}
+	t.Fatal("missing graphics CPU observation")
+}
+
+func TestM604InvalidSwipeFrameTimes(t *testing.T) {
+	w := newWorld()
+	v := &fakeViewer{w: w, f: &fakeMachine{app: &appState{launched: true, swipe: SwipeLeft}}, width: 720, height: 1280}
+	f, err := v.Frame(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := LocateProbe(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name            string
+		offset, timeout time.Duration
+		want            string
+	}{
+		{"stale first frame", 2 * frameRead, time.Second, "timestamp"},
+		{"late confirmation", 0, 2*frameRead - time.Nanosecond, "deadline"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := driver(w, 2)
+			d.r = &Report{}
+			d.Config.UITimeout = tc.timeout
+			d.Now = func() time.Time { return w.now.Add(tc.offset) }
+			_, _, err := d.graphicsSwipe(t.Context(), v, s.Swipe, s.ButtonSHA256, true)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || len(d.r.samples) != 0 {
+				t.Fatalf("invalid frame timing: %v samples %v", err, d.r.samples)
+			}
+		})
 	}
 }
 
@@ -388,6 +458,11 @@ func TestM604IndependentFindingsDoNotSkipLaterSteps(t *testing.T) {
 	for _, fault := range []string{"fork_data_lost", "cold_data_lost", "abi_untyped", "viewer_limit_absent", "concurrent_frozen"} {
 		r, _ := runM604(t, map[string]int{fault: -1}, 2)
 		if fault == "concurrent_frozen" {
+			for _, m := range r.Measurements {
+				if m.Metric == "concurrent_swipe_to_all_confirmed" {
+					t.Fatal("incomplete confirmation counted")
+				}
+			}
 			// A viewer that does not show input stops the run: device state is unknown.
 			if len(r.Cycles) != 0 || len(r.Skipped) != 2 || !strings.HasPrefix(r.Skipped[0], "checkpoint_cycles") || !strings.HasPrefix(r.Skipped[1], "resumed_app_data") {
 				t.Fatalf("%s: cycles ran or wrong skip: %v", fault, r.Skipped)

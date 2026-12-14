@@ -198,7 +198,7 @@ Since [PR #368](https://github.com/Shapehost/shapebox/pull/368) the installer ha
 its own node-local preflight instead: `service-plan` and the fresh `service-apply`
 path refuse before any side effect when the runtime workspace is not drained
 (`ErrUpgradeRuntimeNotDrained`) or holds checkpoint history not verified as fully
-collected (`ErrUpgradeCheckpointDependency`) (`internal/serviceinstall/upgrade_preflight.go`).
+collected (`ErrUpgradeCheckpointDependency`) (`internal/serviceinstall/upgrade_preflight.go`). Fleet installs also check [workspace compatibility](#fleet-workspace-compatibility).
 The plan also reports `maintenance_mode`; a `draining` node does not get
 `resume_refused_while_cordoned` and its upgrade is refused with
 `node_draining_permits_resume` until it is fully cordoned.
@@ -975,3 +975,13 @@ repair. A different definition under the same name blocks the migration.
 Keep pruning disabled during rollout. Reverting to an earlier control plane
 requires the pre-upgrade backup and configuration. See the
 [retention design](../design/outbox-retention.md#43-opt-in-prune-of-runtime-events-o3).
+
+## Fleet workspace compatibility
+
+For fleet installations the same preflight then compares the selected
+workspace with the requested base profile and retained runtime identities.
+A stopped machine can still have a route tied to its original image hashes
+and runtime UID/GID allocation. For a profile change, preserve the old
+workspace, verify it independently and use a separately reviewed clean
+workspace. The [local rehearsal](../reports/m1-fleet-preflight-2026-12-14.md)
+covers the selected workspace only. An install replay uses its own checks.

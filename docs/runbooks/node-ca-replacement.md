@@ -563,15 +563,17 @@ workspace. This is read from the source and not yet observed on a host (the
 [drill](#lab-drill-checklist) checks it):
 
 - Nothing in the installer, the teardown above or enrollment binds the
-  workspace to a node ID. `service-apply` checks only that it is drained
-  (`internal/serviceinstall/upgrade_preflight_linux.go:15-28`).
+  workspace to a node ID. For fleet installs, the fresh install
+  [preflight](../../internal/serviceinstall/upgrade_preflight.go)
+  checks drain, profile binding and retained top-level fleet routes.
+  Keep runtime UID and GID allocations compatible with those routes.
 - The helper opens the workspace without a node ID
   (`internal/hostruntime/fleet.go:80-144`). It binds the workspace to the
-  exact smoke profile in `runtime-base-profile.json`
-  (`internal/hostruntime/workspace_profile.go:26-32`). So **re-install with the
-  same smoke profile**. A changed profile is refused at helper start with
-  `smoke profile conflict`. To change the profile, archive the drained
-  workspace as well; this page does not cover that.
+  exact smoke profile in `runtime-base-profile.json` for explicit shapes.
+  **Re-install with the same smoke profile.** The helper repeats the
+  [binding check](../../internal/hostruntime/workspace_profile.go)
+  at startup. A different profile requires a separately reviewed
+  workspace transition outside this procedure. Preserve all prior records.
 - The node ID check is per request, against the new runtime trust's `node_id`
   (for example `internal/localhelper/publication_restore_server.go:34`). The
   old identity's terminal records are keyed by operation IDs that only the old

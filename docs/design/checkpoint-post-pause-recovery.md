@@ -257,7 +257,7 @@ Two variants:
     fallback is not sufficient on its own: if S0(a) fails, the design needs another proof that the
     `CreateFullSnapshot` request has ended, and S3 does not start until it has one.
 - *Clock.* The guest may have been paused for a long time. After the resume, the helper runs the
-  existing `guest-clock-sync-v1` step (`internal/hostruntime/checkpoint_clock.go:33`) with a bound,
+  existing `guest-clock-sync-v1` step (`internal/hostruntime/checkpoint_clock.go:57`) with a bound,
   and records the result. A failed sync does not undo the resume: the guest cannot be re-paused
   safely.
 - *Authority.* **A-inline has none.** The suspend grant lasts at most 30 s, and the failing call's
