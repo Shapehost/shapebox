@@ -62,6 +62,9 @@ func TestContractPairedReplicaRecovery(t *testing.T) {
 			if hash(manifest) != ref.ManifestSHA256 || len(dst.list(t, dst.root)) != 2 {
 				t.Fatal("expected pinned manifest and two copied chunks")
 			}
+			if len(dst.list(t, src.root)) != 0 || len(src.list(t, dst.root)) != 0 {
+				t.Fatal("the endpoints share a bucket namespace")
+			}
 			src.store.Close()
 			src.purge(t)
 			if t.Failed() {
