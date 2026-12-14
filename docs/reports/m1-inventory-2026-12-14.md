@@ -84,6 +84,46 @@ generation='GenerationChangeRejectsReplayWithoutRelaunch|GenerationDriftDuringSm
   -test.run "^Test(ReplayAndProfileConflict|$artifacts|$generation)$"
 ```
 
+## Populated Hosts view on loopback HTTPS
+
+The [integration fixture](../../cmd/shapebox/host_inventory_browser_integration_test.go)
+and [Chromium checks](../../cmd/shapebox/testdata/host_inventory.mjs)
+exercise the dashboard and CLI at `f08a46f50` with a disposable split-role
+PostgreSQL database. The test enrolls one synthetic host in pool `lab`
+through the enrollment store, supplies a synthetic Linux qualification
+receipt and approves the matching artifacts. Separate administrator logins
+read the same database through the shipped HTTP handler. The browser
+receives no mocked HTTP responses.
+
+| Observation | CLI and dashboard |
+| --- | --- |
+| Sign-in and first explicit refresh | Ready, sequence 1 |
+| Second refresh one minute later with a new heartbeat | Ready, sequence 2, later heartbeat, unchanged capabilities and certificate expiry |
+| Last heartbeat aged by SQL to three minutes ago | Validating, sequence 2 |
+| New heartbeat | Ready again, sequence 3 |
+
+On each observation Chromium compares host ID, pool, state, heartbeat,
+sequence and certificate expiry with `shapebox user nodes`. It expands
+the unverified capability report and checks that the JSON renders as text.
+It checks page width and the expanded host row at 1280×900 and 390×844.
+
+Use the [local Chromium prerequisites](s11-local-https-browser-2026-12-14.md#reproduction)
+and a disposable PostgreSQL administrator URL.
+
+```sh
+SHAPEBOX_STANDALONE_BROWSER=1 go test -p 1 -tags integration -race -v \
+  -count=2 -shuffle=on -timeout=5m -run '^TestStandaloneHostInventoryBrowser$' ./cmd/shapebox
+```
+
+Both race-enabled runs passed without skips on macOS ARM64 with Go
+1.27.3, PostgreSQL 16.16, Node 22.22.3 and Chromium 148.0.7778.96.
+They took 61.92 and 61.69 seconds. No fixture databases or roles remained
+before shutdown. The private socket cluster was stopped and removed.
+
+This rehearsal exercises portions of [R5](../runbooks/m1-follow-on-release-n.md#r5-node-overview-checklist-m1-06-on-the-installed-release)
+U1–U3 and U7. The fixture does not establish hardware readiness, exercise
+U4–U6 or supply the required screenshots from an installed release.
+
 ## Remaining installed evidence
 
 The [R8 drill](r8-fresh-install-drill-2026-12-13.md#observations-in-utc)
