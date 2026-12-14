@@ -130,3 +130,19 @@ establish the authenticity of a saved report or qualify installed Android.
 ```sh
 go test -p 1 -race -count=1 -run 'TestResumeClockEvidence|TestHundredCycleReportRequiresCompleteEvidence|TestLoadConfigRefusesUnsafeOrUnpinnedInputs|TestInvalidResumeClockEvidence' ./internal/androidacceptance ./cmd/android-acceptance
 ```
+
+### Full race test of the combined source
+
+On 14 December, both packages passed the full race test on macOS ARM64
+with Go 1.27.3. The run used a clean export of the local integration commit
+`75b6423f2a3afd5fb62940706c4dc66c599dc051`. Both package trees matched
+the clock change at `1cf1c9dce`. The run used cached dependencies and
+simulated Android observations. It did not contact the lab.
+
+From 19:18:42 to 19:22:54 UTC the command took 251.67 seconds of wall
+time, including compilation. Go reported 227.142 seconds for the acceptance
+package and 1.305 seconds for the command package.
+
+```sh
+GOPROXY=off GOMAXPROCS=3 go test -race -p 1 -count=1 ./internal/androidacceptance ./cmd/android-acceptance
+```
