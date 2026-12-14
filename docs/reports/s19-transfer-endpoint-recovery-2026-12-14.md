@@ -94,3 +94,9 @@ go vet ./internal/guestfilestream
 
 These checks used a local filesystem and simulated retention times.
 Installed guest recovery and persistence through host reboot remain open.
+
+A separate native Linux AMD64 run at `d97c6e773` also passed 95 tests
+and two fuzz seed suites with race detection. The subprocess helper
+skipped direct invocation. The disposable container used Go 1.27.3,
+a read-only module cache and private temporary storage with networking
+disabled. The container was removed. No guest or installed service ran.
