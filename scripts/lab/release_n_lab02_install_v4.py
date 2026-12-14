@@ -281,10 +281,16 @@ DESKTOP_SHAPE = dict(version=1, vcpus=2, memory_mib=2048, overhead_mib=512,
 DESKTOP_SHA = digest(json.dumps(DESKTOP_SHAPE, separators=(',', ':')).encode())
 
 
+def recovery_config(plan):
+    data = plan['node']['data_dir']
+    return dict(state_directory=data + '/recovery-registry', allowed_parents=[data + '/release-n-runtime'])
+
+
 def desktop_smoke_profile(plan):
+    parent = recovery_config(plan)['allowed_parents'][0] if 'recovery' in plan else plan['node']['data_dir']
     # This profile's 61001 is below the fleet UID/GID minimum of 65536.
     return dict(version=1, uid=61001, gid=61001, restricted_network=True,
-                workspace=plan['node']['data_dir'] + '/workspace',
+                workspace=parent + '/workspace',
                 cgroup_root='/sys/fs/cgroup/system.slice/shapebox-helper.service',
                 runtime_profile=DESKTOP_SHAPE, runtime_profile_sha256=DESKTOP_SHA,
                 **plan['artifacts'])
@@ -341,6 +347,9 @@ def check_services(config, installer, plan, snapshot):
     required = {'installer', 'helper_preflight_file', 'smoke_profile_file', 'runtime', 'resource_policy'}
     optional = {'managed_ipv4_forwarding', 'resource_envelope', 'helper_memory_limit', 'resume_retirement_policy'}
     require(isinstance(config, dict), 'invalid services configuration')
+    if 'recovery' in plan:
+        required.add('reboot_recovery')
+        require(config.get('reboot_recovery') == recovery_config(plan), 'unexpected recovery directories')
     fields(config, required | (config.keys() & optional), 'services configuration')
     require(build.record_text(config['installer']) == build.record_text(installer)
             and installer['enable_service'] is True, 'services require the boot-enabled preflight configuration')
@@ -420,7 +429,7 @@ def check_service_inputs(directory, approval, plan, snapshot):
     return dict(policy, relay_project_percent=percent), docs.get('services.json')
 
 
-def check_service_plan(directory, policy, verifier, inputs, config, snapshot):
+def check_service_plan(directory, policy, verifier, inputs, config, snapshot, recovery=None):
     require('smoke_profile_sha256' in inputs, 'service plan requires reviewed services and smoke profile')
     fields(policy, {'file_sha256', 'plan_sha256', 'server_ca_sha256', 'node_ca_sha256', 'verifier_sha256'},
            'service plan pins')
@@ -441,6 +450,8 @@ def check_service_plan(directory, policy, verifier, inputs, config, snapshot):
     pins = {key: inputs[key] for key in (*SERVICE_INPUTS.values(), 'smoke_profile_sha256')}
     pins.update(server_ca_sha256=policy['server_ca_sha256'], node_ca_sha256=policy['node_ca_sha256'])
     request = dict(plan=base64.b64encode(raw).decode(), config=config, snapshot=snapshot, pins=pins)
+    if recovery is not None:
+        request['recovery'] = recovery
     result = subprocess.run([verifier], input=json.dumps(request, ensure_ascii=False).encode(),
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={}, timeout=15)
     require(result.returncode == 0 and result.stdout == (policy['plan_sha256'] + '\n').encode(),
@@ -455,7 +466,7 @@ def review(args, runner):
     require(isinstance(approval, dict), 'invalid approval')
     if 'data_dir' in approval:
         require(approval['data_dir'] in (DATA, LAB_DATA), 'unsupported data directory')
-    optional = {'data_dir', 'preflight', 'service_inputs', 'service_plan'}
+    optional = {'data_dir', 'preflight', 'service_inputs', 'service_plan', 'recovery'}
     fields(approval, {'rev', 'day', 'key_mode', 'record_sha256', 'target', 'reserved_node_id', 'restore',
                       'guest_agent_sha256', 'artifacts'} | (approval.keys() & optional), 'approval')
     require(all(isinstance(approval[key], str) for key in ('rev', 'day', 'key_mode', 'record_sha256')),
@@ -471,6 +482,14 @@ def review(args, runner):
     agent_size = verified_agent_size(cfg, record)
     check_artifacts(directory, approval, cfg, record)
     plan = layout(record, approval, observed)
+    if 'recovery' in approval:
+        require('service_plan' in approval, 'recovery requires a reviewed service plan')
+        recovery = approval['recovery']
+        fields(recovery, {'state_inode', 'parent_inode'}, 'recovery')
+        require(all(type(n) is int and 0 < n < 2**64 for n in recovery.values())
+                and len({approval['target']['data_inode'], *recovery.values()}) == 3,
+                'invalid or overlapping recovery inodes')
+        plan['recovery'] = recovery
     snapshot = config = None
     if 'preflight' in approval:
         plan['preflight'], snapshot = check_snapshot(directory, approval, observed, plan, agent_size)
@@ -486,7 +505,8 @@ def review(args, runner):
         require(not os.path.lexists(directory / 'preflight-snapshot.json'), 'unapproved preflight snapshot')
     if 'service_plan' in approval:
         plan['service_plan'] = check_service_plan(directory, approval['service_plan'], args.plan_verifier,
-                                                  plan.get('service_inputs', {}), config, snapshot)
+                                                  plan.get('service_inputs', {}), config, snapshot,
+                                                  plan.get('recovery'))
     else:
         require(args.plan_verifier is None and not os.path.lexists(directory / 'service-plan.json'),
                 'unapproved service plan')

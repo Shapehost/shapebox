@@ -111,6 +111,7 @@ A source dependency specifies a handoff required before dependent implementation
 - **Findings** — INS-12 INS-14
 - **Assignment** — Validate split roles, TLS renewal, clean startup, control-plane replay and PostgreSQL migration compatibility on native amd64 and ARM64 where available.
 - **Return** — Install, recreate and restore with the same volumes. A second initialization and invalid migration refuse. Report native architecture coverage separately.
+- **Evidence** — [ARM64](../../reports/s10-browser-compose-2026-12-14.md) and [AMD64](../../reports/s10-amd64-compose-2026-12-14.md) passed development Compose browser setup, manual TLS renewal and recreation. Keep installed renewal and the emulated crash investigation separate.
 
 <a id="s11"></a>
 

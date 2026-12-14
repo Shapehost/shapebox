@@ -14,9 +14,11 @@ import (
 
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/scripts/lab/internal/recoveryreview"
 )
 
 type request struct {
+	Recovery *recoveryreview.Pins  `json:"recovery,omitempty"`
 	Plan     []byte                `json:"plan"`
 	Config   serviceinstall.Config `json:"config"`
 	Snapshot installer.Snapshot    `json:"snapshot"`
@@ -64,8 +66,7 @@ func completeIPv4(s serviceinstall.ForwardingSnapshot) bool {
 func verify(r request) string {
 	var p serviceinstall.Plan
 	if len(r.Plan) > 16384 || json.Unmarshal(r.Plan, &p) != nil ||
-		p.Config.Publication != nil || p.Config.RebootRecovery != nil ||
-		p.Publication != nil || p.RebootRecovery != nil {
+		p.Config.Publication != nil || p.Publication != nil {
 		return ""
 	}
 	// Match WritePlan byte for byte, including the final newline. This also
@@ -74,7 +75,7 @@ func verify(r request) string {
 	if err != nil || !bytes.Equal(append(b, '\n'), r.Plan) || serviceinstall.ValidatePlan(p) != nil {
 		return ""
 	}
-	if !reflect.DeepEqual(r.Config, p.Config) || !sameHost(r.Snapshot, p) ||
+	if !reflect.DeepEqual(r.Config, p.Config) || !sameHost(r.Snapshot, p) || !recoveryreview.Matches(p, r.Recovery) ||
 		!p.AutomaticQualification || !p.Config.Installer.EnableService ||
 		len(p.Config.Installer.Artifacts) != 1 || p.Config.Installer.Artifacts[0] != p.Agent ||
 		p.RuntimeTrust == nil || p.SmokeProfile == nil {

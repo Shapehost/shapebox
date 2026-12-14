@@ -142,7 +142,7 @@ The coordinator tested an isolated export of `aab531ce4` against a private Postg
 
 | Role | Revision | Result and limit |
 |---|---|---|
-| S10 | `5ccca10bf` | Explicit localhost certificate renewal preserves other credentials. Native unit tests and Linux cross-builds passed. Installed renewal and native amd64 Compose remain open. |
+| S10 | `5ccca10bf` | Explicit localhost certificate renewal preserves other credentials. Native unit tests and Linux cross-builds passed. [Native AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) passed at `fec02d807`. Installed renewal remains open. |
 | S18 | `fca8aae7c` | Replacement before dispatch and mixed-scope refusal passed repeated race tests. Live reconnect and failover remain open. |
 | S19 | `45abe1701` | Truncated frames, ambiguous metadata and membership revocation passed race and database tests. Installed recovery remains open. |
 | S20 | `a5665a13c` | Foreign terminal denials on both boots passed 21 Node and 28 Python tests. Live browser checks remain open. |
@@ -1573,7 +1573,15 @@ installed upgrade and release approval still need evidence.
 close for historical lab02 checks only. The November effective SSH checks
 and December XFS kernel clones cannot substitute for L01 preflight.
 [INS-14](../../reports/s10-dashboard-renewal-2026-12-14.md) closes for
-documented manual development renewal. INS-12 still needs native amd64.
+documented manual development renewal on ARM64 and
+[native AMD64](../../reports/s10-amd64-compose-2026-12-14.md). The AMD64
+run verified the architecture of all three executables, refused repeated
+initialization and preserved API session access to the project after service
+recreation. The [earlier packaging checks](../../reports/m1-recheck-2026-12-14.md#packaging-and-installation)
+used a separate revision. M1-03 still requires installed release verification.
+[INS-12](../../security/findings-register.md#ins-12) remains open for the
+[emulated failures](../../reports/m1-control-plane-compose-2026-11-14.md#historical-emulated-amd64-http2-failure-and-target-retry).
+The native run did not establish their cause.
 
 ## Private preview and release evidence
 
