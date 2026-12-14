@@ -272,7 +272,7 @@ SNP-13,medium,open,S24,L09,G4,../../security/findings-register.md#snp-13,Paged h
 SNP-14,medium,open,S23,L09,G4,../../security/findings-register.md#snp-14,SeaweedFS recovery and HTTP 507 node counter tested - control-plane visibility and qualified provider pending,execution.md#publication-capacity-and-retry-evidence
 SNP-15,medium,open,S23,L09,G4,../../security/findings-register.md#snp-15,pending,
 SNP-16,medium,open,S23,L09,G4,../../security/findings-register.md#snp-16,pending,
-SNP-17,medium,open,S24,L09,G4,../../security/findings-register.md#snp-17,pending,
+SNP-17,medium,open,S24,L09,G4,../../security/findings-register.md#snp-17,Two full retention intervals passed locally after engine reopen. Installed coverage remains partial.,../../reports/natural-spool-retention-2026-12-14.md
 SNP-18,medium,open,S24,L09,G4,../../security/findings-register.md#snp-18,pending,
 SNP-19,medium,fixed,G4,,G4,../../security/findings-register.md#snp-19,verify on impact,
 SNP-20,medium,open,S22,L02 L09,G4,../../security/findings-register.md#snp-20,pending,
