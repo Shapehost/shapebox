@@ -40,8 +40,8 @@ verified rendering with synthetic data. Installed measurements remain open.
 4. For the [scheduled control-plane backup](control-plane-backup-schedule.md)
    (OPS-03), set `metrics_textfile` in its schedule configuration, expose that
    directory with a node_exporter textfile collector on the control-plane
-   host, scrape that node_exporter, and load `backup-alerts.yml`. Its rules
-   select no `job`, so the node_exporter's job name does not matter.
+   host and load `backup-alerts.yml`. For per-host checks, use the
+   [dedicated backup scrape job](#shapeboxbackupstatusmissing).
 5. Optionally load the [dashboards](../observability.md#dashboards) from
    `packaging/grafana/` (file provisioning or import) and pick the
    Prometheus data source in each dashboard's `datasource` variable. They pin
@@ -1101,10 +1101,25 @@ the [scheduled backup runbook](control-plane-backup-schedule.md).
 
 ### ShapeboxBackupStatusMissing
 
-No `shapebox_backup_*` series exists. The timer was never enabled, the
-first run has not happened, `metrics_textfile` is not set, or the
-node_exporter textfile collector does not read that directory. Until this is
-fixed none of the other backup alerts can fire.
+Prometheus has lacked a last-run timestamp for an hour. For the
+`shapebox-backup` job, each `up` series identifies an expected target.
+Check the alert's instance in Prometheus Targets first. A failing scrape
+(`up == 0`) also counts as missing status. A successful scrape without
+the timestamp points to the timer, textfile, collector or metric filters.
+Preserve identical target labels on `up` and the timestamp. For example,
+add this entry to `scrape_configs` for a local node_exporter.
+
+```yaml
+  # Include only exporters serving scheduled backup status.
+  - job_name: shapebox-backup
+    static_configs:
+      - targets: ["127.0.0.1:9100"]
+```
+
+Without any dedicated targets the warning fires only if the timestamp
+is missing across **all** jobs. Removing a target from discovery removes
+its individual check, so compare discovered targets with the expected host
+inventory before concluding that a resolved warning means recovery.
 
 1. `systemctl list-timers shapebox-control-plane-backup.timer` and
    `systemctl status shapebox-control-plane-backup.service`.

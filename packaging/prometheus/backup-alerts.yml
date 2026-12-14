@@ -3,26 +3,31 @@
 # control-plane-recovery scheduled-backup rewrites a Prometheus textfile
 # ("metrics_textfile" in the schedule configuration) after every run. Expose it
 # with a node_exporter textfile collector on the control-plane host and scrape
-# that node_exporter as usual; these rules select no job, so any job name works.
+# that node_exporter. Any job works for global checks. Use shapebox-backup
+# exclusively for backup targets to check for missing status per target.
 # Every rule links to a section of docs/runbooks/alerts.md.
 #
 # The thresholds assume the shipped daily timer (at most about 24.5 h between
 # runs). Shorten them if you run backups more often.
 #
 # Checked by TestBackupAlertRules (cmd/control-plane-recovery): every metric
-# referenced here must be one the scheduled job writes.
+# except Prometheus up must be one the scheduled job writes.
 groups:
   - name: shapebox-control-plane-backup
     rules:
       - alert: ShapeboxBackupStatusMissing
-        expr: absent(shapebox_backup_last_run_timestamp_seconds)
+        # Match all target labels. Even up=0 identifies an expected target.
+        # Avoid a duplicate global warning when all dedicated scrapes fail.
+        expr: |
+          (up{job="shapebox-backup"} unless shapebox_backup_last_run_timestamp_seconds)
+          or (absent(shapebox_backup_last_run_timestamp_seconds) unless on() up{job="shapebox-backup"})
         for: 1h
         labels:
           severity: warning
           component: control-plane-backup
         annotations:
-          summary: "No scheduled control-plane backup status is being scraped"
-          description: "Prometheus sees no shapebox_backup_* series: the backup timer is not installed or has never run, the textfile is not configured, or the textfile collector does not read it. Control-plane metadata may have no backup."
+          summary: "Scheduled control-plane backup status is missing"
+          description: "Prometheus has no last-run timestamp for {{ if $labels.instance }}{{ $labels.instance }}{{ else }}any backup target{{ end }}. Check the scrape, backup timer and textfile collector. Control-plane metadata may have no backup."
           runbook_url: docs/runbooks/alerts.md#shapeboxbackupstatusmissing
 
       - alert: ShapeboxBackupFailed
