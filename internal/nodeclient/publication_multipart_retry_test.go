@@ -70,3 +70,57 @@ func TestPublicationMultipartRetriesTruncatedSweep(t *testing.T) {
 		t.Fatalf("next sweep: error=%v aborted=%d closes=%d", err, aborted.Load(), closes)
 	}
 }
+
+// A collector opens a fresh store each interval. Recent uploads sharing an
+// object key must not hide an older upload under the next key forever.
+func TestPublicationMultipartSkipsUnchangedRange(t *testing.T) {
+	const prefix = "lab/snapshots/"
+	first := fmt.Sprintf("%sprojects/project-a/chunks/raw/%064x", prefix, 1)
+	last := fmt.Sprintf("%sprojects/project-a/chunks/raw/%064x", prefix, 2)
+	var aborted, listed atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case r.Method == "GET" && q.Has("uploads") && q.Get("prefix") == prefix:
+			n := listed.Add(1)
+			if n > 1 && (q.Get("key-marker") != first || q.Get("upload-id-marker") != fmt.Sprint(n-1)) {
+				t.Error("wrong continuation")
+			}
+			if n > 11 {
+				t.Error("unexpected extra page")
+				w.WriteHeader(400)
+				return
+			}
+			w.Header().Set("Content-Type", "application/xml")
+			if n == 11 {
+				fmt.Fprintf(w, `<ListMultipartUploadsResult><IsTruncated>false</IsTruncated><Upload><Key>%s</Key><UploadId>old</UploadId><Initiated>2020-01-01T00:00:00Z</Initiated></Upload></ListMultipartUploadsResult>`, last)
+				return
+			}
+			fmt.Fprintf(w, `<ListMultipartUploadsResult><IsTruncated>true</IsTruncated><NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>%d</NextUploadIdMarker><Upload><Key>%s</Key><UploadId>%d</UploadId><Initiated>%s</Initiated></Upload></ListMultipartUploadsResult>`, first, n, first, n, time.Now().UTC().Format(time.RFC3339))
+		case r.Method == "DELETE" && r.URL.Path == "/snapshot-test/"+last && q.Get("uploadId") == "old":
+			aborted.Add(1)
+			w.WriteHeader(204)
+		default:
+			t.Error("unexpected request")
+			w.WriteHeader(400)
+		}
+	}))
+	defer server.Close()
+	c := &Client{}
+	settings := publicationBackendSettings{Role: machines.PublicationRoleCollector, Open: func(context.Context) (snapshotpublication.Backend, func(), error) {
+		store, err := snapshotstore.New(snapshotstore.Config{Bucket: "snapshot-test", Prefix: "lab/snapshots", Region: "us-east-1", Endpoint: server.URL, AllowLoopbackHTTP: true}, aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+			return aws.Credentials{AccessKeyID: "test-access", SecretAccessKey: "test-secret"}, nil
+		}))
+		if err != nil {
+			return nil, nil, err
+		}
+		return store, store.Close, nil
+	}}
+	if err := c.sweepPublicationMultipart(t.Context(), settings); err == nil || listed.Load() != 10 || aborted.Load() != 0 {
+		t.Fatal(err, listed.Load(), aborted.Load())
+	}
+	c.publicationMultipartSweep = time.Now().Add(-publicationMultipartInterval)
+	if err := c.sweepPublicationMultipart(t.Context(), settings); err != nil || listed.Load() != 11 || aborted.Load() != 1 || c.publicationMultipartCursor != (snapshotstore.MultipartCursor{}) {
+		t.Fatal(err, listed.Load(), aborted.Load())
+	}
+}

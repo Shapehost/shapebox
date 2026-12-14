@@ -74,10 +74,11 @@ type s3API interface {
 	GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 }
 type Store struct {
-	api            s3API
-	bucket, prefix string
-	transport      *http.Transport
-	now            func() time.Time // nil means time.Now; package tests only
+	api              s3API
+	bucket, prefix   string
+	endpoint, region string
+	transport        *http.Transport
+	now              func() time.Time // nil means time.Now; package tests only
 }
 
 var _ snapshotpublication.Backend = (*Store)(nil)
@@ -147,7 +148,7 @@ func New(c Config, credentials aws.CredentialsProvider) (*Store, error) {
 	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, ExpectContinueTimeout: expectContinueTimeout, IdleConnTimeout: 30 * time.Second, MaxIdleConns: c.MaxConns, MaxIdleConnsPerHost: c.MaxConns, MaxConnsPerHost: c.MaxConns, ForceAttemptHTTP2: true}
 	client := &http.Client{Transport: boundedResponseTransport{next: transport}, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrUnavailable }}
 	api := s3.New(s3.Options{Region: c.Region, Credentials: credentials, BaseEndpoint: aws.String(strings.TrimSuffix(c.Endpoint, "/")), UsePathStyle: true, HTTPClient: client, RetryMaxAttempts: 1, RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired})
-	return &Store{api: api, bucket: c.Bucket, prefix: c.Prefix + "/", transport: transport}, nil
+	return &Store{api: api, endpoint: c.Endpoint, region: c.Region, bucket: c.Bucket, prefix: c.Prefix + "/", transport: transport}, nil
 }
 func (s *Store) Close() {
 	if s != nil && s.transport != nil {
