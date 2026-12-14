@@ -235,6 +235,19 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 			t.Fatal("guest stream did not close")
 		}
 		terminalPOST(t, f, path+"/release", token, "{}", 403, nil)
+		// Guest EOF precedes the handler's deferred EndFileTransferAttachment.
+		// Wait for its subsequent slot release so cleanup's SKIP LOCKED query
+		// cannot race that final update of the transfer row.
+		for {
+			if slots, _, _ := f.handler.fileStreamSlots.InUse(); slots == 0 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("download handler did not release its stream slot")
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
 		cleanup, _, err := f.handler.machines.FileTransferCleanup(ctx)
 		if err != nil || cleanup.ID != r.ID || cleanup.Phase != "releasing" || cleanup.Receipt != nil {
 			t.Fatal("system cleanup", err)
