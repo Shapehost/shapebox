@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 LAB = Path(__file__).resolve().parent
@@ -1017,12 +1018,18 @@ class Cleanup(unittest.TestCase):
         other = dummy_process()
         write(f.root / 'proc' / str(sleeper.pid) / 'cmdline', '\0'.join(['runuser', '-u', ME, '--', cp, '--config', cfg]) + '\0')
         write(f.root / 'proc' / str(other.pid) / 'cmdline', '\0'.join([cp, '--config', '/etc/agents-cloud/control-plane.json']) + '\0')
-        r, c = f.cleanup('1')
-        sleeper.wait(10)
+        # Reap the target while cleanup is waiting and mirror Linux /proc.
+        # Otherwise a zombie stays visible for the entire termination timeout.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            cleanup = pool.submit(f.cleanup, '1')
+            self.assertEqual(sleeper.wait(10), -signal.SIGTERM)
+            (f.root / 'proc' / str(sleeper.pid) / 'cmdline').unlink()
+            r, c = cleanup.result()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(c['processes_found'], 1)
+        self.assertEqual(c['processes_killed'], 0)
         self.assertIsNone(other.poll(), 'the original control plane is not touched')
-        # the fake /proc still lists the dead PID; the real check uses /proc too
-        self.assertIn(c['verdict'], ('clean', 'failed'))
+        self.assertEqual(c['verdict'], 'clean')
 
     def test_wrong_confirmation_is_refused(self):
         f = Fixture(self)

@@ -351,7 +351,7 @@ it is sent or run.
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `3981e42bb95018a786e9509aa74ece527ac58f257a138fa38dcbddeb24e235ff` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
 | `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `1155dedfaa6c4f75ee59bd81773e10061681aaf99e4d18640c31a5c5cad845bb` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `242297ab19a1c3a07474eead5bf9b4a842ca845adb5b608f99543b5bbcde6282` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `f22532e2b3027ef53bce4ca055e483951fe91502c57d842312bca540eb59ae58` |
 
 ## Disposable local comparison
 
