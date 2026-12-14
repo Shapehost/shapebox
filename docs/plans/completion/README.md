@@ -51,6 +51,11 @@ Check the [capacity review](../../reports/release-n-capacity-2026-12-13.md)
 and [profile sequence](../../reports/release-n-profile-sequence-2026-12-13.md)
 before scheduling another host action.
 
+The [merged build rehearsal](../../reports/merged-build-2026-12-14.md)
+at `5319f8aec` reproduced both builds and matched five public files.
+Emulated Linux extraction passed only on retry after a runtime error.
+Native Linux AMD64 validation and installed qualification remain open.
+
 ## What completion means
 
 The target is every required criterion in the [implementation tracker](../../implementation-tracker.md), with all eight milestone gates reviewed in order. Track public production readiness separately. An accepted beta exception stays visible and must be reassessed for wider release. No percentage based on code volume, merged changes or closed findings can substitute for a gate.

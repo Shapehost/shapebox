@@ -1,0 +1,92 @@
+# M7-05 merged build and extraction, 14 December 2026
+
+**Offline rehearsal passed. Distribution remains on hold.** The
+[PR #1080](https://github.com/Shapehost/shapebox/pull/1080) merge at
+[5319f8aec2103fbec79c2f614210c37f472aebf6](https://github.com/Shapehost/shapebox/commit/5319f8aec2103fbec79c2f614210c37f472aebf6)
+produced two identical format-4 builds of `v0.0.0-lab+m5.5319f8ae`.
+This result applies to that commit, toolchain and disposable key.
+
+## Method and results
+
+The [build procedure](../../scripts/lab/release_n_build.py) ran from a
+clean detached checkout with Go 1.27.3. Both container stages used the
+cached Go image with networking disabled. The first populated the module
+volume from a local cache. The signing stage mounted it read-only and
+built twice from separate clean checkouts with fresh build caches. The
+Linux AMD64 archives, manifests, signatures and companions matched byte
+for byte. The two macOS ARM64 verifier builds also matched. The migration
+inventory contained 102 entries.
+
+The bootstrap check authenticated the companion without executing it.
+OpenSSL verified the signed manifest with the new disposable public key
+and rejected the key from the earlier PR rehearsal. The native verifier
+accepted the archive. Direct extraction and the [extraction rehearsal](../../scripts/lab/release_n_extract.py)
+produced the same receipt. All 17 files matched the manifest by path,
+mode, size and digest. Verification and extraction both refused the wrong
+version, leaving no extracted tree for that attempt.
+
+The archive's `LICENSE` and `NOTICE` matched the source. All 63 vendor
+file hashes in the control-plane SPDX document matched Git. The notices
+contained the xterm.js, addon-fit, noVNC and pako licence texts verbatim
+and linked once to the [patched noVNC file](https://github.com/Shapehost/shapebox/blob/5319f8aec2103fbec79c2f614210c37f472aebf6/internal/httpapi/vendor/novnc/core/rfb.js).
+Its hash matched the sole local patch in provenance and the SPDX entry.
+Compared with the PR build at `6b365654c`, only the five SPDX documents
+and `THIRD_PARTY_NOTICES` changed among the 17 archive entries.
+
+## Rehearsal digests
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Linux AMD64 archive | `6a1bf907dabfb0f1eec9e5660194f840f7bc2373698e4efc398ac7d66231f686` |
+| Manifest | `4cbee524883e0f858c131fc4edaecefdf997f0be7b18fc2535fffa04a52aad65` |
+| Detached signature | `ed2296544341d24be0b041004303603db476819538107db89f4a1f521462e84c` |
+| Companion and bin/shapebox | `a095b2197910c8065eae23a68bfd7a44f24a18619ad210d1682cee332e887119` |
+| Build record | `841823d19506f55ad69a3123e311b40d47bf8b22da9d5b7a0cc3d0d065df4a04` |
+| Verification receipt | `0091127068ffe0cb331e7ff74e38ca9abf212e7418933293d1d1190322b05f56` |
+| Extraction receipt | `9f160ea6c30631dc867ec53e319b7abf4e5c2214d4a5fbafe1bc3143a80ada37` |
+| Bootstrap verifier | `5244d91cc4ec9e217e85646d88bb3c8ac92c6a14b63507225e68b6e7febd2534` |
+| macOS ARM64 verifier | `5379dfcc7367d8a254e4e1f2b72637c9db05b473bd3920d3fec1ce47f3e64474` |
+| Cached golang:1.27.3 image ID | `e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e` |
+| Migration list | `d6dc45aed93ed87848e6796faa408b464c6e2e1b7f6899d2c81a84087469f5d2` |
+| Guest bootstrap | `5dd6742e98510cb304ec8f2102f50d39a079d50074bf6360459ea7745278f615` |
+| Reboot inventory inspector | `6d70f02f9179bd48bc4637213e223c3876a169ea87dc3cf9fe31a6c047f9f69e` |
+| `LICENSE` | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
+| `NOTICE` | `bdc30fadc1e3648ef428339ce4d723196d34ef0ff1beea8daad29e069e6e033f` |
+| `THIRD_PARTY_NOTICES` | `c09082308c1d7b63e0e3d45dfe45cc968d0ed226cb7573aa7c620419b1b879bb` |
+| `bin/control-plane` | `d198830c103bd6fe8b1f88b35daec157e7db1311268eba7e0e03735e8cce5e48` |
+| `bin/control-plane-recovery` | `4da8cafa2ea08c4f2bd2bb8b45618e15c752af919bab4d3f9a829c46dc666bef` |
+| `bin/guest-agent` | `7d3f8e199ec88a0e4747c773a1ff62269bfc0c35c0fd8ee10ecf21c3ed3580e2` |
+| `bin/node-agent` | `41dd4e354087fcab605678f918c153ad005a0a18ab6e3d19e40d4cb4b6772250` |
+| Patched noVNC `core/rfb.js` | `350b0ab402e1158bd8204b20335be13cc617b0aaf3f87c154adb15bc86ba1d0e` |
+
+## Follow-up checks
+
+Anonymous requests to the commit-specific raw URLs returned HTTP 200
+and byte-identical copies of LICENSE, NOTICE and the vendored noVNC
+LICENSE.txt, provenance.json and core/rfb.js. This checks availability
+at the time of the rehearsal only.
+
+In an isolated Linux ARM64 container with networking disabled, the
+emulated AMD64 companion verified the archive and refused a wrong
+version. The first extraction aborted with a Go runtime allocator error
+(`s.allocCount`). The cause remains unknown. With `GOMAXPROCS=1` and
+`GODEBUG=asyncpreemptoff=1`, the retry matched both native receipts.
+All 17 files passed. A separate copy check using the proposed tool
+from PR #1088 rejected modified sysusers content, a wrong guest-agent
+mode, an extra hard link and an unexpected file. The repaired copy
+passed with the same normalized tree SHA-256 as the extraction
+(`95f2bb9124a6ea2a3bc6fada9cb4b9db1ebc20e8e927e39620c722414135353f`).
+Native Linux AMD64 validation remains open.
+
+## Cleanup and limits
+
+The disposable Ed25519 private key stayed in container tmpfs and was
+discarded. The build containers, module volume, temporary worktrees,
+scratch caches and extraction copies were removed. The unsigned source
+inputs, signed test artifacts and nonsecret verification records remain
+in restricted storage for comparison.
+
+No release was published or installed. Repeat the
+[source publication checklist](../signed-release-archives.md#source-publication-checklist)
+for the exact distribution candidate. Production signing and installed
+qualification remain separate release requirements.
