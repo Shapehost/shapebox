@@ -391,8 +391,10 @@ for(const engine of process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1'?['chromium','fi
   const f=await fake({}),dir=await privateDir('terminal-echo-'),adapter=adapterFor(fast,engine);
   try{
    const {q}=await request(dir,f);await adapter.setup(q);
-   const page=adapter.pages.operator;await adapter.select(page,q);await adapter.terminal(page,q);
+   const page=adapter.pages.operator;await page.bringToFront();await adapter.select(page,q);await adapter.terminal(page,q);
    const input=page.locator('#terminal-screen .xterm-helper-textarea');
+   // The transport can be connected before xterm has painted its first row.
+   await page.locator('#terminal-screen .xterm-rows > div').first().waitFor({state:'attached'});
    await input.focus();
    const {update,end}=await compositionInput(page,input,engine);
    let line='';
@@ -401,18 +403,19 @@ for(const engine of process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1'?['chromium','fi
     if(compose)await update('か',true);
     line+=text;
     await input.evaluate((el,{line,text,compose})=>{
-     const rows=document.querySelector('#terminal-screen .xterm-rows');
-     if(!rows||rows.textContent.includes(line))throw Error('missing rows or stale echo');
+     const screen=document.querySelector('#terminal-screen');
+     const echoed=()=>screen.querySelector('.xterm-rows')?.textContent.includes(line);
+     if(!screen||echoed())throw Error('missing rows or stale echo');
      window.echoMs=null;
      el.addEventListener(compose?'compositionend':'keydown',event=>{
       const start=performance.now();
-      if((compose?event.data:event.key)!==text||rows.textContent.includes(line))throw Error('unexpected input or premature echo');
+      if((compose?event.data:event.key)!==text||echoed())throw Error('unexpected input or premature echo');
       const observer=new MutationObserver(()=>{
-       if(!rows.textContent.includes(line))return;
+       if(!echoed())return;
        window.echoMs=performance.now()-start;
        observer.disconnect();
       });
-      observer.observe(rows,{childList:true,subtree:true,characterData:true});
+      observer.observe(screen,{childList:true,subtree:true,characterData:true});
      },{capture:true,once:true});
     },{line,text,compose});
     if(compose)await end(text);else await page.keyboard.press(text);
