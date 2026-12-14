@@ -63,3 +63,31 @@ go test -count=1 -race ./internal/snapshotstore
 The HTTP 507 response was injected. Both endpoints ran in one process.
 A real provider at capacity and a restore on independent hardware remain
 separate acceptance checks.
+
+## Linux helper retry on the same pair
+
+At `5098a01db`, a [writer subprocess](../../internal/hostruntime/publication_import_retry_linux_test.go)
+used the fleet import method to sync the 4 KiB root and the first 8 MiB
+of data. It exited with status 74 before the last 4 KiB. A fresh fleet
+object reopened the receiving operation. Repeating Begin preserved the
+root, the data prefix and the unwritten zero tail.
+
+Seal returned `ErrRecoveryRequired` for the incomplete pair and again
+after a full-length write of incorrect tail bytes. Lookup still reported
+`receiving` after each failure. Replaying all three writes with the right
+bytes sealed the pair. Another reopen found `prepared`, the original
+disk ownership record was byte-identical and a late write failed.
+
+On Linux ARM64 with Go 1.27.3, the following selection passed three times
+in an offline container with a private root-owned tmpfs. The standalone
+subprocess entry point `TestPublicationImportCrashChild` skipped on each
+pass as expected. All 17 other top-level tests passed each time.
+
+```sh
+go test -count=3 -v -run '^Test(PublicationImport|PublicationPreparedSeal|CheckpointClock)' ./internal/hostruntime
+```
+
+Use the [Linux hostruntime environment](../testing/hostruntime-test-environment.md).
+The test seeds the allocation and fleet route. It exercises process exit
+between writes with synthetic bytes. It does not involve a running helper
+service, physical power loss, a second host or a guest boot.
