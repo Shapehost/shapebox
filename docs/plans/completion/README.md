@@ -70,7 +70,9 @@ at `e519c19d7` verified and extracted a separate format-4 build with a disposabl
 key. It compared the extracted CLI, LICENSE and NOTICE and refused extraction
 with the wrong version. The archive SHA-256 was
 `ff41042d102187e884b1c8aeba6cc7de898863809435422a53d1e6700524c402`.
-Native Linux AMD64 validation of `5319f8aec` and installed qualification remain open.
+The [native Linux AMD64 replay](../../reports/merged-build-2026-12-14.md#native-linux-amd64-validation)
+of the retained `5319f8aec` archive matched all 17 files, both receipts
+and the normalized tree digest. Installed qualification remains open.
 
 ## What completion means
 
