@@ -373,3 +373,16 @@ func (d denyProbeEvidence) run(ctx context.Context, id, counter string, args ...
 	o.proven = o.execution != nil && o.after[counter] > o.before[counter] && o.ownFlowProven
 	return o, nil
 }
+
+// A read can fail before the guest command updates FailedStage. Record
+// the current stage without replacing the last successful counter sample.
+func (n *NetworkEvidence) recordIPv6Observation(stage string, o denyProbeObservation, err error) {
+	if stage != "ipv6-deny" || (err == nil && o.proven) {
+		return
+	}
+	n.FailedStage = stage
+	n.IPv6Observation = IPv6ObservationUnverified
+	if err != nil {
+		n.IPv6Observation = IPv6ObservationIncomplete
+	}
+}

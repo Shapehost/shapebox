@@ -822,3 +822,31 @@ func TestAllowRetryCrashBetweenAttemptsBlocksLane(t *testing.T) {
 		t.Fatal("relaunched after a crash", crash.calls, f.calls)
 	}
 }
+
+func TestIPv6ObservationReceiptCompatibility(t *testing.T) {
+	r := qualificationReceiptFixture()
+	r.Evidence.Network = validRetryNetwork()
+	r.Evidence.Network.AllowRetry = nil
+	if !r.ValidQualificationEvidence() {
+		t.Fatal("invalid baseline")
+	}
+	original, err := json.Marshal(r)
+	if err != nil || bytes.Contains(original, []byte("ipv6_observation")) {
+		t.Fatal("diagnostic in baseline", err)
+	}
+	for _, v := range []IPv6Observation{IPv6ObservationIncomplete, IPv6ObservationUnverified, "unknown"} {
+		n := r.Evidence.Network
+		n.IPv6Observation = v
+		if n.Passed() || r.ValidQualificationEvidence() {
+			t.Fatal("contradictory evidence passed")
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var frozen revs3frozen.Receipt
+		if e := revs3frozen.Decode(raw, &frozen); e == nil || !strings.Contains(e.Error(), "ipv6_observation") {
+			t.Fatal("older reader did not reject extension", e)
+		}
+	}
+}
