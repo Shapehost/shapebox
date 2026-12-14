@@ -29,7 +29,8 @@ It covers:
 Durable suspend and fenced recovery have their own design: M5-06,
 [`docs/design/m5-06-durable-suspend-fenced-recovery.md`](../design/m5-06-durable-suspend-fenced-recovery.md)
 (status Proposed, merged in [PR #842](https://github.com/Shapehost/shapebox/pull/842)).
-Its source slices S0–S9 are not implemented yet. This page does not
+Only [synthetic publication tests](../reports/checkpoint-publication-2026-12-14.md)
+exist for the upload path. This page does not
 repeat that design. It prepares the hosts, the fence targets and the
 fingerprints that design's §9 lab plan assumes, and it points to the design
 by section. When #842 or a later version changes those sections, follow the
@@ -77,6 +78,7 @@ missing.
 | H-TUN | Authorization for the tunnel end on P or lab02 (P is shared, so its firewall is not ours to change unasked) | §4 |
 | H-OBJ | The object store: MinIO on a separate small VM (decisions brief recommendation) or a provider bucket; versioning on. For the M5-06 cases also object lock with a default retention, kept at least as long as the CP backup retention (the consumption marker's preconditions, M5-06 §4.6 and Q8) | §5, §8 M4 and M5 cases |
 | H-PWR | Power control of the source host for the fence drills: `virsh destroy` for lab02, BMC or provider reset API for host B | §6, §8 |
+| M5-06 Q3, Q4 | **Blocked.** Keep remote suspend off. Before any real guest memory upload, including a canary, verify source encryption and the deployment's own external key manager, separate from storage. Use synthetic data to prove storage access cannot release keys and to test revocation, rotation and recovery ([design §2.5](../design/m5-06-durable-suspend-fenced-recovery.md#25-encryption-and-key-custody)) | §8 M5 RAM cases |
 | M5-06 Q1, Q2 | M5-06 owner questions: whether lab03 counts as same-class, and who may attest fence evidence (design §10) | §6, §8 M5 cases |
 
 ## §1 Host admission and inventory
@@ -351,7 +353,8 @@ inputs, not the steps.
    §1 to match, which a nested lab02 and a bare-metal host B do not (§1.2). So
    the RAM cases need tier 2, or the owner's M5-06 Q1 answer that a nested
    lab03 on P counts as same-class (then the pair is lab02 and lab03 under
-   H-VM2, not host B). These run only after the design's source slices
+   H-VM2, not host B). Keep these cases off until §2.5 of the design is verified
+   and the design's source slices
    (through S7b and S8) are merged, in one release installed on both hosts.
 4. **M0.** §7's cycles and baselines, then the M0-12 review.
 

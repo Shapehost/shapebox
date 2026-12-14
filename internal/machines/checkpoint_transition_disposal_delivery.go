@@ -75,7 +75,10 @@ func (s *Store) prepareTransitionDisposal(ctx context.Context, leaf *x509.Certif
 	if err != nil {
 		return q, grant, err
 	}
-	return q, grant, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.TransitionDisposalPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, grant, nil
 }
 
 func (s *Store) authorizeTransitionDisposal(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionDisposalExecution) (executiongrant.Grant, error) {
@@ -119,7 +122,10 @@ func (s *Store) authorizeTransitionDisposal(ctx context.Context, leaf *x509.Cert
 	if err != nil {
 		return grant, err
 	}
-	return grant, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return grant, nil
 }
 
 func (s *Store) completeTransitionDisposal(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionDisposalResult) (TransitionDisposalOperation, bool, error) {
@@ -143,7 +149,7 @@ func (s *Store) completeTransitionDisposal(ctx context.Context, leaf *x509.Certi
 		if !sameCheckpointJSON(op.Result, input) {
 			return zero, false, ErrConflict
 		}
-		return op, true, tx.Commit()
+		return confirmedRelease(op, true, tx.Commit())
 	}
 	terminal, err := readTransitionTerminal(ctx, tx, op.Command.Retirement.Command.OperationID)
 	if err != nil {
@@ -200,5 +206,5 @@ func (s *Store) completeTransitionDisposal(ctx context.Context, leaf *x509.Certi
 		return zero, false, err
 	}
 	op.Result = &input
-	return op, false, tx.Commit()
+	return confirmedRelease(op, false, tx.Commit())
 }

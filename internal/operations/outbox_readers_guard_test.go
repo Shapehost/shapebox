@@ -15,11 +15,12 @@ import (
 )
 
 // The OPS-12 design (docs/design/outbox-retention.md §1, F4–F9, F21) rests on
-// a closed set of outbox readers: the event API, loadCommand, Claim/Ack (no
-// production caller), publication cancel and the metrics snapshot. Nothing
-// reads machine.runtime_observed rows, so an opt-in prune of them (O3) is
-// safe. These guards fail when a new reader, a new non-insert statement, a
-// production Claim/Ack caller or a schema object on outbox_events appears:
+// a closed set of outbox readers: the event API, loadCommand, teardown
+// command checks, Claim/Ack (no production caller), publication cancel and
+// the metrics snapshot. No reader relies on machine.runtime_observed
+// rows, so an opt-in prune of them (O3) is safe. These guards fail when a
+// new reader, a new non-insert statement, a production Claim/Ack caller
+// or a schema object on outbox_events appears:
 // update the design's facts (and O3's safety argument) before extending the
 // lists below.
 
@@ -32,7 +33,42 @@ type outboxStatement struct {
 	exact                bool
 }
 
+const runtimeAgePrebuild = "CREATE INDEX CONCURRENTLY outbox_runtime_age ON outbox_events(created_at) WHERE event_type = 'machine.runtime_observed';"
+
 var knownOutboxStatements = []outboxStatement{
+	{"migrations/upgrade_check.go", "outbox_events", "upgrade relation size from catalog only", true},
+	{"migrations/upgrade_check.go", runtimeAgePrebuild, "0101 index advice only", true},
+	{"internal/machines/teardown_assignment_read.go", `SELECT pg_catalog.set_config('search_path',
+ pg_catalog.quote_ident(n.nspname) || ', pg_temp', true)
+ FROM pg_catalog.pg_namespace n
+ WHERE n.nspname OPERATOR(pg_catalog.=) pg_catalog.current_schema()
+ AND n.nspname::pg_catalog.text OPERATOR(pg_catalog.=) $1
+ AND NOT pg_catalog.starts_with(n.nspname, 'pg_')
+ AND (SELECT pg_catalog.count(*) FROM pg_catalog.pg_class c
+ WHERE c.relnamespace OPERATOR(pg_catalog.=) n.oid AND c.relkind='r' AND c.relpersistence='p'
+ AND c.relname IN ('auth_users','node_capacities','outbox_events','machine_deletions'))=4`, "assignment schema pin (F7a): catalog only", true},
+	{"internal/machines/teardown_assignment_read.go", `SELECT false,operation_id,
+ CASE WHEN octet_length(payload::text)<=65536 THEN payload::text END
+ FROM outbox_events WHERE event_type='operation.requested' AND operation_revision=0 AND operation_id=ANY($1::text[])
+ UNION ALL SELECT true,operation_id,
+ CASE WHEN octet_length(runtime_receipt::text)<=65536 THEN runtime_receipt::text END
+ FROM machine_deletions WHERE node_id=$3 AND completed_at IS NOT NULL AND operation_id=ANY($2::text[])`, "assignment command preimages (F7a): revision-0 requested rows only", true},
+	{"internal/machines/teardown_inventory_schema.go", `
+auth_users checkpoint_ordinary_resume_cleanups checkpoint_resume_attempts
+checkpoint_resume_copy_releases checkpoint_resume_disposals disk_snapshots
+machine_checkpoint_cold_recoveries machine_checkpoint_reservations
+machine_checkpoints machine_command_receipts machine_deletions machine_incarnations
+machine_reboot_collection_copy_releases machine_reboot_collections
+machine_reboot_retirements machine_reservations machine_runtime_observations
+machine_stops machines node_capacities node_qualification_anchors
+node_qualifications nodes operations outbox_events publication_restore_references
+snapshot_operations snapshot_publication_reservations snapshot_publication_tombstones
+snapshot_reservations snapshot_restore_references snapshot_transfer_references`, "inventory schema pin (F7a): relation locks and catalog only", true},
+	{"internal/machines/teardown_inventory_deletion.go", "e.event_type='operation.requested' AND e.operation_revision=0", "teardown start commands", false},
+	{"internal/machines/teardown_inventory_restore.go", "e.event_type='operation.requested' AND e.operation_revision=0", "teardown fork commands", false},
+	{"internal/machines/teardown_inventory_snapshot.go", "start.action=ev.payload->>'action' AND ev.event_type='operation.requested' AND ev.operation_revision=0", "teardown snapshot source commands", false},
+	{"internal/machines/teardown_inventory_snapshot.go", "ev.event_type='operation.requested' AND ev.operation_revision=0 AND ev.payload=s.command", "teardown snapshot commands", false},
+	{"internal/operations/outbox_retention.go", pruneRuntimeSQL, "runtime duplicate cleanup only (O3)", true},
 	{"internal/auth/operation_events.go", "event_type IN ('operation.requested','operation.transitioned')", "event history (F6): requested and transitioned rows only", false},
 	{"internal/machines/delivery.go", "e.event_type='operation.requested' AND e.operation_revision=0", "command store (F7): the revision-0 requested row only", false},
 	{"internal/machines/publication_cancel.go", "event_type='operation.requested' AND delivered_at IS NULL", "publication cancel (F5): sets delivered_at on the requested row", false},
@@ -59,7 +95,7 @@ func productionGoLiterals(t *testing.T) []goLiteral {
 	t.Helper()
 	var out []goLiteral
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(guardRepoRoot, func(path string, d fs.DirEntry, err error) error {
+	err := walkOutboxSource(guardRepoRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -200,12 +236,18 @@ func TestOutboxStatementsAreTheKnownSet(t *testing.T) {
 	}
 }
 
-// F9: no production code reads machine.runtime_observed rows. The type may
-// appear only as the bare event type passed to observationEvent (the writer).
+// F9: the only uses are the writer and the O3 self-contained maintenance
+// statement. No application reader may depend on the duplicates it removes.
 func TestRuntimeObservedRowsHaveNoReader(t *testing.T) {
 	writers := 0
 	for _, lit := range productionGoLiterals(t) {
 		if !strings.Contains(strings.ToLower(lit.value), "runtime_observed") {
+			continue
+		}
+		if lit.file == "migrations/upgrade_check.go" && (lit.value == runtimeAgePrebuild || lit.value == " WHERE (event_type = 'machine.runtime_observed'::text)") {
+			continue
+		}
+		if lit.file == "internal/operations/outbox_retention.go" && lit.value == pruneRuntimeSQL {
 			continue
 		}
 		if lit.value == "machine.runtime_observed" && lit.call == "observationEvent" && strings.HasPrefix(lit.file, "internal/machines/") {
@@ -226,7 +268,7 @@ func TestRuntimeObservedRowsHaveNoReader(t *testing.T) {
 func TestOutboxClaimAndAckHaveNoProductionCaller(t *testing.T) {
 	fset := token.NewFileSet()
 	var callers []string
-	err := filepath.WalkDir(guardRepoRoot, func(path string, d fs.DirEntry, err error) error {
+	err := walkOutboxSource(guardRepoRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -264,7 +306,7 @@ func TestOutboxClaimAndAckHaveNoProductionCaller(t *testing.T) {
 
 // F21 and F1: only the migrations that create and shape outbox_events name
 // it, so no trigger, view, function or foreign key reads or fences its rows.
-// Shell, Python and SQL outside migrations never name it either.
+// Outside migrations, pin every script reference, including report metadata.
 func TestOutboxSchemaAndScriptsHaveNoOtherReader(t *testing.T) {
 	allowed := map[string]bool{
 		"migrations/0001_operations.sql":            true,
@@ -275,21 +317,32 @@ func TestOutboxSchemaAndScriptsHaveNoOtherReader(t *testing.T) {
 		// view, function or foreign key on outbox_events, and nothing reads
 		// the new rows (F2, F9). A renumbered migration keeps this entry.
 		"migrations/0096_checkpoint_damage_fence.sql": true,
+		// OPS-12 O3 adds only an age index for superseded runtime rows.
+		"migrations/0101_outbox_runtime_age.sql": true,
+	}
+	// Release-N compares catalog estimates in JSON. These literals issue no SQL.
+	const ageTable = "[('outbox_events', 1_000_000)], ('outbox_runtime_age',)),"
+	const ageFixture = "tables=[dict(name='outbox_events', estimated_rows=0, row_threshold=1_000_000, over_threshold=False)],"
+	// The only statements an allowed script may hold that name the table.
+	scriptStatements := map[string][]string{
+		"scripts/lab/release_n_migrations.py":         {ageTable},
+		"scripts/lab/release_n_lab02_install.py":      {ageTable},
+		"scripts/lab/test_release_n_migrations.py":    {ageFixture},
+		"scripts/lab/test_release_n_lab02_install.py": {ageFixture},
 		// Lab SSE proof fixture: inserts synthetic requested and transitioned
 		// rows and reads lease columns to show the event stream never leases.
 		// It reads no runtime row; scriptStatements pins its statements.
-		"scripts/lab/operation_events_smoke.py": true,
-	}
-	// The only statements an allowed script may hold that name the table.
-	scriptStatements := map[string][]string{
 		"scripts/lab/operation_events_smoke.py": {
 			"INSERT INTO outbox_events(id,operation_id,event_type,payload,lease_owner,lease_token,lease_until,delivered_at) VALUES('\" + event + \"','\" + operation + \"','operation.requested',",
 			"INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload) VALUES('\" + event + \"','\" + operation + \"','operation.transitioned',",
 			"'delivered_at',delivered_at,'available_at',available_at)),'{}'::jsonb)::text FROM outbox_events\", True)",
 		},
 	}
+	for file := range scriptStatements {
+		allowed[file] = true
+	}
 	seen := map[string]bool{}
-	err := filepath.WalkDir(guardRepoRoot, func(path string, d fs.DirEntry, err error) error {
+	err := walkOutboxSource(guardRepoRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -348,7 +401,7 @@ func TestOutboxSchemaAndScriptsHaveNoOtherReader(t *testing.T) {
 // size the metrics (len) or bound the label (boundedEnum).
 func TestRetentionTablesBuildNoStatement(t *testing.T) {
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(guardRepoRoot, func(path string, d fs.DirEntry, err error) error {
+	err := walkOutboxSource(guardRepoRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

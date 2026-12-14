@@ -136,10 +136,14 @@ their own preconditions and 34 failed as listed, in 24 files.
 | Listed | Tests | Why |
 | --- | --- | --- |
 | `scripts/lab/test_m3_lab02_install.py`, `scripts/lab/test_m5_lab02_install.py` | 1 each | Pinned M3 and M5 install records. Each has one test that asserts a name R8 renamed, so it fails by design |
-| 15 lab fixture tests (`test_checkpoint_ack_fixture.py` and the tests that reuse its `ArgumentTests`) | 23 | They assert the old host guard text (`Wrong host or user`; `Wrong host` in the two `test_publication_memory*` files) and do not stub the SMBIOS UUID that `lab_identity.require_lab` reads first. That read fails for a non-root user on Linux and on macOS; as root the guard raises its new text. The files are recorded by digest in evidence source manifests under `docs/reports/evidence/`, so they are not edited |
 | 7 tests of the operator Mac's tooling (`test_m3_lab02_fresh.py`, six `test_m5_*` files) | 9 | They assert that `/bin/bash` is 3.2 or run a script that reads modes with BSD `stat -f`. On macOS every test of these files must pass; on Linux exactly the listed tests must fail |
 | `scripts/lab/test_local_snapshot_apt.py` | — | A root-only fixture script, not a unittest file; never started |
 | 7 files under `internal/m3teardown/testdata/` | — | Frozen copies of old installers that the Go tests read as data; never started |
+
+The 15 lab fixture files that exercise the host guard now run without
+exceptions. The harness wraps both a failed SMBIOS read and an identity
+mismatch in the expected error. The 23 formerly listed assertions passed
+on 13 December 2026. Historical evidence manifests remain unchanged.
 
 One test is retried. `Qualification.test_captures_acceptances_and_newest` in
 `scripts/lab/test_m5_lab02_observe.py` fails about once in 8 to 10 runs on a
@@ -234,6 +238,11 @@ The job prepares the environment from
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
 
+Run the selector on Linux for release evidence. At `6f46ae269`, macOS selected
+24 of the 63 Linux tests. A read-only container also needs a private writable
+`/run` for the network transaction lock. The [Linux guard report](reports/s39-linux-guards-2026-12-14.md)
+records the isolated setup, compiler memory limits and privileged test skip.
+
 ## What does not run, and why
 
 | Not run | Why | Where it runs instead |
@@ -247,7 +256,7 @@ otherwise add its name to `GUARD_PATTERN`.
 | `scripts/ci/privileged-transition-guard.sh` (CKP-108 D3, `TestTransitionSpawnGuardRefusalSettlesOnRealBoot`) | It needs `--privileged` (cgroup v2 delegation, a loop XFS mount) | A disposable privileged container (Colima or the lab privileged runner) |
 | `internal/hostruntime` `checkpoint_transition_validation_race_test.go` (`//go:build race`) | Only built with `-race` | Lab host |
 | `-race` | Not measured for this workflow; the race detector slows the already longest jobs (`checkpoint`, machines) several times over on a 2-vCPU runner. A later scheduled job could add it | Lab host, as in [development](development.md) |
-| The Python tests that `python-tests` lists as known failures, and the files it never starts ([Python tests](#python-tests)) | Pinned records, guard tests that do not stub the host identity, macOS-only operator tooling and one root-only fixture script | The operator Mac or the lab host |
+| The Python tests that `python-tests` lists as known failures, and the files it never starts ([Python tests](#python-tests)) | Pinned records, macOS-only operator tooling and one root-only fixture script | The operator Mac or the lab host |
 | The `tools/terminal-assets` check (`node vendor.mjs --check`) | It reads the vendored packages from `node_modules`, which needs `npm install`; the job installs nothing | Lab host |
 | KVM, Firecracker, guest images, installed hosts, Android | Not available on hosted runners | Lab |
 
@@ -297,6 +306,14 @@ Actions minutes; one run is fourteen jobs.
 The owner decided on 2026-12-05 (decisions brief G1, GOV-01): the fast jobs are
 required, the long jobs stay optional, and `main` and the integration branch
 are protected with pull requests required and a recorded owner bypass.
+
+A read-only API check on 13 December 2026 at 22:28 UTC found that
+`main` at `eb20ab604` and `codex/network-retention-integration` at
+`338161069` remained unprotected. Neither branch required status checks.
+The repository ruleset list, including inherited rules, was empty. Private
+vulnerability reporting was enabled and the approval policy for fork
+workflows was `all_external_contributors`. The [S39 review](plans/completion/delegation.md#s39)
+changed no repository settings. GOV-01 remains open.
 
 ### Required and optional checks
 

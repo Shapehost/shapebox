@@ -35,6 +35,8 @@ type API interface {
 	DeleteSnapshot(ctx context.Context, snapshot string) (operation string, err error)
 	// RestoreSnapshot admits a new machine from a ready snapshot.
 	RestoreSnapshot(ctx context.Context, snapshot string) (machine, operation string, err error)
+	// RestorePublication forks the selected test publication.
+	RestorePublication(ctx context.Context, seed PublicationSeed) (machine, operation string, err error)
 	// SnapshotState returns the snapshot's state.
 	SnapshotState(ctx context.Context, snapshot string) (string, error)
 	// Machines lists the project's machines.
@@ -61,10 +63,16 @@ func errorCategory(err error) string {
 		return "state_" + string(lost.Kind)
 	}
 	switch {
+	case errors.Is(err, errPublicationUnconfirmed):
+		return "publication_unconfirmed"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "canceled"
+	case errors.Is(err, errPublicationSeed):
+		return "publication_seed"
+	case errors.Is(err, errPublicationMarker):
+		return "publication_marker"
 	case errors.Is(err, errBadState):
 		return "bad_state"
 	case errors.Is(err, errExecFailed):

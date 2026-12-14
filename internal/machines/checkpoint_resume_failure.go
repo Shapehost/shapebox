@@ -156,7 +156,7 @@ func (s *Store) RecordCheckpointResumeFailure(ctx context.Context, leaf *x509.Ce
 	if old.Valid {
 		var previous CheckpointResumeFailureReport
 		if json.Unmarshal([]byte(old.String), &previous) == nil && previous == input {
-			return true, tx.Commit()
+			return confirmedResult(true, tx.Commit())
 		}
 	}
 	encoded, _ := json.Marshal(input)

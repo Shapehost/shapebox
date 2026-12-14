@@ -203,3 +203,231 @@ tests:
               summary: "The privileged helper is close to its open-file limit"
               description: "The helper has had more than 90 % of its RLIMIT_NOFILE open for 10 minutes; at the limit, launches, relays and guest calls fail to open files or sockets."
               runbook_url: "docs/runbooks/alerts.md#shapeboxnodehelperfdsnearlimit"
+
+  # A failed capacity read drops the headroom series. Only a monitored
+  # volume that remains unreadable for the full five minutes should fire.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_node_filesystem_readable{job="shapebox-node-agent",instance="n1",volume="checkpoint"}'
+        values: '1 0x10 1x4'
+      - series: 'shapebox_node_filesystem_readable{job="shapebox-node-agent",instance="n1",volume="state"}'
+        values: '1x15'
+      - series: 'shapebox_node_filesystem_readable{job="shapebox-node-agent",instance="n2",volume="checkpoint"}'
+        values: '0x9 1x5'
+      - series: 'shapebox_node_filesystem_readable{job="other",instance="n3",volume="checkpoint"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ShapeboxNodeFilesystemUnreadable
+        exp_alerts: []
+      - eval_time: 5m30s
+        alertname: ShapeboxNodeFilesystemUnreadable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: node-agent
+              job: shapebox-node-agent
+              instance: n1
+              volume: checkpoint
+            exp_annotations:
+              summary: "Node volume checkpoint has no capacity reading"
+              description: "The agent could not read checkpoint for five minutes. Free space and inode alerts cannot evaluate this volume."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodefilesystemunreadable
+      - eval_time: 6m
+        alertname: ShapeboxNodeFilesystemUnreadable
+        exp_alerts: []
+
+  # Critical starts at five minutes. Exactly 5% clears it while the
+  # warning continues to accumulate. At 10% and 10,000 inodes both clear.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_node_filesystem_size_bytes{job="shapebox-node-agent",instance="n1",volume="checkpoint"}'
+        values: '1000x24'
+      - series: 'shapebox_node_filesystem_free_bytes{job="shapebox-node-agent",instance="n1",volume="checkpoint"}'
+        values: '40x10 50x9 100x3'
+      - series: 'shapebox_node_filesystem_free_inodes{job="shapebox-node-agent",instance="n1",volume="checkpoint"}'
+        values: '9999x20 10000x3'
+      - series: 'shapebox_node_filesystem_size_bytes{job="shapebox-node-agent",instance="n1",volume="state"}'
+        values: '1000x24'
+      - series: 'shapebox_node_filesystem_free_bytes{job="shapebox-node-agent",instance="n1",volume="state"}'
+        values: '100x24'
+      - series: 'shapebox_node_filesystem_free_inodes{job="shapebox-node-agent",instance="n1",volume="state"}'
+        values: '10000x24'
+    alert_rule_test:
+      - eval_time: 4m30s
+        alertname: ShapeboxNodeFilesystemCritical
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ShapeboxNodeFilesystemCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: node-agent
+              job: shapebox-node-agent
+              instance: n1
+              volume: checkpoint
+            exp_annotations:
+              summary: "Node volume checkpoint has under 5% free space"
+              description: "Free space is 4% of the checkpoint filesystem; checkpoint, snapshot and reflink writes can fail."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodefilesystemlow
+      - eval_time: 5m30s
+        alertname: ShapeboxNodeFilesystemCritical
+        exp_alerts: []
+      - eval_time: 9m30s
+        alertname: ShapeboxNodeFilesystemLow
+        exp_alerts: []
+      - eval_time: 9m30s
+        alertname: ShapeboxNodeFilesystemInodesLow
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ShapeboxNodeFilesystemLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: node-agent
+              job: shapebox-node-agent
+              instance: n1
+              volume: checkpoint
+            exp_annotations:
+              summary: "Node volume checkpoint has under 10% free space"
+              description: "Free space is 5% of the checkpoint filesystem."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodefilesystemlow
+      - eval_time: 10m
+        alertname: ShapeboxNodeFilesystemInodesLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: node-agent
+              job: shapebox-node-agent
+              instance: n1
+              volume: checkpoint
+            exp_annotations:
+              summary: "Node volume checkpoint has under 10,000 free inodes"
+              description: "9999 inodes are free on the checkpoint filesystem."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodefilesystemlow
+      - eval_time: 10m30s
+        alertname: ShapeboxNodeFilesystemLow
+        exp_alerts: []
+      - eval_time: 10m30s
+        alertname: ShapeboxNodeFilesystemInodesLow
+        exp_alerts: []
+
+  # Three restarts, a kernel kill, a failed retry and a metric refusal.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_process_start_time_seconds{job="shapebox-node-agent",instance="test"}'
+        values: '1 2 3 4x8'
+      - series: 'shapebox_node_host_oom_kills_total{job="shapebox-node-agent",instance="test"}'
+        values: '0 1x10'
+      - series: 'shapebox_node_helper_cgroup_oom_kills_total{job="shapebox-node-agent",instance="test"}'
+        values: '0x11'
+      - series: 'shapebox_node_qualification_allow_retries_total{job="shapebox-node-agent",instance="test",stage="dns-allow",result="accepted"}'
+        values: '0+2x11'
+      - series: 'shapebox_node_qualification_allow_retries_total{job="shapebox-node-agent",instance="test",stage="dns-allow",result="failed"}'
+        values: '0 1x10'
+      - series: 'shapebox_metrics_series_refused_total{job="shapebox-node-agent",instance="test"}'
+        values: '0 1x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ShapeboxNodeAgentRestarting
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: ShapeboxNodeAgentRestarting
+        exp_alerts:
+          - exp_labels: {job: shapebox-node-agent, instance: test, component: node-agent, severity: warning}
+            exp_annotations:
+              summary: "node-agent restarted 3 times in 30 minutes"
+              description: "The agent is crash-looping; systemd will stop restarting it once its start limit is hit."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodeagentrestarting
+      - eval_time: 1m
+        alertname: ShapeboxNodeOOMKill
+        exp_alerts: []
+      - eval_time: 1m30s
+        alertname: ShapeboxNodeOOMKill
+        exp_alerts:
+          - exp_labels: {job: shapebox-node-agent, instance: test, component: node-agent, severity: warning}
+            exp_annotations:
+              summary: "The kernel OOM-killed a process on this node"
+              description: "A helper, jailer or VMM in the helper cgroup, or another host process, was OOM-killed in the last 15 minutes."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodeoomkill
+      - eval_time: 1m
+        alertname: ShapeboxNodeQualificationAllowRetryFailed
+        exp_alerts: []
+      - eval_time: 1m30s
+        alertname: ShapeboxNodeQualificationAllowRetryFailed
+        exp_alerts:
+          - exp_labels: {job: shapebox-node-agent, instance: test, component: node-agent, severity: warning}
+            exp_annotations:
+              summary: "A qualification smoke failed after retrying an allow probe"
+              description: "1 qualification receipt(s) in the last hour were retained as clean failures after one allow-probe retry."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodequalificationallowretryfailed
+      - eval_time: 1m
+        alertname: ShapeboxNodeMetricsRefused
+        exp_alerts: []
+      - eval_time: 1m30s
+        alertname: ShapeboxNodeMetricsRefused
+        exp_alerts:
+          - exp_labels: {job: shapebox-node-agent, instance: test, component: node-agent, severity: warning}
+            exp_annotations:
+              summary: "The node-agent metrics registry refused series"
+              description: "A label combination exceeded a series cap or was invalid; some metric values are missing. This is a bug to report."
+              runbook_url: docs/runbooks/alerts.md#metrics-series-refused
+
+  # Only the failing worker should be named. The journal crosses 900 at 30 seconds.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_node_worker_errors_total{job="shapebox-node-agent",instance="test",worker="exec"}'
+        values: '0+1x122'
+      - series: 'shapebox_node_worker_errors_total{job="shapebox-node-agent",instance="test",worker="publication"}'
+        values: '0x122'
+      - series: 'shapebox_node_heartbeats_total{job="shapebox-node-agent",instance="test",result="degraded"}'
+        values: '0+1x122'
+      - series: 'shapebox_node_publication_journal_records{job="shapebox-node-agent",instance="test",record="retire_refused"}'
+        values: '2x122'
+      - series: 'shapebox_node_publication_journal_records{job="shapebox-node-agent",instance="test",record="journal"}'
+        values: '900 901x121'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ShapeboxNodeWorkerErrors
+        exp_alerts: []
+      - eval_time: 19m
+        alertname: ShapeboxNodeWorkerErrors
+        exp_alerts:
+          - exp_labels: {job: shapebox-node-agent, instance: test, component: node-agent, severity: warning, worker: exec}
+            exp_annotations:
+              summary: "Node worker exec keeps failing"
+              description: "30.00 incomplete exec iterations in 15 minutes, sustained for 15 minutes."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodeworkererrors
+      - eval_time: 30m
+        alertname: ShapeboxNodeQualificationDegraded
+        exp_alerts: []
+      - eval_time: 30m30s
+        alertname: ShapeboxNodeQualificationDegraded
+        exp_alerts:
+          - exp_labels: {job: shapebox-node-agent, instance: test, component: node-agent, severity: warning}
+            exp_annotations:
+              summary: "Heartbeats are accepted while qualification is unavailable"
+              description: "The node has heartbeated without a current qualification for 30 minutes; it gets no new work."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodequalificationdegraded
+      - eval_time: 59m30s
+        alertname: ShapeboxNodePublicationJournalRetireRefused
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ShapeboxNodePublicationJournalRetireRefused
+        exp_alerts:
+          - exp_labels: {job: shapebox-node-agent, instance: test, component: node-agent, severity: warning, record: retire_refused}
+            exp_annotations:
+              summary: "The control plane keeps refusing to retire node publication journal records"
+              description: "2 records stayed unretirable for an hour; the journal cannot shrink."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodepublicationjournal
+      - eval_time: 30m
+        alertname: ShapeboxNodePublicationJournalNearFull
+        exp_alerts: []
+      - eval_time: 30m30s
+        alertname: ShapeboxNodePublicationJournalNearFull
+        exp_alerts:
+          - exp_labels: {job: shapebox-node-agent, instance: test, component: node-agent, severity: warning, record: journal}
+            exp_annotations:
+              summary: "The node publication journal is near its 1,024-record limit"
+              description: "901 records; at 1,024 the node cannot journal another publication or cancellation."
+              runbook_url: docs/runbooks/alerts.md#shapeboxnodepublicationjournal

@@ -275,7 +275,8 @@ func (g RecoveryGraph) wellFormed() bool {
 		lastOwner = owner.OwnerOperationID
 	}
 	routes := map[string]bool{}
-	routeOperations := map[string]bool{}
+	routeOwners := map[string]string{}
+	sharedPool := map[string]bool{}
 	members := map[string]bool{}
 	for _, m := range g.QualifiedGenerations {
 		members[m.hash()] = true
@@ -288,7 +289,7 @@ func (g RecoveryGraph) wellFormed() bool {
 	var routeCopies []RecoveryGraphNode
 	last := ""
 	for _, n := range g.Nodes {
-		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
+		if !n.valid() || n.Identity.Device != g.FleetDirectory.Identity.Device || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
 			return false
 		}
 		// A transition binding must name two set members. Versions 1 and 2
@@ -303,6 +304,11 @@ func (g RecoveryGraph) wellFormed() bool {
 		if (n.Kind == "qualification" || n.Kind == "qualification-network") && len(g.QualificationDirectories) != 3 {
 			return false
 		}
+		// Match validateQualificationPool on Linux. Fleet nodes sort before
+		// qualification records, so this includes retired tenant routes too.
+		if n.Kind == "qualification-network" && routeOwners[networkRecordOperation(n)] != "" {
+			return false
+		}
 		if n.Kind == "base" || n.Kind == "qualification" || n.Kind == "qualification-network" || n.Kind == "qualification-provenance" || nodeHeldKind(n.Kind) {
 			paths[n.Path] = true
 			objects[n.Identity] = true
@@ -315,14 +321,14 @@ func (g RecoveryGraph) wellFormed() bool {
 		}
 		if n.Kind == "fleet" {
 			route := n.Route
-			if route.Version != 1 || !operationPattern.MatchString(route.OperationID) || route.Owner != owner.OwnerOperationID || routeOperations[route.OperationID] ||
+			if route.Version != 1 || !operationPattern.MatchString(route.OperationID) || route.Owner != owner.OwnerOperationID || routeOwners[route.OperationID] != "" ||
 				!validRouteNodePath(n.Path, route.Owner, route.OperationID) || route.ProfileSHA256 != g.baseProfileHash() || !digestPattern.MatchString(route.CommandSHA256) ||
 				route.RuntimeUID != owner.RuntimeUID || route.RuntimeGID != owner.RuntimeGID || route.NetworkMode != owner.NetworkMode ||
 				!sameRuntimeProfile(route.RuntimeProfile, owner.RuntimeProfile) || route.RuntimeProfileSHA256 != owner.RuntimeProfileSHA256 ||
 				(route.RestoreManifestSHA256 != "" && !digestPattern.MatchString(route.RestoreManifestSHA256)) {
 				return false
 			}
-			routeOperations[route.OperationID] = true
+			routeOwners[route.OperationID] = route.Owner
 			if n.Path == liveRouteNodePath(route.OperationID) {
 				liveRoutes[n.Path] = n
 			}
@@ -332,7 +338,22 @@ func (g RecoveryGraph) wellFormed() bool {
 				}
 				routes[owner.OwnerOperationID] = true
 			}
-		} else if n.Kind != "network" && !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") && !restoreReferenceNode(n) {
+		} else if n.Kind == "network" {
+			// Canonical order puts every fleet route before network records,
+			// including routes already moved into an owner's retired set.
+			op := networkRecordOperation(n)
+			if owner.NetworkMode != "restricted_ipv4_egress" || routeOwners[op] != n.OwnerOperationID {
+				return false
+			}
+			// K8: only a tombstone may follow the route into retirement.
+			// T2 has no live route. Check T1's additional copy below.
+			if strings.HasPrefix(n.Path, "persistent-network/") {
+				if _, ok := liveRoutes[liveRouteNodePath(op)]; !ok {
+					return false
+				}
+				sharedPool[op] = true
+			}
+		} else if !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") && !restoreReferenceNode(n) {
 			return false
 		}
 		if n.Kind == "route-copy" {
@@ -358,7 +379,7 @@ func (g RecoveryGraph) wellFormed() bool {
 		objects[n.Identity] = true
 		last = n.key()
 	}
-	if len(routes) != len(owners) || !g.undeliveredClaimsBound(owners, paths, routeOperations) || !nodeHeldSetsValid(g.Nodes) || !restoreSetsValid(g.Nodes) {
+	if len(routes) != len(owners) || !g.qualificationHistoryValid() || !g.undeliveredClaimsBound(owners, paths, routeOwners) || !nodeHeldSetsValid(g.Nodes) || !restoreSetsValid(g.Nodes) {
 		return false
 	}
 	// A route-copy is the T1 midpoint of a retirement: its live twin is the
@@ -366,7 +387,7 @@ func (g RecoveryGraph) wellFormed() bool {
 	for _, n := range routeCopies {
 		op, _ := retiredRouteNodeOperation(n.Path, n.OwnerOperationID)
 		twin, ok := liveRoutes[liveRouteNodePath(op)]
-		if !ok || twin.Route.Owner != n.OwnerOperationID || twin.ContentSHA256 != n.ContentSHA256 || twin.Size != n.Size {
+		if !ok || sharedPool[op] || twin.Route.Owner != n.OwnerOperationID || twin.ContentSHA256 != n.ContentSHA256 || twin.Size != n.Size {
 			return false
 		}
 	}
@@ -501,7 +522,7 @@ func (r RecoveryRootRegistration) boundTo(g RecoveryGraph) bool {
 			return false
 		}
 	}
-	return true
+	return !g.hasTeardownOnlyHistory()
 }
 func (r RecoveryRootRegistration) SHA256() string {
 	if !r.valid() {
@@ -687,6 +708,49 @@ func DecodeRecoveryGraph(reader io.Reader) (RecoveryGraph, error) {
 
 var qualificationDirectoryNames = []string{"qualification", "qualification/operations", "qualification/runs"}
 
+// The Linux reader checks the claim bytes and helper provenance. Keep the
+// observable journal and release constraints when reviewing the graph alone.
+func (g RecoveryGraph) qualificationHistoryValid() bool {
+	if len(g.QualificationDirectories) == 0 {
+		return true
+	}
+	records := map[string]*RecoveryGraphNode{}
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
+		if n.Kind != "qualification" && n.Kind != "qualification-network" {
+			continue
+		}
+		if n.UID != 0 || n.Mode != 0600 || n.Size < 1 || n.Size > 65536 {
+			return false
+		}
+		if n.Kind == "qualification-network" && (g.NetworkDirectory == nil || n.GID != g.NetworkDirectory.GID) {
+			return false
+		}
+		records[n.Path] = n
+	}
+	for name, n := range records {
+		id, _, _ := strings.Cut(path.Base(name), ".")
+		op := "qualification/operations/" + id
+		if records[op+".receipt.json"] == nil {
+			return false
+		}
+		if n.Kind != "qualification-network" {
+			continue
+		}
+		pool := "persistent-network/" + id
+		active, released := records[pool+".active.json"], records[pool+".released.json"]
+		if released == nil || active != nil && (active.Size != released.Size || active.ContentSHA256 != released.ContentSHA256) {
+			return false
+		}
+		// A history prune removes the qualification intent before either pool
+		// record and keeps the release until the other claims are gone.
+		if records[op+".intent.json"] != nil && (active == nil || records[pool+".intent.json"] == nil) {
+			return false
+		}
+	}
+	return true
+}
+
 func qualificationRecordPath(name string) bool {
 	if path.Dir(name) != "qualification/operations" {
 		return false
@@ -780,4 +844,39 @@ func validRouteNodePath(p, owner, op string) bool {
 	}
 	retired, ok := retiredRouteNodeOperation(p, owner)
 	return ok && retired == op
+}
+
+// retainedPoolPhase reports whether phase is a record name a pool writer
+// leaves: the ordinary intent, active and released records, and a restore's
+// staged and activation-intent records (CKP-06 N1).
+func retainedPoolPhase(phase string) bool {
+	switch phase {
+	case "intent", "staged", "activation-intent", "active", "released":
+		return true
+	}
+	return false
+}
+
+// tenantNetworkTombstonePath is the inventory path of owner's tombstone for
+// allocation id (tenant_network_retention_linux.go).
+func tenantNetworkTombstonePath(owner, id string) string {
+	return "fleet/" + owner + "/" + tenantNetworkReleasedFamily + "/" + id + ".json"
+}
+
+// networkRecordOperation binds a tenant pool record or its released
+// tombstone to the route named by its exact inventory path.
+func networkRecordOperation(n RecoveryGraphNode) string {
+	name := path.Base(n.Path)
+	id, suffix, ok := strings.Cut(name, ".")
+	if !ok || !operationPattern.MatchString(id) {
+		return ""
+	}
+	if n.Path == tenantNetworkTombstonePath(n.OwnerOperationID, id) {
+		return id
+	}
+	phase, ext, ok := strings.Cut(suffix, ".")
+	if path.Dir(n.Path) == "persistent-network" && ok && ext == "json" && retainedPoolPhase(phase) {
+		return id
+	}
+	return ""
 }

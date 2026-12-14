@@ -35,27 +35,30 @@ var (
 const nodeSeriesCap = 512
 
 type nodeMetrics struct {
-	registry         *metrics.Registry
-	heartbeats       *metrics.CounterVec
-	heartbeatLatency *metrics.Histogram
-	allowRetries     *metrics.CounterVec
-	workerErrors     *metrics.CounterVec
-	inbox            *metrics.GaugeVec
-	journal          *metrics.GaugeVec
-	bucket           *metrics.GaugeVec
-	notAfter         atomic.Int64 // unix seconds; 0 when unknown
-	now              func() time.Time
+	registry               *metrics.Registry
+	heartbeats             *metrics.CounterVec
+	heartbeatLatency       *metrics.Histogram
+	allowRetries           *metrics.CounterVec
+	workerErrors           *metrics.CounterVec
+	publicationStorageFull *metrics.Counter
+	inbox                  *metrics.GaugeVec
+	journal                *metrics.GaugeVec
+	bucket                 *metrics.GaugeVec
+	notAfter               atomic.Int64 // unix seconds; 0 when unknown
+	now                    func() time.Time
 
-	helperCalls   *metrics.HistogramVec
-	readiness     *metrics.HistogramVec
-	vmmExits      *metrics.CounterVec
-	artifactBytes *metrics.CounterVec
-	artifacts     *metrics.CounterVec
-	relays        *metrics.GaugeVec
-	fsFree        *metrics.GaugeVec
-	fsSize        *metrics.GaugeVec
-	fsInodes      *metrics.GaugeVec
-	cgroup        cgroupValues
+	helperCalls     *metrics.HistogramVec
+	readiness       *metrics.HistogramVec
+	vmmExits        *metrics.CounterVec
+	classifiedExits *metrics.CounterVec
+	artifactBytes   *metrics.CounterVec
+	artifacts       *metrics.CounterVec
+	relays          *metrics.GaugeVec
+	fsFree          *metrics.GaugeVec
+	fsSize          *metrics.GaugeVec
+	fsInodes        *metrics.GaugeVec
+	fsReadable      *metrics.GaugeVec
+	cgroup          cgroupValues
 
 	// Helper-side metrics (OPS-10, helper_metrics.go).
 	helperProcess    helperProcessValues
@@ -68,8 +71,7 @@ type nodeMetrics struct {
 	relayByteHandles map[string][2]*metrics.Counter
 	relayConnHandles map[string]*metrics.Gauge
 	seen             *seenSet
-	// volumes maps bounded volume names to monitored paths (never labels).
-	volumes map[string]string
+	volumes          map[string]string // Bounded volume names to monitored paths (never labels).
 }
 
 func newNodeMetrics() (*nodeMetrics, error) {
@@ -110,6 +112,11 @@ func newNodeMetrics() (*nodeMetrics, error) {
 	for _, kind := range nodeWorkerKinds {
 		m.workerErrors.With(kind).Add(0)
 	}
+	full, err := r.NewCounter(metrics.Opts{Name: "shapebox_node_publication_storage_full_total", Help: "Failed publication worker passes with an explicit HTTP 507 write refusal and no verified readback."})
+	if err != nil {
+		return nil, err
+	}
+	m.publicationStorageFull = full.With()
 	if m.inbox, err = r.NewGauge(metrics.Opts{Name: "shapebox_node_command_inbox_records", Help: "Durable command-inbox records by kind.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
 		return nil, err
 	}

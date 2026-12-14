@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,33 @@ func TestOwnershipRetiredAttemptCannotReplayAfterRetry(t *testing.T) {
 	changed.RetainedDiskMiB--
 	if _, e = s.RecordUnlaunchedResumeRetirement(ctx, m.CheckpointID, pin, changed); e == nil {
 		t.Fatal("changed replay accepted")
+	}
+
+	// The retry cannot have exited before its predecessor was retired,
+	// even when the proof identifies the right runtime and postdates the source exit.
+	run := RuntimeIdentity{OperationID: next.OperationID, CommandSHA256: next.CommandSHA256, HostBootID: m.Compatibility.HostBootID, PID: 101, StartTicks: 124, CgroupDevice: 1, CgroupInode: 43}
+	running, e := s.RecordResumeRunning(ctx, m.CheckpointID, pin, next, run)
+	if e != nil {
+		t.Fatal(e)
+	}
+	exit := ExitProof{Runtime: run, ReceiptSHA256: strings.Repeat("9", 64), ExitedAt: receipt.RetiredAt.Add(-time.Nanosecond)}
+	if _, e = s.RecordResumeExit(ctx, m.CheckpointID, pin, next, exit); !errors.Is(e, ErrConflict) {
+		t.Fatal("out-of-order retry exit", e)
+	}
+	held, e := s.Ownership(ctx, m.CheckpointID, pin)
+	if e != nil || OwnershipSHA256(held) != OwnershipSHA256(running) {
+		t.Fatal("rejected exit changed the running owner", e)
+	}
+	forged := running
+	forged.Phase = "resume_exited"
+	forged.Revision++
+	forged.ResumeExit = &exit
+	if forged.ValidFor(m) {
+		t.Fatal("stored out-of-order retry exit accepted")
+	}
+	exit.ExitedAt = receipt.RetiredAt
+	if _, e = s.RecordResumeExit(ctx, m.CheckpointID, pin, next, exit); e != nil {
+		t.Fatal("ordered retry exit", e)
 	}
 }
 

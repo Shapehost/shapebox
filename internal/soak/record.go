@@ -2,14 +2,20 @@ package soak
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
+	"hash"
 	"io"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,13 +58,29 @@ type Event struct {
 	Step string `json:"step,omitempty"`
 }
 
-// Recorder appends JSON lines to samples.jsonl and events.jsonl.
+// RecordManifest binds each JSONL file to the rows successfully appended
+// by this run. An unused streams file has zero rows and the empty digest.
+type RecordManifest map[string]RecordSummary
+
+// RecordSummary describes the exact file bytes, including newlines.
+type RecordSummary struct {
+	Rows   int64  `json:"rows"`
+	SHA256 string `json:"sha256"`
+}
+
+type recordDigest struct {
+	rows   int64
+	digest hash.Hash
+}
+
+// Recorder appends JSON lines in the same order used to compute each digest.
 type Recorder struct {
-	mu      sync.Mutex
-	dir     string
-	samples *os.File
-	events  *os.File
-	streams *os.File // created by the first stream session
+	mu                                      sync.Mutex
+	sampleDigest, eventDigest, streamDigest recordDigest
+	dir                                     string
+	samples                                 *os.File
+	events                                  *os.File
+	streams                                 *os.File // created by the first stream session
 }
 
 // File names inside a run directory.
@@ -90,25 +112,38 @@ func OpenRecorder(dir string) (*Recorder, error) {
 	return &Recorder{dir: dir, samples: s, events: e}, nil
 }
 
-func (r *Recorder) write(f *os.File, v any) error {
+func (r *Recorder) write(f *os.File, v any, rec *recordDigest) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, err = f.Write(append(b, '\n'))
-	return err
+	b = append(b, '\n')
+	if _, err = f.Write(b); err != nil {
+		return err
+	}
+	if rec.digest == nil {
+		rec.digest = sha256.New()
+	}
+	rec.rows++
+	rec.digest.Write(b)
+	return nil
 }
 
 // Sample appends one sample.
-func (r *Recorder) Sample(s Sample) error { return r.write(r.samples, s) }
+func (r *Recorder) Sample(s Sample) error { return r.write(r.samples, s, &r.sampleDigest) }
 
 // Event appends one event.
-func (r *Recorder) Event(e Event) error { return r.write(r.events, e) }
+func (r *Recorder) Event(e Event) error { return r.write(r.events, e, &r.eventDigest) }
 
-// Close syncs and closes both files.
+// Close syncs and closes all open files.
 func (r *Recorder) Close() error {
+	_, err := r.closeWithManifest()
+	return err
+}
+
+func (r *Recorder) closeWithManifest() (RecordManifest, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var errs []error
@@ -119,7 +154,17 @@ func (r *Recorder) Close() error {
 	for _, f := range files {
 		errs = append(errs, f.Sync(), f.Close())
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return RecordManifest{SamplesFile: r.sampleDigest.summary(), EventsFile: r.eventDigest.summary(), StreamsFile: r.streamDigest.summary()}, nil
+}
+
+func (d recordDigest) summary() RecordSummary {
+	if d.digest == nil {
+		d.digest = sha256.New()
+	}
+	return RecordSummary{Rows: d.rows, SHA256: hex.EncodeToString(d.digest.Sum(nil))}
 }
 
 // Scraper fetches and filters one exposition per target.
@@ -175,12 +220,28 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 	return out
 }
 
+// Recorder.write uses json.Marshal for every floating-point measurement.
+// Reject tokens that would silently underflow or round to a different
+// recorded value. A null measurement cannot represent a recorded zero.
+var recordNumbers = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFunc(func(raw []byte, dst *float64) error {
+	v, err := strconv.ParseFloat(string(raw), 64)
+	if err != nil {
+		return errors.New("invalid measurement")
+	}
+	canonical, err := json.Marshal(v)
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return errors.New("measurement differs from recorder representation")
+	}
+	*dst = v
+	return nil
+}))
+
 // ReadSamples loads samples.jsonl.
-func ReadSamples(dir string) ([]Sample, error) {
+func ReadSamples(dir string, manifests ...RecordManifest) ([]Sample, error) {
 	var out []Sample
-	return out, readLines(filepath.Join(dir, SamplesFile), func(b []byte) error {
+	return out, readLines(filepath.Join(dir, SamplesFile), manifests, func(b []byte) error {
 		var s Sample
-		if err := json.Unmarshal(b, &s); err != nil {
+		if err := jsonv2.Unmarshal(b, &s, recordNumbers); err != nil {
 			return err
 		}
 		out = append(out, s)
@@ -189,27 +250,73 @@ func ReadSamples(dir string) ([]Sample, error) {
 }
 
 // ReadEvents loads events.jsonl.
-func ReadEvents(dir string) ([]Event, error) {
+func ReadEvents(dir string, manifests ...RecordManifest) ([]Event, error) {
 	var out []Event
-	return out, readLines(filepath.Join(dir, EventsFile), func(b []byte) error {
-		var e Event
-		if err := json.Unmarshal(b, &e); err != nil {
+	return out, readLines(filepath.Join(dir, EventsFile), manifests, func(b []byte) error {
+		var row struct {
+			Event
+			Seconds *float64 `json:"seconds"`
+		}
+		if err := jsonv2.Unmarshal(b, &row, recordNumbers); err != nil {
 			return err
 		}
-		out = append(out, e)
+		if row.Seconds == nil || *row.Seconds < 0 {
+			return errors.New("missing or invalid event duration")
+		}
+		row.Event.Seconds = *row.Seconds
+		out = append(out, row.Event)
 		return nil
 	})
 }
 
-// readLines tolerates a truncated final line (a run killed mid-write).
-func readLines(path string, fn func([]byte) error) error {
+// Only unverified raw reads and older archives tolerate a truncated final line.
+func readLines(path string, manifests []RecordManifest, fn func([]byte) error) error {
+	if len(manifests) > 1 {
+		return errors.New("multiple recording manifests")
+	}
+	var manifest RecordManifest
+	if len(manifests) == 1 {
+		manifest = manifests[0]
+	}
+	name := filepath.Base(path)
+	want := manifest[name]
+	if manifest != nil && name == StreamsFile && want.Rows == 0 {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) || want != (recordDigest{}).summary() {
+			return errors.New("unexpected stream evidence")
+		}
+		return nil
+	}
 	f, err := os.Open(path)
+	if manifest != nil && name == StreamsFile && errors.Is(err, os.ErrNotExist) {
+		return errors.New("missing stream evidence")
+	}
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	var reader io.Reader = f
+	digest := sha256.New()
+	if manifest != nil {
+		reader = io.TeeReader(f, digest)
+	}
+	sc := bufio.NewScanner(reader)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	if manifest != nil {
+		var rows int64
+		for sc.Scan() {
+			if err := fn(sc.Bytes()); err != nil {
+				return err
+			}
+			rows++
+		}
+		if err := sc.Err(); err != nil {
+			return err
+		}
+		if rows != want.Rows || hex.EncodeToString(digest.Sum(nil)) != want.SHA256 {
+			return errors.New("record count or digest mismatch")
+		}
+		return nil
+	}
 	var pending []byte
 	for sc.Scan() {
 		if pending != nil {
@@ -230,4 +337,83 @@ func readLines(path string, fn func([]byte) error) error {
 		}
 	}
 	return nil
+}
+
+// readRunInfo checks cleanup evidence before combining it with any peer.
+// The runner always writes drain_remaining, even for zero. Keep omission
+// and null distinct from a recorded zero, and reject duplicate keys.
+func readRunInfo(dir string) (RunInfo, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, RunFile))
+	if err != nil {
+		return RunInfo{}, errors.New("run.json missing")
+	}
+	var doc struct {
+		RunInfo
+		DrainRemaining *int `json:"drain_remaining"`
+	}
+	if jsonv2.Unmarshal(raw, &doc) != nil || !doc.validManifest() {
+		return RunInfo{}, errors.New("invalid run.json")
+	}
+	if doc.DrainRemaining == nil || *doc.DrainRemaining < 0 {
+		return RunInfo{}, errors.New("invalid run.json drain_remaining")
+	}
+	if (doc.PreservedFailure && !doc.PreserveOnFailure) || (len(doc.Preserved) > 0 && !doc.PreservedFailure) {
+		return RunInfo{}, errors.New("inconsistent run.json preservation metadata")
+	}
+	doc.RunInfo.DrainRemaining = *doc.DrainRemaining
+	return doc.RunInfo, nil
+}
+
+// Runs written before version 1 do not have a recording manifest.
+func (info RunInfo) validManifest() bool {
+	if info.RecordVersion == 0 {
+		return info.Records == nil
+	}
+	if info.RecordVersion != 1 || len(info.Records) != 3 {
+		return false
+	}
+	for _, name := range []string{SamplesFile, EventsFile, StreamsFile} {
+		if _, ok := info.Records[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// drainProblem checks each tenant independently of pooled observations. Every
+// drain action finishes before the first final scrape, even on failure.
+func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
+	firstFinal := info.Finished
+	for _, s := range samples {
+		if s.Phase != PhaseFinal {
+			continue
+		}
+		if s.Time.Before(info.DrainStart) || s.Time.After(info.Finished) {
+			return "final scrape outside drain-to-finish interval"
+		}
+		if s.Time.Before(firstFinal) {
+			firstFinal = s.Time
+		}
+	}
+	failedDeletes := 0
+	for _, e := range events {
+		if !strings.HasPrefix(e.Action, "drain_") {
+			continue
+		}
+		if e.Phase != PhaseDrain || e.Time.Before(info.DrainStart) || e.Time.After(firstFinal) {
+			return "drain action outside cleanup interval"
+		}
+		if e.Outcome != "failure" && (e.Outcome != "success" || e.Error != "") {
+			return "invalid drain action outcome"
+		}
+		if e.Outcome == "failure" && (e.Action == "drain_delete" || e.Action == "drain_snapshot_delete") {
+			failedDeletes++
+		}
+	}
+	// Failed resumes can be followed by successful deletes. Preserved
+	// resources are excluded from the count and fail a separate check.
+	if !info.PreservedFailure && failedDeletes > info.DrainRemaining {
+		return "failed drain deletes exceed drain_remaining"
+	}
+	return ""
 }

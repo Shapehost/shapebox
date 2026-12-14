@@ -43,10 +43,11 @@ func (s *Store) CancelCheckpointDiscovery(ctx context.Context, actor, project, c
 	var priorHash, priorResult []byte
 	err = tx.QueryRowContext(ctx, `SELECT request_sha256,observed_state FROM operations WHERE project_id=$1 AND action='machine.checkpoint.cancel' AND idempotency_key=$2`, project, key).Scan(&priorHash, &priorResult)
 	if err == nil {
-		if !bytes.Equal(priorHash, hash[:]) || json.Unmarshal(priorResult, &zero) != nil {
+		var prior CheckpointOperation
+		if !bytes.Equal(priorHash, hash[:]) || json.Unmarshal(priorResult, &prior) != nil {
 			return zero, false, ErrConflict
 		}
-		return zero, true, tx.Commit()
+		return confirmedRelease(prior, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, false, err
@@ -118,7 +119,7 @@ func (s *Store) CancelCheckpointDiscovery(ctx context.Context, actor, project, c
 	if err = observationEvent(ctx, tx, operation, "operation.transitioned", 1, proof); err != nil {
 		return zero, false, err
 	}
-	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.discovery.cancel", audit.OutcomeSucceeded).Target(project, r.ID).Operation(operation).With("machine_id", machine, "suspend_operation_id", r.Discovery.Source.SuspendOperationID))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.discovery.cancel", audit.OutcomeSucceeded).Target(project, r.ID).Operation(operation).With("machine_id", machine, "suspend_operation_id", r.Discovery.Source.SuspendOperationID)))
 }
 
 // CheckpointDiscoveryCancellation covers all read-only challenges of this exact
@@ -151,8 +152,11 @@ func (s *Store) CheckpointDiscoveryCancellation(ctx context.Context, leaf *x509.
 	if r.State == "retired" && r.SuspendCommand == nil && r.SuspendReceipt == nil && r.ResumeCommand == nil && r.CleanupCommand == nil {
 		e = tx.QueryRowContext(ctx, `SELECT released_at IS NOT NULL AND release_receipt->>'kind'='checkpoint_discovery_cancellation' AND release_receipt->>'checkpoint_id'=$1 AND release_receipt->>'discovery_sha256'=$2 AND release_receipt->>'source_operation_id'=$3 AND release_receipt->>'suspend_command_issued'='false' FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, id, r.Discovery.SHA256(), out.SourceOperationID).Scan(&out.Canceled)
 		if e != nil {
-			return out, e
+			return CheckpointDiscoveryCancellation{}, e
 		}
 	}
-	return out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return CheckpointDiscoveryCancellation{}, e
+	}
+	return out, nil
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -659,6 +660,45 @@ func TestRebootInventoryRestoreNetworkRealRoot(t *testing.T) {
 	}
 }
 
+// A missing-publication check hashes sparse guest disks along with their
+// metadata. Stream the same bytes without allocating a disk-sized buffer.
+func restoreFileDigest(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	_, readErr := io.Copy(h, f)
+	if err := errors.Join(readErr, f.Close()); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func TestRestoreFileDigest(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "disk")
+	if _, err := restoreFileDigest(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file: %v", err)
+	}
+	if got, err := restoreFileDigest(dir); err == nil || got != "" {
+		t.Fatalf("read directory: %q, %v", got, err)
+	}
+	if err := os.WriteFile(path, []byte("header"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, 1<<20+7); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restoreFileDigest(path); err != nil || got != generationDigest(data) {
+		t.Fatalf("sparse file digest: %q, %v", got, err)
+	}
+}
+
 // restoreTreeDigest hashes every name, mode and content below root.
 func restoreTreeDigest(t *testing.T, root string) string {
 	t.Helper()
@@ -669,11 +709,11 @@ func restoreTreeDigest(t *testing.T, root string) string {
 		}
 		line := path + " " + info.Mode().String()
 		if info.Mode().IsRegular() {
-			raw, err := os.ReadFile(path)
+			digest, err := restoreFileDigest(path)
 			if err != nil {
 				return err
 			}
-			line += " " + generationDigest(raw)
+			line += " " + digest
 		}
 		lines = append(lines, line)
 		return nil

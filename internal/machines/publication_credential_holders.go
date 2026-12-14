@@ -2,8 +2,10 @@ package machines
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
@@ -166,6 +168,7 @@ type PublicationCredentialHolder struct {
 type PublicationHolderList struct {
 	Holders   []PublicationCredentialHolder `json:"holders"`
 	Truncated bool                          `json:"truncated"`
+	Next      string                        `json:"next,omitempty"`
 }
 
 // PublicationHolderRefusal is a typed refusal of a holder command. It is a
@@ -309,7 +312,7 @@ func (s *Store) GrantPublicationCredentialHolder(ctx context.Context, actor, nod
 		if existing.Role != role {
 			return empty, false, holderRefusal(HolderRefusalRoleConflict)
 		}
-		return existing, true, tx.Commit()
+		return confirmedRelease(existing, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -325,7 +328,7 @@ func (s *Store) GrantPublicationCredentialHolder(ctx context.Context, actor, nod
 	if e != nil {
 		return empty, false, e
 	}
-	return h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.grant", h))
+	return confirmedRelease(h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.grant", h)))
 }
 
 // RevokePublicationCredentialHolder withdraws one holder row. Platform
@@ -359,13 +362,13 @@ func (s *Store) RevokePublicationCredentialHolder(ctx context.Context, actor, ho
 		return empty, false, e
 	}
 	if h.RevokedAt != nil {
-		return h, true, tx.Commit()
+		return confirmedRelease(h, true, tx.Commit())
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_credential_holders SET revoked_by=$2,revoked_at=$3 WHERE id=$1 AND revoked_at IS NULL`, holder, actor, now); e != nil {
 		return empty, false, e
 	}
 	h.RevokedBy, h.RevokedAt, h.ReportStatus = actor, &now, ""
-	return h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.revoke", h))
+	return confirmedRelease(h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.revoke", h)))
 }
 
 // MarkPublicationCredentialRotated records that the bucket credential behind
@@ -403,7 +406,7 @@ func (s *Store) MarkPublicationCredentialRotated(ctx context.Context, actor, hol
 		return empty, false, e
 	}
 	if h.RotatedAt != nil {
-		return h, true, tx.Commit()
+		return confirmedRelease(h, true, tx.Commit())
 	}
 	if !h.NodeRevoked {
 		return empty, false, holderRefusal(HolderRefusalNodeNotRevoked)
@@ -412,7 +415,7 @@ func (s *Store) MarkPublicationCredentialRotated(ctx context.Context, actor, hol
 		return empty, false, e
 	}
 	h.RotatedBy, h.RotatedAt, h.RotationDue = actor, &now, false
-	return h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.rotated", h))
+	return confirmedRelease(h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.rotated", h)))
 }
 
 // ListPublicationCredentialHolders lists holder rows, optionally of one node,
@@ -427,13 +430,26 @@ const rotationDueSQL = `(n.revoked_at IS NOT NULL OR n.state='Revoked') AND h.ro
 // ListPublicationCredentialHoldersFiltered also filters to rotation-due rows
 // (S5). The report is administrator-only: tenants never see other nodes'
 // credential rows (coordinator decision, design §3.3).
-func (s *Store) ListPublicationCredentialHoldersFiltered(ctx context.Context, actor, node string, rotationDue bool) (_ PublicationHolderList, err error) {
+func (s *Store) ListPublicationCredentialHoldersFiltered(ctx context.Context, actor, node string, rotationDue bool) (PublicationHolderList, error) {
+	return s.PublicationCredentialHolderPage(ctx, actor, node, rotationDue, "")
+}
+
+// The checksum catches accidental filter changes and moved anchors.
+// It conveys no authority. The caller must be an administrator on every page.
+func holderPageCursor(h PublicationCredentialHolder, node string, rotationDue bool) string {
+	binding := fmt.Sprintf("%s:%t:%t:%s", h.ID, h.RevokedAt != nil, rotationDue, node)
+	return fmt.Sprintf("%s%x", h.ID, sha256.Sum256([]byte(binding)))
+}
+
+// PublicationCredentialHolderPage returns a live view. A sequence of pages
+// is not one transaction. Restart the scan after concurrent holder changes.
+func (s *Store) PublicationCredentialHolderPage(ctx context.Context, actor, node string, rotationDue bool, after string) (_ PublicationHolderList, err error) {
 	defer unknownIsUnauthorized(&err)
 	var empty PublicationHolderList
-	if !text(actor, 128) || (node != "" && !text(node, 128)) {
+	if (after != "" && (len(after) != 96 || !commandID.MatchString(after[:32]))) || !text(actor, 128) || (node != "" && !text(node, 128)) {
 		return empty, ErrInvalid
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return empty, e
 	}
@@ -445,7 +461,28 @@ func (s *Store) ListPublicationCredentialHoldersFiltered(ctx context.Context, ac
 	if e != nil {
 		return empty, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+holderColumns+holderJoins+` WHERE ($1='' OR h.node_id=$1) AND (NOT $3 OR (`+rotationDueSQL+`)) ORDER BY h.revoked_at IS NOT NULL,h.granted_at DESC,h.id LIMIT $2`, node, PublicationHolderListLimit+1, rotationDue)
+	const filter = ` WHERE ($1='' OR h.node_id=$1) AND (NOT $2 OR (` + rotationDueSQL + `))`
+	query := `SELECT ` + holderColumns + holderJoins + filter
+	args := []any{node, rotationDue, PublicationHolderListLimit + 1}
+	if after != "" {
+		// Re-read the anchor and page in one snapshot. Grant time and ID are
+		// immutable. Withdrawal can move a row to the other sort group.
+		anchor, err := scanHolder(tx.QueryRowContext(ctx, query+` AND h.id=$3`, node, rotationDue, after[:32]), now)
+		if errors.Is(err, sql.ErrNoRows) {
+			return empty, ErrInvalid
+		}
+		if err != nil {
+			return empty, err
+		}
+		if holderPageCursor(anchor, node, rotationDue) != after {
+			return empty, ErrInvalid
+		}
+		query += ` AND ((h.revoked_at IS NOT NULL)>$4 OR
+  ((h.revoked_at IS NOT NULL)=$4 AND
+   (h.granted_at<$5 OR (h.granted_at=$5 AND h.id>$6))))`
+		args = append(args, anchor.RevokedAt != nil, anchor.GrantedAt, anchor.ID)
+	}
+	rows, e := tx.QueryContext(ctx, query+` ORDER BY h.revoked_at IS NOT NULL,h.granted_at DESC,h.id LIMIT $3`, args...)
 	if e != nil {
 		return empty, e
 	}
@@ -458,6 +495,7 @@ func (s *Store) ListPublicationCredentialHoldersFiltered(ctx context.Context, ac
 		}
 		if len(out.Holders) == PublicationHolderListLimit {
 			out.Truncated = true
+			out.Next = holderPageCursor(out.Holders[len(out.Holders)-1], node, rotationDue)
 			break
 		}
 		out.Holders = append(out.Holders, h)
@@ -466,7 +504,10 @@ func (s *Store) ListPublicationCredentialHoldersFiltered(ctx context.Context, ac
 		return empty, e
 	}
 	rows.Close()
-	return out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, e
+	}
+	return out, nil
 }
 
 // tombstoneHolderSQL derives, for tombstone t, the live holder role of its

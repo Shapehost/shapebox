@@ -395,7 +395,11 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 	st := ScheduleStatus{Format: statusFormat, StartedAt: s.now(), Offsite: OffsiteStatus{Configured: c.Offsite != nil, Result: "not_configured"}}
 	var prev ScheduleStatus
 	if raw, err := readProtected(filepath.Join(c.BackupRoot, statusFile), 1<<20); err == nil && json.Unmarshal(raw, &prev) == nil && prev.Format == statusFormat {
-		st.Offsite.LastSuccessAt = prev.Offsite.LastSuccessAt
+		// A carried success may predate the previous run, but cannot come
+		// after it or this run's start. Future times suppress stale alerts.
+		if last := prev.Offsite.LastSuccessAt; last != nil && last.After(time.Unix(0, 0)) && !last.After(prev.FinishedAt) && !last.After(st.StartedAt) {
+			st.Offsite.LastSuccessAt = last
+		}
 	}
 	clock := &stageClock{}
 	fail := func(stage string, err error) {
@@ -500,6 +504,10 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 	clock.end()
 	st.Stages = clock.stages
 	st.FinishedAt = s.now()
+	// The wall clock can also move backwards during this run.
+	if last := st.Offsite.LastSuccessAt; last != nil && last.After(st.FinishedAt) {
+		st.Offsite.LastSuccessAt = nil
+	}
 
 	var errs []string
 	if err := writeStatus(c.BackupRoot, st); err != nil {
@@ -653,9 +661,43 @@ func entryListing(path string) ([]entryFile, error) {
 	return out, bad
 }
 
+var recordID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// A record with incomplete or inconsistent restore evidence cannot rank
+// ahead of another recovery point. Check the v1 writer's invariants without
+// opening the dump or requiring a wrapping key during retention.
+func (r BackupRecord) validForRetention(name string) bool {
+	if r.Format != recordFormat || r.Name != name || r.CreatedAt.IsZero() || r.SnapshotAt.IsZero() ||
+		r.VerifiedAt.IsZero() || !hex64.MatchString(r.ManifestSHA256) {
+		return false
+	}
+	rc, inv := r.RestoreCheck, r.Inventory
+	id, ok := strings.CutPrefix(rc.Database, "ac_backup_verify_")
+	if !ok || !recordID.MatchString(id) || !rc.Dropped || rc.Millis < 0 ||
+		inv.Tables <= 0 || inv.Rows < 0 || inv.Sequences < 0 || rc.Tables != inv.Tables || rc.Rows != inv.Rows {
+		return false
+	}
+	validFile := func(n string) bool {
+		d := r.Files[n]
+		return d.Bytes > 0 && hex64.MatchString(d.SHA256)
+	}
+	if r.Encrypted {
+		return recordID.MatchString(r.EncryptionKeyID) && len(r.Files) == 1 && validFile(sealedFile)
+	}
+	if r.EncryptionKeyID != "" || len(r.Files) != len(sealOrder) || r.Files[manifestFile].SHA256 != r.ManifestSHA256 {
+		return false
+	}
+	for _, n := range sealOrder {
+		if !validFile(n) {
+			return false
+		}
+	}
+	return true
+}
+
 // readRecord reports whether the entry's record makes it verified. A record
-// that is present but cannot be read as a protected file (another mode, a
-// second hard link, an oversized file) makes the entry foreign rather than
+// that is present but cannot be read as a protected file or decoded as
+// this job's verification record makes the entry foreign rather than
 // incomplete: such an entry may well be a good backup that something outside
 // the job touched, and incomplete entries are deleted.
 func readRecord(dir, name string, files []entryFile) (r BackupRecord, verified, foreign bool) {
@@ -668,8 +710,8 @@ func readRecord(dir, name string, files []entryFile) (r BackupRecord, verified, 
 		_, present := sizes[recordFile]
 		return r, false, present
 	}
-	if strictJSON(raw, &r) != nil || r.Format != recordFormat || r.Name != name || r.SnapshotAt.IsZero() || len(r.Files) == 0 {
-		return r, false, false
+	if strictJSON(raw, &r) != nil || !r.validForRetention(name) {
+		return r, false, true
 	}
 	// Every file the record lists must still be there at its sealed size, and
 	// nothing else but the record. Content digests are checked by
@@ -906,10 +948,11 @@ func BackupMetrics(st ScheduleStatus) *metrics.Registry {
 		return 0
 	}
 	ts := func(t *time.Time) float64 {
-		if t == nil || t.IsZero() {
+		if t == nil || t.Unix() < 0 {
 			return 0
 		}
-		return float64(t.UnixNano()) / 1e9
+		// UnixNano wraps outside 1678–2262, including for valid JSON dates.
+		return float64(t.Unix()) + float64(t.Nanosecond())/1e9
 	}
 	started := st.StartedAt
 	for _, g := range []struct {

@@ -323,7 +323,7 @@ func scanGoSource(t *testing.T, root string) ([]formatLiteral, []formatConcat, [
 	var concats []formatConcat
 	var calls []builderCall
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
+	err := walkRepo(root, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,237 @@
+package serviceinstall
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/release"
+	"golang.org/x/sys/unix"
+)
+
+// Build a retained catalog outside DATA, with genuine signed archives and
+// the production release basenames. Only the publisher is shared between
+// the installation and candidate. Neither witness supplies a release path.
+func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSource, issuer ed25519.PublicKey) (upgradeCurrentSource, upgradeReleasePin) {
+	t.Helper()
+	root := t.TempDir()
+	archives, keys := filepath.Join(root, "archives"), filepath.Join(root, "keys")
+	pub, k, err := ed25519.GenerateKey(nil)
+	journalOK(t, err)
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	journalOK(t, err)
+	journalOK(t, os.Mkdir(keys, 0700))
+	journalOK(t, os.WriteFile(filepath.Join(keys, release.KeyID(pub)+".pem"), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0600))
+	f.e.Manifest.Archive.Name = "shapebox-" + f.e.Manifest.Version + "-linux-amd64.tar.gz"
+	_, catalog := archiveUpgradeWithKey(t, f, "new", k)
+	initialUpgradeFixtureWithKey(t, f, catalog, k)
+	read := func(p string) []byte { raw, err := os.ReadFile(p); journalOK(t, err); return raw }
+	idx := upgradeReleaseIndex{Version: 1}
+	for digest, a := range catalog {
+		var m release.Manifest
+		journalOK(t, json.Unmarshal(read(a.Manifest), &m))
+		base := "shapebox-" + m.Version + "-linux-amd64"
+		m.Archive.Name = base + ".tar.gz"
+		raw, sig, err := release.Sign(m, k)
+		journalOK(t, err)
+		id := hash(raw)
+		if digest == f.initial.ManifestSHA256 {
+			f.initial.ManifestSHA256 = id
+		} else if id != f.b.ManifestSHA256 {
+			t.Fatal("target digest changed")
+		}
+		dir := filepath.Join(archives, id)
+		journalOK(t, os.MkdirAll(dir, 0700))
+		journalOK(t, os.WriteFile(filepath.Join(dir, base+".manifest.json"), raw, 0600))
+		journalOK(t, os.WriteFile(filepath.Join(dir, base+".manifest.sig"), sig, 0600))
+		journalOK(t, os.WriteFile(filepath.Join(dir, m.Archive.Name), read(a.Archive), 0600))
+		idx.Entries = append(idx.Entries, upgradeReleasePin{id, m.Version, m.KeyID})
+	}
+	slices.SortFunc(idx.Entries, func(a, b upgradeReleasePin) int { return strings.Compare(a.ManifestSHA256, b.ManifestSHA256) })
+	raw := upgradeJSON(t, idx)
+	path := filepath.Join(root, "catalog.json")
+	journalOK(t, os.WriteFile(path, raw, 0600))
+	file, err := os.Open(path)
+	journalOK(t, err)
+	defer file.Close()
+	s.Initial = f.initial
+	source, err := s.withReleaseCatalog(t.Context(), file, hash(raw), archives, keys, issuer)
+	journalOK(t, err)
+	return source, upgradeReleasePin{f.b.ManifestSHA256, f.e.Manifest.Version, f.e.Manifest.KeyID}
+}
+
+type lockedCatalogFixture struct {
+	j     *upgradeJournalFixture
+	f     *upgradeFixture
+	s     upgradeCurrentSource
+	pin   upgradeReleasePin
+	prior upgradeIssuerHead
+	rows  []string
+	w     upgradeIssuerWitness
+	raw   []byte
+	reads *int
+}
+
+func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
+	t.Helper()
+	j := newUpgradeJournal(t, 0)
+	root := j.data.Name()
+	journalOK(t, os.Chmod(root, 0700))
+	var st unix.Stat_t
+	journalOK(t, unix.Fstat(int(j.data.Fd()), &st))
+	f := newUpgradeFixture(t)
+	p := &f.e.Installed
+	p.Config.Installer.DataDir, p.Snapshot.DataDir = root, root
+	p.Snapshot.DataDevice, p.Snapshot.DataInode = uint64(st.Dev), st.Ino
+	p.NodeConfig.SHA256 = hash(upgradeNodeSource(t, *p, f.a.NodeID))
+	p.HelperPreflight.SHA256 = hash(upgradeJSON(t, p.Config.Installer))
+	*p = sealFixture(*p)
+	f.e.Host = p.Snapshot
+	f.e.Host.ObservedAt = f.now
+	f.b.FromPlanSHA256 = p.Digest
+	inventory, inventoryKey, err := ed25519.GenerateKey(nil)
+	journalOK(t, err)
+	issuer, issuerKey, err := ed25519.GenerateKey(nil)
+	journalOK(t, err)
+	reply := upgradeCurrentReply{Proofs: []string{}}
+	node := f.a.NodeID
+	s, pin := upgradeReviewCatalog(t, f, fixtureUpgradeSource(inventory, inventoryKey, node, &reply), issuer)
+	install := f.b.FromReceiptSHA256
+	intent := installIntentBytes(*p)
+	journalOK(t, os.WriteFile(root+"/service-install/intent.json", intent, 0600))
+	journalOK(t, os.WriteFile(root+"/service-install/complete.json", []byte(f.initial.Completion), 0600))
+	snap := upgradeSnapshot{1, node, hash(intent), install, install}
+	prior := initialUpgradeIssuerHead(node, install)
+	current := upgradeIssuerStatement{node, install, hash(f.e.RuntimeTrust), 0, prior.SHA256}
+	responder := upgradeIssuerResponder{prior: current, trust: string(f.e.RuntimeTrust), key: [32]byte(issuer), journal: [32]byte(inventory), publishers: [][32]byte{[32]byte(s.Releases[pin.ManifestSHA256].Key)}}
+	var rows []string
+	appendGrant := func(raw []byte) {
+		current.Count++
+		row := upgradeIssuerEntry{current.Count, current.Head, strings.Repeat("c", 32), hash(raw), raw}
+		encoded := string(upgradeJSON(t, row))
+		rows = append(rows, encoded)
+		current.Head = hash([]byte(encoded))
+	}
+	used := upgradeConsumption{}
+	var receiptPath string
+	if name != "initial" {
+		// The rolled-back attempt still consumes its grant, although the
+		// next proposal targets the same release from the same installed plan.
+		appendGrant(f.sign(t))
+		reply.Proofs = append(reply.Proofs, string(upgradeJSON(t, upgradeHistoricalProof{f.e, f.now})))
+		records := upgradeRecords(t, f, upgradeReplayFixture().Attempts[0])
+		dir := filepath.Join(root, "service-upgrade", "0001-"+hash([]byte(records["plan.json"])))
+		journalOK(t, os.MkdirAll(dir, 0700))
+		for file, b := range records {
+			journalOK(t, os.WriteFile(filepath.Join(dir, file), []byte(b), 0600))
+		}
+		receiptPath = filepath.Join(dir, "receipt.json")
+		snap.HeadSHA256 = hash([]byte(records["receipt.json"]))
+		f.e.HeadReceiptSHA256, f.b.FromReceiptSHA256 = snap.HeadSHA256, snap.HeadSHA256
+		used[f.b.AuthorizationSHA256] = f.a.ID
+		if name != "omitted consumption" {
+			f.e.Consumed = used
+		}
+		f.a.ID = strings.Repeat("d", 32)
+		f.now = f.now.Add(time.Second)
+		f.e.Host.ObservedAt = f.now
+	}
+	reply.Envelope = string(signUpgradeSnapshot(t, inventoryKey, snap))
+	raw := f.sign(t)
+	if name != "missing issuance" {
+		appendGrant(raw)
+	}
+	reads := 0
+	responder.checkpoint = fixtureIssuerCheckpoint(t, current)
+	responder.observe = func(context.Context) (upgradeIssuerObservation, error) {
+		reads++
+		if other, err := lockData(root); err == nil {
+			other.Close()
+			t.Fatal("missing installer lock")
+		}
+		switch {
+		case name == "archive drift" && reads == 1:
+			journalOK(t, os.WriteFile(s.Releases[pin.ManifestSHA256].Archive, []byte("changed"), 0600))
+		case name == "rollback receipt drift" && reads == 4:
+			// Identical content under a replacement inode must still refuse.
+			b, err := os.ReadFile(receiptPath)
+			journalOK(t, err)
+			journalOK(t, os.WriteFile(receiptPath+".new", b, 0600))
+			journalOK(t, os.Rename(receiptPath+".new", receiptPath))
+		case name == "late pending" && reads == 4:
+			journalOK(t, os.WriteFile(j.pending, nil, 0600))
+		}
+		return upgradeIssuerObservation{current, rows, used}, nil
+	}
+	responder.sign = func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(issuerKey, b), nil }
+	w := upgradeIssuerWitness{Key: issuer, Fetch: responder.reply}
+	return lockedCatalogFixture{j, f, s, pin, prior, rows, w, raw, &reads}
+}
+
+func TestUpgradeCatalogLockedReview(t *testing.T) {
+	for _, name := range []string{"initial", "after rollback", "changed approval", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newLockedCatalogFixture(t, name)
+			j, f, s, pin, prior, rows, w, raw := fixture.j, fixture.f, fixture.s, fixture.pin, fixture.prior, fixture.rows, fixture.w, fixture.raw
+			root, node := j.data.Name(), f.a.NodeID
+			probes := 0
+			before, err := scanUpgradeJournal(j.data, nil)
+			journalOK(t, err)
+			journalOK(t, j.data.Close())
+			next, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), upgradeAcknowledgements{}, func() time.Time { return f.now })
+			journalOK(t, err)
+			reviewed := hash([]byte(nextUpgradeFixture(t, f).Plan))
+			if name == "changed approval" {
+				reviewed = hash(nil)
+			}
+			observe := func(context.Context) (upgradeGenesisObservation, error) {
+				probes++
+				if *fixture.reads != 2 {
+					t.Fatal("probe outside challenges")
+				}
+				return upgradeGenesisObservation{NodeID: node, RuntimeTrustSHA256: hash(f.e.RuntimeTrust), CertificateExpires: f.e.CertificateExpires, Host: f.e.Host, Helper: hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: f.e.Generation, SHA256: f.e.Generation.SHA256()}}, nil
+			}
+			err = w.checkLockedNext(t.Context(), root, s, prior, rows, next, reviewed, observe)
+			wantReads, wantProbes := 4, 1
+			switch name {
+			case "initial", "after rollback":
+				journalOK(t, err)
+			default:
+				if err != ErrRecoveryRequired {
+					t.Fatal("accepted inconsistent review", err)
+				}
+				switch name {
+				case "changed approval":
+					wantReads, wantProbes = 0, 0
+				case "archive drift":
+					wantReads, wantProbes = 2, 0
+				case "omitted consumption", "missing issuance":
+					wantReads = 2
+				}
+			}
+			if *fixture.reads != wantReads || probes != wantProbes {
+				t.Fatalf("challenge reads %d, probes %d", *fixture.reads, probes)
+			}
+			data, err := lockData(root)
+			journalOK(t, err)
+			defer data.Close()
+			if name != "late pending" && name != "rollback receipt drift" {
+				after, err := scanUpgradeJournal(data, nil)
+				journalOK(t, err)
+				if !reflect.DeepEqual(before, after) {
+					t.Fatal("review changed journal")
+				}
+			}
+		})
+	}
+}

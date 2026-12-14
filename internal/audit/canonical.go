@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"time"
@@ -95,13 +97,20 @@ func Hash(r Row, prev []byte) []byte {
 // CanonicalJSON returns the RFC 8785 (JCS) form of a JSON document. Numbers
 // must be integers within ±2^53; schema 1 writes no other number.
 func CanonicalJSON(raw []byte) ([]byte, error) {
+	// Reject duplicate names and malformed Unicode before encoding/json
+	// can merge object members or replace invalid strings with U+FFFD.
+	if !jsontext.Value(raw).IsValid() {
+		return nil, errors.New("audit: invalid JSON")
+	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	var v any
 	if err := d.Decode(&v); err != nil {
 		return nil, err
 	}
-	if _, err := d.Token(); err == nil {
+	// Only EOF after optional JSON whitespace ends the document. A syntax
+	// error here must not authenticate just the valid prefix.
+	if _, err := d.Token(); err != io.EOF {
 		return nil, errors.New("audit: trailing JSON")
 	}
 	var b bytes.Buffer

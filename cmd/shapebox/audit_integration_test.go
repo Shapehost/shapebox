@@ -79,16 +79,32 @@ func TestAuditVerifyCommandPostgreSQL(t *testing.T) {
 	if err = os.WriteFile(file, []byte(u.String()+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	saved := filepath.Join(t.TempDir(), "receipt.json")
 	verify := func(args ...string) (map[string]json.RawMessage, error) {
 		var out bytes.Buffer
 		e := run(append([]string{"audit", "verify", "--database-url-file", file}, args...), &out)
 		var got map[string]json.RawMessage
 		if out.Len() > 0 {
+			if je := os.WriteFile(saved, out.Bytes(), 0600); je != nil {
+				t.Fatal(je)
+			}
 			if je := json.Unmarshal(out.Bytes(), &got); je != nil {
 				t.Fatal(je)
 			}
 		}
 		return got, e
+	}
+	checkFile := func(digest string, wantExit int) {
+		t.Helper()
+		var out bytes.Buffer
+		e := run([]string{"audit", "verify-receipt", "--receipt", saved, "--sha256", digest}, &out)
+		if wantExit == 0 && e != nil || wantExit != 0 && (e == nil || commandFailure(e, io.Discard) != wantExit) {
+			t.Fatal("offline result", wantExit, e)
+		}
+		raw, err := os.ReadFile(saved)
+		if err != nil || wantExit == 1 && out.Len() != 0 || wantExit != 1 && !bytes.Equal(raw, out.Bytes()) {
+			t.Fatal("offline receipt output", err)
+		}
 	}
 	if _, e := verify(); e == nil || !strings.Contains(e.Error(), "--allow-writer") || commandFailure(e, io.Discard) != 1 {
 		t.Fatal("writer role accepted", e)
@@ -105,6 +121,7 @@ func TestAuditVerifyCommandPostgreSQL(t *testing.T) {
 	if string(got["receipt_sha256"]) != `"`+digest+`"` {
 		t.Fatal("receipt digest", string(got["receipt_sha256"]))
 	}
+	checkFile(digest, 0)
 	conn, e := db.Conn(ctx)
 	if e != nil {
 		t.Fatal(e)
@@ -122,6 +139,9 @@ func TestAuditVerifyCommandPostgreSQL(t *testing.T) {
 	if e = json.Unmarshal(got["receipt"], &receipt); e != nil || receipt.Result != audit.ResultFail || receipt.Failure == nil || receipt.Failure.Seq != 2 || receipt.Failure.Kind != audit.KindHashMismatch {
 		t.Fatalf("%s %v", got["receipt"], e)
 	}
+	checkFile(digest, 1)
+	failedDigest, _ := audit.Digest(receipt)
+	checkFile(failedDigest, 4)
 	if _, e = verify("--allow-writer", "--from-seq", "99"); e == nil || !strings.Contains(e.Error(), "beyond the audit chain head") || commandFailure(e, io.Discard) != 1 {
 		t.Fatal("from-seq past the head", e)
 	}

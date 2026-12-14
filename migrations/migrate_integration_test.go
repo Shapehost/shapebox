@@ -121,7 +121,7 @@ func TestChecksumDriftAndUnknownFuture(t *testing.T) {
 			expected := ErrDrift
 			if future {
 				expected = ErrUnknownVersion
-				if _, err := db.ExecContext(ctx, "INSERT INTO schema_migrations(version,name,sha256) VALUES(99,'future',$1)", SHA256); err != nil {
+				if _, err := db.ExecContext(ctx, "INSERT INTO schema_migrations(version,name,sha256) VALUES($1,'future',$2)", Version+1, SHA256); err != nil {
 					t.Fatal(err)
 				}
 			} else {

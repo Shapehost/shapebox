@@ -79,9 +79,21 @@ func TestHelperPollDeltas(t *testing.T) {
 		`shapebox_node_helper_launches_total{path="start",outcome="success"} 2`,
 		`shapebox_node_helper_launches_total{path="resume",outcome="failure"} 2`,
 	)
-	// A decrease from the same helper is not a valid sequence: nothing counted.
+	// A stale reply must not rewind the baseline. Repeating the last good
+	// reply after it must not double count launches or histogram observations.
 	m.observeHelper(helperReply(t0, 41, a), nil)
-	mustContain(t, scrapeNode(t, m), `shapebox_node_helper_launches_total{path="start",outcome="success"} 2`)
+	stale := scrapeNode(t, m)
+	m.observeHelper(helperReply(t0, 42, b), nil)
+	mustContain(t, scrapeNode(t, m),
+		`shapebox_node_helper_launches_total{path="start",outcome="success"} 2`,
+		`shapebox_node_helper_launch_stage_failures_total{path="resume",stage="guest_ready"} 2`,
+		`shapebox_node_helper_launch_stage_seconds_count{path="start",stage="guest_ready"} 2`,
+		`shapebox_node_helper_launch_stage_seconds_sum{path="start",stage="guest_ready"} 102`,
+		"shapebox_node_helper_open_fds 42", "shapebox_node_helper_process_metrics_up 1")
+	mustContain(t, stale, "shapebox_node_helper_process_metrics_up 0",
+		"shapebox_node_helper_open_fds NaN", "shapebox_node_helper_max_fds NaN",
+		"shapebox_node_helper_goroutines NaN",
+		`shapebox_node_helper_launches_total{path="start",outcome="success"} 2`)
 	// A restarted helper: every count is new.
 	var c hostruntime.LaunchStageSnapshot
 	c.Launches[0][2] = 1

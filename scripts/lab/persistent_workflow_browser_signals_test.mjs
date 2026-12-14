@@ -11,7 +11,6 @@ const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const adapter=read('./persistent_workflow_browser.mjs');
 const assets=read('../../internal/httpapi/assets.go');
 const page=assets.slice(assets.indexOf('const page = `'),assets.indexOf('`',assets.indexOf('const page = `')+14));
-const renderMachines=assets.slice(assets.indexOf('function renderMachines(){'),assets.indexOf('\n',assets.indexOf('function renderMachines(){')));
 const terminalUI=read('../../internal/httpapi/terminal_ui.js'),desktopUI=read('../../internal/httpapi/desktop_ui.js'),fileUI=read('../../internal/httpapi/file_stream_ui.js');
 const code=adapter.split('\n').filter(l=>!l.trimStart().startsWith('//')).join('\n');
 
@@ -25,6 +24,12 @@ test('every element id the adapter selects exists in the dashboard page',()=>{
 });
 
 test('machine row buttons match the dashboard labels and viewer restriction',()=>{
+ // The renderer can take default arguments. Isolate its declaration up to
+ // the next top-level function so neighboring buttons cannot satisfy the test.
+ const declarations=[...assets.matchAll(/^function renderMachines\([\s\S]*?(?=\n(?:async )?function )/gm)];
+ assert.equal(declarations.length,1,'cannot isolate dashboard machine renderer');
+ const renderMachines=declarations[0][0];
+ new vm.Script('('+renderMachines+')'); // Require one complete function expression.
  const names=[...code.matchAll(/getByRole\('button',\{name:([^}]+?),exact:true\}/g)].flatMap(m=>[...m[1].matchAll(/'([^']+)'/g)].map(x=>x[1])).filter(n=>!['view'].includes(n));
  assert.deepEqual([...new Set(names)].sort(),['Control desktop','Terminal','View desktop','Workspace files']);
  for(const n of names)assert(renderMachines.includes(`'${n}'`)||renderMachines.includes(`"${n}"`),'row lacks button '+n);

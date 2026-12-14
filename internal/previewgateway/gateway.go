@@ -158,7 +158,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.bootstrap(w, r, host)
 		return
 	}
-	if r.Header.Get("Sec-Fetch-Dest") == "serviceworker" || r.Header.Get("Service-Worker") != "" {
+	dest := r.Header.Values("Sec-Fetch-Dest")
+	if len(dest) > 1 || (len(dest) == 1 && dest[0] == "serviceworker") || len(r.Header.Values("Service-Worker")) != 0 {
 		http.Error(w, "preview service workers disabled", 403)
 		return
 	}
@@ -166,15 +167,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid preview request", 405)
 		return
 	}
-	if len(r.Header.Values("Origin")) > 1 {
-		http.Error(w, "preview origin refused", 403)
-		return
-	}
-	if len(r.Header.Get("Origin")) > 0 && r.Header.Get("Origin") != origin {
-		http.Error(w, "preview origin refused", 403)
-		return
-	}
-	if site := r.Header.Get("Sec-Fetch-Site"); (site != "" && site != "same-origin" && site != "none") || (site == "" && r.Header.Get("Origin") != origin) {
+	// Origin and Sec-Fetch-Site each carry one value. A present empty
+	// field or conflicting duplicates cannot establish a trusted origin.
+	origins, sites := r.Header.Values("Origin"), r.Header.Values("Sec-Fetch-Site")
+	if len(origins) > 1 || (len(origins) == 1 && origins[0] != origin) ||
+		len(sites) > 1 || (len(sites) == 1 && sites[0] != "same-origin" && sites[0] != "none") ||
+		(len(sites) == 0 && len(origins) == 0) {
 		http.Error(w, "preview origin refused", 403)
 		return
 	}

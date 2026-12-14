@@ -38,18 +38,17 @@ import (
 // metricResidueTokens are the agents_cloud_ tokens that are not metrics: the
 // lab hosts' disposable database that the lab tools require (the tests and
 // CI use shapebox_test since rename slice R10; TestTestEnvNamesAreShapebox
-// lists the lab files), the lab DR drill's restore target, the deny probe
-// table a fixed finding's register row quotes, the lab drills' nftables
+// lists the lab files), the deny probe table a fixed finding's register
+// row quotes, the lab drills' nftables
 // tables and a lab Terraform variable. The operator database names and
 // roles, the product's deny probe table and the backup textfile are
 // shapebox_* since the on-host rename (R8). Each must still occur, so the
 // list shrinks when those slices rename them.
 var metricResidueTokens = map[string]bool{
-	"agents_cloud_test":     true,
-	"agents_cloud_restored": true,
-	"agents_cloud_probe":    true,
-	"agents_cloud_drill":    true,
-	"agents_cloud_enabled":  true,
+	"agents_cloud_test":    true,
+	"agents_cloud_probe":   true,
+	"agents_cloud_drill":   true,
+	"agents_cloud_enabled": true,
 }
 
 // metricResidueSkipped are the files that keep the old names on purpose.
@@ -87,7 +86,7 @@ type repoText struct{ path, text string }
 func readRepoTexts(t *testing.T) []repoText {
 	t.Helper()
 	var out []repoText
-	err := filepath.WalkDir(repoRoot, func(p string, e fs.DirEntry, err error) error {
+	err := walkRepo(repoRoot, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

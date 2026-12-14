@@ -1,0 +1,79 @@
+# Android fork writes and viewer continuity, 14 December 2026
+
+The [managed driver](../../internal/androidacceptance/m604.go) used to read
+the same generation on both sides of a fork. A simulated fork that shared
+the source's writable app data passed. The driver now checks the copy,
+writes once to the fork and reads the original after cold restart.
+
+## Expected fixture readings
+
+Each cell gives the generation and check byte in decimal for a settled
+`ok` screen. The fork tap occurs with the source stopped. The driver keeps
+the original expectation independently of the fork's readback.
+
+| Proposed fixture | Source written | Fork copied | Fork after tap | Source restarted |
+| --- | --- | --- | --- | --- |
+| Kotlin | 1 / 32 | 1 / 32 | 2 / 231 | 1 / 32 |
+| Java with x86_64 JNI | 1 / 220 | 1 / 220 | 2 / 115 | 1 / 220 |
+
+The [fixture tests](../../internal/androidacceptance/m604_test.go) cover
+missing writes and shared data for both packages, including teardown.
+They also cover a lost screenshot of each fork write. The ARM-only fixture
+continues to require a typed refusal and absence from the package list.
+
+## Capacity after a cleanup failure
+
+Separate simulated fork and snapshot deletion failures let the source
+restart before teardown. The driver now checks for pending cleanup
+before requesting a cold start. In both tests the failed run skips
+restart and checkpoint cycles, and teardown removes the leftovers.
+A successful start admission now appears as `M6-01.start` in the report.
+
+## Input and display
+
+A simulated swipe that changed the tap counter used to pass both the graphics
+profile and concurrent viewer checks. Both now require the established button
+digest alongside the expected swipe colour. A [blank-frame case](../../internal/androidacceptance/driver_test.go)
+previously settled after three reads despite a blank second frame. The driver
+now waits until the third and fourth frames agree.
+
+## Local verification
+
+```sh
+go test -p 1 -count=1 ./internal/androidacceptance ./cmd/android-acceptance ./internal/androidops
+go vet -p 1 ./internal/androidacceptance ./cmd/android-acceptance ./internal/androidops
+```
+
+These checks use simulated apps and viewers. The [managed runbook](../runbooks/android-managed-acceptance.md)
+still requires owner approval of the sample set, dedicated capacity and a
+reviewed guest for L15. No device, guest or reservation was used. A clean
+restart does not establish crash durability.
+
+## Resume operations and final cleanup
+
+The first regression run reproduced six cases that received cleanup
+credit. A synthetic observer omitted the newest resumed runtime. A
+subprocess observer returned one comma-joined string for two operations.
+Four otherwise passing 100-cycle reports lacked the operation list, the
+last operation, the checkpoint cleanup assertion or the leak assertion.
+
+The [driver](../../internal/androidacceptance/driver.go) now records each
+verified resume's current operation ID. It hands a copy of the requested
+operations to the observer and checks the returned version, verb and
+ordered operation list before crediting clean results. The
+[external observer](../../internal/androidacceptance/observer.go) also
+checks individual list entries. The driver preserves the requested list
+even if a test observer changes its copy.
+
+The [final consistency check](../../internal/androidacceptance/cycle_completion.go)
+requires every resumed runtime in order, rejects duplicate or empty scan
+entries, and requires checkpoint retirement followed by a clean scan
+after the last cycle. The [100-cycle regressions](../../internal/androidacceptance/cycle_completion_test.go)
+include missing middle and last scans, repeated and reordered resumes,
+a premature teardown entry and a scan placed before retirement. The
+[subprocess regression](../../internal/androidacceptance/components_test.go)
+uses a local fixture that prints fixed JSON.
+
+The local Go test and vet commands above used Go 1.27.3 on macOS ARM64.
+These checks used synthetic data. They establish the driver's evidence
+requirements. The managed-node scan and Android lifecycle remain L15 work.

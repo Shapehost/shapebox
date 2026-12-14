@@ -187,7 +187,7 @@ func TestCandidateGenerationCaptureIncludesConfiguredShape(t *testing.T) {
 	shape := candidateShape()
 	p.RuntimeProfile = &shape
 	p.RuntimeProfileSHA256 = shape.SHA256()
-	g, e := observeHostGenerationWithCgroups(context.Background(), p, func(context.Context, Profile) (uint64, uint64, error) { return 10, 20, nil })
+	g, e := generationForBindingTest(t, p, func(context.Context, Profile) (uint64, uint64, error) { return 10, 20, nil })
 	if e != nil || !g.ValidRuntimeProfile() || g.EffectiveRuntimeProfile() != shape || g.RuntimeProfileSHA256 != shape.SHA256() {
 		t.Fatal(g, e)
 	}

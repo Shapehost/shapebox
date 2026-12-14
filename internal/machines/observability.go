@@ -438,7 +438,10 @@ func (s *Store) OperationStepSamples(ctx context.Context, cursor StepCursor, lim
 		if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()-make_interval(secs=>$1)`, StepSettle.Seconds()).Scan(&at); e != nil {
 			return nil, cursor, e
 		}
-		return nil, StepCursor{At: at}, tx.Commit()
+		if e = tx.Commit(); e != nil {
+			return nil, cursor, e
+		}
+		return nil, StepCursor{At: at}, nil
 	}
 	rows, e := tx.QueryContext(ctx, `SELECT t.created_at,t.operation_id,t.transition_key,o.action,t.target_status,COALESCE(p.target_status,'pending'),
  EXTRACT(EPOCH FROM t.created_at-COALESCE(p.created_at,o.created_at))::float8,EXTRACT(EPOCH FROM t.created_at-o.created_at)::float8
@@ -486,7 +489,10 @@ func (s *Store) OperationStepSamples(ctx context.Context, cursor StepCursor, lim
 	if e = rows.Close(); e != nil {
 		return nil, cursor, e
 	}
-	return out, next, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return nil, cursor, e
+	}
+	return out, next, nil
 }
 
 // ObservabilitySnapshot reads aggregate counts in one read-only repeatable-read
@@ -495,28 +501,28 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
 	var out ObservabilityCounts
 	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	defer tx.Rollback()
 	ops := map[[2]string]int64{}
 	rows, e := tx.QueryContext(ctx, `SELECT action,status,count(*) FROM operations GROUP BY action,status LIMIT 4096`)
 	if e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	for rows.Next() {
 		var action, status string
 		var n int64
 		if e = rows.Scan(&action, &status, &n); e != nil {
 			rows.Close()
-			return out, e
+			return ObservabilityCounts{}, e
 		}
 		ops[[2]string{OperationType(action), boundedEnum(status, OperationStatuses)}] += n
 	}
 	if e = rows.Close(); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if e = rows.Err(); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	for k, n := range ops {
 		out.Operations = append(out.Operations, OperationCount{Type: k[0], Status: k[1], Count: n})
@@ -528,22 +534,22 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
 	states := map[string]int64{}
 	rows, e = tx.QueryContext(ctx, `SELECT state,count(*) FROM node_inventory GROUP BY state LIMIT 64`)
 	if e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	for rows.Next() {
 		var state string
 		var n int64
 		if e = rows.Scan(&state, &n); e != nil {
 			rows.Close()
-			return out, e
+			return ObservabilityCounts{}, e
 		}
 		states[boundedEnum(state, NodeStates)] += n
 	}
 	if e = rows.Close(); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if e = rows.Err(); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	for _, st := range append(append([]string(nil), NodeStates...), "other") {
 		if n, ok := states[st]; ok || st != "other" {
@@ -555,60 +561,60 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
  COALESCE(sum(c.memory_mib) FILTER (WHERE NOT c.maintenance),0),
  COALESCE(sum(c.disk_mib) FILTER (WHERE NOT c.maintenance),0)
  FROM node_capacities c JOIN nodes n ON n.id=c.node_id WHERE n.state<>'Revoked' AND n.revoked_at IS NULL`).Scan(&out.MaintenanceNodes, &out.Allocatable.VCPUs, &out.Allocatable.MemoryMiB, &out.Allocatable.DiskMiB); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	reserved, e := usageWhere(ctx, tx, `TRUE`)
 	if e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	out.Reserved = Resources{VCPUs: reserved.VCPUs, MemoryMiB: reserved.MemoryMiB, DiskMiB: reserved.DiskMiB}
 	out.ReservedMachines = reserved.Machines
 	if e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(created_at)),0)::float8 FROM outbox_events WHERE delivered_at IS NULL`).Scan(&out.OutboxPending, &out.OutboxOldestPendingSeconds); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if out.Machines, e = countStates(ctx, tx, `SELECT observed_state,count(*) FROM machines GROUP BY observed_state LIMIT 64`, MachineStates); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if out.Checkpoints, e = countStates(ctx, tx, `SELECT state,count(*) FROM machine_checkpoints GROUP BY state LIMIT 64`, CheckpointStates); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if out.Snapshots, e = countStates(ctx, tx, `SELECT state,count(*) FROM disk_snapshots GROUP BY state LIMIT 64`, SnapshotStates); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	for _, h := range holdQueries {
 		c := HoldCount{Kind: h.kind}
 		if e = tx.QueryRowContext(ctx, h.query).Scan(&c.Count, &c.DiskMiB); e != nil {
-			return out, e
+			return ObservabilityCounts{}, e
 		}
 		out.Holds = append(out.Holds, c)
 	}
 	if out.Sessions, e = countStates(ctx, tx, `SELECT 'desktop',count(*) FROM desktop_sessions WHERE revoked_at IS NULL AND expires_at>clock_timestamp()
  UNION ALL SELECT 'preview',count(*) FROM preview_routes WHERE revoked_at IS NULL AND expires_at>clock_timestamp()
  UNION ALL SELECT 'file_transfer',count(*) FROM file_transfers WHERE attachment_expires_at>clock_timestamp()`, SessionKinds); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if out.PublicationTombstonesStranded, e = countStates(ctx, tx, `SELECT reason,count(*) FROM (SELECT `+s.strandedReasonSQL()+` AS reason FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.revoked_at IS NULL AND t.collected_at IS NULL) s WHERE reason IS NOT NULL GROUP BY reason LIMIT 64`, PublicationStrandedReasons); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM snapshot_publication_credential_holders h JOIN nodes n ON n.id=h.node_id WHERE `+rotationDueSQL).Scan(&out.PublicationCredentialRotationDue); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if out.PublicationRestoreTerminalFailuresRecent, e = countStates(ctx, tx, `SELECT terminal_class,count(*) FROM publication_restore_failures WHERE terminal_at>clock_timestamp()-make_interval(secs=>`+strconv.Itoa(int(ResumeFailureRecentWindow.Seconds()))+`) GROUP BY 1 LIMIT 64`, PublicationRestoreTerminalClasses); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(f.terminal_at)),0)::float8 FROM publication_restore_failures f JOIN publication_restore_aborts a ON a.operation_id=f.operation_id AND a.abort_operation_id=f.abort_operation_id WHERE f.terminal_at IS NOT NULL AND a.released_at IS NULL AND a.superseded_at IS NULL`).Scan(&out.PublicationRestoreTerminalUnreleased, &out.PublicationRestoreTerminalUnreleasedOldestSeconds); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if out.PublicationCancellationsRefused, e = countStates(ctx, tx, `SELECT r.reason,count(*) FROM snapshot_publication_cancellation_refusals r JOIN snapshot_publications p ON p.id=r.publication_id AND p.state='canceling' AND p.cancel_operation_id=r.cancel_operation_id JOIN snapshot_publication_cancellations c ON c.publication_id=r.publication_id AND c.drained_completion IS NULL GROUP BY r.reason LIMIT 64`, PublicationCancellationRefusalReasons); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if e = observeNodeHealth(ctx, tx, &out); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
 	if out.Tables, e = observeTableSizes(ctx, tx); e != nil {
-		return out, e
+		return ObservabilityCounts{}, e
 	}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 
 // revokedNodeHoldQueries count RevokedNodeHoldKinds on revoked nodes with the
@@ -745,7 +751,7 @@ func (s *Store) RecentOperations(ctx context.Context, limit int) ([]OperationSum
 	if e = rows.Err(); e != nil {
 		return nil, e
 	}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 
 // securityEpochCounts fills the REL-05 A3 floor and node counts. The reports group

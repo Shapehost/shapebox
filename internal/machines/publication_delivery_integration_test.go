@@ -90,10 +90,19 @@ func TestPublicationDispatchVerifiedReleaseRetainsRemoteCharge(t *testing.T) {
 		t.Fatal(e)
 	}
 	released := hostruntime.ExportStatus{Version: 1, Command: *c, CommandSHA256: c.SHA256(), State: "released", Decision: &v.Decision}
+	checkUnconfirmed := func(commit bool) {
+		t.Helper()
+		v, replay, err := unconfirmedRelease(t, ctx, s, commit).CompletePublicationRelease(ctx, cert, released)
+		if !errors.Is(err, errReleaseCommit) || replay || v.State != "" || v.ReleasedAt != nil {
+			t.Errorf("unconfirmed release: commit=%v state=%q err=%v", commit, v.State, err)
+		}
+	}
+	checkUnconfirmed(false)
 	final, replayed, e := s.CompletePublicationRelease(ctx, cert, released)
 	if e != nil || replayed || !final.ValidFor(*c) || final.State != "released" {
 		t.Fatal("released", final, e)
 	}
+	checkUnconfirmed(true) // The replay commit acknowledgement was lost.
 	if _, replayed, e = s.CompletePublicationRelease(ctx, cert, released); e != nil || !replayed {
 		t.Fatal("release replay", e)
 	}

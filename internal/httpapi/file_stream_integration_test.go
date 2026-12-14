@@ -13,6 +13,7 @@ import (
 	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/streamlimit"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,17 +23,42 @@ import (
 )
 
 func TestFileStreamHTTPRealAuthorityAndBinaryUploadCommit(t *testing.T) {
-	fileStreamHTTPUpload(t, false)
+	fileStreamHTTPTransfer(t, "commit")
 }
 
-// BRW-83: the guest definitively refused the publish (the name exists in the
-// workspace) and released the transfer. The tenant gets 409 conflict with
-// reason target_exists and the released transfer; a repeated commit gets the
-// same answer without another guest call.
+// BRW-83: the guest refuses publication because the target exists. The
+// tenant gets 409 target_exists and the released transfer. A repeated
+// commit gets the same answer without another guest call.
 func TestFileStreamHTTPCommitRefusedTargetExists(t *testing.T) {
-	fileStreamHTTPUpload(t, true)
+	fileStreamHTTPTransfer(t, "target_exists")
 }
-func fileStreamHTTPUpload(t *testing.T, refuse bool) {
+
+func TestFileStreamHTTPMembershipRemoval(t *testing.T) {
+	fileStreamHTTPTransfer(t, "membership")
+}
+
+func TestFileStreamHTTPDownloadMembershipRemoval(t *testing.T) {
+	fileStreamHTTPTransfer(t, "download_membership")
+}
+
+type stagedChunk struct {
+	bytes.Buffer
+	first chan struct{}
+}
+
+func (b *stagedChunk) Write(p []byte) (int, error) {
+	n, err := b.Buffer.Write(p)
+	if b.Len() == fs.MaxChunkBytes {
+		close(b.first)
+	}
+	return n, err
+}
+
+func fileStreamHTTPTransfer(t *testing.T, scenario string) {
+	refuse := scenario == "target_exists"
+	download := scenario == "download_membership"
+	data := bytes.Repeat([]byte("stream"), 1<<16)
+	guestDone := make(chan error, 1)
 	f, machine, _ := terminalRunningFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -60,6 +86,8 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 		t.Fatal(e)
 	}
 	defer node.CloseNow()
+	first := make(chan struct{})
+	interrupted := make(chan int, 1)
 	received := make(chan []byte, 1)
 	commits := make(chan struct{}, 8)
 	go func() {
@@ -81,6 +109,11 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 				h, _ := c.SHA256()
 				d := fs.Descriptor{Version: 2, TransferID: c.TransferID, CommandSHA256: h, Size: c.Size, ContentSHA256: c.ContentSHA256}
 				status := fs.Status{Command: c, State: "reserved", Descriptor: &d}
+				if download {
+					d.Size = int64(len(data))
+					d.ContentSHA256 = guestfile.ContentHash(data)
+					status.State = "prepared"
+				}
 				if o.Action == "commit" {
 					commits <- struct{}{}
 					dh, _ := d.SHA256()
@@ -103,8 +136,20 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 				entry.Ready <- server
 				go func() {
 					defer guest.Close()
-					var b bytes.Buffer
+					if download {
+						// Forward one complete chunk then stall before the terminal frame.
+						if err := fs.SendPayload(guest, bytes.NewReader(data[:fs.MaxChunkBytes]), *o.Descriptor); err != io.ErrUnexpectedEOF {
+							guestDone <- err
+							return
+						}
+						var b [1]byte
+						_, err := guest.Read(b[:])
+						guestDone <- err
+						return
+					}
+					b := stagedChunk{first: first}
 					if fs.ReceivePayload(&b, guest, *o.Descriptor) != nil {
+						interrupted <- b.Len()
 						return
 					}
 					received <- b.Bytes()
@@ -116,14 +161,21 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 			}
 		}
 	}()
+	token := f.token
+	var remove func()
+	if scenario == "membership" || download {
+		token, remove = gatewayMember(t, f, f.project, "operator")
+	}
 	path := "/v1/projects/" + f.project + "/machines/" + machine + "/file-transfers"
-	data := bytes.Repeat([]byte("stream"), 1<<16)
 	input := map[string]any{"key": "upload", "action": "put", "name": "large.bin", "size": len(data), "content_sha256": guestfile.ContentHash(data)}
+	if download {
+		input = map[string]any{"key": "download", "action": "get", "name": "large.bin", "max_bytes": len(data)}
+	}
 	body, _ := json.Marshal(input)
 	req, _ := http.NewRequest("POST", f.server.URL+path, bytes.NewReader(body))
 	req.Header.Set("Origin", f.server.URL)
 	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
+	req.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: token})
 	resp, e := http.DefaultClient.Do(req)
 	if e != nil {
 		t.Fatal(e)
@@ -135,17 +187,26 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 	var created struct {
 		Transfer machines.FileTransfer `json:"transfer"`
 	}
-	terminalPOST(t, f, path, f.token, string(body), 202, &created)
+	terminalPOST(t, f, path, token, string(body), 202, &created)
 	path += "/" + created.Transfer.ID
 	var r machines.FileTransfer
-	terminalPOST(t, f, path+"/prepare", f.token, `{}`, 200, &r)
-	if r.Phase != "allocated" || r.Command == nil || r.Descriptor == nil {
+	terminalPOST(t, f, path+"/prepare", token, `{}`, 200, &r)
+	expected := "allocated"
+	if download {
+		expected = "prepared"
+	}
+	if r.Phase != expected || r.Command == nil || r.Descriptor == nil {
 		t.Fatal("prepare", r.Phase)
 	}
-	terminalPOST(t, f, path+"/commit", f.token, `{}`, 409, nil)
+	if !download {
+		terminalPOST(t, f, path+"/commit", token, `{}`, 409, nil)
+	}
+	if remove != nil {
+		checkForeignGateway(t, f, path, "{}", "/stream", filestreamrelay.BrowserProtocol, "file_transfer_denied")
+	}
 	var ticket machines.FileTransferTicket
-	terminalPOST(t, f, path+"/tickets", f.token, `{}`, 201, &ticket)
-	browser, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/stream", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"shapebox-dev=" + f.token}}, Subprotocols: []string{filestreamrelay.BrowserProtocol}})
+	terminalPOST(t, f, path+"/tickets", token, `{}`, 201, &ticket)
+	browser, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/stream", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"shapebox-dev=" + token}}, Subprotocols: []string{filestreamrelay.BrowserProtocol}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -155,6 +216,56 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 	}
 	stream := filestreamrelay.Stream(ctx, browser)
 	stream.SetDeadline(time.Now().Add(10 * time.Second))
+	if download {
+		var expected bytes.Buffer
+		if err := fs.SendPayload(&expected, bytes.NewReader(data[:fs.MaxChunkBytes]), *r.Descriptor); err != io.ErrUnexpectedEOF {
+			t.Fatal("encode first chunk", err)
+		}
+		got := make([]byte, expected.Len())
+		if _, err := io.ReadFull(stream, got); err != nil || !bytes.Equal(got, expected.Bytes()) {
+			t.Fatal("download prefix", err)
+		}
+		checkIdleRevocation(t, f, browser, remove, path, token, "{}")
+		select {
+		case err := <-guestDone:
+			if err != io.EOF {
+				t.Fatal("guest stream still active", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("guest stream did not close")
+		}
+		terminalPOST(t, f, path+"/release", token, "{}", 403, nil)
+		cleanup, _, err := f.handler.machines.FileTransferCleanup(ctx)
+		if err != nil || cleanup.ID != r.ID || cleanup.Phase != "releasing" || cleanup.Receipt != nil {
+			t.Fatal("system cleanup", err)
+		}
+		return
+	}
+	if remove != nil {
+		// Send one complete frame without sending the payload terminator.
+		if err := fs.SendPayload(stream, bytes.NewReader(data[:fs.MaxChunkBytes]), *r.Descriptor); err != io.ErrUnexpectedEOF {
+			t.Fatalf("expected short input after first chunk, got %v", err)
+		}
+		select {
+		case <-first:
+		case <-ctx.Done():
+			t.Fatal("no chunk reached guest staging")
+		}
+		checkIdleRevocation(t, f, browser, remove, path, token, "{}")
+		select {
+		case n := <-interrupted:
+			if n != fs.MaxChunkBytes {
+				t.Fatal("unexpected staging length", n)
+			}
+		case <-ctx.Done():
+			t.Fatal("guest staging remained active")
+		}
+		terminalPOST(t, f, path+"/commit", token, "{}", 403, nil)
+		if len(received) != 0 || len(commits) != 0 {
+			t.Fatal("revoked upload completed or dispatched commit")
+		}
+		return
+	}
 	if e = fs.SendPayload(stream, bytes.NewReader(data), *r.Descriptor); e != nil {
 		t.Fatal(e)
 	}
@@ -177,7 +288,7 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 				Reason   string                `json:"reason"`
 				Transfer machines.FileTransfer `json:"transfer"`
 			}
-			terminalPOST(t, f, path+"/commit", f.token, `{}`, 409, &refused)
+			terminalPOST(t, f, path+"/commit", token, `{}`, 409, &refused)
 			x := refused.Transfer
 			if refused.Error != "conflict" || refused.Reason != "target_exists" || x.Phase != "released" || x.Receipt == nil || x.Receipt.Failure != fs.FailureTargetExists || x.Descriptor == nil || *x.Descriptor != *r.Descriptor {
 				t.Fatal("refused commit", i, refused.Error, refused.Reason, x.Phase)
@@ -192,7 +303,7 @@ func fileStreamHTTPUpload(t *testing.T, refuse bool) {
 		}
 		return
 	}
-	terminalPOST(t, f, path+"/commit", f.token, `{}`, 200, &r)
+	terminalPOST(t, f, path+"/commit", token, `{}`, 200, &r)
 	if r.Phase != "committed" || r.Receipt == nil {
 		t.Fatal("commit", r.Phase)
 	}

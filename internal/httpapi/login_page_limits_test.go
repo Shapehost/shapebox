@@ -22,11 +22,13 @@ var (
 	loginPageProbe = []string{"/v1/oidc/config", "/v1/session"}
 )
 
-// loginPagePaths returns every path a browser fetches to show the login form:
-// the page's own references, the module graph of its module scripts (resolved
-// as a browser does) and the two probes app.js sends. Each module body comes
-// from get, so every crawled module is served.
+// Keep the full graph, including lazy desktop modules, in the burst and
+// integration load tests. This is intentionally larger than a cold sign-in.
 func loginPagePaths(t testing.TB, get func(path string) (int, string)) []string {
+	return dashboardPaths(t, get, true)
+}
+
+func dashboardPaths(t testing.TB, get func(path string) (int, string), includeLazy bool) []string {
 	t.Helper()
 	seen := map[string]bool{"/": true, "/favicon.ico": true}
 	for _, m := range pageReference.FindAllStringSubmatch(page, -1) {
@@ -44,6 +46,9 @@ func loginPagePaths(t testing.TB, get func(path string) (int, string)) []string 
 			t.Fatalf("module %s: %d", p, code)
 		}
 		for _, m := range moduleImport.FindAllStringSubmatch(body, -1) {
+			if !includeLazy && strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(m[0], "import")), "(") {
+				continue
+			}
 			spec := m[1] + m[2]
 			if !strings.HasPrefix(spec, "/") {
 				spec = path.Join(path.Dir(p), spec)
@@ -116,7 +121,7 @@ func TestLoginPageAssetsCoverTheWholePageWithoutDatabase(t *testing.T) {
 			t.Errorf("one login page load (%d requests) exceeds the %s burst %.0f", len(paths), name, burst)
 		}
 	}
-	t.Logf("one login page load: %d requests", len(paths))
+	t.Logf("full dashboard graph including desktop: %d requests", len(paths))
 }
 
 // The class is defined by a list, not by the crawl: every listed path (also
@@ -375,4 +380,21 @@ func TestOIDCStartReserveThroughHandler(t *testing.T) {
 	if code := start("192.0.2.10:1"); code == 429 {
 		t.Fatal("known address refused the OIDC reserve")
 	}
+}
+
+func TestLoginPageDefersDesktopModules(t *testing.T) {
+	h, _, _ := limitedHandler(t, generousLimits(), loopbackConfig())
+	paths := dashboardPaths(t, func(p string) (int, string) {
+		w := serve(h, browserRequest("GET", p, "192.0.2.200:1", ""))
+		return w.Code, w.Body.String()
+	}, false)
+	for _, p := range paths {
+		if strings.HasPrefix(p, loginPageAssetPrefix) {
+			t.Errorf("sign-in fetched desktop module %s", p)
+		}
+	}
+	if float64(2*len(paths)) > config.DefaultRequestLimits().Client.Burst {
+		t.Fatalf("two cold sign-in pages exceed the default client burst: %d requests", 2*len(paths))
+	}
+	t.Logf("cold sign-in graph: %d requests", len(paths))
 }

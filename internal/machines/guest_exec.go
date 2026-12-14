@@ -238,7 +238,7 @@ func (s *Store) admitExec(ctx context.Context, actor, project, machine, key stri
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -294,7 +294,7 @@ func (s *Store) admitExec(ctx context.Context, actor, project, machine, key stri
 	}
 	// SEC-07: the exec row is pruned by exec retention; the event keeps who
 	// ran which command digest. Never argv, environment or output.
-	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "exec.start", audit.OutcomeAccepted).Target(project, machine).With("exec_id", identifier, "command_sha256", hash))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "exec.start", audit.OutcomeAccepted).Target(project, machine).With("exec_id", identifier, "command_sha256", hash)))
 }
 func (s *Store) GetExec(ctx context.Context, actor, project, machine, identifier string) (ExecRecord, error) {
 	var empty ExecRecord
@@ -316,7 +316,7 @@ func (s *Store) GetExec(ctx context.Context, actor, project, machine, identifier
 	if e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 func execNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate) (string, error) {
 	node, e := resolveNode(ctx, tx, leaf)
@@ -502,7 +502,7 @@ func (s *Store) AuthorizeExec(ctx context.Context, leaf *x509.Certificate, ident
 	if e != nil {
 		return empty, e
 	}
-	return grant, tx.Commit()
+	return confirmedResult(grant, tx.Commit())
 }
 func (s *Store) CompleteExec(ctx context.Context, leaf *x509.Certificate, c guestexec.Command, r guestexec.Result) (ExecCompletion, error) {
 	var empty ExecCompletion
@@ -544,10 +544,11 @@ func (s *Store) CompleteExec(ctx context.Context, leaf *x509.Certificate, c gues
 		if oldHash != resultHash {
 			return empty, ErrConflict
 		}
-		if e = json.Unmarshal(old, &empty); e != nil {
+		var receipt ExecCompletion
+		if e = json.Unmarshal(old, &receipt); e != nil {
 			return empty, e
 		}
-		return empty, tx.Commit()
+		return confirmedResult(receipt, tx.Commit())
 	}
 	receipt := ExecCompletion{c.ExecID, hash, resultHash, time.Now().UTC().Truncate(time.Microsecond)}
 	receiptJSON, _ := json.Marshal(receipt)
@@ -555,7 +556,7 @@ func (s *Store) CompleteExec(ctx context.Context, leaf *x509.Certificate, c gues
 	if e != nil {
 		return empty, e
 	}
-	return receipt, tx.Commit()
+	return confirmedResult(receipt, tx.Commit())
 }
 func (s *Store) PurgeExecPrivate(ctx context.Context, limit int) (int64, error) {
 	if limit < 1 || limit > 1024 {

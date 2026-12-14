@@ -3,6 +3,9 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -42,6 +45,10 @@ func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	ids := seedRecoveryBrowser(t, ctx, db, project, admin.User.ID)
+	if _, e := db.ExecContext(ctx, `UPDATE disk_snapshots SET manifest='{"error":"PRIVATE_PAYLOAD"}' WHERE id IN ($1,$2)`, ids["held_snapshot"], ids["stale_snapshot"]); e != nil {
+		t.Fatal(e)
+	}
 	server := httptest.NewUnstartedServer(nil)
 	origin := "https://" + server.Listener.Addr().String()
 	h, e := NewWithMachines(svc, config.Config{Listen: server.Listener.Addr().String(), ExternalOrigin: origin, DatabaseURLFile: "/unused", TLSCertFile: "/unused", TLSKeyFile: "/unused"}, nil, machines.NewStore(db))
@@ -66,12 +73,72 @@ func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
+		body, err := io.ReadAll(response.Body)
 		response.Body.Close()
+		if err != nil || bytes.Contains(body, []byte("PRIVATE_PAYLOAD")) || bytes.Contains(body, []byte("json:")) {
+			t.Fatal("recovery response exposed invalid data", err)
+		}
 		if response.StatusCode != test.status {
 			t.Fatal("project response", test.project, response.StatusCode, test.status)
 		}
 		if test.status == 200 && response.Header.Get("Cache-Control") != "no-store" {
 			t.Fatal("recovery response cacheable")
+		}
+		if test.status != 200 {
+			if bytes.Contains(body, []byte(ids["held_snapshot"])) {
+				t.Fatal("unauthorized recovery data")
+			}
+			continue
+		}
+		var view machines.SnapshotRecoveryView
+		if err := json.Unmarshal(body, &view); err != nil || len(view.Snapshots) != 4 || len(view.Publications) != 4 {
+			t.Fatal("incomplete recovery view", err)
+		}
+		items := map[string]machines.SnapshotRecoveryItem{}
+		for _, v := range view.Snapshots {
+			items[v.Snapshot.ID] = v
+		}
+		damaged, healthy := items[ids["held_snapshot"]], items[ids["ready_snapshot"]]
+		if !damaged.ManifestInvalid || damaged.Snapshot.Manifest != nil || damaged.Snapshot.ManifestSHA256 != "" || damaged.LocalAvailable || damaged.LocalReservedMiB != 256 || damaged.TransferReferences != 1 || damaged.Snapshot.ProjectID != project {
+			t.Fatal("bad damaged item")
+		}
+		for _, name := range []string{"restore", "publish", "delete"} {
+			if action := damaged.Actions[name]; action.Eligible || action.Reason == "" {
+				t.Error("bad recovery action", name)
+			}
+		}
+		if !healthy.LocalAvailable || healthy.ManifestInvalid || healthy.Snapshot.Manifest == nil || !healthy.Actions["delete"].Eligible {
+			t.Fatal("healthy item lost")
+		}
+	}
+
+	// Use a damaged row without a live reference. A reference would
+	// independently prevent delete even if the decoder failed open.
+	path := origin + "/v1/projects/" + project + "/snapshots/" + ids["stale_snapshot"]
+	for _, suffix := range []string{"", "/delete"} {
+		method := http.MethodGet
+		var payload io.Reader
+		if suffix != "" {
+			method = http.MethodPost
+			payload = bytes.NewBufferString(`{"key":"damaged-delete"}`)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, path+suffix, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: admin.SessionToken})
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", admin.CSRFToken)
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var result map[string]string
+		if err != nil || resp.StatusCode != http.StatusConflict || json.Unmarshal(body, &result) != nil || len(result) != 1 || result["error"] != "conflict" {
+			t.Fatal("unexpected authoritative response", method, resp.StatusCode, err)
 		}
 	}
 }

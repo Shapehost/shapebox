@@ -4,6 +4,7 @@ package machines
 
 import (
 	"errors"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"strings"
 	"testing"
@@ -11,7 +12,18 @@ import (
 )
 
 func TestCheckpointColdDisposalHoldsAndRaces(t *testing.T) {
+	testColdDisposalHoldsAndRaces(t, false)
+}
+
+func TestCheckpointColdDisposalCommitFailure(t *testing.T) {
+	testColdDisposalHoldsAndRaces(t, true)
+}
+
+func testColdDisposalHoldsAndRaces(t *testing.T, inject bool) {
 	for _, winner := range []bool{false, true} {
+		if winner && inject {
+			continue // No disposal completion when the cold launch wins.
+		}
 		t.Run(map[bool]string{false: "disposal_wins", true: "completed_cold_wins"}[winner], func(t *testing.T) {
 			s, db, ctx, cert, start, template := execStoreFixture(t)
 			peer, _, e := s.Create(ctx, "operator", execProject, "peer", template.ID)
@@ -75,10 +87,9 @@ func TestCheckpointColdDisposalHoldsAndRaces(t *testing.T) {
 			if _, _, e = s.DisposeCheckpointCold(ctx, "viewer", execProject, current.MachineID, "bad"); !errors.Is(e, ErrUnauthorized) {
 				t.Fatal("viewer", e)
 			}
-			disposed, _, e := s.DisposeCheckpointCold(ctx, "operator", execProject, current.MachineID, "dispose")
-			if e != nil {
-				t.Fatal(e)
-			}
+			disposed := coldTerminalAdmission(t, ctx, s, inject, "machine.checkpoint.cold-dispose", usageNow, func(store *Store) (CheckpointColdOperation, bool, error) {
+				return store.DisposeCheckpointCold(ctx, "operator", execProject, current.MachineID, "dispose")
+			})
 			if after := usageNow(); after != before {
 				t.Fatal("admission released holds", before, after)
 			}
@@ -89,9 +100,9 @@ func TestCheckpointColdDisposalHoldsAndRaces(t *testing.T) {
 			if _, e = s.AuthorizeCheckpointCold(ctx, cert, cold.OperationID, cold.Command.SHA256()); !errors.Is(e, ErrConflict) {
 				t.Fatal("cold grant after disposal", e)
 			}
-			if _, e = s.AuthorizeCheckpointColdDisposal(ctx, cert, cold.OperationID, disposed.DisposalCommand.SHA256()); e != nil {
-				t.Fatal("disposal grant", e)
-			}
+			coldTerminalGrant(t, ctx, s, inject, cold, executiongrant.CheckpointColdDisposalScope, disposed.DisposalCommand.SHA256(), disposed.DisposalCommand.OperationID, usageNow, func(store *Store) (executiongrant.Grant, error) {
+				return store.AuthorizeCheckpointColdDisposal(ctx, cert, cold.OperationID, disposed.DisposalCommand.SHA256())
+			})
 			qcold := *cold.Command.CheckpointColdRecovery
 			status := launched.Status
 			status.OperationID = cold.OperationID
@@ -122,8 +133,11 @@ func TestCheckpointColdDisposalHoldsAndRaces(t *testing.T) {
 			if _, _, e = s.CompleteCheckpointColdDisposal(ctx, cert, bad); e == nil {
 				t.Fatal("incomplete cleanup accepted")
 			}
-			if _, _, e = s.CompleteCheckpointColdDisposal(ctx, cert, proof); e != nil {
-				t.Fatal("dispose complete", e)
+			confirmed := checkpointReleaseCommit(t, ctx, s, inject, proof.Command.OperationID, func(store *Store) (CheckpointColdOperation, bool, error) {
+				return store.CompleteCheckpointColdDisposal(ctx, cert, proof)
+			})
+			if !sameCheckpointJSON(confirmed.DisposalReceipt, proof) {
+				t.Fatal("confirmed disposal receipt changed")
 			}
 			if _, replay, e = s.CompleteCheckpointColdDisposal(ctx, cert, proof); e != nil || !replay {
 				t.Fatal("dispose replay", e)

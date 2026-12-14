@@ -15,7 +15,7 @@ as root on lab02 and nowhere else.
 lab-create-kill trigger --lab-confirm "$RUN" --run-id "$RUN" \
   --machine-id "$MID" --product-uuid "$UUID" --boot-id "$BOOT" \
   --kill K5 --target helper --operation "$OP" \
-  --helper-config /etc/agents-cloud-services/helper.json [--timeout 5m]
+  --helper-config /etc/shapebox-services/helper.json [--timeout 5m]
 # node rows add: --node-state "$NODE_STATE"   (K1 also: --command "$CMD")
 ```
 
@@ -91,7 +91,7 @@ The receipt (`lw4-create-kill/v1`) holds:
 ```sh
 lab-create-kill absence --run-id "$RUN" --machine-id "$MID" --product-uuid "$UUID" --boot-id "$BOOT" \
   --operation "$OP" --owner "$OWN" --mode restricted_ipv4_egress \
-  --helper-config /etc/agents-cloud-services/helper.json \
+  --helper-config /etc/shapebox-services/helper.json \
   --c0 /root/lw4/c0.prom --metrics-url http://127.0.0.1:9464/metrics
 ```
 
@@ -109,22 +109,22 @@ The check reports 13 classes. Each class is `gone`, `created`,
 `not_applicable` (a network object that isolated mode never makes, observed
 absent) or `mixed`:
 
-- `route`;
-- `owner_workspace`;
+- `route` (owner, operation, network mode and prepared command digest must agree)
+- `owner_workspace`
 - `lifecycle_records` (any other `<OP>.*` name in `persistent/`, such as a
-  stop intent, is mixed);
-- `disks_and_jail`;
-- `ownership_records` (any other `<OP>.*` name in `persistent-ownership/`,
-  such as a containment record, is mixed);
-- `network_claim` (a complete `.released.json` counts as gone);
-- `netns`;
-- `host_veth`;
-- `nft_host`;
-- `netns_links` (`tap0` and `acpi…`);
-- `nft_netns` (both `inet` and `arp acpn_…`, #705);
-- `cgroup_and_vmm` (created means that every firecracker or jailer process
-  naming the operation is in the pinned cgroup leaf);
-- `cp_capacity` (equal to C0 is gone, above C0 is created).
+  stop intent, is mixed)
+- `disks_and_jail` (regular root and data disks at the prepared sizes)
+- `ownership_records` (validated prepared and launched records, matching
+  retained kernel intent if present, no receipt or extra record for a create)
+- `network_claim` (a complete `.released.json` counts as gone)
+- `netns`
+- `host_veth`
+- `nft_host`
+- `netns_links` (`tap0` and `acpi…`)
+- `nft_netns` (both `inet` and `arp acpn_…`, #705)
+- `cgroup_and_vmm` (one matching process alone in the leaf, with the recorded
+  boot ID, PID and start ticks)
+- `cp_capacity` (vCPU, memory and disk must each equal C0 for cleanup or each exceed C0 for creation).
 
 The verdict is one of three:
 

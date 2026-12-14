@@ -1,0 +1,12 @@
+desktop candidate-tdhycxMC candidate-IEfU8LvM
+identical root.ext4
+identical data.ext4
+identical packages.tsv
+identical apt-inputs.sha256
+  332 candidate-tdhycxMC/packages.tsv
+  264 candidate-tdhycxMC/apt-inputs.sha256
+  596 total
+/dev/vdb /data ext4 defaults 0 0
+root.ext4.normalization.json differing fields ['image_before_sha256']
+data.ext4.normalization.json differing fields ['image_before_sha256']
+build-manifest.json differing fields ['inputs']

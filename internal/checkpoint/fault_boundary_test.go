@@ -57,6 +57,18 @@ func faultStep(ctx context.Context, s *Store, m Manifest, step string) error {
 	id, pin := m.CheckpointID, m.SHA256()
 	var e error
 	switch step {
+	case "collect-relinquished":
+		o, err := s.Ownership(ctx, id, pin)
+		if err != nil {
+			return err
+		}
+		_, e = s.CollectRelinquished(ctx, id, releaseAuthority(o))
+	case "relinquish":
+		_, e = s.Relinquish(ctx, relinquishRequest(m))
+	case "begin-export":
+		e = s.BeginExportHold(ctx, fixtureExportHold(m))
+	case "release-export":
+		e = s.ReleaseExportHold(ctx, fixtureExportHold(m))
 	case "publish":
 		_, e = s.Publish(ctx, m, faultSources())
 	case "source-exit":
@@ -75,6 +87,16 @@ func faultStep(ctx context.Context, s *Store, m Manifest, step string) error {
 		_, e = s.Retire(ctx, id, pin)
 	case "collect":
 		_, e = s.Collect(ctx, id, pin)
+	case "unlaunched-retire", "retry-claim", "retry-running", "retry-exit", "retry-retire":
+		in := &dfInputs{m: m}
+		if step != "unlaunched-retire" {
+			prior, err := s.Ownership(ctx, id, pin)
+			if err != nil || len(prior.RetiredAttempts) != 1 {
+				return fmt.Errorf("missing predecessor retirement: %v", err)
+			}
+			in.bindTransition(prior)
+		}
+		_, e = dfStep(ctx, s, in, step)
 	default:
 		e = fmt.Errorf("unknown step %q", step)
 	}

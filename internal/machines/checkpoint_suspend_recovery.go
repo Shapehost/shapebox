@@ -162,31 +162,35 @@ func (s *Store) CheckpointSuspendRecoveryProbe(ctx context.Context, leaf *x509.C
 	case rec.probe != nil && rec.probe.ValidAt(now) && !observed:
 		probe = *rec.probe
 		if !sameCheckpointJSON(probe.Suspend, r.SuspendCommand) {
-			return probe, grant, ErrConflict
+			return hostruntime.SuspendRecoveryProbe{}, executiongrant.Grant{}, ErrConflict
 		}
 	case rec.observation != nil && now.Before(rec.observation.ObservedAt.Add(suspendRecoveryReprobeAfter)):
 		// An abortable observation stands; it is not due for another probe.
-		return probe, grant, ErrConflict
+		return hostruntime.SuspendRecoveryProbe{}, executiongrant.Grant{}, ErrConflict
 	default:
 		challenge, e := id()
 		if e != nil {
-			return probe, grant, e
+			return hostruntime.SuspendRecoveryProbe{}, executiongrant.Grant{}, e
 		}
 		probe = hostruntime.SuspendRecoveryProbe{Version: 1, ChallengeID: challenge, Suspend: *r.SuspendCommand, IssuedAt: now, ExpiresAt: now.Add(hostruntime.SuspendRecoveryProbeWindow)}
 		if !probe.Valid() {
-			return probe, grant, ErrConflict
+			return hostruntime.SuspendRecoveryProbe{}, executiongrant.Grant{}, ErrConflict
 		}
 		raw, _ := json.Marshal(probe)
 		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET suspend_probe=$2 WHERE id=$1`, r.ID, string(raw)); e != nil {
-			return probe, grant, e
+			return hostruntime.SuspendRecoveryProbe{}, executiongrant.Grant{}, e
 		}
 	}
 	src := r.SuspendCommand.Source
 	grant, e = s.signer.SignCheckpoint(executiongrant.CheckpointSuspendRecoveryProbeScope, probe.SHA256(), r.NodeID, src.NodeGenerationSHA256, src.SuspendOperationID, now, probe.ExpiresAt)
 	if e != nil {
-		return probe, grant, e
+		return hostruntime.SuspendRecoveryProbe{}, executiongrant.Grant{}, e
 	}
-	return probe, grant, tx.Commit()
+	// Never deliver a challenge or its grant until the stored probe is confirmed.
+	if e = tx.Commit(); e != nil {
+		return hostruntime.SuspendRecoveryProbe{}, executiongrant.Grant{}, e
+	}
+	return probe, grant, nil
 }
 
 // ObserveCheckpointSuspendRecovery records the helper's observation of the
@@ -216,7 +220,7 @@ func (s *Store) ObserveCheckpointSuspendRecovery(ctx context.Context, leaf *x509
 		return zero, false, e
 	}
 	if rec.observation != nil && sameCheckpointJSON(*rec.observation, input) {
-		return *rec.observation, true, tx.Commit()
+		return confirmedRelease(*rec.observation, true, tx.Commit())
 	}
 	m, e := checkpointSuspendRecoveryCurrent(ctx, tx, r)
 	if e != nil {
@@ -243,7 +247,7 @@ func (s *Store) ObserveCheckpointSuspendRecovery(ctx context.Context, leaf *x509
 		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET suspend_observation=$2 WHERE id=$1`, r.ID, string(raw)); e != nil {
 			return zero, false, e
 		}
-		return input, false, tx.Commit()
+		return confirmedRelease(input, false, tx.Commit())
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET suspend_observation=$2,state='suspend_recovery_required' WHERE id=$1`, r.ID, string(raw)); e != nil {
 		return zero, false, e
@@ -260,7 +264,7 @@ func (s *Store) ObserveCheckpointSuspendRecovery(ctx context.Context, leaf *x509
 	if e = observationEvent(ctx, tx, m.CurrentOperationID, "machine.runtime_observed", m.ObservedRevision+1, summary); e != nil {
 		return zero, false, e
 	}
-	return input, false, tx.Commit()
+	return confirmedRelease(input, false, tx.Commit())
 }
 
 // CheckpointSuspendRecoveryRecord reads the full recorded probe and

@@ -1,0 +1,170 @@
+# Shapebox completion plan
+
+**14 December 2026 · Execution continues.** The installed disk test
+passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
+closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
+remain held. No release gate has closed. The next installation cannot
+proceed while [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check)
+lack the original evidence needed for safe teardown. Preserve the archives
+and keep lab01 off. [Lab02 returned to its original off state](execution.md#minimal-image-metadata-readback).
+The CI guest remained running and the gate reopened. No lab job or
+rental is active. The Linux window ends on 15 December at 16:36 UTC,
+including cleanup.
+
+## Capability status
+
+| Area | Verified scope | Outstanding acceptance |
+| --- | --- | --- |
+| Installation | [ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md) passed browser setup, dashboard-only renewal, recreation and session persistence. [Both image pairs](../../reports/desktop-rebuild-2026-12-14.md) reproduced byte for byte with the staged `5c2bfd537` guest agent. | Verify the selected release and both templates together in an installed workflow. Native AMD64 Compose and a fresh installation remain open. |
+| Sign-in and previews | [Local sign-in and mobile recovery](../../reports/s39-dashboard-suite-2026-12-14.md) passed with synthetic accounts. [Local preview TLS](../../reports/s21-preview-root-rotation-2026-12-14.md) covered overlapping roots. | Each deployment chooses its own login, dashboard and preview settings. Public previews need a separate browser site and trusted TLS. Provider MFA is unverified. |
+| Machine lifecycle | [Placement, retries and cleanup](execution.md#browser-suite-and-history-checks) tested against disposable PostgreSQL. [CLI watch survived a control-plane restart](../../reports/s42-machine-replay-2026-12-14.md#local-control-plane-restart-and-cli-precision) with a synthetic operation. [Reboot checks](../../reports/reboot-readiness-2026-12-13.md) include cross-boot restart refusal. | [Installed launch cancellation and serial evidence](../../reports/m2-lifecycle-review-2026-12-14.md), physical cleanup and a qualified second host. |
+| Desktop, terminal and files | [Desktop retry timing](../../reports/s20-desktop-busy-2026-12-14.md), [browser lifecycle](../../reports/s20-browser-lifecycle-2026-12-14.md) and [Linux file transfers](../../design/scoped-file-access.md#local-recheck-on-14-december-2026) passed in fixtures. | Installed real-guest workflows, active revocation and cleanup. Delegated file access stays disabled. |
+| Snapshots and recovery | [Firecracker snapshot interruption and resume](../../reports/firecracker-cut-2026-12-14.md) passed on lab02. [Local restore of 340,609 rows](../../reports/s32-sealed-history-2026-12-14.md), [schema 102](execution.md#source-collection-and-placement) and [snapshot replay checks](execution.md#independent-recovery-checks) passed. | Grant expiry, installed abort recovery, independent storage, source fencing, approved recovery targets and installed recovery. Remote suspend stays off until key management is ready. [Encrypt real guest memory before any upload](execution.md#remote-suspend-decision). |
+| Upgrade and release | [Schema 99 and 100 rehearsals](../../reports/upgrade-storage-2026-12-13.md) and [issuer retry tests](../../design/upgrade-issuer-storage.md) used disposable databases. | Independent current head, retained proofs, custody and human review. Live issuance and apply stay disabled. |
+| Monitoring and capacity | [Prometheus and Grafana](execution.md#administrator-sessions-lifecycle-reads-and-alerts) used synthetic series. [Per-tenant coverage](execution.md#sample-coverage-and-session-retries) checks shared steady time. | Owner receipt, capacity limits, representative measurements and uninterrupted 72-hour soak. |
+
+The owner [limited beta snapshot capture](../../design/snapshot-portability.md#capture-and-restore-boundaries)
+to both disks together on the source host after a clean stop. Live capture,
+running memory and application-consistency guarantees are excluded.
+The [offline XFS check](../../reports/release-n-lw8-disk-2026-12-13.md#offline-xfs-clone-proof)
+and [dedicated browser rehearsal](../../reports/s20-browser-lifecycle-2026-12-14.md#dedicated-browser-rehearsal)
+used disposable local VMs. Both were removed. The [broker crash](../../reports/m3-terminal-desktop-review-2026-12-14.md#pending-write-and-broker-exit)
+overlapped a pending write. Installed browser and terminal drills remain open.
+
+The [beta policy](execution.md#beta-policy-and-lab-evidence) covers the latest
+beta only. Operators receive 30 days’ notice of planned Linux or Firecracker
+support withdrawals and immediate notice of urgent security changes.
+Each deployment controls its own external key manager, separate
+from storage. No beta release or Linux pair is qualified yet.
+
+The latest [locally staged build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
+is `1072f7adf`. Its signing key was disposable. It has not been installed. The [execution log](execution.md#batch-four) separates
+the earlier 20-cycle failure, subsequent recovery and independent rerun.
+Check the [capacity review](../../reports/release-n-capacity-2026-12-13.md)
+and [profile sequence](../../reports/release-n-profile-sequence-2026-12-13.md)
+before scheduling another host action.
+
+## What completion means
+
+The target is every required criterion in the [implementation tracker](../../implementation-tracker.md), with all eight milestone gates reviewed in order. Track public production readiness separately. An accepted beta exception stays visible and must be reassessed for wider release. No percentage based on code volume, merged changes or closed findings can substitute for a gate.
+
+An application built on Shapebox has a separate acceptance process. The [server integration proposal](integrations.md) covers reusable interfaces for independent consumers. Keep the standalone installation fully usable with these interfaces disabled. Record consumer compatibility by version, deployment profile and tested capability. A passing consumer test cannot close a milestone on its own.
+
+The planning baseline is local commit `b2451d8c31d976fb1fc10512e52e651671520a81` on `codex/lab-qualification-1213`, seven commits beyond the locally recorded main revision `eb20ab604`. The branch was unpublished at handoff. The [R8 snapshot retest](../../reports/r8-fresh-install-drill-2026-12-13.md#snapshot-retest) used `6205d6492`. The later [installed disk campaign](../../reports/release-n-lw8-disk-2026-12-13.md#inputs) used `185d6fd5f`. The coordinator refreshed main at execution start.
+
+| Measure | Current state | Completion test |
+|---|---|---|
+| Required tasks | 50 total, 5 done, 42 in progress, 3 TODO | Require reviewed evidence for every criterion. [M1-01](../../reports/m1-component-review-2026-12-14.md) and [M4-05](../../reports/s22-snapshot-browser-2026-12-14.md#source-disk-size-and-retention) join the bounded M0-03, M0-06 and M5-04 results. |
+| Milestone gates | 0 of 8 formally closed | Named review, precise candidate, evidence, residual risks and decision for each gate |
+| Findings requiring action | 119 open, 50 needing lab proof, 1 proposed exception | Every row has an explicit supported disposition. No confirmed blocker remains unresolved. |
+| Other findings | 475 fixed and 55 accepted risks | Verify affected fixes and confirm that each exception still applies to the target release. |
+| December findings | INS-46 open, SNP-59 and SNP-60 need lab proof | Verify teardown and reinstall, queue recovery and restore admission on the installed candidate |
+
+The [G0 review](../../reports/g0-gap-review-2026-12-14.md) maps all twelve
+M0 tasks to their evidence and outstanding decisions. It recommends
+holding the gate. The human reviewer still needs the two-host report.
+
+## Dispatch package
+
+| File | How the coordinator uses it |
+|---|---|
+| [Assignment queue](assignments.csv) | 43 source and preparation roles, 21 installed evidence roles, 8 gate reviewers. Filter on prerequisites and available resources. Populate assignee, scope, base and result only after authorization. |
+| [Integration queue](integrations.csv) | 13 proposed roles for optional integrations. Use their [briefs](integrations.md) and the original handoff. Keep these separate from formal milestone counts. |
+| [Delegation briefs](delegation.md) | Copy the common handoff plus the card matching the assignment ID. Each card defines scope, expected work and observable results. |
+| [Milestone ledger](milestones.csv) | One row per required task with the original acceptance text, primary owner, collaborators, lab routes and gate reviewer. |
+| [Findings ledger](findings.csv) | 697 original IDs and three added during execution with severity and status, primary owner, lab routes and review lead. Register anchors resolve relative to this directory. Use the register for current status. The ledger preserves baseline status and links subsequent evidence. |
+
+The [ledger check](../../../internal/docscheck/completion_test.go) checks assignment references and register coverage. A verified assignment covers only the work in its result column. The [findings register](../../security/findings-register.md), tracker and [owner decisions](../../decisions-brief.md) remain authoritative. A mapped ID is a responsibility to investigate and verify. It does not declare the original diagnosis current. Preserve historic evidence, link superseding results and do not silently change the denominator.
+
+## Initial dispatch sequence
+
+The coordinator recorded the [initial reconciliation](execution.md#batch-one). Before a new batch, check the candidate revision, concurrent work and changes to the register. Preserve unrelated local files.
+
+This session has **four concurrent slots**. The coordinator occupies one, leaving three subagents at a time. The 72 standalone roles and 13 proposed integration roles run in successive waves. Independent reviewers take over available slots as writers finish.
+
+The table below is the standalone sequence. For a joint integration effort, keep S01 first, start [X01](integrations.md#x01) in the second slot and give the third slot to the consumer contract owner. Bring S02, S11 and S03 into the next available slots. Use the standalone sequence when integration work is out of scope.
+
+| Initial slot | First assignment | Next handoff | Reason to prioritize |
+|---|---|---|---|
+| 1 | [S01 deleted snapshot evidence](delegation.md#s01) | S04 drain and attribution | Removes the concrete blocker to safe teardown after real snapshot use |
+| 2 | [S02 current release builder](delegation.md#s02) | S05 installer, then S09 provenance | Enables repeatable lab qualification without relying on legacy tooling |
+| 3 | [S03 upgrade authority](delegation.md#s03) | S07 compatibility or S39 infrastructure while S08 waits | Establishes the missing upgrade contract and gets host requirements to the owner early |
+
+Refill a slot as soon as it frees up. Pick the earliest eligible row by candidate order, skipping blocked or conflicting paths. Raise S41 and S43 immediately if decisions are delaying other work. If the deployment later allows more concurrent agents, start independent S06, S07, S11, S13, S15, S16, S23, S25, S30, S32, S33, S34, S36, S37, S38, S39 and S41 as capacity permits. Count available memory, disk, database and CI capacity before expanding. A review or investigation can fill a free slot while a heavy suite runs.
+
+### Coordination rules
+
+- Give each writer an explicit file list. Two agents may share a package only with non-overlapping edits and agreed interfaces. S04 and S08 serialize service installation edits. S13, S25, S26 and S28 coordinate runtime state changes. S14, S22, S24 and S36 share schema review. S20 and S42 divide UI fixtures and product code.
+- The coordinator allocates migration numbers, generated outputs and shared CLI entrypoints. Only the coordinator writes final tracker and register changes. An implementation agent proposes the exact update and supporting evidence.
+- In a shared checkout, review one change at a time and stage only the intended paths. Use prepared isolated checkouts for separate PRs when authorized. Never replace another agent's uncommitted changes.
+- Add a fresh reviewer for each material change, especially ownership, recovery, storage, permissions, upgrade and migrations. An implementation author cannot approve their own result. Assign a new review instance even if the same expertise is needed again.
+- Give one operator exclusive control of a mutable lab target. Other agents may analyze sanitized evidence, review changes or prepare fixtures. Keep unrelated CI workloads and VMs outside the allocation.
+- Mark a row planned, held, assigned, in review, verified or blocked. A blocked item needs the observed reason, owner, next admissible action and evidence needed to resume. Never turn a blocked row into a pass.
+
+## Execution phases
+
+| Phase | Work that can overlap | Evidence required to advance |
+|---|---|---|
+| 0 · Reconcile | Candidate review, evidence inventory, owner and capacity requests | Baseline, ownership and discrepancy list agreed. Confirm actual availability before booking hardware. |
+| 1 · Remove source blockers | S01–S10, S39, S41 and readiness design for the other teams | Current verified release path, typed teardown evidence design, upgrade boundaries, recovery and rollback matrix, host admission sheet |
+| 2 · Build and test | S11–S38, S40, S42 and S43 as dependencies clear | Small reviewed changes, failure tests, complete migration checks, scoped acceptance fixtures and resource estimates |
+| 3 · Freeze a candidate | Coordinator reviews integrated changes and affected contracts. Independent teams prepare reports and fixtures. | One immutable release, verified artifacts and image pins, reviewed plan, authorized target, explicit success and stop conditions for the next window |
+| 4 · Qualify | Run the approved sequence below. Work on unrelated fixes can continue on a different revision. | Each run has a signed-off scope, exact build identity, failed attempts, redacted results and cleanup. Rerun affected evidence after candidate changes. |
+| 5 · Decide | G0–G7 can draft gap reviews concurrently. Formal sign-off follows the dependency order. | Individual gate recommendations, human security decision, current risk ledger, recovery objectives and measured capacity |
+| 6 · Wider release | S43 tracks conditions outside capped beta. | Separate release decision for each target audience. Public deployment requires its own authorization. |
+
+### December findings
+
+- **[INS-46](../../security/findings-register.md#ins-46)** remains open. The [December refusal](../../reports/r8-fresh-install-drill-2026-12-13.md#final-cleanup-and-open-finding) led to a [mixed teardown fixture](execution.md#mixed-teardown) and [ownership checks](execution.md#teardown-scope). L14 still needs an authenticated inventory, plan, check, apply, receipt verification and reinstall with all history retained.
+- **[SNP-59](../../security/findings-register.md#snp-59) and [SNP-60](../../security/findings-register.md#snp-60)** need installed evidence. The [queue and restore tests](execution.md#snapshots) cover independent progress and a missing immutable initramfs. L02 and L09 must verify the relevant installed paths. The original 47 repeated calls remain unexplained.
+
+### Proposed blocker routing
+
+Of the 170 actionable findings, 9 have proposed blocker severity, 38 high, 89 medium and 34 low. The original 11 proposed blockers include SEC-03 under a beta exception and REL-01 marked fixed. Revalidate both at release review. Prioritize actual unresolved risk, using the full register descriptions.
+
+| Proposed blockers still requiring action | Primary work | Proof or decision |
+|---|---|---|
+| SEC-01 | S41 and G7 | Named human threat-model review and decision. The owner previously selected self-review. Record that limitation. |
+| SEC-02, SEC-25 | S15 and L06 | Real guest network boundaries and measured limits |
+| REL-02 | S09 | Evidence of approved signing custody and independent verification. Disposable signing proves the tooling only. |
+| INS-01 | S03 and S08 | Installed interruption, rollback and compatible upgrade evidence |
+| BRW-16 | S20, S11 and L03 | Installed project isolation and active revocation |
+| OPS-01, OPS-02 | S35, S34, L07, L11 and L18 | Representative measurements and a complete 72-hour soak |
+| OPS-19 | S32 and L12 | Restore into a separate installation with artifacts and keys and demonstrate a working guest |
+
+## Lab sequence and external dependencies
+
+Use the [window plan](../../lab-evidence-plan.md), [current hardware assessment](../../reports/lab-feasibility-2026-12-13.md) and each card's runbook. The older plan predates the December M5 completion and several owner decisions. Carry those decisions forward. Verify any still-required cleanup receipts before reuse. Do not replay old commands or stale release pins.
+
+**Group A dependencies.** The empty-host L08D run and cleanup finished. Preserve its evidence. After the L01 teardown hold is resolved, recheck the LW1 build and all host prerequisites. The dependency order is L01 → L02 → L03 → L04 → L05 → L06 → L07 → L08N → L09 → L10 → L11 → L12 → L13 → L14. L08N needs a separate reviewed empty-host slot after L07 and S29. The launcher cannot share installation A. Preserve the independent witness, separate diagnostic and campaign identities, and fresh capacity checks. Schedule L01H after L01 in isolation and requalify any changed installation. L14 ends the installation. Preserve the existing LW4 exclusions. Split work across windows only at runbook-supported safe boundaries with an inventory and restart check.
+
+**Independent groups.** L15 needs capacity for managed Android. L16 remains held under the owner's keep-off instruction for lab01. L17 needs the preview domain and approved external endpoint. L18 and L18R require two independent hosts. These groups can overlap group A only on independent resources. Reusing the same host, witness, database, network or storage requires a fresh conflict check. Move hardware and DNS requests ahead of code completion so their lead times overlap.
+
+| Input for installed qualification | Impact and proposed handling |
+|---|---|
+| New Linux windows and equipment | The dual-boot parent is shared. Confirm power, time, resource reserve, current jobs and target ownership. Preserve unrelated VMs. The previous window does not carry over. |
+| Sustained test slots | Earlier estimates allow 1–2 days per cycle run and about 3.5 days for smoke, review, 72 hours of uninterrupted load and reporting. Reserve cleanup time separately. Never splice shorter tests into a full soak. |
+| Android capacity | Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
+| Second compute host | Confirm an independent physical failure domain, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
+| Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
+| Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |
+| Release and governance | Confirm measured D-06 objectives, remaining legal retention decision, branch protection evidence and human security review. Track egress and encryption requirements before wider release. |
+
+**Time planning.** Use actual throughput after the first two review batches for forecasts. Re-estimate when candidate or hardware changes. Do not set a completion date until an independent host, Android capacity and uninterrupted testing windows are available. Use the runbook durations as preliminary estimates.
+
+## Verification and closeout
+
+1. **Per change** — record exact revision, changed files, failing case before the change, focused tests and regression results, expected refusals, skipped cases and residual limits. Check gofmt, both Go vet configurations, relevant race and integration tests and applicable Node or Python tests. Run host-runtime source and path guards on their prescribed Linux environment.
+2. **Integrated candidate** — use a clean tracked export, current migration paths and the repository CI matrix. Check documentation links, citations and register counts. Require named tests to have run. Compare independently built release artifacts and validate signatures, notices, SBOMs and guest pins. Document any difference in tested and shipped bytes.
+3. **Per lab run** — capture environment fingerprint, time bounds, workload, observed assertions, failures, metrics, identity checks and before/after inventories. Stop on lost ownership, unsafe resource pressure, unexplained data loss, conflicting workloads or insufficient cleanup time. Preserve evidence and report partial results separately. Never publish keys, tickets, private host details or raw session logs.
+4. **Per gate** — review the [milestone sign-off template](../../implementation-tracker.md#milestone-sign-off-template) against linked evidence. M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7. Group outcomes as risk qualification, useful Linux MVP, internal alpha and multi-tenant beta. The formal sequence does not prevent preparation in later areas.
+5. **Status report** — report reviewed tasks out of 50, passed gates out of eight, unresolved findings by severity, installed windows passed or blocked, active risks, next three assignments and exact owner inputs needed. Keep the original three bounded completions distinct from any expanded claims.
+
+### Evidence that should be reused
+
+- [Fresh install, reboot, revocation, snapshot retest and cleanup](../../reports/r8-fresh-install-drill-2026-12-13.md)
+- [Local control-plane recovery and CA rotation](../../reports/current-dr-2026-12-13.md)
+- [Chromium fixtures](../../reports/current-browser-2026-12-13.md) and [ARM64 Compose](../../reports/current-compose-2026-12-13.md)
+- [M3 offline readback](../../runbooks/m3-05-offline-snapshot-readback.md) and [M5 completed same-boot track](../../decisions-brief.md#m5-track-status-refreshed-6-dec)
+
+Reuse only the demonstrated scope. The local tests do not establish production trust, device capacity, installed off-host recovery or independent failure-domain behavior.

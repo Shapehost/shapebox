@@ -105,7 +105,7 @@ func runSystemctl(ctx context.Context, action string, units ...string) error {
 	return e
 }
 func sameHost(p Plan, s installer.Snapshot) bool {
-	return s.Status == "PreflightPassed" && s.DataDir == p.Snapshot.DataDir && installer.CompareDataIdentity(p.Snapshot.DataIdentity(), s.DataIdentity()) == ""
+	return s.PreflightPassed() && s.DataDir == p.Snapshot.DataDir && installer.CompareDataIdentity(p.Snapshot.DataIdentity(), s.DataIdentity()) == ""
 }
 func Apply(ctx context.Context, p Plan) (Result, error) {
 	var result Result
@@ -202,6 +202,13 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	files, e := inputs(ctx, p)
 	if e != nil {
 		return result, e
+	}
+	// A failure before the credential writes must also release their contents.
+	// Retain only the small private buffers in defers, never the agent binary.
+	for _, f := range files {
+		if f.ticket {
+			defer clear(f.data)
+		}
 	}
 	if e = mkdirOwned(journal, 0700); e != nil {
 		return result, e
@@ -356,6 +363,19 @@ type inputFile struct {
 	ticket bool
 }
 
+func enrollmentTicketInput(ticket []byte) inputFile {
+	return inputFile{configRoot + "/ticket", ticket, 0600, true}
+}
+
+// write consumes the installer-owned secret buffer as soon as the exclusive
+// write returns. The receipt only needs metadata for these files.
+func (f inputFile) write() error {
+	if f.ticket {
+		defer clear(f.data)
+	}
+	return exclusive(f.path, f.data, f.mode)
+}
+
 // writeInstalledFiles writes every input exclusively and records it for the
 // receipt. With a retirement policy it then reads the policy back from the
 // installed helper.json, before any unit is verified or started.
@@ -365,7 +385,7 @@ func writeInstalledFiles(ctx context.Context, p Plan, files []inputFile) (comple
 		if e := ctx.Err(); e != nil {
 			return done, e
 		}
-		if e := exclusive(f.path, f.data, f.mode); e != nil {
+		if e := f.write(); e != nil {
 			return done, e
 		}
 		r, e := recordPath(f.path, f.mode, f.ticket)
@@ -505,7 +525,7 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 		cfg, _ := json.Marshal(networkConfig{1, p.Config.Installer.DataDir, p.Digest})
 		files = append(files, inputFile{networkConfigPath, cfg, 0600, false}, inputFile{unitPath(networkUnitName), []byte(p.Forwarding.Unit), 0644, false})
 	}
-	return append(files, inputFile{configRoot + "/node.json", node, 0600, false}, inputFile{configRoot + "/ticket", ticket, 0600, true}, inputFile{configRoot + "/helper.json", helperConfigBytes(p), 0600, false}, inputFile{unitPath(nodeUnitName), []byte(p.NodeUnit), 0644, false}, inputFile{unitPath(helperUnitName), []byte(p.HelperUnit), 0644, false}), nil
+	return append(files, inputFile{configRoot + "/node.json", node, 0600, false}, enrollmentTicketInput(ticket), inputFile{configRoot + "/helper.json", helperConfigBytes(p), 0600, false}, inputFile{unitPath(nodeUnitName), []byte(p.NodeUnit), 0644, false}, inputFile{unitPath(helperUnitName), []byte(p.HelperUnit), 0644, false}), nil
 }
 
 func installationUnits(p Plan) []string {

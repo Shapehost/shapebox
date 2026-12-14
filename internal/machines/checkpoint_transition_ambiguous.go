@@ -98,7 +98,7 @@ func (s *Store) requestTransitionAmbiguous(ctx context.Context, actor, project, 
 		if e != nil {
 			return zero, false, e
 		}
-		return out, true, tx.Commit()
+		return confirmedRelease(out, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, false, err
@@ -168,7 +168,7 @@ func (s *Store) requestTransitionAmbiguous(ctx context.Context, actor, project, 
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, command); err != nil {
 		return zero, false, err
 	}
-	return TransitionAmbiguousOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-ambiguous", project, machine, operation))
+	return confirmedRelease(TransitionAmbiguousOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-ambiguous", project, machine, operation)))
 }
 
 // Historical launch authority must be cryptographically valid and match the

@@ -129,6 +129,10 @@ func expectedFile(p Plan, path string) (uint32, string) {
 			b, _ := json.Marshal(networkConfig{1, p.Config.Installer.DataDir, p.Digest})
 			return 0600, hash(b)
 		}
+	case publicationCAPath:
+		if p.Publication != nil && p.Publication.CA != nil {
+			return 0600, p.Publication.CA.SHA256
+		}
 	case configRoot + "/publication-backend.json":
 		if p.Publication != nil {
 			return 0600, hash(generatedPublicationBackend(p.Publication))

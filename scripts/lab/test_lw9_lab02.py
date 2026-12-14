@@ -749,6 +749,7 @@ class Kill(StoreFixture):
         self.proof_code = '2'
         self.watch = threading.Thread(target=self.kernel_and_systemd, daemon=True)
         self.watch.start()
+        self.addCleanup(self.watch.join)
         self.addCleanup(self.stop.set)
 
     def save_unit(self):
@@ -760,10 +761,18 @@ class Kill(StoreFixture):
         seen, killed_at = 0, None
         while not self.stop.is_set():
             f = (self.cg / 'cgroup.freeze').read_text().strip()
+            # The fake control file is a regular file. Its writer can be
+            # between truncate and write, which is not a thaw request.
+            if f not in ('0', '1'):
+                self.stop.wait(0.005)
+                continue
             want = 'populated 1\nfrozen %s\n' % ('1' if f == '1' else '0')
             if (self.cg / 'cgroup.events').read_text() != want and not getattr(self, 'freeze_stuck', False):
                 self.freeze_log.append((time.monotonic(), f))
-                (self.cg / 'cgroup.events').write_text(want)
+                # Readers must see one complete kernel-style snapshot.
+                tmp = self.cg / 'cgroup.events.tmp'
+                tmp.write_text(want)
+                tmp.replace(self.cg / 'cgroup.events')
             p = self.fake / 'kills.log'
             kills = [k.split(':')[0] for k in p.read_text().split()] if p.exists() else []
             if len(kills) > seen:
@@ -792,12 +801,12 @@ class Kill(StoreFixture):
         for i in range(n):
             self.s3.put_object('%s/projects/%s/chunks/raw/%064x' % (PREFIX, PROJECT, i + 1), b'chunk')
 
-    def kill(self, code, wait='10', **kw):
+    def kill(self, code, wait='10', replacements=(), **kw):
         v = self.values(NODE_STATE=str(self.state), WAIT_S=wait, LAB_CONFIRM='--lab-confirm=a7:%s:%s' % (PUB, RUN), **kw)
         fake_kill = FAKE_KILL
         real = ('def kill_main(pid):\n    fd = os.pidfd_open(pid)\n    try:\n        signal.pidfd_send_signal(fd, signal.SIGKILL)\n'
                 '    finally:\n        os.close(fd)\n')
-        return self.result(self.run_payload('lw9-upload-kill.sh', v, replace=[(real, fake_kill)]), code)
+        return self.result(self.run_payload('lw9-upload-kill.sh', v, replace=[(real, fake_kill), *replacements]), code)
 
     def kills(self):
         p = self.fake / 'kills.log'
@@ -823,26 +832,39 @@ class Kill(StoreFixture):
     def test_waits_for_prepared_and_a_chunk(self):
         self.chunk()  # a chunk alone (journal absent, then not prepared) is not mid-upload
 
-        def later():
-            time.sleep(1.0)
-            self.journal(prepared=False)
-            time.sleep(0.6)
-            self.journal()
-        threading.Thread(target=later, daemon=True).start()
-        d = self.kill(0)
-        self.assertEqual((d['verdict'], d['attempts']), ('killed', 1))
-        self.assertGreater(d['polls'], 5)
+        # Advance the real journal file by poll number. A slow subprocess
+        # start must not consume either of the two waiting phases.
+        path = self.state / 'publications' / (PUB + '.json')
+        self.journal(prepared=False)
+        path.rename(str(path) + '.intent')
+        self.journal()
+        path.rename(str(path) + '.ready')
+        advance = """        polls += 1
+        if polls == 4:
+            os.replace(JOURNAL + '.intent', JOURNAL)
+        if polls == 7:
+            os.replace(JOURNAL + '.ready', JOURNAL)"""
+        d = self.kill(0, replacements=[('        polls += 1', advance)])
+        self.assertEqual((d['verdict'], d['attempts'], d['polls']), ('killed', 1, 7))
 
     def test_prepared_alone_is_not_mid_upload(self):
         self.journal()
 
-        def later():
-            time.sleep(1.0)
-            self.chunk(2)
-        threading.Thread(target=later, daemon=True).start()
+        # Return three empty listings before exposing chunks on the fourth
+        # poll. Starting the payload slowly must not shorten this sequence.
+        handle = self.s3.handle
+        listing = ('GET', 'list', '%s/projects/%s/chunks/' % (PREFIX, PROJECT))
+
+        def after_listing(*args):
+            response = handle(*args)
+            if self.s3.requests[-1] == listing and self.s3.requests.count(listing) == 3:
+                self.chunk(2)
+            return response
+
+        self.s3.handle = after_listing
         d = self.kill(0)
         self.assertEqual((d['verdict'], d['attempts'], d['chunks_before_freeze']), ('killed', 1, 2))
-        self.assertGreater(d['polls'], 3)
+        self.assertEqual(d['polls'], 4)
 
     def test_missed_when_the_upload_already_passed(self):
         self.journal(result=True)
@@ -978,24 +1000,35 @@ def save():
     json.dump(cp, open(p, 'w'))
 if action == 'publication-retention':
     t = cp.get('tombstone')
+    if sc.get('invalid_json'):
+        sys.stdout.buffer.write(b'PRIVATE_MARKER\xff')
+        sys.exit(0)
     if t is not None:
+        t.setdefault('project_id', flags['--project'])
+        t.setdefault('operation_id', 'b'*32)
+        t.setdefault('grace_until', '2020-12-01T09:00:00.123456789+00:00')
         t['reads'] = t.get('reads', 0) + 1
         if sc.get('collect_after') is not None and t.get('releasable') and t['reads'] >= sc['collect_after']:
+            t.setdefault('collection_started_at', '2026-12-01T09:59:00Z')
             t['collected_at'] = '2026-12-01T10:00:00Z'
             t.pop('deferred_reason', None)
     out = {'tombstone': t}
 elif action == 'publication-restore':
     if cp.get('tombstone') and not sc.get('r2_admitted'):
         if sc.get('r2_adds_machine'):
-            cp['machines'].append({'id': 'mx', 'observed_state': 'pending'})
+            cp['machines'].append(dict(cp['machines'][0], id='a' * 32))
+        if sc.get('swap'):
+            cp['machines'][0]['id'] = 'b' * 32
         save(); sys.stderr.write('API request rejected: %s\n' % sc.get('r2_error', 'conflict')); sys.exit(1)
-    m = {'id': 'm%d' % (len(cp['machines']) + 1), 'observed_state': 'pending', 'desired_state': 'running'}
+    m = {'id': '%032x' % (len(cp['machines']) + 1), 'project_id': flags['--project'], 'observed_state': 'pending', 'desired_state': 'running'}
+    m.update(operation_id='d'*32, current_operation_id=sc.get('current_op', 'd'*32))
     cp['machines'].append(m)
     out = {'machine': m, 'replayed': False}
 elif action == 'publication-delete':
     if sc.get('finish_before_delete'):
         cp['machines'][0]['observed_state'] = 'running'
-    cp['tombstone'] = {'publication_id': flags['--publication'], 'grace_until': '2026-12-01T09:00:00Z', 'collection_attempts': 0}
+    cp['tombstone'] = {'publication_id': flags['--publication'], 'project_id': flags['--project'], 'grace_until': '2020-12-01T09:00:00.123456789+00:00', 'collection_attempts': 0}
+    cp['tombstone']['operation_id'] = 'b'*32
     if sc.get('deferred'):
         cp['tombstone']['deferred_reason'] = 'restore_reference'
     if sc.get('releasable'):
@@ -1005,15 +1038,35 @@ elif action == 'machines':
     cp['machine_reads'] = cp.get('machine_reads', 0) + 1
     if sc.get('running_after') is not None and cp['machine_reads'] >= sc['running_after']:
         cp['machines'][0]['observed_state'] = 'running'
+    assert flags['--view'] == 'all' and '--limit' not in flags and '--after' not in flags
     out = {'machines': cp['machines']}
+    if sc.get('partial') == cp['machine_reads']:
+        out['next_after'] = 'PRIVATE_MARKER'
+    if sc.get('duplicate'):
+        out['machines'] += out['machines']
+    if sc.get('wrong_project'):
+        out['machines'][0]['project_id'] = 'PRIVATE_MARKER'
+    if sc.get('bad_state'):
+        out['machines'][0]['observed_state'] = 'PRIVATE_MARKER'
+elif action == 'snapshot-recovery':
+    assert a[-1] == '--json'
+    row = dict(machine_id='%032x' % 1, operation_id='d'*32, publication_id=cp['tombstone']['publication_id'],
+               state='pending', reference_held=True, actions={'abort': {'eligible': True}})
+    row.update(sc.get('row', {}))
+    out = dict(project_id=sc.get('view_project', flags['--project']), restores=[row] * sc.get('copies', 1))
 elif action == 'publication-restore-abort':
     cp['tombstone']['releasable'] = True
-    out = {'abort': {'machine_id': flags['--machine'], 'state': 'aborting'}, 'replayed': False}
+    command = dict(machine_id=flags['--machine'], operation_id=sc.get('abort_op', 'd'*32),
+                   restore_project_id=flags['--project'], private='PRIVATE_MARKER',
+                   publication_restore={'publication_id': cp['tombstone']['publication_id']})
+    out = {'abort': {'state': 'requested', 'command': command}, 'replayed': False}
 else:
     sys.exit(9)
 if sc.get('bare') and isinstance(out, dict) and len(out) <= 2:
     out = list(out.values())[0]
 save()
+if isinstance(out, dict):
+    out['extra'] = 'PRIVATE_MARKER'
 print(json.dumps(out, indent=2))
 '''
 
@@ -1061,7 +1114,7 @@ class A8(unittest.TestCase):
         for k, x in (('RUN', 'lw9-x'), ('PUBLICATION', 'A' * 32), ('VARIANT', 'both'), ('PHASE', 'all'), ('WAIT_S', '29'),
                      ('WAIT_S', '3601'), ('LAB_CONFIRM', '--lab-confirm=a8:%s:%s' % (OTHER, RUN)), ('LAB_CONFIRM', None),
                      ('VMCTL', 'vmctl'), ('VMCTL', str(self.dir / 'missing')), ('EVIDENCE', str(self.dir / 'nope')),
-                     ('VMCTL_STATE', str(self.vmctl)), ('PROJECT', 'a b'), ('MACHINE', 'm1')):
+                     ('VMCTL_STATE', str(self.vmctl)), ('PROJECT', 'a b'), ('MACHINE', '%032x' % 1)):
             with self.assertRaises((ValueError, OSError), msg=(k, x)):
                 self.m.env(self.environ(**{k: x}))
         os.chmod(str(self.ev), 0o750)
@@ -1069,7 +1122,7 @@ class A8(unittest.TestCase):
             self.m.env(self.environ())
         os.chmod(str(self.ev), 0o700)
         with self.assertRaises(ValueError):
-            self.m.env(self.environ(PHASE='release', VARIANT='complete', MACHINE='m1'))
+            self.m.env(self.environ(PHASE='release', VARIANT='complete', MACHINE='%032x' % 1))
         with self.assertRaises(ValueError):
             self.m.env(self.environ(PHASE='release', VARIANT='held'))
         os.chmod(str(self.vmctl), 0o644)
@@ -1080,13 +1133,42 @@ class A8(unittest.TestCase):
         self.cp(running_after=4)
         d = self.drive()
         self.assertEqual((d['verdict'], d['exit']), ('pass', 0))
-        self.assertEqual(d['r1_machine'], 'm1')
+        self.assertEqual(d['r1_machine'], '%032x' % 1)
         self.assertEqual(d['r1_state_after_delete'], 'pending')
         self.assertEqual([c[0] for c in self.log()][:5], ['publication-retention', 'publication-restore', 'publication-delete', 'machines',
                                                          'publication-restore'])
         self.assertEqual([c[1] for c in self.log() if c[0] != 'machines' and c[1]], [RUN + '-a8-r1', RUN + '-a8-d1', RUN + '-a8-r2'])
         r2 = [c for c in d['calls'] if c['flags'].get('request') == RUN + '-a8-r2'][0]
-        self.assertIn('conflict', r2['stderr'])
+        self.assertEqual(r2['error'], 'conflict')
+        self.assertTrue(d['inventory_unchanged'])
+        self.assertEqual(d['version'], 2)
+        self.assertNotIn('PRIVATE_MARKER', json.dumps(d))
+
+    def test_inventory_must_be_complete_and_stable(self):
+        for scenario in ({'partial': 1}, {'partial': 2}, {'duplicate': True}, {'wrong_project': True}):
+            with self.subTest(scenario=scenario):
+                self.cp(**scenario)
+                d = self.drive()
+                self.assertEqual(d['verdict'], 'fail:machines_shape')
+                self.assertNotIn('PRIVATE_MARKER', json.dumps(d))
+        self.cp(swap=True)
+        d = self.drive()
+        self.assertFalse(d['inventory_unchanged'])
+        self.assertEqual(d['verdict'], 'fail:r2_added_machine')
+
+    def test_receipt_discards_untrusted_output(self):
+        for scenario, verdict in [({'invalid_json': True}, 'fail:publication-retention'),
+                                  ({'r2_error': 'conflict\nPRIVATE_MARKER'}, 'fail:r2_not_conflict'),
+                                  ({'bad_state': True}, 'fail:r1_unexpected_state'),
+                                  ({'tombstone': {'publication_id': PUB, 'collected_at': 'PRIVATE_MARKER'}}, 'fail:tombstone_time'),
+                                  ({'tombstone': {'publication_id': OTHER}}, 'fail:tombstone_shape')]:
+            with self.subTest(scenario=scenario):
+                self.cp(**scenario)
+                d = self.drive()
+                self.assertEqual(d['verdict'], verdict)
+                self.assertNotIn('PRIVATE_MARKER', json.dumps(d))
+        self.cp(r2_error='conflict (reason: operation_conflict)', running_after=3)
+        self.assertEqual(self.drive()['verdict'], 'pass')
 
     def test_held_start_passes_only_if_r1_stays_pending(self):
         self.cp()
@@ -1123,13 +1205,47 @@ class A8(unittest.TestCase):
         self.assertEqual((d['verdict'], d['exit']), ('fail:tombstone_shape', 4))
         self.assertEqual([c[0] for c in self.log()], ['publication-retention'])
 
+    def test_after_grace_requires_matching_start(self):
+        for variant in ('complete', 'held'):
+            with self.subTest(variant=variant):
+                self.cp()
+                self.assertEqual(self.drive(PHASE='after-grace', VARIANT=variant)['verdict'], 'refused:start_receipt')
+                self.assertEqual(self.log(), [])
+                path = self.start_file(variant)
+                doc = json.loads(path.read_text())
+                self.cp()
+                other = 'complete' if variant == 'held' else 'held'
+                for change in (dict(variant=other), dict(project='other'), dict(publication=OTHER),
+                               dict(run='another'), dict(exit=1), dict(r1_machine=None), dict(r1_operation=''),
+                               dict(tombstone_after=dict(doc['tombstone_after'], operation_id='e'*32)),
+                               dict(tombstone_after=dict(doc['tombstone_after'], grace_until='invalid'))):
+                    path.write_text(json.dumps(dict(doc, **change)))
+                    self.assertEqual(self.drive(PHASE='after-grace', VARIANT=variant)['verdict'],
+                                     'refused:start_receipt', change)
+                self.assertEqual(self.log(), [])
+                path.write_text(json.dumps(doc))
+                for change in (dict(operation_id='f'*32), dict(grace_until='2020-12-01T09:00:00.123456788Z')):
+                    self.cp(tombstone=dict(publication_id=PUB, deferred_reason='restore_reference', **change))
+                    self.assertEqual(self.drive(PHASE='after-grace', VARIANT=variant)['verdict'],
+                                     'fail:tombstone_changed', change)
+                path.unlink()
+
+    def test_after_grace_requires_original_held_reference(self):
+        self.start_file()
+        for change in (dict(operation_id='f'*32), dict(machine_id='a'*32), dict(reference_held=False)):
+            self.cp(tombstone=dict(publication_id=PUB, deferred_reason='restore_reference'), row=change)
+            self.assertEqual(self.drive(PHASE='after-grace', VARIANT='held')['verdict'], 'refused:restore_identity')
+            self.assertEqual([c[0] for c in self.log()], ['publication-retention', 'snapshot-recovery'])
+
     def test_after_grace(self):
+        self.start_file()
         self.cp(tombstone={'publication_id': PUB, 'deferred_reason': 'restore_reference'})
         self.assertEqual(self.drive(VARIANT='held', PHASE='after-grace')['verdict'], 'pass')
         self.cp(tombstone={'publication_id': PUB})
         self.assertEqual(self.drive(VARIANT='held', PHASE='after-grace')['verdict'], 'missed:not_deferred_yet')
-        self.cp(tombstone={'publication_id': PUB, 'deferred_reason': 'restore_reference', 'collection_started_at': 'x'})
+        self.cp(tombstone={'publication_id': PUB, 'deferred_reason': 'restore_reference', 'collection_started_at': '2026-12-01T10:00:00Z'})
         self.assertEqual(self.drive(VARIANT='held', PHASE='after-grace')['verdict'], 'fail:collected_while_held')
+        self.start_file('complete')
         self.cp(tombstone={'publication_id': PUB, 'releasable': True}, collect_after=3)
         d = self.drive(PHASE='after-grace')
         self.assertEqual(d['verdict'], 'pass')
@@ -1139,22 +1255,108 @@ class A8(unittest.TestCase):
         self.cp()
         self.assertEqual(self.drive(PHASE='after-grace')['verdict'], 'fail:no_tombstone')
 
+    def start_file(self, variant='held'):
+        self.cp(deferred=variant == 'held', running_after=3 if variant == 'complete' else None)
+        doc = self.drive(VARIANT=variant)
+        self.assertEqual(doc['verdict'], 'pass')
+        path = self.ev / ('a8-start-%s.json' % RUN)
+        write(path, json.dumps(doc), 0o600)
+        return path
+
+    def release(self, machine='%032x' % 1):
+        return self.drive(VARIANT='held', PHASE='release', MACHINE=machine)
+
     def test_release(self):
+        self.start_file()
         self.cp(tombstone={'publication_id': PUB, 'deferred_reason': 'restore_reference'}, collect_after=3)
-        d = self.drive(VARIANT='held', PHASE='release', MACHINE='m1')
+        d = self.release()
         self.assertEqual(d['verdict'], 'pass')
+        self.assertEqual(d['abort'], {'state': 'requested'})
+        self.assertNotIn('PRIVATE_MARKER', json.dumps(d))
         self.assertIn(['publication-restore-abort', RUN + '-a8-abort'], self.log())
         self.cp(tombstone={'publication_id': PUB})
-        d = self.drive(VARIANT='held', PHASE='release', MACHINE='m1')
-        self.assertEqual(d['verdict'], 'refused:not_deferred_by_restore')
+        self.assertEqual(self.release()['verdict'], 'refused:not_deferred_by_restore')
+        self.assertNotIn('publication-restore-abort', [c[0] for c in self.log()])
+        self.cp(tombstone={'publication_id': PUB, 'deferred_reason': 'restore_reference'}, abort_op='e'*32)
+        self.assertEqual(self.release()['verdict'], 'fail:abort_identity')
+
+    def test_release_requires_matching_start_before_calls(self):
+        self.cp()
+        self.assertEqual(self.release()['verdict'], 'refused:start_receipt')
+        path = self.start_file()
+        doc = json.loads(path.read_text())
+        self.cp()
+        self.assertEqual(self.release('c'*32)['verdict'], 'refused:start_receipt')
+        for change in (dict(verdict='fail'), dict(project='other'), dict(publication=OTHER),
+                       dict(variant='complete'), dict(run='another'), dict(inventory_unchanged=False),
+                       dict(r1_operation=None), dict(tombstone_after=dict(publication_id=PUB))):
+            path.write_text(json.dumps(dict(doc, **change)))
+            self.assertEqual(self.release()['verdict'], 'refused:start_receipt')
+        path.write_text(json.dumps(doc))
+        path.chmod(0o644)
+        self.assertEqual(self.release()['verdict'], 'refused:start_receipt')
+        path.chmod(0o600)
+        path.rename(self.ev / 'saved')
+        path.symlink_to(self.ev / 'saved')
+        self.assertEqual(self.release()['verdict'], 'refused:start_receipt')
+        self.assertEqual(self.log(), [])
+
+    def test_release_requires_matching_pending_reference(self):
+        self.start_file()
+        for scenario in (dict(view_project='other'), dict(copies=0), dict(copies=2), dict(row=dict(machine_id='a'*32)),
+                         dict(row=dict(publication_id=OTHER)), dict(row=dict(state='running')),
+                         dict(row=dict(operation_id='f'*32)),
+                         dict(row=dict(reference_held=False)), dict(row=dict(actions={'abort': {'eligible': False}}))):
+            self.cp(tombstone={'publication_id': PUB, 'deferred_reason': 'restore_reference'}, **scenario)
+            self.assertEqual(self.release()['exit'], 2, scenario)
+            self.assertNotIn('publication-restore-abort', [c[0] for c in self.log()])
+
+    def test_operation_continuity(self):
+        self.cp(current_op='e'*32)
+        self.assertEqual(self.drive(VARIANT='held')['verdict'], 'fail:r1_operation')
+        self.assertNotIn('publication-delete', [c[0] for c in self.log()])
+        self.start_file()
+        self.cp(tombstone=dict(publication_id=PUB, operation_id='f'*32, deferred_reason='restore_reference'))
+        self.assertEqual(self.release()['verdict'], 'refused:not_deferred_by_restore')
         self.assertNotIn('publication-restore-abort', [c[0] for c in self.log()])
 
+    def test_grace_must_be_due(self):
+        self.start_file()
+        self.assertEqual(self.m.epoch_ns('1970-01-01T01:00:00.000000001+01:00'), 1)
+        for variant in ('complete', 'held'):
+            self.start_file(variant)
+            self.cp(tombstone=dict(publication_id=PUB, deferred_reason='restore_reference', grace_until='2099-01-01T00:00:00Z'))
+            self.assertEqual(self.drive(PHASE='after-grace', VARIANT=variant)['verdict'], 'refused:before_grace')
+        self.assertEqual(self.release()['verdict'], 'refused:before_grace')
+        self.assertNotIn('publication-restore-abort', [c[0] for c in self.log()])
+        self.start_file('complete')
+        self.cp(tombstone=dict(publication_id=PUB, collected_at='2019-01-01T00:00:00Z'))
+        self.assertEqual(self.drive(PHASE='after-grace')['verdict'], 'fail:early_collection')
+
+        for start in ('2019-01-01T00:00:00Z', '2026-12-01T10:00:00.000000001Z'):
+            self.cp(tombstone=dict(publication_id=PUB, collection_started_at=start, collected_at='2026-12-01T10:00:00Z'))
+            self.assertEqual(self.drive(PHASE='after-grace')['verdict'], 'fail:early_collection')
+
+    def test_deadline_is_checked_before_and_after_poll(self):
+        d = self.m.Driver(self.m.env(self.environ()), clock=lambda: self.t[0], sleep=lambda s: self.t.__setitem__(0, self.t[0]+s))
+        self.assertIsNone(d.until('ready', lambda: self.t[0] >= 35, 31))
+        self.assertEqual(self.t[0], 31)
+        def late():
+            self.t[0] += 32
+            return True
+        self.assertIsNone(d.until('ready', late, 31))
+        self.assertNotIn('ready_after_s', d.doc)
+        self.assertIsNone(d.deadline)
+
     def test_main_writes_one_receipt(self):
-        self.cp(tombstone={'publication_id': PUB, 'deferred_reason': 'restore_reference'})
+        self.start_file()
+        self.cp(tombstone={'publication_id': PUB, 'deferred_reason': 'restore_reference', 'requested_by': 'PRIVATE_MARKER'})
         e = self.environ(VARIANT='held', PHASE='after-grace')
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(self.m.main(e), 0)
+        self.assertNotIn('PRIVATE_MARKER', output.getvalue())
         p = self.ev / ('a8-after-grace-%s.json' % RUN)
+        self.assertEqual(output.getvalue().strip(), p.read_text())
         d = json.loads(p.read_text())
         self.assertEqual((d['verdict'], d['phase']), ('pass', 'after-grace'))
         self.assertEqual(oct(os.stat(str(p)).st_mode & 0o777), '0o600')

@@ -461,6 +461,11 @@ func TestCollectionProgressValidityAndOrder(t *testing.T) {
 	}
 	complete := copyProgress(base)
 	complete.Window.ManifestsApplied, complete.Window.MarksComplete = 4, true
+	changedCount := copyProgress(complete)
+	changedCount.Window.ManifestsApplied++
+	if changedCount.Follows(complete) {
+		t.Fatal("applied count changed after marking completed")
+	}
 	rebased := copyProgress(complete)
 	// Four processed keys, two of them marked (retained); the remainder keeps
 	// no marks.
@@ -475,7 +480,7 @@ func TestCollectionProgressValidityAndOrder(t *testing.T) {
 		t.Fatal("rebased window grew")
 	}
 	// The remainder must keep exactly the marks of its keys: a later run
-	// deletes every unmarked remainder key without reading a manifest.
+	// can delete an unmarked remainder key without rereading foreign manifests.
 	late := copyProgress(complete)
 	late.Window.Marked = marks(0x30) // keys 4 and 5 referenced
 	remainder := func(mutate func(p *CollectionProgress)) CollectionProgress {

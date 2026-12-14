@@ -357,6 +357,8 @@ func TestCanceledDispatchedRemoteDebtCollectsThroughFencedSweep(t *testing.T) {
 	report := snapshotpublication.CollectionReport{PublicationID: q.ID, Sweep: true, ManifestAbsentBefore: true, ManifestAbsenceChecked: true, TargetChunks: 5, DeletedChunks: 2, RetainedSharedChunks: 3, ProtectorsRead: 1}
 	result := PublicationCollectionResult{PublicationID: q.ID, TombstoneOperationID: c.TombstoneOperationID, PlanSHA256: c.PlanSHA256, Report: report}
 	for name, mutate := range map[string]func(*PublicationCollectionResult){
+		"omitted protector":           func(r *PublicationCollectionResult) { r.Report.ProtectorsRead = 0 },
+		"pinned protector absent":     func(r *PublicationCollectionResult) { r.Report.ProtectorsRead, r.Report.ProtectorsAbsent = 0, 1 },
 		"not a sweep report":          func(r *PublicationCollectionResult) { r.Report.Sweep = false },
 		"absent manifest with digest": func(r *PublicationCollectionResult) { r.Report.ManifestSHA256 = strings.Repeat("a", 64) },
 		"unbalanced counts":           func(r *PublicationCollectionResult) { r.Report.DeletedChunks = 3 },
@@ -367,6 +369,9 @@ func TestCanceledDispatchedRemoteDebtCollectsThroughFencedSweep(t *testing.T) {
 		if _, _, e = s.CompletePublicationCollection(ctx, cert, bad); !errors.Is(e, ErrConflict) {
 			t.Fatal(name, e)
 		}
+	}
+	if !remoteHeld(t, db, ctx, q.ID) || !remoteHeld(t, db, ctx, p.ID) {
+		t.Fatal("invalid sweep released debt or protector charge")
 	}
 	done, _, e := s.CompletePublicationCollection(ctx, cert, result)
 	if e != nil || done.CollectedAt == nil || remoteHeld(t, db, ctx, q.ID) || !remoteHeld(t, db, ctx, p.ID) {

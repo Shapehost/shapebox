@@ -10,7 +10,7 @@ import https from 'node:https';
 import {loadBrowser} from './snapshot_recovery_browser.mjs';
 
 const id=/^[0-9a-f]{32}$/,digest=/^[0-9a-f]{64}$/;
-const commonChecks=['desktop_rendered','control_input','viewer_rendered','viewer_input_refused','renewed_over_40_seconds','firefox_launched','console_clean','disconnect_closed','revocation_closed','terminal_authenticated','file_upload_download_hash','cross_project_attach_denied','cross_project_ticket_denied','package_version_visible','data_marker_visible'];
+const commonChecks=['desktop_rendered','control_input','viewer_rendered','viewer_input_refused','renewed_over_40_seconds','firefox_launched','console_clean','disconnect_closed','revocation_closed','terminal_authenticated','file_upload_download_hash','cross_project_attach_denied','cross_project_ticket_denied','cross_project_terminal_ticket_denied','cross_project_terminal_attach_denied','package_version_visible','data_marker_visible'];
 export const requiredChecks=phase=>new Set(phase==='deleted'?['lifecycle_stream_closed','deleted_machine_attach_denied','executor_owned_sessions_closed']:[...commonChecks,...(phase==='initial'?['reconnected_stream_active']:['lifecycle_stream_closed','stale_generation_refused'])]);
 export async function privateFile(path,directory=false){
  assert(isAbsolute(path)&&resolve(path)===path&&await realpath(path)===path,'private absolute path required');
@@ -99,12 +99,35 @@ async function replacePrivate(path,value){
 // (as the session preflight does): Playwright's context.request is Node-side
 // and ignores the browser's NSS trust, so it cannot reach a private-CA origin.
 // The ticket never enters a URL or log.
-export async function upgradeStatus(q,cookie,path){
+export async function requireDeniedUpgrade(q,cookie,path,route){
+ assert(['terminal','desktop'].includes(route));
+ const protocol='shapebox-'+route+'-v1';
  await privateFile(q.ca_file);const ca=await readFile(q.ca_file);
  return new Promise((done,fail)=>{
-  const req=https.request(q.origin+path,{ca,rejectUnauthorized:true,agent:false,timeout:15000,headers:{Cookie:'__Host-shapebox='+cookie,Origin:q.origin,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':randomBytes(16).toString('base64'),'Sec-WebSocket-Version':'13','Sec-WebSocket-Protocol':'shapebox-desktop-v1'}},res=>{res.resume();done(res.statusCode);});
-  req.on('upgrade',(res,socket)=>{socket.destroy();done(res.statusCode);});req.on('timeout',()=>req.destroy(Error('upgrade probe timeout')));req.on('error',fail);req.end();
+  const req=https.request(q.origin+path,{ca,rejectUnauthorized:true,agent:false,timeout:15000,headers:{Cookie:'__Host-shapebox='+cookie,Origin:q.origin,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':randomBytes(16).toString('base64'),'Sec-WebSocket-Version':'13','Sec-WebSocket-Protocol':protocol}},res=>{
+   // Match the gateway's exact failure body. Origin checks and missing
+   // credentials must never count as a project authorization decision.
+   const expected=JSON.stringify({error:route+'_denied'});
+   let body='';
+   res.on('error',fail);
+   res.on('data',chunk=>{body+=chunk;if(body.length>256)res.destroy(Error('oversized upgrade failure'));});
+   res.on('end',()=>{
+    if(res.statusCode===403&&body.trim()===expected)done();
+    else fail(Error('missing '+route+' authorization denial'));
+   });
+  });
+  req.on('upgrade',(res,socket)=>{socket.destroy();fail(Error('unexpected WebSocket upgrade'));});req.on('timeout',()=>req.destroy(Error('upgrade probe timeout')));req.on('error',fail);req.end();
  });
+}
+
+export function liveTerminalPath(q,sockets){
+ const live=sockets.filter(s=>s.protocol==='shapebox-terminal-v1'&&s.opened&&!s.closed&&s.messages>0);
+ assert.equal(live.length,1,'expected one active dashboard terminal');
+ const prefix='/v1/projects/'+q.project_id+'/machines/'+q.machine_id+'/terminals/';
+ const url=live[0].url;
+ const terminal=url.split('/').at(-2);
+ assert(id.test(terminal)&&url==='wss://'+new URL(q.origin).host+prefix+terminal+'/attach','unexpected terminal attachment');
+ return prefix+terminal;
 }
 
 // Count keydowns by the dashboard surface that receives them (capture phase, so
@@ -467,15 +490,32 @@ export class BrowserAdapter{
   let viewerClosed;this.negative=true;try{await viewer.evaluate(index=>window.__workflowSockets[index].socket.send(new Uint8Array([4,1,0,0,0,0,0,65])),view.index);await this.closedSocket(viewer,view.index,true);viewerClosed=Date.now();checks.viewer_input_refused=true;}finally{this.negative=false;}
   this.stage='desktop_revocation';await this.attachDesktop(page,viewerClosed);const restored=await this.currentDesktop(page);assert(restored&&restored.url===control.url&&restored.index!==control.index);control=restored;const path=new URL(control.url).pathname.replace(/\/attach$/,'');const revoked=await this.api(page,path,'DELETE',{});assert.equal(revoked.status,200);await this.closedSocket(page,control.index,true);checks.revocation_closed=true;
  }
+ async terminalBoundary(q,checks){
+  this.stage='cross_project_terminal';
+  const page=this.pages.operator;
+  const observe=()=>page.evaluate(()=>window.__workflowSockets.map(({url,protocol,opened,closed,messages})=>({url,protocol,opened,closed,messages})));
+  const path=liveTerminalPath(q,await observe());
+  const foreign=await tlsSession(q,'foreign');
+  this.negative=true;
+  try{
+   const ticket=await this.api(this.pages.foreign,path+'/tickets','POST',{mode:'control'});
+   assert(ticket.status===403&&ticket.data?.error==='unauthorized','missing terminal ticket denial');
+   checks.cross_project_terminal_ticket_denied=true;
+   await requireDeniedUpgrade(q,foreign.cookie,path+'/attach','terminal');
+   assert.equal(liveTerminalPath(q,await observe()),path,'operator terminal changed during denial');
+   checks.cross_project_terminal_attach_denied=true;
+  }finally{this.negative=false;}
+ }
  async crossProject(q,checks){
   this.stage='cross_project';const op=this.pages.operator,foreign=this.pages.foreign;
-  const base='/v1/projects/'+q.project_id+'/machines/'+q.machine_id+'/desktops';const created=await this.api(op,base,'POST',{key:q.receipt_id,mode:'control'});assert.equal(created.status,202);const path=base+'/'+created.data.desktop.id;
-  const issued=await this.api(op,path+'/tickets','POST',{});assert.equal(issued.status,201);assert(typeof issued.data.ticket==='string'&&issued.data.ticket);
-  this.negative=true;try{
-   const denied=await this.api(foreign,path);assert.equal(denied.status,403);
-   const foreignSession=await tlsSession(q,'foreign');assert.equal(await upgradeStatus(q,foreignSession.cookie,path+'/attach'),403);checks.cross_project_attach_denied=true;
-   const attempt=await foreign.evaluate(({path,ticket})=>new Promise((done,fail)=>{let opened=false;const socket=new WebSocket('wss://'+location.host+path+'/attach','shapebox-desktop-v1');const timer=setTimeout(()=>{socket.close();fail(Error('foreign socket timeout'));},5000);socket.onopen=()=>{opened=true;socket.send(JSON.stringify({ticket}));};socket.onmessage=()=>{clearTimeout(timer);socket.close();fail(Error('foreign stream admitted'));};socket.onerror=()=>{};socket.onclose=()=>{clearTimeout(timer);done({closed:true,opened});};}),{path,ticket:issued.data.ticket});assert(attempt.closed);checks.cross_project_ticket_denied=true;
-  }finally{this.negative=false;await this.api(op,path,'DELETE',{});}
+  const base='/v1/projects/'+q.project_id+'/machines/'+q.machine_id+'/desktops';const created=await this.api(op,base,'POST',{key:q.receipt_id,mode:'control'});assert.equal(created.status,202);assert(id.test(created.data.desktop.id));const path=base+'/'+created.data.desktop.id;
+  try{
+   const issued=await this.api(op,path+'/tickets','POST',{});assert.equal(issued.status,201);assert(typeof issued.data.ticket==='string'&&issued.data.ticket);
+   this.negative=true;
+   const denied=await this.api(foreign,path);assert(denied.status===403&&denied.data?.error==='unauthorized','missing desktop authorization denial');
+   const foreignSession=await tlsSession(q,'foreign');await requireDeniedUpgrade(q,foreignSession.cookie,path+'/attach','desktop');checks.cross_project_attach_denied=true;
+   const attempt=await foreign.evaluate(({path,ticket})=>new Promise((done,fail)=>{let opened=false;const socket=new WebSocket('wss://'+location.host+path+'/attach','shapebox-desktop-v1');const timer=setTimeout(()=>{socket.close();fail(Error('foreign socket timeout'));},5000);socket.onopen=()=>{opened=true;socket.send(JSON.stringify({ticket}));};socket.onmessage=()=>{clearTimeout(timer);socket.close();fail(Error('foreign stream admitted'));};socket.onerror=()=>{};socket.onclose=()=>{clearTimeout(timer);done({closed:true,opened});};}),{path,ticket:issued.data.ticket});assert(attempt.closed&&!attempt.opened,'foreign desktop socket opened');checks.cross_project_ticket_denied=true;
+  }finally{this.negative=false;const cleanup=await this.api(op,path,'DELETE',{});assert.equal(cleanup.status,200,'desktop probe cleanup failed');}
  }
  async startProbe(q){
   // Independent normal-API RFB session remains open while the outer runner stops
@@ -509,11 +549,11 @@ export class BrowserAdapter{
   if(q.phase!=='initial'){this.stage='lifecycle_closure';await this.previousClosed(q,checks);}
   if(q.phase==='deleted'){await this.close();checks.executor_owned_sessions_closed=true;return;}
   this.stage='machine_row';await this.select(this.pages.operator,q);
-  await this.terminalPersistence(this.pages.operator,q,checks);await this.files(this.pages.operator,q,checks);await this.desktops(q,checks);await this.crossProject(q,checks);
+  await this.terminalPersistence(this.pages.operator,q,checks);await this.terminalBoundary(q,checks);await this.files(this.pages.operator,q,checks);await this.desktops(q,checks);await this.crossProject(q,checks);
   assert.equal(this.failures,0,'unexpected browser console/page failure');checks.console_clean=true;
   this.stage='lifecycle_probe';await this.startProbe(q);
   const png=await this.screenshot(this.pages.operator);this.stage='evidence';const image=join(dirname(requestPath),q.phase+'-browser.png');this.live();await writeFile(image,png,{flag:'wx',mode:0o600});
-  this.live();await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',desktop_attaches:this.desktopAttaches,checks}),{flag:'wx',mode:0o600});
+  this.live();await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),foreign_project_id:q.foreign_project_id,browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',desktop_attaches:this.desktopAttaches,checks}),{flag:'wx',mode:0o600});
  }
  // Abandoned work (after a crash rejected the phase) never writes evidence.
  live(){if(this.aborted)throw this.aborted;}

@@ -1,0 +1,243 @@
+# Durable class (ii) upgrade issuance
+
+The [internal issuer](../../internal/machines/upgrade_issue.go) combines a
+signed release check, PostgreSQL transaction, typed signature, retained
+history and atomic audit event for a helper-only [node service upgrade](node-service-upgrade.md).
+Its caller must supply independently authenticated installation, execution
+key, release catalog and [issuer history](upgrade-issuer.md) evidence.
+No public command or endpoint accepts these inputs. Installed apply and
+rollback remain held.
+
+## Records and invariants
+
+[Migration 0099](../../migrations/0099_node_service_upgrades.sql) separates
+the issuer head from the node's attempt journal. Issuing an unused grant
+advances only the issuer head. Reinstallation starts a separate history
+without releasing old request keys.
+
+| Table | Contents and limits |
+|---|---|
+| `node_upgrade_heads` | One row per node and installation receipt digest. The initial head uses the installation-specific digest defined by `initialUpgradeIssuerHead`, a pinned execution key, zero entries and zero bytes. The first grant requires independent verification even if this empty row already exists. |
+| `node_service_upgrades` | Immutable entries numbered 1 through 1,024 per installation. The grant ID, envelope digest and administrator plus request-key digest are each unique across installations. Each canonical entry and envelope is at most 16 KiB. Canonical entries total at most 16 MiB per installation. |
+| `node_upgrade_outcomes` | One row per issuance. An initially empty outcome can record a void or expiry observation. A later report preserves earlier evidence. Receipt bytes are limited to 16 KiB. |
+
+The database stores raw SHA-256 digests and exact signed bytes. The wire
+format uses lowercase hexadecimal digests. The [runtime role](../operator/audit.md)
+can read and append grants, update heads and outcomes, and delete none
+of this history. A deferred constraint refuses incomplete appends.
+The [integrity check](../../internal/machines/upgrade_integrity.go) verifies
+trigger bindings, firing conditions and schema pins before a history read.
+It cannot authenticate the trigger function bodies.
+
+## Transaction
+
+1. Bind the enabled administrator and a 1–256 byte request key without
+   NUL bytes. The [v1 digest](../../internal/machines/upgrade_request.go)
+   covers class ii, node, installation receipt, expected generation, target
+   manifest, policy and validity of 1–1,800 whole seconds. The server chooses
+   the grant ID, timestamps and signature.
+2. Within a 30-second context, begin at READ COMMITTED. Take the
+   [shared migration lock](../../migrations/verify.go), verify the ledger,
+   then [lock the administrator, node and capacity](../../internal/machines/upgrade_maintenance.go).
+   Lock the installation head and compare its key, sequence, byte count and
+   digest against the reviewed evidence. An advanced head requires a fresh
+   independent check. Never derive the trusted pin from this database.
+   For an empty or missing initial head, require an independently authenticated
+   [genesis observation](../../internal/serviceinstall/upgrade_genesis.go) of
+   the active node, installation receipt, trust, empty issuer history,
+   empty journal and helper generation. The private callback runs outside
+   SQL locks after release verification. Its caller must protect the
+   installation through issuance. The [in-process lease](../../internal/upgradegrant/genesis.go)
+   covers the first grant through commit or rollback. The issuer binds
+   cancellation to both the request and lease, compares the proof again
+   before signing and releases the lock before a replay refresh.
+   [Registration](../../internal/machines/upgrade_genesis.go)
+   inserts a missing head only within the first grant transaction. No
+   live adapter connects these two private boundaries.
+3. [Look up the request](../../internal/machines/upgrade_retry.go) in a
+   separate statement. A key reused with changed inputs conflicts. On a
+   match, verify the retained history, signatures and canonical envelopes.
+   Reconstruct the request digest from the signed payload and installation.
+   Return the original bytes only after commit, even if the grant has expired
+   or been voided. This creates no new authority or audit event and needs no
+   access to the original archive.
+4. On a miss, release the locks before [verifying the archive](../../internal/machines/upgrade_release.go).
+   Require the pinned release or its actual predecessor, a separate publisher
+   key, exact manifest digest, compatible Linux amd64 release, preflight v2,
+   security floor and executable `bin/node-agent`. Acquire the locks again
+   and repeat the request lookup. Check retained history, the current schema
+   version and database security floor in the final transaction.
+5. [Derive the target](../../internal/machines/upgrade_target.go) by changing
+   only the helper digest of the supplied host generation. Lock the exact
+   unrevoked artifact policy in the enrolled pool. Require both the full
+   JSON manifest and its digest to match. Recompute the [maintenance plan](../../internal/machines/node_maintenance.go)
+   in this transaction. Require configured capacity, full cordon, drained
+   runtime, no blockers or reasons, exact reported generation, a heartbeat
+   less than two minutes old and at least 30 minutes of certificate life.
+6. The [typed signer](../../internal/executiongrant/upgrade.go) uses the
+   active execution key, the [upgrade signing domain](upgrade-domain-verification.md)
+   and UTC database time at microsecond precision. The [append operation](../../internal/machines/upgrade_append.go)
+   checks the signature and caller binding, inserts the issuance and outcome,
+   then conditionally advances the original head with the exact canonical
+   entry digest and byte count. Issue times cannot decrease. An expired
+   candidate, stale head or failed audit rolls back the transaction.
+   The [recorder](../../internal/audit/record.go) checks database time again
+   on the final audit head update after waiting for the audit lock.
+   `node.upgrade.authorize` commits with the rows before any bytes return.
+   For the first grant the final check also requires an observation less
+   than 30 seconds old and more than 30 minutes of certificate life.
+   Delivery may occur later. The node must still enforce expiry at use.
+
+Two nodes can race on the same administrator and key. Only the named
+`issuer_request_key` uniqueness violation permits a bounded lookup of the
+winner in a new transaction. Resolve an ambiguous commit with the same
+request key and independently refreshed evidence. Preserve the original
+bytes.
+
+If the head advances during genesis verification or SQL locking, the caller can supply
+one independent refresh outside database locks. The installation and
+execution key must stay fixed, and both sequence and canonical byte count
+must increase. The caller must authenticate the extension. The issuer
+then performs one lookup with the refreshed head. A miss or another head
+change conflicts. A refresh can recover an existing grant only.
+
+### Lost response and witness outage
+
+A failed refresh returns no authorization, even when the callback also
+returns a checkpoint. Preserve the request key and retry once independent
+verification is available. The issuer reacquires the administrator lock
+and checks current authority before returning retained bytes. The
+[PostgreSQL outage matrix](../reports/upgrade-witness-retry-2026-12-14.md)
+covers role changes while the lock is released.
+
+## Invalidation and reporting
+
+[Invalidation](../../internal/upgradeevents/void.go) runs under the triggering
+node lock. The transaction commits the state change and one
+`node.upgrade.voided` event per affected grant together.
+
+| Trigger | Effect on open, unexpired grants |
+|---|---|
+| Full cordon ends, including a move to draining | Void with `uncordoned`. |
+| New machine creation, snapshot restore or publication restore placement | Void with `placement`. An idempotent retry leaves later grants intact. |
+| Changed or omitted heartbeat generation | Void grants whose generation differs from the new report with `generation_changed`. An omitted generation matches no grant. |
+
+The [expiry worker](../../internal/machines/upgrade_expiry.go) records
+`node.upgrade.expired` for up to 64 overdue grants per pass, ordered by
+expiry then grant ID. It skips busy nodes and leaves reported, voided and
+previously expired outcomes alone. The control plane gives the pass five
+seconds in its 30-second maintenance loop. [Migration 0100](../../migrations/0100_node_upgrade_unresolved.sql)
+indexes unresolved outcomes to avoid repeatedly scanning settled rows.
+The [query plan comparison](../reports/upgrade-expiry-plan-2026-12-13.md)
+measures a synthetic workload. Node-side deadline checks remain mandatory
+even if a worker is delayed or a node disconnects.
+
+The outcome table and audit registry support `node.upgrade.reported`.
+The [offline report comparison](upgrade-report.md) cannot authenticate delivery. The authenticated completion path remains open. It must bind the reporting
+node, installation, grant ID, envelope digest, target and receipt chain,
+then record evidence and the event under the same lock. An exact retry
+must preserve the original report. Reject conflicting evidence. A new
+generation heartbeat can precede completion, so retain a voided grant's
+verified completion with `authorization_state=voided` for review. Delivery
+time alone cannot establish when the node used a grant.
+
+## Restore inventory verification
+
+The [private receipt check](../../internal/machines/upgrade_restore_receipt.go)
+loads the configured [protected recovery receipt](../../internal/cprecovery/receipt.go)
+and checks the target configuration, loaded CA set, current execution key
+and effective retired keys. Takeover uses the original execution public
+key. Fenced restore requires a retained source public key in the loaded
+verification-only set. A compromised source key or a legacy fenced
+receipt with no disposition cannot establish trust. The comparison accepts
+a single trusted key ID. Mixed-key histories need separate rotation evidence.
+
+The receipt supplies the backup manifest SHA-256, schema and trusted
+source key ID. All three must match the independently witnessed inventory.
+The [inventory snapshot](../../internal/machines/upgrade_reconcile_inventory.go)
+includes the restored migration prefix check. At `3b3283ffe` the
+[concurrent drift regression](../../internal/machines/upgrade_restore_snapshot_integration_test.go)
+confirmed the migration read and inventory share one transaction.
+Keep the receipt, installation and trusted database selection protected
+across both reads. The inventory comparison rechecks the current schema
+and binds each installation's public key to the trusted ID. An empty
+inventory has no signature to check. Neither step reopens the backup,
+proves fencing, changes the startup decision or promotes a retired key.
+
+Supply up to 1,024 distinct node and installation receipt pairs, including
+earlier installations of the same node and retained zero-entry heads.
+An explicit empty list requires an empty issuer inventory. A missing list
+fails. For each installation supply the independently witnessed head and
+a complete, locked journal review with pending state resolved. Cancel the
+review if those observations cease to hold.
+
+The comparison uses a read-only REPEATABLE READ transaction with a
+30-second ceiling or the caller's earlier deadline. It sets
+`row_security=off` so PostgreSQL refuses a query that would filter rows.
+It checks trigger metadata, counts the heads, rejects orphaned grants and
+outcomes, and requires every distinct supplied pair to exist. Together,
+these checks establish exact coverage of registered heads at that snapshot.
+The [single-installation diagnostic](../../internal/machines/upgrade_reconcile.go)
+cannot establish inventory coverage.
+
+For each history the comparison checks the signed envelopes, request
+digests, chain, count and canonical byte total. It matches consumed grants
+by envelope digest and ID. A reported grant must have a matching journal
+receipt digest and the expected open or voided state. Results count
+reported grants and three groups of unreported grants, separated by
+recorded voiding, recorded expiry or neither. Consumed but unreported
+grants are a subset of those groups. Errors return no partial counts.
+
+The issuer head authenticates immutable entries only. These counts cannot
+prove delivery, distinguish completion from rollback, authenticate every
+void or expiry observation, or exclude changes after the snapshot. They
+grant no permission to resume issuance or apply an upgrade.
+
+## Executable scope
+
+With `SHAPEBOX_TEST_DATABASE_URL` set to disposable PostgreSQL, run
+the following checks. Without a database, integration cases skip.
+
+```sh
+go test -race -tags integration -count=1 -run '^TestUpgrade' ./internal/machines
+go test -race -tags integration -count=1 -run '^TestUpgradeHeartbeat' ./internal/enrollment
+go test -race -tags integration -count=1 -run '^Test(NodeUpgradeHistory|UpgradeIssuerMigration|UpgradeUnresolvedIndex|UpgradeSchemaLock|RuntimeRoleUpgradeHistoryDrift)' ./migrations
+```
+
+The [scratch-schema contracts](../../internal/machines/upgrade_issuer_storage_integration_test.go)
+use unsigned synthetic bytes and an audit probe. The separate
+[composed test](../../internal/machines/upgrade_issue_integration_test.go)
+uses a disposable signed release, real application tables and an audit
+lock failure. The [wire test](../../internal/machines/upgrade_history_wire_integration_test.go)
+checks retained signed entries. See the [migration and restore report](../reports/upgrade-storage-2026-12-13.md)
+for executed revisions and limits.
+
+The [protected-file tests](../../internal/machines/upgrade_restore_receipt_test.go)
+cover source key selection, legacy and compromised receipts, missing
+retired keys, configuration drift and file permissions. The [database cases](../../internal/machines/upgrade_restore_receipt_integration_test.go)
+use a synthetic receipt for each restore mode and check refusal of a
+wrong migration prefix, changed backup digest and omitted installation.
+At `2ba2837aa` all five reconciliation tests passed three times with
+the race detector on disposable PostgreSQL, with no skips.
+
+At `697610423`, three race-enabled runs of `TestUpgradeReconcile` cases
+passed on disposable PostgreSQL. The [inventory test](../../internal/machines/upgrade_reconcile_inventory_integration_test.go)
+covers reordered, absent, extra, duplicate and substituted installations,
+a retained empty head, pending state, source mismatches and late deadlines.
+The [journal tests](../../internal/machines/upgrade_reconcile_test.go) cover
+forks, cycles and repeated grants. The [restore comparison test](../../internal/machines/upgrade_reconcile_integration_test.go)
+checks signed entries, expiry, a voided report and receipt substitution.
+These fixtures construct records locally. The earlier [restore rehearsal](../reports/upgrade-storage-2026-12-13.md)
+was a separate exercise. Neither proves an installed recovery workflow
+with independently retained inventory.
+
+## Remaining deployment work
+
+A production caller still needs authenticated administrator transport,
+protected installation observations, a trusted release catalog, independent
+witness publication and retention, signing-key rotation, refusal auditing
+and completion reconciliation. A restored database may contain an older
+consistent history. Reconcile outstanding grants and node intents against
+independent checkpoints before any issuance after restore. A database
+change cannot recall signed bytes already delivered. Installed interruption
+and rollback drills remain required.

@@ -108,12 +108,23 @@ func checkpointSpace(p Profile, capture bool) error {
 	if e := unix.Statfs(p.Workspace, &fs); e != nil {
 		return e
 	}
+	return checkpointDiskCapacity(fs, p, capture)
+}
+
+func checkpointDiskCapacity(fs unix.Statfs_t, p Profile, capture bool) error {
+	// Restore creates the work and jail directories, a disk pair, private
+	// memory and state files, then the boot copies in the prepared jail.
+	inodes := persistentBootInodes(p, false) + 2
 	// A full capture exists both in private capture staging and committed store.
 	need := uint64(p.RuntimeShape().MemoryMiB+p.RuntimeShape().DiskMiB+64) << 20
 	if capture {
 		need *= 2
+		// The capture directory and its four files coexist with the
+		// publication directory, its four files and the manifest. The
+		// two temporary Firecracker outputs are unlinked before publish.
+		inodes = (1 + 4) + (1 + 4 + 1)
 	}
-	if fs.Type != 0x58465342 || fs.Flags&unix.ST_RDONLY != 0 || fs.Bsize <= 0 || fs.Bavail < uint64(need)/uint64(fs.Bsize)+1 {
+	if !writableRuntimeXFS(fs, inodes) || fs.Bavail < uint64(need)/uint64(fs.Bsize)+1 {
 		return ErrRecoveryRequired
 	}
 	return nil
@@ -311,13 +322,15 @@ func (s *persistentSession) CheckpointRuntimeIdentity(ctx context.Context) (chec
 	if launch.Validate(s.ownership) != nil {
 		return z, ErrRecoveryRequired
 	}
+	// The pidfd and waiter belong to the child created by this command.
+	// A valid record for another live PID cannot establish that child's
+	// identity. Keep residue undecided until both sources agree.
+	if s.command == nil || s.command.Process == nil || s.command.Process.Pid != launch.Process.PID {
+		return z, errors.Join(ErrRecoveryRequired, errRuntimeIdentityUnread)
+	}
 	process, e := ownershipProcess(launch.Process.PID)
-	if e != nil && s.command != nil && s.command.Process != nil && s.command.Process.Pid == launch.Process.PID {
-		// The record names this session's own process, which the pidfd
-		// pins: its stat could not be read.
+	if e != nil {
 		return z, fmt.Errorf("%w: %w: %w", ErrRecoveryRequired, errRuntimeIdentityUnread, e)
-	} else if e != nil {
-		return z, ErrRecoveryRequired
 	}
 	if process != launch.Process {
 		return z, ErrRecoveryRequired
@@ -348,11 +361,16 @@ func (s *persistentSession) CheckpointExit(ctx context.Context) (checkpoint.Runt
 	if e != nil {
 		return id, e
 	}
+	// The identity check may have raced cancellation. Once Stop starts,
+	// finish the owned wait and cleanup before recording an exit.
+	if e = ctx.Err(); e != nil {
+		return checkpoint.RuntimeIdentity{}, e
+	}
 	if e = s.Stop(); e != nil {
-		return id, e
+		return checkpoint.RuntimeIdentity{}, e
 	}
 	if !s.processExited || !s.stopped {
-		return id, ErrRecoveryRequired
+		return checkpoint.RuntimeIdentity{}, ErrRecoveryRequired
 	}
 	exited := id
 	s.checkpointExit = &exited

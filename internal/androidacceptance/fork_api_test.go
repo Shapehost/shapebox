@@ -1,0 +1,71 @@
+package androidacceptance
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/operations"
+	"github.com/shapehost/shapebox/internal/userclient"
+)
+
+// Exercise the browser-facing client and the actual operation JSON shape.
+// A restore admission doesn't itself name the snapshot it used.
+func TestClientForkOperationBinding(t *testing.T) {
+	m := machines.Machine{ID: "fork", ProjectID: "project", TemplateID: "tmpl",
+		NodeID: "node", NodeGenerationSHA256: hexN(1, 64), AssignmentID: "assignment", AssignmentEpoch: 1,
+		Generation: 1, OperationID: "op", CurrentOperationID: "op", DesiredState: "running", ObservedState: "pending"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		enc := json.NewEncoder(w)
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/login":
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "fixture", Path: "/", HttpOnly: true})
+			enc.Encode(map[string]any{"user": map[string]string{"id": "user"}, "csrf": "fixture", "expires_at": time.Now().Add(time.Hour)})
+		case "POST /v1/projects/project/snapshots/snap/restore":
+			w.WriteHeader(http.StatusAccepted)
+			enc.Encode(map[string]any{"machine": m, "replayed": false})
+		case "GET /v1/projects/project/operations/op":
+			enc.Encode(operations.Operation{ID: "op", ProjectID: "project", Action: "machine.restore", DesiredState: json.RawMessage(`{"target":"snap"}`)})
+		case "GET /v1/projects/project/machines":
+			enc.Encode(map[string]any{"machines": []machines.Machine{m}})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	client, err := userclient.Open(userclient.Config{Origin: srv.URL, StateDirectory: dir, DevLoopback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Login(t.Context(), "user@example.test", "test"); err != nil {
+		t.Fatal(err)
+	}
+	a := ClientAPI{C: client, Project: "project"}
+	f, err := a.RestoreSnapshot(t.Context(), "fork-request", "snap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Driver{API: a, source: machines.Machine{ID: "source", OperationID: "source-op", AssignmentID: "first"}}
+	s := machines.Snapshot{ID: "snap", ProjectID: m.ProjectID, TemplateID: m.TemplateID, NodeID: m.NodeID}
+	if err := d.verifyFork(t.Context(), f, s); err != nil {
+		t.Fatal(err)
+	}
+	s.ID = "other"
+	if err := d.verifyFork(t.Context(), f, s); err == nil {
+		t.Fatal("restore of another snapshot accepted")
+	}
+}

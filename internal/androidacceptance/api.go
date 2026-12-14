@@ -142,7 +142,15 @@ func (a ClientAPI) RestoreSnapshot(ctx context.Context, name, snapshot string) (
 	if e = decodeInto(raw, e, &out); e == nil && out.Machine.ID == "" {
 		e = errors.New("restore response lacks machine identity")
 	}
-	return ForkResult{Machine: out.Machine, Disclosure: out.Disclosure}, e
+	if e != nil {
+		return ForkResult{}, e
+	}
+	f := ForkResult{Machine: out.Machine, Disclosure: out.Disclosure}
+	raw, e = a.C.Get(ctx, a.Project, "operation", out.Machine.OperationID)
+	if e = decodeInto(raw, e, &f.Operation); e != nil {
+		return ForkResult{}, e
+	}
+	return f, nil
 }
 
 func (a ClientAPI) DeleteSnapshot(ctx context.Context, name, snapshot string) error {
@@ -200,6 +208,13 @@ func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest
 
 func (a ClientAPI) outcome(o AndroidOutcome, r machines.ExecRecord, machine string, q AndroidRequest) AndroidOutcome {
 	x := r.Result
+	// A mismatched record can prove neither a successful action nor a
+	// definite rejection, even if its output looks like the expected result.
+	if r.ID != o.OperationID || r.ProjectID != a.Project || r.MachineID != machine ||
+		(x != nil && (x.ExecID != r.ID || x.Status != r.Status || x.CommandSHA256 != r.CommandSHA256)) {
+		o.Status, o.Detail = "invalid_result", "Android operation or command binding differs"
+		return o
+	}
 	if r.Status != "completed" || x == nil || x.ExitCode == nil || *x.ExitCode != 0 || x.TimedOut || x.Canceled || x.Truncated {
 		if x != nil {
 			code := -1
@@ -207,7 +222,7 @@ func (a ClientAPI) outcome(o AndroidOutcome, r machines.ExecRecord, machine stri
 				code = *x.ExitCode
 			}
 			o.Detail = fmt.Sprintf("exit=%d timed_out=%t canceled=%t truncated=%t stderr=%q", code, x.TimedOut, x.Canceled, x.Truncated, string(bytes.TrimSpace(x.Stderr)))
-			o.Refused = (r.Status == "completed" || r.Status == "rejected") && code > 0 && !x.TimedOut && !x.Canceled && !x.Truncated
+			o.Refused = r.Status == "completed" && code > 0 && code <= 255 && !x.TimedOut && !x.Canceled && !x.Truncated
 		}
 		return o
 	}

@@ -45,7 +45,11 @@ func TestRunUserColdContainedRecoveryDispatch(t *testing.T) {
 			return
 		}
 		mutations.Add(1)
-		w.Write([]byte(`{"cold_recovery":{"operation_id":"accepted"}}`))
+		w.Write([]byte(`{"cold_recovery":{
+			"project_id":"project1","machine_id":"machine1","checkpoint_id":"cp","operation_id":"boot",
+			"command":{"action":"machine.checkpoint.cold-recover","machine_id":"machine1","operation_id":"boot","checkpoint_cold_recovery":{"identity":{"operation_id":"boot"}}},
+			"contained_recovery_command":{"operation_id":"accepted","cold":{"identity":{"operation_id":"boot"}}}
+		}}`))
 	}))
 	defer server.Close()
 	dir, err := filepath.EvalSymlinks(t.TempDir())

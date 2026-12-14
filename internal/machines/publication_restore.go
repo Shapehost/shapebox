@@ -12,6 +12,7 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/guestbootstrap"
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/upgradeevents"
 )
 
 // RestorePublication admits a new machine from verified publication bytes. Source
@@ -66,7 +67,7 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 		if json.Unmarshal(encoded, &empty) != nil {
 			return empty, false, ErrConflict
 		}
-		return empty, true, tx.Commit()
+		return confirmedAdmission(empty, true, tx.Commit())
 	}
 	var quota Quota
 	if e = tx.QueryRowContext(ctx, `SELECT machines,vcpus,memory_mib,disk_mib,pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&quota.Machines, &quota.VCPUs, &quota.MemoryMiB, &quota.DiskMiB, &quota.Pool); e != nil {
@@ -117,8 +118,11 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 		return empty, false, e
 	}
 	var a hostruntime.RuntimeArtifacts
-	if json.Unmarshal(manifest, &a) != nil || !a.Valid() || a.Initrd == "" || a.Initrd != r.Command.InitrdSHA256 || a.Kernel != r.Command.KernelSHA256 || a.RootFS != r.Command.RootFSSHA256 || a.DataDisk != r.Command.DataDiskSHA256 || spec.ArtifactPolicyID != r.Command.ArtifactPolicyID {
+	if json.Unmarshal(manifest, &a) != nil || !a.Valid() || a.Initrd != r.Command.InitrdSHA256 || a.Kernel != r.Command.KernelSHA256 || a.RootFS != r.Command.RootFSSHA256 || a.DataDisk != r.Command.DataDiskSHA256 || spec.ArtifactPolicyID != r.Command.ArtifactPolicyID {
 		return empty, false, ErrNoCapacity
+	}
+	if a.Initrd == "" {
+		return empty, false, ErrSnapshotInitramfsRequired
 	}
 	memory, disk := spec.MemoryMiB+spec.OverheadMiB, spec.DiskMiB+spec.SnapshotMiB
 	u, e := usage(ctx, tx, "project_id", project)
@@ -304,5 +308,10 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 	if _, e = tx.ExecContext(ctx, `INSERT INTO publication_restore_references(operation_id,publication_id,machine_id,node_id,project_id,issuer_user_id,staging_mib) VALUES($1,$2,$3,$4,$5,$6,$7)`, op, publication, machine, node, project, actor, PublicationStagingMiB); e != nil {
 		return empty, false, e
 	}
-	return m, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.restore", audit.OutcomeAccepted).Target(project, publication).Operation(op).With("machine_id", machine))
+	voids, e := upgradeevents.VoidPlacement(ctx, tx, node)
+	if e != nil {
+		return empty, false, e
+	}
+	events := append([]audit.Event{audit.User(actor, "publication.restore", audit.OutcomeAccepted).Target(project, publication).Operation(op).With("machine_id", machine)}, voids...)
+	return confirmedAdmission(m, false, audit.RecordAndCommit(ctx, tx, events...))
 }

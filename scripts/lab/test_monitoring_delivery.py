@@ -1,0 +1,138 @@
+"""CI coverage for the loopback fixtures, without installing monitoring services."""
+from http.client import HTTPConnection
+from http.server import HTTPServer
+import json
+from pathlib import Path
+import re
+import smtplib
+import socketserver
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import alertmanager_delivery_smoke as am
+import prometheus_delivery_smoke as prom
+
+
+class MonitoringDelivery(unittest.TestCase):
+    def test_route_script_checks_every_shipped_label_pair(self):
+        # Record the amtool arguments. Actual route evaluation requires the
+        # native binary and is covered separately in the operator runbook.
+        script = am.EXAMPLE.parents[2] / "scripts/ci/check-alert-routes.sh"
+        command = 'amtool() { printf "%s\\n" "$*" >&2; }; source "$0"'
+        result = subprocess.run(["bash", "-c", command, str(script)], check=True,
+                                capture_output=True, text=True, timeout=15)
+        config = "packaging/alertmanager/beta.example.yml"
+        expected = [f"check-config {config}"]
+        prefix = f"config routes test --config.file={config} --verify.receivers="
+        for path in prom.RULES.glob("*-alerts.yml"):
+            blocks = re.split(r"^\s*- alert: ", path.read_text(), flags=re.MULTILINE)[1:]
+            self.assertTrue(blocks)
+            for block in blocks:
+                name = block.splitlines()[0].strip()
+                severity, = re.findall(r"^\s*severity: (\w+)$", block, flags=re.MULTILINE)
+                receiver = {"critical": "beta-owner", "warning": "no-page"}[severity]
+                expected.append(f"{prefix}{receiver} alertname={name} severity={severity}")
+        expected += [prefix+"no-page alertname=MissingSeverity",
+                     prefix+"no-page alertname=UnknownSeverity severity=other"]
+        self.assertCountEqual(result.stderr.splitlines(), expected)
+
+    def test_reviewed_config_only_and_no_external_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            smtp = SimpleNamespace(server_address=("127.0.0.1", 19101))
+            push = SimpleNamespace(server_port=19102)
+            altered = root / "changed.yml"
+            altered.write_bytes(am.EXAMPLE.read_bytes() + b"\n")
+            with patch.object(am, "EXAMPLE", altered), self.assertRaises(RuntimeError):
+                am.configure(root, smtp, push)
+            self.assertFalse((root / "test.yml").exists())
+            am.configure(root, smtp, push)
+            config = (root / "test.yml").read_text()
+            self.assertIn("smarthost: 127.0.0.1:19101", config)
+            self.assertIn("url: http://127.0.0.1:19102/alertmanager", config)
+            self.assertNotIn("smtp.example.invalid", config)
+            self.assertNotIn("push.example.invalid", config)
+            rules = prom.configure(root, 19103, 19104)
+            self.assertTrue({prom.WARNING, prom.CRITICAL} <= rules.keys())
+            config = json.loads((root / "test.yml").read_text())
+            self.assertCountEqual(config["rule_files"], set(rules.values()))
+            for path in config["rule_files"]:
+                self.assertEqual((root / path).read_bytes(), (prom.RULES / path).read_bytes())
+            self.assertEqual(config["alerting"]["alertmanagers"],
+                             [{"static_configs": [{"targets": ["127.0.0.1:19103"]}]}])
+            for scrape in config["scrape_configs"]:
+                self.assertEqual(scrape["static_configs"], [{"targets": ["127.0.0.1:19104"]}])
+
+    def test_duplicate_source_rule_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "rules"
+            source.mkdir()
+            (source / "fixture-alerts.yml").write_text(
+                f"- alert: {prom.CRITICAL}\n- alert: {prom.WARNING}\n- alert: {prom.WARNING}\n")
+            with patch.object(prom, "RULES", source), self.assertRaisesRegex(RuntimeError, "Duplicate"):
+                prom.configure(root, 19103, 19104)
+            self.assertFalse((root / "test.yml").exists())
+
+    def test_forwarding_needs_exactly_one_of_each_alert(self):
+        def alert(name, severity, receiver):
+            return {"labels": {"alertname": name, "severity": severity},
+                    "receivers": [{"name": receiver}], "status": {"state": "active"}}
+
+        critical = alert(prom.CRITICAL, "critical", "beta-owner")
+        warning = alert(prom.WARNING, "warning", "no-page")
+        wrong = alert(prom.WARNING, "warning", "beta-owner")
+        with patch.object(prom, "fetch", return_value=[critical, warning]):
+            prom.check_forwarding(1234)
+        for alerts in ([critical], [critical, wrong], [critical, warning, warning]):
+            with self.subTest(alerts=alerts), patch.object(prom, "fetch", return_value=alerts), \
+                    patch.object(prom.time, "monotonic", side_effect=[0, 1, 16]), \
+                    patch.object(prom.time, "sleep"), self.assertRaises(RuntimeError):
+                prom.check_forwarding(1234)
+
+    def test_duplicate_rule_cannot_hide_failed_evaluation(self):
+        expected = {prom.WARNING: "rules.yml", prom.CRITICAL: "rules.yml"}
+        healthy = [{"name": name, "health": "ok", "state": "firing"} for name in expected]
+        failed = dict(healthy[0], health="err")
+        group = {"file": "rules.yml", "rules": [failed, *healthy]}
+        with patch.object(prom, "fetch", return_value={"data": {"groups": [group]}}), \
+                patch.object(prom.time, "monotonic", side_effect=[0, 1, 16]), \
+                patch.object(prom.time, "sleep"), self.assertRaises(RuntimeError):
+            prom.wait_for(1234, expected, "firing", 15)
+
+    def test_local_receivers_require_both_channels_and_no_warning_page(self):
+        self.assertEqual(am.HOST, "127.0.0.1")
+        with am.sink(socketserver.TCPServer, am.Mail) as smtp, am.sink(HTTPServer, am.Push) as push:
+            def webhook(name, state):
+                payload = {"receiver": "beta-owner", "status": state,
+                           "alerts": [{"labels": {"alertname": name}, "status": state}]}
+                conn = HTTPConnection(am.HOST, push.server_port, timeout=3)
+                try:
+                    conn.request("POST", "/alertmanager", json.dumps(payload))
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                finally:
+                    conn.close()
+
+            for state, subject in (("firing", "[FIRING:1]"), ("resolved", "[RESOLVED]")):
+                webhook(prom.CRITICAL, state)
+                with patch.object(am.time, "monotonic", side_effect=[0, 16]), \
+                        patch.object(am.time, "sleep"), self.assertRaises(RuntimeError):
+                    am.verify_delivery(smtp, push, prom.CRITICAL, state)
+                with smtplib.SMTP(am.HOST, smtp.server_address[1], local_hostname="localhost", timeout=3) as client:
+                    client.ehlo()
+                    client.docmd("MAIL", "FROM:<alerts@example.invalid>")
+                    client.docmd("RCPT", "TO:<owner@example.invalid>")
+                    code, _ = client.data(f"Subject: {subject} {prom.CRITICAL}\r\n\r\nfixture")
+                    self.assertEqual(code, 250)
+                am.verify_delivery(smtp, push, prom.CRITICAL, state)
+            webhook(prom.WARNING, "firing")
+            with patch.object(am.time, "sleep"), self.assertRaises(RuntimeError):
+                am.verify_delivery(smtp, push, prom.CRITICAL, "resolved")
+
+
+if __name__ == "__main__":
+    unittest.main()

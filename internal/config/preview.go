@@ -2,10 +2,11 @@ package config
 
 import (
 	"errors"
-	"github.com/shapehost/shapebox/internal/previeworigin"
 	"net"
 	"path/filepath"
 	"strconv"
+
+	"github.com/shapehost/shapebox/internal/previeworigin"
 )
 
 // PreviewConfig is optional and inert without the explicit --preview flag.
@@ -31,7 +32,7 @@ func (c Config) validatePreview() error {
 		return errors.New("preview requires a distinct valid listener port")
 	}
 	if _, e = previeworigin.New(c.ExternalOrigin, p.BaseOrigin); e != nil {
-		return errors.New("preview requires a separate HTTPS registrable domain")
+		return &previewOriginError{reason: e}
 	}
 	for _, path := range []string{p.TLSCertFile, p.TLSKeyFile} {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
@@ -47,4 +48,24 @@ func (c Config) validatePreview() error {
 		return errors.New("preview TLS key and certificate must be separate from the dashboard's")
 	}
 	return nil
+}
+
+type previewOriginError struct{ reason error }
+
+func (e *previewOriginError) Error() string {
+	return "Check external_origin and preview.base_origin. " + previeworigin.RejectionHint(e.reason) +
+		". To disable previews, omit the preview block and --preview"
+}
+
+// RedactLoadError exposes only fixed preview origin guidance. Other Load
+// errors can contain private paths, unknown JSON keys or supplied values.
+func RedactLoadError(err error, fallback string) error {
+	if err == nil {
+		return nil
+	}
+	var issue *previewOriginError
+	if errors.As(err, &issue) {
+		return issue
+	}
+	return errors.New(fallback)
 }

@@ -75,7 +75,10 @@ func (s *Store) prepareTransitionPredecessorDisposal(ctx context.Context, leaf *
 	if err != nil {
 		return q, grant, err
 	}
-	return q, grant, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.TransitionPredecessorDisposalPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, grant, nil
 }
 
 func (s *Store) authorizeTransitionPredecessorDisposal(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionPredecessorDisposalExecution) (executiongrant.Grant, error) {
@@ -119,7 +122,10 @@ func (s *Store) authorizeTransitionPredecessorDisposal(ctx context.Context, leaf
 	if err != nil {
 		return grant, err
 	}
-	return grant, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return grant, nil
 }
 
 func (s *Store) completeTransitionPredecessorDisposal(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionPredecessorDisposalResult) (TransitionPredecessorDisposalOperation, bool, error) {
@@ -143,7 +149,7 @@ func (s *Store) completeTransitionPredecessorDisposal(ctx context.Context, leaf 
 		if !sameCheckpointJSON(op.Result, input) {
 			return zero, false, ErrConflict
 		}
-		return op, true, tx.Commit()
+		return confirmedRelease(op, true, tx.Commit())
 	}
 	if cp.ResumeCommand == nil || cp.ResumeCommand.SHA256() != op.Command.Transition.SHA256() || (cp.State != "transitioning" && cp.State != "transition_running" && cp.State != "transition_terminal") {
 		return zero, false, ErrConflict
@@ -197,5 +203,5 @@ func (s *Store) completeTransitionPredecessorDisposal(ctx context.Context, leaf 
 		return zero, false, err
 	}
 	op.Result = &input
-	return op, false, tx.Commit()
+	return confirmedRelease(op, false, tx.Commit())
 }

@@ -84,6 +84,8 @@ type fakeGateway struct {
 	longName    bool            // desktop ServerInit name of 129 bytes
 	rectOutside bool            // desktop adds a rectangle past the framebuffer
 	colourMap   bool            // desktop sends SetColourMapEntries before the update
+	badReceipt  bool            // receipt names another descriptor
+	putReceipt  bool            // prepared upload carries a terminal receipt
 	noReceipt   bool            // file download status without a receipt
 	putPrepared bool            // upload prepare answers "prepared", not "allocated"
 	extraData   bool            // file stream sends a byte after its status
@@ -704,6 +706,10 @@ func (g *fakeGateway) serveFile(ctx context.Context, c *websocket.Conn, id strin
 		x.t.Phase = "prepared"
 		g.mu.Unlock()
 		status.State = "prepared"
+		if g.putReceipt {
+			dh, _ := x.t.Descriptor.SHA256()
+			status.Receipt = &fs.Receipt{Version: 2, TransferID: id, CommandSHA256: x.t.Descriptor.CommandSHA256, DescriptorSHA256: dh, State: "committed", CompletedAt: time.Now().UTC()}
+		}
 		if g.putStreamed {
 			status.State = "streamed"
 		}
@@ -714,6 +720,9 @@ func (g *fakeGateway) serveFile(ctx context.Context, c *websocket.Conn, id strin
 		h, _ := x.t.Command.SHA256()
 		dh, _ := x.t.Descriptor.SHA256()
 		status.State, status.Receipt = "streamed", &fs.Receipt{Version: 2, TransferID: id, CommandSHA256: h, DescriptorSHA256: dh, State: "streamed", CompletedAt: time.Now().UTC()}
+		if g.badReceipt {
+			status.Receipt.DescriptorSHA256 = strings.Repeat("a", 64)
+		}
 		if g.noReceipt {
 			status.Receipt = nil
 		}

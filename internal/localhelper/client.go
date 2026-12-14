@@ -12,8 +12,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
+
+var errHelperTransportLost = errors.New("helper probe failed")
 
 const clientTimeout = 35 * time.Second
 const responseLimit = 65536
@@ -83,6 +86,11 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 	telemetry.SetHeader(ctx, request.Header)
 	response, err := client.Do(request)
 	if err != nil {
+		// Do not classify trust, redirect or protocol refusals as lost
+		// replies. Only a transport interruption permits deferral.
+		if helperTransportInterrupted(err) {
+			return errHelperTransportLost
+		}
 		return errors.New("helper probe failed")
 	}
 	defer response.Body.Close()
@@ -119,10 +127,18 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 		limit = 1 << 20
 	}
 	b, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+	if len(b) <= limit && response.ContentLength <= int64(limit) && helperTransportInterrupted(err) {
+		return errHelperTransportLost
+	}
 	if err != nil || len(b) > limit {
 		return errors.New("helper response exceeds bound or was interrupted")
 	}
 	return decodeHelperResponse(b, result)
+}
+
+func helperTransportInterrupted(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
 }
 
 // decodeHelperResponse is the node's one strict decoder for every helper

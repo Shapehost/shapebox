@@ -30,7 +30,7 @@ const damageRecordKeep = 128 << 10
 // control-plane-pinned manifest m. root and data are the source owner's
 // retained disk statuses, which the caller observes outside the store
 // (§2.3). The only errors are an invalid request, a store that cannot be
-// locked, and cancellation: every damage is an observation, not an error.
+// locked, a conflicting export hold, and cancellation. Damage is an observation.
 func (s *Reader) DiagnoseDamage(ctx context.Context, m Manifest, trigger string, root, data SourceDiskObservation) (DamageDiagnosis, error) {
 	if !m.Valid() || !validTrigger(trigger) || !validSourceDisk(root) || !validSourceDisk(data) {
 		return DamageDiagnosis{}, ErrInvalid
@@ -42,6 +42,9 @@ func (s *Reader) DiagnoseDamage(ctx context.Context, m Manifest, trigger string,
 	var d DamageDiagnosis
 	e = s.withLockedNoSweep(ctx, func(fd int) error {
 		var e error
+		if err := requireNoExportHold(fd, m.CheckpointID); err != nil {
+			return err
+		}
 		d, e = diagnoseDamageLocked(ctx, fd, m, raw)
 		return e
 	})

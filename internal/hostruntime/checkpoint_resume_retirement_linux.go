@@ -140,8 +140,8 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 // prepareCheckpointResumeRetirementHooked is the preparation with an optional
 // crash-injection hook around the durable refusal (CKP-103).
 //
-// A typed permanent mismatch (ResumeRetirementRefusedPolicy, Ownership or
-// Session) is decided under the manager and checkpoint abort locks. When no
+// A typed mismatch (policy, ownership, session or unknown provenance)
+// is decided under the manager and checkpoint abort locks. When no
 // retirement history of the attempt exists, it becomes a durable refusal
 // returned as *CheckpointResumeRetirementRefusedError; otherwise the original
 // error is returned and the completion path stays the only exit. A command
@@ -254,6 +254,9 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirementHooked(ctx context.Co
 			return z, ErrRecoveryRequired
 		}
 		s.current, e = f.prepareCurrentRetirementProof(call, s, *policy, currentAuthorities[0])
+		if e == errRetirementDigestAbsent {
+			return z, refuseResumeRetirementLocked(call, m.p.Workspace, q, ResumeRetirementRefusedProvenance, ErrNotFound, hook)
+		}
 		if e != nil {
 			return z, e
 		}

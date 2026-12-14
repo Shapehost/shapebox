@@ -2,9 +2,9 @@
 
 Status: DRAFT. **No upgrade procedure is accepted for any component.** This page
 states what the source does today when versions change, so that an operator does
-not lose state by accident. The [supported-versions draft](../supported-versions.md)
-says it directly: until an upgrade procedure is accepted, every fix is delivered
-by fresh installation.
+not lose state by accident. Under the [beta support policy](../supported-versions.md#beta-release-policy),
+only the latest beta receives fixes. Until an upgrade procedure is accepted,
+each fix requires a fresh installation.
 
 ## Node services
 
@@ -273,11 +273,15 @@ It reads the migration ledger, table-size estimates (`pg_class.reltuples` and
 `pg_stat_user_tables.n_live_tup`, no table scan) and the index catalog in one
 read-only snapshot, and never applies, creates or repairs anything. Its JSON
 lists `pending_migrations`, and for each pending migration whose build time
-grows with table size (today only `0080`, below): `estimated_rows` and
+grows with table size (`0080` and `0101`, below): `estimated_rows` and
 `row_threshold` per table, each index's `state` (`absent`, `prebuilt`, or
 `invalid_or_differs`, which the migration would refuse), `advice`, and the
-exact `statements` to run first. `prebuild_recommended: true` means: run those
-statements before you start the newer control plane. It refuses a database
+proposed `statements`. When `prebuild_recommended` is true, inspect the
+advice before starting the newer control plane. If a name refers to a
+different index, stop and resolve the conflict with the database owner.
+The check withholds repair statements during [maintenance or index changes](../reports/s36-active-prebuild-2026-12-14.md).
+Wait and repeat the check. Before any drop, confirm the build has stopped
+and verify the definition, schema, table and owner. The check refuses a database
 with an unknown or drifted migration, as the control plane would. It exits 0
 whenever it could read the database; the decision is in the JSON. A migration
 that has already been applied is not listed.
@@ -467,8 +471,9 @@ The current release ignores extra indexes. Migration `0080` then skips each
 index that already exists, if it is valid and matches this definition exactly.
 If one differs or is invalid, `0080` refuses with SQLSTATE `42P07`,
 `index … is invalid or differs from migration 0080`, and records nothing. An
-interrupted concurrent build leaves an invalid index. Drop it
-(`DROP INDEX CONCURRENTLY <name>`) and build it again.
+interrupted build can leave an invalid index. Only after confirming the
+build has stopped and the index matches the intended definition and table,
+drop that failed prebuild and retry. Preserve unrelated indexes.
 
 Migration `0081` (publication credential holders, SNP-06/SNP-13 S1 and S2;
 [publications](publications.md#credential-holders)) adds the empty
@@ -942,3 +947,24 @@ commands changed. No migration and no wire change.
 - Releases: an older signed release still verifies if you name it explicitly.
   Nothing prevents you from installing it fresh, and nothing makes it safe
   against a newer schema.
+
+
+## Runtime event age index (0101)
+
+The index applies to runtime observations in the outbox. The migration
+builds it even when pruning is disabled. A normal build blocks writers
+and shares the migration time limit. Above one million estimated outbox
+rows, plan a concurrent prebuild before the upgrade. This is an advisory
+threshold. Smaller tables on busy hosts can also need a prebuild.
+Use the migration owner and the target schema outside a transaction.
+
+```sql
+CREATE INDEX CONCURRENTLY outbox_runtime_age ON outbox_events(created_at) WHERE event_type = 'machine.runtime_observed';
+```
+
+Rerun `upgrade-check` and verify the prebuilt index. If a failed build
+left an invalid index, inspect it and its dependencies before arranging a
+repair. A different definition under the same name blocks the migration.
+Keep pruning disabled during rollout. Reverting to an earlier control plane
+requires the pre-upgrade backup and configuration. See the
+[retention design](../design/outbox-retention.md#43-opt-in-prune-of-runtime-events-o3).

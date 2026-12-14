@@ -38,6 +38,15 @@ func retirementHolds(ctx context.Context, t *testing.T, db *sql.DB, machine, cp 
 // same attempt is then admitted and completes on the existing path, and only
 // that completion releases compute.
 func TestRefusedResumeRetirementSettlesBackToResuming(t *testing.T) {
+	checkRefusedRetirementCorrection(t, hostruntime.ResumeRetirementRefusedPolicy)
+}
+
+func TestRefusedResumeRetirementCorrectsHistoricalProvenance(t *testing.T) {
+	checkRefusedRetirementCorrection(t, hostruntime.ResumeRetirementRefusedProvenance)
+}
+
+func checkRefusedRetirementCorrection(t *testing.T, reason string) {
+	t.Helper()
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "refused-attempt")
 	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE resume_operation_id=$1`, current.OperationID))
@@ -52,13 +61,18 @@ func TestRefusedResumeRetirementSettlesBackToResuming(t *testing.T) {
 	pin, mistyped := strings.Repeat("e", 64), strings.Repeat("d", 64)
 	before := retirementHolds(ctx, t, db, current.MachineID, r.ID)
 
-	// The operator mistypes the historical helper digest.
-	first, _, e := s.RetireCheckpointResume(ctx, "admin", execProject, current.MachineID, "retire-mistyped", expected, mistyped, pin)
+	// A wrong helper pin and a wrong historical capture pin use the same
+	// settlement path. The correction must change exactly the mistaken pin.
+	helper, provenance := mistyped, pin
+	if reason == hostruntime.ResumeRetirementRefusedProvenance {
+		helper, provenance = pin, mistyped
+	}
+	first, _, e := s.RetireCheckpointResume(ctx, "admin", execProject, current.MachineID, "retire-mistyped", expected, helper, provenance)
 	if e != nil {
 		t.Fatal(e)
 	}
 	command := *first.ResumeRetirementCommand
-	refusal := hostruntime.CheckpointResumeRetirementRefusal{Version: 1, Command: command, RequestSHA256: strings.Repeat("a", 64), Reason: hostruntime.ResumeRetirementRefusedPolicy, RefusedAt: command.IssuedAt}
+	refusal := hostruntime.CheckpointResumeRetirementRefusal{Version: 1, Command: command, RequestSHA256: strings.Repeat("a", 64), Reason: reason, RefusedAt: command.IssuedAt}
 	// No preparation was ever issued: nothing binds the refusal.
 	if _, _, e = s.RefuseCheckpointResumeRetirement(ctx, cert, refusal); !errors.Is(e, ErrConflict) {
 		t.Fatal("refusal without a preparation request", e)
@@ -133,9 +147,14 @@ func TestRefusedResumeRetirementSettlesBackToResuming(t *testing.T) {
 		t.Fatal("refused command completed", e)
 	}
 	// The operator's admission replay shows the settled history.
-	history, replayed, e := s.RetireCheckpointResume(ctx, "admin", execProject, current.MachineID, "retire-mistyped", expected, mistyped, pin)
-	if e != nil || !replayed || history.State != "resuming" || history.ResumeRetirementRefusal == nil {
+	history, replayed, e := s.RetireCheckpointResume(ctx, "admin", execProject, current.MachineID, "retire-mistyped", expected, helper, provenance)
+	if e != nil || !replayed || history.State != "resuming" || history.ResumeRetirementRefusal == nil || history.ResumeRetirementRefusal.SHA256() != refusal.SHA256() {
 		t.Fatal("admission replay after refusal", e)
+	}
+
+	// The previous operation cannot be reused for a different digest.
+	if _, _, err := s.RetireCheckpointResume(ctx, "admin", execProject, current.MachineID, "retire-mistyped", expected, pin, pin); !errors.Is(err, ErrConflict) {
+		t.Fatal("corrected digest with old idempotency key", err)
 	}
 
 	// A corrected retirement of the same attempt is admitted and completes.
@@ -298,6 +317,9 @@ func TestRefusedResumeRetirementHistoryBounded(t *testing.T) {
 			t.Fatal(e)
 		}
 		refusal := hostruntime.CheckpointResumeRetirementRefusal{Version: 1, Command: q.Command, RequestSHA256: q.SHA256(), Reason: hostruntime.ResumeRetirementRefusedSession, RefusedAt: q.IssuedAt}
+		if i%2 == 1 {
+			refusal.Reason = hostruntime.ResumeRetirementRefusedProvenance
+		}
 		if _, _, e = s.RefuseCheckpointResumeRetirement(ctx, cert, refusal); e != nil {
 			t.Fatal(i, e)
 		}

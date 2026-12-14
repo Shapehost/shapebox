@@ -545,7 +545,9 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, sc *s
 		}
 		// Retained output must drain before an observed natural end closes
 		// metadata and releases its live-session quota.
-		if frame.Op == "close" || (frame.Op == "read" && len(result.Data) == 0 && (result.Status == "closed" || result.Status == "exited")) {
+		// A rejected close (for example after agent loss) is not end proof.
+		ended := result.Status == "closed" || result.Status == "exited"
+		if ended && (frame.Op == "close" || frame.Op == "read" && len(result.Data) == 0) {
 			check, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			h.machines.CloseTerminal(check, p, project, machine, id)
 			done()

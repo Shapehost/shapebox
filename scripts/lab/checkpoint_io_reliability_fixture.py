@@ -57,6 +57,20 @@ done
 date +%s
 '''
 
+# The launch heredoc adds one newline after the unchanged writer text.
+WRITER_SCRIPT_SHA256 = hashlib.sha256((WRITER_SCRIPT + '\n').encode()).hexdigest()
+
+# Keep the checks in the existing guest exec. Read only the writer's numeric
+# limit into the observation and recheck process identity after hashing.
+NETWORK_PROBE_SCRIPT = PROBE_SCRIPT + r'''case "$p" in ''|*[!0-9]*) exit 1;; esac
+test "$p" -gt 1
+awk 'BEGIN { RS="\0" }
+     /^AC_IO_MAX_RECORDS=/ { sub(/^AC_IO_MAX_RECORDS=/, ""); limit=$0; count++ }
+     END { if (count != 1 || limit !~ /^[1-9][0-9]*$/) exit 1; print limit }' /proc/"$p"/environ
+sha256sum < /run/agents-cloud-io.sh | cut -d ' ' -f 1
+awk '{print $22}' /proc/"$p"/stat
+'''
+
 
 def record(sequence):
     check(type(sequence) is int and 1 <= sequence <= MAX_RECORDS, 'Invalid I/O record sequence')
@@ -71,18 +85,27 @@ def expected_digest(ack):
     return digest.hexdigest()
 
 
-def observation(output):
+def observation(output, *, network_limit=None):
     lines = output.strip().splitlines()
+    if network_limit is not None:
+        check(len(lines) == 10 and lines[7] == str(network_limit) and lines[8] == WRITER_SCRIPT_SHA256
+              and lines[9] == lines[1], 'Network I/O writer limit, script or process changed')
+        lines = lines[:7]
     check(len(lines) == 7, 'Invalid two-disk I/O observation')
     check(all(re.fullmatch('[0-9]+', lines[i]) for i in (0, 1, 3, 6)), 'Invalid I/O numeric identity')
     check(re.fullmatch('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', lines[2]), 'Invalid I/O guest boot identity')
     pid, ticks, ack, unix_time = (int(lines[i]) for i in (0, 1, 3, 6))
     check(pid > 1 and ticks > 0 and unix_time > 0, 'I/O writer is not running')
+    if network_limit is not None:
+        check(ack < network_limit, 'Network I/O record budget exhausted')
     expected = expected_digest(ack)
     check(lines[4] == expected and lines[5] == expected, 'Acknowledged disk prefix differs from exact sequence')
-    return dict(pid=pid, start_ticks=ticks, boot_id=lines[2], ack=ack,
-                root_sha256=lines[4], data_sha256=lines[5],
-                acknowledged_bytes_per_disk=ack * RECORD_BYTES, unix_time=unix_time)
+    result = dict(pid=pid, start_ticks=ticks, boot_id=lines[2], ack=ack,
+                  root_sha256=lines[4], data_sha256=lines[5],
+                  acknowledged_bytes_per_disk=ack * RECORD_BYTES, unix_time=unix_time)
+    if network_limit is not None:
+        result.update(max_records=network_limit, writer_script_sha256=WRITER_SCRIPT_SHA256)
+    return result
 
 
 def continuity(before, after):
@@ -97,14 +120,29 @@ class CheckpointIOCycles:
         check(type(cycles) is int and 1 <= cycles <= 100, 'I/O cycle count must be between 1 and 100')
         self.cycles, self.execute, self.progress = cycles, execute, progress
         self.before = None
+        self._network_limit = None
+        self._network_devices = None
+        self._writer_started = False
         self.progress.update(completed=False, cycles=[], requested_cycles=cycles,
                              disk_activity=True, network_activity=False,
                              max_records=MAX_RECORDS,
                              max_bytes_per_disk=MAX_RECORDS * RECORD_BYTES)
 
+    def configure_network_limit(self, max_records, *, filesystem_devices=None):
+        check(type(max_records) is int and 2 <= max_records <= MAX_RECORDS, 'Invalid network I/O record limit')
+        check(not self._writer_started and self._network_limit is None, 'I/O writer limit already fixed')
+        if filesystem_devices is not None:
+            check(type(filesystem_devices) is dict and set(filesystem_devices) == {'root', 'data'}
+                  and all(type(value) is int and 0 < value < 2**64 for value in filesystem_devices.values())
+                  and filesystem_devices['root'] != filesystem_devices['data'], 'Invalid network I/O devices')
+            self._network_devices = filesystem_devices.copy()
+        self._network_limit = max_records
+        self.progress.update(max_records=max_records, max_bytes_per_disk=max_records * RECORD_BYTES)
+
     def observe(self):
         start = time.time()
-        result = observation(self.execute(['/bin/sh', '-c', PROBE_SCRIPT]))
+        probe = PROBE_SCRIPT if self._network_limit is None else NETWORK_PROBE_SCRIPT
+        result = observation(self.execute(['/bin/sh', '-c', probe]), network_limit=self._network_limit)
         end = time.time()
         check(start - 3 <= result['unix_time'] <= end + 3, 'I/O guest clock outside exec bracket')
         result.update(host_before=start, host_after=end)
@@ -116,7 +154,11 @@ class CheckpointIOCycles:
             devices = self.execute(['/usr/bin/stat', '-c', '%d', '/var/lib', '/data']).strip().splitlines()
             check(len(devices) == 2 and all(v.isdigit() for v in devices) and devices[0] != devices[1], 'I/O workload requires distinct root and data filesystems')
             self.progress['filesystem_devices'] = dict(root=int(devices[0]), data=int(devices[1]))
-            script = "set -eu; test ! -e /run/agents-cloud-io.pid; test ! -e /run/agents-cloud-io.sh; umask 077; cat >/run/agents-cloud-io.sh <<'IO_WRITER'\n" + WRITER_SCRIPT + "\nIO_WRITER\nsystemd-run --quiet --collect --unit=agents-cloud-checkpoint-io --property=RuntimeMaxSec=43200 --property=MemoryMax=16777216 --property=TasksMax=16 --property=NoNewPrivileges=yes /bin/sh /run/agents-cloud-io.sh; sleep 2"
+            if self._network_devices is not None:
+                check(self.progress['filesystem_devices'] == self._network_devices, 'Network I/O devices changed')
+            limit_arg = '' if self._network_limit is None else ' --setenv=AC_IO_MAX_RECORDS=' + str(self._network_limit)
+            script = "set -eu; test ! -e /run/agents-cloud-io.pid; test ! -e /run/agents-cloud-io.sh; umask 077; cat >/run/agents-cloud-io.sh <<'IO_WRITER'\n" + WRITER_SCRIPT + "\nIO_WRITER\nsystemd-run --quiet" + limit_arg + " --collect --unit=agents-cloud-checkpoint-io --property=RuntimeMaxSec=43200 --property=MemoryMax=16777216 --property=TasksMax=16 --property=NoNewPrivileges=yes /bin/sh /run/agents-cloud-io.sh; sleep 2"
+            self._writer_started = True
             self.execute(['/bin/sh', '-c', script])
         self.before = self.observe()
         # Independently establish active writes immediately before admission;

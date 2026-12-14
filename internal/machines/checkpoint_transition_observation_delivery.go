@@ -67,5 +67,8 @@ func (s *Store) AuthorizeCheckpointTransitionOwnershipObservation(ctx context.Co
 	if e != nil {
 		return q, grant, e
 	}
-	return q, grant, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return hostruntime.TransitionOwnershipObservationRequest{}, executiongrant.Grant{}, e
+	}
+	return q, grant, nil
 }

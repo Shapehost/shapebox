@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -78,9 +79,9 @@ func verifiedRevocation(response *http.Response, body []byte, identity bool, nod
 		Error  string `json:"error"`
 		NodeID string `json:"node_id"`
 	}
-	d := json.NewDecoder(bytes.NewReader(body))
-	d.DisallowUnknownFields()
-	if d.Decode(&answer) != nil || d.Decode(&struct{}{}) != io.EOF {
+	// A permanent stop requires unambiguous fields. v2 rejects duplicate
+	// names and matches struct fields case-sensitively by default.
+	if jsonv2.Unmarshal(body, &answer, jsonv2.RejectUnknownMembers(true)) != nil {
 		return false
 	}
 	return answer.Error == revocationCode && answer.NodeID == node

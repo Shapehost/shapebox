@@ -50,6 +50,7 @@ type ResumeIdentity struct {
 }
 
 type Ownership struct {
+	Relinquishment  *Relinquishment              `json:"relinquishment,omitempty"`
 	RetiredAttempts []UnlaunchedResumeRetirement `json:"retired_attempts,omitempty"`
 	Version         int                          `json:"version"`
 	CheckpointID    string                       `json:"checkpoint_id"`
@@ -69,10 +70,15 @@ func exitValid(e *ExitProof, m Manifest, operation, command string) bool {
 	return e != nil && runtimeValid(e.Runtime, m, operation, command) && ownerDigest.MatchString(e.ReceiptSHA256) && !e.ExitedAt.IsZero() && !e.ExitedAt.Before(m.CreatedAt)
 }
 func resumeValid(r *ResumeIdentity, m Manifest) bool {
-	return r != nil && r.PreviousRetirementSHA256 == "" && ownerID.MatchString(r.OperationID) && r.OperationID != m.Source.StartOperationID && r.OperationID != m.Source.SuspendOperationID && ownerDigest.MatchString(r.CommandSHA256) && r.MachineGeneration <= 1024 && r.MachineGeneration > m.Source.Generation && r.MachineGeneration-m.Source.Generation == 1 && ownerID.MatchString(r.AssignmentID) && r.AssignmentID != m.Source.AssignmentID && r.AssignmentEpoch == 1 && r.NodeGenerationSHA256 == m.Source.NodeGenerationSHA256
+	return r != nil && r.PreviousRetirementSHA256 == "" && ownerID.MatchString(r.OperationID) &&
+		r.OperationID != m.Source.StartOperationID && r.OperationID != m.Source.DiskOwnerOperationID && r.OperationID != m.Source.SuspendOperationID &&
+		ownerDigest.MatchString(r.CommandSHA256) && r.MachineGeneration <= 1024 && r.MachineGeneration > m.Source.Generation && r.MachineGeneration-m.Source.Generation == 1 && ownerID.MatchString(r.AssignmentID) && r.AssignmentID != m.Source.AssignmentID && r.AssignmentEpoch == 1 && r.NodeGenerationSHA256 == m.Source.NodeGenerationSHA256
 }
 
 func (o Ownership) valid(m Manifest) bool {
+	if o.Version == 4 || o.Relinquishment != nil {
+		return o.validRelinquished(m)
+	}
 	if o.Version == 2 {
 		return o.validRetryOwnership(m)
 	}
@@ -364,7 +370,7 @@ func (s *Store) RecordResumeExit(ctx context.Context, id, pin string, identity R
 		if e != nil {
 			return e
 		}
-		if !ok || o.Resume == nil || *o.Resume != identity || !exitValid(&proof, m, identity.OperationID, identity.CommandSHA256) || proof.ExitedAt.Before(o.SourceExit.ExitedAt) {
+		if !ok || o.Resume == nil || *o.Resume != identity || !exitValid(&proof, m, identity.OperationID, identity.CommandSHA256) || proof.ExitedAt.Before(o.SourceExit.ExitedAt) || o.exitPredatesRetirement(proof.ExitedAt) {
 			return ErrConflict
 		}
 		if o.ResumeExit != nil {

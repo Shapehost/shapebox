@@ -77,6 +77,10 @@ func NewSigner(data []byte) (*Signer, error) {
 	if len(data) > 16384 {
 		return nil, ErrInvalid
 	}
+	// pem.Decode can skip a truncated key and return a later one.
+	if !bytes.HasPrefix(data, []byte("-----BEGIN ")) || bytes.Count(data, []byte("-----BEGIN ")) != 1 {
+		return nil, ErrInvalid
+	}
 	block, rest := pem.Decode(data)
 	if block == nil || block.Type != "PRIVATE KEY" || len(block.Headers) != 0 || len(bytes.TrimSpace(rest)) != 0 {
 		return nil, ErrInvalid

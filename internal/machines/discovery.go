@@ -37,10 +37,10 @@ func (s *Store) DiscoverTemplates(ctx context.Context, actor, project string) (T
 	var pool string
 	e = tx.QueryRowContext(ctx, `SELECT pool FROM project_quotas WHERE project_id=$1 FOR SHARE`, project).Scan(&pool)
 	if errors.Is(e, sql.ErrNoRows) {
-		return out, tx.Commit()
+		return confirmedResult(out, tx.Commit())
 	}
 	if e != nil {
-		return out, e
+		return TemplateDiscovery{}, e
 	}
 	legacyJSON, _ := json.Marshal(runtimeprofile.Legacy())
 	rows, e := tx.QueryContext(ctx, `SELECT `+templateColumns+` FROM machine_templates WHERE pool=$1
@@ -59,13 +59,13 @@ func (s *Store) DiscoverTemplates(ctx context.Context, actor, project string) (T
  AND n.capabilities->'runtime_profiles' @> jsonb_build_array(machine_templates.runtime_profile_sha256)
  ))) ORDER BY name,id LIMIT 1001`, pool, runtimeprofile.Legacy().SHA256(), string(legacyJSON))
 	if e != nil {
-		return out, e
+		return TemplateDiscovery{}, e
 	}
 	for rows.Next() {
 		t, e := scanTemplate(rows)
 		if e != nil {
 			rows.Close()
-			return out, e
+			return TemplateDiscovery{}, e
 		}
 		if t.Spec.QualifiedRuntimeProfile() {
 			out.Templates = append(out.Templates, t)
@@ -74,7 +74,7 @@ func (s *Store) DiscoverTemplates(ctx context.Context, actor, project string) (T
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
-		return out, e
+		return TemplateDiscovery{}, e
 	}
 	if len(out.Templates) > 1000 {
 		return TemplateDiscovery{Templates: []Template{}}, ErrConflict
@@ -86,10 +86,10 @@ func (s *Store) DiscoverTemplates(ctx context.Context, actor, project string) (T
 		if androidSpec(t.Spec) {
 			t.Android = androidTemplateInfo()
 			if e = tx.QueryRowContext(ctx, `SELECT manifest->>'kernel'=$2 FROM node_artifact_policies WHERE id=$1 AND revoked_at IS NULL`, t.Spec.ArtifactPolicyID, hostruntime.AndroidKernelSHA256).Scan(&t.AndroidActions); e != nil {
-				return out, e
+				return TemplateDiscovery{}, e
 			}
 		}
 	}
 
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }

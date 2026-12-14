@@ -83,10 +83,42 @@ func TestColdRestartIncarnationsComputeAndHistoricalIsolation(t *testing.T) {
 	late := prior
 	late.ReportKey = strings.Repeat("f", 32)
 	late.ObservedAt = time.Now().UTC()
-	receipt, _, e := s.ObserveRuntime(ctx, cert, late)
-	if e != nil || receipt.Applied || receipt.ObservedState != "pending" {
-		t.Fatal(receipt, e)
+	// Retry a late observation from generation one and a fresh observation
+	// from generation two through rollback and lost acknowledgements.
+	observe := func(report RuntimeObservation, apply bool) {
+		t.Helper()
+		var initial int64
+		if err := db.QueryRowContext(ctx, `SELECT observed_revision FROM machines WHERE id=$1`, first.MachineID).Scan(&initial); err != nil {
+			t.Fatal(err)
+		}
+		receipt := snapshotCommitSequence(t, ctx, s, func(store *Store) (ObservationReceipt, bool, error) {
+			return store.ObserveRuntime(ctx, cert, report)
+		}, func(commit bool) {
+			var rows, intervals int
+			var revision int64
+			var held bool
+			err := db.QueryRowContext(ctx, `SELECT m.observed_revision,
+ m.current_operation_id=$2 AND m.generation=2 AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL AND r.released_at IS NULL,
+ (SELECT count(*) FROM machine_runtime_observations WHERE operation_id=$3 AND report_key=$4),
+ (SELECT count(*) FROM machine_running_intervals WHERE machine_id=$1 AND generation=2)
+ FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1`, first.MachineID, next.OperationID, report.OperationID, report.ReportKey).Scan(&revision, &held, &rows, &intervals)
+			delta := 0
+			if apply && commit {
+				delta = 1
+			}
+			if err != nil || !held || rows > 1 || (rows == 1) != commit || intervals != delta || revision != initial+int64(delta) {
+				t.Fatal("restart observation", held, rows, intervals, revision, err)
+			}
+		})
+		want := "pending"
+		if apply {
+			want = "running"
+		}
+		if receipt.Applied != apply || receipt.ObservedState != want || receipt.OperationID != report.OperationID || receipt.ReportKey != report.ReportKey {
+			t.Fatal("replayed observation", receipt)
+		}
 	}
+	observe(late, false)
 	if _, replay, e = s.CompleteStop(ctx, cert, input); e != nil || !replay {
 		t.Fatal("historical stop replay", e)
 	}
@@ -95,9 +127,7 @@ func TestColdRestartIncarnationsComputeAndHistoricalIsolation(t *testing.T) {
 		t.Fatal("old stop released new compute", e)
 	}
 	running := runtimeReport(*next, "running", true)
-	if _, _, e = s.ObserveRuntime(ctx, cert, running); e != nil {
-		t.Fatal(e)
-	}
+	observe(running, true)
 	stop2, _, e := s.Stop(ctx, "operator", "project", first.MachineID, "second-stop")
 	if e != nil {
 		t.Fatal(e)

@@ -86,7 +86,7 @@ func (s *Store) requestTransitionAmbiguousDisposal(ctx context.Context, actor, p
 		if e != nil {
 			return zero, false, e
 		}
-		return out, true, tx.Commit()
+		return confirmedRelease(out, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, false, err
@@ -144,5 +144,5 @@ func (s *Store) requestTransitionAmbiguousDisposal(ctx context.Context, actor, p
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, command); err != nil {
 		return zero, false, err
 	}
-	return op, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-ambiguous-disposal", project, machine, operation))
+	return confirmedRelease(op, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-ambiguous-disposal", project, machine, operation)))
 }

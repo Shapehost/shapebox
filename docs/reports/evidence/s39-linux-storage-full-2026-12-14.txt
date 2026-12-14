@@ -1,0 +1,92 @@
+43690a7c3e8ac218cd5c9891a2c3ff2af5c192fa
+go version go1.27.3 darwin/arm64
+nodeclient
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+NoNewPrivs:	1
+189018c7068a5b7a0ff7d7bc64c5d1b6d96ce4cf6c46db867ef241983e779771  /fixtures/nodeclient
+Filesystem           1K-blocks      Used Available Use% Mounted on
+tmpfs                   131072         0    131072   0% /data
+--- SKIP: TestPublicationWorkerStorageFullOnRealS3 (0.00s)
+    publication_storage_full_integration_test.go:52: storage-full node test needs the loopback contract variables and refuses TLS mode
+TLS negative control refused
+=== RUN   TestPublicationWorkerStorageFullOnRealS3
+    publication_storage_full_integration_test.go:119: SNP14 node fill tier=4194304 refused after 24 objects
+    publication_storage_full_integration_test.go:119: SNP14 node fill tier=262144 refused after 24 objects
+    publication_storage_full_integration_test.go:119: SNP14 node fill tier=16384 refused after 24 objects
+    publication_storage_full_integration_test.go:119: SNP14 node fill tier=1024 refused after 24 objects
+    publication_storage_full_integration_test.go:258: SNP14 node pass 0 while full: "publication bytes not verified; intent and charges retained" after 69ms, source reads this pass=1
+    publication_storage_full_integration_test.go:258: SNP14 node pass 1 while full: "publication byte retry deferred after failure; intent and charges retained" after 5ms, source reads this pass=0
+    publication_storage_full_integration_test.go:258: SNP14 node pass 2 while full: "publication byte retry deferred after failure; intent and charges retained" after 5ms, source reads this pass=0
+    publication_storage_full_integration_test.go:278: SNP14 node while full: 3 passes refused; intent journaled without result; helper export prepared (hold kept); CP complete calls=0; manifest absent
+    publication_storage_full_integration_test.go:300: SNP14 node vacuum requested: HTTP 200
+    publication_storage_full_integration_test.go:300: SNP14 node vacuum requested: HTTP 200
+    publication_storage_full_integration_test.go:337: SNP14 node recovered after freeing: completed on worker attempt 9, 16s after the filler deletes returned; begin=1 complete=1 release=1
+--- PASS: TestPublicationWorkerStorageFullOnRealS3 (22.40s)
+PASS
+tmpfs                   131072     98536     32536  75% /data
+Filesystem           1K-blocks      Used Available Use% Mounted on
+tmpfs                   131072     16680    114392  13% /data
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0
+snapshotstore
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+NoNewPrivs:	1
+eac9c9cb49d8f14ee36d17a7f8da213886db3b00bd34b954b79f1f66d4dd244d  /fixtures/snapshotstore
+Filesystem           1K-blocks      Used Available Use% Mounted on
+tmpfs                   131072         0    131072   0% /data
+--- SKIP: TestContractStorageFullFailsClosedAndRecoversOnRealS3 (0.00s)
+    storage_full_integration_test.go:285: storage-full contract refuses SHAPEBOX_TEST_S3_TLS: it fills the provider
+TLS negative control refused
+=== RUN   TestContractStorageFullFailsClosedAndRecoversOnRealS3
+    storage_full_integration_test.go:311: SNP14 baseline: A v1 and B v2 published and verified
+    storage_full_integration_test.go:313: SNP14 fill tier=4194304 refused after 18 objects (75497472 bytes total): status=500 code=InternalError; refused key absent
+    storage_full_integration_test.go:313: SNP14 fill tier=262144 refused after 18 objects (75497472 bytes total): status=500 code=InternalError; refused key absent
+    storage_full_integration_test.go:313: SNP14 fill tier=16384 refused after 18 objects (75497472 bytes total): status=500 code=InternalError; refused key absent
+    storage_full_integration_test.go:313: SNP14 fill tier=1024 refused after 18 objects (75497472 bytes total): status=500 code=InternalError; refused key absent
+    storage_full_integration_test.go:314: SNP14 filled: 18 filler objects, 75497472 bytes
+    storage_full_integration_test.go:322: SNP14 publish C while full: snapshot object store unavailable
+        snapshot publication object not found classes=ErrUnavailable+ErrNotFound in 49ms
+    storage_full_integration_test.go:327: SNP14 publish C left 0 of 3 chunk objects (each exact), no manifest
+    storage_full_integration_test.go:340: SNP14 publish D (all chunks shared, manifest only) while full: snapshot object store unavailable
+        snapshot publication object not found classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:353: SNP14 restore while full: A (v1) and B (v2) restored byte-exact
+    storage_full_integration_test.go:361: SNP14 retry C while full: refused again, classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:381: SNP57 retry E while full (2 stored chunks, then a new one): client wrote 8393078 bytes, read 16780197 bytes (one chunk is 8388608), classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:392: SNP14 collect A while full: err=<nil> classes= deleted=3 retained_shared=0 manifest_deleted=true
+    storage_full_integration_test.go:414: SNP14 publish C after collecting A while full: still refused, classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:422: SNP14 vacuum requested: HTTP 200
+    storage_full_integration_test.go:423: SNP14 freed 18 filler objects
+    storage_full_integration_test.go:445: SNP14 retry C after freeing, attempt 1: classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:445: SNP14 vacuum requested: HTTP 200
+    storage_full_integration_test.go:445: SNP14 publish C after freeing: succeeded on attempt 2, 5s after the filler deletes returned
+    storage_full_integration_test.go:450: SNP14 retry D after freeing, attempt 1: classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:450: SNP14 vacuum requested: HTTP 200
+    storage_full_integration_test.go:450: SNP14 retry D after freeing, attempt 2: classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:450: SNP14 vacuum requested: HTTP 200
+    storage_full_integration_test.go:450: SNP14 retry D after freeing, attempt 3: classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:450: SNP14 vacuum requested: HTTP 200
+    storage_full_integration_test.go:450: SNP14 retry D after freeing, attempt 4: classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:450: SNP14 vacuum requested: HTTP 200
+    storage_full_integration_test.go:450: SNP14 retry D after freeing, attempt 5: classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:450: SNP14 vacuum requested: HTTP 200
+    storage_full_integration_test.go:450: SNP14 retry D after freeing, attempt 6: classes=ErrUnavailable+ErrNotFound
+    storage_full_integration_test.go:450: SNP14 vacuum requested: HTTP 200
+    storage_full_integration_test.go:450: SNP14 publish D after freeing: succeeded on attempt 7, 36s after the filler deletes returned
+    storage_full_integration_test.go:464: SNP14 recovered: C and D published and restored; A collected; B intact
+--- PASS: TestContractStorageFullFailsClosedAndRecoversOnRealS3 (42.88s)
+PASS
+tmpfs                   131072     98636     32436  75% /data
+Filesystem           1K-blocks      Used Available Use% Mounted on
+tmpfs                   131072     41368     89704  32% /data
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "base_url": "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz",
+  "snapshot_url": "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z",
+  "source_date_epoch": 1794355200,
+  "root_bytes": 2147483648,
+  "data_bytes": 1073741824,
+  "inputs": {
+    "packages.tsv": "bea66769283b76c9b61b2566768327d8bdf20925a3478853418938fb53fc0c07",
+    "guest-agent": "7d3f8e199ec88a0e4747c773a1ff62269bfc0c35c0fd8ee10ecf21c3ed3580e2",
+    "busybox": "dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14",
+    "build-script.sh": "572104edc6c9ae25b337f4fa829d46c31a25e901f0f796b6ff98731402daf250",
+    "normalize-linux-ext4.py": "a4ac25cbcf1b2fe79d8fad833b1a7214b1e86507608777556fb459bbd06b3bf1",
+    "root.ext4.normalization.json": "ac0c3ad2ec61792de7cbe575f17084b9268c6bc8d1a26ea39394029da005b056",
+    "data.ext4.normalization.json": "cebfc8c093d1f1266965838ee2bd87467608c0ce0673f0cd7b43ba083fef33a9",
+    "requested-package-pins.txt": "3f42505d74bcec8a93f5fcd7902ce2e3c1dd5919f61e7ba7c15fac5ba7cff815",
+    "build-inputs.sha256": "fb1de657ed3cad3a75e0db2b0f13cebfdb730e6bf55aaf674e654634047822fa",
+    "mke2fs-version.txt": "cb4f8159708288f3f4939b5a29518180279137a4757641df983e47792c936476",
+    "mke2fs-ldd.txt": "9403c58699bda900f1a9759ed3798a4554f8c7699915ffbf225e55c24ba3b411",
+    "mke2fs-libraries.json": "c38b9502662a3d45dd85802989ecdb071dc977fb2cf2b48bda37b30933ba8829",
+    "mke2fs-libraries.sha256": "0016be2309ec91bfc6bce4c9be329fa289bc5d958273f76b132ee5af8bf677a4",
+    "mke2fs-host-packages.tsv": "3914c376036f5df6587acbbe6ac3385740aa294a2c2b769c6ecba420eb5ad569",
+    "network-tool-versions.txt": "124e5a670775219e8fc534e5a2e013249533c70446ae70712723e5bb91a5805f",
+    "network-profile:etc/resolv.conf": "d9fcf7783d7b0b51869ef66ed4febbf50f514057108278e330b1e84d8aeb33e0",
+    "network-profile:etc/sysctl.d/90-agents-cloud-network-rebind.conf": "17a05e006fbf53fada96d94589768d7ec680f245e73cfdf338827a9c07ddb417",
+    "network-profile:etc/agents-cloud/network-rebind-profile.json": "320940601fc168a1c137ebf2e192948d09789915435faa81a52809427f831b66",
+    "network-profile:etc/systemd/system/guest-agent.service": "90f6764cc33b7995c48ab0dd7238563707280c0353674e883f9bcb8e23ac69e6"
+  },
+  "qualified": false,
+  "reproducibility_verified": false,
+  "network_rebind_profile": {
+    "version": 1,
+    "capability": "network-rebind-v1",
+    "interface": "eth0",
+    "dns": "1.1.1.1",
+    "ipv6_disabled": true,
+    "initial_rebind_sequence": 0
+  }
+}

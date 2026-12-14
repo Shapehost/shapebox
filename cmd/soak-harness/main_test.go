@@ -38,9 +38,9 @@ func TestReportRegeneratesFromRecordedRun(t *testing.T) {
 	for i, phase := range []string{soak.PhaseBaseline, soak.PhaseSteady, soak.PhaseFinal} {
 		rec.Sample(soak.Sample{Time: now.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": float64(i % 2), "shapebox_process_open_fds": 10}})
 	}
-	rec.Event(soak.Event{Time: now, Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
+	rec.Event(soak.Event{Time: now.Add(time.Minute), Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
 	rec.Close()
-	info, _ := json.Marshal(soak.RunInfo{RunID: "r1", Started: now, Tolerances: soak.Tolerances{OpenFDs: 1, ActionFailure: 0.01, ScrapeFailure: 0.01}})
+	info, _ := json.Marshal(soak.RunInfo{RunID: "r1", Started: now, SteadyStart: now.Add(time.Minute), DrainStart: now.Add(2 * time.Minute), Finished: now.Add(2 * time.Minute), Duration: soak.Duration{Duration: time.Minute}, Targets: []string{"cp"}, Tolerances: soak.Tolerances{OpenFDs: 1, ActionFailure: 0.01, ScrapeFailure: 0.01}})
 	os.WriteFile(filepath.Join(dir, soak.RunFile), info, 0o600)
 	var out bytes.Buffer
 	code, err := run([]string{"report", "--run", dir}, &out)
@@ -64,9 +64,9 @@ func recordRun(t *testing.T, dir, id string, base time.Time, reserved float64) {
 	for i, phase := range []string{soak.PhaseBaseline, soak.PhaseSteady, soak.PhaseFinal} {
 		rec.Sample(soak.Sample{Time: base.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": reserved * float64(i%2)}})
 	}
-	rec.Event(soak.Event{Time: base, Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
+	rec.Event(soak.Event{Time: base.Add(time.Minute), Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
 	rec.Close()
-	info, _ := json.Marshal(soak.RunInfo{RunID: id, Started: base, SteadyStart: base.Add(30 * time.Second), DrainStart: base.Add(90 * time.Second), Finished: base.Add(2 * time.Minute), Tolerances: soak.Tolerances{OpenFDs: 1, ActionFailure: 0.01, ScrapeFailure: 0.01}})
+	info, _ := json.Marshal(soak.RunInfo{RunID: id, Started: base, Duration: soak.Duration{Duration: time.Minute}, Targets: []string{"cp"}, SteadyStart: base.Add(30 * time.Second), DrainStart: base.Add(90 * time.Second), Finished: base.Add(2 * time.Minute), Tolerances: soak.Tolerances{OpenFDs: 1, ActionFailure: 0.01, ScrapeFailure: 0.01}})
 	os.WriteFile(filepath.Join(dir, soak.RunFile), info, 0o600)
 }
 

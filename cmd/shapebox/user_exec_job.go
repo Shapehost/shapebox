@@ -83,15 +83,6 @@ func userExecJobCommand(args []string, input io.Reader, out io.Writer) error {
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	print := func(data json.RawMessage) error {
-		var formatted any
-		if json.Unmarshal(data, &formatted) != nil {
-			return errors.New("invalid API result")
-		}
-		encoder := json.NewEncoder(out)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(formatted)
-	}
 	var data json.RawMessage
 	switch action {
 	case "exec-job-start":
@@ -116,5 +107,5 @@ func userExecJobCommand(args []string, input io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return print(data)
+	return printUserResult(out, data)
 }

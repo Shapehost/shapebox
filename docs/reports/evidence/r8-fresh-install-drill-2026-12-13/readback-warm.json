@@ -1,0 +1,69 @@
+{
+  "driver": "m3-05-snapshot-readback",
+  "driver_sha256": "2f18ea66e5c6389315e3ef91696e60bc40f96ddfb949fb1e38f750fc35509884",
+  "verdict": "readback_equal",
+  "fork_boot_differs": true,
+  "comparison": [
+    {
+      "equal": true,
+      "expected": "bb31eb24283c30d24ad4af6a40d9438a1545893f4e65917765e7f9ab6ef2c34a",
+      "fork": "bb31eb24283c30d24ad4af6a40d9438a1545893f4e65917765e7f9ab6ef2c34a",
+      "path": "/data/m305-lw2-20261213-warm/durable.bin"
+    },
+    {
+      "equal": true,
+      "expected": "efb2d7e7716e3c2529833d124b7c88f5b50e1f62ac3fbae0b24e2b76b6552f00",
+      "fork": "efb2d7e7716e3c2529833d124b7c88f5b50e1f62ac3fbae0b24e2b76b6552f00",
+      "path": "/data/m305-lw2-20261213-warm/marker"
+    },
+    {
+      "equal": true,
+      "expected": "da38ac3fc9fd42a67ed2f654974d73d97d156dc5fbbb234a0c23ab5358d52b85",
+      "fork": "da38ac3fc9fd42a67ed2f654974d73d97d156dc5fbbb234a0c23ab5358d52b85",
+      "path": "/data/m305-lw2-20261213-warm/visible.bin"
+    },
+    {
+      "equal": true,
+      "expected": "ddd652dab65a47189931b7315e1b78e8acd09a5c2d1cd0af372959f4919bb248",
+      "fork": "ddd652dab65a47189931b7315e1b78e8acd09a5c2d1cd0af372959f4919bb248",
+      "path": "/var/lib/agents-cloud-m305/lw2-20261213-warm/durable.bin"
+    },
+    {
+      "equal": true,
+      "expected": "efb2d7e7716e3c2529833d124b7c88f5b50e1f62ac3fbae0b24e2b76b6552f00",
+      "fork": "efb2d7e7716e3c2529833d124b7c88f5b50e1f62ac3fbae0b24e2b76b6552f00",
+      "path": "/var/lib/agents-cloud-m305/lw2-20261213-warm/marker"
+    },
+    {
+      "equal": true,
+      "expected": "e463ab4958e45f7a4ccfa4496e5a9434706c0dad89084ff9c333dc648a5c9454",
+      "fork": "e463ab4958e45f7a4ccfa4496e5a9434706c0dad89084ff9c333dc648a5c9454",
+      "path": "/var/lib/agents-cloud-m305/lw2-20261213-warm/visible.bin"
+    },
+    {
+      "equal": true,
+      "expected": "efb2d7e7716e3c2529833d124b7c88f5b50e1f62ac3fbae0b24e2b76b6552f00",
+      "fork": "efb2d7e7716e3c2529833d124b7c88f5b50e1f62ac3fbae0b24e2b76b6552f00",
+      "path": "/data/m305-lw2-20261213-warm/marker (text)"
+    },
+    {
+      "equal": true,
+      "expected": "efb2d7e7716e3c2529833d124b7c88f5b50e1f62ac3fbae0b24e2b76b6552f00",
+      "fork": "efb2d7e7716e3c2529833d124b7c88f5b50e1f62ac3fbae0b24e2b76b6552f00",
+      "path": "/var/lib/agents-cloud-m305/lw2-20261213-warm/marker (text)"
+    }
+  ],
+  "source_after": {
+    "generation": 2,
+    "observed_state": "stopped"
+  },
+  "manifest": {
+    "consistency": "offline",
+    "data_sha256": "3d52f094565bc4eade9f71efdcab3cf6c8f6e6cdd44fed76a2e5a61eefe9f647",
+    "durability": "local_ready",
+    "root_sha256": "3b5d9e1cbe827f543eeecdb8791068350b9a0f2fea7ddc20c0c51d9079e2860a",
+    "sha256": "254c06264d280747a5550644097704aef4e1f1893835f4b0371e0e35eaa41779"
+  },
+  "clean_shutdown_proof": "snapshot admitted: unforced guest_shutdown_observed with both filesystems (snapshot.go snapshotStopped)",
+  "utc_end": "2026-12-13T07:34:58Z"
+}

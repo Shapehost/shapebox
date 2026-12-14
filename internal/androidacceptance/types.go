@@ -67,8 +67,18 @@ type Upload struct {
 	Upload     androidops.Upload
 }
 
-// ForkResult is an admitted snapshot restore and its Android disclosure.
+// RestoreOperation is the project operation view, read separately from
+// the restore admission. Only a local machine.restore targets a snapshot.
+type RestoreOperation struct {
+	ID, ProjectID, Action string
+	DesiredState          struct {
+		Target string `json:"target"`
+	}
+}
+
+// ForkResult pairs the admission with its independent operation read.
 type ForkResult struct {
+	Operation  RestoreOperation
 	Machine    machines.Machine
 	Disclosure *androidruntime.ForkDisclosure
 }

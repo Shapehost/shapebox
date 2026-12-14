@@ -132,7 +132,7 @@ groups:
           component: node-agent
         annotations:
           summary: "Node worker {{ $labels.worker }} keeps failing"
-          description: "{{ $value }} incomplete {{ $labels.worker }} iterations in 15 minutes, sustained for 15 minutes."
+          description: '{{ printf "%.2f" $value }} incomplete {{ $labels.worker }} iterations in 15 minutes, sustained for 15 minutes.'
           runbook_url: docs/runbooks/alerts.md#shapeboxnodeworkererrors
 
       - alert: ShapeboxNodeOOMKill
@@ -226,3 +226,14 @@ groups:
           summary: "The node-agent metrics registry refused series"
           description: "A label combination exceeded a series cap or was invalid; some metric values are missing. This is a bug to report."
           runbook_url: docs/runbooks/alerts.md#metrics-series-refused
+
+      - alert: ShapeboxNodeFilesystemUnreadable
+        expr: shapebox_node_filesystem_readable{job="shapebox-node-agent"} == 0
+        for: 5m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "Node volume {{ $labels.volume }} has no capacity reading"
+          description: "The agent could not read {{ $labels.volume }} for five minutes. Free space and inode alerts cannot evaluate this volume."
+          runbook_url: docs/runbooks/alerts.md#shapeboxnodefilesystemunreadable

@@ -1,9 +1,9 @@
 # Node service upgrade (design, INS-01)
 
-Status: **Proposed.** Design only. This PR changes no code, migration, wire format, unit
-or on-disk format. Several decisions belong to the human owner. §6 lists them, and every
-section that depends on one marks it **HUMAN**. §7 (2026-11-27, Proposed) amends §2.1 for trust staging (OPS-05 K3, K4).
-§7.9 (2026-11-27) records that no substantive part of slice U3a is decision-free yet.
+**Partial implementation, 2026-12-13.** See [current status and S08 handoff](#8-current-status-and-s08-handoff)
+for the accepted decisions, state transitions and initial offline validation. No upgrade command is available.
+The summary and §§1–7 preserve the original design and historical open questions. Where they differ,
+§8 supersedes them, including the **HUMAN** markers, old lab plans and trust staging proposals.
 
 Base: `codex/network-retention-integration` at `ab472fdb` (after #678). Every `path:line`
 citation is against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit. Review re-checked them at `4b974971`, which changes only
@@ -1032,7 +1032,7 @@ no number needs settling now. Whichever slice lands later takes the next free nu
 |---|---|---|---|
 | **U0** facts | Test-only. Pins the facts this design relies on: §1.4.1 envelope refusal, §1.4.4 admission state, §1.4.5 restart and snapshot refusal after a helper change and after a boot change, and whether delete of such a stopped machine still completes, §1.4.6 template-policy binding, a helper restart ending a microVM in its cgroup | source-only (root-gated hostruntime parts on the Mac Colima VM; PG parts on the lab host) | the tests themselves; each fails on a deliberate mutation of the cited predicate |
 | **U1** `compat.json` | Release build writes and signs it as a manifest entry; `release verify` reports it; schema and strict reader | source-only | golden bytes; a manifest without it still verifies (old releases); tampered bytes refuse; reproducibility of two builds |
-| **U2** CP authorization | Migration `00NN_node_service_upgrades` (authorization rows, idempotency, completion, expiry); `node-upgrade-authorize`; signing domain `linux_node_service_upgrade` (§3.1); `service_upgrade` capability reader; maintenance-plan field | source-only (PG on the lab host) | per class predicate (cordoned, `upgrade.allowed`, policy present, schema); idempotent replay; expiry; generation change, maintenance-mode change out of `cordoned` and a placement on the node each void it; a completion report of a voided authorization is recorded as `voided`, not refused; an execution grant does not verify as an authorization and an authorization does not verify as an execution grant (both directions, including the REV_S3 helper's `validPayload`); authorization matrix row (admin only; node, member and owner refused); cross-node: a node cannot complete another node's authorization |
+| **U2** CP authorization | Migrations [0099 and 0100](upgrade-issuer-storage.md) (authorization rows, idempotency, outcomes, expiry index); `node-upgrade-authorize`; signing domain `linux_node_service_upgrade` (§3.1); `service_upgrade` capability reader; maintenance-plan field | source-only (PG on the lab host) | per class predicate (cordoned, `upgrade.allowed`, policy present, schema); idempotent replay; expiry; generation change, maintenance-mode change out of `cordoned` and a placement on the node each void it; a completion report of a voided authorization is recorded as `voided`, not refused; an execution grant does not verify as an authorization and an authorization does not verify as an execution grant (both directions, including the REV_S3 helper's `validPayload`); authorization matrix row (admin only; node, member and owner refused); cross-node: a node cannot complete another node's authorization |
 | **U3** node upgrade, classes (i) and (ii) | `upgrade-plan`, `upgrade-apply`, `--recover`, `upgrade-verify`; journal; Go KVM inventory; stage 1 and 2; `ErrUpgradedInstallation`; agent ack file and capability | source + **lab** | Unit: class derivation from `changes`; each preflight refusal; digest binding. Fake systemd and filesystem: crash at every stage record (14 stages × before/after write) then `--recover` reaches `rolled_back` or the documented refusal; a byte matching neither form retains. Real systemd in the disposable container (the `run_m5_delivery_systemd.sh` pattern on systemd 255 and 257): full apply, stage-1 failure rollback, stage-2 failure stop, KVM-holding fake refusal (`/dev/full` identity as in the handoff tests). Mutation: ≥ 20 named mutants (lock removal, skipped re-hash, swapped stop order, missing `fsync`, rollback past stage 11, health deadline) all killed |
 | **U4** docs and runbook | `docs/operator/upgrade.md` procedure per class; `known-gaps.md`, `docs/supported-versions.md:27` rewritten after the lab drill | — | doc link check |
 | **U5** class (iv) | `--host-stack` plan and apply around `sanctionHostStack`; `declared_fields`; the `iv-sanction` authorization | source + **lab** | Unit: undeclared field refuses with nothing written; drained check before write; re-observation. Lab: Firecracker pin change as class (ii) plus sanction; a kernel reboot drill only if the owner accepts a lab02 reboot window (Q8) |
@@ -1571,3 +1571,420 @@ restore-and-restart, and Q2 decides rollback policy.
 server-CA rebind design, reviewed, which makes `server-ca.pem` the first class (i) input,
 or (b) K3 or K4 landing together with U3a's journal, so the first real user fixes the
 journal format. Classes (ii)–(iv) stay in U3 and U5.
+
+## 8. Current status and S08 handoff
+
+U2 evidence includes the [internal issuer and restore tests](../reports/upgrade-storage-2026-12-13.md),
+locked genesis at `c41d179b4`, terminal journal review at `f63a27602`
+and offline proposal review through `33210d111`. The earlier portable CLI change
+`08eb68f65` does not enable host qualification on another OS. The [operator guide](../operator/upgrade.md)
+still requires fresh installation. The [M5 track](../decisions-brief.md#m5-track-status-refreshed-6-dec)
+ended with teardown. Its specific same-boot transition does not qualify carrying
+suspended machines through a general upgrade. INS-01 and CKP-09 remain open.
+
+### U0–U5 transitions and evidence
+
+U numbers identify delivery slices. The numbered stages in §3.4 are the durable
+boundaries within U3. Each row describes what would allow the next step.
+
+| Slice | From → to | Implemented and still required | Refusal or retry |
+|---|---|---|---|
+| U0 | Installed → constraints established | Source and unit tests pin the shared agent/helper executable, cgroup ownership and generation constraints. Real process and systemd observations remain. | Keep services unchanged if ownership or a compatible generation cannot be established. |
+| U1 | Candidate → authenticated target | Format 4 signs `share/shapebox/compat.json` through the manifest. The strict v1/v2 reader, builder and epoch checks exist. Require a tracked declaration, CI use and a drained-workspace test of helper startup writes. | Absence can pass standalone verification but cannot qualify a target. Correct the input and repeat read-only verification. |
+| U2 | Cordoned, drained node → authorized attempt | The [internal class (ii) issuer](upgrade-issuer-storage.md) verifies a signed release, maintenance, policy and schema, signs and audits one durable grant, and supports replay, invalidation and bounded expiry. Authenticated transport, independent witness provisioning, refusal auditing, completion and CP floor recording remain open. | Matching retries require a current head and return the original bytes. Changed inputs conflict. A completion after voiding must preserve both records. |
+| U3 | Authorized attempt → reviewed plan → intent → closed admission → verified helper → reopen intent → verified node → receipt | Offline checks cover class (ii) proposal authority, release compatibility and replay against both witnessed histories. S08 owns the plan builder, chain verification, locked apply, post-stop drain, exclusive ownership checks, ack and recovery. | Before intent repeat validation. Once intent exists use recovery only. See the outcomes below. |
+| U4 | Rehearsed candidate → supported procedure | No accepted procedure. Require reviewed interruption and rollback evidence, actual release-key custody and a candidate-specific installed rehearsal before publishing support. | Keep the current operator warning. Keep old releases until explicit prune. |
+| U5 | Declared stack change → verified baseline | The existing [stack guard and sanction](../runbooks/host-stack-upgrades.md) remain separate. Class (iv) authorization, declared-field comparison, re-observation and reboot rehearsal remain. | Refuse undeclared drift or any checkpoint dependency. A reboot needs its own owner-approved window. |
+
+The [owner's December decisions](../decisions-brief.md#upgrade-and-release) exempt
+class (i) from CP authorization. The agent-side server CA rebind and publication
+credential changes still need their own designs. Node CA staging already uses its
+own rebind record (§7.8). Classes (ii)–(iv) require CP authorization with no
+online apply recheck. **Class (iii) is excluded in beta.** Never automatically
+restart a running machine. Retain stopped disks. Until U6, require explicit
+acknowledgement of refused restart. U6 may later admit an authorized cold boot
+on the same boot after completion. Cross-boot restart still needs separate
+review. Templates remain insert-only. The helper unit already renders
+`OOMPolicy=continue`.
+
+### Signed inputs and pre-intent check
+
+[The internal consumer](../../internal/serviceinstall/upgrade_plan_authority.go)
+checks a helper-only class (ii) change. It has no side effects or CLI caller.
+Its inputs separate the following authorities.
+
+1. The offline release key authenticates the archive. S08 must supply the
+   paired manifest and compatibility record from `release.VerifyWithCompat`
+   using a separately pinned key, version, OS and architecture. Never decode
+   these from plan claims. The consumer rehashes the canonical manifest,
+   binds the compatibility bytes and executable entry, and requires preflight
+   digest v2. The release key stays separate from every CP key.
+2. The online execution key signs the canonical JSON of
+   `upgradeAuthorizationPayload` prefixed by `linux_node_service_upgrade/v1`
+   and one NUL byte. The envelope is compact Go JSON in declared field order,
+   with no newline and an unpadded base64url Ed25519 signature. Only the active
+   installed runtime trust key can authorize a new attempt. Require a valid
+   runtime-enabled source plan matching the reviewed source digest and hash
+   the exact trust bytes against that plan's pin. The SHA-256 of
+   the complete canonical envelope identifies single use. An execution grant
+   cannot substitute for it.
+3. The CP signs the unique authorization ID, key ID, class, enrolled node,
+   source generation, target release manifest digest, unrevoked pool policy
+   ID and exact runtime artifacts, cordoned maintenance verdict, stopped count,
+   CP schema, release N and its actual predecessor, issue time and expiry.
+   The issuer verifies pool membership, policy status, release order and
+   maintenance in one transaction. The offline check can only establish what
+   the CP signed. Require positive lifetime at most 30 minutes, issue time
+   at most five minutes ahead of the node clock and current time strictly
+   before expiry. Require at least 30 minutes of node certificate life.
+   Both N and N−1 must meet the signed schema minimum. Do not infer the
+   previous release by version arithmetic.
+4. The operator reviews the complete §3.3 plan including source receipt,
+   generation, target plan, exact changes, signed input digests and explicit
+   acknowledgements. S08 must recompute the full digest against an independently
+   supplied `--plan-sha256`, derive class from actual changes and allow only
+   the self-pin change to preflight. Pass that plan's projection as
+   `upgradePlanBinding`. The CP signature covers its authorization. It does
+   not sign local paths, file diffs or operator choices.
+
+Call `validateUpgradePlanAuthority(binding, rawEnvelope, evidence, now)` at
+planning and under the installer lock before intent. Populate
+`upgradePlanEvidence` independently from the verified installed chain, active
+runtime trust, enrolled identity, valid certificate, current installer
+observation and live helper generation. The host, DATA, boot and generation
+must agree. Supply each consumed envelope digest and its signed authorization ID,
+including rolled-back attempts. A nil map, an interrupted journal or a different receipt head
+requires recovery. S08 must refuse missing, forked or unreadable records
+before constructing evidence. A successful return only passes this one check.
+Memory, file ownership, drain, exclusive runtime ownership, credential and
+trust-format compatibility still need their own checks. The current v2
+compatibility record adds only the epoch. The trust fields proposed in §7.6
+are absent.
+
+For rollback, refuse equal SemVer precedence including build-metadata ties.
+An older target needs explicit acknowledgement. Supply the highest data
+floor of **all helpers that ran**, including failed attempts. Independently
+supply the effective [security floor](release-anti-rollback.md) from the
+node file and completed chain. Reject an unknown floor. Neither a downgrade
+acknowledgement nor the target's own declared floor can lower either check.
+The [K7 decision](../decisions-brief.md#keys-and-custody) allows a separate
+typed, recorded host-local security override. This slice implements no
+override, changes no floor and leaves fleet reporting unchanged.
+
+The pre-intent check requires the live helper cgroup device and inode. When
+the installation enables a resource envelope, the running node must also
+match the policy, host memory, capacity and qualification reserve. The
+[envelope probe](../../internal/hostruntime/resource_envelope_linux.go)
+needs the running node process. Stages 5 and 10 therefore need a separate
+reviewed continuity check while the node is stopped. Repeat the full probe
+after startup before admission reopens. Until the stopped-node check exists,
+those stages remain blocked.
+
+### Recovery outcomes required of S08
+
+| Last trustworthy evidence | Permitted outcome |
+|---|---|
+| No intent or pending state | Revalidate without writes. An unused, unexpired authorization can be checked again against the same source. |
+| Intent through node stop | Consume the authorization permanently. Reconcile staging and service state under lock. Keep the staged release. Never start a second apply. |
+| Node stopped, helper still running | Repeat the drain and frozen task inventory and recheck freshness and generation against this exact intent. A refusal leaves the helper unchanged. Restore only the proven original node service once when safe. |
+| Helper stop through stage 10 | Prove absence of concurrent owners and verify every file against the two recorded forms. Recover the old release only with intact backups, a rollback-safe helper and no reopening evidence. Verify both services, then record `rolled_back`. A failed rollback stops at `rollback_failed`. |
+| Reopen intent or pending marker in any form, even empty or torn | Assume admission may have reopened. No automatic rollback or further start. Verify and retain for operator review. Failed stage 2 yields `node_unverified`. A downgrade requires a new plan and authorization after reconciliation. |
+| Verified completed chain | Verify the receipt and health without reapplying. Report completion, including any CP voiding. Qualification and Ready remain distinct. |
+| Ambiguous ownership, missing proof, unknown bytes or unsafe helper writes | Stop, retain evidence and require explicit recovery. Never uninstall, prune, adopt, resume a checkpoint or infer fencing from a CP row. |
+
+The [fixture tests](../../internal/serviceinstall/upgrade_plan_authority_test.go)
+exercise authority, host, floor and replay refusals using disposable keys.
+They simulate previously verified release outputs and journal observations.
+Final sign-off, the production issuer and journal verifier, crash injection at
+every durable boundary, and installed rehearsals remain outstanding.
+
+### Control-plane evidence for U2
+
+The [PostgreSQL tests](../reports/upgrade-storage-2026-12-13.md#results)
+cover migrations 0099 and 0100, two concurrent requests with one audit
+event, signed history and replay after archive loss. Exiting full cordon,
+a placement or a changed or omitted generation invalidates affected open
+grants in the triggering transaction. The expiry worker records up to 64
+overdue grants per pass. The [measured partial index](../reports/upgrade-expiry-plan-2026-12-13.md)
+reduced candidate scan buffer hits from 2,762 to two in a sparse fixture.
+Voiding and expiry cannot recall an envelope already delivered.
+
+The [offline initial installation check](../../internal/serviceinstall/upgrade_genesis.go)
+requires independent node, receipt, execution key and initial head pins,
+an explicit empty issuer history and a locked empty journal scan verified
+against both witnesses. Its result cannot register an installation or
+authorize an upgrade. No live witness or administrator endpoint is enabled.
+
+### Offline issuer and replay checks for S08
+
+The [issuer fixture](../../internal/serviceinstall/upgrade_plan_issuer_test.go)
+uses a disposable execution key and synthetic maintenance, policy and release
+evidence for one administrator. It models loss of a response after commit.
+The same request key and inputs return the original bytes even after expiry.
+The node still rejects expired bytes. Changed inputs or lost administrator
+access refuse the retry. Tests distinguish the artifact policy digest from
+the release manifest digest and exercise both signature domains with the
+same key. The in-memory request table is specific to this fixture.
+The [typed signer](../../internal/executiongrant/upgrade.go) and durable
+issuer above use the same authorization format.
+
+For a new class (ii) attempt, the [replay check](../../internal/serviceinstall/upgrade_plan_replay.go)
+derives `upgradePlanEvidence.Consumed` from independently verified records.
+Supply the fresh installation receipt digest, an exhaustive ordered scan
+and the expected current head verified separately from that scan. An empty
+scan is valid only when explicitly established and the installation receipt
+is still the head. Every attempt must link to the previous receipt.
+The reviewed plan, intent and receipt must agree on the parent, plan and
+authorization digests. The directory must name that plan. Both completion
+and verified rollback advance the receipt chain and consume the authorization.
+The scanner checks the unique ID from each verified CP payload as well as
+the envelope digest. Reissuing an ID with a different signature or changed
+timestamp cannot create a second valid historical attempt. The returned
+map binds each envelope digest to its verified ID. The next plan check
+rejects either form of reuse before intent and requires recovery for
+malformed entries or duplicate IDs. The [issuer history](upgrade-issuer.md) separately
+checks committed grants, including grants absent from the node journal.
+A failed check returns `ErrRecoveryRequired` and no partial set.
+
+The [replay tests](../../internal/serviceinstall/upgrade_plan_replay_test.go)
+truncate synthetic evidence at every stage from intent through completion.
+Only a verified rollback through stage 10 with proven absence of reopen
+evidence, or a full completed sequence, can close an attempt. An unresolved
+pending marker blocks another attempt regardless of the recorded outcome.
+
+### Linux journal scan for offline fixtures
+
+The [read-only Linux reader](../../internal/serviceinstall/upgrade_plan_journal_linux.go)
+requires a caller-pinned DATA descriptor under the installer lock. Supply
+independently verified SHA-256 digests of the fresh intent, fresh completion
+and current installation head. A required verifier receives the exact bytes
+of each attempt and must authenticate the records and return their ordered
+projection. The verifier must derive the reviewed plan digest using the plan
+format's canonical encoding. The reader compares that digest with the
+directory suffix and hashes the exact receipt bytes. The [tests](../../internal/serviceinstall/upgrade_plan_journal_linux_test.go)
+include a table of exact fixture bytes to isolate filesystem checks. The
+private verifier below exercises the same reader with canonical records.
+
+The fixture layout uses §3.4 directory names, `plan.json`, one
+`<stage>.json` per recorded stage and `receipt.json`. This layout and the
+limits of 1,024 attempts and 16 MiB per scan apply only to these fixtures.
+The reader opens entries relative to their parent descriptors with
+`openat2`, refusing symlinks and mount crossings. It checks ownership,
+modes, file types and single links for records. It derives sequence, plan
+directory digest, receipt hash and reopen marker presence from disk.
+Any pending entry in `service-agent` at the §3.7 name requires recovery.
+Missing or extra stages, interrupted verification and changes in the
+second scan of bytes and file identities yield no consumed set.
+The scans cannot exclude concurrent writers, detect all transient changes
+or establish that DATA still names the installed directory.
+
+### Authenticated offline records and independent head
+
+The [offline verifier](../../internal/serviceinstall/upgrade_plan_records.go)
+takes a signed installation snapshot supplied separately from DATA. The
+caller pins the enrolled node and an independent Ed25519 witness public
+key. The current source check below authenticates the SHA-256 of the
+**latest complete signed envelope** from trusted inventory. A signature alone would permit replay of an old head together
+with a truncated directory. Version 1 signs the node ID, fresh intent and
+completion hashes and current receipt hash in the snapshot, prefixed with
+`linux_node_service_upgrade_snapshot/v1` and one NUL. Signatures use
+unpadded base64url. Key custody, durable inventory and publication of
+fresh pins remain outside this fixture.
+
+Each private record must match compact Go JSON in declared field order
+byte for byte, with no trailing newline and a 16 KiB limit. The v1 plan
+contains the class (ii) binding and CP authorization. The directory pins
+the hash of the whole plan. The intent hashes the plan and each subsequent
+stage hashes the previous stage. Each repeats the parent receipt, plan
+and authorization hashes. The receipt repeats that binding and records
+the ordered stage names, final stage hash and outcome. The next plan
+links to the exact receipt bytes. Authentication requires checking the
+entire chain through the independently signed head, including the case
+where fresh installation is still current.
+
+For each parent receipt, supply separate historical evidence and intent
+time to recheck authorization, release compatibility and generation at
+that attempt. The [record tests](../../internal/serviceinstall/upgrade_plan_records_test.go)
+use disposable keys and synthetic observations. Linux tests interrupt
+the journal after each stage, check both settled outcomes and remove a
+completed tail. The format covers the replay projection only. Stage names
+and hashes cannot establish that a service stopped or a file was installed.
+
+### Challenged current inventory for offline verification
+
+The [current source](../../internal/serviceinstall/upgrade_plan_source.go)
+asks the pinned witness for the enrolled node's current installation
+snapshot and ordered proof records. The request supplies only the node ID
+and a fresh 32-byte random challenge. The witness chooses the contents
+independently of DATA. The private v2 proof represents consumed grants as
+a digest-to-ID map. Earlier digest-only replies cannot establish the IDs.
+This revision leaves the CP authorization and installation snapshot
+formats unchanged. The witness signs the following bytes with Ed25519.
+
+1. The ASCII domain `linux_node_service_upgrade_current/v2` and one NUL.
+2. The raw challenge.
+3. The lowercase hex SHA-256 of the concatenated lowercase hex SHA-256
+   digests of the exact signed snapshot envelope followed by each proof
+   in attempt order.
+
+The source requires an explicit list, including for a fresh installation.
+Offline bounds are 1,024 proofs, 128 KiB per proof and 16 MiB total for
+proofs. Each proof is a compact canonical JSON `upgradeHistoricalProof`.
+The reader retains its own copy of the proof list, checks the snapshot
+signature and node, matches each parent receipt, rechecks authority at
+the witnessed intent time and compares the witnessed consumed set with
+all preceding verified attempts. A host observation must fall between the
+installation plan creation and the intent under review. After a completed
+or rolled-back attempt, the next observation must also be at least as
+recent as the prior intent. The same lower bound applies to the next
+proposal, with the final local clock reading as its upper bound. Equal
+timestamps are permitted. These ordering checks cannot establish the
+actual time of settlement or replace a fresh locked host inspection.
+
+The portable verifier hashes each verified
+receipt and checks the final digest against the signed head independently
+of the directory scanner. With no attempts the head must equal the original
+installation receipt digest. A second independent challenge after
+the scan must return the same digest. Failed fetch, changed inventory,
+missing or surplus evidence and invalid signatures return
+`ErrRecoveryRequired` without a partial result.
+
+[Portable tests](../../internal/serviceinstall/upgrade_plan_source_test.go)
+use a disposable witness and synthetic history. They exercise cached replies,
+buffer reuse, source loss, changed head, reordered proofs and both settled
+outcomes. The Linux reader uses this same check around its two scans.
+The challenges establish that the witness answered twice. They cannot
+detect a witness serving stale storage, transient changes between reads
+or a change after the last answer. A durable, rollback-resistant inventory,
+an authenticated source of historical host observations, independent
+release key custody, witness key custody and coordination with the installation lock remain
+open. There is no production witness transport or signing service.
+
+### Independent historical release verification
+
+For each historical attempt the caller supplies an archive catalog outside
+DATA and the witness response. Index it by SHA-256 of the canonical target
+manifest, including its final newline. Each entry supplies the manifest,
+detached signature and compressed archive paths plus the independently
+pinned Ed25519 publisher key for that release. The reader copies the catalog
+and keys before its first challenge.
+
+After checking the control-plane authorization and its manifest digest, the
+[reader](../../internal/serviceinstall/upgrade_plan_source.go) runs
+`release.VerifyWithCompat` against those files for Linux amd64 and the
+witnessed security floor. Both the verified manifest and compatibility
+record must match the historical proof exactly, including on rollback.
+Missing archives, a different signed release at the same version, corrupt
+bytes, wrong keys and cancellation yield `ErrRecoveryRequired` and no
+consumed set. An empty upgrade history needs no target archive.
+
+The [fixture](../../internal/serviceinstall/upgrade_plan_archive_test.go)
+builds a format-4 release with a disposable publisher key, synthetic agent
+bytes and an SPDX document. Verification neither extracts nor runs the
+payload. The caller still owns archive retention and publisher trust,
+including historical key rotation.
+
+The original runtime trust document identifies the active and retired
+control-plane keys. The reader rejects any of those public keys as the
+inventory witness. It also rejects any witness or control-plane key as the
+publisher of the initial archive or a historical target, including a target
+that rolled back. A publisher can sign multiple releases. The [signing role
+tests](../../internal/serviceinstall/upgrade_plan_archive_test.go) use valid
+signatures for each overlap. Distinct public keys cannot establish separate
+custody or reveal retired keys omitted from the original trust document.
+
+### Initial installation provenance
+
+Even with zero upgrade attempts, the [offline reader](../../internal/serviceinstall/upgrade_plan_install.go)
+requires independent copies of the original service plan, completion receipt,
+node configuration, helper preflight configuration, runtime trust document,
+release version and exact manifest digest. Retain
+these outside DATA and the witness response. The release catalog must also
+contain the initial signed archive and its independently pinned publisher key.
+
+Before scanning, the reader validates the original `WritePlan` encoding,
+derives the exact install intent and checks its digest and the completion
+digest against the signed snapshot. It validates the canonical completion
+against the plan, including the agent, generated files, smoke profile,
+runtime trust and retirement policy. The trust document must match the node.
+The reader compares the source node ID, CA paths, managed publication
+settings and automatic qualification reserve with the installation.
+Preview requires both lifecycle and runtime reconciliation. The original
+installer checks the smoke profile contents. Offline verification checks
+the recorded profile digest. It verifies both source pins and reproduces
+the installer rewrites of `node.json` and `preflight.json` before accepting
+the recorded file hashes. It does not open the historical paths or read
+ticket bytes.
+Each installed file and the state and mount directories must have a distinct
+nonzero device and inode pair. Filesystem stamps must be complete when present.
+Directory records cannot carry content hashes. The Linux scanner separately
+matches both journal records to the snapshot.
+
+The signed Linux amd64 release must have a compatibility record with
+preflight digest version 2. Its agent hash and size must match the installer
+observation. The first historical proof must name that plan, release, agent
+and runtime trust. Its data and security floors must be at least the signed
+rollback floor and security epoch. Replay carries the highest applicable
+floors across rollback. Once `swapped` is recorded, the target helper may
+have run before `helper_started` could be recorded, so its data floor applies
+even if startup failed.
+
+Each later proof must match the expected full installation plan. Rollback
+preserves the plan. On completion the reader advances the release, replaces
+the agent hash and size from the signed archive, regenerates derived units
+and actions, and validates the resulting plan. It also retains the first
+proof’s preflight policy digest and runtime artifact hashes, updating only
+the helper hash on completion. This binary-only projection keeps source
+paths and configuration fixed. Changes such as rewriting a retirement
+policy bound to the old agent require separate support.
+
+The [tests](../../internal/serviceinstall/upgrade_plan_install_test.go)
+use disposable keys, synthetic receipts and separately signed initial and
+target releases. They reject inconsistent inputs even with a freshly signed
+snapshot and internally valid upgrade authorization. Independent retention
+and authentication of the original review remain caller obligations. These
+checks cannot establish actual installation, validate past host observations
+or verify formats 1–3 with the current release reader.
+
+### Offline review before intent
+
+The [private catalog](../../internal/serviceinstall/upgrade_release_catalog.go)
+requires a separately pinned SHA-256 digest of the canonical index and
+protected roots for publisher keys and archives. It authenticates every
+entry before returning a source. The [constructor](../../internal/serviceinstall/upgrade_plan_projection.go)
+checks the independently selected release, signed grant, observed installation
+and explicit stop and downgrade acknowledgements. Its output is a projection
+for review. Constructing it provides no approval.
+
+The [proposal verifier](../../internal/serviceinstall/upgrade_issuer_witness.go)
+requires a separate SHA-256 pin for the canonical plan. It challenges the
+issuer before and after the journal review. The verified chain must include
+both every consumed grant and the unused proposal's exact authorization
+digest and ID. Later unused issuances are allowed. A mismatch, a repeated
+ID, a wall-clock rollback or a missed deadline yields no checkpoint.
+The issuer chain records issuance only. It cannot establish delivery or
+rule out a subsequent invalidation.
+
+The [Linux rehearsal](../../internal/serviceinstall/upgrade_issuer_next_linux.go)
+locks a separately selected DATA directory and matches its identity to
+the supplied observation. It compares all journal bytes and file stamps
+across the callbacks, refuses every pending marker and counts elapsed
+time through the last scan against grant and certificate validity. The
+lock is released on return. No grant is consumed and no intent is written.
+A separate probe must observe the host and running helper under lock
+between both challenge pairs. The [integration test](../../internal/serviceinstall/upgrade_catalog_review_linux_test.go)
+compares synthetic observations after a rollback and rejects changed
+archives, approval, issuance or journal evidence. It does not implement a
+production probe, inspect every installed file or complete the §3.3 plan.
+
+The [interruption classifier](upgrade-interruption-review.md) identifies
+which evidence to inspect for an exact unfinished prefix. It grants no
+permission to resume or roll back.
+
+S08 still needs authenticated access to the internal issuer, independent
+witness retention and completion reporting tied to the installed node.
+The production path must verify the full records and actual installed
+files under lock and reconcile pending state. The projections cannot
+prove scan completeness, recovery safety or exclusive runtime ownership.
+Drain, compatibility, rollback and installed interruption evidence remain
+prerequisites for execution. No upgrade command or live recovery path is enabled.

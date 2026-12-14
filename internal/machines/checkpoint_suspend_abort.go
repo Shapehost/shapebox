@@ -240,7 +240,7 @@ func (s *Store) AbortCheckpointSuspend(ctx context.Context, actor, project, mach
 		if e != nil {
 			return zero, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return zero, false, e
@@ -327,7 +327,8 @@ func (s *Store) AbortCheckpointSuspend(ctx context.Context, actor, project, mach
 	r.State = "suspend_aborting"
 	r.SuspendAbortCommand = &command
 	r.SuspendAbort = suspendAbortSummary(r)
-	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.suspend.abort", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID))
+	event := audit.User(actor, "checkpoint.suspend.abort", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID)
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, event))
 }
 
 // AuthorizeCheckpointSuspendAbort signs the abort grant for the node's own
@@ -378,7 +379,10 @@ func (s *Store) AuthorizeCheckpointSuspendAbort(ctx context.Context, leaf *x509.
 	if e != nil {
 		return zero, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return zero, e
+	}
+	return g, nil
 }
 
 // checkpointSuspendAbortSettle is the machine check of a completion or a
@@ -439,7 +443,7 @@ func (s *Store) CompleteCheckpointSuspendAbort(ctx context.Context, leaf *x509.C
 		if !sameCheckpointJSON(r.SuspendAbortReceipt, input) {
 			return zero, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	m, e := checkpointSuspendAbortSettle(ctx, tx, r)
 	if e != nil {
@@ -489,7 +493,7 @@ func (s *Store) CompleteCheckpointSuspendAbort(ctx context.Context, leaf *x509.C
 		return zero, false, e
 	}
 	r.SuspendAbort = suspendAbortSummary(r)
-	return r, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, r.NodeID, "checkpoint.suspend.abort", r.ProjectID, r.MachineID, input.Command.OperationID, receiptHash[:]))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, r.NodeID, "checkpoint.suspend.abort", r.ProjectID, r.MachineID, input.Command.OperationID, receiptHash[:])))
 }
 
 // SuspendAbortRefusalReport is the node's report that the helper refused its
@@ -538,7 +542,7 @@ func (s *Store) RefuseCheckpointSuspendAbort(ctx context.Context, leaf *x509.Cer
 		if r.SuspendAbortRefusal != input.Refusal {
 			return zero, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	m, e := checkpointSuspendAbortSettle(ctx, tx, r)
 	if e != nil {
@@ -569,5 +573,5 @@ func (s *Store) RefuseCheckpointSuspendAbort(ctx context.Context, leaf *x509.Cer
 	r.State = "suspend_recovery_required"
 	r.SuspendAbortRefusal = input.Refusal
 	r.SuspendAbort = suspendAbortSummary(r)
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }

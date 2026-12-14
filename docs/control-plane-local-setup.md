@@ -11,7 +11,7 @@ GOTOOLCHAIN=local go build -o ./bin/control-plane ./cmd/control-plane
 GOTOOLCHAIN=local go build -o ./bin/shapebox ./cmd/shapebox
 ```
 
-Use an explicitly selected disposable development PostgreSQL database for qualification. The process applies embedded checksum-verified migrations during startup; the local bootstrap command also applies them. The database role must have the required permissions in the intended trusted schema. Do not point a test deployment at another application's database.
+Use an explicitly selected disposable development PostgreSQL database for qualification. With a single database role, startup and bootstrap each apply embedded checksum-verified migrations. With [separate database roles](operator/audit.md#database-role-split), run `shapebox db migrate --config FILE` as the migration account before both. The database role must have the required permissions in the intended trusted schema. Do not point a test deployment at another application's database.
 
 Create a private configuration directory owned by the effective user that will run both commands. Store the PostgreSQL connection string in a separate regular file with mode 0600, using an existing protected secret-delivery mechanism. Do not place it in JSON, command arguments, repository files or logs. The reader rejects symlinks, foreign ownership, group/other access and oversized/empty secrets. TLS private keys have the same ownership/access requirements.
 
@@ -57,7 +57,7 @@ Issue the initial administrator bootstrap locally:
 
 The token file is created exclusively with owner-only permissions and made durable before its hash is issued in PostgreSQL. The command does not print the raw token. A repeated command using the same existing token is idempotent and preserves its original expiry; it does not silently extend the window. Mismatched/consumed tokens fail closed. If database issuance fails or its outcome is ambiguous, retain the file and retry the same identity rather than deleting it to generate a new token.
 
-Open the configured origin, retrieve the token locally from the protected file and enter it into the setup form with administrator email, a password and an initial project name. Do not place the token in a URL, chat, screenshot or log. Redemption atomically consumes bootstrap and creates the initial administrator/project. A concurrent or later replay must fail. Passwords are Argon2id-hashed; the staged validation requires 12–1024 UTF-8 bytes and rejects NUL characters. Password processing has bounded parameters and concurrency.
+Open `/setup` on the configured dashboard origin, retrieve the token locally from the protected file and enter it into the setup form with administrator email, a password and an initial project name. Do not place the token in a URL, chat, screenshot or log. Redemption atomically consumes bootstrap and creates the initial administrator/project. A concurrent or later replay must fail. Passwords are Argon2id-hashed; the staged validation requires 12–1024 UTF-8 bytes and rejects NUL characters. Password processing has bounded parameters and concurrency.
 
 If the bootstrap expires before any administrator exists, a local operator can explicitly renew the **same existing protected token**:
 

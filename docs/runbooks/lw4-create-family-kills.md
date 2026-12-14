@@ -121,7 +121,7 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
      from the marker.
   6. For a node-agent kill, the helper is not frozen. The trigger freezes the
      node unit's cgroup instead
-     (`/sys/fs/cgroup/system.slice/agents-cloud-node.service/cgroup.freeze`),
+     (`/sys/fs/cgroup/system.slice/shapebox-node.service/cgroup.freeze`),
      then applies the same rule to the inbox: thaw without a kill if any
      `command-inbox/*.json` is zero-length. The inbox writer
      (`writeImmutableAt`, `writeCommandImmutable` before SEC-90 slice 2) also
@@ -157,7 +157,7 @@ the same ID:
 | owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:856` |
 | lifecycle records | `$WS/fleet/<OWN>/persistent/<OP>.{intent,started,stopped}.json` | step map rows 5, 6, 12 |
 | disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:144`, `internal/hostruntime/persistent_linux.go:231-232` |
-| ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{prepared,launched,receipt}.json` | `internal/hostruntime/persistent_linux.go:191` |
+| ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{kernel-intent,prepared,launched,receipt}.json` | `internal/hostruntime/persistent_ownership_linux.go:203-230` |
 | network namespace | `ac-persistent-<OP>` (`/run/netns/…`) | `internal/hostruntime/persistent_linux.go:142-143` |
 | network claim | `$WS/persistent-network/<OP>.{intent,staged,activation-intent,active,released}.json` | `internal/hostruntime/network_pool_linux.go:362` |
 | host veth and nft tables | `acpo<OP[:10]>` (host), `acpi<OP[:10]>` (namespace); `inet acpn_<OP[:12]>` in the host, and `inet` + `arp` `acpn_<OP[:12]>` in the namespace; `tap0` in the namespace | `internal/hostruntime/network_pool_linux.go:83` |
@@ -165,7 +165,7 @@ the same ID:
 | node inbox | `<state>/command-inbox/<id>.command.json`, `.receipt.json` | `internal/nodeclient/commands.go:29` |
 | CP | machine row and `observed_state`; the reservation's `compute_released_at` | `internal/machines/stop.go:286` |
 
-`$H` = `/sys/fs/cgroup/system.slice/agents-cloud-helper.service`
+`$H` = `/sys/fs/cgroup/system.slice/shapebox-helper.service`
 (`internal/hostruntime/cgroup.go:3`).
 
 Read set (G2 payload body, read-only):
@@ -178,7 +178,7 @@ ip netns exec "ac-persistent-$OP" ip -j link show 2>&1          # tap0, acpi…
 /usr/sbin/nft -j list tables; ip netns exec "ac-persistent-$OP" /usr/sbin/nft -j list tables 2>&1
 ls -d "$H/persistent/$OP" 2>&1 && cat "$H/persistent/$OP/cgroup.procs"
 pgrep -a -f "firecracker.*$OP" || echo no_vmm
-systemctl show agents-cloud-helper.service agents-cloud-node.service -p MainPID,ActiveState,NRestarts,ExecMainCode,ExecMainStatus
+systemctl show shapebox-helper.service shapebox-node.service -p MainPID,ActiveState,NRestarts,ExecMainCode,ExecMainStatus
 cat "$H/supervisor/cgroup.freeze"
 ```
 
@@ -241,7 +241,7 @@ which is LNX-02). None runs here.
    root on lab02:
 
    ```bash
-   shapebox node runtime-recover --helper-config /etc/agents-cloud-services/helper.json \
+   shapebox node runtime-recover --helper-config /etc/shapebox-services/helper.json \
      --operation "$OP" --command-sha "$(jq -r .command_sha256 "$WS/fleet/$OP.json")" \
      --recovery-id "$REC_ID"
    ```
@@ -437,4 +437,4 @@ reviewed [`lab-create-kill`](lw4-create-kill-tool.md) tool.
 | --- | --- |
 | `scripts/lab/lw_lab02/lw4-mem-balloon.sh` (mutating, lab fault injection) | `395d2925093d76fd0680950233f7fb74152067994f53fba679ba81127deb792f` |
 | `scripts/lab/lw_lab02/lw4-ops10-observe.sh` (read-only) | `6eaebdd48ee7d4034e32b83fe6fbd34c3add2b7a7db6b8806927d74b1fa58054` |
-| `scripts/lab/test_lw_lab02_lw4.py` (tests) | `3b6128dde74c5a268cfc9f745845046a8fbb590dec68f11b15a57d994204c0b0` |
+| `scripts/lab/test_lw_lab02_lw4.py` (tests) | `a298f3ceaa116724877721ca51d52dabc469186b43ca2e12bcfb1b50a5b0cd39` |

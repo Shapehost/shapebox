@@ -1,11 +1,11 @@
 # M6-04 sample Android apps (proposed set)
 
-Status: **source and offline builds only.** No app has been installed on any
+Status: **offline builds and host tests only.** No app has been installed on any
 Android runtime. **The supported sample-app set is an owner decision**: the set
 below is a proposal for that decision. It does not decide it. The decision is the "Supported
 sample apps" sign-off in the
 [M6/M7 exit-gate audit](reports/m6-m7-exit-gate-audit-2026-11-30.md) (slice
-M6-S2). The audit is in PR #835 and may not be merged yet.
+M6-S2). The [managed acceptance runbook](runbooks/android-managed-acceptance.md) describes the installed checks.
 
 ## Proposed set
 
@@ -27,11 +27,9 @@ Things the owner should consider when deciding the set:
 - Whether the ARM-only refusal belongs in the supported set (it is a
   limitation check, not a supported app) or only in the limitations
   evidence.
-- The refusal check depends on the typed pre-install ABI refusal (audit slice
-  M6-S1). That code is in another PR. Until it lands, the product refuses an
-  ARM-only APK only in the package manager, without the typed code, and the
-  driver's `M6-04.app.arm-only.abi_refused` assertion fails. That failure is
-  correct: the run is meant to show the typed refusal.
+- The [typed pre-install refusal](../internal/androidops/contract.go) is
+  implemented. The managed driver requires the expected refusal code and
+  package, then verifies that the package is absent from the installed list.
 
 ## AC durable screen v1
 
@@ -134,14 +132,36 @@ comparing both builds are in
 The receipts record the source, tool, runtime-input and native-library hashes,
 the JVM test output and the signature verification.
 
+On 2026-12-14, all three retained build-a APK hashes and their packaged
+native library hashes matched those receipts. The recorded source files,
+builder, tools and runtime inputs also matched. A fresh offline build
+reproduced all three payload hashes above and passed both JVM model tests.
+The temporary rebuild was removed and build-a remains unchanged.
+
+## Offline native storage check
+
+On 2026-12-14, the [host test](../fixtures/android-jni-durable/tests/NativeStoreTest.java)
+passed on macOS arm64 with Temurin 17.0.19+10. It compiles the same
+[`durable.c`](../fixtures/android-jni-durable/jni/durable.c) for the host.
+One JVM writes generation 1 and exits. A new JVM reads the record,
+copies it to another directory, advances the copy to generation 2 and
+checks the original again. It checks both golden values, rejects writes
+outside 1–255 and verifies that damaged records block the model's next write.
+The test uses temporary files outside the APK build.
+
+```sh
+JAVA_HOME="$HOME/.local/share/mise/installs/java/temurin-17.0.19+10" \
+  sh scripts/lab/check_android_jni_store.sh
+```
+
 ## What this does not show
 
-- No app has run on Android. The JVM tests cover the record rules and the
-  screen model only. The native read/write path, the fsync behaviour and the
-  screen rendering are checked first by the managed acceptance run (see
-  [android managed acceptance](runbooks/android-managed-acceptance.md),
-  M6-04 steps).
-- The ARM-only refusal needs M6-S1 (see above).
-- The durable checks show that data survives a clean stop/start and a fork
-  taken while the machine is stopped. They do not show behaviour after a crash
-  or power loss.
+- No app has run on Android. The host test exercises the native file and
+  directory sync calls on the Mac. Android x86_64 JNI loading, guest storage,
+  Kotlin SharedPreferences and rendering still require the
+  [managed acceptance run](runbooks/android-managed-acceptance.md).
+  The file copy does not exercise a machine fork.
+- The installed run must still verify the ARM-only refusal and app persistence.
+  [Local fork and viewer tests](reports/s31-android-fork-write-2026-12-14.md)
+  simulate a write to each forked app and verify the stopped source keeps
+  its original data on restart. Crash and power loss remain separate cases.

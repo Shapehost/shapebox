@@ -46,12 +46,20 @@ func newBucketS3(t *testing.T, status string, locked bool) *bucketS3 {
 		case r.Method == "GET" && q.Has("versioning"):
 			b.requests.Add(1)
 			body := `<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>`
-			if status != "" {
+			if status == "prefix-excluded" {
+				body = `<VersioningConfiguration><Status>Enabled</Status><ExcludedPrefixes><Prefix>lab/snapshots/</Prefix></ExcludedPrefixes></VersioningConfiguration>`
+			} else if status == "ambiguous-lock" {
+				body = "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>"
+			} else if status != "" {
 				body = `<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Status>` + status + `</Status></VersioningConfiguration>`
 			}
 			w.Write([]byte(body))
 		case r.Method == "GET" && q.Has("object-lock"):
 			b.requests.Add(1)
+			if status == "ambiguous-lock" {
+				w.Write([]byte(`<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>GOVERNANCE</Mode><Years>1</Years><Days>30</Days></DefaultRetention></Rule></ObjectLockConfiguration>`))
+				return
+			}
 			if !locked {
 				w.WriteHeader(404)
 				w.Write([]byte(`<Error><Code>ObjectLockConfigurationNotFoundError</Code><Message>fixture</Message></Error>`))
@@ -107,6 +115,8 @@ func TestBucketProtectionCheckExportsAndRequires(t *testing.T) {
 	}{
 		{"versioned_locked", "Enabled", true, true, false, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 1\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 1"},
 		{"versioned_unlocked_required", "Enabled", false, true, false, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 0\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 1"},
+		{"ambiguous_lock_versioning_required", "ambiguous-lock", true, true, false, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} -1\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 1"},
+		{"excluded_prefix_required", "prefix-excluded", true, true, true, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 1\nshapebox_node_publication_bucket_protection{control=\"versioning\"} -1"},
 		{"suspended_required", "Suspended", true, true, true, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 1\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 0"},
 		{"never_versioned_required", "", false, true, true, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 0\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 0"},
 		{"suspended_check_only", "Suspended", false, false, false, "shapebox_node_publication_bucket_protection{control=\"object_lock\"} 0\nshapebox_node_publication_bucket_protection{control=\"versioning\"} 0"},
@@ -220,7 +230,8 @@ func TestBucketCheckConfigRequiresPublicationReconciliation(t *testing.T) {
 // bucket without versioning, before any publication worker, enrollment or
 // control-plane request.
 func TestRunRefusesStartWhenBucketVersioningRequiredAndUnmet(t *testing.T) {
-	for _, status := range []string{"Suspended", ""} {
+	requireAgentJournal(t)
+	for _, status := range []string{"Suspended", "", "prefix-excluded"} {
 		t.Run("status_"+status, func(t *testing.T) {
 			b := newBucketS3(t, status, true)
 			var cpRequests atomic.Int64

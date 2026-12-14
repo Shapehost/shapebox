@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"regexp"
 	"strconv"
 
 	"github.com/shapehost/shapebox/internal/machines"
@@ -231,11 +232,30 @@ func (c *Client) CutOverNodeCA(ctx context.Context, fromCASHA256, toCASHA256 str
 	return data, e
 }
 
-// PublicationHolders lists publication credential holder rows (SNP-06/SNP-13
+var publicationHolderCursor = regexp.MustCompile(`^[0-9a-f]{96}$`)
+
+// ValidPublicationHolderCursor checks the shape of an opaque holder cursor.
+func ValidPublicationHolderCursor(after string) bool {
+	return publicationHolderCursor.MatchString(after)
+}
+
+// PublicationHolders lists the first page of credential holder rows (SNP-06/SNP-13
 // S1), optionally of one node and optionally only the rows whose credential
 // rotation is due (S5), with each node's last reported role.
 func (c *Client) PublicationHolders(ctx context.Context, node string, rotationDue bool) (json.RawMessage, error) {
+	return c.PublicationHoldersPage(ctx, node, rotationDue, "")
+}
+
+// PublicationHoldersPage reads a single page. Use the previous page's
+// next with the same filters, or an empty string for the first page.
+func (c *Client) PublicationHoldersPage(ctx context.Context, node string, rotationDue bool, after string) (json.RawMessage, error) {
 	q := url.Values{}
+	if after != "" {
+		if !ValidPublicationHolderCursor(after) {
+			return nil, errors.New("invalid publication holder cursor")
+		}
+		q.Set("after", after)
+	}
 	if node != "" {
 		q.Set("node", node)
 	}

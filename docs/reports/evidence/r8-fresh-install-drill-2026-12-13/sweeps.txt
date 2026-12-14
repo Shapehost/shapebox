@@ -1,0 +1,85 @@
+== sweep-baseline
+/dev
+/run
+/
+/dev/shm
+/run/lock
+/sys/fs/cgroup
+/boot
+/boot/efi
+/var/lib/shapebox
+/run/user/0
+journal raw
+0
+0 sweep-baseline/environment.txt
+0 sweep-baseline/journal.txt
+0 sweep-baseline/kernel-objects.txt
+0 sweep-baseline/names.txt
+0 sweep-baseline/netns-objects.txt
+0 sweep-baseline/units.txt
+0 total
+== sweep-rebooted
+/dev
+/run
+/
+/dev/shm
+/run/lock
+/sys/fs/cgroup
+/boot
+/boot/efi
+/var/lib/shapebox
+/run/user/0
+/run/credentials/shapebox-node.service
+/run/netns
+journal raw
+0
+0 sweep-rebooted/environment.txt
+0 sweep-rebooted/journal.txt
+0 sweep-rebooted/kernel-objects.txt
+0 sweep-rebooted/names.txt
+0 sweep-rebooted/netns-objects.txt
+0 sweep-rebooted/units.txt
+0 total
+== sweep-running
+/dev
+/run
+/
+/dev/shm
+/run/lock
+/sys/fs/cgroup
+/boot
+/boot/efi
+/var/lib/shapebox
+/run/user/0
+/run/credentials/shapebox-node.service
+/run/netns
+journal raw
+1
+0 sweep-running/environment.txt
+0 sweep-running/journal.txt
+0 sweep-running/kernel-objects.txt
+0 sweep-running/names.txt
+0 sweep-running/netns-objects.txt
+0 sweep-running/units.txt
+0 total
+== sweep-torn-down
+/dev
+/run
+/
+/dev/shm
+/run/lock
+/sys/fs/cgroup
+/boot
+/boot/efi
+/var/lib/shapebox
+/run/netns
+/run/user/0
+journal raw
+0
+0 sweep-torn-down/environment.txt
+0 sweep-torn-down/journal.txt
+0 sweep-torn-down/kernel-objects.txt
+0 sweep-torn-down/names.txt
+0 sweep-torn-down/netns-objects.txt
+0 sweep-torn-down/units.txt
+0 total

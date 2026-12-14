@@ -9,7 +9,7 @@ import stat
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import observe_network_d03_absence as o
 import plan_network_d03_retirement as p
@@ -360,7 +360,17 @@ class MainTests(unittest.TestCase):
             root = Path(d).resolve(); i = ComposeTests().inputs(root / 'h'); work = root / 'work'; work.mkdir(mode=0o700)
             base = private(work, 'parent-after.json', i['baseline'], 0o400); fresh = private(work, 'parent-now.json', i['fresh'], 0o600)
             argv = ['operator', '--parent-baseline', str(base), '--parent-baseline-sha256', p.digest(i['baseline']), '--parent-observation', str(fresh), '--output', str(work / 'operator.json')]
-            with patch.object(o, 'pid_absent', return_value=True): self.assertEqual(o.main(argv), 0)
+            # operator_observation binds pid_absent at definition time.
+            # Stub its OS probe so PID reuse on the runner cannot affect the result.
+            with patch.object(o.os, 'kill', side_effect=ProcessLookupError) as probe:
+                self.assertEqual(o.main(argv), 0)
+                self.assertEqual(probe.call_args_list, [call(48179, 0), call(48189, 0)])
+            for name, result in [('present', None), ('inaccessible', PermissionError())]:
+                path = work / (name + '.json')
+                with patch.object(o.os, 'kill', side_effect=[ProcessLookupError(), result]):
+                    self.assertEqual(o.main(argv[:-1] + [str(path)]), 3)
+                refused = o.validate_operator(json.loads(path.read_bytes()))
+                self.assertEqual(refused['operator_pids_absent'], {'48179': True, '48189': False})
             value = o.validate_operator(json.loads((work / 'operator.json').read_bytes()))
             self.assertTrue(value['parent_baseline_preserved']); self.assertEqual(value['operator_pids_absent'], {'48179': True, '48189': True})
             self.assertEqual(stat.S_IMODE((work / 'operator.json').stat().st_mode), 0o600)

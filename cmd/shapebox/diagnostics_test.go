@@ -99,3 +99,43 @@ func TestDiagnosticsRejectsInvalidArguments(t *testing.T) {
 		t.Fatal("invalid configuration accepted or echoed", err)
 	}
 }
+
+func TestDiagnosticsOfflinePreviewConfiguration(t *testing.T) {
+	path := writeDiagnosticsConfig(t, "postgres://user:"+diagnosticsSentinel+"@127.0.0.1:1/none")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err = json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	preview := map[string]any{"listen": "127.0.0.1:9443", "base_origin": "https://apps." + strings.ToLower(diagnosticsSentinel) + ".example", "tls_key_file": "/" + diagnosticsSentinel + "/preview.key", "tls_cert_file": "/" + diagnosticsSentinel + "/preview.crt"}
+	cfg["preview"] = preview
+	for _, valid := range []bool{false, true} {
+		if valid {
+			preview["base_origin"] = "https://apps.preview.test"
+		}
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err = run([]string{"diagnostics", "--offline", "--config", path}, &out)
+		if valid {
+			if err != nil || out.Len() == 0 {
+				t.Fatal("independent domains refused", err)
+			}
+			assertNoDiagnosticsSecrets(t, out.String(), "https://apps.preview.test")
+			continue
+		}
+		if err == nil || out.Len() != 0 || !strings.Contains(err.Error(), "same browser site") ||
+			!strings.Contains(err.Error(), "separate registered domain") || !strings.Contains(err.Error(), "omit the preview block and --preview") {
+			t.Fatal("missing redacted preview guidance", err)
+		}
+		assertNoDiagnosticsSecrets(t, err.Error(), path)
+	}
+}

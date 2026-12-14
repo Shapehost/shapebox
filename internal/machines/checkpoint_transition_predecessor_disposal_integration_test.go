@@ -11,28 +11,32 @@ import (
 )
 
 func TestTransitionPredecessorDisposalPreservesTargetAllocation(t *testing.T) {
-	testTransitionPredecessorDisposal(t, false)
+	testTransitionPredecessorDisposal(t, false, false)
 }
 func TestTransitionPredecessorDisposalBindsOldIssuedIntent(t *testing.T) {
-	testTransitionPredecessorDisposal(t, true)
+	testTransitionPredecessorDisposal(t, true, false)
 }
-func testTransitionPredecessorDisposal(t *testing.T, previous bool) {
+func TestTransitionPredecessorDisposalCommitFailure(t *testing.T) {
+	testTransitionPredecessorDisposal(t, false, true)
+}
+func testTransitionPredecessorDisposal(t *testing.T, previous, inject bool) {
 	s, db, ctx, cert, admitted := terminalTransitionFixture(t, previous)
 	var retirementID string
 	if err := db.QueryRowContext(ctx, `SELECT operation_id FROM checkpoint_resume_retirements WHERE checkpoint_id=$1`, admitted.CheckpointID).Scan(&retirementID); err != nil {
 		t.Fatal(err)
 	}
-	op, replay, err := s.requestTransitionPredecessorDisposal(ctx, "admin", execProject, admitted.Command.MachineID, "predecessor", retirementID)
-	if err != nil || replay {
-		t.Fatal("request", err)
-	}
+	op := lifecycleAdmission(t, ctx, s, inject, func(store *Store) (TransitionPredecessorDisposalOperation, bool, error) {
+		return store.requestTransitionPredecessorDisposal(ctx, "admin", execProject, admitted.Command.MachineID, "predecessor", retirementID)
+	})
 	if (op.Command.PreviousDisposal != nil) != previous {
 		t.Fatal("old issued disposal bridge selection")
 	}
 	if op.Command.Transition.Identity.NodeGenerationSHA256 == op.Command.Retirement.Command.Resume.Identity.NodeGenerationSHA256 {
 		t.Fatal("fixture not cross-generation")
 	}
-	q, g, err := s.prepareTransitionPredecessorDisposal(ctx, cert, op.Command.OperationID, op.Command.SHA256())
+	q, g, err := lifecyclePreparation(t, ctx, s, inject, op.Command.OperationID, func(store *Store) (hostruntime.TransitionPredecessorDisposalPreparationRequest, executiongrant.Grant, error) {
+		return store.prepareTransitionPredecessorDisposal(ctx, cert, op.Command.OperationID, op.Command.SHA256())
+	})
 	if err != nil {
 		t.Fatal("prepare", err)
 	}
@@ -45,7 +49,9 @@ func testTransitionPredecessorDisposal(t *testing.T, previous bool) {
 	if _, _, err = s.completeTransitionPredecessorDisposal(ctx, cert, result); err == nil {
 		t.Fatal("unissued physical receipt accepted")
 	}
-	grant, err := s.authorizeTransitionPredecessorDisposal(ctx, cert, e)
+	grant, err := lifecycleGrant(t, ctx, s, inject, op.Command.OperationID, func(store *Store) (executiongrant.Grant, error) {
+		return store.authorizeTransitionPredecessorDisposal(ctx, cert, e)
+	})
 	if err != nil {
 		t.Fatal("authorize", err)
 	}
@@ -58,10 +64,13 @@ func testTransitionPredecessorDisposal(t *testing.T, previous bool) {
 	if _, _, err = s.completeTransitionPredecessorDisposal(ctx, cert, bad); err == nil {
 		t.Fatal("no unlink proof accepted")
 	}
-	if _, _, err = s.completeTransitionPredecessorDisposal(ctx, cert, result); err != nil {
-		t.Fatal("complete", err)
+	confirmed := checkpointReleaseCommit(t, ctx, s, inject, result.Command.OperationID, func(store *Store) (TransitionPredecessorDisposalOperation, bool, error) {
+		return store.CompleteCheckpointTransitionPredecessorDisposal(ctx, cert, result)
+	})
+	if !sameCheckpointJSON(confirmed.Result, result) {
+		t.Fatal("confirmed disposal receipt changed")
 	}
-	if _, replay, err = s.completeTransitionPredecessorDisposal(ctx, cert, result); err != nil || !replay {
+	if _, replay, err := s.completeTransitionPredecessorDisposal(ctx, cert, result); err != nil || !replay {
 		t.Fatal("receipt replay", err)
 	}
 	var held bool

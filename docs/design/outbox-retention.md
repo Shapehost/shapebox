@@ -1,10 +1,8 @@
 # Outbox growth: dispatcher or retention (design, OPS-12)
 
-Status: **Proposed; O0–O2 implemented** (#752: fact tests and guards, catalog size metrics,
-the opt-in size alert, with no migration and no wire change). O3 and later are not
-implemented, and nothing prunes the outbox. Decisions that belong to the human owner are in
-§7, and every section that depends on one is marked **HUMAN**. §4.1 and §4.2 give the names
-as implemented; they differ from this note's first version (see "Implemented as").
+**O0 through O3 implemented locally.** Runtime event cleanup is disabled
+unless configured. No deployment window has been selected. Operation
+history retention and dispatcher decisions remain with the owner (§7).
 
 Base: `codex/network-retention-integration` at `7c494421` (after #745). Every `path:line`
 citation is against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
@@ -46,17 +44,18 @@ outbox backlog grows unbounded". Source: `docs/observability.md:125-127` at `7c4
 | --- | --- | --- |
 | F1 | `outbox_events` has an id, an operation FK, an event type, a JSON payload, timestamps, lease columns and `delivered_at`. A partial index covers the rows that are not delivered. No table has a foreign key to it. | `migrations/0001_operations.sql:15-29` |
 | F2 | There are four event types. `operation.requested` has revision 0. `operation.transitioned`, `machine.runtime_observed` and `machine.checkpoint_damaged` have a revision > 0. `machine.checkpoint_damaged` (CKP-10 S2) is the tenant notice of a completed damage fence, written once beside the fence operation's `operation.transitioned` row at the same revision. Nothing reads it (the event stream lists only requested and transitioned rows), and it is history: role (a), never pruned by O3. `(operation_id, event_type, operation_revision)` is unique. | `migrations/0011_runtime_observations.sql:11-12`, `migrations/0002_operation_transitions.sql:19-26`, `migrations/0096_checkpoint_damage_fence.sql:45-46` |
-| F3 | Writers. `operation.requested` comes from generic admission and from each machine, snapshot and publication admission. `operation.transitioned` comes from the generic transition and from `observationEvent` in 33 machine-lifecycle files. `machine.runtime_observed` comes from runtime observations and four lifecycle paths. Every write is in the transaction of the state change it records. | `internal/operations/store.go:106`, `internal/machines/admission.go:286`, `internal/operations/transitions.go:144`, `internal/machines/observations.go:266-280`, `internal/machines/deletion.go:395` |
+| F3 | Writers. `operation.requested` comes from generic admission and from each machine, snapshot and publication admission. `operation.transitioned` comes from the generic transition and from `observationEvent` in 33 machine-lifecycle files. `machine.runtime_observed` comes from runtime observations and four lifecycle paths. Every write is in the transaction of the state change it records. | `internal/operations/store.go:106`, `internal/machines/admission.go:286`, `internal/operations/transitions.go:144`, `internal/machines/observations.go:266-280`, `internal/machines/deletion.go:399` |
 | F4 | `Claim` and `Ack` give at-least-once leased delivery, and consumers must deduplicate event IDs. Only tests call them. `Ack` is the only general setter of `delivered_at`. | `internal/operations/store.go:117-119`, `:147-149`, `:168-169`, `internal/operations/store_integration_test.go:157`, `docs/development.md:33` |
 | F5 | The only other write to `delivered_at` is publication cancel. It marks the publication's revision-0 `operation.requested` row as delivered, and that row stays part of the operation's event history. | `internal/machines/publication_cancel.go:141`, `:144-152` |
 | F6 | **Reader (a), the operation event history.** The event API reads every `requested` and `transitioned` row of an operation. It requires them to be contiguous from revision 0 to the operation head, and it refuses a gap with 409 `event_history_unavailable`. It never returns the payload. It deliberately does not read runtime events, which have a separate counter. | `internal/auth/operation_events.go:13-14`, `:29-30`, `:44-55`, `:72-78`, `:87-89`, `internal/httpapi/operation_events.go:93-94` |
 | F7 | **Reader (b), the command store.** `loadCommand` reads the payload of the revision-0 `operation.requested` row and decodes it as the node command. About 40 call sites in `internal/machines` use it. Node delivery and node authorization use it for the current operation, and so do resume, stop, restart, deletion and snapshot admission. Many callers load a **historical** operation instead: checkpoint recovery and file-stream cleanup load a manifest's start operation and compare its hash with the hash recorded in the manifest. Snapshot and publication delivery, publication admission and snapshot restore load a source start operation. Checkpoint transition lineage loads the previous operation, exec retirement loads an entry's start operation, and reboot ownership loads every operation of a registration. If the row is missing, the operation fails (unauthorized or conflict). | `internal/machines/delivery.go:62-80`, `:165`, `:192`, `internal/machines/authorization.go:31`, `internal/machines/checkpoint_resume.go:181`, `internal/machines/checkpoint_ordinary_recovery_accounting.go:126-129`, `internal/machines/file_stream_warm_cleanup.go:48-49`, `internal/machines/snapshot_delivery.go:156`, `internal/machines/publication_admission.go:109`, `internal/machines/snapshot_restore.go:96`, `internal/machines/checkpoint_transition_policy_lineage.go:51`, `internal/machines/exec_retirement.go:138`, `internal/machines/reboot_ownership.go:223` |
+| F7a | **Teardown command checks.** Assignment review uses audit operation IDs to retrieve revision-0 `operation.requested` payloads for historical create and start commands. It reads completed delete receipts from `machine_deletions`. Inventory checks also use revision-0 requested rows for starts, forks and snapshots. The assignment schema check names the outbox in a catalog query. The inventory table list supplies relation locks and catalog checks. Neither schema check reads event rows. | `internal/machines/teardown_assignment_read.go`, `teardown_inventory_schema.go`, `teardown_inventory_deletion.go`, `teardown_inventory_restore.go`, `teardown_inventory_snapshot.go` |
 | F8 | Node delivery is pull-based, and it gets at-least-once delivery from `machine_command_receipts`, not from the outbox lease. `NextCommand` selects machines that have no receipt yet. | `internal/machines/delivery.go:182`, `:220` |
-| F9 | **Role (c) has no reader.** Apart from tests and the pending gauge, no code reads `machine.runtime_observed` rows. The search covered the event API, delivery, recovery, metrics, the backup inventory, the restore checks, the audit log and the reboot fence. The backup inventory digests every table generically and reads no outbox row by type. Apart from migrations, the only non-Go file that names `outbox_events` is the lab SSE proof fixture `scripts/lab/operation_events_smoke.py`. It inserts synthetic requested and transitioned rows and reads the lease columns of every row, to show that the stream never leases. It is not product code, and the O0 guard allows it by name (found by that guard). The same observation is stored in full, with the report and the receipt, in `machine_runtime_observations`. That table's primary key `(operation_id, report_key)` makes a replayed report idempotent without the outbox row. The revision of a runtime row is the machine's `observed_revision`, which only ever increases. A pruned revision is therefore never written again, and the unique key of F2 cannot collide after a prune. | `internal/machines/observations.go:178-188`, `:262`, `:266-270`, `migrations/0011_runtime_observations.sql:8-9`, `internal/cprecovery/inventory.go:18` |
-| F9b | **The twin table grows at least as fast, and it is read.** `machine_runtime_observations` gets one row for every new report key, whether or not the report is applied. So it grows at least as fast as role (c). Unlike role (c), it is load-bearing: the replay check, the first report of an operation, the boot ID check, the previous applied report, stop, deletion and checkpoint admission all read it. Neither O3 nor O3b bounds this table. Its retention belongs with OPS-14 (Q2). | `internal/machines/observations.go:59`, `:132`, `:146`, `:166`, `:262`, `internal/machines/stop.go:240`, `internal/machines/deletion.go:326`, `internal/machines/checkpoint.go:217` |
+| F9 | **Role (c) has no reader.** Apart from the O3 maintenance query, tests and the pending gauge, no code reads `machine.runtime_observed` rows. The search covered the event API, delivery, recovery, metrics, the backup inventory, the restore checks, the audit log and the reboot fence. The backup inventory digests every table generically and reads no outbox row by type. The release-N build and staging checks in `scripts/lab/release_n_migrations.py` and `scripts/lab/release_n_lab02_install.py` and their tests name `outbox_events` only in migration 0101 report metadata. They compare catalog estimates without querying event rows. The O0 guard pins those references and the SQL in the lab SSE proof fixture `scripts/lab/operation_events_smoke.py`. It inserts synthetic requested and transitioned rows and reads the lease columns of every row, to show that the stream never leases. It is not product code, and the O0 guard allows it by name (found by that guard). The same observation is stored in full, with the report and the receipt, in `machine_runtime_observations`. That table's primary key `(operation_id, report_key)` makes a replayed report idempotent without the outbox row. The revision of a runtime row is the machine's `observed_revision`, which only ever increases. A pruned revision is therefore never written again, and the unique key of F2 cannot collide after a prune. | `internal/machines/observations.go:178-188`, `:262`, `:266-270`, `migrations/0011_runtime_observations.sql:8-9`, `internal/cprecovery/inventory.go:18` |
+| F9b | **The twin table grows at least as fast, and it is read.** `machine_runtime_observations` gets one row for every new report key, whether or not the report is applied. So it grows at least as fast as role (c). Unlike role (c), it is load-bearing: the replay check, the first report of an operation, the boot ID check, the previous applied report, stop, deletion and checkpoint admission all read it. Neither O3 nor O3b bounds this table. Its retention belongs with OPS-14 (Q2). | `internal/machines/observations.go:59`, `:132`, `:146`, `:166`, `:262`, `internal/machines/stop.go:240`, `internal/machines/deletion.go:330`, `internal/machines/checkpoint.go:217` |
 | F10 | **Growth of (c).** Each node-agent loop iteration (30 s after an accepted heartbeat) looks up every assigned machine and re-reports an unchanged running status once 15 s have passed since the last report. The CP applies every report whose `observed_at` is newer and writes one outbox row for it. The 30 s pause starts after the heartbeat and the reconcile pass, so 2,880 rows a day is an upper bound for one assigned running machine. Derived from the code, not measured: a lab measurement needs an enrolled node with mTLS, which this note did not set up. | `cmd/node-agent/main.go:30`, `:671-676`, `internal/nodeclient/runtime_reports.go:159`, `:221-241`, `internal/machines/observations.go:176`, `:266-270` |
 | F11 | **Growth of (a) and (b).** Each operation writes one `requested` row, plus one `transitioned` row per revision. The event reader accepts at most 64 revisions. | `internal/auth/operation_events.go:54`, `:76` |
-| F12 | No code deletes from `outbox_events`, `operations`, `operation_transitions` or `machine_runtime_observations` (a search for `DELETE FROM` finds none). Operation history has no retention at all (OPS-14). | [OPS-14](../security/findings-register.md#ops-14), `docs/observability.md:124-129` |
+| F12 | O3 deletes only superseded runtime events from the outbox. It leaves operations, transitions and machine runtime observations intact. Operation history has no retention at all (OPS-14). | [OPS-14](../security/findings-register.md#ops-14), `docs/observability.md:124-129` |
 | F13 | The pending gauges count rows with `delivered_at IS NULL` in every 30 s snapshot, which is almost every row ever written (F4, F5). The count visits every pending row, so its cost grows with the table. A Grafana panel shows the gauges. No alert rule uses them. | `internal/machines/observability.go:467`, `cmd/control-plane/metrics.go:137-140`, `packaging/grafana/control-plane.json:646`, `:689` |
 | F14 | The `requested` payload holds privileged command and artifact information, which is why the event API leaves it out. | `internal/auth/operation_events.go:13-14` |
 | F15 | **SEC-07.** `audit_events` is a separate append-only, hash-chained table, written in the action's transaction. It records the actor of admissions and of some completions. Outbox rows have no actor column, so they do not duplicate the audit log. Audit retention and `audit.prune` are the audit design's own question (its Q3). | `migrations/0078_audit_events.sql:1-8`, `migrations/0001_operations.sql:15-28`, `docs/design/audit-log.md:266`, `:680-681` |
@@ -72,10 +71,10 @@ outbox backlog grows unbounded". Source: `docs/observability.md:125-127` at `7c4
 - C1. Never break the event history. For an operation, either every `requested` and
   `transitioned` row is present, or none is and the operation row is gone too (F6).
 - C2. Never remove the revision-0 command row of an operation that anything still
-  references (F7). That includes a machine, an incarnation, a checkpoint or file-stream
+  references (F7, F7a). That includes a machine, an incarnation, a checkpoint or file-stream
   manifest, a snapshot or publication source, a transition's previous operation, an exec
-  retirement entry and a reboot registration. This applies to historical operations too,
-  not only to the current operation.
+  retirement entry, a reboot registration and historical commands needed for teardown
+  assignment or inventory review.
 - C3. Do not treat `delivered_at` as permission to prune (F4, F5).
 - C4. A prune must not change an idempotency answer. No writer decides idempotency from an
   outbox row: the unique keys are on `operations` and `machine_runtime_observations` (F2,
@@ -165,14 +164,19 @@ writers.
 
 ### 4.3 Opt-in prune of runtime events (O3)
 
-- New config key `outbox_runtime_observation_retention_seconds`, with no default and a
-  range of 1 hour to 1 year when set. While it is unset, the step does nothing.
-- A new background loop `outbox_prune` runs every 30 s and inherits the F17 alert. Each
-  step deletes at most N rows (for example 1,000). A row `r` is deleted only when all of
-  these hold:
+- Set `outbox_runtime_observation_retention_seconds` in the control plane
+  only after agreeing a window. Omission or zero disables cleanup. Positive
+  values must be whole seconds from 3,600 through 31,536,000 inclusive.
+  Removing the setting and restarting stops future pruning. Restoring
+  deleted rows requires a backup.
+- The [loop](../../cmd/control-plane/outbox_prune.go) runs immediately
+  and every 30 seconds outside historical recovery. Each pass has five
+  seconds and removes at most 1,000 rows per instance. The
+  [transaction](../../internal/operations/outbox_retention.go) uses one
+  statement timestamp for age and lease comparisons. All conditions apply.
   1. `r.event_type = 'machine.runtime_observed'`;
-  2. `r.created_at < clock_timestamp() - window`;
-  3. `r.lease_until IS NULL OR r.lease_until <= clock_timestamp()`;
+  2. `r.created_at < statement_timestamp() - window`;
+  3. `r.lease_until IS NULL OR r.lease_until <= statement_timestamp()`;
   4. some row `n` has `n.operation_id = r.operation_id`,
      `n.event_type = 'machine.runtime_observed'` and
      `n.operation_revision > r.operation_revision`. So the step keeps the row with the
@@ -186,7 +190,8 @@ writers.
     operation revision, not an outbox ID or a runtime revision (F6). A client in the middle
     of a stream cannot hold a cursor that points at a pruned row, and its gap check never
     sees one.
-  - `loadCommand` reads only revision-0 `requested` rows (F7).
+  - `loadCommand` and teardown command checks read only revision-0 `requested` rows
+    from the outbox (F7, F7a). The teardown schema checks depend on the relation alone.
   - Publication cancel writes `delivered_at` only on `requested` rows (F5).
   - Replay idempotency rests on `machine_runtime_observations` (F9).
   - No later insert reuses a pruned revision (F9).
@@ -195,15 +200,12 @@ writers.
     for each operation.
 - The rows are selected `FOR UPDATE SKIP LOCKED`. The event type is a constant in the
   statement, and a test pins that the step never deletes another type.
-- Counter: `shapebox_outbox_pruned_total`.
-- **Index.** The step needs a partial index on `(created_at)` where
-  `event_type='machine.runtime_observed'`. That is a migration, with the next free number
-  at implementation time (0080 is taken by #733). The index is built inside the migration
-  transaction, which has a 30 s ceiling (F19, F20). On a large existing table the build
-  can run past that ceiling, and then the CP does not start. The slice follows the #733
-  pattern: `CREATE INDEX IF NOT EXISTS`, a documented `CONCURRENTLY` pre-build for large
-  installations, and a definition and validity check. The lab measures the build time
-  for a table of a realistic size before the slice ships.
+- `shapebox_outbox_pruned_total` counts confirmed commits in rows.
+  A timeout or lost acknowledgement does not add to the counter.
+- [Migration 0101](../operator/upgrade.md#runtime-event-age-index-0101)
+  adds the partial age index and checks prebuilt indexes. The
+  [local exercise](../reports/outbox-retention-2026-12-14.md) covers
+  one million synthetic rows. Installed build costs still need verification.
 - **Scope.** O3 removes only the duplicate in the outbox. `machine_runtime_observations`
   keeps growing at least as fast (F9b), so the heartbeat-driven growth of the database is
   not bounded until OPS-14 or Q2 decides that table's retention.
@@ -231,7 +233,7 @@ writers.
 | O0 (done, #752) | Docs and tests only. Correct `docs/observability.md:125-127` at `7c494421` (it says what the backlog is, not that a dispatcher is missing). Pin F4 (no production `Claim` caller), F6 (a gap gives 409), F7 (a missing revision-0 row stops delivery and recovery) and F9 (no reader of runtime events) | none |
 | O1 (done, #752) | Size metrics (§4.1) | none |
 | O2 (done, #752) | Opt-in size alert and runbook (§4.2) | none to ship; the operator picks the threshold (Q5) |
-| O3 | Opt-in runtime event prune, its index migration and counter (§4.3) | none to ship; enabling it needs a window (Q2, D-06) |
+| O3 (local) | Opt-in runtime event prune, its index migration and counter (§4.3) | none to ship; enabling it needs a window (Q2, D-06) |
 | O3b | Stop writing `machine.runtime_observed` rows, or write them only when the state changes | **HUMAN** (Q2) |
 | O4 | Operation history retention, together with OPS-14 | **HUMAN** (Q3, D-06) |
 | O5 | Dispatcher and consumer | **HUMAN** (Q1) |

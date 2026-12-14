@@ -8,7 +8,7 @@ import stat
 import subprocess
 from urllib.parse import urlsplit
 
-NAMES = ('control-plane', 'vmctl', 'node-agent', 'guest-agent', 'lab-network-io')
+NAMES = ('control-plane', 'shapebox', 'node-agent', 'guest-agent', 'lab-network-io')
 PROFILE = dict(version=1, capability='network-rebind-v1', interface='eth0', dns='1.1.1.1',
                ipv6_disabled=True, initial_rebind_sequence=0)
 
@@ -116,12 +116,12 @@ def verify_root_executable(path, expected_sha256, maximum=128 << 20, *, proc_exe
 def helper_identity(expected_sha256):
     check(isinstance(expected_sha256, str) and re.fullmatch('[0-9a-f]{64}', expected_sha256), 'Invalid helper digest')
     def main_pid():
-        raw = subprocess.check_output(['systemctl', 'show', 'agents-cloud-helper.service', '--property=MainPID', '--value'], text=True, timeout=5)
+        raw = subprocess.check_output(['systemctl', 'show', 'shapebox-helper.service', '--property=MainPID', '--value'], text=True, timeout=5)
         check(len(raw) <= 32 and raw.strip().isdigit() and 1 < int(raw) < 2**31, 'Closed-gate helper MainPID unavailable')
         return int(raw)
     pid = main_pid()
     proc = Path('/proc') / str(pid)
-    expected = Path('/opt/agents-cloud-services/releases') / expected_sha256 / 'node-agent'
+    expected = Path('/opt/shapebox-services/releases') / expected_sha256 / 'node-agent'
     def ticks():
         raw = (proc / 'stat').read_text()
         check(len(raw) <= 8192, 'Helper stat exceeds bound')

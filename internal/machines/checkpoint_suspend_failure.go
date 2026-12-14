@@ -83,7 +83,10 @@ func (s *Store) RecordCheckpointSuspendFailure(ctx context.Context, leaf *x509.C
 	if old.Valid {
 		var previous SuspendFailureReport
 		if json.Unmarshal([]byte(old.String), &previous) == nil && previous == input {
-			return true, tx.Commit()
+			if e = tx.Commit(); e != nil {
+				return false, e
+			}
+			return true, nil
 		}
 		return false, ErrConflict
 	}

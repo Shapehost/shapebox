@@ -467,6 +467,7 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(r['adapter_failure'], {'stage': 'desktop_renewal', 'classification': 'browser_process_killed', 'renderer_crashes': 0})
         self.assertEqual(self.t.calls('vmctl'), [])
         self.assertEqual([c['argv'][0] for c in self.t.calls('docker')], ['ps', 'inspect', 'exec', 'exec', 'exec'])
+        self.assertEqual([c['argv'] for c in self.t.calls('docker')[2:]], [['exec', 'e' * 64]] * 3)
         self.no_secret('B1')
 
     def test_b1_immediate_release_passes_and_is_recorded(self):
@@ -675,7 +676,8 @@ class ContainerScripts(unittest.TestCase):
         self.main = subprocess.Popen([str(chrome), '-c', 'sleep 60; :'])
         time.sleep(0.1)  # a different start time (clock ticks) from the main process
         self.child = subprocess.Popen([str(chrome), '-c', 'sleep 60; :', 'x', '--type=renderer'])
-        for p in (self.main, self.child):
+        self.flattened = subprocess.Popen([str(chrome), '-c', 'sleep 60; :', 'headless_shell --type=utility --lang=en'])
+        for p in (self.main, self.child, self.flattened):
             self.addCleanup(p.wait)
             self.addCleanup(lambda p=p: p.poll() is None and p.kill())
         time.sleep(0.2)
@@ -690,11 +692,16 @@ class ContainerScripts(unittest.TestCase):
         mine = [l for l in found if l.startswith('browser=%d:' % self.main.pid)]
         self.assertEqual(len(mine), 1, found)
         self.assertFalse([l for l in found if l.startswith('browser=%d:' % self.child.pid)])
+        self.assertFalse([l for l in found if l.startswith('browser=%d:' % self.flattened.pid)])
         pid, start = mine[0][len('browser='):].split(':')
         kill = lambda *a: subprocess.run(['/bin/sh', '-c', lw2.B1_KILL, 'sh', *a], capture_output=True, text=True)
         self.assertEqual(kill(pid, str(int(start) + 1)).stdout, 'refused: start time differs\n')
         self.assertEqual(kill(str(self.child.pid), start).stdout, 'refused: start time differs\n')
         self.assertEqual(kill(pid, 'x').stdout, 'refused: identity\n')
+        for child in (self.child, self.flattened):
+            ticks = Path('/proc/%d/stat' % child.pid).read_text().rsplit(')', 1)[1].split()[19]
+            self.assertEqual(kill(str(child.pid), ticks).stdout, 'refused: not a browser main process\n')
+            self.assertIsNone(child.poll())
         self.assertIsNone(self.main.poll())
         self.assertEqual(kill(pid, start).stdout, 'killed\n')
         self.assertEqual(self.main.wait(5), -signal.SIGKILL)

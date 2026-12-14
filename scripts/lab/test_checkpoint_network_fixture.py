@@ -110,16 +110,88 @@ class NetworkFixtureTests(unittest.TestCase):
             with self.assertRaises(OSError): private_secret(link)
 
 
-if __name__ == '__main__': unittest.main()
-
 class LedgerHeadroomTests(unittest.TestCase):
-    def test_insufficient_actual_guest_space_refuses_before_upload(self):
-        instance=NetworkCheckpointCycles.__new__(NetworkCheckpointCycles)
-        profile=dict(version=1,interface='eth0',capability='network-rebind-v1',dns='1.1.1.1',ipv6_disabled=True,initial_rebind_sequence=0)
+    def fixture(self, before, after):
+        from checkpoint_joint_capacity import BEFORE_PROBE_SCRIPT, PROBE_SCRIPT
+        from checkpoint_io_reliability_fixture import CheckpointIOCycles
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        binary = Path(root.name) / 'client'
+        binary.write_bytes(b'client')
+        key = Path(root.name) / 'key'
+        key.write_text('ab' * 32 + '\n')
+        key.chmod(0o600)
+        profile = dict(version=1, interface='eth0', capability='network-rebind-v1', dns='1.1.1.1',
+                       ipv6_disabled=True, initial_rebind_sequence=0)
+
         def execute(argv):
-            if argv[0]=='/bin/cat':return json.dumps(profile)
-            if argv[0]=='/bin/df':return 'Avail\n1000\n1000\n'
+            if argv[0] == '/bin/cat':
+                return json.dumps(profile)
+            if argv[-1] == BEFORE_PROBE_SCRIPT:
+                return before
+            if argv[-1] == '/bin/sleep 3 || exit 1\n' + PROBE_SCRIPT:
+                return after
             return ''
-        instance.execute=execute;instance.progress={};instance.upload=Mock()
-        with self.assertRaisesRegex(RuntimeError,'disk headroom'):instance.start()
-        instance.upload.assert_not_called()
+
+        disk = CheckpointIOCycles(cycles=2, execute=execute, progress={})
+        disk.suspend = Mock(return_value='admitted')
+        instance = NetworkCheckpointCycles(
+            disk_cycles=disk, execute=execute, vmctl='/test', common=[], project='project', machine='machine',
+            binary=binary, credential_file=key, endpoint='https://witness.example', run_id='a' * 32, progress={})
+        instance.upload = Mock(side_effect=['/data/workspace/client', '/data/workspace/key'])
+        instance.advancing = Mock(return_value={'sequence': 1})
+        return instance
+
+    def test_insufficient_actual_guest_space_refuses_before_upload(self):
+        for before in ('1 10 4096\n2 10 4096', '1 50000 4096\n2 40960 4096', '1 50000 4096\n1 50000 4096'):
+            instance = self.fixture(before, '')
+            with self.subTest(before=before), self.assertRaisesRegex(RuntimeError, 'disk headroom'):
+                instance.start()
+            instance.upload.assert_not_called()
+
+    def test_after_upload_pressure_or_device_change_stops_writer(self):
+        for after in ('1 50000 4096\n2 40961 4096', '1 50000 4096\n3 50000 4096', ''):
+            instance = self.fixture('1 50000 4096\n2 50000 4096', after)
+            with self.subTest(after=after), self.assertRaisesRegex(RuntimeError, 'disk headroom'):
+                instance.suspend(0, None, {})
+            self.assertEqual(instance.upload.call_count, 2)
+            instance.disk.suspend.assert_not_called()
+            self.assertNotIn('max_records', instance.progress['joint_capacity'])
+
+    def test_capacity_must_allow_initial_ack_and_both_phases(self):
+        for cycles in (2, 100):
+            # One extra block beyond the record count covers 19 bytes
+            # over 4 KiB per record at these two test sizes.
+            limit = 2 * cycles + 2
+            def snapshot(count):
+                return f'1 {40960 + count + 1} 4096\n2 50000 4096'
+            enough, short = snapshot(limit), snapshot(limit - 1)
+            for before, after, calls in ((short, enough, 0), (enough, short, 2)):
+                instance = self.fixture(before, after)
+                instance.cycles = instance.disk.cycles = cycles
+                with self.assertRaisesRegex(RuntimeError, 'requested cycles'):
+                    instance.suspend(0, None, {})
+                self.assertEqual(instance.upload.call_count, calls)
+                instance.disk.suspend.assert_not_called()
+            instance = self.fixture(enough, enough)
+            instance.cycles = instance.disk.cycles = cycles
+            self.assertEqual(instance.suspend(0, None, {}), 'admitted')
+            self.assertEqual(instance.disk.progress['max_records'], limit)
+
+    def test_disk_writer_gets_smaller_of_two_observations(self):
+        from checkpoint_io_reliability_fixture import RECORD_BYTES
+        samples = ['1 50000 4096\n2 49000 4096', '1 45000 4096\n2 50000 4096']
+        for before, after in (samples, reversed(samples)):
+            instance = self.fixture(before, after)
+            self.assertEqual(instance.suspend(0, None, {}), 'admitted')
+            bound = (45000 * 4096 - (160 << 20)) // RECORD_BYTES
+            self.assertEqual(instance.progress['joint_capacity']['max_records'], bound)
+            self.assertEqual(instance.disk.progress['max_records'], bound)
+            self.assertEqual(instance.disk.progress['max_bytes_per_disk'], bound * RECORD_BYTES)
+            self.assertEqual(instance.upload.call_count, 2)
+            instance.suspend(1, None, {})
+            self.assertEqual(instance.upload.call_count, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

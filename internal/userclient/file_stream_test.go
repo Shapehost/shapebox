@@ -76,10 +76,23 @@ func streamRecord(action string, data []byte) FileTransfer {
 	d := fs.Descriptor{Version: 2, TransferID: id, CommandSHA256: h, Size: int64(len(data)), ContentSHA256: guestfile.ContentHash(data)}
 	return FileTransfer{ID: id, Input: in, Command: &c, Descriptor: &d, Phase: "prepared"}
 }
+
+// Return an error with the final bytes, then EOF if asked again.
+type interruptedUpload struct{ *bytes.Reader }
+
+func (s interruptedUpload) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if n > 0 && s.Len() == 0 {
+		return n, io.ErrClosedPipe
+	}
+	return n, err
+}
+
 func TestFileTransferBinaryStreamsAndReceiptBinding(t *testing.T) {
 	for _, action := range []string{"put", "get"} {
-		for _, bad := range []bool{false, true} {
-			t.Run(action+map[bool]string{true: "-bad", false: "-valid"}[bad], func(t *testing.T) {
+		for _, scenario := range []string{"valid", "bad", "receipt"} {
+			bad := scenario != "valid"
+			t.Run(action+"-"+scenario, func(t *testing.T) {
 				data := bytes.Repeat([]byte("streaming-payload"), 8192)
 				record := streamRecord(action, data)
 				done := make(chan error, 1)
@@ -123,8 +136,16 @@ func TestFileTransferBinaryStreamsAndReceiptBinding(t *testing.T) {
 						status.State = "streamed"
 						status.Receipt = &fs.Receipt{Version: 2, TransferID: record.ID, CommandSHA256: record.Descriptor.CommandSHA256, DescriptorSHA256: dh, State: "streamed", CompletedAt: time.Now().UTC()}
 					}
-					if bad {
+					switch scenario {
+					case "bad":
 						status.Command.MachineGeneration++
+					case "receipt":
+						if action == "put" {
+							dh, _ := record.Descriptor.SHA256()
+							status.Receipt = &fs.Receipt{Version: 2, TransferID: record.ID, CommandSHA256: record.Descriptor.CommandSHA256, DescriptorSHA256: dh, State: "committed", CompletedAt: time.Now().UTC()}
+						} else {
+							status.Receipt.DescriptorSHA256 = strings.Repeat("a", 64)
+						}
 					}
 					if e == nil {
 						e = fs.WriteMetadata(conn, status)
@@ -140,14 +161,36 @@ func TestFileTransferBinaryStreamsAndReceiptBinding(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				var destination bytes.Buffer
+				var final fs.Status
 				var e error
 				if action == "put" {
-					_, e = c.StreamFileTransfer(ctx, record.Command.ProjectID, record.Command.MachineID, record, bytes.NewReader(data), nil)
+					if !bad {
+						// Interrupt one upload before the clean round trip. Neither
+						// endpoint may report a complete transfer, even though the
+						// source returned every byte in the original descriptor.
+						source := interruptedUpload{bytes.NewReader(data)}
+						got, err := c.StreamFileTransfer(ctx, record.Command.ProjectID, record.Command.MachineID, record, source, nil)
+						if err == nil || !strings.Contains(err.Error(), "inspect transfer status") || got.State != "" {
+							t.Fatalf("interrupted upload: state=%q error=%v", got.State, err)
+						}
+						select {
+						case peerErr := <-done:
+							if peerErr != io.ErrUnexpectedEOF {
+								t.Fatalf("receiver interruption: %v", peerErr)
+							}
+						case <-ctx.Done():
+							t.Fatal("receiver did not join")
+						}
+					}
+					final, e = c.StreamFileTransfer(ctx, record.Command.ProjectID, record.Command.MachineID, record, bytes.NewReader(data), nil)
 				} else {
-					_, e = c.StreamFileTransfer(ctx, record.Command.ProjectID, record.Command.MachineID, record, nil, &destination)
+					final, e = c.StreamFileTransfer(ctx, record.Command.ProjectID, record.Command.MachineID, record, nil, &destination)
 				}
 				if bad == (e == nil) {
 					t.Fatalf("bad=%v error=%v", bad, e)
+				}
+				if bad && (final.State != "" || final.Receipt != nil || !strings.Contains(e.Error(), "inspect transfer status")) {
+					t.Fatalf("unverified result: state=%q receipt=%v error=%v", final.State, final.Receipt, e)
 				}
 				if !bad && action == "get" && !bytes.Equal(destination.Bytes(), data) {
 					t.Fatal("download differs")

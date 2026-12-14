@@ -1,0 +1,300 @@
+[
+  {
+    "dump_bytes": 882107,
+    "fencing": {
+      "discarded_oidc_flows": 0,
+      "expired_bootstrap_tokens": 1,
+      "expired_certificate_recoveries": 0,
+      "expired_enrollment_tickets": 0,
+      "retired_node_certificates": 1,
+      "revoked_auth_sessions": 1,
+      "revoked_nodes": 1,
+      "revoked_preview_sessions": 0
+    },
+    "inventory": {
+      "rows": 176,
+      "sequences": 0,
+      "tables": 124
+    },
+    "managed_restore_role_verified": true,
+    "marker_interval_seconds": 2.27,
+    "pre_backup_project_rows": 1,
+    "recovery_point_age_seconds": 2.547,
+    "restore_createdb": true,
+    "restore_ms": 492,
+    "restore_superuser": false,
+    "restored_state": {
+      "active_node_identities": 0,
+      "post_backup_marker_rows": 0,
+      "restorable_publications": 1,
+      "unrevoked_sessions": 0
+    },
+    "revision": "1cf24704b6c7791fc3c99f462fef38d733617f15",
+    "seed_passed": true,
+    "source_removed": true,
+    "startup_refusals": [
+      "impersonating_origin",
+      "missing_receipt",
+      "source_keys",
+      "tampered_receipt",
+      "wrong_execution_key"
+    ],
+    "timings_seconds": {
+      "control_plane_start_to_serving": 0.374,
+      "create_target_database": 0.091,
+      "restore_cli": 0.524,
+      "rto_disaster_declared_to_serving": 0.989
+    }
+  },
+  {
+    "dump_bytes": 882109,
+    "fencing": {
+      "discarded_oidc_flows": 0,
+      "expired_bootstrap_tokens": 1,
+      "expired_certificate_recoveries": 0,
+      "expired_enrollment_tickets": 0,
+      "retired_node_certificates": 1,
+      "revoked_auth_sessions": 1,
+      "revoked_nodes": 1,
+      "revoked_preview_sessions": 0
+    },
+    "inventory": {
+      "rows": 176,
+      "sequences": 0,
+      "tables": 124
+    },
+    "managed_restore_role_verified": true,
+    "marker_interval_seconds": 2.325,
+    "pre_backup_project_rows": 1,
+    "recovery_point_age_seconds": 2.773,
+    "restore_createdb": true,
+    "restore_ms": 714,
+    "restore_superuser": false,
+    "restored_state": {
+      "active_node_identities": 0,
+      "post_backup_marker_rows": 0,
+      "restorable_publications": 1,
+      "unrevoked_sessions": 0
+    },
+    "revision": "1cf24704b6c7791fc3c99f462fef38d733617f15",
+    "seed_passed": true,
+    "source_removed": true,
+    "startup_refusals": [
+      "impersonating_origin",
+      "missing_receipt",
+      "source_keys",
+      "tampered_receipt",
+      "wrong_execution_key"
+    ],
+    "timings_seconds": {
+      "control_plane_start_to_serving": 0.076,
+      "create_target_database": 0.151,
+      "restore_cli": 0.757,
+      "rto_disaster_declared_to_serving": 0.983
+    }
+  },
+  {
+    "backup_stages_ms": {
+      "artifact_manifest": 1,
+      "dump": 64,
+      "inventory": 46,
+      "migrations": 0,
+      "preflight": 11,
+      "seal": 31,
+      "snapshot": 0
+    },
+    "dump_bytes": 882094,
+    "fencing": {
+      "discarded_oidc_flows": 0,
+      "expired_bootstrap_tokens": 1,
+      "expired_certificate_recoveries": 0,
+      "expired_enrollment_tickets": 0,
+      "retired_node_certificates": 1,
+      "revoked_auth_sessions": 1,
+      "revoked_nodes": 1,
+      "revoked_preview_sessions": 0
+    },
+    "inventory": {
+      "rows": 176,
+      "sequences": 0,
+      "tables": 124
+    },
+    "logical_mib": 256,
+    "managed_restore_role_verified": true,
+    "marker_interval_seconds": 2.277,
+    "pg_dump_version": "16.16",
+    "pre_backup_project_rows": 1,
+    "recovery_point_age_seconds": 2.556,
+    "restore_createdb": true,
+    "restore_ms": 499,
+    "restore_stages_ms": {
+      "artifacts": 108,
+      "install_keys": 17,
+      "keys": 0,
+      "pg_restore": 296,
+      "target_configuration": 5,
+      "target_preflight": 7,
+      "verify_and_fence": 59,
+      "verify_backup": 3
+    },
+    "restore_superuser": false,
+    "restored_state": {
+      "active_node_identities": 0,
+      "post_backup_marker_rows": 0,
+      "restorable_publications": 1,
+      "unrevoked_sessions": 0
+    },
+    "revision": "1cf24704b6c7791fc3c99f462fef38d733617f15",
+    "seed_passed": true,
+    "source_removed": true,
+    "startup_refusals": [
+      "impersonating_origin",
+      "missing_receipt",
+      "source_keys",
+      "tampered_receipt",
+      "wrong_execution_key"
+    ],
+    "timings_seconds": {
+      "control_plane_start_to_serving": 0.069,
+      "create_target_database": 0.094,
+      "restore_cli": 0.527,
+      "rto_disaster_declared_to_serving": 0.69
+    }
+  },
+  {
+    "backup_stages_ms": {
+      "artifact_manifest": 2,
+      "dump": 66,
+      "inventory": 50,
+      "migrations": 0,
+      "preflight": 13,
+      "seal": 21,
+      "snapshot": 0
+    },
+    "dump_bytes": 882098,
+    "fencing": {
+      "discarded_oidc_flows": 0,
+      "expired_bootstrap_tokens": 1,
+      "expired_certificate_recoveries": 0,
+      "expired_enrollment_tickets": 0,
+      "retired_node_certificates": 1,
+      "revoked_auth_sessions": 1,
+      "revoked_nodes": 1,
+      "revoked_preview_sessions": 0
+    },
+    "inventory": {
+      "rows": 176,
+      "sequences": 0,
+      "tables": 124
+    },
+    "logical_mib": 256,
+    "managed_restore_role_verified": true,
+    "marker_interval_seconds": 2.275,
+    "pg_dump_version": "16.16",
+    "pre_backup_project_rows": 1,
+    "recovery_point_age_seconds": 2.897,
+    "restore_createdb": true,
+    "restore_ms": 671,
+    "restore_stages_ms": {
+      "artifacts": 110,
+      "install_keys": 40,
+      "keys": 1,
+      "pg_restore": 427,
+      "target_configuration": 5,
+      "target_preflight": 7,
+      "verify_and_fence": 77,
+      "verify_backup": 3
+    },
+    "restore_superuser": false,
+    "restored_state": {
+      "active_node_identities": 0,
+      "post_backup_marker_rows": 0,
+      "restorable_publications": 1,
+      "unrevoked_sessions": 0
+    },
+    "revision": "1cf24704b6c7791fc3c99f462fef38d733617f15",
+    "seed_passed": true,
+    "source_removed": true,
+    "startup_refusals": [
+      "impersonating_origin",
+      "missing_receipt",
+      "source_keys",
+      "tampered_receipt",
+      "wrong_execution_key"
+    ],
+    "timings_seconds": {
+      "control_plane_start_to_serving": 0.079,
+      "create_target_database": 0.121,
+      "restore_cli": 0.707,
+      "rto_disaster_declared_to_serving": 0.907
+    }
+  },
+  {
+    "backup_stages_ms": {
+      "artifact_manifest": 2,
+      "dump": 75,
+      "inventory": 61,
+      "migrations": 0,
+      "preflight": 16,
+      "seal": 28,
+      "snapshot": 0
+    },
+    "dump_bytes": 882115,
+    "fencing": {
+      "discarded_oidc_flows": 0,
+      "expired_bootstrap_tokens": 1,
+      "expired_certificate_recoveries": 0,
+      "expired_enrollment_tickets": 0,
+      "retired_node_certificates": 1,
+      "revoked_auth_sessions": 1,
+      "revoked_nodes": 1,
+      "revoked_preview_sessions": 0
+    },
+    "inventory": {
+      "rows": 176,
+      "sequences": 0,
+      "tables": 124
+    },
+    "logical_mib": 256,
+    "managed_restore_role_verified": true,
+    "marker_interval_seconds": 2.312,
+    "pg_dump_version": "16.16",
+    "pre_backup_project_rows": 1,
+    "recovery_point_age_seconds": 2.78,
+    "restore_createdb": true,
+    "restore_ms": 728,
+    "restore_stages_ms": {
+      "artifacts": 108,
+      "install_keys": 29,
+      "keys": 1,
+      "pg_restore": 484,
+      "target_configuration": 5,
+      "target_preflight": 9,
+      "verify_and_fence": 85,
+      "verify_backup": 4
+    },
+    "restore_superuser": false,
+    "restored_state": {
+      "active_node_identities": 0,
+      "post_backup_marker_rows": 0,
+      "restorable_publications": 1,
+      "unrevoked_sessions": 0
+    },
+    "revision": "1cf24704b6c7791fc3c99f462fef38d733617f15",
+    "seed_passed": true,
+    "source_removed": true,
+    "startup_refusals": [
+      "impersonating_origin",
+      "missing_receipt",
+      "source_keys",
+      "tampered_receipt",
+      "wrong_execution_key"
+    ],
+    "timings_seconds": {
+      "control_plane_start_to_serving": 0.07,
+      "create_target_database": 0.136,
+      "restore_cli": 0.768,
+      "rto_disaster_declared_to_serving": 0.974
+    }
+  }
+]

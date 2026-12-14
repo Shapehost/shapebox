@@ -261,7 +261,7 @@ func (s *recoveryInventorySnapshot) checkpointDeletionScope(owner RecoveryOwnerP
 		if !checkpointDeletedOwnerFamilies[parts[0]] {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointDeletedOwnerHistory, Path: base + parts[0]}
 		}
-		if parts[0] == "persistent-checkpoints" && len(parts) == 2 && !checkpointDeletedOwnerPhase(parts[1]) {
+		if parts[0] == "persistent-checkpoints" && len(parts) == 2 && !checkpointDeletedOwnerPhase(parts[1]) && !s.teardownStopPhase(parts[1]) {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointDeletedOwnerHistory, Path: name}
 		}
 	}
@@ -337,6 +337,12 @@ func (s *recoveryInventorySnapshot) bindCheckpointDeletionPin(owner RecoveryOwne
 	}
 	if !ownership.ValidFor(m) || ownership.Phase != "retired" || ownership.SourceExit == nil || *ownership.SourceExit != result.SourceExit || len(ownership.RetiredAttempts) != 0 {
 		return refuse(artifacts + ".ownership.json")
+	}
+	if s.teardown {
+		if head, ok := resumed[d.command.StartOperationID]; ok && head.Command.Manifest.CheckpointID == m.CheckpointID &&
+			(ownership.Resume == nil || *ownership.Resume != head.Command.ResumeIdentity() || ownership.Runtime == nil) {
+			return refuse(artifacts + ".ownership.json")
+		}
 	}
 	if ownership.Resume != nil {
 		// Retired by its accepted consumer, whose exit a later suspend

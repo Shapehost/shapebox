@@ -1,6 +1,10 @@
 """Explicit Android managed-checkpoint admission contract; never changes quotas."""
 import hashlib
 import json
+import os
+from pathlib import Path
+import re
+import shutil
 
 MIB = 1024**2
 SHAPE = dict(version=1, vcpus=2, memory_mib=4096, overhead_mib=2048,
@@ -31,10 +35,28 @@ def resources(cycles):
                 requires_historical_collection=True, requires_exec_retirement=True)
 
 
+def measure_local(workspace):
+    """Measure the fixture process and filesystem, never the physical backing host."""
+    lines = Path('/proc/meminfo').read_text().splitlines()
+    fields = [line for line in lines if line.startswith('MemAvailable:')]
+    if len(fields) != 1 or not re.fullmatch(r'MemAvailable:\s+[0-9]+\s+kB', fields[0]):
+        raise ValueError('Unconfirmed Android available_memory_bytes')
+    return dict(free_bytes=shutil.disk_usage(workspace).free,
+                available_memory_bytes=int(fields[0].split()[1])*1024,
+                vcpus=len(os.sched_getaffinity(0)))
+
+
+def local_headroom(observed, expected):
+    """Only these three fields are measured. Quotas are configured separately."""
+    return {key: observed[key] - expected['required_'+key]
+            for key in ('free_bytes', 'available_memory_bytes', 'vcpus')}
+
+
 def admit(observed, cycles):
     expected = resources(cycles)
     for key in ('runtime_capacity', 'project_quota', 'qualification_reserve'):
-        if observed.get(key) != expected[key]:
+        values = observed.get(key)
+        if not isinstance(values, dict) or values != expected[key] or any(type(v) is not int for v in values.values()):
             raise ValueError('Android '+key+' differs from reviewed contract')
     for key, required in [('free_bytes', expected['required_free_bytes']),
                           ('available_memory_bytes', expected['required_available_memory_bytes']),
@@ -51,7 +73,6 @@ def bind_profile(base, *, kernel_path, kernel_sha256, root_path, root_sha256,
     """Bind reviewed immutable inputs; no filesystem mutation or qualification."""
     from android_persistent_acceptance import KERNEL_SHA, PROFILE, canonical
     import copy
-    import re
     from pathlib import PurePosixPath
     values = (root_sha256, data_sha256, guest_profile_sha256)
     if kernel_sha256 != KERNEL_SHA or any(not isinstance(v, str) or not re.fullmatch('[0-9a-f]{64}', v) for v in values):

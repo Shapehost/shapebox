@@ -36,18 +36,27 @@ func (c *Client) MachineInventory(ctx context.Context, project, view, after stri
 			Machines  []json.RawMessage `json:"machines"`
 			NextAfter string            `json:"next_after"`
 		}
-		if json.Unmarshal(raw, &page) != nil || page.Machines == nil || len(page.Machines) > limit {
+		if !uniqueKeys(raw) || json.Unmarshal(raw, &page) != nil || page.Machines == nil || len(page.Machines) > limit {
 			return nil, errors.New("invalid machine inventory page")
 		}
+		// Check every row before returning a single page or appending it to
+		// the aggregate. Pending deletion stays active until observed.
+		last := q.After
+		for _, rawMachine := range page.Machines {
+			var m struct {
+				ID       string `json:"id"`
+				Project  string `json:"project_id"`
+				Observed string `json:"observed_state"`
+			}
+			if json.Unmarshal(rawMachine, &m) != nil || m.Project != project || m.Observed == "" || !identifier.MatchString(m.ID) || m.ID <= last ||
+				(view != "all" && (m.Observed == "deleted") != (view == "history")) {
+				return nil, errors.New("invalid machine inventory row")
+			}
+			last = m.ID
+		}
 		if page.NextAfter != "" {
-			var last struct {
-				ID string `json:"id"`
-			}
-			if len(page.Machines) == 0 || json.Unmarshal(page.Machines[len(page.Machines)-1], &last) != nil || last.ID != page.NextAfter || q.After >= page.NextAfter {
-				return nil, errors.New("invalid machine inventory cursor")
-			}
 			q.After = page.NextAfter
-			if !q.Valid() {
+			if len(page.Machines) == 0 || q.After != last || !q.Valid() {
 				return nil, errors.New("invalid machine inventory cursor")
 			}
 		}

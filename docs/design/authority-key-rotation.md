@@ -63,7 +63,8 @@ exclusions; §8):
 - *Report* (§2.4 "Reporting", INS-01 §7.5): heartbeat capability
   `node_ca_trust` version 1. The CP parses a known version strictly (a
   malformed one refuses the heartbeat) and stores any other version, which
-  counts as not staged.
+  counts as not staged. [Conflicting trust roles](#conflicting-trust-roles)
+  in an existing report count as `unknown_report`.
 - *Cut-over* (§2.6, §2.7, Q7): `shapebox user node-ca-rotation cutover
   --from-ca-sha256 H1 --to-ca-sha256 H2 [--exclude NODE]…` moves `staged` to
   `cut_over` only on the CP still running the staged configuration, and only
@@ -82,11 +83,24 @@ It deviates from the design in five places:
 - The rebind record is its own file, `node-ca-rebind.json`, written by
   `trust-stage` directly, not a `node_ca_rebind` field of INS-01's
   `service-upgrade-pending.json`: the INS-01 journal and chain (U3a) are not
-  built. So the installer does not know of the change: on an installed node
-  `teardown-plan` refuses the changed `node-ca.pem` (content mismatch) until
-  the original bytes are back, and `upgrade-verify` does not exist yet. The
-  tool does not restart the node unit and has no health stage; the operator
-  restarts the agent.
+  built. On a completed installation, `teardown-plan` and `service-apply`
+  replay check the recorded inode and hash of `node-ca.pem`. Even a byte-exact
+  `unstage` can leave a different inode. The Linux fixture
+  [TestPlanNodeCATrustReceipt](../../internal/nodeteardown/node_ca_rotation_linux_test.go)
+  confirms teardown refusal after stage, unstage, restage, rotation followed
+  by demotion, and drop. It uses a validated fixture completion, a separate
+  agent state directory and a loopback mTLS server. It exercises no installed
+  services, installer replay or journal migration. The tool does not restart
+  the node unit or check health. The operator restarts the agent.
+
+  The private [receipt comparison](../../internal/nodeteardown/node_ca_divergence.go)
+  recognizes a first stage from one PEM and an optional exact unstage in one
+  boot. It requires independently retained evidence of the original completion
+  and applicable teardown plan, the reviewed successor, and each step's public
+  plan, apply time, rebind, file observations and refused teardown plan. The
+  overwritten rebind alone cannot establish the sequence. The comparison checks
+  consistency only. It cannot authenticate the observations, prove agent health,
+  repair the journal or admit teardown. Only the Linux fixture calls it.
 - No `--expired-identity` mode: any step is allowed on a node whose
   certificate expired, because the tool does not restart anything; the
   installed-issuer rule still holds, and the rebind happens at the next open
@@ -201,8 +215,8 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 | `shapebox node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/shapebox/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1299-1301` |
 | The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `shapebox node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:111-129`, `cmd/shapebox/nodeca.go:18-28` |
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:58-66`, `:158` |
-| Leaves last one hour, client-auth only, SPIFFE URI `spiffe://shapebox/nodes/<id>` | `internal/nodepki/pki.go:218-219` |
-| The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:211-213`, `:230-232` |
+| Leaves last one hour, client-auth only, SPIFFE URI `spiffe://shapebox/nodes/<id>` | `internal/nodepki/pki.go:224-225` |
+| The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:217-219`, `:236-238` |
 | The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:110-131` at `9da8dd7f`, `:225-227` at `9da8dd7f` |
 | A presented certificate is accepted only if its fingerprint **and** serial are in `node_certificates`, its node is `Validating` and not revoked, and its row is `active` or inside `overlap` | `internal/enrollment/rotation.go:31`, `:50` |
 | The CP re-checks every leaf it issues against the CA PEM it returns | `internal/enrollment/rotation.go:103-108` |
@@ -644,7 +658,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   and only for revoked nodes. The startup gate's role is unchanged: refuse to start on keys
   other than those the receipt names. Receipt v2 adds "and not the source's".
 - **Receipt v2.** It records `source_keys` (from the manifest) and `target_keys` (fresh).
-  The startup gate (`internal/cprecovery/receipt.go:199-218`) checks the loaded keys against `target_keys` and
+  The startup gate (`internal/cprecovery/receipt.go:226-246`) checks the loaded keys against `target_keys` and
   refuses if they equal `source_keys`. A v1 receipt (takeover, or an older release) keeps
   today's check.
 - **Proving the bundle still opens.** A fenced drill today proves, in passing, that the
@@ -920,3 +934,43 @@ recorded as its own finding,
 [OPS-36](../security/findings-register.md#ops-36) (high, open), because it is an outage risk
 on every installation, not only restored ones. Its severity is a proposal, like every
 register severity.
+
+## Conflicting trust roles
+
+On 14 December 2026 a disposable PostgreSQL 16.16 test reproduced a false
+readiness count of one out of one nodes. The same successor had both
+`role` and `ROLE` in a heartbeat. The old decoder read the last value as
+`recovery_only`. After PostgreSQL stored the report in `jsonb`, the field
+order changed and the same decoder read `active`.
+
+At `a94c05fdc`, [report parsing](../../internal/nodepki/nodetrust.go)
+requires exact field names and rejects duplicate fields for version 1.
+The [cut-over test](../../internal/enrollment/node_ca_cutover_integration_test.go)
+checks each step with two disposable authorities and no exclusions.
+
+| Report | Result |
+|---|---|
+| New heartbeat with conflicting roles | Heartbeat refused |
+| Earlier stored report with conflicting case variants | `unknown_report`, zero ready, cut-over refused |
+| Fresh heartbeat with recovery-only successor | `not_trusted` |
+| Fresh heartbeat with active successor | One ready, cut-over succeeds |
+
+An invalid heartbeat leaves the last accepted report in place. Check
+heartbeat freshness and confirm the installed trust set before cut-over.
+For an ambiguous stored report, obtain a fresh heartbeat from a corrected
+agent. PostgreSQL discards exact duplicate keys during storage, so this
+check cannot reconstruct such duplicates in historical data.
+
+With `SHAPEBOX_TEST_DATABASE_URL` set to an isolated, disposable database,
+these commands passed on macOS arm64 with Go 1.27.3. The second command
+ran 15 tests three times. The private server stopped after the run.
+
+```sh
+go test -p 1 -race -count=3 ./internal/nodepki ./internal/executiongrant ./internal/enrollment
+go test -p 1 -race -count=3 -tags integration -timeout=5m \
+  -run '^Test(NodeCA|IssuerRecorded|VerifyOnlyCA|LegacyCertificate)' ./internal/enrollment
+```
+
+Installed rotation under faults and restored fleet recovery still need
+[L10](../plans/completion/delegation.md#l10) and
+[L12](../plans/completion/delegation.md#l12) evidence.

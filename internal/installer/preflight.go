@@ -453,11 +453,11 @@ func Observe(ctx context.Context, c Config) (Snapshot, error) {
 	if !s.ClockSynchronized {
 		s.add("clock.unverified", "Blocked", "systemd-timesyncd synchronization marker unavailable; alternate clock service requires explicit validation")
 	}
+	// Only a missing marker clears this gate. Other lookup failures
+	// leave the reboot state unknown and must block installation.
 	_, err = os.Lstat("/var/run/reboot-required")
-	s.RebootRequired = err == nil
-	if s.RebootRequired {
-		s.add("kernel.reboot_required", "NeedsReboot", "Host reports a pending reboot; this tool never reboots")
-	}
+	s.recordRebootMarker(err)
+
 	if c.NodeConfigFile != "" {
 		i, e := safePath(c.NodeConfigFile, false)
 		if e != nil || i.Mode().Perm()&0077 != 0 {
@@ -534,4 +534,29 @@ func dataBoundary(info os.FileInfo, uid uint32) error {
 		return errDataBoundary
 	}
 	return nil
+}
+
+// PreflightPassed checks the summary against reboot and blocking evidence.
+// Callers still validate host identity and the required observation fields.
+func (s Snapshot) PreflightPassed() bool {
+	return s.Status == "PreflightPassed" && !s.RebootRequired && !s.hasBlockingFinding()
+}
+
+func (s Snapshot) hasBlockingFinding() bool {
+	for _, f := range s.Findings {
+		if f.Status == "Blocked" || f.Status == "NeedsReboot" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Snapshot) recordRebootMarker(err error) {
+	s.RebootRequired = err == nil
+	switch {
+	case s.RebootRequired:
+		s.add("kernel.reboot_required", "NeedsReboot", "Host reports a pending reboot; this tool never reboots")
+	case !errors.Is(err, os.ErrNotExist):
+		s.add("kernel.reboot_unverified", "Blocked", "Cannot determine whether the host requires a reboot")
+	}
 }

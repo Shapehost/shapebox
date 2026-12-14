@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -116,7 +117,7 @@ func (f *PersistentFleet) prepareCurrentRetirementProof(ctx context.Context, s *
 	if err != nil {
 		return nil, err
 	}
-	p.capture, p.accepted, err = f.currentRetirementCapture(ctx, p.root, s.command.HistoricalProvenanceSHA256, s.command.Resume.Manifest.Source.NodeID, authority.public)
+	p.capture, p.accepted, err = f.findRetirementCapture(ctx, p.root, s.command.HistoricalProvenanceSHA256, s.command.Resume.Manifest.Source.NodeID, authority.public, true)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +137,17 @@ func (f *PersistentFleet) prepareCurrentRetirementProof(ctx context.Context, s *
 	return p, nil
 }
 
+// Only v2 retirement preparation may turn a proven no-match into a refusal.
+// Ordinary recovery retains its original missing-record behavior.
 func (f *PersistentFleet) currentRetirementCapture(ctx context.Context, root *qualificationWorkspacePin, hash, node, public string) (QualificationProvenance, AcceptedQualificationProvenance, error) {
+	return f.findRetirementCapture(ctx, root, hash, node, public, false)
+}
+
+// Never infer this condition from ErrNotFound. Individual reads during the
+// inventory and subsequent resolution can also report missing records.
+var errRetirementDigestAbsent = errors.New("retirement digest absent from verified capture inventory")
+
+func (f *PersistentFleet) findRetirementCapture(ctx context.Context, root *qualificationWorkspacePin, hash, node, public string, proveAbsence bool) (QualificationProvenance, AcceptedQualificationProvenance, error) {
 	var zero QualificationProvenance
 	var empty AcceptedQualificationProvenance
 	fd, err := root.captureDirectory(false)
@@ -144,8 +155,14 @@ func (f *PersistentFleet) currentRetirementCapture(ctx context.Context, root *qu
 		return zero, empty, err
 	}
 	directory := os.NewFile(uintptr(fd), "current retirement provenance")
+	defer directory.Close()
+	var before unix.Stat_t
+	if proveAbsence {
+		if err = unix.Fstat(fd, &before); err != nil {
+			return zero, empty, err
+		}
+	}
 	entries, err := directory.ReadDir(2*qualificationProvenanceMaxRecords + 1)
-	directory.Close()
 	if err != nil && err != io.EOF {
 		return zero, empty, err
 	}
@@ -153,6 +170,8 @@ func (f *PersistentFleet) currentRetirementCapture(ctx context.Context, root *qu
 		return zero, empty, ErrRecoveryRequired
 	}
 	var match QualificationProvenance
+	var captures []QualificationProvenance
+	accepted := make(map[string]bool)
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return zero, empty, err
@@ -160,17 +179,23 @@ func (f *PersistentFleet) currentRetirementCapture(ctx context.Context, root *qu
 		suffix := ".capture.json"
 		if strings.HasSuffix(entry.Name(), ".accepted.json") {
 			suffix = ".accepted.json"
+		} else if !strings.HasSuffix(entry.Name(), suffix) {
+			return zero, empty, ErrRecoveryRequired
 		}
 		id := strings.TrimSuffix(entry.Name(), suffix)
 		if !operationPattern.MatchString(id) || entry.Type()&os.ModeType != 0 {
 			return zero, empty, ErrRecoveryRequired
 		}
 		if suffix != ".capture.json" {
+			accepted[id] = true
 			continue
 		}
 		capture, err := readQualificationProvenanceData(root, id)
 		if err != nil {
 			return zero, empty, err
+		}
+		if proveAbsence {
+			captures = append(captures, capture)
 		}
 		if capture.SHA256() != hash {
 			continue
@@ -181,7 +206,10 @@ func (f *PersistentFleet) currentRetirementCapture(ctx context.Context, root *qu
 		match = capture
 	}
 	if match.Version == 0 {
-		return zero, empty, ErrNotFound
+		if !proveAbsence {
+			return zero, empty, ErrNotFound
+		}
+		return zero, empty, confirmRetirementDigestAbsent(ctx, root, fd, before, captures, accepted, node, public)
 	}
 	// One directory barrier for every capture read above (see scanJournal).
 	if err := qualificationCaptureBarrier(root); err != nil {
@@ -193,6 +221,43 @@ func (f *PersistentFleet) currentRetirementCapture(ctx context.Context, root *qu
 	}
 	// Reuse smoke-journal, signed acceptance, node and profile verification.
 	return f.resolveTransitionCaptureLocked(ctx, root, env, node, public)
+}
+
+// An empty directory, an unfinished capture or a dangling acceptance
+// cannot establish a clean no-match. Verify the signed node binding of
+// every pair before deciding that only the requested digest is absent.
+func confirmRetirementDigestAbsent(ctx context.Context, root *qualificationWorkspacePin, fd int, before unix.Stat_t, captures []QualificationProvenance, accepted map[string]bool, node, public string) error {
+	if len(captures) == 0 || len(captures) != len(accepted) {
+		return ErrRecoveryRequired
+	}
+	for _, capture := range captures {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		id := capture.Receipt.OperationID
+		if !accepted[id] {
+			return ErrRecoveryRequired
+		}
+		delete(accepted, id)
+		record, found, err := readQualificationAcceptance(root, capture, public)
+		if err != nil {
+			return err
+		}
+		if !found || record.Acceptance.NodeID != node {
+			return ErrRecoveryRequired
+		}
+	}
+	if err := durableSyncDir(fd, "read:qualification-provenance"); err != nil {
+		return err
+	}
+	var after unix.Stat_t
+	if err := unix.Fstatat(root.fd, "qualification-provenance", &after, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return err
+	}
+	if before.Dev != after.Dev || before.Ino != after.Ino || before.Ctim != after.Ctim {
+		return ErrRecoveryRequired
+	}
+	return errRetirementDigestAbsent
 }
 
 func (p *currentRetirementProof) Revalidate(ctx context.Context, s *checkpointResumeRetirementSession) error {

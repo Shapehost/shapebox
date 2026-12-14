@@ -75,7 +75,10 @@ func (s *Store) prepareTransitionAmbiguousDisposal(ctx context.Context, leaf *x5
 	if err != nil {
 		return q, grant, err
 	}
-	return q, grant, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.TransitionAmbiguousDisposalPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, grant, nil
 }
 
 func (s *Store) authorizeTransitionAmbiguousDisposal(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionAmbiguousDisposalExecution) (executiongrant.Grant, error) {
@@ -119,7 +122,10 @@ func (s *Store) authorizeTransitionAmbiguousDisposal(ctx context.Context, leaf *
 	if err != nil {
 		return grant, err
 	}
-	return grant, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return grant, nil
 }
 
 func (s *Store) completeTransitionAmbiguousDisposal(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionAmbiguousDisposalResult) (TransitionAmbiguousDisposalOperation, bool, error) {
@@ -143,7 +149,7 @@ func (s *Store) completeTransitionAmbiguousDisposal(ctx context.Context, leaf *x
 		if !sameCheckpointJSON(op.Result, input) {
 			return zero, false, ErrConflict
 		}
-		return op, true, tx.Commit()
+		return confirmedRelease(op, true, tx.Commit())
 	}
 	terminal, err := readTransitionAmbiguous(ctx, tx, op.Command.Retirement.Command.OperationID)
 	if err != nil {
@@ -200,5 +206,5 @@ func (s *Store) completeTransitionAmbiguousDisposal(ctx context.Context, leaf *x
 		return zero, false, err
 	}
 	op.Result = &input
-	return op, false, tx.Commit()
+	return confirmedRelease(op, false, tx.Commit())
 }

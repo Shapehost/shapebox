@@ -123,7 +123,7 @@ non-retryable fault would misread a full disk. `cleanError`
   scanning stops at the first unstored chunk and the manifest is never
   attempted. There are no automatic retries: the store sets
   `RetryMaxAttempts: 1`, and every PUT carries `If-None-Match: *`
-  (`internal/snapshotstore/s3.go:238`).
+  (`internal/snapshotstore/s3.go:280`).
 - **Node.** Each failed pass returns `publication bytes not verified; intent
   and charges retained` (`internal/nodeclient/publication.go:296`). In 3
   passes per provider the CP `complete` endpoint was never called, the journal

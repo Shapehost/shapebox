@@ -83,7 +83,27 @@ comes after B and before D. Nothing here changes that order.
 | `check-report --list L --report J --phase before-start\|after-start` | one `upgrade-check` JSON | before: `applied_version` ≠ 0, pending ≠ the list, a non-fresh slow migration; after: applied ≠ embedded, or anything pending or slow; both: `embedded_version` ≠ the count, `prebuild_recommended: true`, a refusal, duplicated numbers |
 | `ledger --list L --rows R` | `schema_migrations` rows as `version\|name\|sha256` | duplicates, gaps, unknown (newer) versions, name or checksum drift |
 
-Each subcommand prints the applied list it saw. That list is the F.3 evidence.
+For D.3b, D.3d and F.3 take `migrations.list_sha256` from the independently
+reviewed [build record](release-n-format4.md). Pass that value as
+`--list-sha256 "$PIN"` to both `check-report` and `ledger`. Require
+`list_pin_verified: true`, the expected schema in each original report and
+a fully applied ledger at F.3. Keep the report bytes and connection identity
+under separate custody. Without a pin, the verifier checks internal
+consistency only. The pin authenticates the list, never the source of a report.
+
+The fresh report must identify both tables and all three absent indexes
+of migration 80 with the reviewed thresholds and advice. From version
+101 it must also identify the outbox table and its absent runtime age index.
+The [101 rehearsal](../reports/format4-rebuild-2026-12-14.md#schema-101)
+compared actual PostgreSQL reports against the build inventory. Changes to the slow
+migration registry require corresponding verifier review. A missing slow
+report or an empty table or index list cannot establish freshness.
+The [local rehearsal](../reports/local-storage-recovery-2026-12-13.md#managed-roles-and-migrations)
+exercised these checks independently of the historical G3 installation tool.
+That tool still needs replacement before a live attempt.
+
+The `list` command records expected migrations. Both evidence commands
+print the applied list they observed.
 `list_sha256` is sha256 over `"<version> <name> <sha256>\n"` for each migration.
 The install tool pins the same value as `MIGRATION_LIST_SHA256`.
 

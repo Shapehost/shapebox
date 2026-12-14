@@ -69,7 +69,7 @@ func (s *Store) requestTransitionCollect(ctx context.Context, actor, project, ch
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -132,7 +132,7 @@ func (s *Store) requestTransitionCollect(ctx context.Context, actor, project, ch
 	if e = observationEvent(ctx, tx, operation, "operation.requested", 0, body); e != nil {
 		return empty, false, e
 	}
-	return TransitionCollectOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-collect", project, machine, operation))
+	return confirmedRelease(TransitionCollectOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-collect", project, machine, operation)))
 }
 
 // transitionCollectEligible checks the durable facts that make a

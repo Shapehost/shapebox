@@ -4,6 +4,7 @@ package machines
 
 import (
 	"crypto/x509"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,64 @@ func TestN3UnpinnedRecoveryTerminalReleasesComputeOnly(t *testing.T) {
 			assertCapacityInvariant(t, f.db, f.ctx)
 		})
 	}
+}
+
+// A never-started stop has no guest proof. Cleanup still has to be verified
+// before compute is released, and deletion must bind the original generation.
+func TestN3InterruptedCreateDeleteReplay(t *testing.T) {
+	f, c, machine, cert := n3Fixture(t)
+	stopped := runtimeReport(c, "stopped", false)
+	stopped.Status.Evidence.CleanupVerified = false
+	if _, _, err := f.s.ObserveRuntime(f.ctx, cert, stopped); !errors.Is(err, ErrInvalid) {
+		t.Fatal("unverified cleanup", err)
+	}
+	if cp, disk, active := n3Held(t, f, machine); !cp || !disk || !active {
+		t.Fatal("unverified cleanup released capacity")
+	}
+	stopped.Status.Evidence.CleanupVerified = true
+	if _, _, err := f.s.ObserveRuntime(f.ctx, cert, stopped); err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := f.s.Delete(f.ctx, "operator", "project", machine, "n3-delete")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := deleteReceipt(c, d, stopped)
+	other := c
+	other.NodeGeneration = strings.Repeat("f", 64)
+	for _, tc := range []struct {
+		name   string
+		change func(*hostruntime.DeleteReceipt)
+		want   error
+	}{
+		{"missing disk proof", func(r *hostruntime.DeleteReceipt) { r.DisksRemoved = false }, ErrInvalid},
+		{"wrong generation", func(r *hostruntime.DeleteReceipt) { r.CommandSHA256 = other.SHA256() }, ErrConflict},
+		{"wrong profile", func(r *hostruntime.DeleteReceipt) { r.ProfileSHA256 = strings.Repeat("b", 64) }, ErrConflict},
+		{"before recovery", func(r *hostruntime.DeleteReceipt) { r.DeletedAt = stopped.Status.StoppedAt.Add(-time.Second) }, ErrConflict},
+	} {
+		bad := receipt
+		tc.change(&bad)
+		if _, _, err := f.s.CompleteDelete(f.ctx, cert, bad); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: got %v, want %v", tc.name, err, tc.want)
+		}
+		if cp, disk, active := n3Held(t, f, machine); cp || !disk || !active {
+			t.Fatalf("%s changed the recovered reservation", tc.name)
+		}
+	}
+	done, replayed, err := f.s.CompleteDelete(f.ctx, cert, receipt)
+	if err != nil || replayed || !done.ResourcesReleased {
+		t.Fatal(done, replayed, err)
+	}
+	again, replayed, err := f.s.CompleteDelete(f.ctx, cert, receipt)
+	if err != nil || !replayed || again != done {
+		t.Fatal("delete replay", again, replayed, err)
+	}
+	// CKP-38: typed deletion releases the whole reservation. Its storage
+	// release evidence is the completed receipt, not disk_released_at.
+	if cp, _, active := n3Held(t, f, machine); cp || active {
+		t.Fatal("completed delete held capacity")
+	}
+	assertCapacityInvariant(t, f.db, f.ctx)
 }
 
 // TestN3DiscardedStartIntentRetriesTheSameCommand: nothing is observed while

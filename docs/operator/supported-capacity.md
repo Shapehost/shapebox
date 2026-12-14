@@ -26,6 +26,9 @@ it as G7.3 gap (b) and slice M7-S4.
    is the last step before the first step that failed or hit a capacity
    refusal, which the runbook defines (`docs/runbooks/lab-load-test.md:180-182`).
    Each proposed value names its step and the report file it came from.
+   Keep the [p95 and p99 appendix](../runbooks/lab-load-test.md#private-latency-check)
+   for each tenant. The summary alone cannot establish p95 or distinguish
+   the last HTTP bucket from overflow.
 3. **Confirm (D-06).** The owner answers each row `confirm` or with a
    changed value. Decisions brief item 7 sets the method, "You generate, I
    confirm" (`docs/decisions-brief.md:154`); S3 covers the related recovery
@@ -53,12 +56,12 @@ Each value is per node, for the workload above.
 | Machines per node | Running machines of the fixture shape one node holds while lifecycle, snapshot and checkpoint actions keep succeeding | `capacity.peak_running_machines` at the capacity point | 75 % of the measured point, rounded down; the headroom is for checkpoint resume copies and staging | pending LW7 measurement |
 | Concurrent tenants per node | Separate users, each with their own project, acting at the same time | number of harness processes at the capacity point | that count | pending LW7 measurement |
 | Create to running, p99 | Client-observed time from the create request to the machine reported `running` | the `create` event p99 in each tenant's `report.json` (worst tenant) | measured × 2, rounded up to the second | pending LW7 measurement |
-| Suspend, p99 | Client-observed time from suspend to `suspended` | the `suspend` event p99 (a `checkpoint_cycle` pick records it, `internal/soak/runner.go:559-570`) | measured × 2 | pending LW7 measurement |
+| Suspend, p99 | Client-observed time from suspend to `suspended` | the `suspend` event p99 (a `checkpoint_cycle` pick records it, `internal/soak/runner.go:588-599`) | measured × 2 | pending LW7 measurement |
 | Resume, p99 | Client-observed time from resume to `running` | the `resume` event p99 | measured × 2 | pending LW7 measurement |
-| Control-plane API p99 per route class | Server-side request latency, by `route_class` | `shapebox_http_request_duration_seconds` on the control-plane target (`docs/observability.md:76`). The bucket upper bound is reported, so the value is conservative | measured × 2 | pending LW7 measurement |
+| Control-plane API p99 per route class | Server-side request latency, by `route_class` | `shapebox_http_request_duration_seconds` on the control-plane target (`docs/observability.md:76`). Verify the bucket delta for a reported 30 s. Overflow has no finite upper bound | measured × 2 for finite upper bounds | pending LW7 measurement |
 | Control-plane and node-agent memory | Resident memory at the proposed load, and the alert threshold above it | peak of `shapebox_process_resident_memory_bytes` per target | alert at 1.5 × peak | pending LW7 measurement |
-| GC pause p99 | Go GC pause p99 of each process | the final sample of `shapebox_go_gc_pause_p99_seconds` (the report keeps no worst sample) | the soak tolerance, if the measured value is below it | pending LW7 measurement |
-| Soak concurrency (LW11) | The load the 72 h soak runs at | derived from the two rows above it | proposed tenants and machines, `workers` 2 each | pending LW7 measurement |
+| GC pause p99 | Go GC pause p99 of each process | the final sample of `shapebox_go_gc_pause_p99_seconds` (the report keeps no worst sample) | the soak tolerance, if the measured value is at or below it | pending LW7 measurement |
+| Soak concurrency (LW11) | The load the 72 h soak runs at | derived from the machine and tenant proposals | proposed tenants and machines, `workers` 2 each | pending LW7 measurement |
 
 ## What this page will not cover
 

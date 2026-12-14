@@ -147,8 +147,12 @@ func WriteResponse(ctx context.Context, c *websocket.Conn, r Response) error {
 
 func grantMatches(r Request) bool {
 	p := r.Grant.Payload
+	if p.FileOperationID != "" || p.ExecOperationID != "" || p.StopOperationID != "" || p.DeleteOperationID != "" ||
+		p.PreviewRouteID != "" || p.PreviewAttachmentID != "" || p.DesktopSessionID != "" || p.DesktopAttachmentID != "" || p.FileTransferID != "" {
+		return false
+	}
 	signature, e := base64.RawURLEncoding.DecodeString(r.Grant.Signature)
-	if e != nil || len(signature) != 64 || base64.RawURLEncoding.EncodeToString(signature) != r.Grant.Signature || p.Version != 1 || !digest.MatchString(p.KeyID) || p.FileOperationID != "" || p.ExecOperationID != "" || p.StopOperationID != "" || p.DeleteOperationID != "" || p.IssuedAt.IsZero() || !p.ExpiresAt.After(p.IssuedAt) || p.ExpiresAt.Sub(p.IssuedAt) > executiongrant.MaxLifetime {
+	if e != nil || len(signature) != 64 || base64.RawURLEncoding.EncodeToString(signature) != r.Grant.Signature || p.Version != 1 || !digest.MatchString(p.KeyID) || p.IssuedAt.IsZero() || !p.ExpiresAt.After(p.IssuedAt) || p.ExpiresAt.Sub(p.IssuedAt) > executiongrant.MaxLifetime {
 		return false
 	}
 	if r.Discovery != nil {

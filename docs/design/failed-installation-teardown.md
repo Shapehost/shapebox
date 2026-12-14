@@ -148,9 +148,9 @@ write, and every byte **except two secrets**. Unit bytes and generated configura
 from the plan (`internal/serviceinstall/apply.go:502-506`), and inputs are pinned by SHA-256
 (`internal/serviceinstall/plan.go:58-61`). But the enrollment ticket and the publication
 credentials are read at apply time with `protected.ReadSecret`, not pinned
-(`internal/serviceinstall/apply.go:497`, `internal/serviceinstall/publication_config.go:109`).
+(`internal/serviceinstall/apply.go:497`, `internal/serviceinstall/publication_config.go:137`).
 Both are recorded with `noHash`, so `complete.json` has no `sha256` for them either
-(`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/publication_config.go:119`,
+(`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/publication_config.go:151`,
 `internal/serviceinstall/replay.go:16-31`). The first d03 teardown stopped on exactly this:
 its plan listed the ticket as `install_file_drift`
 (`docs/reports/retained-d03-installation-teardown-2026-11-17.md:274-293`). The node
@@ -186,7 +186,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 - `node-revoke` requires `--confirm` with the same node ID and takes an optional reason
   (`cmd/shapebox/user_node_admin.go:48-49`). `RevokeWithReason` sets `Revoked` and records
   `node.revoke` with the reason in the same transaction
-  (`internal/enrollment/store.go:422-528`, `internal/audit/actions.go:102`, `:245-246`).
+  (`internal/enrollment/store.go:443-548`, `internal/audit/actions.go:104`, `:256-257`).
 - Revocation does not stop runtimes and does not release reservations
   (`docs/operator/nodes.md:127-128`). Checkpoint holds on a revoked node are counted
   separately, and "no receipt can release them" (`internal/machines/observability.go:228-230`,

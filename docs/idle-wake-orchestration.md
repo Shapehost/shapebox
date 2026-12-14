@@ -1,6 +1,8 @@
 # Idle suspension and wake orchestration
 
-Status: M5-04 implementation, focused PostgreSQL/race checks, installed terminal-triggered idle/wake and desktop/mobile browser acceptance passed; actual private-preview warm-wake remains pending. See the [acceptance report](reports/m5-idle-wake-2026-11-15.md). This builds on the bounded signed checkpoint lifecycle and the separately accepted lost-ACK/node-crash run in PR109. Full M5 and M0–M7 remain open.
+M5-04 passed for the bounded [terminal workflow](reports/m5-idle-wake-2026-11-15.md)
+and [private preview warm wake](reports/m5-private-preview-idle-wake-2026-11-15.md).
+Full M5 and public preview qualification remain open.
 
 ## Original plan requirements
 
@@ -42,3 +44,57 @@ CLI and dashboard expose policy, current suspension reason, idle/max-runtime dea
 - Dashboard/CLI behavior, peer preservation and complete typed deletion/network teardown pass. Tests must not substitute shortened hidden deadlines or fabricated activity for the policy being qualified.
 
 The first implementation should deliver a usable policy/lease/coalesced-wake vertical, not another protocol-only foundation. Terminal and preview integration may be staged, but the unimplemented access path must remain an explicit gate. Old-boot recovery, mixed cold-restart ancestry, active-I/O fault consistency, independent-host/storage and the prior unexplained VM hang remain separate unresolved obligations.
+
+## Keepalive confirmation and retry
+
+A commit error leaves the lease outcome unknown. The store returns an
+empty lease on error. Use the same session and machine to check the
+outcome before starting another request.
+
+| Action | After a lost reply |
+|---|---|
+| Acquire | Retry with the same request key and original TTL within the retention window. A committed request returns the same lease without extending it. A different TTL conflicts. |
+| Renew | Read `idle-policy` and check the active lease ID and expiry. A further renewal can extend the expiry again. |
+| Release | Retry release with the same lease ID. A committed release keeps its first timestamp. A released lease cannot renew. |
+
+Active leases are visible even before an operator sets an idle policy.
+Reading them creates no policy and starts no suspension deadline.
+
+On 14 December 2026 the [database tests](../internal/machines/idle_integration_test.go)
+used a [test driver](../internal/machines/release_commit_integration_test.go)
+that rolls back or commits in PostgreSQL before returning an error.
+Before `7be0d71b7`, seven commit errors and one conflicting retry returned
+lease data. A separate test then reproduced a missing active lease on a
+machine without a configured policy. After both fixes, 13 idle tests
+passed three times with race detection on disposable PostgreSQL 16.16,
+including warm resume and rejection of the old generation. These local tests do not establish
+installed behavior for a new build or cross-host continuity.
+
+With `SHAPEBOX_TEST_DATABASE_URL` set to a disposable database, run
+
+```sh
+go test -p 1 -race -count=3 -tags integration -timeout=5m -run '^TestIdle' ./internal/machines
+```
+
+## Delayed wake and retry
+
+A new idle wake binds the [audit transaction](../internal/machines/idle_wake.go)
+to the time of its database session check and the stored expiry. If that
+window closes while the recorder waits for the audit head, the transaction
+rolls back the operation, wake binding and event together. A delayed
+capacity refusal also rechecks expiry before returning machine state.
+After an expiry refusal, authenticate again and request wake against the
+same suspended checkpoint. A [PostgreSQL rehearsal](reports/idle-wake-commit-2026-12-14.md)
+verified the retained storage hold and one fresh resume event. This does
+not change explicit suspension or maximum-runtime policy.
+
+## Private preview evidence review
+
+On 14 December all 83 files matched the [archive index](reports/evidence/m5-preview-idle/archive-index.json).
+At `21481528e` the accepted installed run passed six initial, nine suspended
+and ten wake checks. The browser receipts recorded generations 1, 1 and 2.
+The runtime result confirmed cleanup. Earlier attempts remain separate.
+At `18d90b01d` both [explicit suspension and foreign project tests](../internal/httpapi/idle_preview_integration_test.go)
+passed three times with the race detector on disposable PostgreSQL 16.16.
+BRW-15 covers the installed private flow only. A fresh candidate, public
+exposure and cross-host continuity still need their own evidence.

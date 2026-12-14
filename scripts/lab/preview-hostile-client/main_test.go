@@ -178,7 +178,17 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func private(t *testing.T) string {
-	wd, _ := os.Getwd()
+	t.Helper()
+	wd, e := os.Getwd()
+	if e != nil {
+		t.Fatal(e)
+	}
+	// A temporary macOS checkout can be reached through /var. Create
+	// fixtures under the physical path so Protected sees no symlinks.
+	wd, e = filepath.EvalSymlinks(wd)
+	if e != nil {
+		t.Fatal(e)
+	}
 	d, e := os.MkdirTemp(wd, ".v1-")
 	if e != nil {
 		t.Fatal(e)

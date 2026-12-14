@@ -3,6 +3,8 @@
 package m3purge
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"testing"
@@ -67,4 +69,21 @@ func TestOpenHoldersMatchDeviceAndMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	held("closed and unmapped", dev, false)
+}
+
+func TestHolderScanFailureStopsBeforeUnlink(t *testing.T) {
+	f := newFixture(t, nil)
+	sha, plan := f.mustPlan()
+	before := f.snapshot()
+	point := fmt.Sprintf("after-intent:%d", plan.Removals[0].Index)
+	f.env.Fault = func(at string) error {
+		if at == point {
+			f.env.Holders = func(uint64, uint64) ([]int, error) { return nil, unix.EIO }
+		}
+		return nil
+	}
+	if _, err := f.apply(sha); !errors.Is(err, unix.EIO) {
+		t.Fatalf("expected scan failure after first intent, got %v", err)
+	}
+	f.assertOnlyRemoved(before, f.snapshot(), nil)
 }

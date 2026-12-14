@@ -3,6 +3,7 @@ package machines
 import (
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -349,31 +350,44 @@ func checkpointNodeOrdered(funcs map[string]*ast.FuncDecl) bool {
 	return a >= 0 && m > a && u > m
 }
 
-// requireCommitAfter checks that the statement at i (which obtained the grant)
-// is followed only by its error return and `return ..., tx.Commit()`, so a
-// grant leaves the function only when its row commits (design F5, "Sign
-// before commit").
+// Require the grant signer to check its error and the commit separately.
+// In particular, returning a populated grant alongside tx.Commit() leaks
+// a provisional result on rollback or loss of the acknowledgement.
 func requireCommitAfter(body *ast.BlockStmt, i int) bool {
-	if i+2 != len(body.List)-1 {
+	if i < 0 || len(body.List) != i+4 {
 		return false
 	}
-	check, ok := body.List[i+1].(*ast.IfStmt)
-	if !ok || check.Init != nil || check.Else != nil || len(check.Body.List) != 1 {
+	assign, ok := body.List[i].(*ast.AssignStmt)
+	if !ok || len(assign.Lhs) != 2 {
 		return false
 	}
-	if _, ok = check.Body.List[0].(*ast.ReturnStmt); !ok {
-		return false
+	grant, problem := types.ExprString(assign.Lhs[0]), types.ExprString(assign.Lhs[1])
+	// Compare complete statements, including all error results and the
+	// absence of intervening work, in Go's canonical formatting.
+	var suffix strings.Builder
+	for _, stmt := range body.List[i+1:] {
+		if format.Node(&suffix, token.NewFileSet(), stmt) != nil {
+			return false
+		}
+		suffix.WriteByte(' ')
 	}
-	cond, ok := check.Cond.(*ast.BinaryExpr)
-	if !ok || cond.Op != token.NEQ || types.ExprString(cond.Y) != "nil" {
-		return false
+	got := strings.Join(strings.Fields(suffix.String()), " ")
+	switch grant + "," + problem {
+	case "grant,err":
+		return got == "if err != nil { return grant, err } if err = tx.Commit(); err != nil { return executiongrant.Grant{}, err } return grant, nil"
+	case "g,e":
+		return got == "if e != nil { return g, e } if e = tx.Commit(); e != nil { return executiongrant.Grant{}, e } return g, nil"
+	case "g,err":
+		if got == "if err != nil { return g, false, err } if err = tx.Commit(); err != nil { return executiongrant.Grant{}, false, err } return g, true, nil" {
+			return true
+		}
+		for _, kind := range []string{"Collect", "Cleanup"} {
+			if got == "if err != nil { return e, g, err } if err = tx.Commit(); err != nil { return hostruntime.Transition"+kind+"Execution{}, executiongrant.Grant{}, err } return e, g, nil" {
+				return true
+			}
+		}
 	}
-	ret, ok := body.List[i+2].(*ast.ReturnStmt)
-	if !ok || len(ret.Results) == 0 {
-		return false
-	}
-	last, ok := ret.Results[len(ret.Results)-1].(*ast.CallExpr)
-	return ok && types.ExprString(last.Fun) == "tx.Commit" && len(last.Args) == 0
+	return false
 }
 
 // transitionLedgerViolations implements guard (a) over the given sources.
@@ -553,7 +567,7 @@ func transitionLedgerRowViolations(name string, body *ast.BlockStmt, aliases gua
 //     inserts exactly that row (authorizeTransitionResume and the
 //     lifecycle-keyed signTransitionLifecycle) or returns without signing
 //     (LookupCheckpointTransitionAuthorization's re-sign of an existing row);
-//   - followed only by its error return and `return ..., tx.Commit()`, so the
+//   - followed only by its error return, checked commit and success return, so the
 //     grant leaves the control plane only with its committed row.
 //
 // Outside this package, only the synthetic test-support package
@@ -571,9 +585,12 @@ func TestTransitionGrantSigningRequiresLedgerRow(t *testing.T) {
 		{"lifecycle grant without its insert", lifecycle, "if _, err = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_execution_grants(operation_id,execution_sha256,execution,authorized_at,expires_at) VALUES($1,$2,$3,$4,$5)`, operation, hash, string(raw), authorized, until); err != nil {\n\t\t\treturn zero, err\n\t\t}", ""},
 		{"resume insert keyed by another execution", authorize, "VALUES($1,$2,$3,$4,$5)`, r.Command.OperationID, input.SHA256()", "VALUES($1,$2,$3,$4,$5)`, r.Command.OperationID, input.Request.SHA256()"},
 		{"resume read keyed by operation only", authorize, "SELECT authorized_at,expires_at FROM checkpoint_transition_execution_grants WHERE operation_id=$1 AND execution_sha256=$2`", "SELECT authorized_at,expires_at FROM checkpoint_transition_execution_grants WHERE operation_id=$1 OR execution_sha256=$2`"},
-		{"re-signer signs without a row", lookup, "if errors.Is(err, sql.ErrNoRows) {\n\t\treturn g, false, tx.Commit()\n\t}", "if errors.Is(err, sql.ErrNoRows) {\n\t\terr = nil\n\t}"},
-		{"re-signer creates the row", lookup, "if errors.Is(err, sql.ErrNoRows) {\n\t\treturn g, false, tx.Commit()\n\t}", "if errors.Is(err, sql.ErrNoRows) {\n\t\ttx.ExecContext(ctx, `INSERT INTO checkpoint_transition_execution_grants(operation_id,execution_sha256) VALUES($1,$2)`, input.Request.Command.Identity.OperationID, input.SHA256())\n\t\treturn g, false, tx.Commit()\n\t}"},
-		{"resume grant returned without commit", authorize, "\treturn g, tx.Commit()\n}\n\n// Completion consumes", "\ttx.Commit()\n\treturn g, nil\n}\n\n// Completion consumes"},
+		{"re-signer signs without a row", lookup, "if errors.Is(err, sql.ErrNoRows) {\n\t\treturn confirmedRelease(g, false, tx.Commit())\n\t}", "if errors.Is(err, sql.ErrNoRows) {\n\t\terr = nil\n\t}"},
+		{"re-signer creates the row", lookup, "if errors.Is(err, sql.ErrNoRows) {\n\t\treturn confirmedRelease(g, false, tx.Commit())\n\t}", "if errors.Is(err, sql.ErrNoRows) {\n\t\ttx.ExecContext(ctx, `INSERT INTO checkpoint_transition_execution_grants(operation_id,execution_sha256) VALUES($1,$2)`, input.Request.Command.Identity.OperationID, input.SHA256())\n\t\treturn confirmedRelease(g, false, tx.Commit())\n\t}"},
+		{"resume grant returned without commit", authorize, "if e = tx.Commit(); e != nil {\n\t\treturn executiongrant.Grant{}, e\n\t}\n\treturn g, nil", "return g, nil"},
+		{"resume grant on commit error", authorize, "return executiongrant.Grant{}, e\n\t}\n\treturn g, nil", "return g, e\n\t}\n\treturn g, nil"},
+		{"lookup claims a row on commit error", lookup, "return executiongrant.Grant{}, false, err", "return executiongrant.Grant{}, true, err"},
+		{"lifecycle grant on commit error", lifecycle, "return executiongrant.Grant{}, err\n\t}\n\treturn grant, nil", "return grant, err\n\t}\n\treturn grant, nil"},
 		{"lifecycle scope signed directly", "checkpoint_transition_collect_delivery.go", "s.signTransitionLifecycle(ctx, tx, executiongrant.CheckpointTransitionCollectScope, cp.NodeID, op.Command.Resume.Command.Identity.NodeGenerationSHA256, id, e.SHA256(), e, now, e.ExpiresAt)", "s.signer.SignCheckpoint(executiongrant.CheckpointTransitionCollectScope, e.SHA256(), cp.NodeID, op.Command.Resume.Command.Identity.NodeGenerationSHA256, id, now, e.ExpiresAt)"},
 		{"lifecycle row inserted outside the signing transaction", lifecycle, "if _, err = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_execution_grants(", "if _, err = s.db.ExecContext(ctx, `INSERT INTO checkpoint_transition_execution_grants("},
 		{"collect grant without the fence prologue", "checkpoint_transition_collect_delivery.go", "checkpointNode(ctx, tx, leaf, op.CheckpointID)", "readCheckpointUnlocked(ctx, tx, op.CheckpointID)"},

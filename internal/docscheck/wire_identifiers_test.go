@@ -138,7 +138,7 @@ func checkWireIdentifiers(files []wireFile) []string {
 func readWireFiles(t *testing.T) []wireFile {
 	t.Helper()
 	var files []wireFile
-	err := filepath.WalkDir(repoRoot, func(p string, e fs.DirEntry, err error) error {
+	err := walkRepo(repoRoot, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

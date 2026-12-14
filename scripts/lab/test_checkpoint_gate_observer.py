@@ -23,6 +23,30 @@ class GateTests(unittest.TestCase):
             return gate.workload_read(Path('/unused'), dict(pid=22, start_ticks=123, sequence=6,
                                       pinned_ipv4='8.8.8.8'), '/run/agents-cloud-network-'+'a'*32, 7)
 
+    def test_gate_requires_current_runtime_link_alias(self):
+        operation = 'a' * 32
+        claim = dict(host_ifindex=41, namespace='ac-persistent-' + operation,
+                     namespace_device=10, namespace_inode=11, tap_ifindex=7, tap_mac='06:11:22:33:44:55')
+        boundary = dict(operation_id=operation, claim=claim, vmm=dict(pid=42))
+        for alias in ('shapebox:' + operation, 'agents-cloud:' + operation, 'shapebox:' + 'b' * 32):
+            link = dict(ifindex=41, ifalias=alias, flags=[])
+            tap = dict(ifindex=7, address=claim['tap_mac'])
+            with self.subTest(alias=alias), \
+                    patch.object(Path, 'lstat', side_effect=FileNotFoundError), \
+                    patch.object(Path, 'read_text', side_effect=['TracerPid: 0\n', '42 (vmm) S']), \
+                    patch.object(gate, 'process_identity', return_value=boundary['vmm']), \
+                    patch.object(gate, 'running', return_value=dict(state='Running')), \
+                    patch.object(gate.os, 'stat', return_value=Mock(st_dev=10, st_ino=11)), \
+                    patch.object(gate, 'command', side_effect=[[link], [tap]]) as command:
+                paths = (Path('/workspace'), Path('/pool'), Path('/jail'))
+                if alias == 'shapebox:' + operation:
+                    self.assertEqual(gate.kernel_sample(boundary, *paths)['veth_ifindex'], 41)
+                    self.assertEqual(command.call_args_list[0].args[-1], 'acpo' + operation[:10])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'Host egress gate'):
+                        gate.kernel_sample(boundary, *paths)
+                    self.assertEqual(command.call_count, 1)
+
     def test_guest_wire_uses_protocol_tags(self):
         body = json.dumps({'version':1, 'id':'gate-read-only', 'exec':{'exit_code':0, 'stdout':''}}).encode()
         class Socket:

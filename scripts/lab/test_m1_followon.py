@@ -23,7 +23,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -108,6 +107,19 @@ if a[0] == 'show':
         sys.exit(beh['show_rc'])
     for p in props:
         print('%s=%s' % (p, st.get(p, '0' if p.endswith(('PID', 'Monotonic', 'Status', 'Code', 'NRestarts')) else '')))
+    # Advance only after reporting the current sample. A slow interpreter
+    # startup must not skip the running or exited state of the fake unit.
+    if u == 'agents-cloud-node.service' and beh.get('watch_steps'):
+        step = beh['watch_steps'].pop(0)
+        if 'replace' in step:
+            units[u] = step['replace']
+        else:
+            st.update(step['update'])
+        for ident, message in step.get('lines', ()):
+            journal(ident, message)
+        save()
+        with open(os.path.join(fake, 'behaviour.json'), 'w') as f:
+            json.dump(beh, f)
     sys.exit(0)
 if a[0] == 'restart':
     u = a[1]
@@ -322,10 +334,6 @@ class Fixture:
         if cls != 'persistent':
             return
         (self.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent' / leaf).mkdir(parents=True, exist_ok=True)
-
-    def journal(self, ident, message, at=None):
-        with open(str(self.fake / 'journal.txt'), 'a') as f:
-            f.write('%f %s %s\n' % (time.time() if at is None else at, ident, message))
 
     def compose(self, name, values):
         t = PATH_RE.sub(lambda m: str(self.root) + m.group(0), text(name))
@@ -706,22 +714,15 @@ class Revoked(unittest.TestCase):
         return f.run('m1f-revoked.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'NODE': node, 'MODE': 'start',
                                         'LAB_CONFIRM': '--lab-confirm=start-revoked:%s:%s' % (node, RUN)}, timeout=200)
 
-    def stop_later(self, f, delay, final, lines=(), collect_after=None):
-        def go():
-            time.sleep(delay)
-            u = f.load_units()
-            u['agents-cloud-node.service'].update(final)
-            f.save_units(u)
-            for ident, msg in lines:
-                f.journal(ident, msg)
-            if collect_after is not None:
-                time.sleep(collect_after)
-                u = f.load_units()
-                u['agents-cloud-node.service'] = {'LoadState': 'not-found', 'ActiveState': 'inactive', 'SubState': 'dead'}
-                f.save_units(u)
-        t = threading.Thread(target=go)
-        t.start()
-        self.addCleanup(t.join)
+    def stop_after_first_sample(self, f, final, lines=(), *, collect=False, restart=False):
+        steps = [{'update': final, 'lines': lines}]
+        if collect:
+            steps.append({'replace': {'LoadState': 'not-found', 'ActiveState': 'inactive', 'SubState': 'dead'}})
+        if restart:
+            # Leave one clean observation in settle before the later restart.
+            steps.append({'update': {}})
+            steps.append({'update': {'ActiveState': 'active', 'SubState': 'running', 'MainPID': '900', 'ExecMainPID': '900'}})
+        f.behave({'watch_steps': steps})
 
     CLEAN = {'ActiveState': 'inactive', 'SubState': 'dead', 'Result': 'success', 'MainPID': '0', 'ExecMainCode': '1',
              'ExecMainStatus': '77', 'ExecMainExitTimestampMonotonic': '5000'}
@@ -731,10 +732,11 @@ class Revoked(unittest.TestCase):
 
     def test_watch_catches_the_exit_before_collection(self):
         f = self.fixture()
-        self.stop_later(f, 1.0, self.CLEAN, self.LINES, collect_after=1.0)
+        self.stop_after_first_sample(f, self.CLEAN, self.LINES, collect=True)
         r = self.watch(f)
         d = doc(r)
         self.assertEqual(d['initial'], 'running')
+        self.assertEqual(d['after_sample']['LoadState'], 'not-found')
         self.assertEqual({k: d['exit_sample'][k] for k in ('ExecMainCode', 'ExecMainStatus', 'Result', 'NRestarts', 'ActiveState')},
                          {'ExecMainCode': '1', 'ExecMainStatus': '77', 'Result': 'success', 'NRestarts': '0', 'ActiveState': 'inactive'})
         checks = d['checks']
@@ -750,7 +752,7 @@ class Revoked(unittest.TestCase):
     def test_watch_marker_check(self):
         for mode, node, ok in ((0o600, NODE, True), (0o644, NODE, False), (0o600, OTHER, False)):
             f = self.fixture(mode=mode, node=node)
-            self.stop_later(f, 0.5, self.CLEAN, self.LINES)
+            self.stop_after_first_sample(f, self.CLEAN, self.LINES)
             d = doc(self.watch(f))
             m = d['marker']
             self.assertEqual(m.get('names_node'), node == NODE)
@@ -759,23 +761,39 @@ class Revoked(unittest.TestCase):
             self.assertEqual(d['verdict'], 'pass' if ok else 'fail')
         f = self.fixture()
         f.node_uid = os.getuid() + 1
-        self.stop_later(f, 0.5, self.CLEAN, self.LINES)
+        self.stop_after_first_sample(f, self.CLEAN, self.LINES)
         d = doc(self.watch(f))
         self.assertFalse(d['checks']['marker'])
         f = self.fixture(marker=False)
-        self.stop_later(f, 0.5, self.CLEAN, self.LINES)
+        self.stop_after_first_sample(f, self.CLEAN, self.LINES)
         d = doc(self.watch(f))
         self.assertEqual(d['marker'], {'exists': False})
         self.assertFalse(d['checks']['marker'])
         self.assertEqual(d['verdict'], 'fail')
 
+    LOOP = {'ActiveState': 'activating', 'SubState': 'auto-restart', 'Result': 'exit-code', 'MainPID': '0', 'ExecMainCode': '1',
+            'ExecMainStatus': '1', 'ExecMainExitTimestampMonotonic': '5000', 'NRestarts': '1'}
+
+    def test_watch_already_in_restart_loop_fails(self):
+        f = self.fixture()
+        units = f.load_units()
+        units['agents-cloud-node.service'].update(self.LOOP)
+        f.save_units(units)
+        r = self.watch(f)
+        d = doc(r)
+        self.assertEqual((r.returncode, d['verdict']), (1, 'fail'))
+        self.assertEqual((d['initial'], d['show']), ('already_stopped', 'retained'))
+        self.assertEqual(d['exit_sample']['ExecMainPID'], '200')
+        self.assertFalse(d['checks']['exit_sample'])
+        self.assertTrue(d['settle']['restarted'])
+
     def test_watch_restart_loop_fails(self):
         f = self.fixture()
-        loop = {'ActiveState': 'activating', 'SubState': 'auto-restart', 'Result': 'exit-code', 'MainPID': '0', 'ExecMainCode': '1',
-                'ExecMainStatus': '1', 'ExecMainExitTimestampMonotonic': '5000', 'NRestarts': '1'}
-        self.stop_later(f, 0.5, loop, (('node-agent[200]', 'node agent failed: control-plane request failed'),
-                                        ('systemd[1]', 'agents-cloud-node.service: Scheduled restart job, restart counter is at 1.')))
+        lines = (('node-agent[200]', 'node agent failed: control-plane request failed'),
+                 ('systemd[1]', 'agents-cloud-node.service: Scheduled restart job, restart counter is at 1.'))
+        self.stop_after_first_sample(f, self.LOOP, lines)
         d = doc(self.watch(f))
+        self.assertEqual(d['initial_sample']['MainPID'], '200')
         self.assertEqual(d['verdict'], 'fail', d)
         self.assertFalse(d['checks']['exit_sample'])
         self.assertFalse(d['checks']['no_failure_lines'])
@@ -786,7 +804,7 @@ class Revoked(unittest.TestCase):
                     {'ExecMainCode': '2', 'ExecMainStatus': '9'}, {'ActiveState': 'failed', 'SubState': 'failed'},
                     {'ExecMainStatus': '0'}, {'ExecMainCode': '2'}):
             f = self.fixture()
-            self.stop_later(f, 0.5, dict(self.CLEAN, **bad), self.LINES)
+            self.stop_after_first_sample(f, dict(self.CLEAN, **bad), self.LINES)
             d = doc(self.watch(f))
             self.assertFalse(d['checks']['exit_sample'], bad)
             self.assertEqual(d['verdict'], 'fail', bad)
@@ -795,14 +813,14 @@ class Revoked(unittest.TestCase):
         for line in ('agents-cloud-node.service: Scheduled restart job, restart counter is at 1.',
                      'agents-cloud-node.service: Start request repeated too quickly.'):
             f = self.fixture()
-            self.stop_later(f, 0.5, self.CLEAN, self.LINES + (('systemd[1]', line),))
+            self.stop_after_first_sample(f, self.CLEAN, self.LINES + (('systemd[1]', line),))
             d = doc(self.watch(f))
             self.assertTrue(d['checks']['exit_sample'])
             self.assertFalse(d['checks']['no_failure_lines'], line)
 
     def test_watch_needs_the_revocation_line(self):
         f = self.fixture()
-        self.stop_later(f, 0.5, self.CLEAN, self.LINES[1:])
+        self.stop_after_first_sample(f, self.CLEAN, self.LINES[1:])
         d = doc(self.watch(f))
         self.assertFalse(d['checks']['revocation_line'])
         self.assertTrue(d['checks']['exit_sample'])
@@ -810,18 +828,44 @@ class Revoked(unittest.TestCase):
 
     def test_watch_restart_after_exit_fails(self):
         f = self.fixture()
-        self.stop_later(f, 0.5, self.CLEAN, self.LINES)
-        def again():
-            time.sleep(3)
-            u = f.load_units()
-            u['agents-cloud-node.service'].update(ActiveState='active', SubState='running', MainPID='900', ExecMainPID='900')
-            f.save_units(u)
-        t = threading.Thread(target=again)
-        t.start()
-        self.addCleanup(t.join)
+        self.stop_after_first_sample(f, self.CLEAN, self.LINES, restart=True)
         d = doc(self.watch(f))
+        self.assertEqual([x['MainPID'] for x in d['settle']['changes']], ['0', '900'])
         self.assertTrue(d['settle']['restarted'])
         self.assertFalse(d['checks']['no_restart'])
+
+    def test_watch_settle_requires_observations(self):
+        f = self.fixture()
+        f.behave({'watch_steps': [{'update': self.CLEAN, 'lines': self.LINES},
+                                  {'replace': {}}]})
+        d = doc(self.watch(f))
+        self.assertTrue(d['checks']['exit_sample'])
+        self.assertEqual(d['verdict'], 'fail')
+        self.assertFalse(d['checks']['no_restart'])
+
+    def test_settle_checks_final_sample_beyond_display_limit(self):
+        # Use the payload functions with a synthetic clock. Twenty permitted
+        # changes fill the report before the final systemctl observation.
+        class Clock:
+            now = 0
+
+            def monotonic(self):
+                return self.now
+
+            def sleep(self, seconds):
+                self.now += seconds
+
+        states = [dict(REVOKED_NODE, **self.CLEAN, rc=0, ExecMainPID='200' if i % 2 else '0')
+                  for i in range(20)]
+        states.append(dict(REVOKED_NODE, rc=0, MainPID='900', ExecMainPID='900'))
+        env = {'time': Clock(), 'POLL_S': 0.25, 'show': iter(states).__next__}
+        body = python_body('m1f-revoked.sh')
+        exec(body[body.index('def alive('):body.index('def sample_ok(')], env)
+        result, after = env['settle']('200', 5)
+        self.assertEqual(len(result['changes']), 20)
+        self.assertEqual(after['MainPID'], '900')
+        self.assertTrue(result['complete'])
+        self.assertTrue(result['restarted'])
 
     def test_watch_not_observed(self):
         f = self.fixture()
@@ -849,7 +893,7 @@ class Revoked(unittest.TestCase):
     def test_watch_unreadable_journal(self):
         f = self.fixture()
         write(f.fake / 'journal.fail', '')
-        self.stop_later(f, 0.5, self.CLEAN)
+        self.stop_after_first_sample(f, self.CLEAN)
         d = doc(self.watch(f))
         self.assertEqual(d['journal'], 'rc_1')
         self.assertFalse(d['checks']['revocation_line'])

@@ -170,13 +170,7 @@ func androidDescribe(ctx context.Context, c *userclient.Client, project, machine
 // reportAndroid prints the operation record and turns a typed refusal or an
 // unconfirmed outcome into an error.
 func reportAndroid(out io.Writer, raw json.RawMessage, r machines.ExecRecord) error {
-	var formatted any
-	if json.Unmarshal(raw, &formatted) != nil {
-		return errors.New("invalid API result")
-	}
-	encoder := json.NewEncoder(out)
-	encoder.SetIndent("", "  ")
-	if e := encoder.Encode(formatted); e != nil {
+	if e := printUserResult(out, raw); e != nil {
 		return e
 	}
 	if r.AndroidRefusal != nil {

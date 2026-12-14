@@ -3,10 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"sync/atomic"
 
@@ -24,22 +25,20 @@ type filesystemStat struct {
 }
 
 // observeFilesystems refreshes headroom gauges for the configured volumes.
-// A failed statfs drops that volume's series rather than exporting zeros.
+// A failed statfs drops the headroom series but keeps a failure signal.
 func (m *nodeMetrics) observeFilesystems() {
 	if m == nil || len(m.volumes) == 0 {
 		return
 	}
-	names := make([]string, 0, len(m.volumes))
-	for name := range m.volumes {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var free, size, inodes []metrics.Sample
+	names := slices.Sorted(maps.Keys(m.volumes))
+	var free, size, inodes, readable []metrics.Sample
 	for _, name := range names {
 		st, ok := statFilesystem(m.volumes[name])
 		if !ok {
+			readable = append(readable, metrics.Sample{Labels: []string{name}, Value: 0})
 			continue
 		}
+		readable = append(readable, metrics.Sample{Labels: []string{name}, Value: 1})
 		free = append(free, metrics.Sample{Labels: []string{name}, Value: st.free})
 		size = append(size, metrics.Sample{Labels: []string{name}, Value: st.size})
 		inodes = append(inodes, metrics.Sample{Labels: []string{name}, Value: st.inodes})
@@ -47,6 +46,7 @@ func (m *nodeMetrics) observeFilesystems() {
 	m.fsFree.Replace(free)
 	m.fsSize.Replace(size)
 	m.fsInodes.Replace(inodes)
+	m.fsReadable.Replace(readable)
 }
 
 // cgroupValues caches the helper service cgroup and kernel OOM counters read

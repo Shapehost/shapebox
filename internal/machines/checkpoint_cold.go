@@ -83,9 +83,9 @@ func (s *Store) GetCheckpointColdRecovery(ctx context.Context, actor, project, m
 		e = ErrUnauthorized
 	}
 	if e != nil {
-		return r, e
+		return CheckpointColdOperation{}, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 func (s *Store) ColdRecoverCheckpoint(ctx context.Context, actor, project, machine, key string, acknowledge bool) (_ CheckpointColdOperation, _ bool, err error) {
 	defer unknownIsUnauthorized(&err)
@@ -126,7 +126,7 @@ func (s *Store) ColdRecoverCheckpoint(ctx context.Context, actor, project, machi
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -255,7 +255,7 @@ func (s *Store) ColdRecoverCheckpoint(ctx context.Context, actor, project, machi
 		return empty, false, e
 	}
 	out := CheckpointColdOperation{OperationID: operation, CheckpointID: r.ID, ProjectID: project, MachineID: machine, NodeID: node, IssuerID: actor, Command: c, SourceDiskMiB: c.ReservedDiskMiB}
-	return out, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.cold_recover", "machine.checkpoint.cold-recover", project, machine, operation))
+	return confirmedRelease(out, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.cold_recover", "machine.checkpoint.cold-recover", project, machine, operation)))
 }
 func checkpointColdEligible(ctx context.Context, tx *sql.Tx, c Command) error {
 	// Reuse the strict qualification policy with a temporary source wrapper only;

@@ -70,7 +70,7 @@ func RuntimeSnapshotLookup(ctx context.Context, socket string, command hostrunti
 		return zero, false, err
 	}
 	if err = helperRequest(ctx, socket, 0, 95*time.Second, "POST", "/v1/linux-runtime/snapshot-lookup", bytes.NewReader(raw), &response); err != nil {
-		return zero, false, err
+		return zero, false, snapshotRequestFailure(err)
 	}
 	if response.Version != 1 || response.OperationID != command.OperationID || response.CommandSHA256 != command.SHA256() || (response.Found != (response.Result != nil)) {
 		return zero, false, errors.New("invalid snapshot lookup binding")

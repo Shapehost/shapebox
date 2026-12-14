@@ -514,7 +514,8 @@ func (x *authzNodeMatrix) seedStates(t *testing.T) {
 	if !remove.Valid() {
 		t.Fatal("snapshot delete command")
 	}
-	exec(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at) SELECT $2,project_id,source_machine_id,node_id,template_id,$3,'deleting',$4,$5,$6,ready_at FROM disk_snapshots WHERE id=$1`, f.resources["snapshot"], snapshot, create.OperationID, marshal(create), marshal(manifest), manifest.SHA256())
+	exec(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,created_at,ready_at) SELECT $2,project_id,source_machine_id,node_id,template_id,$3,'deleting',$4,$5,$6,created_at,ready_at FROM disk_snapshots WHERE id=$1`, f.resources["snapshot"], snapshot, create.OperationID, marshal(create), marshal(manifest), manifest.SHA256())
+	f.seedSnapshotBacking(t, manifest)
 	exec(`INSERT INTO snapshot_operations(operation_id,snapshot_id,node_id,action,command,command_sha256) VALUES($1,$2,'node-a','delete',$3,$4)`, remove.OperationID, snapshot, marshal(remove), remove.SHA256())
 	x.victim["snapshot-delete"] = authzNodeValues{remove.OperationID, remove.SHA256()}
 
@@ -603,12 +604,16 @@ func (x *authzNodeMatrix) seedReboot(t *testing.T) {
 	exec(`INSERT INTO node_recovery_registrations(id,node_id,issuer_id,registration_sha256,registration,graph,ownership_closure) VALUES($1,'node-a',$2,repeat('a',64),'{}','{}','{}')`, registration, f.admin.id)
 	retirement := op("machine.reboot-retire")
 	exec(`INSERT INTO machine_reboot_retirements(operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,fence_epoch,fence_sha256,fence,command) VALUES($1,$2,'node-a',$3,$4,$5,'matrix-reboot-retirement',1,repeat('a',64),'{}','{}')`, retirement, registration, machine, f.projectA, f.admin.id)
-	collection := op("machine.reboot-collect")
+	collection := authzHex(t)
+	exec(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status)
+ VALUES($1,$2,'machine.reboot.collect',$1,decode(repeat('a',64),'hex'),jsonb_build_object('machine_id',$3::text),'running')`, collection, f.projectA, machine)
 	exec(`INSERT INTO machine_reboot_collections(operation_id,retirement_operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,command_sha256,command) VALUES($1,$2,$3,'node-a',$4,$5,$6,'matrix-reboot-collection',repeat('a',64),'{}')`, collection, retirement, registration, machine, f.projectA, f.admin.id)
 	if e = tx.Commit(); e != nil {
 		t.Fatal("seed reboot", e)
 	}
 	hash := func() string { return authzHex(t) + authzHex(t) }
+	f.resources["reboot-collection"] = collection
+	f.resources["reboot-machine"] = machine
 	x.victim["reboot-registration"] = authzNodeValues{registration, hash()}
 	x.victim["reboot-retirement"] = authzNodeValues{retirement, hash()}
 	x.victim["reboot-collection"] = authzNodeValues{collection, hash()}

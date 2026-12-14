@@ -86,6 +86,16 @@ class BalloonFixture(Fixture):
         t = text('lw4-mem-balloon.sh')
         t = t.replace(python_def(t, 'allocate'), FAKE_ALLOCATE)
         t = t.replace('SAMPLE_S, SETTLE_S = 2, 3', 'SAMPLE_S, SETTLE_S = 0.05, 0.05')
+        if extra_env and 'FAKE_HOLD_PRESSURE_MIB' in extra_env:
+            # Inject pressure in the fake sample only after the actual hold
+            # begins. A timer can race the last allocation on a busy runner.
+            read = python_def(t, 'meminfo')
+            fake = read.replace('    return out', """    if 'held_from' in doc and 'held_until' not in doc:
+        out['MemAvailable'] -= int(os.environ['FAKE_HOLD_PRESSURE_MIB'])
+    return out""")
+            if read == fake:
+                raise AssertionError("missing meminfo injection point")
+            t = t.replace(read, fake)
         if hold_scale:
             t = t.replace('int(sys.argv[3])\n', 'int(sys.argv[3]) / 30.0\n', 1)
         t = PATH_RE.sub(lambda m: str(self.root) + m.group(0), t)
@@ -181,19 +191,7 @@ class Balloon(unittest.TestCase):
 
     def test_floor_during_the_hold_frees_and_stops(self):
         f = BalloonFixture(self, avail=8192)
-        p = f.balloon(values(leave='1024', hold='600'), hold_scale=False)
-
-        def pressure():
-            while p.poll() is None:
-                if f.log() and sum(f.log()) >= 1024:
-                    time.sleep(0.2)
-                    a = f.now()
-                    (f.fake / 'avail').write_text(str(a - 700))
-                    t = (f.root / 'proc/meminfo').read_text()
-                    (f.root / 'proc/meminfo').write_text(re.sub(r'MemAvailable: +[0-9]+ kB', 'MemAvailable: %d kB' % ((a - 700) * 1024), t))
-                    return
-                time.sleep(0.01)
-        threading.Thread(target=pressure, daemon=True).start()
+        p = f.balloon(values(leave='1024', hold='600'), {'FAKE_HOLD_PRESSURE_MIB': '700'}, hold_scale=False)
         d = self.done(p, 4, timeout=30)
         self.assertEqual(d['verdict'], 'floor')
         self.assertLess(d['samples_min_mib'], 512)

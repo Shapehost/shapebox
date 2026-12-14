@@ -90,3 +90,14 @@ groups:
           summary: "The newest exported key bundle does not hold the keys of today's backups"
           description: "The last verified backup on {{ $labels.instance }} records authority keys that the bundle named by custody_identity_file does not hold, or that custody identity could not be read. A takeover restore of today's backups would refuse that bundle; a fenced restore is unaffected. Export the keys again."
           runbook_url: docs/runbooks/alerts.md#shapeboxbackupkeyidentityunexported
+
+      - alert: ShapeboxBackupClockSkew
+        expr: shapebox_backup_last_run_timestamp_seconds > time() or shapebox_backup_last_verified_snapshot_timestamp_seconds > time() or (shapebox_backup_offsite_last_success_timestamp_seconds > time() and shapebox_backup_offsite_configured == 1)
+        for: 15m
+        labels:
+          severity: warning
+          component: control-plane-backup
+        annotations:
+          summary: "A backup timestamp is in the future"
+          description: "Check clock synchronization on {{ $labels.instance }}, PostgreSQL and Prometheus before relying on backup freshness."
+          runbook_url: docs/runbooks/alerts.md#shapeboxbackupclockskew

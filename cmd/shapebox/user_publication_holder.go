@@ -25,7 +25,7 @@ var (
 // Administrators only. The records are the authority for which node holds
 // which bucket credential; in this slice they change no collector selection.
 //
-//	shapebox user publication-holder list [--node ID] [--rotation-due]
+//	shapebox user publication-holder list [--node ID] [--rotation-due] [--after CURSOR]
 //	shapebox user publication-holder grant --node ID --role publisher|collector
 //	    [--backend-id ID --backend-config-sha256 H --backend-scope local|independent_unqualified]
 //	shapebox user publication-holder revoke --holder ID --confirm ID
@@ -55,6 +55,16 @@ func userPublicationHolderCommand(args []string, out io.Writer) error {
 	holder := f.String("holder", "", "holder ID to withdraw (revoke) or mark rotated (rotated)")
 	confirm := f.String("confirm", "", "the same holder ID again (revoke, rotated)")
 	rotationDue := f.Bool("rotation-due", false, "only rows of revoked nodes whose credential is not recorded as rotated (list)")
+	var after string
+	if action == "list" {
+		f.Func("after", "next cursor from the previous holder page", func(value string) error {
+			if after != "" || !userclient.ValidPublicationHolderCursor(value) {
+				return errors.New("invalid or repeated holder cursor")
+			}
+			after = value
+			return nil
+		})
+	}
 	if f.Parse(args[2:]) != nil || f.NArg() != 0 {
 		return errors.New("invalid publication-holder " + action + " flags")
 	}
@@ -63,7 +73,7 @@ func userPublicationHolderCommand(args []string, out io.Writer) error {
 	switch action {
 	case "list":
 		if *role != "" || backendFlags || *holder != "" || *confirm != "" {
-			return errors.New("publication-holder list takes only --node and --rotation-due")
+			return errors.New("publication-holder list takes only --node, --rotation-due and --after")
 		}
 	case "grant":
 		if *node == "" || (*role != machines.PublicationRolePublisher && *role != machines.PublicationRoleCollector) || *holder != "" || *confirm != "" || *rotationDue {
@@ -92,7 +102,7 @@ func userPublicationHolderCommand(args []string, out io.Writer) error {
 	var result json.RawMessage
 	switch action {
 	case "list":
-		result, e = c.PublicationHolders(ctx, *node, *rotationDue)
+		result, e = c.PublicationHoldersPage(ctx, *node, *rotationDue, after)
 	case "grant":
 		result, e = c.GrantPublicationHolder(ctx, *node, *role, backend)
 	case "rotated":

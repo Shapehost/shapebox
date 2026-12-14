@@ -212,7 +212,7 @@ func (s *Store) FenceCheckpointDamage(ctx context.Context, actor, project, machi
 		if e != nil {
 			return zero, false, e
 		}
-		return f, true, tx.Commit()
+		return confirmedRelease(f, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return zero, false, e
@@ -301,7 +301,8 @@ func (s *Store) FenceCheckpointDamage(ctx context.Context, actor, project, machi
 		return zero, false, e
 	}
 	out := CheckpointDamageFenceOperation{CheckpointID: r.ID, MachineID: machine, NodeID: r.NodeID, OperationID: op, CommandSHA256: command.SHA256(), Command: command, Notice: notice, OperatorDisposal: operator}
-	return out, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.damage.fence", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID).With("reason", notice.Reason))
+	event := audit.User(actor, "checkpoint.damage.fence", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID).With("reason", notice.Reason)
+	return confirmedRelease(out, false, audit.RecordAndCommit(ctx, tx, event))
 }
 
 // NextCheckpointDamageFence returns the oldest pending fence of the node.
@@ -325,7 +326,10 @@ func (s *Store) NextCheckpointDamageFence(ctx context.Context, leaf *x509.Certif
 	if e != nil {
 		return nil, e
 	}
-	return &f, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	return &f, nil
 }
 
 // AuthorizeCheckpointDamageFence grants one fence execution to the node of
@@ -373,7 +377,10 @@ func (s *Store) AuthorizeCheckpointDamageFence(ctx context.Context, leaf *x509.C
 	if e != nil {
 		return zero, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return zero, e
+	}
+	return g, nil
 }
 
 // CompleteCheckpointDamageFence records the helper's fence receipt, once. A
@@ -406,7 +413,7 @@ func (s *Store) CompleteCheckpointDamageFence(ctx context.Context, leaf *x509.Ce
 		if !sameCheckpointJSON(f.Result, input) {
 			return zero, false, ErrConflict
 		}
-		return f, true, tx.Commit()
+		return confirmedRelease(f, true, tx.Commit())
 	}
 	m, e := checkpointDamageFenceCurrent(ctx, tx, r)
 	if e != nil {
@@ -458,7 +465,7 @@ func (s *Store) CompleteCheckpointDamageFence(ctx context.Context, leaf *x509.Ce
 	f.Result = &input
 	class := f.Command.Observation.Diagnosis.Class
 	if class != checkpoint.DamageD4 && class != checkpoint.DamageD7 {
-		return f, false, tx.Commit()
+		return confirmedRelease(f, false, tx.Commit())
 	}
 	// Q5 (decided 2026-12-06): a substituted inode or directory, changed
 	// metadata, or invalid provenance is a security incident. The node is
@@ -475,7 +482,7 @@ func (s *Store) CompleteCheckpointDamageFence(ctx context.Context, leaf *x509.Ce
 	if e != nil {
 		return zero, false, e
 	}
-	return f, false, audit.RecordAndCommit(ctx, tx, audit.System("control-plane", "checkpoint.damage.incident", audit.OutcomeSucceeded).Target(r.ProjectID, m.ID).Operation(f.OperationID).With("checkpoint_id", r.ID, "class", class, "node_id", r.NodeID, "node_mode", before))
+	return confirmedRelease(f, false, audit.RecordAndCommit(ctx, tx, audit.System("control-plane", "checkpoint.damage.incident", audit.OutcomeSucceeded).Target(r.ProjectID, m.ID).Operation(f.OperationID).With("checkpoint_id", r.ID, "class", class, "node_id", r.NodeID, "node_mode", before)))
 }
 
 // checkpointDamageIncidentCordon puts node into the cordoned maintenance mode

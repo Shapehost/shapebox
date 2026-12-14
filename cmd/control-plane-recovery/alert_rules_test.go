@@ -21,8 +21,8 @@ func TestBackupAlertRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 7 {
-		t.Fatalf("parsed %d backup alert rules, want 7", n)
+	if n != 8 {
+		t.Fatalf("parsed %d backup alert rules, want 8", n)
 	}
 	for _, p := range problems {
 		t.Error(p)

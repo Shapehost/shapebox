@@ -86,7 +86,7 @@ read-only.
 | `shapebox_database_table_rows_estimated` | gauge | `table`: planner row estimate `pg_class.reltuples`; absent before the table's first `ANALYZE` |
 | `shapebox_database_table_stats_age_seconds` | gauge | `table`: seconds since the last `ANALYZE` or autoanalyze, so the age of the estimate; absent when never analyzed |
 | `shapebox_outbox_alert_table_bytes` | gauge | —: the configured `outbox_alert_table_bytes`; NaN while unset, so `ShapeboxOutboxTableLarge` is off |
-| `shapebox_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, session_record_retention, metrics_snapshot) |
+| `shapebox_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, upgrade_expiry, session_record_retention, outbox_prune, metrics_snapshot) |
 | `shapebox_background_loop_failures_total` | counter | `loop`; shutdown cancellation is not counted |
 | `shapebox_observability_snapshot_timestamp_seconds` | gauge | Unix time of the last successful snapshot (0 until the first one) |
 | `shapebox_build_info` | gauge | `component`, `version`, `revision`, `go_version` |
@@ -141,9 +141,9 @@ How to read some of these:
 - **Outbox "pending" is not a queue backlog.** `outbox_events` is the
   operation event history the events API replays, the store of each
   operation's original node command, and a log of `machine.runtime_observed`
-  rows that nothing reads ([OPS-12 design](design/outbox-retention.md) §1).
-  No production code claims or acknowledges rows, so almost every row ever
-  written counts as pending, and the oldest pending age is about the age of
+  rows with no application consumer ([OPS-12 design](design/outbox-retention.md) §1).
+  No production code claims or acknowledges rows, so almost every retained
+  row counts as pending, and the oldest pending age is about the age of
   the installation. Rising values are expected and are not a fault. A row's
   `delivered_at` does not mean it can be pruned. The count visits every
   pending row, so its cost grows with the table. For size, use
@@ -154,7 +154,9 @@ How to read some of these:
   runtime report, at most about 2,880 rows a day per running machine). The
   row count is the planner estimate (`pg_class.reltuples`), absent before the
   first `ANALYZE`, and `..._stats_age_seconds` says how old that estimate is.
-  Nothing prunes either table yet (OPS-12, OPS-14).
+  The optional `outbox_prune` loop removes only superseded runtime
+  events after the configured window. It leaves the separate observations
+  table intact. See [retention](design/outbox-retention.md#43-opt-in-prune-of-runtime-events-o3).
 - **Reserved vs. allocatable:** reserved capacity on maintenance or revoked
   nodes still counts as reserved, so reserved can exceed allocatable.
 - **Holds** follow admission accounting (`usageWhere`) table by table. The
@@ -244,19 +246,20 @@ override. If the listener stops later, node work continues.
 | `shapebox_node_heartbeats_total` | counter | `result` (success, degraded = accepted while qualification is unavailable, failure) |
 | `shapebox_node_heartbeat_duration_seconds` | histogram | — |
 | `shapebox_node_worker_errors_total` | counter | `worker` (publication, publication_restore, snapshot, checkpoint, resume_disposal, exec, exec_job, file, file_stream_relay, preview_relay, desktop_relay, terminal_relay, lifecycle_reconcile, runtime_reconcile) |
+| `shapebox_node_publication_storage_full_total` | counter | No labels. Subset of publication worker errors with [explicit write capacity refusals](runbooks/alerts.md#object-store-capacity-during-publication). |
 | `shapebox_node_command_inbox_records` | gauge | `record` (command, receipt); counted from file names only, never opened |
 | `shapebox_node_publication_journal_records` | gauge | `record` (journal: publication journal records; retire_refused: records whose retirement the control plane refused within the last hour), as of the last publication poll; absent before it. A `retire_refused` above 0 for more than an hour, or `journal` near 1,024, needs an operator ([journal retention](operator/publications.md#node-publication-journal-retention)) |
 | `shapebox_node_publication_bucket_protection` | gauge | `control` (versioning; object_lock = object lock with a default retention rule): 1 enabled, 0 not enabled, -1 unknown (not readable). Exported only with `publication_bucket_check` or `require_bucket_versioning`, after the first check at start; refreshed hourly ([bucket protection](operator/bucket-protection.md), SEC-04) |
 | `shapebox_node_certificate_expiry_seconds` | gauge | seconds until the node certificate expires (NaN until first read) |
 | `shapebox_node_certificate_not_after_timestamp_seconds` | gauge | — |
 | `shapebox_build_info` | gauge | `component="node-agent"`, … |
-
 | `shapebox_node_helper_call_duration_seconds` | histogram | `call` (runtime_start, runtime_stop, runtime_delete, snapshot, checkpoint_suspend, checkpoint_resume, checkpoint_collect, checkpoint_cleanup, publication_export_begin, publication_export_release, publication_restore_begin, publication_restore_seal, exec, file), `outcome` (success, failure, canceled) |
 | `shapebox_node_vm_readiness_seconds` | histogram | `path` (start, resume), `stage` (helper_admission, boot_to_ready, restore_to_running, total) |
 | `shapebox_node_vmm_exits_total` | counter | `outcome` (guest_shutdown_observed, forced_termination, unconfirmed_exit, canceled, verified, other), one per distinct stop receipt |
+| `shapebox_node_vmm_exit_observations_total` | counter | `class` (oom_killed_own_limit, oom_killed_ancestor, requested_stop, signaled, exited, unknown), one per new helper lookup classification while the operation stays in the node inbox. Delivery retries do not count. A node restart resets this history. A stop receipt can overlap an observation. See the [verification report](reports/node-exit-observations-2026-12-14.md). |
 | `shapebox_node_artifact_bytes_total`, `shapebox_node_artifacts_total` | counter | `kind` (snapshot, checkpoint): logical bytes and count produced |
 | `shapebox_node_relay_tunnels` | gauge | `relay` (terminal, desktop, preview, file_stream): established control tunnels |
-| `shapebox_node_filesystem_{free_bytes,size_bytes,free_inodes}` | gauge | `volume` (state, runtime, checkpoint, snapshot, publication, scratch) |
+| `shapebox_node_filesystem_{free_bytes,size_bytes,free_inodes,readable}` | gauge | `volume` (state, runtime, checkpoint, snapshot, publication, scratch) |
 | `shapebox_node_helper_cgroup_{oom_events_total,oom_kills_total}` | counter | helper service cgroup subtree `memory.events` (includes every VMM) |
 | `shapebox_node_helper_cgroup_pids`, `shapebox_node_helper_cgroup_memory_bytes` | gauge | `pids.current` / `memory.current` of the helper service cgroup subtree |
 | `shapebox_node_host_oom_kills_total` | counter | kernel-wide `oom_kill` from `/proc/vmstat` |
@@ -273,8 +276,8 @@ override. If the listener stops later, node work continues.
 The inbox count, certificate expiry, filesystem headroom and cgroup counters
 are refreshed once per run-loop iteration, at most every 30s. If a refresh
 fails, the previous values are kept; a value that has never been read is
-exported as NaN. Filesystem series whose `statfs` fails are dropped rather
-than reported as zero.
+exported as NaN. A failed `statfs` drops all three headroom readings for
+that volume and sets `shapebox_node_filesystem_readable` to 0 until success (1).
 
 Notes on the node metrics:
 
@@ -291,8 +294,8 @@ Notes on the node metrics:
   readiness inside the guest is not measured: that needs a guest agent change
   and a desktop image rebuild.
 - **VMM exits** count helper stop receipts with `process_exited`, deduped by
-  operation and stop ID in a bounded 4096-entry set. Unexpected VMM deaths
-  between stops are not counted; that needs a helper-side process-exit hook.
+  operation and stop ID in a bounded 4096-entry set. A separate counter
+  records classified lookup failures when the helper finds an exited VMM.
   **OOM kills** are visible through the helper cgroup counters regardless of
   which VMM was killed.
 - **Filesystems:** `state` is always the node state directory. Add helper
@@ -547,12 +550,13 @@ not tuned on an installed system.
 | Stuck suspend (CKP-105) | [`ShapeboxCheckpointSuspendUnsettled`](runbooks/alerts.md#shapeboxcheckpointsuspendunsettled) | `shapebox_checkpoint_suspending_oldest_age_seconds` (CP) | > 5 min | warning |
 | | [`ShapeboxCheckpointSuspendRecoveryRequired`](runbooks/alerts.md#shapeboxcheckpointsuspendrecoveryrequired) | `shapebox_checkpoints{state="suspend_recovery_required"}` (CP) | > 0 for 1m | warning |
 | | [`ShapeboxCheckpointSuspendAbortStuck`](runbooks/alerts.md#shapeboxcheckpointsuspendabortstuck) | `shapebox_checkpoints{state="suspend_aborting"}` (CP) | > 0 for 10m | warning |
+| Damage fence queue (CKP-10) | [`ShapeboxCheckpointDamageFencePending`](runbooks/alerts.md#shapeboxcheckpointdamagefencepending) | `shapebox_checkpoints{state="damage_fencing"}` (CP) | > 0 for 10m | warning |
 | Stuck retirement (CKP-103) | [`ShapeboxCheckpointRetirementStuck`](runbooks/alerts.md#shapeboxcheckpointretirementstuck) | `shapebox_checkpoint_resume_retirement_oldest_pending_age_seconds` (CP) | > 1 h for 5m | warning |
 | Holds on revoked nodes (CKP-104) | [`ShapeboxRevokedNodeHoldsCharged`](runbooks/alerts.md#shapeboxrevokednodeholdscharged) | `shapebox_storage_holds_revoked_node` (CP) | > 0 for 15m | warning |
 | Reservations near capacity | [`ShapeboxCapacityDiskNearlyFull`](runbooks/alerts.md#shapeboxcapacitydisknearlyfull) | `shapebox_capacity_reserved` / `_allocatable` `{resource="disk_mib"}` (CP) | > 90 % for 15m | warning |
 | Disk or XFS free space low | [`ShapeboxNodeFilesystemLow`](runbooks/alerts.md#shapeboxnodefilesystemlow) | `shapebox_node_filesystem_free_bytes` / `_size_bytes` (node) | < 10 % for 10m | warning |
 | | `ShapeboxNodeFilesystemCritical` (same section) | same | < 5 % for 5m | critical |
-| | `ShapeboxNodeFilesystemInodesLow` (same section) | `shapebox_node_filesystem_free_inodes` (node) | < 10,000 for 10m | warning |
+| | `ShapeboxNodeFilesystemInodesLow` (same section), [`ShapeboxNodeFilesystemUnreadable`](runbooks/alerts.md#shapeboxnodefilesystemunreadable) | `shapebox_node_filesystem_free_inodes`, `shapebox_node_filesystem_readable` (node) | < 10,000 inodes for 10m, or unreadable for 5m | warning |
 | Host memory | [`ShapeboxNodeOOMKill`](runbooks/alerts.md#shapeboxnodeoomkill) | `shapebox_node_helper_cgroup_oom_kills_total`, `shapebox_node_host_oom_kills_total` (node) | any in 15m | warning |
 | Helper fd leak (OPS-10) | [`ShapeboxNodeHelperFDsNearLimit`](runbooks/alerts.md#shapeboxnodehelperfdsnearlimit) | `shapebox_node_helper_open_fds` / `_max_fds` (node, from the helper poll) | > 90 % for 10m | warning |
 | Worker failures | [`ShapeboxNodeWorkerErrors`](runbooks/alerts.md#shapeboxnodeworkererrors) | `shapebox_node_worker_errors_total` (node) | > 5 per 15m for 15m | warning |
@@ -563,6 +567,7 @@ not tuned on an installed system.
 | | [`ShapeboxNodePublicationBucketVersioningNotEnabled`, `…ObjectLockAbsent`, `…ProtectionUnknown`](runbooks/alerts.md#shapeboxnodepublicationbucketprotection) | `shapebox_node_publication_bucket_protection` (node, opt-in) | `versioning` or `object_lock` = 0 for 15m; -1 for 2h | warning |
 | Metrics bug | [`ShapeboxControlPlaneMetricsRefused`, `ShapeboxNodeMetricsRefused`](runbooks/alerts.md#metrics-series-refused) | `shapebox_metrics_series_refused_total` (both) | any in 1h | warning |
 | Scheduled backup (OPS-03) | [`ShapeboxBackupFailed`](runbooks/alerts.md#shapeboxbackupfailed), [`…NotRunning`](runbooks/alerts.md#shapeboxbackupnotrunning), [`…Stale`](runbooks/alerts.md#shapeboxbackupstale), [`…StatusMissing`](runbooks/alerts.md#shapeboxbackupstatusmissing) | `shapebox_backup_last_run_success`, `_last_run_timestamp_seconds`, `_last_verified_snapshot_timestamp_seconds` (backup textfile) | failed 5m; no run or no verified snapshot for 26 h; no series for 1h | warning |
+| | [`ShapeboxBackupClockSkew`](runbooks/alerts.md#shapeboxbackupclockskew) | Run, verified snapshot or configured copy timestamp | In the future for 15m | warning |
 | | [`ShapeboxBackupRetentionIncomplete`](runbooks/alerts.md#shapeboxbackupretentionincomplete), [`ShapeboxBackupOffsiteStale`](runbooks/alerts.md#shapeboxbackupoffsitestale) | `shapebox_backup_retention_incomplete`, `_stored_bytes` / `_max_stored_bytes`, `_offsite_*` (backup textfile) | 15m; off-site 26 h | warning |
 
 Not covered, and why, is listed in the [runbook](runbooks/alerts.md#not-covered):
@@ -633,7 +638,7 @@ drift check). They fail when a panel or variable query:
 They also fail on any data source other than `${datasource}`, an absolute
 URL, link or export placeholder, a duplicate panel ID or refId, or an
 unsupported panel type, and when a family the component registers has no
-panel. No installed Grafana has rendered the dashboards yet.
+panel. A [local Grafana drill](reports/s34-grafana-rendering-2026-12-14.md) rendered all 104 data panels with synthetic scrapes.
 
 ## Validation
 
@@ -709,7 +714,7 @@ These parts of M7-04 are still open:
   dependency, which would be optional and off by default) is a human
   decision.
 - Helper-side instrumentation ([OPS-10](security/findings-register.md#ops-10)):
-  - an unexpected-VMM-exit hook (INS-40);
+  - installed verification of classified VMM exit observations (INS-40);
   - a check on a real node that the helper poll, launch stage, relay and
     cgroup/filesystem values are right (all checks so far use fakes);
   - guest-side terminal and desktop readiness stages, which need a guest
@@ -717,16 +722,26 @@ These parts of M7-04 are still open:
   - per-session relay byte counters (only per relay kind is counted);
   - alert thresholds for launch stage failures and latency, which need
     measurements from a real node.
-- Alert delivery: the [alert rules](#alerting-minimum) exist, but routing
-  them to people (Alertmanager receivers, a pager or chat channel, on-call
-  hours) needs an operator decision on the notification channel. No
-  installed Prometheus has evaluated the rules yet, and their thresholds are
-  untuned.
-- [Dashboards](#dashboards) are checked against the source only. No
-  installed Grafana has rendered them against a live Prometheus.
+- The [beta receiver](runbooks/alerts.md#beta-notifications) routes critical
+  alerts to the owner by email and push. The example uses reserved addresses.
+  Installed delivery, rule evaluation and threshold tuning are pending.
+- Verify the [dashboards](#dashboards) on an installed deployment with
+  representative metrics and review query costs at the intended scale.
 - Authenticated or TLS scraping for multi-host deployments, and a diagnostics
   option to include tenant payloads on explicit request.
 - A retention policy for `operations` and `operation_transitions` (decision
   D-06). Migration `0080` indexes their background reads, but both tables
   still grow without bound, and the operation counts still read the whole
   `operations_action_status` index.
+
+
+### Runtime event cleanup counter
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `shapebox_outbox_pruned_total` | counter | Superseded runtime events with a confirmed deletion commit in this control-plane process |
+
+A lost commit acknowledgement can leave the counter below the actual
+number removed. Check `loop="outbox_prune"` duration and failure metrics.
+No work runs when the retention setting is absent or zero or during
+historical recovery. A flat counter can also mean no rows are eligible.

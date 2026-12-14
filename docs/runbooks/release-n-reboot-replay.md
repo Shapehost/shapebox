@@ -1,6 +1,6 @@
 # LW13: real host reboot and power loss of lab02, with replay and reboot inventory
 
-Status: **NOT DRILLED.** Docs only. Nothing here has run, and this page credits no
+**NOT DRILLED.** Offline components have fixture evidence. The installed procedure credits no
 register row. It is the LW13 procedure of the
 [lab evidence plan](../lab-evidence-plan.md#group-a-release-n-on-lab02): one hard
 power loss of lab02 under install A, then the observations of what survived, what
@@ -80,10 +80,10 @@ them is a finding: stop, preserve, report.
 | S-3 | `vmctl user recovery-root-register --request --input --input-sha256`, `reboot-retire --project --machine --registration --acknowledge-process-loss`, `reboot-collect … --acknowledge-storage-loss`, `reboot-collect-repair --operation --generation`; every one also needs `--request` and the `--origin`/`--ca-file`/`--state-dir` set | exists: `cmd/shapebox/user.go:64`, `cmd/shapebox/user_reboot.go:23-38`; `--request` is required (`cmd/shapebox/user_reboot.go:39`) |
 | S-4 | `vmctl user node-maintenance-plan --node`, `machines`, `status`, `resume`, `exec`, `exec-result`, `nodes` | exists ([resilience drills, common procedure](resilience-drills.md#common-procedure)) |
 | S-5 | `go run ./cmd/lab-resilience-drill template m7-host-power-loss` and `validate RECORD.json` | exists: `cmd/lab-resilience-drill/main.go:31`, `:42` |
-| **G-R1** | **Inventory request composer.** `reboot-inventory-inspect` takes a `RecoveryInventoryRequest` (`NodeID`, `Root`, `FleetProfile`, `FleetLimits`, `OldGeneration`, `Owners`: `internal/hostruntime/reboot_inventory.go:249-268`). Nothing in the tree builds one from the CP rows and the pre-reboot generation; the 442922 plan used a hand-pinned request. A reviewed read-only payload that writes the request from the pre-reboot `reboot-observe` output and the CP owners, and prints its SHA-256 | **gap** |
-| **G-R2** | **Pre-fault journal inventory.** A read-only payload listing every file under the fleet workspace with size, mode, link count and SHA-256 (no content), run before R.3 and after R.4. With P1 the inventory graph's raw-record hashes can stand in for the after-reading, not for the before-reading | **gap** |
+| **G-R1** | [Offline request composition](../design/reboot-request.md) binds the reviewed observation, lane and full owner roster. Require an authenticated control-plane export, independent reconciliation, protected publication and inspected binary pins. | **partial** |
+| **G-R2** | **Pre-fault journal inventory.** A read-only payload listing every file under the fleet workspace with size, mode, link count and SHA-256 (no content), run before R.3 and after R.4. With P1 the inventory graph's raw-record hashes can stand in for the after-reading, not for the before-reading | [Offline comparison](../reports/s26-journal-compare-2026-12-14.md) only. Both captures remain open. |
 | **G-R3** | **Grant replay payload.** Root-only. It resubmits to the helper socket exactly one request recorded before the power loss (the node's `command-inbox/<op>.command.json` and its grant: `internal/nodeclient/commands.go:29`), prints the HTTP status and body length, and never sends anything not recorded before R.3. Expected 403 (expired grant) | **gap** |
-| **G-R4** | **Crash-consistency observer.** Read-only for the original: `FICLONE` the retained data disk of the running fixture into a lab scratch directory, `e2fsck -n` the clone and read the writer's acknowledged prefix (the writer acknowledges only after both disk records are synced: `scripts/lab/checkpoint_io_reliability_fixture.py:1-5`). Never mounts or opens the original for write | **gap** |
+| **G-R4** | **Crash-consistency observer.** Read-only for the original: `FICLONE` the retained data disk of the running fixture into a lab scratch directory, `e2fsck -n` the clone and read the writer's acknowledged prefix (the writer acknowledges only after both disk records are synced: `scripts/lab/checkpoint_io_reliability_fixture.py:1-5`). Never mounts or opens the original for write | [Synthetic image checks](../reports/s26-clone-observer-2026-12-14.md) passed. Kernel cloning passed on lab02 XFS with synthetic images. The installed caller and retained workload disk still need verification. |
 | G-R5 | Pins PR for G-R1–G-R4 and the S-1 binary | gap |
 
 ## Conventions and pre-checks
@@ -106,12 +106,12 @@ go run ./cmd/lab-resilience-drill template m7-host-power-loss > "$E/drill-record
 ```
 
 Record `revision` = `REV_N` (the field accepts exactly 40 lowercase hex:
-`internal/resiliencedrill/record.go:48`) and `environment` (lab02 single host,
+`internal/resiliencedrill/record.go:47`) and `environment` (lab02 single host,
 CP co-located, `BOOT_A`); every binary hash goes in the evidence index, not in
 `revision`. Then `observe-state.sh`, `parent-before.json`,
 `node-agent reboot-observe --config <installed node config>` through a
 read-only payload (the old generation, saved as `$E/generation-before.json`),
-and G-R2's inventory (`$E/journals-before.json`).
+and G-R2's initial inventory (`$E/journals-before.json`). Preserve it separately. The R.4 comparison needs a second pre-fault inventory after fixture creation or independent evidence covering all intervening writes through R.3.
 
 ## R.1 Fixtures (on install A, minimal template)
 
@@ -119,7 +119,7 @@ and G-R2's inventory (`$E/journals-before.json`).
 | --- | --- | --- |
 | F-RUN | running, the fsynced two-disk writer of `checkpoint_io_reliability_fixture.py` active | CKP-33 |
 | F-CKP | one suspended local-only checkpoint | stranded checkpoint |
-| F-STOP | stopped, with disks | survival, ordinary start on the new generation |
+| F-STOP | stopped, with disks | retained disks and refusal of ordinary start across the boot change |
 | F-EXEC | on F-RUN: one completed `exec` with an `exec-v2-…` request name, result read | idempotent replay |
 | F-FILE | on F-STOP before its stop, or on F-RUN: one file upload in flight at R.3 | BRW-18 |
 | F-GRANT | G-R3's recorded request(s): one start, one exec, one file command | SEC-15 |
@@ -186,6 +186,32 @@ Wait for the QGA agent (no SSH). Then, read-only:
    mid-write at R.3; each of those must be absent or truncated so it never
    decodes, never a different decodable record.
 
+### Local object-store fixture after reboot
+
+For a lab that uses the local object store, record its state after each
+boot. The fixture has previously [remained stopped after reboot](../reports/lab02-reboot-149-2026-11-17.md).
+Use the reviewed [fixture script](../../scripts/lab/prepare_local_object_store.py)
+from the source root in the pinned guest as root through QGA.
+
+```sh
+python3 -B scripts/lab/prepare_local_object_store.py --verify-existing
+```
+
+Record the exit status and compare the returned lab and boot ID with
+the current guest and `BOOT_B`. Accept only exit zero with
+`state=verified_existing`. An inactive or missing fixture blocks tests
+that need it. Preserve the refusal and the original startup observations.
+Do not start, enable or reprovision the fixture during the read-only
+reboot check. If a separate window permits reactivation, record the
+operator action separately and repeat the check. The `restarted=false`
+field describes only the verifier.
+
+The [offline checks](../reports/s39-object-store-readiness-2026-12-14.md)
+cover the local listener and mounts. Before relying on the bucket, obtain
+the separate authenticated bucket HEAD result as in the
+[earlier restoration](../reports/m5-checkpoint-resume-ack-recovery-2026-11-15.md).
+Keep credentials out of evidence.
+
 ## R.5 Replay and refusal checks
 
 Each check is one request. None is retried.
@@ -198,20 +224,26 @@ Each check is one request. None is retried.
 | 4 | `vmctl user exec-result` for F-EXEC's request | the recorded result, unchanged |
 | 5 | `vmctl user resume` of F-CKP's checkpoint | refused; F-CKP stays suspended and charged; no cold boot |
 | 6 | F-FILE's state | the CP row is pending or unknown, never completed; the node's file journal has the intent with no result, or a tombstone (BRW-18) |
-| 7 | `vmctl user start` of F-STOP, after NODE is Ready again | succeeds on the new generation with its disks; the guest sees its pre-reboot files |
+| 7 | `vmctl user start` of F-STOP, after NODE is Ready again | refused on the changed generation. Verify F-STOP stays stopped with its disks held and no new runtime |
 | 8 | G-R4 on F-RUN's retained data disk | the clone passes `e2fsck -n`; every acknowledged writer record up to the last acknowledgment is present and intact (CKP-33) |
 
 Checks 1–3 and 5 are SEC-15 and the drill's "resume is refused without a silent
 cold boot". Checks 1–3 show only that a pre-fault grant is refused at expiry
 after a real power loss; a 409, a recorded receipt or any 2xx on them is
 unexpected (a 2xx is a finding). Record them as expiry evidence, never as
-generation-binding or journal-replay evidence. Check 7 shows the node is usable after a power loss; it is not a
-recovery of F-RUN.
+generation-binding or journal-replay evidence. Check 7 exercises the [generation check](../../internal/machines/restart_generation.go).
+A Ready node does not make an old generation eligible for ordinary restart.
+The [control-plane test](../../internal/machines/node_upgrade_facts_integration_test.go)
+pairs this refusal with a successful unchanged-generation control. Stop on
+any unexpected acceptance. Keep the old disks intact.
 
 ## R.6 Reboot inventory and typed retirement
 
 1. G-R1 writes the request from `generation-before.json`, the CP rows and the
-   owners of F-RUN and F-STOP; record `REQUEST_SHA`.
+   complete set of held owners including F-RUN, F-STOP and F-CKP. Reconcile
+   all other owners against installation history before recording `REQUEST_SHA`.
+   Stop on omissions or ambiguity. Inventory inclusion grants no permission
+   to retire or collect a machine.
 2. Read-only inspection:
 
    ```bash
@@ -237,8 +269,9 @@ recovery of F-RUN.
    `node-agent reboot-collect --operation …`.
    An uncertain outcome is read back with `reboot-receipt` or
    `reboot-collect-receipt` and never resent under a new request name.
-4. F-CKP is not selected. Its machine has checkpoint history the inventory
-   cannot retire on this source, so it stays fenced and charged for LW14.
+4. Include F-CKP in inventory and exclude it from retirement and collection.
+   Keep the stranded checkpoint fenced and charged for LW14. Preserve any
+   typed refusal of the complete inventory. Never omit an owner to obtain a graph.
 
 Pass: each typed step returns its receipt; the CP releases only the covered
 compute at retirement and only the collected storage at collection
@@ -300,5 +333,4 @@ Checked without lab access: every `path:line` citation was read in the tree at
 `996f27c4` and checked with the `internal/docscheck` citation logic (re-read
 at `41da46d4` by the independent review of #766, 27 November); each
 `vmctl`, `node-agent` and `reboot-inventory-inspect` command and flag was read
-in the source. The request composer, journal inventory, replay payload and
-crash-consistency observer are gaps. Not drilled.
+in the source. The offline composer, inventory comparison and scratch observer have partial fixture evidence. Installed capture, replay, clone verification and reviewed pins remain open. No reboot drill has run.

@@ -269,21 +269,17 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.session != nil || m.guestExecPending() {
+	if m.session != nil || m.guestExecPending() || f.checkpointActivities[entry.Owner] != nil {
 		return zero, ErrBusy
 	}
-	lock, e := persistentProfileLock(m.p)
+	lock, e := m.snapshotLock()
 	if e != nil {
 		return zero, e
 	}
 	defer lock.Close()
-	history, e := m.history()
+	st, e := m.snapshotStopped(ctx, lock, c)
 	if e != nil {
 		return zero, e
-	}
-	st, ok := history[c.SourceStartOperationID]
-	if !ok || st.State != "stopped" || !st.ValidObservation() || st.CommandSHA256 != c.SourceStartCommandSHA256 || st.Shutdown == nil || st.Shutdown.Outcome != "guest_shutdown_observed" || st.Shutdown.RootFilesystem == nil || st.Shutdown.DataFilesystem == nil || st.Shutdown.StopOperationID != c.StopOperationID || ShutdownEvidenceSHA256(*st.Shutdown) != c.ShutdownEvidenceSHA256 {
-		return zero, ErrRecoveryRequired
 	}
 	lineage, e := readRestartLineage(m.p.Workspace)
 	if e != nil {
@@ -292,7 +288,7 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 	if _, ok := lineage.Successors[c.SourceStartOperationID]; ok {
 		return zero, ErrProfileConflict
 	}
-	if e = restartNotDeleted(m.p.Workspace, c.SourceStartOperationID); e != nil {
+	if e = restartNotDeletedAt(lock, c.SourceStartOperationID, c.DiskOwnerOperationID); e != nil {
 		return zero, e
 	}
 	if e = persistentDeleteResourcesAbsent(c.SourceStartOperationID); e != nil {
@@ -302,7 +298,7 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 		if len(states) >= 512 {
 			return zero, ErrBusy
 		}
-		root, data, e := snapshotSourceSeals(ctx, m.p, c.SourceStartOperationID)
+		root, data, e := snapshotSourceSeals(ctx, m.p, st)
 		if e != nil {
 			return zero, e
 		}

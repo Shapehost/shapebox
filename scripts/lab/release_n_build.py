@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Release-N build and sign helper for LW1 B.1 (Mac side; no lab access).
 
-Runs the M3 C.1 recipe (docs/runbooks/m3-lab02-fresh-cycle.md, "C.1 Build the
-signed lab release and Mac vmctl") with the release-N values of the LW1 runbook
-(docs/runbooks/release-n-lab02-install.md, B.1), in order, and stops at the first
-difference:
+Builds current Shapebox format 4 from a reviewed commit. For historical M5
+payloads use their own pinned tooling. This helper targets fresh installs with
+no compat.json (security epoch 0). It makes no release freshness decision.
 
   1. arguments: REV is 40 hex, DAY is YYYYMMDD, the key mode is the H-KEY answer
      `disposable-lab` and the signing key path, if given, is exactly the documented
@@ -18,29 +17,31 @@ difference:
   3. the migration list of REV (release_n_migrations.py): a duplicated number, a
      gap or a list that differs from migrate.go stops here; R/migrations.json
      and R/migrations.txt record it;
-  4. the Mac vmctl built twice with go1.27.3 and compared byte for byte; its
+  4. the Mac shapebox built twice with go1.27.3 and compared byte for byte; its
      build info names REV, unmodified;
   5. the Go module volume (network, no key), the git pack of exactly REV, and one
      `--network none` golang:1.27.3 container running build.sh: the key is
      generated there with `openssl genpkey -algorithm ed25519` at DISPOSABLE_KEY
      and discarded with the container; release-build runs twice, with
-     `--manifest-format 1` (MANIFEST_FORMAT), and the two outputs must be
+     `--manifest-format 4` (MANIFEST_FORMAT), and the two outputs must be
      identical; guest-bootstrap (LW8) and reboot-inventory-inspect
      (LW13), both outside the release, are each built twice and compared; the
      release's control-plane-recovery is built for the container and must refuse
      `upgrade-check` without a configuration (the offline dry step: the
      subcommand exists in REV and refuses before any database access);
   6. the output tar holds only the expected names (no private key), the two
-     builds are identical file by file (reproducibility: every SHA-256 equal),
+     build results name their own four outputs, the two builds are identical
+     file by file (reproducibility: every SHA-256 equal),
      the manifest names REV, the version, every shipped binary including
      bin/control-plane-recovery, and the control-plane unit and sysusers file
-     keep their pins (UNIT_PINS);
-  7. `vmctl release verify` of build-a with the Mac vmctl and the public key
+     keep their pins (FORMAT4_UNIT_PINS);
+  7. verify-bootstrap-v4.py authenticates the Linux companion without executing
+     it. `shapebox release verify` of build-a with the Mac shapebox and the public key
      passes for VER and refuses a wrong version;
   8. R/release-n-build.json records every hash (archive, manifest, signature,
      companion, public key, every manifest file, guest-bootstrap,
      reboot-inventory-inspect, build.sh,
-     src.pack, the Mac vmctl), the migration list and the step results.
+     src.pack, the Mac shapebox), the migration list and the step results.
 
 The D.3b/D.3d upgrade-check itself needs the installed database and runs on lab02
 (release_n_lab02_install.py upgrade-check); release_n_migrations.py check-report
@@ -48,9 +49,11 @@ compares its JSON with R/migrations.json.
 
 Subcommands:
   plan   print every command build would run, in order; creates nothing
-  build  run them (needs git, docker and the Mac go1.27.3)
-  check  re-check an existing R (steps 6-8) without docker or network
+  build  run them and emit the exact record to stdout (save separately from R)
+  check  re-check R offline with --record-sha256 from the trusted build stdout
 
+Use a protected absolute TOOLS path and trusted OpenSSL with Ed25519
+pkeyutl -rawin support (the system LibreSSL on Mac lacks this).
 Python 3.9, standard library only; run with `python3 -I`. Exit 0 pass, 2 refused.
 """
 import argparse
@@ -72,11 +75,12 @@ KEY_MODE = 'disposable-lab'
 # container by openssl, used there by release-build and discarded with it (M3 C.1).
 DISPOSABLE_KEY = '/k/release-signing-test.key'
 GO_IMAGE = 'golang:1.27.3'
-# release-build signs manifest format 3 by default since 2026-12-06. Release N is
-# delivered with the M5 release-verify.sh payload, whose pinned bootstrap helper
-# (scripts/release/verify-bootstrap.py) accepts only format 1, so release N stays
-# format 1; check refuses any other format.
-MANIFEST_FORMAT = 1
+MANIFEST_FORMAT = 4
+PRODUCT = 'shapebox'
+SUFFIXES = {'archive': '.tar.gz', 'manifest': '.manifest.json', 'signature': '.manifest.sig', 'companion': '.shapebox'}
+BOOTSTRAP = Path(__file__).resolve().parents[1] / 'release/verify-bootstrap-v4.py'
+BOOTSTRAP_SHA256 = '5244d91cc4ec9e217e85646d88bb3c8ac92c6a14b63507225e68b6e7febd2534'
+MAC_OPENSSL = '/opt/homebrew/opt/openssl@3/bin/openssl'
 GO_VERSION = 'go1.27.3'
 MAC_GO = Path.home() / 'go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/bin/go'
 MEMORY = '2600m'
@@ -84,12 +88,22 @@ MEMORY = '2600m'
 REQUIRED_MERGES = ('f65dd189', '1c12f362', '1ff10d9d', '16124d53', '1b00d1c1', 'f4255907', '04ccf5d5', '81947b8f',
                    'dff229db', 'a4e0b846', '5a6de38d', 'd71a7d09', '6b0a4316', '0b475a81', 'f8fe7706', '35b6afcb',
                    '940dde02', 'ea2af34e', '78a9fc05', '4288d6d4')
-BINARIES = ('bin/control-plane', 'bin/control-plane-recovery', 'bin/guest-agent', 'bin/node-agent', 'bin/vmctl')
-# scripts/lab/m5_lab02_install.py RELEASE_PINS; a different unit or sysusers file stops B.
+BINARIES = ('bin/control-plane', 'bin/control-plane-recovery', 'bin/guest-agent', 'bin/node-agent', 'bin/shapebox')
+# Frozen G3 pins imported by the historical installer tests only.
 UNIT_PINS = {
     'share/systemd/agents-cloud-control-plane.service': '6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696',
     'share/sysusers.d/agents-cloud-control-plane.conf': '648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d',
 }
+# The systemd units match the 13 December R8 manifest. The sysusers example
+# now uses an absolute release path. Its account declaration is unchanged.
+FORMAT4_UNIT_PINS = {
+    'share/systemd/shapebox-control-plane.service': 'aaa550d4c55c72803d6472f0a5f3ed47034e493be496eebe6434869a7f8955a3',
+    'share/systemd/shapebox-control-plane-backup.service': '4e3d601a6ac032833724a9e946f05225356e2e50b64b5a2a171f43ebff9e849b',
+    'share/systemd/shapebox-control-plane-backup.timer': '31beb321e703d654fca47293dde2fc0078ac88d33a6ea90d080d027880fc5714',
+    'share/sysusers.d/shapebox-control-plane.conf': 'ff03752b084d2429d50d6370b0df5f37000b6c2920e10a0e580f160a96d7d124',
+}
+RELEASE_FILES = (set(BINARIES) | set(FORMAT4_UNIT_PINS) | {'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES'}
+                 | {'sbom/' + Path(binary).name + '.spdx.json' for binary in BINARIES})
 UPGRADE_CHECK_REFUSAL = 'control-plane-recovery: invalid control-plane configuration'
 WRONG_VERSION = 'v0.0.0-lab+m5.00000000'
 REV_RE = re.compile(r'^[0-9a-f]{40}$')
@@ -98,30 +112,42 @@ SHA_RE = re.compile(r'^[0-9a-f]{64}$')
 
 BUILD_SH = r'''set -eu
 umask 077
-export GOPATH=/root/go GOTOOLCHAIN=local
-git init -q /src && cd /src
-git index-pack --stdin >/dev/null
-echo "$REV" > .git/shallow
-git update-ref refs/heads/release "$REV" && git symbolic-ref HEAD refs/heads/release && git reset -q --hard
-test "$(git rev-parse HEAD)" = "$REV" && test -z "$(git status --porcelain --ignored)"
-mkdir -m 0700 /k /out
+export GOTOOLCHAIN=local
+unset GOPATH
+cat > /tmp/src.pack
+mkdir -m 0700 /out
 openssl genpkey -algorithm ed25519 -out @KEY@
 openssl pkey -in @KEY@ -pubout -out /out/release-signing-test.pub.pem
-CGO_ENABLED=0 go build -mod=readonly -trimpath -o /k/release-build ./cmd/release-build
 for b in a b; do
-  /k/release-build --repository /src --output /out/build-$b --version "$VER" \
-    --signing-key-file @KEY@ --go /usr/local/go/bin/go --manifest-format 1 > /out/build-$b.result.json
+  # release-build sanitizes Go settings. Give each checkout a fresh build cache,
+  # with the read-only module volume at the default path under its own HOME.
+  export HOME=/home/$b
+  mkdir -p "$HOME/go/pkg"
+  ln -s /root/go/pkg/mod "$HOME/go/pkg/mod"
+  git init -q /src-$b
+  cd /src-$b
+  git index-pack --stdin </tmp/src.pack >/dev/null
+  echo "$REV" > .git/shallow
+  git update-ref refs/heads/release "$REV"
+  git symbolic-ref HEAD refs/heads/release
+  git reset -q --hard
+  test "$(git rev-parse HEAD)" = "$REV"
+  test -z "$(git status --porcelain --ignored)"
+  CGO_ENABLED=0 go build -mod=readonly -trimpath -o /tmp/release-build-$b ./cmd/release-build
+  /tmp/release-build-$b --repository /src-$b --output /out/build-$b --version "$VER" \
+    --signing-key-file @KEY@ --go /usr/local/go/bin/go --manifest-format 4 > /out/build-$b.result.json
+  for t in guest-bootstrap reboot-inventory-inspect; do
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o /tmp/$t-$b ./cmd/$t
+  done
+  test -z "$(git status --porcelain --ignored)"
 done
 diff -r /out/build-a /out/build-b >&2
 for t in guest-bootstrap reboot-inventory-inspect; do
-  for b in a b; do
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o /k/$t-$b ./cmd/$t
-  done
-  cmp /k/$t-a /k/$t-b
-  cp /k/$t-a /out/$t
+  cmp /tmp/$t-a /tmp/$t-b
+  cp /tmp/$t-a /out/$t
 done
-CGO_ENABLED=0 go build -mod=readonly -trimpath -o /k/control-plane-recovery ./cmd/control-plane-recovery
-if /k/control-plane-recovery upgrade-check --config /nonexistent/server.json >/dev/null 2>/k/upgrade-check.err; then exit 1; fi
+CGO_ENABLED=0 go build -mod=readonly -trimpath -o /tmp/control-plane-recovery ./cmd/control-plane-recovery
+if /tmp/control-plane-recovery upgrade-check --config /nonexistent/server.json >/dev/null 2>/k/upgrade-check.err; then exit 1; fi
 cp /k/upgrade-check.err /out/upgrade-check-dry.txt
 test -z "$(git status --porcelain --ignored)"
 go version >&2
@@ -157,9 +183,9 @@ def check_key(mode, key_file):
 
 
 class Config:
-    def __init__(self, checkout, rev, day, tools, key_mode, key_file=None, mac_go=None, docker='docker'):
-        require(REV_RE.match(rev or ''), 'REV must be 40 lowercase hex')
-        require(DAY_RE.match(day or ''), 'DAY must be YYYYMMDD')
+    def __init__(self, checkout, rev, day, tools, key_mode, key_file=None, mac_go=None, docker='docker', openssl=MAC_OPENSSL):
+        require(REV_RE.fullmatch(rev or ''), 'REV must be 40 lowercase hex')
+        require(DAY_RE.fullmatch(day or ''), 'DAY must be YYYYMMDD')
         self.key = check_key(key_mode, key_file)
         self.checkout = Path(checkout).resolve()
         self.tools = Path(tools)
@@ -168,10 +194,11 @@ class Config:
         self.version = 'v0.0.0-lab+m5.' + self.rev8
         self.release = self.tools / ('release-n-%s-%s' % (self.rev8, day))
         self.src = self.release / 'src'
-        self.module_volume = 'release-n-%s-gomod' % self.rev8
         self.mac_go = Path(mac_go) if mac_go else MAC_GO
         self.docker = docker
-        self.base = 'agents-cloud-%s-linux-amd64' % self.version
+        require(os.path.isabs(openssl), 'trusted OpenSSL path must be absolute')
+        self.openssl = openssl
+        self.base = '%s-%s-linux-amd64' % (PRODUCT, self.version)
 
 
 class Runner:
@@ -210,7 +237,7 @@ class Runner:
 
 def go_env():
     env = {k: v for k, v in os.environ.items() if not k.startswith('GO')}
-    env.update(CGO_ENABLED='0', GOOS='darwin', GOARCH='arm64', GOTOOLCHAIN='local', GOFLAGS='-mod=readonly')
+    env.update(GOWORK='off', GOENV='off', CGO_ENABLED='0', GOOS='darwin', GOARCH='arm64', GOTOOLCHAIN='local', GOFLAGS='-mod=readonly')
     return env
 
 
@@ -238,33 +265,35 @@ def prepare_source(cfg, run):
     return listing
 
 
-def mac_vmctl(cfg, run):
-    """Step 4: the Mac vmctl, built twice and identical, naming REV unmodified."""
+def mac_shapebox(cfg, run):
+    """Step 4: the Mac shapebox, built twice and identical, naming REV unmodified."""
     tools = cfg.release / 'tools'
     env = go_env()
-    for name in ('vmctl-darwin', 'vmctl-darwin-2'):
-        run(cfg.mac_go, 'build', '-trimpath', '-o', tools / name, './cmd/vmctl', cwd=cfg.src, env=env)
-    run('cmp', tools / 'vmctl-darwin', tools / 'vmctl-darwin-2')
-    info = run(cfg.mac_go, 'version', '-m', tools / 'vmctl-darwin', env=env).stdout
+    for name in ('shapebox-darwin', 'shapebox-darwin-2'):
+        run(cfg.mac_go, 'build', '-trimpath', '-o', tools / name, './cmd/shapebox', cwd=cfg.src, env=env)
+    run('cmp', tools / 'shapebox-darwin', tools / 'shapebox-darwin-2')
+    info = run(cfg.mac_go, 'version', '-m', tools / 'shapebox-darwin', env=env).stdout
     if run.dry_run:
         return None
     require(re.search(r'\bvcs\.revision=%s\b' % cfg.rev, info) and re.search(r'\bvcs\.modified=false\b', info),
-            'Mac vmctl build info does not name REV unmodified')
-    require(re.search(r'\b%s\b' % re.escape(GO_VERSION), info), 'Mac vmctl is not built with ' + GO_VERSION)
-    digest = sha_file(tools / 'vmctl-darwin')
-    require(digest == sha_file(tools / 'vmctl-darwin-2'), 'the two Mac vmctl builds differ')
-    os.unlink(tools / 'vmctl-darwin-2')
+            'Mac shapebox build info does not name REV unmodified')
+    require(info.splitlines()[0].endswith(': ' + GO_VERSION), 'Mac shapebox is not built with ' + GO_VERSION)
+    digest = sha_file(tools / 'shapebox-darwin')
+    require(digest == sha_file(tools / 'shapebox-darwin-2'), 'the two Mac shapebox builds differ')
+    os.unlink(tools / 'shapebox-darwin-2')
     return digest
 
 
 def container_build(cfg, run):
     """Step 5: module volume (network, no key), pack, the network-less signed build."""
     d, r = cfg.docker, cfg.release
-    run(d, 'volume', 'create', cfg.module_volume)
+    # A revision-named volume could silently reuse and then delete a prior run's cache.
+    volume = run(d, 'volume', 'create').stdout.strip() or 'PLAN_MODULE_VOLUME'
+    require(run.dry_run or SHA_RE.fullmatch(volume), 'unexpected module volume name')
     try:
         archive = r / 'src.tar'
         run('git', '-C', cfg.checkout, 'archive', '-o', archive, cfg.rev)
-        run(d, 'run', '-i', '--rm', '--memory', MEMORY, '-v', '%s:/root/go/pkg/mod' % cfg.module_volume, GO_IMAGE, 'sh', '-euc',
+        run(d, 'run', '-i', '--rm', '--memory', MEMORY, '-v', '%s:/root/go/pkg/mod' % volume, GO_IMAGE, 'sh', '-euc',
             'export GOPATH=/root/go GOTOOLCHAIN=local GOFLAGS=-mod=readonly; mkdir /m && cd /m && tar -xf - && '
             'go mod download && go list -deps ./cmd/... >/dev/null && go mod verify', stdin=archive)
         if not run.dry_run:
@@ -273,13 +302,14 @@ def container_build(cfg, run):
         run('git', '-C', cfg.checkout, 'rev-list', '--objects', '--no-walk', cfg.rev, stdout=objects)
         run('git', '-C', cfg.checkout, 'pack-objects', '--stdout', '-q', stdin=objects, stdout=r / 'src.pack')
         write_new(r / 'build.sh', BUILD_SH, dry_run=run.dry_run)
-        run(d, 'run', '-i', '--rm', '--network', 'none', '--memory', MEMORY, '-e', 'REV=' + cfg.rev, '-e', 'VER=' + cfg.version,
-            '-v', '%s:/root/go/pkg/mod:ro' % cfg.module_volume, GO_IMAGE, 'sh', '-c', BUILD_SH,
+        run(d, 'run', '-i', '--rm', '--network', 'none', '--memory', MEMORY, '--cpus', '2',
+            '--tmpfs', '/k:rw,noexec,nosuid,nodev,mode=0700,size=1m', '-e', 'REV=' + cfg.rev, '-e', 'VER=' + cfg.version,
+            '-v', '%s:/root/go/pkg/mod:ro' % volume, GO_IMAGE, 'sh', '-c', BUILD_SH,
             stdin=r / 'src.pack', stdout=r / 'out.tar')
     finally:
-        run(d, 'volume', 'rm', cfg.module_volume, check=False)
+        run(d, 'volume', 'rm', volume)
     if not run.dry_run:
-        extract(r)
+        extract(cfg)
     require(run('git', '-C', cfg.src, 'status', '--porcelain', '--ignored').stdout == '', 'release worktree changed during the build')
 
 
@@ -289,22 +319,26 @@ OUT_NAMES = frozenset({'.', './release-signing-test.pub.pem', './guest-bootstrap
                        './build-a', './build-b', './build-a.result.json', './build-b.result.json'})
 
 
-def extract(release):
+def extract(cfg):
     """The tar holds only the expected names (never a private key); extract it into R."""
+    release = cfg.release
     with tarfile.open(release / 'out.tar') as tar:
         members = tar.getmembers()
-        prefixes = ('./build-a/', './build-b/')
+        names = OUT_NAMES | {'./build-%s/%s%s' % (b, cfg.base, suffix) for b in 'ab' for suffix in SUFFIXES.values()}
         for m in members:
-            require(m.name in OUT_NAMES or m.name.startswith(prefixes), 'unexpected output entry: ' + m.name)
-            require(m.isfile() or m.isdir(), 'output entry is not a file or directory: ' + m.name)
-            require('..' not in Path(m.name).parts and not m.name.startswith('/'), 'unsafe output entry: ' + m.name)
-            require(not re.search(r'(^|/)[^/]*\.key$|PRIVATE', m.name), 'private key in the output: ' + m.name)
+            require(m.name in names, 'unexpected output entry: ' + m.name)
+            directory = m.name in ('.', './build-a', './build-b')
+            require(m.isdir() if directory else m.isfile(), 'unexpected output entry type: ' + m.name)
+        require(len(members) == len(names) and {m.name for m in members} == names, 'missing or repeated output entry')
         for m in members:
             if m.isfile():
                 # The whole file, not only its head: a PEM block or the PKCS#8 DER prefix of
                 # an Ed25519 private key anywhere in an output refuses.
                 data = tar.extractfile(m).read()
-                require(b'PRIVATE KEY' not in data and ED25519_PKCS8_PREFIX not in data,
+                # Go crypto code embeds the bare PEM type name in ELF binaries.
+                binary = m.name.endswith('.shapebox') or m.name in ('./guest-bootstrap', './reboot-inventory-inspect')
+                pem = re.search(rb'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----', data) if binary else b'PRIVATE KEY' in data
+                require(not pem and ED25519_PKCS8_PREFIX not in data,
                         'private key material in the output: ' + m.name)
         for m in members:
             if m.name == '.':
@@ -320,12 +354,13 @@ def extract(release):
 
 
 def tree_hashes(directory):
+    require(directory.is_dir() and not directory.is_symlink(), 'missing or linked build directory')
     out = {}
     for root, dirs, files in os.walk(directory):
-        dirs.sort()
+        require(not any((Path(root) / d).is_symlink() for d in dirs), 'linked directory in build output')
         for name in sorted(files):
             path = Path(root) / name
-            require(not path.is_symlink(), 'link in build output: %s' % path)
+            require(path.is_file() and not path.is_symlink(), 'invalid build output: %s' % path)
             out[str(path.relative_to(directory))] = sha_file(path)
     return out
 
@@ -339,28 +374,47 @@ def compare_builds(release):
     return a
 
 
-def check_manifest(cfg, release):
+def check_build_results(cfg):
+    """Match both release-build Result objects to the exact container paths."""
+    for name in ('build-a', 'build-b'):
+        receipt = migrations.load_json(cfg.release / (name + '.result.json'))
+        expected = {field.capitalize(): '/out/%s/%s%s' % (name, cfg.base, suffix)
+                    for field, suffix in SUFFIXES.items()}
+        require(receipt == expected, name + ' result differs from the release output paths')
+
+
+def check_manifest(cfg, hashes):
     base = cfg.base
-    path = release / 'build-a' / (base + '.manifest.json')
+    directory = cfg.release / 'build-a'
+    path = directory / (base + '.manifest.json')
     require(path.is_file(), 'manifest missing: ' + path.name)
     manifest = json.loads(path.read_text())
     require(isinstance(manifest, dict) and isinstance(manifest.get('files'), list), 'manifest layout differs; report the raw keys')
     require(manifest.get('source_commit') == cfg.rev, 'manifest source_commit is not REV')
     require(manifest.get('version') == cfg.version, 'manifest version is not ' + cfg.version)
     require(type(manifest.get('format')) is int and manifest['format'] == MANIFEST_FORMAT,
-            'manifest format is not %d (the pinned bootstrap helper accepts only format 1)' % MANIFEST_FORMAT)
+            'manifest format is not %d' % MANIFEST_FORMAT)
+    require(manifest.get('product') == PRODUCT, 'manifest product is not ' + PRODUCT)
+    require(manifest.get('go_version') == GO_VERSION, 'manifest toolchain is not ' + GO_VERSION)
+    require((manifest.get('os'), manifest.get('arch')) == ('linux', 'amd64'), 'manifest target is not linux/amd64')
+    require(isinstance(manifest.get('key_id'), str) and SHA_RE.fullmatch(manifest['key_id']), 'invalid key ID')
     files = {}
     for f in manifest['files']:
-        require(isinstance(f, dict) and isinstance(f.get('path'), str) and SHA_RE.match(f.get('sha256') or ''), 'manifest file entry malformed')
+        require(isinstance(f, dict) and isinstance(f.get('path'), str) and isinstance(f.get('sha256'), str)
+                and SHA_RE.fullmatch(f['sha256']), 'manifest file entry malformed')
         require(f['path'] not in files, 'manifest repeats ' + f['path'])
+        require(f.get('mode') == (0o755 if f['path'] in BINARIES else 0o644), 'unexpected mode for ' + f['path'])
         files[f['path']] = f['sha256']
-    missing = [b for b in BINARIES if b not in files]
+    missing = sorted(RELEASE_FILES - files.keys())
     require(not missing, 'manifest lacks ' + ','.join(missing))
-    for name, pin in UNIT_PINS.items():
+    require(files.keys() == RELEASE_FILES, 'unexpected manifest entries')
+    for name, pin in FORMAT4_UNIT_PINS.items():
         require(files.get(name) == pin, '%s differs from its pin; stop B (tool and teardown assumptions need review)' % name)
     archive = manifest.get('archive')
-    require(isinstance(archive, dict) and archive.get('sha256') == sha_file(release / 'build-a' / (base + '.tar.gz')),
-            'manifest archive hash differs from the archive')
+    name = base + '.tar.gz'
+    require(archive == {'name': name, 'size': (directory / name).stat().st_size, 'sha256': hashes['archive']},
+            'manifest archive name, size or digest differs from the archive')
+    require(hashes['companion'] == files['bin/shapebox'], 'companion differs from the manifest bin/shapebox')
     return manifest, files
 
 
@@ -370,52 +424,82 @@ def check_upgrade_dry(release):
     return text
 
 
-def release_verify(cfg, run, vmctl):
+def release_verify(cfg, run, shapebox, manifest=None):
     b = cfg.release / 'build-a'
     args = ['--manifest', b / (cfg.base + '.manifest.json'), '--signature', b / (cfg.base + '.manifest.sig'),
-            '--archive', b / (cfg.base + '.tar.gz'), '--trusted-key', cfg.release / 'release-signing-test.pub.pem',
-            '--os', 'linux', '--arch', 'amd64']
-    good = run(vmctl, 'release', 'verify', *args, '--version', cfg.version)
-    bad = run(vmctl, 'release', 'verify', *args, '--version', WRONG_VERSION, check=False)
+            '--trusted-key', cfg.release / 'release-signing-test.pub.pem']
+    companion = b / (cfg.base + '.shapebox')
+    require(sha_file(BOOTSTRAP) == BOOTSTRAP_SHA256, 'bootstrap verifier differs from its pin')
+    bootstrap = run(sys.executable, '-I', '-B', BOOTSTRAP, '--openssl', cfg.openssl, *args,
+                    '--companion', companion, '--version', cfg.version)
+    if not run.dry_run:
+        require(json.loads(bootstrap.stdout) == {'verified': True, 'executed': False, 'companion': str(companion),
+                'version': cfg.version, 'format': MANIFEST_FORMAT, 'size': companion.stat().st_size,
+                'sha256': sha_file(companion)}, 'bootstrap receipt differs from the companion')
+    args += ['--archive', b / (cfg.base + '.tar.gz'), '--os', 'linux', '--arch', 'amd64']
+    good = run(shapebox, 'release', 'verify', *args, '--version', cfg.version)
+    bad = run(shapebox, 'release', 'verify', *args, '--version', WRONG_VERSION, check=False)
     if run.dry_run:
         return None
-    require(bad.returncode != 0, 'release verify accepted a wrong version')
+    require(bad.returncode == 1 and 'release verify failed: invalid release artifact' in bad.stderr,
+            'release verify did not refuse a wrong version as expected')
     receipt = json.loads(good.stdout)
-    manifest = receipt.get('manifest') or {}
-    require(receipt.get('operation') == 'verify' and manifest.get('source_commit') == cfg.rev and manifest.get('version') == cfg.version,
-            'release verify receipt does not name REV and VER')
-    return {'verified': True, 'wrong_version_refused': True, 'receipt_sha256': hashlib.sha256(good.stdout.encode()).hexdigest()}
+    require(receipt == {'operation': 'verify', 'manifest': manifest}, 'release verify receipt differs from the manifest')
+    return {'verified': True, 'wrong_version_refused': True, 'bootstrap_sha256': BOOTSTRAP_SHA256,
+            'receipt_sha256': hashlib.sha256(good.stdout.encode()).hexdigest()}
 
 
-def check_release(cfg, run, vmctl, mac_vmctl_sha=None, listing=None):
-    """Steps 6-8 on an extracted R."""
+def check_release(cfg, run, record_sha256):
+    """Authenticate the original pins before running any verifier from R."""
+    require(SHA_RE.fullmatch(record_sha256 or ''), 'check requires --record-sha256 (64 lowercase hex)')
+    path = cfg.release / 'release-n-build.json'
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size <= migrations.MAX_REPORT_BYTES,
+            'invalid build record file')
+    # Parse the very bytes checked against the independently retained digest.
+    data = path.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == record_sha256, 'build record differs from --record-sha256')
+    previous = json.loads(data)
+    require(isinstance(previous, dict), 'invalid prior build record')
+    require(previous.get('public_key_sha256') == sha_file(cfg.release / 'release-signing-test.pub.pem'),
+            'disposable public key differs from build record')
+    out = verify_outputs(cfg, run, previous.get('mac_shapebox_sha256'), None)
+    require(out == previous, 'release differs from build record')
+    return out
+
+
+def verify_outputs(cfg, run, mac_shapebox_sha, listing):
+    """Steps 6-8 using the Mac verifier digest from the build or the pinned record."""
     r = cfg.release
+    shapebox = r / 'tools' / 'shapebox-darwin'
     if run.dry_run:
-        release_verify(cfg, run, vmctl)
+        release_verify(cfg, run, shapebox)
         return None
-    require(Path(vmctl).is_file(), 'Mac vmctl missing: %s' % vmctl)
+    require(shapebox.is_file() and not shapebox.is_symlink(), 'Mac shapebox missing: %s' % shapebox)
+    require(mac_shapebox_sha == sha_file(shapebox), 'Mac shapebox differs from build digest')
+    check_build_results(cfg)
     builds = compare_builds(r)
-    manifest, files = check_manifest(cfg, r)
+    require(set(builds) == {cfg.base + suffix for suffix in SUFFIXES.values()}, 'unexpected release output names')
+    hashes = {name: builds[cfg.base + suffix] for name, suffix in SUFFIXES.items()}
+    manifest, files = check_manifest(cfg, hashes)
     upgrade = check_upgrade_dry(r)
-    verify = release_verify(cfg, run, vmctl)
+    verify = release_verify(cfg, run, shapebox, manifest)
     if listing is None:
-        listing = json.loads((r / 'migrations.json').read_text())
-    base = cfg.base
+        listing = migrations.record(migrations.load_list(r / 'migrations.json'), cfg.rev)
+        require(listing == migrations.load_json(r / 'migrations.json'), 'migration list differs from REV')
     out = {'rev': cfg.rev, 'version': cfg.version, 'key_mode': KEY_MODE, 'signing_key': cfg.key,
+           'product': PRODUCT, 'format': MANIFEST_FORMAT, 'key_id': manifest['key_id'],
+           'os': manifest['os'], 'arch': manifest['arch'], 'archive_name': manifest['archive']['name'],
            'private_key_left_container': False, 'go_version': manifest.get('go_version'),
-           'reproducible': True, 'build_files': builds,
-           'hashes': {name: sha_file(r / 'build-a' / (base + suffix)) for name, suffix in
-                      (('archive', '.tar.gz'), ('manifest', '.manifest.json'), ('signature', '.manifest.sig'), ('companion', '.vmctl'))},
+           'reproducible': True, 'build_files': builds, 'hashes': hashes,
            'public_key_sha256': sha_file(r / 'release-signing-test.pub.pem'),
            'guest_bootstrap_sha256': sha_file(r / 'guest-bootstrap'),
            'reboot_inventory_inspect_sha256': sha_file(r / 'reboot-inventory-inspect'),
            'build_sh_sha256': sha_file(r / 'build.sh'), 'src_pack_sha256': sha_file(r / 'src.pack'),
-           'mac_vmctl_sha256': mac_vmctl_sha or sha_file(r / 'tools' / 'vmctl-darwin'),
+           'mac_shapebox_sha256': mac_shapebox_sha,
            'manifest_files': files, 'unit_pins_kept': True, 'release_verify': verify,
            'upgrade_check_dry': {'refused_without_config': True, 'stderr': upgrade},
            'migrations': {'count': listing['count'], 'last': listing['last'], 'last_name': listing['last_name'],
                           'list_sha256': listing['list_sha256']}}
-    require(out['hashes']['companion'] == files.get('bin/vmctl'), 'companion differs from the manifest bin/vmctl')
     return out
 
 
@@ -427,13 +511,17 @@ def write_new(path, text, dry_run=False):
         out.write(text)
 
 
+def record_text(out):
+    return json.dumps(out, indent=2, sort_keys=True) + '\n'
+
+
 def build(cfg, run):
     listing = prepare_source(cfg, run)
-    mac = mac_vmctl(cfg, run)
+    mac = mac_shapebox(cfg, run)
     container_build(cfg, run)
-    out = check_release(cfg, run, cfg.release / 'tools' / 'vmctl-darwin', mac, listing)
+    out = verify_outputs(cfg, run, mac, listing)
     if out is not None:
-        write_new(cfg.release / 'release-n-build.json', json.dumps(out, indent=2, sort_keys=True) + '\n')
+        write_new(cfg.release / 'release-n-build.json', record_text(out))
     return out
 
 
@@ -445,23 +533,26 @@ def main(argv=None, runner=None):
     parser.add_argument('--day', required=True, help='YYYYMMDD')
     parser.add_argument('--tools', required=True, help='absolute TOOLS directory')
     parser.add_argument('--key-mode', required=True, help='H-KEY answer, verbatim (only disposable-lab proceeds)')
+    parser.add_argument('--record-sha256', help='check only, SHA-256 of separately retained build stdout')
     parser.add_argument('--signing-key-file', help='optional; must be %s' % DISPOSABLE_KEY)
+    parser.add_argument('--openssl', default=MAC_OPENSSL, help='trusted OpenSSL executable (default: %s)' % MAC_OPENSSL)
     parser.add_argument('--mac-go', help='go1.27.3 darwin/arm64 binary (default: %s)' % MAC_GO)
     args = parser.parse_args(argv)
     try:
-        cfg = Config(args.checkout, args.rev, args.day, args.tools, args.key_mode, args.signing_key_file, args.mac_go)
+        cfg = Config(args.checkout, args.rev, args.day, args.tools, args.key_mode, args.signing_key_file, args.mac_go, openssl=args.openssl)
         run = runner or Runner(dry_run=args.command == 'plan')
         if args.command == 'check':
-            out = check_release(cfg, run, cfg.release / 'tools' / 'vmctl-darwin')
+            out = check_release(cfg, run, args.record_sha256)
         else:
+            require(args.record_sha256 is None, '--record-sha256 is only valid for check')
             out = build(cfg, run)
         if args.command == 'plan':
             out = {'plan': run.commands, 'release_directory': str(cfg.release), 'version': cfg.version,
                    'signing_key': cfg.key, 'build_sh_sha256': hashlib.sha256(BUILD_SH.encode()).hexdigest()}
-    except Refused as error:
+    except (Refused, OSError, ValueError, tarfile.TarError, subprocess.TimeoutExpired) as error:
         print(json.dumps({'refused': str(error), 'command': args.command}), file=sys.stderr)
         return 2
-    print(json.dumps(out, indent=2, sort_keys=True))
+    sys.stdout.write(record_text(out))
     return 0
 
 

@@ -144,13 +144,26 @@ func launchTransitionForTest(t *testing.T, s *Store, ctx context.Context, cert *
 	if err != nil {
 		t.Fatal("launch prepare", err)
 	}
-	ev := c.CheckpointTransition.Evidence
-	p := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: ev.Source.ProvenanceSHA256, TargetProvenanceSHA256: ev.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(ev.Target.Root), CurrentLaneSHA256: c.NodeGeneration, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
-	e := hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: p}
+	e := transitionExecutionForTest(c, q)
 	g, err := s.authorizeTransitionResume(ctx, cert, e)
 	if err != nil {
 		t.Fatal(err)
 	}
+	launched := transitionLaunchResultForTest(c, e, g)
+	if _, _, err = s.completeTransitionResume(ctx, cert, launched); err != nil {
+		t.Fatal("launch completion", err)
+	}
+	return launched, g
+}
+
+func transitionExecutionForTest(c Command, q hostruntime.TransitionResumePreparationRequest) hostruntime.TransitionResumeExecution {
+	ev := c.CheckpointTransition.Evidence
+	p := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: ev.Source.ProvenanceSHA256, TargetProvenanceSHA256: ev.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(ev.Target.Root), CurrentLaneSHA256: c.NodeGeneration, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+	return hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: p}
+}
+
+func transitionLaunchResultForTest(c Command, e hostruntime.TransitionResumeExecution, g executiongrant.Grant) hostruntime.TransitionResumeResult {
+	ev := c.CheckpointTransition.Evidence
 	status := runtimeReport(c, "running", true).Status
 	status.StartedAt = g.Payload.IssuedAt
 	status.ProfileSHA256 = c.CheckpointTransition.ProfileSHA256
@@ -159,11 +172,7 @@ func launchTransitionForTest(t *testing.T, s *Store, ctx context.Context, cert *
 	status.RuntimeProfileSHA256 = shape.SHA256()
 	status.GuestBootID = c.CheckpointTransition.Manifest.Source.GuestBootID
 	status.Evidence.GuestBootID = status.GuestBootID
-	launched := hostruntime.TransitionResumeResult{Version: 1, ExecutionSHA256: e.SHA256(), Command: *c.CheckpointTransition, Status: status, Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: ev.Target.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: time.Now().UTC()}
-	if _, _, err = s.completeTransitionResume(ctx, cert, launched); err != nil {
-		t.Fatal("launch completion", err)
-	}
-	return launched, g
+	return hostruntime.TransitionResumeResult{Version: 1, ExecutionSHA256: e.SHA256(), Command: *c.CheckpointTransition, Status: status, Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: ev.Target.Compatibility.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 2}, CompletedAt: time.Now().UTC()}
 }
 
 // TestNodeMaintenancePlanTransitionStopObservationCleanup drives a helper

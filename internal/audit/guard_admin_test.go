@@ -12,7 +12,7 @@ import (
 )
 
 // adminSites maps every function in adminPackages that authorizes a
-// platform administrator through the package's admin helper to what it
+// platform administrator through admin or a direct flag check to what it
 // records (design §2.2: the registry guard covers "an admin or member
 // authorization helper" as well as operations inserts). The key is the file
 // and the function name. A value is one of:
@@ -31,19 +31,26 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
-	"internal/machines/store.go ConfigureCapacity":                                                 "node.capacity.set",
-	"internal/machines/store.go ConfigureQuota":                                                    "quota.machine.set",
-	"internal/machines/store.go RegisterTemplate":                                                  "template.register",
-	"internal/machines/publication.go ConfigurePublicationQuota":                                   "quota.publication.set",
-	"internal/machines/node_maintenance_mode.go SetNodeMaintenanceMode":                            "node.maintenance.set",
-	"internal/machines/node_maintenance.go NodeMaintenancePlan":                                    "read: the drain and upgrade assessment reads one REPEATABLE READ snapshot",
-	"internal/machines/publication_credential_holders.go GrantPublicationCredentialHolder":         "publication.holder.grant",
-	"internal/machines/publication_credential_holders.go RevokePublicationCredentialHolder":        "publication.holder.revoke",
-	"internal/machines/publication_credential_holders.go MarkPublicationCredentialRotated":         "publication.holder.rotated",
-	"internal/machines/publication_credential_holders.go ListPublicationCredentialHoldersFiltered": "read: the holder list",
-	"internal/machines/publication_collection_reassign.go ReassignPublicationCollection":           "publication.collection.reassign",
-	"internal/machines/reboot_retirement.go RegisterRebootRoot":                                    "reboot.root.register",
-	"internal/machines/reboot_collection.go AdmitRebootCollectionRepair":                           "reboot.collect.repair",
+	"internal/machines/teardown_assignment_read.go readTeardownAssignmentsWithRefresh": "read: read-only audit and assignment preimages under an independent witness review",
+
+	"internal/machines/upgrade_maintenance.go lockUpgradeMaintenance":  "read: locks the administrator, node and capacity for assessment without issuing an upgrade",
+	"internal/nodeteardown/inventory_freshness.go source":              "read: offline witness checks current administrator status before challenging the audit tip, without issuing a command",
+	"internal/machines/teardown_inventory.go teardownEvidence":         "read: REPEATABLE READ owner review cannot use admin's FOR SHARE in a read-only transaction",
+	"internal/nodeteardown/inventory_issuer.go verifyInventoryPreview": "read: offline preview checks independent current authority, without issuing a teardown command",
+
+	"internal/machines/store.go ConfigureCapacity":                                          "node.capacity.set",
+	"internal/machines/store.go ConfigureQuota":                                             "quota.machine.set",
+	"internal/machines/store.go RegisterTemplate":                                           "template.register",
+	"internal/machines/publication.go ConfigurePublicationQuota":                            "quota.publication.set",
+	"internal/machines/node_maintenance_mode.go SetNodeMaintenanceMode":                     "node.maintenance.set",
+	"internal/machines/node_maintenance.go NodeMaintenancePlan":                             "read: the drain and upgrade assessment reads one REPEATABLE READ snapshot",
+	"internal/machines/publication_credential_holders.go GrantPublicationCredentialHolder":  "publication.holder.grant",
+	"internal/machines/publication_credential_holders.go RevokePublicationCredentialHolder": "publication.holder.revoke",
+	"internal/machines/publication_credential_holders.go MarkPublicationCredentialRotated":  "publication.holder.rotated",
+	"internal/machines/publication_credential_holders.go PublicationCredentialHolderPage":   "read: the holder list",
+	"internal/machines/publication_collection_reassign.go ReassignPublicationCollection":    "publication.collection.reassign",
+	"internal/machines/reboot_retirement.go RegisterRebootRoot":                             "reboot.root.register",
+	"internal/machines/reboot_collection.go AdmitRebootCollectionRepair":                    "reboot.collect.repair",
 
 	"internal/machines/checkpoint_transition_preparation.go ApproveCheckpointTransitionPolicy":             "transition_policy.create",
 	"internal/machines/checkpoint_transition_preparation.go RevokeCheckpointTransitionPolicy":              "transition_policy.revoke",
@@ -87,6 +94,7 @@ var adminSites = map[string]string{
 
 	"internal/enrollment/store.go Issue":                                                 "enrollment.ticket.issue",
 	"internal/enrollment/store.go RevokeNode":                                            "node.revoke",
+	"internal/enrollment/ticket_reconciliation.go ReconcileTicket":                       "enrollment.ticket.cancel",
 	"internal/enrollment/ticket_cancellation.go CancelTicket":                            "enrollment.ticket.cancel",
 	"internal/enrollment/artifact_policy.go ApproveArtifacts":                            "artifact_policy.create",
 	"internal/enrollment/artifact_policy.go RevokeArtifactPolicy":                        "artifact_policy.revoke",
@@ -98,9 +106,8 @@ var adminSites = map[string]string{
 	"internal/enrollment/node_pages.go listNodes":                                        "read: the node pages",
 }
 
-// adminPackages are the packages whose admin helper authorizes a platform
-// administrator inside the action's transaction.
-var adminPackages = []string{"internal/machines/", "internal/enrollment/"}
+// adminPackages authorize through admin or directly check administrator status.
+var adminPackages = []string{"internal/machines/", "internal/enrollment/", "internal/nodeteardown/"}
 
 var (
 	adminWriteSQL = regexp.MustCompile(`(?is)\bINSERT\s+INTO\b|\bUPDATE\s+[a-z_."]+\s+SET\b|\bDELETE\s+FROM\b|\bTRUNCATE\b`)
@@ -110,7 +117,7 @@ var (
 // adminFunc is one function of an admin package, as the guard sees it.
 type adminFunc struct {
 	file     string
-	admin    bool            // calls the admin helper
+	admin    bool            // calls admin or directly checks the flag
 	actor    bool            // has a parameter named actor
 	literals map[string]bool // dotted string literals (candidate actions)
 	writes   bool            // names SQL that writes
@@ -158,6 +165,13 @@ func adminFuncs(files map[string]string) (map[string][]*adminFunc, error) {
 						a.literals[s] = true
 					}
 					a.writes = a.writes || adminWriteSQL.MatchString(s)
+					// The admin helper's callers are checked individually.
+					// Direct SQL and Go checks must also have their own entry.
+					if fn.Name.Name != "admin" && adminFlag.MatchString(s) {
+						a.admin = true
+					}
+				case *ast.SelectorExpr:
+					a.admin = a.admin || adminFlag.MatchString(x.Sel.Name)
 				case *ast.CallExpr:
 					switch c := x.Fun.(type) {
 					case *ast.Ident:
@@ -306,6 +320,9 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 	for _, c := range []struct {
 		name, src, entry, want string
 	}{
+		{"direct SQL mutation", "func (s *Store) Plan() { query(`SELECT platform_admin FROM auth_users`); exec(`DELETE FROM owners`) }", "read: a preview", "names SQL that writes"},
+		{"direct Go mutation", "func (s *Store) Plan() { if current.PlatformAdmin { exec(`DELETE FROM owners`) } }", "read: a preview", "names SQL that writes"},
+		{"new flag check in known file", "func (s *Store) Plan() bool { return current.PlatformAdmin }", "", "unaudited administrator path"},
 		{"new mutation", "func (s *Store) Drain(ctx context.Context, actor string) error {\n\tadmin(ctx, tx, actor)\n\ttx.Exec(`UPDATE node_capacities SET maintenance=true`)\n\treturn tx.Commit()\n}\n", "", "unaudited administrator path"},
 		{"read that writes", "func (s *Store) Plan(ctx context.Context, actor string) error {\n\tadmin(ctx, tx, actor)\n\treturn write(ctx)\n}\nfunc write(ctx context.Context) error { return exec(`INSERT INTO x(a) VALUES(1)`) }\n", "read: a plan", "names SQL that writes"},
 		{"read that writes itself", "func (s *Store) Plan(ctx context.Context, actor string) error {\n\tadmin(ctx, tx, actor)\n\treturn exec(`DELETE FROM x WHERE a=1`)\n}\n", "read: a plan", "names SQL that writes"},
@@ -353,6 +370,12 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/machines/teardown_assignment_read.go": "read-only assignment history, covered by adminSites",
+
+	"internal/nodeteardown/inventory_freshness.go": "offline witness review only, covered by adminSites",
+	"internal/machines/teardown_inventory.go":      "read-only owner review, covered by adminSites",
+	"internal/nodeteardown/inventory_issuer.go":    "offline preview only, covered by adminSites",
+
 	"internal/machines/store.go":            "admin, covered by adminSites",
 	"internal/enrollment/store.go":          "admin, covered by adminSites",
 	"internal/auth/provisioning.go":         "lockProvisionAdmin, every provisioning change is recorded; the flag of a disabled or listed user is read",
@@ -367,8 +390,10 @@ var adminFlagFiles = map[string]string{
 	"internal/httpapi/assets.go":            "the browser shows administrator controls; the server authorizes",
 	"internal/userclient/client.go":         "the CLI decodes the session's flag",
 	"internal/machines/audit_operator.go":   "marks an operator event as an administrator's",
+	"internal/audit/actions.go":             "validates the upgrade event's platform_admin evidence only",
 	"internal/audit/audit.go":               "the event's platform_admin column",
 	"internal/audit/canonical.go":           "the event's platform_admin column",
+	"internal/audit/enrollment.go":          "checks the original event's platform_admin column after enrollment.admin authorizes reconciliation",
 	"internal/audit/record.go":              "the event's platform_admin column",
 	"internal/audit/verify.go":              "the event's platform_admin column",
 	"internal/audit/schema.go":              "the event's platform_admin column (the insert statement)",

@@ -23,9 +23,10 @@ cfg=$1
 max=${2:-5400}
 [[ $max =~ ^[0-9]{1,5}$ ]] && [ "$max" -ge 1 ] && [ "$max" -le 14400 ] || die "max-seconds must be 1..14400"
 out=$("$PY" -I "$here/operator_config.py" --helper gate "$cfg") || exit 2
-LOG_DIR="" allow="" mode="" readings="" interval="" floor=""
+profile="" LOG_DIR="" allow="" mode="" readings="" interval="" floor=""
 while IFS='=' read -r key value; do
   case $key in
+    COLIMA_PROFILE) profile=$value ;;
     LOG_DIR) LOG_DIR=$value ;;
     GATE_ALLOW_CONTAINERS) allow=$value ;;
     GATE_MODE) mode=$value ;;
@@ -36,6 +37,12 @@ while IFS='=' read -r key value; do
 done <<EOF
 $out
 EOF
+colima_ssh=(colima ssh)
+if [ -n "$profile" ]; then
+  unset DOCKER_HOST
+  export DOCKER_CONTEXT="colima-$profile"
+  colima_ssh+=(-p "$profile")
+fi
 [ -n "$LOG_DIR" ] && [ -n "$mode" ] && [ -n "$readings" ] && [ -n "$interval" ] && [ -n "$floor" ] || die "config values missing"
 umask 077
 log=$LOG_DIR/gate.log
@@ -57,7 +64,7 @@ while [ "$(date +%s)" -lt "$end" ]; do
   # The engine that runs the executor: its name is the VM hostname, MemTotal in bytes.
   if ! engine=$(docker info --format 'docker {{.Name}} {{.MemTotal}}'); then
     engine="" verdict="fail reason=docker_info_failed" vrc=1
-  elif raw=$(colima ssh -- cat /proc/sys/kernel/hostname /proc/meminfo /proc/pressure/memory); then
+  elif raw=$("${colima_ssh[@]}" -- cat /proc/sys/kernel/hostname /proc/meminfo /proc/pressure/memory); then
     verdict=$(printf '%s\n%s\n' "$engine" "$raw" | "$PY" -I "$here/operator_config.py" --helper gate --reading-stdin "$cfg")
     vrc=$?
     [ "$vrc" -eq 2 ] && exit 2

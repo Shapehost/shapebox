@@ -170,7 +170,7 @@ func (s *Store) requestTransitionTerminalRecovery(ctx context.Context, actor, pr
 		if e != nil {
 			return zero, false, e
 		}
-		return out, true, tx.Commit()
+		return confirmedRelease(out, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, false, err
@@ -248,5 +248,5 @@ func (s *Store) requestTransitionTerminalRecovery(ctx context.Context, actor, pr
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, command); err != nil {
 		return zero, false, err
 	}
-	return TransitionTerminalOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-terminal", project, machine, operation))
+	return confirmedRelease(TransitionTerminalOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-terminal", project, machine, operation)))
 }

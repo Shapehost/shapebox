@@ -1,13 +1,16 @@
 # S3 contract suite
 
-The `-tags integration` tests in `internal/snapshotstore` run the retention
-and bucket-protection contracts against a real S3-compatible provider:
+The `-tags integration` tests in `internal/snapshotstore` exercise disk
+restore, retention and bucket protection against an S3-compatible provider.
 
 | Test | File |
 | --- | --- |
 | `TestContractCollectionRetainsSharedChunksOnRealS3`, `TestContractMultipartCleanupOwnedOnlyOnRealS3`, `TestContractSweepCollectsCanceledUploadDebtOnRealS3` | `contract_integration_test.go` |
+| `TestContractPairedDiskRestoreWithoutSourceOnRealS3` | `contract_restore_integration_test.go` |
 | `TestContractCrossProjectObjectsIsolatedOnRealS3` | `contract_crossproject_integration_test.go` |
 | `TestContractResumableCollectionOfLargeTargetOnRealS3`, `TestContractResumableSweepBeyondFormerBoundsOnRealS3` | `contract_scale_integration_test.go` |
+| `TestContractBucketInterruptedCollection` | `contract_interrupted_collection_integration_test.go` |
+| `TestContractBucketVersionedCompressedRollback` | `compressed_rollback_integration_test.go` |
 | `TestContractBucketProtectionReportsProvider`, `TestContractBucketWriterOnVersionedBucket` | `protection_integration_test.go` |
 
 Without `SHAPEBOX_TEST_S3_ENDPOINT` every test skips. A skipped run is not
@@ -99,6 +102,49 @@ The unit tests for parsing, refusals and redaction
 (`TestContractSettings*`, `TestContractCredentials*`,
 `TestRequireDedicatedBucket`) run without any provider.
 
+## Paired disk restore after source removal
+
+Use a disposable contract bucket and the settings above. Run with Go
+1.27.3 for the pinned v2 encoder. The test deliberately overwrites and
+deletes a synthetic data chunk under each run's random prefix.
+
+```sh
+go test -race -tags integration -count=1 -v \
+  -run '^TestContractPairedDiskRestoreWithoutSourceOnRealS3$' ./internal/snapshotstore
+```
+
+Check that both `v1` and `v2` pass. Each case cancels publication after
+each successive acknowledged write, reusing the same publication ID.
+The manifest must remain absent after the first and second chunks. After
+the manifest write the caller still receives no pin. Both disks must already
+verify in storage and a retry must recover the same pin. The offline test
+`TestSDKPublicationInterruptedAfterEachObject` also checks the conditional
+write count against an HTTP fixture.
+
+The source disks are closed and removed before any restore. A new client and a fresh pair of scratch files receive the pinned
+restore. Both lengths and SHA-256 digests must match, including an 8 MiB
+zero extent. The v2 data chunk must use gzip.
+
+With the manifest still pinned and readable, a same-length overwrite must
+produce an integrity error and deletion must produce a missing-object error.
+Each attempt uses a new client and destination. The test discards both
+scratch files on failure, even if the root disk has already been written.
+
+This exercises the publication engine on one machine. Installed recovery
+with an unavailable source host and an independent destination still requires
+the [two-host drill](../runbooks/lw18-two-host-lab.md).
+
+## Compressed rollback on a versioned bucket
+
+`TestContractBucketVersionedCompressedRollback` creates its own disposable
+versioned bucket with the protection suite's administrator credentials.
+It removes the local sources and overwrites one gzip chunk with same-size
+invalid bytes. A new read must fail integrity verification. A delete marker
+then hides the object and the read must report missing data. Removing the
+marker alone must expose the same integrity failure. Only after removing
+the bad version can a fresh client recover both original disk digests under
+the original manifest pin. The fixture removes every version and the bucket.
+
 ## Storage-full contract (SNP-14, opt-in)
 
 `TestContractStorageFullFailsClosedAndRecoversOnRealS3`
@@ -131,3 +177,14 @@ reports completion (so the control plane keeps the reservations), and that the
 same publication identity completes after space is freed. Provider responses and
 recovery delays are logged on lines starting `SNP14`. Results:
 `docs/reports/snp14-object-store-full-2026-12-05.md`.
+
+## Interrupted collection on a versioned bucket
+
+`TestContractBucketInterruptedCollection` uses fresh disposable protection
+buckets and requires the test administrator. It interrupts ordinary
+collection after a chunk deletion and a canceled-upload sweep after marking.
+A new client resumes with the same plan while a replacement version of a
+pinned protector is current. Both cases must refuse without further deletion.
+After the fixture removes that version, the original must become current.
+Retry and replay must leave exactly two delete markers and five retained
+object versions, and the live publication must restore against its pin.

@@ -1,5 +1,3 @@
-import RFB from '/vendor/novnc/core/rfb.js';
-
 // A desktop ticket request is safe to repeat. The control plane answers 503
 // node_relay_reconnecting while the node's relay connection is being replaced
 // (for example certificate rotation), and 503 node_relay_timeout when the
@@ -57,25 +55,48 @@ export class DesktopUI {
  constructor({element,api,project,machine,mode,onDismiss,android=false}) {
   this.el=element;this.api=api;this.mode=mode;this.dead=false;this.busy=false;this.serial=0;
   this.base='/v1/projects/'+encodeURIComponent(project)+'/machines/'+encodeURIComponent(machine)+'/desktops';
-  this.machine=machine;this.frame=null;this.android=android;this.orientation="portrait";this.width=720;this.height=1280;this.rotationBlocked=false;this.rotationPending=false;this.orientationChanging=false;
+  this.project=project;this.machine=machine;this.frame=null;this.android=android;this.orientation="portrait";this.width=720;this.height=1280;this.rotationBlocked=false;this.rotationPending=false;this.orientationChanging=false;
   this.el("desktop-orientation-label").hidden=!android;this.el("desktop-orientation").value="portrait";
   const selection=()=>{this.orientationChange({orientation:this.el("desktop-orientation").value,ready:true},{selection:true}).catch(error=>this.state(error.message));};this.el("desktop-orientation").addEventListener("change",selection);this.listeners=[];this.removeOrientation=()=>this.el("desktop-orientation").removeEventListener("change",selection);
   this.key=crypto.randomUUID();this.id=null;this.listeners=[];this.busyRetries=0;this.retryTimer=null;this.busyRefusedAt=[];
   this.bind('desktop-connect',()=>this.connect());
   this.bind('desktop-disconnect',()=>this.disconnect());
   this.bind('desktop-screenshot',()=>this.screenshot());
-  this.bind('desktop-close',()=>this.close());
+  this.bind('desktop-close',()=>this.close().catch(()=>this.state('Desktop closure was not confirmed. Retry Close access.')));
   this.bind('desktop-dismiss',()=>{this.dispose();onDismiss?.();});
   this.state('Ready. Connect to the desktop.');
  }
  bind(id,fn){const target=this.el(id);const handler=()=>{Promise.resolve().then(fn).catch(()=>{if(!this.dead)this.state('Desktop unavailable. Retry explicitly or dismiss the panel.');});};target.addEventListener('click',handler);this.listeners.push(()=>target.removeEventListener('click',handler));}
  state(message){if(this.dead)return;this.el('desktop-status').textContent=message;this.el('desktop-orientation').disabled=this.busy||this.orientationChanging||this.rotationPending;this.el('desktop-connect').disabled=this.busy||!!this.socket||this.rotationBlocked;this.el('desktop-disconnect').disabled=!this.socket;this.el('desktop-close').disabled=this.busy||!this.id;this.el('desktop-screenshot').disabled=this.busy||!this.socket||!this.frame;}
+ matchesSession(session){
+  const d=session?.discovery;
+  return typeof session?.id==='string'&&/^[a-f0-9]{32}$/.test(session.id)&&d?.version===1&&
+   d.session_id===session.id&&d.project_id===this.project&&d.machine_id===this.machine&&d.mode===this.mode;
+ }
+ admit(session){
+  if(!this.matchesSession(session)||!['pending_discovery','ready'].includes(session.phase)||session.revoked_at!=null)throw Error('Desktop session mismatch');
+  const d=session.discovery,landscape=this.orientation==='landscape';
+  const android=d.policy_id===(landscape?'android-rfb3.8-raw-landscape-v1':'android-rfb3.8-raw-v1');
+  const fixed=!landscape&&!this.android&&d.policy_id==='rfb3.8-raw-v1';
+  if(d.pixel_format!=='rgb888-le32'||!(fixed&&d.width===1280&&d.height===800||
+     android&&d.width===(landscape?1280:720)&&d.height===(landscape?720:1280)))throw Error('Unexpected display policy');
+  // Only a fully validated admission can be reused on the next Connect.
+  this.id=session.id;this.android=android;this.width=d.width;this.height=d.height;
+ }
+ async revoke(id){
+  const reply=await this.api(this.base+'/'+encodeURIComponent(id),'DELETE');
+  if(!this.matchesSession(reply)||reply.id!==id||reply.phase!=='revoked'||typeof reply.revoked_at!=='string'||!Number.isFinite(Date.parse(reply.revoked_at)))throw Error('Desktop closure unconfirmed');
+ }
  async connect({automatic=false}={}){
   if(this.dead||this.busy||this.socket||this.rotationBlocked)return;
   clearTimeout(this.retryTimer);this.retryTimer=null;if(!automatic)this.busyRetries=0;
   this.busy=true;const serial=++this.serial;this.state('Connecting securely…');
   try {
-   if(!this.id){const created=await this.api(this.base,'POST',{key:this.key,mode:this.mode,...(this.orientation==="landscape"?{orientation:"landscape"}:{})});if(this.dead||serial!==this.serial)return;this.id=created.desktop.id;const policy=created.desktop.discovery;this.android=policy?.policy_id==='android-rfb3.8-raw-v1'||policy?.policy_id==='android-rfb3.8-raw-landscape-v1';if(this.android){this.width=policy.width;this.height=policy.height;if(!((this.width===720&&this.height===1280)||(this.width===1280&&this.height===720)))throw Error('Unexpected signed geometry');}}
+   // Load the viewer only on demand, before creating a session or starting
+   // a ticket's short lifetime. The panel may close while modules load.
+   const {default:RFB}=await import('/vendor/novnc/core/rfb.js');
+   if(this.dead||serial!==this.serial)return;
+   if(!this.id){const created=await this.api(this.base,'POST',{key:this.key,mode:this.mode,...(this.orientation==="landscape"?{orientation:"landscape"}:{})});if(this.dead||serial!==this.serial)return;this.admit(created?.desktop);}
    const issued=await issueTicket(()=>this.api(this.base+'/'+encodeURIComponent(this.id)+'/tickets','POST',{}),()=>!this.dead&&serial===this.serial,undefined,()=>this.state('Host connection is renewing. Retrying the same desktop…'));
    if(this.dead||serial!==this.serial)return;
    const url=(location.protocol==='https:'?'wss://':'ws://')+location.host+this.base+'/'+encodeURIComponent(this.id)+'/attach';
@@ -97,7 +118,7 @@ export class DesktopUI {
      const rfb=new RFB(this.el('desktop-screen'),socket,{shared:true});this.rfb=rfb;
      rfb.viewOnly=this.mode==='view';rfb.scaleViewport=true;rfb.resizeSession=false;rfb.clipViewport=false;
      rfb.addEventListener('connect',()=>{if(this.dead||this.socket!==socket)return;clearTimeout(this.timer);this.state(this.mode==='view'?'Connected in view-only mode.':(this.android?'Android control: tap, drag/swipe, Home, Escape, arrows, Enter and Backspace. Use Android applications for literal text input and rotation.':'Connected. Keyboard and pointer control this machine.'));});
-     rfb.addEventListener('completeframe',event=>{if(this.dead||this.socket!==socket||event.detail.width!==this.width||event.detail.height!==this.height)return;const canvas=this.el('desktop-screen').querySelector('canvas');if(!canvas||canvas.width!==this.width||canvas.height!==this.height)return;const copy=document.createElement('canvas');copy.width=this.width;copy.height=this.height;copy.getContext('2d').drawImage(canvas,0,0);this.frame={canvas:copy,session:this.id,serial:this.serial,socket,captured:Date.now()};this.state(this.el('desktop-status').textContent);});
+     rfb.addEventListener('completeframe',event=>{if(this.dead||!this.android||this.socket!==socket||event.detail.width!==this.width||event.detail.height!==this.height)return;const canvas=this.el('desktop-screen').querySelector('canvas');if(!canvas||canvas.width!==this.width||canvas.height!==this.height)return;const copy=document.createElement('canvas');copy.width=this.width;copy.height=this.height;copy.getContext('2d').drawImage(canvas,0,0);this.frame={canvas:copy,session:this.id,serial:this.serial,socket,captured:Date.now()};this.state(this.el('desktop-status').textContent);});
      rfb.addEventListener('disconnect',()=>{if(this.socket!==socket)return;this.rfb=null;this.disconnect();this.closedBy(closed);});
      rfb.addEventListener('credentialsrequired',()=>{if(this.dead||this.socket!==socket)return;this.disconnect();this.state('Unexpected guest authentication. Connection refused.');});
      rfb.addEventListener('securityfailure',()=>{if(this.dead||this.socket!==socket)return;this.disconnect();this.state('Desktop handshake refused.');});
@@ -134,7 +155,7 @@ export class DesktopUI {
   this.orientationChanging=true;this.disconnect();this.busy=true;this.rotationBlocked=true;const serial=this.serial;const old=this.id;
   this.state('Closing previous desktop access before display handoff…');
   try {
-   if(old){try{await this.api(this.base+'/'+encodeURIComponent(old),'DELETE');}catch{this.state('Previous desktop access could not be closed. Close access before reconnecting.');throw Error('Previous desktop access closure unconfirmed');}}
+   if(old){try{await this.revoke(old);}catch{this.state('Previous desktop access could not be closed. Close access before reconnecting.');throw Error('Previous desktop access closure unconfirmed');}}
    if(this.dead||serial!==this.serial)throw Error('Display handoff interrupted');
    this.id=null;this.key=crypto.randomUUID();this.orientation=value.orientation;this.el('desktop-orientation').value=value.orientation;
    this.rotationPending=!value.ready;this.rotationBlocked=this.rotationPending;
@@ -150,7 +171,7 @@ export class DesktopUI {
   if(!blob||this.dead||this.frame!==frame||frame.session!==this.id||frame.serial!==this.serial||frame.socket!==this.socket)return;
   const url=URL.createObjectURL(blob);try{const link=document.createElement('a');link.href=url;link.download='android-'+this.machine+'-'+frame.session+'-'+frame.captured+'.png';link.click();}finally{URL.revokeObjectURL(url);}
  }
- async close(){if(this.dead||this.busy||!this.id)return;this.disconnect();this.busy=true;const serial=this.serial;this.state('Closing desktop access…');try{await this.api(this.base+'/'+encodeURIComponent(this.id),'DELETE');if(!this.dead&&serial===this.serial){this.id=null;this.key=crypto.randomUUID();this.rotationBlocked=this.rotationPending;this.state(this.rotationPending?'Desktop access closed. Resolve the pending rotation before reconnecting.':'Desktop access closed. Connect creates a new session.');}}finally{if(!this.dead&&serial===this.serial){this.busy=false;this.state(this.el('desktop-status').textContent);}}}
+ async close(){if(this.dead||this.busy||!this.id)return;this.disconnect();this.busy=true;this.rotationBlocked=true;const serial=this.serial;this.state('Closing desktop access…');try{await this.revoke(this.id);if(!this.dead&&serial===this.serial){this.id=null;this.key=crypto.randomUUID();this.rotationBlocked=this.rotationPending;this.state(this.rotationPending?'Desktop access closed. Resolve the pending rotation before reconnecting.':'Desktop access closed. Connect creates a new session.');}}finally{if(!this.dead&&serial===this.serial){this.busy=false;this.state(this.el('desktop-status').textContent);}}}
  dispose(){if(this.dead)return;this.removeOrientation?.();this.disconnect();this.dead=true;for(const remove of this.listeners)remove();this.listeners=[];}
 }
 window.AgentsDesktopUI=DesktopUI;

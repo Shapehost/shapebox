@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Disposable real-process TLS enrollment test, only in agents-cloud-m0-01."""
+"""Disposable real-process TLS enrollment test, only on a pinned isolated lab VM."""
 from lab_identity import require_lab
 import argparse
 import hashlib
@@ -23,7 +23,10 @@ import urllib.request
 
 BASE = Path('/opt/agents-cloud-lab')
 BIN = BASE / 'service-split-bin'
-REPORTS = Path('/var/lib/agents-cloud/reports')
+DATA = Path('/var/lib/agents-cloud')
+REPORTS = DATA / 'reports'
+TEST_DATABASE_ENV = 'AGENTS_CLOUD_TEST_DATABASE_URL'
+TEST_DATABASE_PATH = '/agents_cloud_test'
 
 
 def file_stream_enabled(options, *, android=False):
@@ -151,7 +154,7 @@ def validate_generation_metrics(raw):
 
 
 def generation_helper_identity(expected_sha256):
-    pid = int(subprocess.check_output(['systemctl', 'show', 'agents-cloud-helper.service', '--property=MainPID', '--value'], text=True, timeout=5))
+    pid = int(subprocess.check_output(['systemctl', 'show', 'shapebox-helper.service', '--property=MainPID', '--value'], text=True, timeout=5))
     require(pid > 0, 'Generation measurement helper absent')
     proc = Path('/proc') / str(pid)
     def start_ticks():
@@ -160,7 +163,7 @@ def generation_helper_identity(expected_sha256):
     ticks = start_ticks()
     fields = dict(line.split(':', 1) for line in (proc / 'status').read_text().splitlines() if ':' in line)
     require(set(fields['Uid'].split()) == {'0'}, 'Generation measurement helper not root')
-    expected = Path('/opt/agents-cloud-services/releases') / expected_sha256 / 'node-agent'
+    expected = Path('/opt/shapebox-services/releases') / expected_sha256 / 'node-agent'
     require(os.readlink(proc / 'exe') == str(expected), 'Generation measurement helper executable changed')
     digest = hashlib.sha256()
     with (proc / 'exe').open('rb') as executable:
@@ -179,7 +182,7 @@ GENERATION_METRICS_CONNECT = """def connect_metrics(wait_initial):
         client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
         client.settimeout(max(.001,min(10,deadline-time.monotonic())) if wait_initial else 10)
         try:
-            client.connect('/run/agents-cloud-helper/helper.sock')
+            client.connect('/run/shapebox-helper/helper.sock')
             client.settimeout(10)
             return client
         except OSError as error:
@@ -254,7 +257,7 @@ def lab_node_memory_policy():
 
 
 def verify_lab_node_memory(command, plan, unit_pid):
-    leaf=Path('/sys/fs/cgroup/system.slice/agents-cloud-node.service')
+    leaf=Path('/sys/fs/cgroup/system.slice/shapebox-node.service')
     limit=leaf/'memory.max'
     pid=unit_pid()
     require(pid>0,'Memory policy node PID missing')
@@ -264,17 +267,17 @@ def verify_lab_node_memory(command, plan, unit_pid):
     before=identity()
     original=limit.read_text().strip()
     require(original==str(256<<20) and (leaf/'memory.swap.max').read_text().strip()=='0','Effective node memory limits differ')
-    require(Path('/proc/'+str(pid)+'/cgroup').read_text().strip()=='0::/system.slice/agents-cloud-node.service','Node cgroup membership differs')
-    unit=subprocess.check_output(['systemctl','show','agents-cloud-node.service','--property=MemoryMax,MemorySwapMax,ControlGroup'],timeout=10).decode()
-    require(set(unit.strip().splitlines())=={'MemoryMax='+original,'MemorySwapMax=0','ControlGroup=/system.slice/agents-cloud-node.service'},'Systemd memory policy differs')
+    require(Path('/proc/'+str(pid)+'/cgroup').read_text().strip()=='0::/system.slice/shapebox-node.service','Node cgroup membership differs')
+    unit=subprocess.check_output(['systemctl','show','shapebox-node.service','--property=MemoryMax,MemorySwapMax,ControlGroup'],timeout=10).decode()
+    require(set(unit.strip().splitlines())=={'MemoryMax='+original,'MemorySwapMax=0','ControlGroup=/system.slice/shapebox-node.service'},'Systemd memory policy differs')
     try:
         # Raise only this owned leaf limit; never reduce below current usage.
         limit.write_text(str(512<<20))
-        require(command(str(BIN/'vmctl'),'node','service-apply','--plan',str(plan),check=False)!=0,'Replay accepted kernel limit drift')
+        require(command(str(BIN/'shapebox'),'node','service-apply','--plan',str(plan),check=False)!=0,'Replay accepted kernel limit drift')
         require(identity()==before,'Rejected replay restarted the node')
     finally:
         limit.write_text(original)
-    command(str(BIN/'vmctl'),'node','service-apply','--plan',str(plan))
+    command(str(BIN/'shapebox'),'node','service-apply','--plan',str(plan))
     require(identity()==before and limit.read_text().strip()==original,'Memory policy replay did not preserve process and limit')
     return {'completed':True,'mode':'inventory_only_experimental','memory_max_bytes':256<<20,'memory_swap_max_bytes':0,'pid':pid,'start_ticks':before,'replay_preserved_process':True,'kernel_drift_rejected':True,'runtime_capacity_bytes':0,'qualification_capacity_bytes':0,'compressed_v2_qualified':False}
 
@@ -288,9 +291,15 @@ def verify_runtime_children_before_stop(runtime_fixture,result):
 
 def forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,cleanup,context):
     verified=False
+    checkpoint = context.get('applied') and context['options'].managed_checkpoint
+    if checkpoint:
+        require(result.get('passed') is True and not context['terminal_cleanup_failures'] and runtime_fixture is not None,
+                'Checkpoint attempt incomplete; retain for typed recovery')
     if result.get('passed') and runtime_fixture is not None:
-        command('systemctl','stop','agents-cloud-node.service')
+        command('systemctl','stop','shapebox-node.service')
         verify_runtime_children_before_stop(runtime_fixture,result)
+        if checkpoint:
+            verify_checkpoint_cleanup(result, runtime_fixture, context)
         verified=True
     cleanup(context)
     return verified
@@ -535,7 +544,10 @@ def main():
     persistent_runtime_safe=True
     persistent_helper_config=None
     persistent_helper_original=None
-    require_lab()
+    try:
+        require_lab()
+    except (OSError, RuntimeError) as error:
+        raise RuntimeError('Wrong host or user: '+str(error)) from error
     require_lab_storage(Path('/var/lib/agents-cloud'))
     require_lab_storage(REPORTS)
     require_lab_storage(Path('/var/lib/agents-cloud/runs'))
@@ -554,16 +566,12 @@ def main():
         network_config=load_network_config(options.checkpoint_network_config,BIN)
         from qualification_provenance_fixture import verify_binary
         verify_binary(network_config,BIN)
-    dsn = urllib.parse.urlsplit(os.environ['AGENTS_CLOUD_TEST_DATABASE_URL'])
-    require(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost') and
-            dsn.path == '/agents_cloud_test', 'Only isolated disposable database is allowed')
-    owned_paths = [Path('/opt/agents-cloud-services'), Path('/etc/agents-cloud-services'),
-                   Path('/var/lib/agents-cloud/service-agent'), Path('/var/lib/agents-cloud/service-install'), Path('/var/lib/agents-cloud-node')]
-    unit_path = Path('/etc/systemd/system/agents-cloud-node.service')
-    require(not any(p.exists() or p.is_symlink() for p in owned_paths + [unit_path]), 'Installation paths already exist')
-    before_unit = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=LoadState', '--value'],
-                                 capture_output=True, timeout=10)
-    require(before_unit.stdout.strip() == b'not-found', 'Existing node service must not be adopted')
+    dsn, pg = lab_database_environment()
+    owned_paths = [Path('/opt/shapebox-services'), Path('/etc/shapebox-services'),
+                   Path('/var/lib/agents-cloud/service-agent'), Path('/var/lib/agents-cloud/service-install'), Path('/var/lib/shapebox-node')]
+    unit_path = Path('/etc/systemd/system/shapebox-node.service')
+    helper_unit = Path('/etc/systemd/system/shapebox-helper.service')
+    require_empty_installation(owned_paths)
     if options.managed_checkpoint or options.preview_gateway or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
         from desktop_fixture import forwarding_preflight
         forwarding_preflight()
@@ -572,13 +580,7 @@ def main():
     applied = False
     account_created = False
     group_created = False
-    helper_unit = Path('/etc/systemd/system/agents-cloud-helper.service')
-    require(not helper_unit.exists(), 'Existing helper unit must not be adopted')
-    import pwd,grp
-    for lookup,value in [(pwd.getpwnam,'agents-cloud'),(pwd.getpwuid,61002),(grp.getgrnam,'agents-cloud'),(grp.getgrgid,61002)]:
-        try:lookup(value)
-        except KeyError:continue
-        raise RuntimeError('Dedicated lab account identity already exists')
+    import grp
     # Reserve a free loopback port; admission fails if another process takes it.
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
@@ -598,14 +600,10 @@ def main():
     work.mkdir(mode=0o700)
     report.mkdir(mode=0o700)
     schema = 'node_smoke_' + secrets.token_hex(6)
-    pg = os.environ.copy()
-    pg.update(PGHOST=dsn.hostname, PGPORT=str(dsn.port or 5432),
-              PGUSER=urllib.parse.unquote(dsn.username or ''), PGPASSWORD=urllib.parse.unquote(dsn.password or ''),
-              PGDATABASE='agents_cloud_test', PGCONNECT_TIMEOUT='5')
     result = {'id': ident, 'passed': False, 'scope': 'isolated VM installed natural idle and maximum-runtime checkpoint acceptance' if options.idle_wake else 'isolated VM installed desktop runtime and browser acceptance' if options.desktop_candidate else 'isolated VM Linux microVM artifact policy readiness' if options.readiness_policy else 'isolated VM unprivileged agent and root helper services; no Ready qualification',
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'binary_sha256': {name: hashlib.sha256((BIN / name).read_bytes()).hexdigest()
-                                for name in ('control-plane', 'vmctl', 'node-agent')}}
+                                for name in ('control-plane', 'shapebox', 'node-agent')}}
     if network_config is not None:
         from checkpoint_network_config import public_provenance
         result['checkpoint_network_inputs']=public_provenance(network_config)
@@ -669,8 +667,8 @@ def main():
             value=int(subprocess.check_output(['systemctl','show',unit,'--property=MainPID','--value'],text=True,timeout=5))
             require(value>0, 'Owned runtime service is absent')
             return value
-        before_node=owned_pid('agents-cloud-node.service')
-        before_helper=owned_pid('agents-cloud-helper.service')
+        before_node=owned_pid('shapebox-node.service')
+        before_helper=owned_pid('shapebox-helper.service')
         old_pid=process.pid
         attempt={'old_pid':old_pid,'stage':'killing_owned_gateway','completed':False}
         result['gateway_crash_process']=attempt
@@ -682,7 +680,7 @@ def main():
         attempt['new_pid']=process.pid
         require(process.pid!=old_pid and process.poll() is None, 'Gateway replacement identity invalid')
         require(hashlib.sha256((work/'server.json').read_bytes()).digest()==before_config, 'Gateway configuration changed')
-        require(owned_pid('agents-cloud-node.service')==before_node and owned_pid('agents-cloud-helper.service')==before_helper, 'Runtime services restarted during gateway crash')
+        require(owned_pid('shapebox-node.service')==before_node and owned_pid('shapebox-helper.service')==before_helper, 'Runtime services restarted during gateway crash')
         attempt.update(completed=True,stage='replacement_ready')
         return dict(old_pid=old_pid,new_pid=process.pid,old_exit_code=old_exit,
                     old_process_killed=True,replacement_ready=True,same_config=True,
@@ -693,7 +691,7 @@ def main():
         require('node_crash_process' not in result, 'Owned node crash already attempted')
         require(process is not None and process.poll() is None, 'Owned gateway is not live')
         require(hasattr(os,'pidfd_open') and hasattr(signal,'pidfd_send_signal'), 'Exact process signaling unavailable')
-        unit='agents-cloud-node.service'
+        unit='shapebox-node.service'
         properties=('MainPID','FragmentPath','DropInPaths','ActiveState','SubState','Restart','RestartUSec','NRestarts','ExecMainCode','ExecMainStatus')
         def inspect_node():
             output=subprocess.check_output(['systemctl','show',unit,*['--property='+p for p in properties]],text=True,timeout=5)
@@ -703,17 +701,17 @@ def main():
             require(state['ActiveState']=='active' and state['SubState']=='running', 'Owned node is not running')
             require(state['Restart']=='on-failure' and state['RestartUSec']=='10s', 'Owned restart policy differs')
             pid=int(state['MainPID']); require(pid>0,'Owned node PID absent')
-            expected=Path('/opt/agents-cloud-services/releases')/result['binary_sha256']['node-agent']/'node-agent'
+            expected=Path('/opt/shapebox-services/releases')/result['binary_sha256']['node-agent']/'node-agent'
             require(Path('/proc/'+str(pid)+'/exe').resolve()==expected.resolve(), 'Node executable differs from owned release')
             fields=dict(line.split(':',1) for line in Path('/proc/'+str(pid)+'/status').read_text().splitlines() if ':' in line)
             require(set(fields['Uid'].split())=={'61002'} and int(fields['CapEff'].strip(),16)==0,'Node identity or capabilities differ')
             return pid
         before=inspect_node();old_pid=verify_owned(before)
         restarts_before=int(before['NRestarts']);require(restarts_before>=0,'Invalid restart count')
-        helper_before=int(subprocess.check_output(['systemctl','show','agents-cloud-helper.service','--property=MainPID','--value'],text=True,timeout=5))
+        helper_before=int(subprocess.check_output(['systemctl','show','shapebox-helper.service','--property=MainPID','--value'],text=True,timeout=5))
         require(helper_before>0,'Owned helper absent')
         gateway_before=process.pid
-        protected=[work/'server.json',Path('/etc/agents-cloud-services/node.json'),Path('/etc/systemd/system')/unit]
+        protected=[work/'server.json',Path('/etc/shapebox-services/node.json'),Path('/etc/systemd/system')/unit]
         hashes=[hashlib.sha256(p.read_bytes()).digest() for p in protected]
         attempt={'old_pid':old_pid,'stage':'killing_owned_node','completed':False,'restarts_before':restarts_before}
         result['node_crash_process']=attempt
@@ -752,7 +750,7 @@ def main():
         attempt.update(new_pid=new_pid,restarts_after=restarts_after)
         require(restarts_after==restarts_before+1,'Unexpected automatic restart count')
         require(process.poll() is None and process.pid==gateway_before,'Gateway changed during node crash')
-        helper_after=int(subprocess.check_output(['systemctl','show','agents-cloud-helper.service','--property=MainPID','--value'],text=True,timeout=5))
+        helper_after=int(subprocess.check_output(['systemctl','show','shapebox-helper.service','--property=MainPID','--value'],text=True,timeout=5))
         require(helper_after==helper_before,'Helper changed during node crash')
         require([hashlib.sha256(p.read_bytes()).digest() for p in protected]==hashes,'Owned configuration changed')
         attempt.update(completed=True,stage='replacement_ready',new_pid=new_pid,restarts_after=restarts_after)
@@ -766,7 +764,7 @@ def main():
         require(process is not None and process.poll() is None,'Owned gateway unavailable')
         from node_memory_recovery import recover
         attempt=result.setdefault('node_memory_pressure',{})
-        expected=Path('/opt/agents-cloud-services/releases')/result['binary_sha256']['node-agent']/'node-agent'
+        expected=Path('/opt/shapebox-services/releases')/result['binary_sha256']['node-agent']/'node-agent'
         return recover(work=work,expected_node_exe=expected,gateway_pid=process.pid,progress=attempt)
 
     def recover_helper(proofs,progress,deadline):
@@ -775,18 +773,18 @@ def main():
         require(process is not None and process.poll() is None,'Owned gateway is absent')
         from helper_crash_fixture import recover
         result['helper_crash_process']=progress
-        expected=Path('/opt/agents-cloud-services/releases')/result['binary_sha256']['node-agent']/'node-agent'
+        expected=Path('/opt/shapebox-services/releases')/result['binary_sha256']['node-agent']/'node-agent'
         try:
-            return recover(workspace=runtime_fixture.profile['workspace'],proofs=proofs,expected_executable=expected,gateway_pid=process.pid,vmctl=BIN/'vmctl',progress=progress,parent_deadline=deadline)
+            return recover(workspace=runtime_fixture.profile['workspace'],proofs=proofs,expected_executable=expected,gateway_pid=process.pid,vmctl=BIN/'shapebox',progress=progress,parent_deadline=deadline)
         except BaseException:
-            diagnostic=subprocess.run(['journalctl','-u','agents-cloud-helper.service','-n','60','--no-pager','--output=short-iso'],capture_output=True,timeout=10)
+            diagnostic=subprocess.run(['journalctl','-u','shapebox-helper.service','-n','60','--no-pager','--output=short-iso'],capture_output=True,timeout=10)
             progress['helper_failure_journal']=diagnostic.stdout[-16384:].decode(errors='replace')
             raise
 
     def host_process_identity():
         require(process is not None and process.poll() is None,'Owned gateway absent')
         ids=[process.pid]
-        for unit in ('agents-cloud-node.service','agents-cloud-helper.service'):
+        for unit in ('shapebox-node.service','shapebox-helper.service'):
             ids.append(int(subprocess.check_output(['systemctl','show',unit,'--property=MainPID','--value'],text=True,timeout=5)))
         require(all(pid>0 for pid in ids),'Owned host process absent')
         return [(pid,Path('/proc/'+str(pid)+'/stat').read_text().rsplit(') ',1)[1].split()[19]) for pid in ids]
@@ -806,14 +804,14 @@ def main():
             from preview_gateway_fixture import HostsGuard
             hosts_guard=HostsGuard(work,ident)
             hosts_guard.install()
-        command('groupadd','--system','--gid','61002','agents-cloud');group_created=True
-        command('useradd','--system','--uid','61002','--gid','61002','--no-create-home','--home-dir','/nonexistent','--shell','/usr/sbin/nologin','agents-cloud');account_created=True
+        command('groupadd','--system','--gid','61002','shapebox');group_created=True
+        command('useradd','--system','--uid','61002','--gid','61002','--no-create-home','--home-dir','/nonexistent','--shell','/usr/sbin/nologin','shapebox');account_created=True
         sql('CREATE SCHEMA ' + schema)
         created = True
         query = urllib.parse.parse_qs(dsn.query)
         query['search_path'] = [schema]
         private('database.url', urllib.parse.urlunsplit(dsn._replace(query=urllib.parse.urlencode(query, doseq=True))))
-        command(str(BIN / 'vmctl'), 'node-ca-init', '--directory', str(work / 'issuer'))
+        command(str(BIN / 'shapebox'), 'node-ca-init', '--directory', str(work / 'issuer'))
         command('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(work / 'tls-key.pem'),
                 '-out', str(work / 'tls.pem'), '-days', '1', '-subj', '/CN=isolated-node-lab',
                 '-addext', 'subjectAltName=IP:127.0.0.1,DNS:console.control.test,DNS:*.preview.test' if preview_mode else 'subjectAltName=IP:127.0.0.1')
@@ -835,7 +833,7 @@ def main():
             destination_sha=hashlib.sha256(json.dumps(publication_destination,separators=(',',':')).encode()).hexdigest()
             cfg.update(publication_backend_id=publication_destination['id'],publication_backend_sha256=destination_sha,publication_backend_scope='local')
         private('server.json', json.dumps(cfg))
-        command(str(BIN / 'vmctl'), 'bootstrap', '--config', str(work / 'server.json'),
+        command(str(BIN / 'shapebox'), 'bootstrap', '--config', str(work / 'server.json'),
                 '--token-file', str(work / 'bootstrap.token'))
         context = ssl.create_default_context(cafile=str(work / 'tls.pem'))
         jar = http.cookiejar.CookieJar()
@@ -881,13 +879,13 @@ def main():
                     'state_directory': '/var/lib/agents-cloud/service-agent'}
         if options.guest_exec_api:node_cfg['exec_reconciliation']=True
         if options.runtime_reconciliation:node_cfg['runtime_reconciliation']=True
-        if options.auto_qualification:node_cfg.update({'auto_qualification':True,'helper_socket':'/run/agents-cloud-helper/helper.sock'})
+        if options.auto_qualification:node_cfg.update({'auto_qualification':True,'helper_socket':'/run/shapebox-helper/helper.sock'})
         if options.runtime_install_policy:
             reserved=ticket.get('reserved_node_id','')
             require(len(reserved)==32 and all(c in '0123456789abcdef' for c in reserved),'Ticket has no reserved runtime identity')
             require(replay.get('reserved_node_id')==reserved,'Ticket replay changed reserved identity')
             require(request('/v1/nodes')[1].get('nodes')==[],'Ticket reservation created a node')
-            node_cfg.update(expected_node_id=reserved,auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
+            node_cfg.update(expected_node_id=reserved,auto_qualification=True,helper_socket='/run/shapebox-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
         if options.idle_wake:node_cfg['terminal_relay']=True
         if preview_mode:node_cfg['preview_relay']=True
         if android_config or options.desktop_candidate:node_cfg['desktop_relay']=True
@@ -967,21 +965,25 @@ def main():
         if options.managed_forwarding_reboot=='prepare':
             from managed_forwarding_reboot import establish_zero
             forwarding_original=establish_zero(dict(globals(),**locals()))
-        command(str(BIN / 'vmctl'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
+        command(str(BIN / 'shapebox'), 'node', 'service-plan', '--config', str(work / 'installer.json'), '--output', str(work / 'apply-plan.json'))
         plan = json.loads((work / 'apply-plan.json').read_text())
         if options.managed_checkpoint or options.preview_gateway or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
             from desktop_fixture import record_forwarding
             record_forwarding(plan,work)
         # A foreign fixed root must be rejected before recording or applying changes.
-        foreign=Path('/etc/agents-cloud-services');foreign.mkdir(mode=0o700)
+        foreign=Path('/etc/shapebox-services');foreign.mkdir(mode=0o700)
         sentinel=foreign/'foreign';sentinel.write_text('preserve this foreign installation')
         try:
-            require(command(str(BIN/'vmctl'),'node','service-apply','--plan',str(work/'apply-plan.json'),check=False)!=0,'Foreign installation adopted')
+            require(command(str(BIN/'shapebox'),'node','service-apply','--plan',str(work/'apply-plan.json'),check=False)!=0,'Foreign installation adopted')
             require(sentinel.read_text()=='preserve this foreign installation' and not Path('/var/lib/agents-cloud/service-install').exists(),'Foreign refusal mutated state')
             result['foreign_root_preserved_before_apply']=True
         finally:sentinel.unlink();foreign.rmdir()
+        command(str(BIN / 'shapebox'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
+        installation_paths = list(owned_paths)
+        if options.managed_checkpoint:
+            installation_paths.extend([runtime_fixture.root, runtime_fixture.root/'runtime'])
+        installation = installed_identity(plan, installation_paths, unit_path, helper_unit)
         applied = True
-        command(str(BIN / 'vmctl'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
         if runtime_fixture is not None:
             delegated=runtime_fixture.cgroup_root
             deadline=time.monotonic()+10
@@ -993,14 +995,14 @@ def main():
                 controllers=set((path/'cgroup.subtree_control').read_text().split())
                 require({'cpu','memory','pids'}.issubset(controllers),'Delegated controllers missing')
                 observed[name or 'root']=sorted(controllers)
-            control_group=subprocess.check_output(['systemctl','show','agents-cloud-helper.service','--property=ControlGroup','--value'],text=True,timeout=10).strip()
+            control_group=subprocess.check_output(['systemctl','show','shapebox-helper.service','--property=ControlGroup','--value'],text=True,timeout=10).strip()
             require(str(delegated)=='/sys/fs/cgroup'+control_group,'Systemd delegated path mismatch')
             require(not (delegated/'cgroup.procs').read_text().strip(),'Delegated root contains processes')
             result['delegated_cgroups']={'root':str(delegated),'controllers':observed,'control_group':control_group,'harness_root_controller_writes':False}
         result['plan_sha256'] = plan['plan_sha256']
         result['unit_sha256'] = hashlib.sha256(unit_path.read_bytes()).hexdigest()
         def unit_pid():
-            completed = subprocess.run(['systemctl', 'show', 'agents-cloud-node.service', '--property=MainPID', '--value'], capture_output=True, timeout=10)
+            completed = subprocess.run(['systemctl', 'show', 'shapebox-node.service', '--property=MainPID', '--value'], capture_output=True, timeout=10)
             require(completed.returncode == 0, 'Unit PID inspection failed')
             return int(completed.stdout)
         def wait_inventory(sequence):
@@ -1013,7 +1015,7 @@ def main():
             raise RuntimeError('Managed node did not heartbeat')
         wait_inventory(1)
         first_agent_pid = unit_pid()
-        helper_pid=int(subprocess.check_output(['systemctl','show','agents-cloud-helper.service','--property=MainPID','--value'],text=True))
+        helper_pid=int(subprocess.check_output(['systemctl','show','shapebox-helper.service','--property=MainPID','--value'],text=True))
         require(helper_pid>0,'Helper service absent')
         def proc_fields(pid):
             return dict(line.split(':',1) for line in Path('/proc/'+str(pid)+'/status').read_text().splitlines() if ':' in line)
@@ -1031,20 +1033,20 @@ def main():
         def as_agent(*args):
             def demote():os.setgroups([61002]);os.setgid(61002);os.setuid(61002)
             return subprocess.run(args,capture_output=True,timeout=130,preexec_fn=demote,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LANG":"C"})
-        for protected in ['/etc/agents-cloud-services',str(work/'ticket'),'/var/lib/agents-cloud']:
+        for protected in ['/etc/shapebox-services',str(work/'ticket'),'/var/lib/agents-cloud']:
             require(as_agent('/usr/bin/test','-r',protected).returncode!=0,'Agent can read root-only input')
         result['root_inputs_denied']=True
-        installed=Path('/opt/agents-cloud-services/releases')/result['binary_sha256']['node-agent']/'node-agent'
-        doctor=as_agent(str(installed),'doctor','--helper-socket','/run/agents-cloud-helper/helper.sock')
+        installed=Path('/opt/shapebox-services/releases')/result['binary_sha256']['node-agent']/'node-agent'
+        doctor=as_agent(str(installed),'doctor','--helper-socket','/run/shapebox-helper/helper.sock')
         require(doctor.returncode==0,'Dedicated agent cannot authenticate helper')
         def other_uid():os.setgroups([61002]);os.setgid(61002);os.setuid(61003)
-        denied=subprocess.run([str(installed),'doctor','--helper-socket','/run/agents-cloud-helper/helper.sock'],capture_output=True,timeout=10,preexec_fn=other_uid,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LANG":"C"})
+        denied=subprocess.run([str(installed),'doctor','--helper-socket','/run/shapebox-helper/helper.sock'],capture_output=True,timeout=10,preexec_fn=other_uid,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LANG":"C"})
         require(denied.returncode!=0,'Other UID with socket group was accepted')
         result['exact_helper_peer_uid_verified']=True
 
         # Qualification removes its transient interfaces before strict forwarding replay.
-        if options.auto_qualification or options.desktop_candidate:
-            deadline=time.monotonic()+(180 if options.desktop_candidate else 40)
+        if options.auto_qualification or options.desktop_candidate or options.managed_checkpoint:
+            deadline=time.monotonic()+(180 if options.desktop_candidate or options.managed_checkpoint else 40)
             while time.monotonic()<deadline:
                 current=json.loads(Path('/var/lib/agents-cloud/service-agent/identity.json').read_text())
                 if current.get('qualification',{}).get('accepted'):break
@@ -1052,11 +1054,11 @@ def main():
             else:raise RuntimeError('Automatic qualification did not complete')
             result['automatic_qualification']=current['qualification']
         require(first_agent_pid > 0, 'No managed agent PID')
-        command(str(BIN / 'vmctl'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
+        command(str(BIN / 'shapebox'), 'node', 'service-apply', '--plan', str(work / 'apply-plan.json'))
         require(unit_pid() == first_agent_pid, 'Repeated apply restarted healthy node')
         result['repeat_apply_preserved_service_pid'] = first_agent_pid
         if options.node_memory_policy:result['node_memory_policy']=verify_lab_node_memory(command,work/'apply-plan.json',unit_pid)
-        enabled = subprocess.run(['systemctl', 'is-enabled', 'agents-cloud-node.service'], capture_output=True, timeout=10)
+        enabled = subprocess.run(['systemctl', 'is-enabled', 'shapebox-node.service'], capture_output=True, timeout=10)
         require(enabled.stdout.strip() == (b'enabled' if options.managed_forwarding_reboot=='prepare' else b'disabled'), 'Service enablement differs from plan')
         result['enable_policy_preserved'] = True
         if options.runtime_install_policy:
@@ -1084,10 +1086,10 @@ def main():
                 from checkpoint_ack_fixture import ResumeAckLoss
                 result['checkpoint_resume_ack']={}
                 checkpoint_ack_loss=ResumeAckLoss(work/'checkpoint-ack',restart_node,result['checkpoint_resume_ack'])
-            run_linux_product(**({'android_api_policy':split_config['resource_policy']} if android_config and android_config.get('api_only') else {}),android_config=android_config,checkpoint_network_config=network_config,checkpoint_io_reliability=options.checkpoint_io_reliability,checkpoint_io_cycles=options.checkpoint_io_cycles,checkpoint_cold_contained_recovery=options.checkpoint_cold_contained_recovery,checkpoint_integrity_recovery=options.checkpoint_integrity_recovery,checkpoint_cold_lifecycle=options.checkpoint_cold_lifecycle,checkpoint_cold_launch_recovery=options.checkpoint_cold_launch_recovery,checkpoint_cold_disposal=options.checkpoint_cold_disposal,checkpoint_cold_recovery=options.checkpoint_cold_recovery,checkpoint_prelaunch_refusal=options.checkpoint_prelaunch_refusal,checkpoint_dead_resume=options.checkpoint_dead_resume,checkpoint_file_io=options.checkpoint_file_io,preview_idle=options.preview_idle,idle_wake=options.idle_wake,checkpoint_ack_loss=checkpoint_ack_loss,managed_checkpoint=options.managed_checkpoint,work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'vmctl',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],preview_helper=options.preview_helper,preview_gateway=options.preview_gateway,preview_base_origin=preview_base_origin,file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,qualification_provenance_config=split_config if options.checkpoint_network else None,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
+            run_linux_product(**({'android_api_policy':split_config['resource_policy']} if android_config and android_config.get('api_only') else {}),android_config=android_config,checkpoint_network_config=network_config,checkpoint_io_reliability=options.checkpoint_io_reliability,checkpoint_io_cycles=options.checkpoint_io_cycles,checkpoint_cold_contained_recovery=options.checkpoint_cold_contained_recovery,checkpoint_integrity_recovery=options.checkpoint_integrity_recovery,checkpoint_cold_lifecycle=options.checkpoint_cold_lifecycle,checkpoint_cold_launch_recovery=options.checkpoint_cold_launch_recovery,checkpoint_cold_disposal=options.checkpoint_cold_disposal,checkpoint_cold_recovery=options.checkpoint_cold_recovery,checkpoint_prelaunch_refusal=options.checkpoint_prelaunch_refusal,checkpoint_dead_resume=options.checkpoint_dead_resume,checkpoint_file_io=options.checkpoint_file_io,preview_idle=options.preview_idle,idle_wake=options.idle_wake,checkpoint_ack_loss=checkpoint_ack_loss,managed_checkpoint=options.managed_checkpoint,work=work,fixture=runtime_fixture,provenance=candidate_provenance,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),command=command,vmctl=BIN/'shapebox',origin=origin,password=browser_password,ca_file=work/'tls.pem',sql=lambda statement:sql('SET search_path TO '+schema+'; '+statement),progress=result['linux_product_candidate'],preview_helper=options.preview_helper,preview_gateway=options.preview_gateway,preview_base_origin=preview_base_origin,file_stream=options.file_stream,file_stream_faults=options.file_stream_faults,file_stream_retention=options.file_stream_retention,file_stream_replay=options.file_stream_replay,file_stream_integrity=options.file_stream_integrity,**({'retention_node_pid':first_agent_pid,'retention_node_sha256':result['binary_sha256']['node-agent']} if options.file_stream_retention else {}),browser_file_stream=options.browser_file_stream,guest_files_api=options.guest_files_api,guest_pty=options.guest_pty,terminal_relay=options.terminal_relay,browser_terminal=options.browser_terminal,terminal_gateway_crash=options.terminal_gateway_crash,restart_gateway=restart_gateway if options.terminal_gateway_crash else None,terminal_node_crash=options.terminal_node_crash,restart_node=restart_node if options.terminal_node_crash else None,terminal_guest_crash=options.terminal_guest_crash,host_process_identity=host_process_identity if options.terminal_guest_crash else None,helper_crash_recovery=options.helper_crash_recovery,recover_helper=recover_helper if options.helper_crash_recovery else None,graceful_shutdown=options.graceful_shutdown,paired_snapshots=options.paired_snapshots,publication_destination=publication_destination,publication_worker_crash=options.publication_worker_crash,publication_gateway_pid=process.pid if options.publication_worker_crash or options.publication_cancellation or options.publication_import_abort or options.publication_memory_pressure or options.publication_memory_cancel else None,publication_cancellation=options.publication_cancellation,publication_managed_restore=options.publication_managed_restore,publication_import_abort=options.publication_import_abort,after_initial_helper_restart=generation_capture.after_helper_restart if generation_capture else None,preinstalled_runtime=options.runtime_install_policy,node_memory_pressure=pressure_node if options.node_memory_pressure else None,publication_memory_pressure=options.publication_memory_pressure,publication_memory_cancel=options.publication_memory_cancel,qualification_provenance_config=split_config if options.checkpoint_network else None,resource_envelope_config=split_config if options.resource_envelope else None,resource_envelope_gateway_pid=process.pid if options.resource_envelope else None)
             if options.runtime_install_policy:
                 from runtime_install_fixture import installed_configuration_hashes,verify_final_runtime_replay
-                final_expected_pid=verify_final_runtime_replay(unit_pid,lambda:command(str(BIN/'vmctl'),'node','service-apply','--plan',str(work/'apply-plan.json')),first_agent_pid,pressure_pid=result['linux_product_candidate']['prelaunch_refusal']['node_after']['pid'] if options.checkpoint_prelaunch_refusal else result['linux_product_candidate']['dead_resume_recovery']['node_after']['pid'] if options.checkpoint_dead_resume else result['node_crash_process']['new_pid'] if options.checkpoint_resume_ack else result['node_memory_pressure']['new_pid'] if options.node_memory_pressure else None,paired_snapshots=options.paired_snapshots,resource_envelope=options.resource_envelope)
+                final_expected_pid=verify_final_runtime_replay(unit_pid,lambda:command(str(BIN/'shapebox'),'node','service-apply','--plan',str(work/'apply-plan.json')),first_agent_pid,pressure_pid=result['linux_product_candidate']['prelaunch_refusal']['node_after']['pid'] if options.checkpoint_prelaunch_refusal else result['linux_product_candidate']['dead_resume_recovery']['node_after']['pid'] if options.checkpoint_dead_resume else result['node_crash_process']['new_pid'] if options.checkpoint_resume_ack else result['node_memory_pressure']['new_pid'] if options.node_memory_pressure else None,paired_snapshots=options.paired_snapshots,resource_envelope=options.resource_envelope)
                 require(installed_configuration_hashes()==installed_runtime_hashes,'Runtime installation configuration changed')
                 if options.snapshot_publication:
                     require(publication_credential_identity()==installed_credential_identity,'Installed publication credential identity changed')
@@ -1118,7 +1120,7 @@ def main():
         stop()
         launch()
         result['server_restart'] = {'old_pid': first_pid, 'new_pid': process.pid}
-        command('systemctl', 'restart', 'agents-cloud-node.service')
+        command('systemctl', 'restart', 'shapebox-node.service')
         wait_inventory(2)
         result['service_restart'] = {'old_pid': first_agent_pid, 'new_pid': unit_pid()}
         require(unit_pid() != first_agent_pid, 'Service restart did not change PID')
@@ -1142,16 +1144,16 @@ def main():
             original=unit_path.read_text()
             recovery=oneshot_node_unit(original,'qualification-recover')
             require(recovery!=original,'Delegation recovery command replacement failed')
-            command('systemctl','stop','agents-cloud-node.service')
+            command('systemctl','stop','shapebox-node.service')
             try:
                 unit_path.write_text(recovery);command('systemctl','daemon-reload')
-                command('systemctl','reset-failed','agents-cloud-node.service',check=False)
-                command('systemctl','start','agents-cloud-node.service')
+                command('systemctl','reset-failed','shapebox-node.service',check=False)
+                command('systemctl','start','shapebox-node.service')
             finally:
-                command('systemctl','stop','agents-cloud-node.service',check=False)
+                command('systemctl','stop','shapebox-node.service',check=False)
                 unit_path.write_text(original);command('systemctl','daemon-reload')
             require(not json.loads(state_path.read_text()).get('qualification'),'Delegation qualification recovery incomplete')
-            command('systemctl','start','agents-cloud-node.service')
+            command('systemctl','start','shapebox-node.service')
             deadline=time.monotonic()+90
             while time.monotonic()<deadline:
                 current=json.loads(state_path.read_text())
@@ -1164,7 +1166,7 @@ def main():
             require(qualification['key']!=prior.get('key'),'Replacement delegation reused qualification identity')
             require(qualification['generation']!=prior.get('generation'),'Helper restart did not change delegated generation')
             result.setdefault('delegated_generation_recovery',[]).append({'reason':reason,'prior_generation':prior.get('generation'),'generation':qualification['generation'],'fresh_challenge':True})
-            command('systemctl','stop','agents-cloud-node.service')
+            command('systemctl','stop','shapebox-node.service')
             return current
 
         if options.persistent_runtime:
@@ -1173,15 +1175,15 @@ def main():
             pub=subprocess.check_output(['openssl','pkey','-in',str(work/'execution-key.pem'),'-pubout','-outform','DER'])
             require(len(pub)==44,'Unexpected Ed25519 public key encoding')
             private('runtime-trust.json',json.dumps({'node_id':identity['node_id'],'public_key':base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')}))
-            persistent_helper_config=Path('/etc/agents-cloud-services/helper.json')
+            persistent_helper_config=Path('/etc/shapebox-services/helper.json')
             persistent_helper_original=persistent_helper_config.read_bytes()
             helper_cfg=json.loads(persistent_helper_original);helper_cfg['runtime_trust_file']=str(work/'runtime-trust.json')
             if options.managed_forwarding_reboot=='prepare':
                 helper_cfg['runtime_capacity']={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':1536,'disk_mib':1536}
                 helper_cfg['qualification_reserve']={'vcpus':1,'memory_mib':768,'disk_mib':768}
             persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
-            command('systemctl','stop','agents-cloud-node.service')
-            command('systemctl','restart','agents-cloud-helper.service')
+            command('systemctl','stop','shapebox-node.service')
+            command('systemctl','restart','shapebox-helper.service')
             identity=recover_delegated_qualification('runtime trust configuration before admission')
 
         if options.managed_forwarding_reboot=='prepare':
@@ -1201,7 +1203,7 @@ def main():
             require(request(endpoint,approval,admin=True)==(200,policy),'Approval replay changed')
             status,ready=request('/v1/nodes')
             require(status==200 and ready['nodes'][0]['state']=='Ready' and ready['nodes'][0]['readiness_scope']=='linux_microvm','Approved node not Ready')
-            command('systemctl','restart','agents-cloud-node.service')
+            command('systemctl','restart','shapebox-node.service')
             wait_inventory(3)
             status,ready=request('/v1/nodes')
             require(status==200 and ready['nodes'][0]['state']=='Ready','Ready heartbeat failed')
@@ -1237,7 +1239,7 @@ def main():
                 require(request('/v1/node-capacities/'+node_id,capacity,admin=True)[0]==204,'Maintenance clear failed')
                 result['machine_admission']={'template':template,'first':admitted,'second':second,'inventory':listed,'capacity_denied':True,'maintenance_denied':True,'budget_lowering_denied':True,'csrf_required':True}
             if options.command_delivery:
-                command('systemctl','stop','agents-cloud-node.service')
+                command('systemctl','stop','shapebox-node.service')
                 private('delivery-cert.pem',base64.b64decode(identity['certificate_pem']))
                 private('delivery-key.pem',base64.b64decode(identity['key_pem']))
                 delivery_context=ssl.create_default_context(cafile=str(work/'tls.pem'))
@@ -1255,9 +1257,9 @@ def main():
                 def receive_once():
                     try:
                         unit_path.write_text(receive_unit);command('systemctl','daemon-reload')
-                        command('systemctl','start','agents-cloud-node.service')
+                        command('systemctl','start','shapebox-node.service')
                     finally:
-                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                        command('systemctl','stop','shapebox-node.service',check=False)
                         unit_path.write_text(original_unit);command('systemctl','daemon-reload')
                 receive_once()
                 commands=list(inbox.glob('*.command.json'));receipts=list(inbox.glob('*.receipt.json'))
@@ -1286,10 +1288,10 @@ def main():
                     run_unit=oneshot_node_unit(original_unit,'runtime-'+action+' --operation '+operation)
                     try:
                         unit_path.write_text(run_unit);command('systemctl','daemon-reload')
-                        command('systemctl','reset-failed','agents-cloud-node.service',check=False)
-                        command('systemctl','start','agents-cloud-node.service')
+                        command('systemctl','reset-failed','shapebox-node.service',check=False)
+                        command('systemctl','start','shapebox-node.service')
                     finally:
-                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                        command('systemctl','stop','shapebox-node.service',check=False)
                         unit_path.write_text(original_unit);command('systemctl','daemon-reload')
                 operation=first_command['operation_id']
                 runtime_once('start',operation)
@@ -1310,9 +1312,9 @@ def main():
                     reconcile_unit=oneshot_node_unit(original_unit,'runtime-reconcile')
                     try:
                         unit_path.write_text(reconcile_unit);command('systemctl','daemon-reload')
-                        command('systemctl','start','agents-cloud-node.service')
+                        command('systemctl','start','shapebox-node.service')
                     finally:
-                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                        command('systemctl','stop','shapebox-node.service',check=False)
                         unit_path.write_text(original_unit);command('systemctl','daemon-reload')
                     replay_status,replayed_report=request('/v1/nodes/commands/observe',saved_report['report'],opener=delivery_client)
                     require(replay_status==200 and replayed_report['replayed'] and replayed_report['receipt']==old_receipt,'Lost observation acknowledgement changed after restart')
@@ -1336,7 +1338,7 @@ def main():
                 disconnected_unit=oneshot_node_unit(original_unit,'runtime-start --operation '+other['operation_id'])
                 try:
                     unit_path.write_text(disconnected_unit);command('systemctl','daemon-reload')
-                    command('systemctl','start','--no-block','agents-cloud-node.service')
+                    command('systemctl','start','--no-block','shapebox-node.service')
                     deadline=time.monotonic()+20
                     while time.monotonic()<deadline:
                         if (runtime_dir/(other['operation_id']+'.intent.json')).exists():break
@@ -1344,9 +1346,9 @@ def main():
                     else:raise RuntimeError('Persistent start intent not observed')
                     disconnected_before_started=not (runtime_dir/(other['operation_id']+'.started.json')).exists()
                     require(disconnected_before_started,'Startup completed before interruption fixture')
-                    command('systemctl','stop','agents-cloud-node.service')
+                    command('systemctl','stop','shapebox-node.service')
                 finally:
-                    command('systemctl','stop','agents-cloud-node.service',check=False)
+                    command('systemctl','stop','shapebox-node.service',check=False)
                     unit_path.write_text(original_unit);command('systemctl','daemon-reload')
                 deadline=time.monotonic()+45
                 while time.monotonic()<deadline:
@@ -1355,7 +1357,7 @@ def main():
                 else:raise RuntimeError('Client interruption canceled admitted runtime startup')
                 if options.runtime_reconciliation:
                     stop();launch()
-                    command('systemctl','start','agents-cloud-node.service')
+                    command('systemctl','start','shapebox-node.service')
                     wait_inventory(4)
                     deadline=time.monotonic()+20
                     while time.monotonic()<deadline:
@@ -1364,14 +1366,14 @@ def main():
                         if status==200 and by_operation[other['operation_id']]['observed_state']=='running' and by_operation[other['operation_id']]['runtime_current'] and by_operation[operation]['observed_state']=='stopped':break
                         time.sleep(.05)
                     else:raise RuntimeError('Automatic restart reconciliation did not recover live ownership')
-                    command('systemctl','stop','agents-cloud-node.service')
+                    command('systemctl','stop','shapebox-node.service')
                     result['runtime_reconciliation']={'automatic_after_server_and_agent_restart':True,'stopped_history_while_other_runtime_active':True,'running_inventory':reconciled}
                 else:
                     runtime_once('inspect',other['operation_id'])
-                command('systemctl','stop','agents-cloud-helper.service')
+                command('systemctl','stop','shapebox-helper.service')
                 shutdown_status=json.loads((runtime_dir/(other['operation_id']+'.stopped.json')).read_text())
                 require(shutdown_status['state']=='stopped' and shutdown_status['evidence']['cleanup_verified'],'Helper shutdown abandoned child')
-                command('systemctl','start','agents-cloud-helper.service')
+                command('systemctl','start','shapebox-helper.service')
                 runtime_once('inspect',other['operation_id'])
                 runtime_once('start',other['operation_id'])
                 require(not (persistent_cgroup/other['operation_id']).exists(),'Restart adopted or relaunched terminal guest')
@@ -1419,7 +1421,7 @@ def main():
                     require(code==202,'Released capacity cannot be reused')
                     result['machine_deletion']={'deleted':deleted,'inventory':deleted_inventory,'capacity_reused':True,'replacement':replacement,'terminal_start_replay_no_relaunch':True,'lost_completion_ack_recovered':True}
                     if options.lifecycle_controller:
-                        cfg_path=Path('/etc/agents-cloud-services/node.json');original_cfg=cfg_path.read_bytes()
+                        cfg_path=Path('/etc/shapebox-services/node.json');original_cfg=cfg_path.read_bytes()
                         cfg=json.loads(original_cfg);cfg['lifecycle_reconciliation']=True
                         cfg_path.write_text(json.dumps(cfg));cfg_path.chmod(0o600)
                         target=replacement['machine'];target_op=target['operation_id']
@@ -1432,7 +1434,7 @@ def main():
                                 time.sleep(.2)
                             raise RuntimeError('Automatic lifecycle did not reach '+wanted)
                         try:
-                            command('systemctl','start','agents-cloud-node.service')
+                            command('systemctl','start','shapebox-node.service')
                             automatically_running=await_machine('running')
                             target_cgroup=persistent_cgroup/target_op
                             original_pids=(target_cgroup/'cgroup.procs').read_text().split()
@@ -1448,7 +1450,7 @@ def main():
                                 original_boot=json.loads((runtime_dir/(target_op+'.started.json')).read_text())['guest_boot_id']
 
                             code,before_restart=request('/v1/nodes');require(code==200,'Restart baseline unavailable')
-                            command('systemctl','restart','agents-cloud-node.service')
+                            command('systemctl','restart','shapebox-node.service')
                             wait_inventory(before_restart['nodes'][0]['sequence']+1)
                             await_machine('running')
                             require((target_cgroup/'cgroup.procs').read_text().split()==original_pids,'Controller restart duplicated runtime')
@@ -1465,11 +1467,11 @@ def main():
                                 if stop_file.exists() and json.loads(stop_file.read_text()).get('completion'):break
                                 time.sleep(.1)
                             else:raise RuntimeError('Automatic stop completion missing')
-                            command('systemctl','stop','agents-cloud-node.service')
+                            command('systemctl','stop','shapebox-node.service')
                             stop_state=json.loads(stop_file.read_text());original_completion=stop_state.pop('completion')
                             stop_file.write_text(json.dumps(stop_state));stop_file.chmod(0o600);os.chown(stop_file,61002,61002)
                             stop();launch()
-                            command('systemctl','start','agents-cloud-node.service')
+                            command('systemctl','start','shapebox-node.service')
                             deadline=time.monotonic()+15
                             while time.monotonic()<deadline:
                                 if json.loads(stop_file.read_text()).get('completion')==original_completion:break
@@ -1553,7 +1555,7 @@ def main():
                             delete_path=machines_endpoint+'/'+target['id']+'/delete';delete_input={'key':secrets.token_hex(16)}
                             if options.running_delete:
                                 # Persist desired deletion while the actual child is still running.
-                                command('systemctl','stop','agents-cloud-node.service')
+                                command('systemctl','stop','shapebox-node.service')
                                 require(target_cgroup.exists() and retained.exists(),'Running deletion fixture not alive')
                                 require(request(delete_path,delete_input,admin=True,omit_csrf=True)[0]==403,'Running delete bypassed CSRF')
                             code,delete_request=request(delete_path,delete_input,admin=True)
@@ -1565,7 +1567,7 @@ def main():
                                 require(request('/v1/nodes/commands/authorize-delete',{'operation_id':target_op,'command_sha256':current_hash},opener=delivery_client)[0]==409,'Delete authorized before stop proof')
                                 require(request(machines_endpoint+'/'+target['id']+'/start',{'key':secrets.token_hex(16)},admin=True)[0]==409,'Restart overtook pending deletion')
                                 stop();launch()
-                                command('systemctl','start','agents-cloud-node.service')
+                                command('systemctl','start','shapebox-node.service')
                             automatically_deleted=await_machine('deleted')
                             if options.running_delete:
                                 terminal_stop=json.loads((Path('/var/lib/agents-cloud/service-agent/runtime-stops')/(target_op+'.json')).read_text())
@@ -1574,21 +1576,21 @@ def main():
                                 code,terminal_replay=request(delete_path,delete_input,admin=True)
                                 require(code==202 and terminal_replay['replayed'] and terminal_replay['deletion']==delete_request['deletion'],'Completed running delete replay changed')
                                 result['running_delete']={'generation':automatically_deleted['generation'],'stop_completion':terminal_stop['completion'],'deletion':delete_request['deletion'],'replay_stable':True,'delete_authority_blocked_before_stop':True,'restart_blocked_during_delete':True,'controller_restart_recovered':True,'runtime_and_disks_removed':True}
-                            command('systemctl','stop','agents-cloud-node.service')
+                            command('systemctl','stop','shapebox-node.service')
                             require(not retained.exists(),'Automatic deletion retained disks')
                             code,before_restart=request('/v1/nodes');require(code==200,'Deletion restart baseline unavailable')
                             stop();launch()
-                            command('systemctl','start','agents-cloud-node.service')
+                            command('systemctl','start','shapebox-node.service')
                             wait_inventory(before_restart['nodes'][0]['sequence']+1)
                             await_machine('deleted')
-                            command('systemctl','stop','agents-cloud-node.service')
+                            command('systemctl','stop','shapebox-node.service')
                             require(not retained.exists() and not target_cgroup.exists(),'Restart recreated deleted runtime')
                             code,current_nodes=request('/v1/nodes');require(code==200,'Final controller inventory failed')
                             result['lifecycle_controller']={'automatic_running':automatically_running,'automatic_stopped':automatically_stopped,'automatic_deleted':automatically_deleted,'stop_request':stop_request,'delete_request':delete_request,'same_child_after_agent_restart':True,'stopped_disks_retained':True,'deleted_restart_no_relaunch':True,'lost_stop_ack_recovered':True,'final_sequence':current_nodes['nodes'][0]['sequence']}
                             if options.concurrent_runtime:
                                 helper_cfg['runtime_capacity']={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':1536,'disk_mib':3072}
                                 persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
-                                command('systemctl','restart','agents-cloud-helper.service')
+                                command('systemctl','restart','shapebox-helper.service')
                                 recover_delegated_qualification('fleet capacity configuration while empty')
                                 require(request('/v1/node-capacities/'+node_id,{'vcpus':2,'memory_mib':1536,'disk_mib':3072,'maintenance':False},admin=True)[0]==204,'Concurrent capacity failed')
                                 network_spec=dict(spec);network_spec.update(name='lab-networked-linux',network_mode='restricted_ipv4_egress')
@@ -1603,7 +1605,7 @@ def main():
                                     code,item=request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':network_template['template']['id']},admin=True)
                                     require(code==202,'Concurrent network admission failed');pair.append(item['machine'])
                                 require(request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':network_template['template']['id']},admin=True)[0]==409,'Concurrent compute overcommitted')
-                                command('systemctl','start','agents-cloud-node.service')
+                                command('systemctl','start','shapebox-node.service')
                                 for vm in pair:await_machine('running',vm['id'])
                                 roots=Path(runtime_fixture.profile['workspace'])/'fleet'
                                 def fleet_status(vm):return json.loads((roots/vm['operation_id']/'persistent'/(vm['current_operation_id']+'.started.json')).read_text())
@@ -1638,13 +1640,13 @@ def main():
                                     viewer_exec=exec_identity('exec-viewer@example.test')
                                     outsider_exec=exec_identity('exec-outsider@example.test')
                                     exec_user_state=work/'exec-user-state'
-                                    login=subprocess.run([str(BIN/'vmctl'),'user','login','--origin',origin,'--ca-file',str(work/'tls.pem'),'--state-dir',str(exec_user_state),'--email','node-lab@example.test','--password-stdin','--timeout','30s'],input=(browser_password+'\n').encode(),capture_output=True,timeout=35)
+                                    login=subprocess.run([str(BIN/'shapebox'),'user','login','--origin',origin,'--ca-file',str(work/'tls.pem'),'--state-dir',str(exec_user_state),'--email','node-lab@example.test','--password-stdin','--timeout','30s'],input=(browser_password+'\n').encode(),capture_output=True,timeout=35)
                                     require(login.returncode==0,'Exec CLI fixture login failed')
-                                    result['guest_exec_api']=run_guest_exec_api(work=work,vmctl=BIN/'vmctl',origin=origin,ca_file=work/'tls.pem',admin_state_dir=exec_user_state,project_id=project,machines=pair,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),viewer_request=viewer_exec,outsider_request=outsider_exec)
+                                    result['guest_exec_api']=run_guest_exec_api(work=work,vmctl=BIN/'shapebox',origin=origin,ca_file=work/'tls.pem',admin_state_dir=exec_user_state,project_id=project,machines=pair,request=lambda path,body=None,omit_csrf=False:request(path,body,admin=True,omit_csrf=omit_csrf),viewer_request=viewer_exec,outsider_request=outsider_exec)
                                 if options.guest_exec or options.guest_files:
                                     from guest_exec_fixture import run as run_guest_exec
                                     def agent_exec_request(socket, path, body, timeout):
-                                        require(socket == '/run/agents-cloud-helper/helper.sock' and path in ('/v1/linux-runtime/exec','/v1/linux-runtime/file') and len(body) <= 65536, 'Invalid private exec fixture transport')
+                                        require(socket == '/run/shapebox-helper/helper.sock' and path in ('/v1/linux-runtime/exec','/v1/linux-runtime/file') and len(body) <= 65536, 'Invalid private exec fixture transport')
                                         def demote_exec():
                                             os.setgroups([61002]);os.setgid(61002);os.setuid(61002)
                                         response=subprocess.run(['/usr/bin/curl','--silent','--show-error','--max-time',str(timeout),'--unix-socket',socket,'-H','Content-Type: application/json','--data-binary','@-','--write-out','\n%{http_code}','http://localhost'+path],input=body,capture_output=True,timeout=timeout+2,preexec_fn=demote_exec,env={'PATH':'/usr/bin:/bin','LANG':'C'})
@@ -1692,9 +1694,9 @@ def main():
                                 verify_peer()
                                 require(request(machines_endpoint+'/'+first_vm['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Concurrent running delete failed')
                                 await_machine('deleted',first_vm['id']);verify_peer()
-                                code,peer_before=request('/v1/nodes');command('systemctl','restart','agents-cloud-node.service');wait_inventory(peer_before['nodes'][0]['sequence']+1);verify_peer()
+                                code,peer_before=request('/v1/nodes');command('systemctl','restart','shapebox-node.service');wait_inventory(peer_before['nodes'][0]['sequence']+1);verify_peer()
                                 require(request(machines_endpoint+'/'+peer['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Surviving guest delete failed')
-                                await_machine('deleted',peer['id']);command('systemctl','stop','agents-cloud-node.service')
+                                await_machine('deleted',peer['id']);command('systemctl','stop','shapebox-node.service')
                                 for vm in pair:require(not (persistent_cgroup/vm['current_operation_id']).exists(),'Concurrent runtime residue')
                                 code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
                                 result['concurrent_runtime']={'initial_statuses':statuses,'guest_addresses':addresses,'two_running':True,'third_admission_denied':True,'inter_vm_access_denied':True,'cold_restart_preserved_data':True,'peer_pid_network_data_preserved':True,'agent_restart_preserved_peer':True,'both_deleted':True}
@@ -1702,21 +1704,21 @@ def main():
                                 for _ in range(2):
                                     code,item=request(machines_endpoint,{'key':secrets.token_hex(16),'template_id':network_template['template']['id']},admin=True)
                                     require(code==202,'Shutdown pair admission failed');shutdown_pair.append(item['machine'])
-                                command('systemctl','start','agents-cloud-node.service')
+                                command('systemctl','start','shapebox-node.service')
                                 for vm in shutdown_pair:await_machine('running',vm['id'])
-                                command('systemctl','stop','agents-cloud-node.service')
-                                command('systemctl','stop','agents-cloud-helper.service')
+                                command('systemctl','stop','shapebox-node.service')
+                                command('systemctl','stop','shapebox-helper.service')
                                 for vm in shutdown_pair:
                                     require(not (persistent_cgroup/vm['current_operation_id']).exists(),'Helper shutdown left concurrent child')
                                     require((roots/vm['operation_id']/'persistent-disks'/vm['current_operation_id']).exists(),'Helper shutdown removed retained disks')
-                                command('systemctl','start','agents-cloud-helper.service')
-                                command('systemctl','start','agents-cloud-node.service')
+                                command('systemctl','start','shapebox-helper.service')
+                                command('systemctl','start','shapebox-node.service')
                                 for vm in shutdown_pair:await_machine('stopped',vm['id'])
                                 for vm in shutdown_pair:
                                     require(not (persistent_cgroup/vm['current_operation_id']).exists(),'Helper restart resurrected stopped child')
                                     require(request(machines_endpoint+'/'+vm['id']+'/delete',{'key':secrets.token_hex(16)},admin=True)[0]==202,'Shutdown pair deletion request failed')
                                 for vm in shutdown_pair:await_machine('deleted',vm['id'])
-                                command('systemctl','stop','agents-cloud-node.service')
+                                command('systemctl','stop','shapebox-node.service')
                                 code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
                                 result['concurrent_runtime']['helper_shutdown_two_children_cleaned']=True
                                 result['concurrent_runtime']['helper_restart_no_resurrection']=True
@@ -1731,13 +1733,13 @@ def main():
                                     require(browser_recovery_unit!=original_browser_unit,'Browser recovery command replacement failed')
                                     try:
                                         unit_path.write_text(browser_recovery_unit);command('systemctl','daemon-reload')
-                                        command('systemctl','start','agents-cloud-node.service')
+                                        command('systemctl','start','shapebox-node.service')
                                     finally:
-                                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                                        command('systemctl','stop','shapebox-node.service',check=False)
                                         unit_path.write_text(original_browser_unit);command('systemctl','daemon-reload')
                                     browser_state=Path('/var/lib/agents-cloud/service-agent/identity.json')
                                     require(not json.loads(browser_state.read_text()).get('qualification'),'Browser qualification recovery incomplete')
-                                    command('systemctl','start','agents-cloud-node.service')
+                                    command('systemctl','start','shapebox-node.service')
                                     browser_qualification_deadline=time.monotonic()+60
                                     while time.monotonic()<browser_qualification_deadline:
                                         if json.loads(browser_state.read_text()).get('qualification',{}).get('accepted'):break
@@ -1750,8 +1752,8 @@ def main():
                                     else:
                                         from user_cli_fixture import run_user_cli
                                         result['user_cli_fresh_qualification']=True
-                                        result['user_cli']=run_user_cli(work,report,origin,browser_password,project,network_template['template']['id'],other_project,BIN/'vmctl',guest_exec,lambda statement: sql('SET search_path TO '+schema+'; '+statement))
-                                    command('systemctl','stop','agents-cloud-node.service')
+                                        result['user_cli']=run_user_cli(work,report,origin,browser_password,project,network_template['template']['id'],other_project,BIN/'shapebox',guest_exec,lambda statement: sql('SET search_path TO '+schema+'; '+statement))
+                                    command('systemctl','stop','shapebox-node.service')
                                     code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
                                 if options.fleet_qualification:
                                     # Retire old-profile pending work before changing the trusted
@@ -1761,29 +1763,29 @@ def main():
                                     require(recovery_lane_unit!=original_lane_unit,'Lane recovery unit replacement failed')
                                     try:
                                         unit_path.write_text(recovery_lane_unit);command('systemctl','daemon-reload')
-                                        command('systemctl','start','agents-cloud-node.service')
+                                        command('systemctl','start','shapebox-node.service')
                                     finally:
-                                        command('systemctl','stop','agents-cloud-node.service',check=False)
+                                        command('systemctl','stop','shapebox-node.service',check=False)
                                         unit_path.write_text(original_lane_unit);command('systemctl','daemon-reload')
                                     lane_state=Path('/var/lib/agents-cloud/service-agent/identity.json')
                                     require(not json.loads(lane_state.read_text()).get('qualification'),'Old-profile recovery incomplete')
                                     helper_cfg['qualification_reserve']={'vcpus':1,'memory_mib':768,'disk_mib':768}
                                     persistent_helper_config.write_text(json.dumps(helper_cfg));persistent_helper_config.chmod(0o600)
-                                    command('systemctl','restart','agents-cloud-helper.service')
-                                    command('systemctl','start','agents-cloud-node.service')
+                                    command('systemctl','restart','shapebox-helper.service')
+                                    command('systemctl','start','shapebox-node.service')
                                     from fleet_qualification_fixture import run_fleet_qualification
                                     result['fleet_qualification']=run_fleet_qualification(report,lane_state,machines_endpoint,network_template['template']['id'],persistent_cgroup,request,guest_exec,await_machine)
-                                    command('systemctl','stop','agents-cloud-node.service')
+                                    command('systemctl','stop','shapebox-node.service')
                                     shutil.copytree(Path(runtime_fixture.profile['workspace'])/'qualification'/'operations',report/'fleet-qualification-journal')
                                     code,final_nodes=request('/v1/nodes');result['lifecycle_controller']['final_sequence']=final_nodes['nodes'][0]['sequence']
                                 shutil.copytree(roots,report/'fleet-journal')
                         finally:
-                            command('systemctl','stop','agents-cloud-node.service',check=False)
+                            command('systemctl','stop','shapebox-node.service',check=False)
                             cfg_path.write_bytes(original_cfg)
                     shutil.copytree(Path(runtime_fixture.profile['workspace'])/'persistent-deletions',report/'persistent-deletion-journal')
                 shutil.copytree(runtime_dir,report/'persistent-runtime-journal')
                 persistent_helper_config.write_bytes(persistent_helper_original)
-                command('systemctl','restart','agents-cloud-helper.service')
+                command('systemctl','restart','shapebox-helper.service')
                 recover_delegated_qualification('restore inventory helper before policy revocation')
             require(request(endpoint+'/'+policy['id']+'/revoke',{},admin=True)[0]==204,'Policy revoke failed')
             status,demoted=request('/v1/nodes')
@@ -1801,7 +1803,7 @@ def main():
                                       'csrf_required':True,'machine_approval_denied':True,'replay_did_not_reactivate':True}
 
         node_id = identity['node_id']
-        command('systemctl', 'stop', 'agents-cloud-node.service')
+        command('systemctl', 'stop', 'shapebox-node.service')
         result['service_stopped_before_revocation_probe']=True
         # Verify exact HTTP denial using the revoked certificate, not merely CLI failure.
         private('node-cert.pem', base64.b64decode(identity['certificate_pem']))
@@ -1827,9 +1829,9 @@ def main():
             try:
                 unit_path.write_text(recovery_unit)
                 command('systemctl','daemon-reload')
-                command('systemctl','start','agents-cloud-node.service')
+                command('systemctl','start','shapebox-node.service')
             finally:
-                command('systemctl','stop','agents-cloud-node.service',check=False)
+                command('systemctl','stop','shapebox-node.service',check=False)
                 unit_path.write_text(original_unit);command('systemctl','daemon-reload')
             recovered=json.loads(state_path.read_text())
             require(not recovered.get('qualification'),'Recovered progress not cleared')
@@ -1839,7 +1841,7 @@ def main():
             status,retired=request('/v1/nodes/qualification/status',{'key':old['key']},opener=revoked)
             require(status==200 and retired.get('retired_at') and retired['accepted']==old_accepted,'Retirement lost accepted history')
             require(request('/v1/nodes/qualification/result',old_receipt,opener=revoked)[0]==409,'Late retired acceptance revived')
-            command('systemctl','start','agents-cloud-node.service')
+            command('systemctl','start','shapebox-node.service')
             expected_sequence+=1
             wait_inventory(expected_sequence)
             deadline=time.monotonic()+40
@@ -1848,7 +1850,7 @@ def main():
                 if fresh.get('accepted'):break
                 time.sleep(.1)
             else:raise RuntimeError('Fresh qualification after recovery failed')
-            command('systemctl','stop','agents-cloud-node.service')
+            command('systemctl','stop','shapebox-node.service')
             require(fresh['key']!=old['key'] and fresh['challenge']['id']!=old['challenge']['id'],'Recovery reused operation identity')
             require(json.loads(archive_path.read_text())==archive,'Fresh qualification altered archive')
             result['qualification_recovery']={'archive':archive,'retired':retired,'fresh':fresh,'late_acceptance_denied':True,'fresh_identity_verified':True}
@@ -1862,32 +1864,32 @@ def main():
                 state_path.write_text(json.dumps(pending));state_path.chmod(0o600);os.chown(state_path,61002,61002)
                 try:
                     unit_path.write_text(recovery_unit);command('systemctl','daemon-reload')
-                    command('systemctl','reset-failed','agents-cloud-node.service',check=False)
-                    command('systemctl','start','agents-cloud-node.service')
+                    command('systemctl','reset-failed','shapebox-node.service',check=False)
+                    command('systemctl','start','shapebox-node.service')
                 finally:
-                    command('systemctl','stop','agents-cloud-node.service',check=False)
+                    command('systemctl','stop','shapebox-node.service',check=False)
                     unit_path.write_text(original_unit);command('systemctl','daemon-reload')
                 require(not json.loads(state_path.read_text()).get('qualification'),'Fenced progress remained active')
                 fenced_archive=json.loads((state_path.parent/'qualification-history'/(key+'.json')).read_text())
                 fence=fenced_archive['progress']['fence']
                 require(fence['operation_id']==challenge['id'] and not fence['ready'],'Fence archive identity mismatch')
-                command('systemctl','restart','agents-cloud-helper.service')
-                delayed=as_agent(str(installed),'smoke','--helper-socket','/run/agents-cloud-helper/helper.sock','--operation-id',challenge['id'])
+                command('systemctl','restart','shapebox-helper.service')
+                delayed=as_agent(str(installed),'smoke','--helper-socket','/run/shapebox-helper/helper.sock','--operation-id',challenge['id'])
                 require(delayed.returncode!=0,'Delayed fenced operation launched')
-                inspected=as_agent(str(installed),'smoke-inspect','--helper-socket','/run/agents-cloud-helper/helper.sock','--operation-id',challenge['id'])
+                inspected=as_agent(str(installed),'smoke-inspect','--helper-socket','/run/shapebox-helper/helper.sock','--operation-id',challenge['id'])
                 require(inspected.returncode==0 and json.loads(inspected.stdout)['fenced'],'Fence not retained after restart')
-                replayed=as_agent(str(installed),'smoke-fence','--helper-socket','/run/agents-cloud-helper/helper.sock','--operation-id',challenge['id'])
+                replayed=as_agent(str(installed),'smoke-fence','--helper-socket','/run/shapebox-helper/helper.sock','--operation-id',challenge['id'])
                 result['qualification_fencing_attempt']={'archive':fenced_archive,'replay_exit':replayed.returncode,'replay_stdout':replayed.stdout.decode(errors='replace')[:4096],'replay_stderr':replayed.stderr.decode(errors='replace')[:2048]}
                 require(replayed.returncode==0 and json.loads(replayed.stdout)==fence,'Fence replay changed')
-                command('systemctl','reset-failed','agents-cloud-node.service',check=False)
-                command('systemctl','start','agents-cloud-node.service');expected_sequence+=1;wait_inventory(expected_sequence)
+                command('systemctl','reset-failed','shapebox-node.service',check=False)
+                command('systemctl','start','shapebox-node.service');expected_sequence+=1;wait_inventory(expected_sequence)
                 deadline=time.monotonic()+40
                 while time.monotonic()<deadline:
                     next_progress=json.loads(state_path.read_text()).get('qualification',{})
                     if next_progress.get('accepted'):break
                     time.sleep(.1)
                 else:raise RuntimeError('Fresh qualification after fence failed')
-                command('systemctl','stop','agents-cloud-node.service')
+                command('systemctl','stop','shapebox-node.service')
                 require(next_progress['challenge']['id']!=challenge['id'],'Fenced identity reused')
                 result['qualification_fencing']={'archive':fenced_archive,'delayed_launch_denied_after_restart':True,'fence_replay_exact':True,'fresh':next_progress}
 
@@ -1902,7 +1904,7 @@ def main():
             status,challenge=request('/v1/nodes/qualification/challenge',challenge_input,opener=revoked)
             require(status==200,'Qualification challenge failed')
             require(request('/v1/nodes/qualification/challenge',challenge_input,opener=revoked)==(200,challenge),'Challenge replay differs')
-            launched=as_agent(str(installed),'smoke','--helper-socket','/run/agents-cloud-helper/helper.sock','--operation-id',challenge['id'])
+            launched=as_agent(str(installed),'smoke','--helper-socket','/run/shapebox-helper/helper.sock','--operation-id',challenge['id'])
             require(launched.returncode==0,'Challenged helper smoke failed')
             qualified_receipt=json.loads(launched.stdout)['receipt']
             status,accepted=request('/v1/nodes/qualification/result',qualified_receipt,opener=revoked)
@@ -1940,6 +1942,25 @@ def main():
         from failure_cp_summary import capture_failure
         capture_failure(result, sql, schema, created)
         terminal_cleanup_failures = []
+        # A refused apply, incomplete journal or replacement never grants cleanup.
+        try:
+            if account_created:
+                from managed_forwarding_reboot import require_account
+                require_account()
+            elif group_created:
+                group = grp.getgrnam('shapebox')
+                require(group.gr_gid == 61002 and not group.gr_mem, 'Service group changed')
+            if applied:
+                require(installed_identity(plan, installation_paths, unit_path, helper_unit) == installation,
+                        'Installed roots changed during fixture')
+            else:
+                require_empty_installation(owned_paths, check_accounts=False)
+        except BaseException as error:
+            deferred_cleanup=True
+            cleanup_preview_after_forwarding_failure(stop,service_log,hosts_guard,result)
+            result.update(passed=False,cleanup_verified=False,retained_for_recovery=True,retained_work=str(work),retained_schema=schema,cleanup_error=str(error))
+            (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+            raise
         if network_config is not None and network_config.get('closed_gate') is not None:
             try:
                 from checkpoint_network_gate_artifacts import archive_gate_outcome
@@ -1954,24 +1975,21 @@ def main():
                 runtime_fixture.terminal_relay_cleanup()
             except BaseException:
                 terminal_cleanup_failures.append('terminal relay client cleanup failed')
-        if options.helper_crash_recovery and 'helper_crash_process' in result and not result.get('passed'):
-            # A refused/partial explicit recovery must retain the operator socket,
+        failed_checkpoint = applied and options.managed_checkpoint and not result.get('passed')
+        if failed_checkpoint or (options.helper_crash_recovery and 'helper_crash_process' in result and not result.get('passed')):
+            # An interrupted checkpoint or partial recovery must retain the operator socket,
             # trusted profile, owned disks, node identity and private CP schema.
             # Automatic cleanup must not erase the context needed to finish it.
             deferred_cleanup=True
             retention_errors=[]
-            try:command('systemctl','stop','agents-cloud-node.service')
+            try:command('systemctl','stop','shapebox-node.service')
             except BaseException as error:retention_errors.append('node stop: '+str(error))
             try:stop()
             except BaseException as error:retention_errors.append('gateway stop: '+str(error))
             try:
                 if runtime_fixture is not None and hasattr(runtime_fixture,'profile'):
-                    diagnostic_root=Path(runtime_fixture.profile['workspace'])
-                    for pattern in ('fleet/*/persistent/*.json','fleet/*/persistent-ownership/*.json','fleet/*/persistent-recovery/*.json','fleet/*/persistent-shutdown/*.json','persistent-network/*.json','fleet/*/persistent-network-released/*.json','fleet/*.json'):
-                        for source in diagnostic_root.glob(pattern):
-                            destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
-                            destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
-                for unit in ('agents-cloud-node.service','agents-cloud-helper.service'):
+                    archive_runtime_diagnostics(runtime_fixture, report)
+                for unit in ('shapebox-node.service','shapebox-helper.service'):
                     logs=subprocess.run(['journalctl','-u',unit,'-n','80','--no-pager','-o','cat'],capture_output=True,timeout=10)
                     (report/(unit+'.log')).write_bytes(logs.stdout)
             except BaseException as error:retention_errors.append('diagnostics: '+str(error))
@@ -1984,10 +2002,18 @@ def main():
             from managed_forwarding_reboot import before_cleanup
             if options.managed_checkpoint or options.preview_gateway or options.preview_helper or options.desktop_candidate or options.file_stream or options.browser_file_stream:
                 from desktop_fixture import cleanup_forwarding as before_cleanup
-            try:runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
+            try:
+                runtime_children_verified_before_forwarding=forwarding_cleanup_with_runtime_proof(
+                    result,runtime_fixture,command,before_cleanup,dict(globals(),**locals()))
+                if applied and options.managed_checkpoint:
+                    # Forwarding is restored. Check the original network baseline and
+                    # archive runtime records before removing services or the schema.
+                    archive_runtime_diagnostics(runtime_fixture, report)
+                    result['managed_runtime_attempt']=runtime_fixture.evidence
+                    result['runtime_cleanup']=runtime_fixture.cleanup(report)
             except BaseException as cleanup_error:
                 cleanup_preview_after_forwarding_failure(stop,service_log,hosts_guard,result)
-                result.update(passed=False,cleanup_verified=False,retained_for_recovery=True,cleanup_error=str(cleanup_error))
+                result.update(passed=False,cleanup_verified=False,retained_for_recovery=True,retained_work=str(work),retained_schema=schema,cleanup_error=str(cleanup_error))
                 (report/'result.json').write_text(json.dumps(result,indent=2)+'\n')
                 raise
         if deferred_cleanup:
@@ -1995,16 +2021,16 @@ def main():
         else:
             failures = list(terminal_cleanup_failures)
             if applied:
-                for unit in ['agents-cloud-node.service','agents-cloud-helper.service']:
+                for unit in ['shapebox-node.service','shapebox-helper.service']:
                     logs=subprocess.run(['journalctl','-u',unit,'-n','80','--no-pager','-o','cat'],capture_output=True,timeout=10)
                     (report/(unit+'.log')).write_bytes(logs.stdout)
                 journal=Path('/var/lib/agents-cloud/service-install')
                 if journal.exists():shutil.copytree(journal,report/'install-journal')
                 try:
-                    command('systemctl','stop','agents-cloud-node.service',check=False)
+                    command('systemctl','stop','shapebox-node.service',check=False)
                     if result.get('passed') and runtime_fixture is not None and not runtime_children_verified_before_forwarding:
                         verify_runtime_children_before_stop(runtime_fixture,result)
-                    command('systemctl','stop','agents-cloud-helper.service',check=False)
+                    command('systemctl','stop','shapebox-helper.service',check=False)
                     if persistent_helper_config is not None and persistent_helper_original is not None:persistent_helper_config.write_bytes(persistent_helper_original)
                     for unit in [unit_path,helper_unit]:
                         if unit.exists():
@@ -2017,15 +2043,11 @@ def main():
                             require(path.is_dir() and not path.is_symlink(),'Unexpected managed path during cleanup')
                             shutil.rmtree(path)
                     command('systemctl','daemon-reload')
-                    command('systemctl','reset-failed','agents-cloud-node.service','agents-cloud-helper.service',check=False)
+                    command('systemctl','reset-failed','shapebox-node.service','shapebox-helper.service',check=False)
                 except BaseException as error:failures.append(str(error))
-            if runtime_fixture is not None and hasattr(runtime_fixture,'profile'):
+            if runtime_fixture is not None and hasattr(runtime_fixture,'profile') and 'runtime_cleanup' not in result:
                 try:
-                    diagnostic_root=Path(runtime_fixture.profile['workspace'])
-                    for pattern in ('fleet/*/persistent/*.json','fleet/*/persistent-ownership/*.json','fleet/*/persistent-recovery/*.json','fleet/*/persistent-shutdown/*.json','persistent-network/*.json','fleet/*/persistent-network-released/*.json','fleet/*.json','qualification/operations/*.json'):
-                        for source in diagnostic_root.glob(pattern):
-                            destination=report/'runtime-diagnostics'/source.relative_to(diagnostic_root)
-                            destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
+                    archive_runtime_diagnostics(runtime_fixture, report)
                 except BaseException as error:failures.append(str(error))
             if persistent_cgroup is not None:
                 try:
@@ -2034,20 +2056,20 @@ def main():
                     # The delegated unit subtree is owned and removed by systemd, never this fixture.
                 except BaseException as error:
                     persistent_runtime_safe=False;failures.append(str(error))
-            if runtime_fixture is not None:
+            if runtime_fixture is not None and 'runtime_cleanup' not in result:
                 if 'managed_runtime' not in result:result['managed_runtime_attempt']=runtime_fixture.evidence
                 try:
                     require(persistent_runtime_safe,'Persistent ownership unresolved; retaining fixture')
                     result['runtime_cleanup']=runtime_fixture.cleanup(report)
                 except BaseException as error:failures.append(str(error))
             if account_created:
-                try:command('userdel','agents-cloud')
+                try:command('userdel','shapebox')
                 except BaseException as error:failures.append(str(error))
             if group_created:
                 try:
-                    try:grp.getgrnam('agents-cloud')
+                    try:grp.getgrnam('shapebox')
                     except KeyError:pass
-                    else:command('groupdel','agents-cloud')
+                    else:command('groupdel','shapebox')
                 except BaseException as error:failures.append(str(error))
             try:
                 stop()
@@ -2068,13 +2090,146 @@ def main():
                 shutil.rmtree(work)
             except BaseException as error:
                 failures.append(str(error))
-            result['cleanup_verified'] = not failures and not work.exists() and not unit_path.exists() and not any(p.exists() for p in owned_paths)
+            result['cleanup_verified'] = not failures and not work.exists() and not any(p.exists() or p.is_symlink() for p in [unit_path,helper_unit,*owned_paths])
             if failures:
                 result.update(passed=False, cleanup_errors=failures)
             result['total_seconds'] = round(time.monotonic() - started, 6)
             (report / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
             print(json.dumps({'id': ident, 'passed': result['passed'], 'cleanup_verified': result['cleanup_verified']}), flush=True)
             require(not failures, 'Lab cleanup incomplete')
+
+
+def archive_runtime_diagnostics(fixture, report):
+    root = Path(fixture.profile['workspace'])
+    for pattern in ('fleet/*/persistent/*.json', 'fleet/*/persistent-ownership/*.json',
+                    'fleet/*/persistent-recovery/*.json', 'fleet/*/persistent-shutdown/*.json',
+                    'persistent-network/*.json', 'fleet/*/persistent-network-released/*.json',
+                    'fleet/*.json', 'qualification/operations/*.json'):
+        for source in root.glob(pattern):
+            require(source.resolve(strict=True) == source and source.is_file(), 'Unsafe diagnostic path')
+            destination = report/'runtime-diagnostics'/source.relative_to(root)
+            destination.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(source,destination)
+
+
+def lab_database_environment():
+    """Pass only the fixture's loopback connection parameters to PostgreSQL."""
+    dsn = urllib.parse.urlsplit(os.environ.pop(TEST_DATABASE_ENV))
+    require(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost') and
+            dsn.port in (None, 5432) and dsn.path == TEST_DATABASE_PATH and
+            dsn.query in ('', 'sslmode=disable') and not dsn.fragment,
+            'Only isolated disposable database is allowed')
+    # Both libpq and the control plane can inherit hostaddr/service overrides.
+    for name in list(os.environ):
+        if name.startswith('PG'):
+            del os.environ[name]
+    pg = dict(os.environ, PGHOST=dsn.hostname, PGPORT='5432', PGDATABASE=TEST_DATABASE_PATH[1:],
+              PGUSER=urllib.parse.unquote(dsn.username or ''), PGPASSWORD=urllib.parse.unquote(dsn.password or ''),
+              PGCONNECT_TIMEOUT='5')
+    if dsn.query:
+        pg['PGSSLMODE'] = 'disable'
+    return dsn, pg
+
+
+def verify_checkpoint_cleanup(result, fixture, context):
+    """Check durable releases and host state before clearing forwarding journals."""
+    candidate = result['linux_product_candidate']
+    require(all(candidate.get(key) is True for key in ('completed','deleted','reservations_released')),
+            'Checkpoint cleanup incomplete')
+    options = context['options']
+    if options.checkpoint_network:
+        # Keep the fixture for typed recovery if the witnessed disk workload
+        # is incomplete. Launcher validation would be too late for cleanup.
+        from checkpoint_network_cycle_count import validate_cycle_count
+        cycles = 100 if options.checkpoint_io_cycles is None else options.checkpoint_io_cycles
+        validate_cycle_count(result, cycles)
+    elif options.checkpoint_io_reliability and not context['android_config']:
+        from checkpoint_disk_progress import summarize
+        evidence = summarize(candidate, candidate['checkpoint_io_reliability'], True)
+        # Archived v1 reports remain readable, but cannot authorize fresh cleanup.
+        require(evidence.get('budget_version') == 2, 'Receipt-aware disk evidence required before cleanup')
+        require(evidence['verified_cycles'] == (options.checkpoint_io_cycles or 100), 'Incomplete checkpoint cycles')
+    remaining = context['sql']('SET search_path TO '+context['schema']+""";
+        SELECT EXISTS(SELECT 1 FROM machines WHERE observed_state <> 'deleted')
+        OR EXISTS(SELECT 1 FROM machine_reservations WHERE released_at IS NULL)
+        OR EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE released_at IS NULL);""")
+    require(remaining.strip() == 'f', 'Machine or checkpoint ownership unresolved')
+    require_no_persistent_namespaces()
+    for runs in (fixture.root/'runtime/runs', fixture.root/'runtime/qualification/runs'):
+        require(not runs.is_symlink() and (not runs.exists() or not any(runs.iterdir())),
+                'Runtime ownership unresolved; retain fixture')
+    from managed_smoke import network_state
+    observed = network_state()
+    require(fixture.network_before is not None and observed == dict(fixture.network_before, forwarding='1'),
+            'Unexpected network ownership before forwarding cleanup')
+
+
+def require_empty_installation(owned_paths, *, check_accounts=True):
+    """Refuse both layouts. The legacy name is the unchanged lab DATA basename.
+
+    The legacy paths below are read-only probes and never enter owned_paths.
+    """
+    import grp, pwd
+    probes = [*owned_paths, DATA/'node-agent', DATA/'install-journal', DATA/'service-network']
+    units = []
+    for product in ('shapebox', DATA.name):
+        probes.extend([Path('/opt')/(product+'-services'), Path('/etc')/(product+'-services'),
+                       Path('/opt')/(product+'-node'), Path('/etc')/(product+'-node'),
+                       Path('/var/lib')/(product+'-node'), Path('/run')/(product+'-helper')])
+        for role in ('node', 'helper', 'network'):
+            name = product+'-'+role+'.service'
+            units.append(name)
+            probes.extend([Path('/etc/systemd/system')/name, Path('/etc/systemd/system')/(name+'.d'),
+                           Path('/etc/systemd/system/multi-user.target.wants')/name,
+                           Path('/sys/fs/cgroup/system.slice')/name])
+    for path in dict.fromkeys(probes):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise RuntimeError('Installation path already exists: '+str(path))
+    for unit in units:
+        state = subprocess.run(['systemctl', 'show', unit, '--property=LoadState', '--value'],
+                               capture_output=True, timeout=10)
+        require(state.returncode in (0, 4) and state.stdout.strip() == b'not-found', 'Existing service must not be adopted: '+unit)
+    if check_accounts:
+        for lookup, value in [(pwd.getpwuid,61002), (grp.getgrgid,61002),
+                              (pwd.getpwnam,'shapebox'), (grp.getgrnam,'shapebox'),
+                              (pwd.getpwnam,DATA.name), (grp.getgrnam,DATA.name)]:
+            try:
+                lookup(value)
+            except KeyError:
+                continue
+            raise RuntimeError('Dedicated lab account identity already exists')
+
+
+def installed_identity(plan, owned_paths, unit_path, helper_unit):
+    """Bind teardown to this successful apply, including its protected intent."""
+    identities = []
+    paths = list(owned_paths)
+    if plan.get('forwarding'):
+        paths.append(DATA/'service-network')
+        network_unit = unit_path.parent/'shapebox-network.service'
+        info = network_unit.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
+                network_unit.read_text() == plan['forwarding']['unit'], 'Forwarding unit changed')
+    for path in paths:
+        info = path.lstat()
+        owner = 61002 if path == DATA/'service-agent' else 0
+        mode = 0o755 if path == Path('/opt/shapebox-services') else 0o700
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == owner and
+                stat.S_IMODE(info.st_mode) == mode, 'Unexpected managed root')
+        identities.append((info.st_dev, info.st_ino))
+    for unit, key in ((unit_path,'node_unit'),(helper_unit,'helper_unit')):
+        info = unit.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and unit.read_text() == plan[key],
+                'Managed unit changed before cleanup')
+    intent = DATA/'service-install'/'intent.json'
+    info = intent.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o600 and
+            json.loads(intent.read_text()) == dict(version=1,plan_sha256=plan['plan_sha256'],uid=61002,gid=61002),
+            'Installer intent differs from the fixture plan')
+    return identities
 
 
 if __name__ == '__main__':

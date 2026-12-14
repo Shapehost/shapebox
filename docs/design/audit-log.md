@@ -103,7 +103,7 @@ stop application bugs, not the role that owns the table.
 | Exec (one-shot) | `internal/machines/guest_exec.go:287` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
 | Terminal session open | `internal/machines/terminal_session.go:221` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:261`, `:300`, `:321`) |
-| Terminal attach and detach | `internal/machines/terminal_ticket.go:209`, `:270` | `terminal_sessions.attachment_id` overwritten | user | **state**: only the current attachment is kept |
+| Terminal attach and detach | `internal/machines/terminal_ticket.go:214`, `:280` | `terminal_sessions.attachment_id` overwritten | user | **state**: only the current attachment is kept |
 | Desktop session create and revoke | `internal/machines/desktop.go:232`, `:317` | `desktop_sessions` (`migrations/0029_desktop_authority.sql:5`) | user and session | state |
 | Desktop attach | `internal/machines/desktop_ticket.go:143` | `desktop_attachments` insert | user | state |
 | Guest file read and write (bounded API) | `internal/machines/guest_file.go:163` | `machine_files.requester_user_id` (`migrations/0018_guest_files.sql:5`) | user | state |
@@ -585,7 +585,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:521`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:528`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail
@@ -1147,10 +1147,12 @@ Built by [#715](https://github.com/Shapehost/shapebox/pull/715) (base
     reconciles the runtime role: `REVOKE ALL` and the listed `GRANT` on every relation of
     the schema (a restore carries no grant, and a hand-made grant is removed); `SELECT,
     INSERT, UPDATE, DELETE` on ordinary tables and views; `SELECT, INSERT` on
-    `audit_events`; `SELECT, UPDATE` on `audit_chain_head`; `SELECT` on `schema_migrations`
+    `audit_events` and `node_service_upgrades`. Migration 0099 also allows
+    `SELECT, INSERT, UPDATE` on `node_upgrade_heads` and `node_upgrade_outcomes`.
+    The other grants include `SELECT, UPDATE` on `audit_chain_head`; `SELECT` on `schema_migrations`
     and `release_security_floor`; `USAGE, SELECT` on sequences; `USAGE` on the schema. It
     also revokes from `PUBLIC` what the start check refuses (`CREATE` on the schema,
-    `TRUNCATE`, `REFERENCES` and `TRIGGER`, and everything on the audit and read-only
+    `TRUNCATE`, `REFERENCES` and `TRIGGER`, and everything on the audit, upgrade and read-only
     tables). Migration `0092` revokes `PUBLIC`'s privileges on the two audit tables and pins
     the `search_path` of the audit trigger functions (schema, then `pg_temp`): they run as
     the caller and name `audit_events` unqualified, and a temporary table of that name, which

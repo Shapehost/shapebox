@@ -239,23 +239,6 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetworkJournal(owner Recovery
 	return nil
 }
 
-// retainedPoolPhase reports whether phase is a record name a pool writer
-// leaves: the ordinary intent, active and released records, and a restore's
-// staged and activation-intent records (CKP-06 N1).
-func retainedPoolPhase(phase string) bool {
-	switch phase {
-	case "intent", "staged", "activation-intent", "active", "released":
-		return true
-	}
-	return false
-}
-
-// tenantNetworkTombstonePath is the inventory path of owner's tombstone for
-// allocation id (tenant_network_retention_linux.go).
-func tenantNetworkTombstonePath(owner, id string) string {
-	return "fleet/" + owner + "/" + tenantNetworkReleasedFamily + "/" + id + ".json"
-}
-
 // tenantNetworkTombstones parses owner's tenant network tombstones from the
 // captured inventory. Each is a root-owned 0600 canonical pool claim named
 // <id>.json in a root-owned 0700 directory, of the active shape (a stage

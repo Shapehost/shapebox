@@ -165,16 +165,25 @@ func TestHistoricalConstantsMatchFrozen(t *testing.T) {
 // their commands (docs/design/rename-shapebox.md §5).
 var historicalDirs = []string{
 	"internal/m3teardown", "internal/d03teardown", "internal/m3purge", "internal/m5purge",
+	"internal/purgeholders", // Shared only by the two historical purge tools. Scan its imports too.
 	"cmd/lab-m5-teardown", "cmd/lab-m5-purge", "cmd/lab-m3-teardown", "cmd/lab-m3-purge", "cmd/lab-d03-teardown",
 }
 
+const pairedStoreReader = "internal/m3teardown/m5_published_store_linux_test.go:"
+
 // allowedProductRefs are the only identifiers of live product packages the
-// historical packages (tests included) name: functions, types, the systemd
+// historical packages (tests included) name: functions, types, a recovery sentinel, the systemd
 // journal message IDs of idleexit and the schema migrations their database
 // tests apply. None is an on-host name. Adding
 // one needs a review that it embeds no live on-host name, or a frozen-layout
 // check (ProductNames) of the names it does embed.
 var allowedProductRefs = map[string]bool{
+	// Only the paired reader decodes the current transition schema and
+	// checks the recovery sentinel. None of these supplies a host name.
+	pairedStoreReader + "hostruntime.TransitionCleanupResult": true,
+	pairedStoreReader + "hostruntime.HostGeneration":          true,
+	pairedStoreReader + "hostruntime.ErrRecoveryRequired":     true,
+
 	"hostruntime.StagedPersistentNetwork":                               true,
 	"hostruntime.VerifyCompletedShutdownHistory":                        true,
 	"hostruntime.VerifyTransitionCleanedCheckpointHistory":              true,
@@ -298,6 +307,9 @@ func TestHistoricalToolsTakeNoLiveName(t *testing.T) {
 					return true
 				}
 				ref := pkg + "." + sel.Sel.Name
+				if scoped := f.path + ":" + ref; allowedProductRefs[scoped] {
+					ref = scoped
+				}
 				used[ref] = true
 				if !allowedProductRefs[ref] {
 					t.Errorf("%s names %s: a historical lab tool takes no name from a live product package (spell it in the package, equal to internal/legacylayout)", f.path, ref)

@@ -87,3 +87,53 @@ func TestSignerProtectedKey(t *testing.T) {
 		t.Fatal("public readable key accepted")
 	}
 }
+
+func TestExecutionSignerRotationPreservesOriginalGrant(t *testing.T) {
+	old, next := testSigner(t), testSigner(t)
+	at := time.Now().UTC()
+	hash, generation, op := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 32)
+	before, err := old.Sign(hash, "node-a", generation, op, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cutover := at.Add(MaxLifetime / 2)
+	after, err := next.Sign(hash, "node-a", generation, op, cutover)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapped := before
+	swapped.Payload.KeyID = next.KeyID()
+	for _, tc := range []struct {
+		name   string
+		signer *Signer
+		grant  Grant
+		now    time.Time
+		want   bool
+	}{
+		{"original during overlap", old, before, cutover, true},
+		{"replacement during overlap", next, after, cutover, true},
+		{"stale verifier", old, after, cutover, false},
+		{"old key removed", next, before, cutover, false},
+		{"relabeled old signature", next, swapped, cutover, false},
+		{"original expires", old, before, before.Payload.ExpiresAt, false},
+		{"replacement still valid", next, after, before.Payload.ExpiresAt, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := VerifyFor(tc.signer.PublicKey(), tc.grant, hash, "node-a", generation, op, tc.now)
+			if (err == nil) != tc.want {
+				t.Fatalf("verification returned %v, want valid=%v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestExecutionSignerRefusesDamagedPredecessor(t *testing.T) {
+	raw, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pem.Decode may skip a damaged old key and silently choose a later key.
+	if _, err := NewSigner(append([]byte("-----BEGIN PRIVATE KEY-----\nincomplete\n"), raw...)); err == nil {
+		t.Fatal("loaded a replacement from a damaged key file")
+	}
+}

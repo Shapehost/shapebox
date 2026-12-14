@@ -70,6 +70,12 @@ type agentCP struct {
 
 func newAgentCP(t *testing.T) *agentCP {
 	t.Helper()
+	requireAgentJournal(t)
+	return newAgentCPWithNodeHandler(t, nil)
+}
+
+func newAgentCPWithNodeHandler(t *testing.T, handler http.Handler) *agentCP {
+	t.Helper()
 	ca, key, e := nodepki.GenerateCA()
 	if e != nil {
 		t.Fatal(e)
@@ -96,6 +102,10 @@ func newAgentCP(t *testing.T) *agentCP {
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]string{"node_id": agentTestNode, "certificate_pem": string(cert), "ca_pem": string(ca)})
+			return
+		}
+		if handler != nil {
+			handler.ServeHTTP(w, r)
 			return
 		}
 		cp.heartbeats.Add(1)

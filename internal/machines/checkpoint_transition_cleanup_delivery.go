@@ -131,7 +131,10 @@ func (s *Store) authorizeTransitionCleanup(ctx context.Context, leaf *x509.Certi
 	if err != nil {
 		return e, g, err
 	}
-	return e, g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.TransitionCleanupExecution{}, executiongrant.Grant{}, err
+	}
+	return e, g, nil
 }
 func (s *Store) completeTransitionCleanup(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionCleanupResult) (TransitionCleanupOperation, bool, error) {
 	var zero TransitionCleanupOperation
@@ -154,7 +157,7 @@ func (s *Store) completeTransitionCleanup(ctx context.Context, leaf *x509.Certif
 		if !sameCheckpointJSON(op.Result, input) {
 			return zero, false, ErrConflict
 		}
-		return op, true, tx.Commit()
+		return confirmedRelease(op, true, tx.Commit())
 	}
 	if err = transitionCleanupLineage(ctx, tx, cp, op); err != nil {
 		return zero, false, err
@@ -226,5 +229,5 @@ func (s *Store) completeTransitionCleanup(ctx context.Context, leaf *x509.Certif
 		return zero, false, err
 	}
 	op.Result = &input
-	return op, false, tx.Commit()
+	return confirmedRelease(op, false, tx.Commit())
 }

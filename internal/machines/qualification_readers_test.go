@@ -40,6 +40,7 @@ type qualificationReaderAllowed struct {
 }
 
 var qualificationReaderAllowlist = []qualificationReaderAllowed{
+	{file: "internal/machines/teardown_inventory_schema.go", contains: "node_qualification_anchors\nnode_qualifications nodes operations", reason: "static lock inventory includes both qualification tables and reads no rows", requires: "IN ACCESS SHARE MODE"},
 	{file: "internal/enrollment/qualification.go", contains: "WHERE node_id=$1 AND request_key=$2", reason: "Challenge's idempotent lookup by request key (R5)"},
 	{file: "internal/enrollment/qualification.go", contains: "SELECT count(*),COALESCE(bool_or(", reason: "Challenge's cap, pending and rate counts over live rows"},
 	{file: "internal/enrollment/qualification.go", contains: "INSERT INTO node_qualifications(", reason: "the new challenge row"},

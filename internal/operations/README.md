@@ -1,12 +1,18 @@
 # Durable operation admission and outbox foundation
 
-This package is M1 groundwork, not an API, scheduler, authorization layer or runtime reconciler. `Store` accepts an existing `*sql.DB`. Use `migrations.Apply` to apply and verify the embedded migration history; database provisioning remains caller-owned.
+This package stores operation requests, transition receipts and outbox events. Callers provide a `*sql.DB`, authenticate the project scope and run the [embedded migrations](../../migrations) through `migrations.Apply`.
 
-`Admit` atomically inserts a pending operation and `operation.requested` outbox event. Uniqueness is scoped by project, action and idempotency key. Exact input JSON bytes define the SHA-256 identity, so the future API must canonicalize equivalent requests before admission and authenticate project scope. Same-key replay returns the existing operation; different request bytes return `ErrIdempotencyConflict`. A commit error is ambiguous: callers should retry with the same key, not invent another operation.
+`Admit` atomically inserts a pending operation and an `operation.requested` outbox event. Uniqueness is scoped by project, action and idempotency key. Exact input JSON bytes define the SHA-256 identity. Callers that need equivalent requests to replay must canonicalize them before admission. Same-key replay returns the current operation. Different request bytes return `ErrIdempotencyConflict`. Retry ambiguous commit errors with the same key.
 
-Desired state is retained independently from nullable observed state. Neither outbox delivery nor admission updates observed state or proves a machine exists. Project IDs have no foreign key until the project/auth schema is implemented. Generation fencing, assignments and runtime cancellation remain future work; controller-side transitions and observed-state snapshots are described below.
+Admission and outbox delivery leave the nullable observed state unchanged. Machine assignment and runtime evidence belong to the [machine store](../machines).
 
-`Claim` leases at most 100 events for 1 second–5 minutes using PostgreSQL time and `FOR UPDATE SKIP LOCKED`. A fresh claim increments its row's fencing token. `Ack` requires matching owner/token and an unexpired lease. Failed/abandoned delivery becomes claimable on expiry. Dispatch is at least once; consumers must deduplicate event IDs and fence external effects. Lease tokens fence acknowledgements only, not remote node execution. No lease extension, retry backoff, dead-letter policy, event pruning or cross-project dispatch authorization exists yet.
+`Claim` leases at most 100 events for 1 second–5 minutes using PostgreSQL time and `FOR UPDATE SKIP LOCKED`. A fresh claim increments its row's fencing token. `Ack` requires matching owner and token and an unexpired lease. Failed or abandoned delivery becomes claimable on expiry. Consumers must deduplicate event IDs and fence external effects independently.
+
+## Runtime observation cleanup
+
+[Cleanup](outbox_retention.go) is disabled by default. An explicit whole-second window of one hour through 365 days and a batch limit of 1–1,000 enable one bounded `PruneRuntimeEvents` call. Only old, superseded `machine.runtime_observed` events without an active lease qualify. Each operation retains its highest runtime revision. Requests, transitions, command payloads and the separate runtime observation table remain available.
+
+The count covers committed deletions from one call. A zero count can mean that other transactions hold the eligible rows. A commit error can leave the outcome unknown. A later pass reevaluates eligibility. See the [retention design](../../docs/design/outbox-retention.md) and [cursor replay test](../machines/outbox_retention_cursor_integration_test.go).
 
 Integration tests create a random schema in the explicitly supplied disposable database and drop only that schema. They exercise concurrent duplicate admission, independent scopes, request conflicts, transaction rollback on forced event-insert failure, row locking, lease expiry and stale acknowledgement rejection against real PostgreSQL.
 
@@ -16,11 +22,11 @@ Integration tests create a random schema in the explicitly supplied disposable d
 go test -tags integration ./internal/operations -count=1
 ```
 
-The official [pgx v5.11.0 release](https://github.com/jackc/pgx/releases/tag/v5.11.0) specifies minimum Go 1.25. No driver is imported by production code; the integration test imports pgx's database/sql adapter. No database or migration has been provisioned or executed by this package's implementation agent.
+The official [pgx v5.11.0 release](https://github.com/jackc/pgx/releases/tag/v5.11.0) specifies minimum Go 1.25. No driver is imported by production code; the integration test imports pgx's database/sql adapter.
 
 ## Controller transition contract
 
-Apply both embedded migrations through `migrations.Apply` before using this package. `Transition` accepts authenticated `ProjectID`, `OperationID`, a per-operation transition `Key`, `ExpectedRevision`, target `Status` and optional `ObservedState`. Admission starts at revision zero. The legal edges are `pending -> running | failed | canceled` and `running -> succeeded | failed`; terminal states cannot reopen. Running cancellation and same-state progress updates are rejected because the package does not yet represent a safe runtime cancellation boundary or progress contract.
+`Transition` accepts authenticated `ProjectID`, `OperationID`, a per-operation transition `Key`, `ExpectedRevision`, target `Status` and optional `ObservedState`. Admission starts at revision zero. The legal edges are `pending -> running | failed | canceled` and `running -> succeeded | failed`; terminal states cannot reopen. Running cancellation and same-state progress updates are rejected because the package does not yet represent a safe runtime cancellation boundary or progress contract.
 
 Each transition locks the scoped operation, checks an immutable receipt for replay, checks the expected revision and legal edge, then atomically updates status/observed state, increments revision, inserts the receipt and appends `operation.transitioned` to the outbox. `Event.EventType` and `Event.Revision` distinguish admission (revision zero) from transitions. Event ordering is not guaranteed by concurrent dispatch; consumers must use operation revisions and their own effect fencing.
 

@@ -48,6 +48,39 @@ func idlePrincipal(ctx context.Context, tx *sql.Tx, p auth.Principal, project st
 	return desktopPrincipal(ctx, tx, p, project, guestdesktop.ModeControl)
 }
 
+// Keep the existing session and membership lock order. Row locks exclude
+// demotion and revocation, but the session can expire while waiting for
+// membership or the per-machine lock. Use the database clock after both.
+func lockIdleAction(ctx context.Context, tx *sql.Tx, p auth.Principal, project, machine string) error {
+	if err := idlePrincipal(ctx, tx, p, project); err != nil {
+		return err
+	}
+	if err := idleLock(ctx, tx, machine); err != nil {
+		return err
+	}
+	return checkIdleExpiry(ctx, tx, p)
+}
+
+func checkIdleExpiry(ctx context.Context, tx *sql.Tx, p auth.Principal) error {
+	_, _, err := idleSessionWindow(ctx, tx, p)
+	return err
+}
+
+// idlePrincipal holds the session and user rows for this transaction.
+// Use the database clock and the stored expiry even if the caller's copy
+// predates a change. The audit recorder can enforce this same deadline.
+func idleSessionWindow(ctx context.Context, tx *sql.Tx, p auth.Principal) (time.Time, time.Time, error) {
+	var checked, expires time.Time
+	err := tx.QueryRowContext(ctx, `SELECT clock_timestamp(),expires_at FROM auth_sessions WHERE id=$1 AND user_id=$2`, p.SessionID, p.User.ID).Scan(&checked, &expires)
+	if err == sql.ErrNoRows || err == nil && !checked.Before(expires) {
+		return time.Time{}, time.Time{}, ErrUnauthorized
+	}
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	return checked, expires, nil
+}
+
 func idleMachine(ctx context.Context, tx *sql.Tx, project, machine string) (Machine, error) {
 	m, err := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2`, machine, project))
 	if err == sql.ErrNoRows {
@@ -62,7 +95,9 @@ func idleState(ctx context.Context, tx *sql.Tx, m Machine) (IdleState, error) {
 	var generation int64
 	e := tx.QueryRowContext(ctx, `SELECT version,idle_seconds,max_runtime_seconds,last_activity_at,activity_generation,suspension_reason,COALESCE(wake_operation_id,'') FROM machine_idle_policies WHERE machine_id=$1`, m.ID).Scan(&out.Policy.Version, &out.Policy.IdleSeconds, &out.Policy.MaxRuntimeSeconds, &out.LastActivityAt, &generation, &out.SuspensionReason, &out.WakeOperationID)
 	if e == sql.ErrNoRows {
-		return out, nil
+		// A lease can predate an opt-in policy. Report it without
+		// creating policy state or computing suspension deadlines.
+		return withIdleLeases(ctx, tx, m, out)
 	}
 	if e != nil {
 		return out, e
@@ -86,6 +121,10 @@ func idleState(ctx context.Context, tx *sql.Tx, m Machine) (IdleState, error) {
 			out.MaxRuntimeDeadline = &deadline
 		}
 	}
+	return withIdleLeases(ctx, tx, m, out)
+}
+
+func withIdleLeases(ctx context.Context, tx *sql.Tx, m Machine, out IdleState) (IdleState, error) {
 	rows, e := tx.QueryContext(ctx, `SELECT l.id,l.machine_id,l.generation,l.expires_at,l.released_at FROM machine_keepalive_leases l JOIN auth_sessions s ON s.id=l.auth_session_id JOIN auth_users u ON u.id=l.user_id WHERE l.machine_id=$1 AND l.generation=$2 AND l.released_at IS NULL AND l.expires_at>clock_timestamp() AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.disabled_at IS NULL AND EXISTS(SELECT 1 FROM project_memberships pm WHERE pm.user_id=l.user_id AND pm.project_id=$3 AND pm.role IN ('owner','admin','operator')) ORDER BY l.id LIMIT 33`, m.ID, m.Generation, m.ProjectID)
 	if e != nil {
 		return out, e
@@ -113,11 +152,7 @@ func (s *Store) GetIdlePolicy(ctx context.Context, p auth.Principal, project, ma
 	if e != nil {
 		return IdleState{}, e
 	}
-	out, e := idleState(ctx, tx, m)
-	if e != nil {
-		return out, e
-	}
-	return out, tx.Commit()
+	return commitIdleState(ctx, tx, m)
 }
 func (s *Store) SetIdlePolicy(ctx context.Context, p auth.Principal, project, machine string, policy IdlePolicy) (IdleState, error) {
 	if !policy.Valid() {
@@ -128,10 +163,7 @@ func (s *Store) SetIdlePolicy(ctx context.Context, p auth.Principal, project, ma
 		return IdleState{}, e
 	}
 	defer tx.Rollback()
-	if e = idlePrincipal(ctx, tx, p, project); e != nil {
-		return IdleState{}, e
-	}
-	if e = idleLock(ctx, tx, machine); e != nil {
+	if e = lockIdleAction(ctx, tx, p, project, machine); e != nil {
 		return IdleState{}, e
 	}
 	m, e := idleMachine(ctx, tx, project, machine)
@@ -142,11 +174,19 @@ func (s *Store) SetIdlePolicy(ctx context.Context, p auth.Principal, project, ma
 	if e != nil {
 		return IdleState{}, e
 	}
-	out, e := idleState(ctx, tx, m)
-	if e != nil {
-		return out, e
+	return commitIdleState(ctx, tx, m)
+}
+
+// Policy deadlines, wake identity and lease expiry are one confirmed view.
+func commitIdleState(ctx context.Context, tx *sql.Tx, m Machine) (IdleState, error) {
+	out, err := idleState(ctx, tx, m)
+	if err != nil {
+		return IdleState{}, err
 	}
-	return out, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return IdleState{}, err
+	}
+	return out, nil
 }
 
 // RecordActivity accepts only an authenticated, successfully admitted action.
@@ -157,10 +197,7 @@ func (s *Store) RecordActivity(ctx context.Context, p auth.Principal, project, m
 		return e
 	}
 	defer tx.Rollback()
-	if e = idlePrincipal(ctx, tx, p, project); e != nil {
-		return e
-	}
-	if e = idleLock(ctx, tx, machine); e != nil {
+	if e = lockIdleAction(ctx, tx, p, project, machine); e != nil {
 		return e
 	}
 	m, e := idleMachine(ctx, tx, project, machine)
@@ -193,10 +230,7 @@ func (s *Store) RecordTerminalInput(ctx context.Context, p auth.Principal, proje
 		return e
 	}
 	defer tx.Rollback()
-	if e = idlePrincipal(ctx, tx, p, project); e != nil {
-		return e
-	}
-	if e = idleLock(ctx, tx, machine); e != nil {
+	if e = lockIdleAction(ctx, tx, p, project, machine); e != nil {
 		return e
 	}
 	m, e := idleMachine(ctx, tx, project, machine)
@@ -233,10 +267,7 @@ func (s *Store) RecordApplicationActivity(ctx context.Context, p auth.Principal,
 		return e
 	}
 	defer tx.Rollback()
-	if e = idlePrincipal(ctx, tx, p, project); e != nil {
-		return e
-	}
-	if e = idleLock(ctx, tx, machine); e != nil {
+	if e = lockIdleAction(ctx, tx, p, project, machine); e != nil {
 		return e
 	}
 	m, e := idleMachine(ctx, tx, project, machine)

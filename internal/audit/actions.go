@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
+	"time"
 )
 
 // Kind is the type of one details value.
@@ -104,7 +106,16 @@ var Actions = map[string]Spec{
 	// the platform administrator, both modes and the transition's sequence in
 	// node_maintenance_transitions. Leaving maintenance is a capacity change
 	// (node.capacity.set).
-	"node.maintenance.set":     {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"from_mode": String, "to_mode": String, "sequence": Int}},
+	"node.maintenance.set": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"from_mode": String, "to_mode": String, "sequence": Int}},
+
+	// Node-service upgrade §4.3. All four events target the node and link
+	// by the exact envelope digest. A successful report records the receipt
+	// even for a failed rollback or an already voided authorization.
+	"node.upgrade.authorize": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String, "class": String, "generation_sha256": String, "target_artifacts_sha256": String, "expires_at": String}},
+	"node.upgrade.reported":  {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String, "outcome": String, "receipt_sha256": String, "generation_sha256": String, "authorization_state": String}},
+	"node.upgrade.expired":   {TargetKind: "node", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String}},
+	"node.upgrade.voided":    {TargetKind: "node", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Reasons: []string{"uncordoned", "placement", "generation_changed"}, Details: map[string]Kind{"authorization_sha256": String}},
+
 	"enrollment.ticket.issue":  {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"reserved_node_id": String, "ttl_seconds": Int}},
 	"enrollment.ticket.cancel": {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Reasons: []string{"issuance_reply_lost", "withdrawn", "compromised"}},
 	"enrollment.redeem":        {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"ticket_id": String, "csr_sha256": String}},
@@ -309,7 +320,7 @@ func validate(e Event) (Spec, error) {
 	for k, v := range e.Details {
 		kind, ok := details[k]
 		if !ok || !keyPattern.MatchString(k) {
-			return Spec{}, fmt.Errorf("%w: %s details key %q", ErrInvalidEvent, e.Action, k)
+			return Spec{}, fmt.Errorf("%w: %s unknown details key", ErrInvalidEvent, e.Action)
 		}
 		switch kind {
 		case String:
@@ -338,5 +349,54 @@ func validate(e Event) (Spec, error) {
 			return Spec{}, fmt.Errorf("%w: %s details %q", ErrInvalidEvent, e.Action, k)
 		}
 	}
+	if strings.HasPrefix(e.Action, "node.upgrade.") && !validUpgradeEvent(e, spec) {
+		return Spec{}, fmt.Errorf("%w: %s evidence", ErrInvalidEvent, e.Action)
+	}
 	return spec, nil
+}
+
+var upgradeDigestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+// Upgrade evidence requires every declared field. The registry has already
+// checked the field types, actor kind, outcome and allowed reason codes.
+func validUpgradeEvent(e Event, spec Spec) bool {
+	if e.ProjectID != "" || len(e.Details) != len(spec.Details) || e.PlatformAdmin != (e.ActorKind == ActorUser) {
+		return false
+	}
+	for k, v := range e.Details {
+		if strings.HasSuffix(k, "_sha256") && !upgradeDigestPattern.MatchString(v.(string)) {
+			return false
+		}
+	}
+	switch e.Action {
+	case "node.upgrade.authorize":
+		switch e.AuthnMethod {
+		case AuthnSession:
+			if e.AuthSessionID == "" {
+				return false
+			}
+		case AuthnNone:
+			if e.AuthSessionID != "" {
+				return false
+			}
+		case AuthnPassword, AuthnOIDC, AuthnAPIKey:
+		default:
+			return false
+		}
+		raw := e.Details["expires_at"].(string)
+		expiry, err := time.Parse(time.RFC3339Nano, raw)
+		return e.Details["class"] == "ii" && err == nil && !expiry.IsZero() && expiry.UTC().Format(time.RFC3339Nano) == raw
+	case "node.upgrade.reported":
+		if e.AuthnMethod != AuthnNodeMTLS || e.ActorID != e.TargetID || e.AuthSessionID != "" ||
+			(e.Details["authorization_state"] != "open" && e.Details["authorization_state"] != "voided") {
+			return false
+		}
+		switch e.Details["outcome"] {
+		case "completed", "rolled_back", "node_unverified", "rollback_failed":
+			return true
+		}
+	case "node.upgrade.expired", "node.upgrade.voided":
+		return e.AuthnMethod == AuthnNone && e.AuthSessionID == "" && (e.Action != "node.upgrade.voided" || e.ReasonCode != "")
+	}
+	return false
 }

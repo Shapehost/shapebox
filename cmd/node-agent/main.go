@@ -393,6 +393,8 @@ func run(args []string) error {
 			return e
 		}
 		defer stopMetrics()
+		client.SetVMMExitObserver(observability.observeClassifiedExit)
+		defer client.SetVMMExitObserver(nil)
 		nodeclient.SetRelayObserver(observability.relay)
 		defer nodeclient.SetRelayObserver(nil)
 		nodeclient.SetRelayTrafficObserver(observability.relayTraffic())
@@ -469,9 +471,9 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunPublicationWorker(workerCtx, observability.onWorkerError("publication", func() {
-				fmt.Fprintln(os.Stderr, "Publication incomplete; retaining identity and reservations for retry")
-			}))
+			client.RunPublicationWorker(workerCtx, func(storageFull bool) {
+				observability.reportPublicationFailure(os.Stderr, storageFull)
+			})
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -721,4 +723,16 @@ func run(args []string) error {
 		}
 		err = nil
 	}
+}
+
+func (m *nodeMetrics) reportPublicationFailure(w io.Writer, storageFull bool) {
+	m.workerError("publication")
+	if storageFull {
+		if m != nil {
+			m.publicationStorageFull.Inc()
+		}
+		fmt.Fprintln(w, "Publication storage full; retaining identity and reservations for retry")
+		return
+	}
+	fmt.Fprintln(w, "Publication incomplete; retaining identity and reservations for retry")
 }

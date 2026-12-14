@@ -40,10 +40,10 @@ retention defaults and **no** off-site destination.
    on the scratch server with the backup's encoding and collation, runs the
    same `pg_restore --single-transaction --exit-on-error --no-owner
    --no-privileges` as a real restore, re-checks the migration rows and
-   compares the restored inventory (catalog, per-table row counts and
-   row-content SHA-256) with the backup's. It then drops that database by
-   its recorded OID and verifies it is gone. It never touches any other
-   database.
+   compares the catalog, per-table row counts and SHA-256 digests, publication
+   references and excluded counts with the backup. [Cleanup](#scratch-cleanup)
+   checks the recorded name and OID, drops the matching database by name
+   and verifies that both identifiers are absent.
 5. `seal` (only with `encryption_key_file`): writes `backup.sealed`, re-reads
    it, checks each member against the manifest, then removes the plaintext
    files.
@@ -65,8 +65,8 @@ The restore check needs a PostgreSQL role that may create databases, and
 nothing else. Do not use the application role and do not use a superuser:
 
 ```sql
--- On the scratch server (the control-plane server itself is acceptable;
--- the check only ever creates and drops its own random databases).
+-- On the scratch server (the control-plane server itself is acceptable).
+-- Keep other administrators from renaming or replacing scratch databases.
 CREATE ROLE shapebox_backup_verify LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
 ```
 
@@ -270,8 +270,9 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   is logged as `retention_future_snapshot` and raises
   `ShapeboxBackupRetentionIncomplete`. Fix the clock, then move the entry
   out of the backup root once newer backups exist.
-- **Incomplete entries** (no valid record: failed or interrupted attempts)
-  older than the newest verified entry are deleted. Newer ones, the failures
+- **Incomplete entries** include attempts without a record and backups
+  whose files no longer match the recorded list or sizes. The job deletes
+  those older than the newest verified entry. Newer ones, the failures
   since the last success, are kept up to `keep_failed_attempts` for
   diagnosis; older failures beyond that are deleted.
 - **A failed run deletes no verified entry.** It only applies the
@@ -280,8 +281,13 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   not `0700`, owned by another user, holds any file other than the
   backup's own, or whose `verification.json` is present but no longer a
   private single-link file (for example hard-linked into a staging
-  directory by an off-site hook: copy, don't link). They are counted and raise
-  `ShapeboxBackupRetentionIncomplete`.
+  directory by an off-site hook: copy, don't link). An unreadable or
+  [inconsistent verification record](../reports/s32-retention-records-2026-12-14.md)
+  also makes the entry foreign. Check that the scratch database was dropped,
+  the restored row and table counts match the inventory, and the record
+  describes the expected sealed or plaintext files. Retention checks digest
+  format and file sizes. Use the restore procedure to verify the bytes.
+  Foreign entries raise `ShapeboxBackupRetentionIncomplete`.
 - **Bounded and logged.** At most `max_deletions_per_run` entries are
   deleted per run; the rest are reported as `deferred` and deleted by later
   runs. Each deletion removes `verification.json` first (so a half-deleted
@@ -362,3 +368,30 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
 - **Node state:** not backed up by design (re-enrollment). That choice is a
   proposal for human confirmation, as is losing local checkpoints and local
   snapshots with their host.
+
+## Scratch cleanup
+
+Prevent concurrent database renames and replacements during verification
+and manual cleanup. PostgreSQL checks the name and OID and executes
+`DROP DATABASE` in separate statements.
+
+If a scratch database was created, check `restore_check.scratch_database`
+and `restore_check.scratch_database_dropped` in `status.json`. A false
+flag means cleanup is unverified. The failure reason may include the
+recorded OID. An earlier restore failure can remain the primary error.
+
+On the authenticated scratch server, inspect `pg_database` from the
+maintenance database. With the recorded values in the psql variables
+`scratch_name` and `scratch_oid`, run
+
+```sql
+SELECT datname, oid, pg_get_userbyid(datdba) AS owner
+FROM pg_database
+WHERE datname = :'scratch_name' OR oid = :'scratch_oid'::oid;
+```
+
+If neither identifier exists, no database needs removal. If the OID is
+unknown, the owner differs or the identifiers disagree, investigate with
+the database administrator. Never follow a rename automatically or drop a
+database by name alone. Only remove the confirmed scratch database, then
+repeat the query to verify both identifiers are absent.

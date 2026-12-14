@@ -1,0 +1,128 @@
+Linux 6.8.0-100-generic aarch64 Linux
+uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+NoNewPrivs:	1
+aa4a361d7e2ca059771c36f2c45f7b1851ac4990dfcce7e6576aaac93eb0721b  /helper.test
+=== RUN   TestProbeAuthenticatesUnixPeerAndFixedRequest
+--- PASS: TestProbeAuthenticatesUnixPeerAndFixedRequest (0.00s)
+=== RUN   TestProbeAuthenticatesUnixPeerAndFixedRequest
+--- PASS: TestProbeAuthenticatesUnixPeerAndFixedRequest (0.00s)
+=== RUN   TestProbeAuthenticatesUnixPeerAndFixedRequest
+--- PASS: TestProbeAuthenticatesUnixPeerAndFixedRequest (0.00s)
+PASS
+Linux 6.8.0-100-generic aarch64 Linux
+uid=0(root) gid=0(root) groups=0(root)
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+NoNewPrivs:	1
+aa4a361d7e2ca059771c36f2c45f7b1851ac4990dfcce7e6576aaac93eb0721b  /helper.test
+=== RUN   TestProbeAuthenticatesUnixPeerAndFixedRequest
+--- PASS: TestProbeAuthenticatesUnixPeerAndFixedRequest (0.00s)
+=== RUN   TestTransitionResumeUnixTransport
+--- PASS: TestTransitionResumeUnixTransport (0.03s)
+=== RUN   TestTransitionTerminalUnixTransport
+--- PASS: TestTransitionTerminalUnixTransport (0.02s)
+=== RUN   TestTransitionDisposalUnixTransport
+--- PASS: TestTransitionDisposalUnixTransport (0.02s)
+=== RUN   TestTransitionAmbiguousDisposalUnixTransport
+--- PASS: TestTransitionAmbiguousDisposalUnixTransport (0.04s)
+=== RUN   TestTransitionPredecessorDisposalUnixTransport
+--- PASS: TestTransitionPredecessorDisposalUnixTransport (0.02s)
+=== RUN   TestTransitionAmbiguousUnixTransport
+--- PASS: TestTransitionAmbiguousUnixTransport (0.05s)
+=== RUN   TestTransitionCleanupUnixTransport
+--- PASS: TestTransitionCleanupUnixTransport (0.06s)
+=== RUN   TestTransitionCollectUnixTransport
+--- PASS: TestTransitionCollectUnixTransport (0.15s)
+=== RUN   TestTransitionObservationUnixTransport
+--- PASS: TestTransitionObservationUnixTransport (0.05s)
+=== RUN   TestOrdinaryCleanupActualUnixTransport
+--- PASS: TestOrdinaryCleanupActualUnixTransport (0.07s)
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-large
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound/old-route-unchanged
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-over-bound
+--- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound (0.00s)
+    --- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-large (0.00s)
+    --- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound/old-route-unchanged (0.00s)
+    --- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-over-bound (0.00s)
+=== RUN   TestOrdinaryDisposalActualUnixTransport
+--- PASS: TestOrdinaryDisposalActualUnixTransport (0.01s)
+=== RUN   TestOrdinaryRecoveryActualUnixTransport
+--- PASS: TestOrdinaryRecoveryActualUnixTransport (0.01s)
+=== RUN   TestOrdinaryRecoveryRepairActualUnixTransport
+--- PASS: TestOrdinaryRecoveryRepairActualUnixTransport (0.02s)
+=== RUN   TestProbeAuthenticatesUnixPeerAndFixedRequest
+--- PASS: TestProbeAuthenticatesUnixPeerAndFixedRequest (0.00s)
+=== RUN   TestTransitionResumeUnixTransport
+--- PASS: TestTransitionResumeUnixTransport (0.03s)
+=== RUN   TestTransitionTerminalUnixTransport
+--- PASS: TestTransitionTerminalUnixTransport (0.02s)
+=== RUN   TestTransitionDisposalUnixTransport
+--- PASS: TestTransitionDisposalUnixTransport (0.03s)
+=== RUN   TestTransitionAmbiguousDisposalUnixTransport
+--- PASS: TestTransitionAmbiguousDisposalUnixTransport (0.05s)
+=== RUN   TestTransitionPredecessorDisposalUnixTransport
+--- PASS: TestTransitionPredecessorDisposalUnixTransport (0.02s)
+=== RUN   TestTransitionAmbiguousUnixTransport
+--- PASS: TestTransitionAmbiguousUnixTransport (0.05s)
+=== RUN   TestTransitionCleanupUnixTransport
+--- PASS: TestTransitionCleanupUnixTransport (0.05s)
+=== RUN   TestTransitionCollectUnixTransport
+--- PASS: TestTransitionCollectUnixTransport (0.14s)
+=== RUN   TestTransitionObservationUnixTransport
+--- PASS: TestTransitionObservationUnixTransport (0.05s)
+=== RUN   TestOrdinaryCleanupActualUnixTransport
+--- PASS: TestOrdinaryCleanupActualUnixTransport (0.06s)
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-large
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound/old-route-unchanged
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-over-bound
+--- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound (0.00s)
+    --- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-large (0.00s)
+    --- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound/old-route-unchanged (0.00s)
+    --- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-over-bound (0.00s)
+=== RUN   TestOrdinaryDisposalActualUnixTransport
+--- PASS: TestOrdinaryDisposalActualUnixTransport (0.01s)
+=== RUN   TestOrdinaryRecoveryActualUnixTransport
+--- PASS: TestOrdinaryRecoveryActualUnixTransport (0.01s)
+=== RUN   TestOrdinaryRecoveryRepairActualUnixTransport
+--- PASS: TestOrdinaryRecoveryRepairActualUnixTransport (0.02s)
+=== RUN   TestProbeAuthenticatesUnixPeerAndFixedRequest
+--- PASS: TestProbeAuthenticatesUnixPeerAndFixedRequest (0.00s)
+=== RUN   TestTransitionResumeUnixTransport
+--- PASS: TestTransitionResumeUnixTransport (0.03s)
+=== RUN   TestTransitionTerminalUnixTransport
+--- PASS: TestTransitionTerminalUnixTransport (0.02s)
+=== RUN   TestTransitionDisposalUnixTransport
+--- PASS: TestTransitionDisposalUnixTransport (0.02s)
+=== RUN   TestTransitionAmbiguousDisposalUnixTransport
+--- PASS: TestTransitionAmbiguousDisposalUnixTransport (0.04s)
+=== RUN   TestTransitionPredecessorDisposalUnixTransport
+--- PASS: TestTransitionPredecessorDisposalUnixTransport (0.02s)
+=== RUN   TestTransitionAmbiguousUnixTransport
+--- PASS: TestTransitionAmbiguousUnixTransport (0.05s)
+=== RUN   TestTransitionCleanupUnixTransport
+--- PASS: TestTransitionCleanupUnixTransport (0.05s)
+=== RUN   TestTransitionCollectUnixTransport
+--- PASS: TestTransitionCollectUnixTransport (0.13s)
+=== RUN   TestTransitionObservationUnixTransport
+--- PASS: TestTransitionObservationUnixTransport (0.05s)
+=== RUN   TestOrdinaryCleanupActualUnixTransport
+--- PASS: TestOrdinaryCleanupActualUnixTransport (0.06s)
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-large
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound/old-route-unchanged
+=== RUN   TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-over-bound
+--- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound (0.00s)
+    --- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-large (0.00s)
+    --- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound/old-route-unchanged (0.00s)
+    --- PASS: TestOrdinaryCleanupUnixResponseEnvelopeBound/cleanup-over-bound (0.00s)
+=== RUN   TestOrdinaryDisposalActualUnixTransport
+--- PASS: TestOrdinaryDisposalActualUnixTransport (0.01s)
+=== RUN   TestOrdinaryRecoveryActualUnixTransport
+--- PASS: TestOrdinaryRecoveryActualUnixTransport (0.01s)
+=== RUN   TestOrdinaryRecoveryRepairActualUnixTransport
+--- PASS: TestOrdinaryRecoveryRepairActualUnixTransport (0.02s)
+PASS

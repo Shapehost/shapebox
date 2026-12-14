@@ -50,6 +50,8 @@ type File struct {
 	CredentialsFile string      `json:"credentials_file"`
 	CAFile          string      `json:"ca_file,omitempty"`
 	Role            string      `json:"role,omitempty"`
+	// ManagedCASHA256 binds only the generated systemd CA credential.
+	ManagedCASHA256 string `json:"managed_ca_sha256,omitempty"`
 }
 type credentials struct {
 	AccessKeyID     string `json:"access_key_id"`
@@ -84,9 +86,21 @@ func storeConfig(d Destination) snapshotstore.Config {
 // validation, so a missing CA cannot block historical receipt cleanup.
 func validCAFile(f File, backend string) bool {
 	if f.CAFile == "" {
-		return true
+		return f.ManagedCASHA256 == ""
 	}
-	return filepath.IsAbs(f.CAFile) && filepath.Clean(f.CAFile) == f.CAFile && !serviceNamespace(f.CAFile) && f.CAFile != f.CredentialsFile && f.CAFile != backend && strings.HasPrefix(f.Destination.Endpoint, "https://")
+	if !strings.HasPrefix(f.Destination.Endpoint, "https://") {
+		return false
+	}
+	// ParseFile has no backend path. readDestination subsequently binds all
+	// three names to the same fixed systemd credential directory.
+	if serviceNamespace(f.CredentialsFile) || serviceNamespace(f.CAFile) || serviceNamespace(backend) {
+		digest, err := hex.DecodeString(f.ManagedCASHA256)
+		return err == nil && len(digest) == sha256.Size && hex.EncodeToString(digest) == f.ManagedCASHA256 &&
+			f.CredentialsFile == servicecredentials.PublicationCredentialsPath &&
+			f.CAFile == servicecredentials.PublicationCAPath &&
+			(backend == "" || backend == servicecredentials.PublicationBackendPath)
+	}
+	return f.ManagedCASHA256 == "" && filepath.IsAbs(f.CAFile) && filepath.Clean(f.CAFile) == f.CAFile && f.CAFile != f.CredentialsFile && f.CAFile != backend
 }
 
 // readDestination validates configuration without opening the credential file or
@@ -173,7 +187,15 @@ func LoadWith(path string, o LoadOptions) (machines.PublicationBackend, *snapsho
 	c := storeConfig(f.Destination)
 	c.MaxConns = o.MaxConnections
 	if f.CAFile != "" {
-		if c.RootCAPEM, e = config.ReadSecret(f.CAFile); e != nil {
+		if f.CAFile == servicecredentials.PublicationCAPath {
+			c.RootCAPEM, e = servicecredentials.ReadPublicationCA()
+			if e != nil || !matchesManagedCA(c.RootCAPEM, f.ManagedCASHA256) {
+				return fail()
+			}
+		} else {
+			c.RootCAPEM, e = config.ReadSecret(f.CAFile)
+		}
+		if e != nil || len(c.RootCAPEM) == 0 {
 			return fail()
 		}
 	}
@@ -213,4 +235,9 @@ func readConfiguration(path string, backend bool) ([]byte, error) {
 		return servicecredentials.Read(path)
 	}
 	return config.ReadSecret(path)
+}
+
+func matchesManagedCA(raw []byte, digest string) bool {
+	sum := sha256.Sum256(raw)
+	return len(raw) > 0 && hex.EncodeToString(sum[:]) == digest
 }

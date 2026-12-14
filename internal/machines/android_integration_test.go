@@ -307,6 +307,10 @@ func TestAndroidInstallRefusalOnOperationRead(t *testing.T) {
 	if _, e = s.CompleteExec(ctx, cert, *delivered, result); e != nil {
 		t.Fatal(e)
 	}
+	for _, commit := range []bool{false, true} {
+		got, err := unconfirmedRelease(t, ctx, s, commit).GetAndroid(ctx, p, execProject, m.ID, record.ID)
+		checkRecoveryError(t, "Android result", err, got)
+	}
 	r, e := s.GetAndroid(ctx, p, execProject, m.ID, record.ID)
 	if e != nil || r.Status != "completed" || r.AndroidRefusal == nil {
 		t.Fatal("recorded refusal not presented", r, e)

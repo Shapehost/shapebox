@@ -30,9 +30,9 @@ import (
 //
 // Not built here: the INS-01 upgrade journal and chain (U3a,
 // docs/design/node-service-upgrade.md §7.3). The installer's plan still pins
-// the original node-ca.pem bytes, so a teardown plan of an installed node
-// whose set was changed refuses its changed file until the original bytes
-// are back (docs/operator/nodes.md, "Node trust set").
+// the original node-ca.pem bytes and the completion records its inode.
+// Even a byte-exact unstage can leave a different inode and block teardown
+// and installer replay (docs/operator/nodes.md, "Node trust set").
 
 // TrustStageError is a typed refusal of the trust-stage tool.
 type TrustStageError struct{ Reason string }

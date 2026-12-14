@@ -25,6 +25,12 @@ const schemaQuery = `SELECT n.nspname, pg_catalog.starts_with(n.nspname,'pg_temp
 // a pooled session (for example through SQL injection) cannot change which
 // audit_events and audit_chain_head the writer uses.
 func SessionSchema(ctx context.Context, db *sql.DB) (string, error) {
+	return sessionSchema(ctx, db)
+}
+
+func sessionSchema(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (string, error) {
 	var name string
 	var temp bool
 	switch err := db.QueryRowContext(ctx, schemaQuery).Scan(&name, &temp); {

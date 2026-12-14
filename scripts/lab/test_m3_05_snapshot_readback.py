@@ -58,12 +58,14 @@ def save():
     json.dump(st, open(state_path, 'w'))
 M = st['machines']
 if action == 'machines':
-    out = {'machines': [{'id': k, 'project_id': st['project'], 'observed_state': v['state'],
+    out = {'machines': [{'id': k, 'project_id': st['project'], 'observed_state': v['state'], 'node_id': v['node'],
                          'runtime_current': v['state'] == 'running' and 'stale_runtime' not in flaws,
                          'generation': v['gen']} for k, v in M.items()]}
     for k, v in M.items():   # one poll advances a transition
         if v['state'] == 'stopping':
             v['state'] = 'running' if 'stop_ignored' in flaws else 'stopped'
+            if 'stop_generation' in flaws:
+                v['gen'] += 1
         elif v['state'] == 'starting':
             v['state'] = 'running'
 elif action == 'exec':
@@ -107,7 +109,8 @@ elif action == 'stop':
     m = M[flags['machine']]
     m['state'] = 'stopping'
     m['stop_forced'] = 'forced_stop' in flaws
-    out = {'stop': {'machine_id': flags['machine'], 'operation_id': 'a' * 32}}
+    out = {'stop': {'machine_id': flags['machine'], 'operation_id': 'a' * 32,
+                    'node_id': 'other' if 'stop_node' in flaws else m['node']}}
 elif action == 'snapshot-create':
     m = M[flags['machine']]
     if m['state'] != 'stopped' or m['stop_forced']:
@@ -119,24 +122,39 @@ elif action == 'snapshot-create':
         files = {k: ('f' * 64 if k.endswith('durable.bin') else v) for k, v in files.items()}
     st['snapshots']['3' * 32] = {'state': 'capturing', 'source': flags['machine'], 'files': files, 'markers': dict(m['markers'])}
     out = {'snapshot': {'id': '3' * 32, 'source_machine_id': '9' * 32 if 'snapshot_other_source' in flaws else flags['machine'],
-                        'state': 'capturing'}}
+                        'state': 'capturing', 'project_id': st['project'], 'node_id': m['node']}}
 elif action == 'snapshot':
     s = st['snapshots'][flags['snapshot']]
-    out = {'id': flags['snapshot'], 'state': s['state'], 'source_machine_id': s['source']}
+    src = M[s['source']]
+    out = {'id': flags['snapshot'], 'state': s['state'], 'source_machine_id': s['source'],
+           'node_id': src['node'], 'project_id': st['project']}
     if s['state'] == 'ready':
+        cmd = {'source_machine_id': s['source'], 'source_generation': src['gen'], 'source_node_id': src['node'],
+               'stop_operation_id': 'a' * 32, 'snapshot_id': flags['snapshot'], 'project_id': st['project']}
+        for field in cmd:
+            if 'command_' + field in flaws:
+                cmd[field] = 3 if field == 'source_generation' else '9' * 32
+        if 'float_generation' in flaws:
+            cmd['source_generation'] = float(src['gen'])
+        if 'ready_id' in flaws:
+            out['id'] = '9' * 32
         out['manifest'] = {'consistency': 'online' if 'online' in flaws else 'offline', 'durability': 'local_ready',
-                           'command': {'source_machine_id': s['source']}, 'root': {'sha256': 'b' * 64, 'bytes': 1},
+                           'command': cmd, 'root': {'sha256': 'b' * 64, 'bytes': 1},
                            'data': {'sha256': 'c' * 64, 'bytes': 1}}
-        out['manifest_sha256'] = 'd' * 64
+        out['manifest_sha256'] = None if 'missing_digest' in flaws else 'd' * 64
     s['state'] = 'ready'
 elif action == 'snapshot-restore':
     s = st['snapshots'][flags['snapshot']]
     fid = '4' * 32
-    M[fid] = {'state': 'starting', 'gen': 1, 'files': dict(s['files']), 'markers': dict(s['markers']), 'synced': {},
+    M[fid] = {'state': 'starting', 'gen': 1, 'node': 'other' if 'fork_moved' in flaws else 'local',
+              'files': dict(s['files']), 'markers': dict(s['markers']), 'synced': {},
               'boot': M[s['source']]['boot'] if 'same_boot' in flaws else 99, 'stop_forced': False}
     if 'source_restarted' in flaws:
         M[s['source']]['state'] = 'running'
-    out = {'machine': {'id': s['source'] if 'fork_is_source' in flaws else fid, 'project_id': st['project']}, 'replayed': False}
+    if 'source_changed' in flaws:
+        M[s['source']]['gen'] += 1
+    out = {'machine': {'id': s['source'] if 'fork_is_source' in flaws else fid, 'project_id': st['project'],
+                       'node_id': 'other' if 'fork_node' in flaws else 'local'}, 'replayed': False}
 else:
     sys.stderr.write('unexpected action\n'); sys.exit(9)
 save()
@@ -163,7 +181,7 @@ class Fixture:
         self.work.mkdir(mode=0o700)
         self.state = self.dir / 'install.json'
         self.state.write_text(json.dumps({'project': PROJECT, 'flaws': list(flaws), 'snapshots': {}, 'machines': {
-            MACHINE: {'state': 'running', 'gen': 2, 'files': {}, 'markers': {}, 'synced': {}, 'boot': 7, 'stop_forced': False}}}))
+            MACHINE: {'state': 'running', 'gen': 2, 'node': 'local', 'files': {}, 'markers': {}, 'synced': {}, 'boot': 7, 'stop_forced': False}}}))
         os.environ['FAKE_STATE'] = str(self.state)
         test.addCleanup(os.environ.pop, 'FAKE_STATE', None)
 
@@ -197,6 +215,10 @@ class Driver(unittest.TestCase):
         self.assertTrue(all(c['equal'] for c in r['comparison']))
         self.assertEqual(r['manifest']['consistency'], 'offline')
         self.assertEqual(r['source_after']['observed_state'], 'stopped')
+        self.assertTrue(r['source_after']['same_identity'])
+        self.assertEqual(r['manifest_source'], {
+            'project_id': PROJECT, 'source_machine_id': MACHINE, 'source_generation': r['source_generation'],
+            'source_node_id': r['source_node'], 'snapshot_id': r['snapshot'], 'stop_operation_id': r['stop_operation']})
         self.assertEqual((r['snapshot'], r['fork_machine']), ('3' * 32, '4' * 32))
         self.assertTrue(r['fork_boot_differs'])
         calls = fx.install()['calls']
@@ -218,11 +240,29 @@ class Driver(unittest.TestCase):
                 self.assertEqual(bad, sorted('%s/%s' % (d, path) for d in r['guest_dirs']))
 
     def test_fork_identity_and_source_state_are_checked(self):
-        for flaw in ('same_boot', 'source_restarted'):
+        for flaw in ('same_boot', 'source_restarted', 'source_changed'):
             with self.subTest(flaw=flaw):
                 fx = Fixture(self, [flaw])
                 self.assertEqual(run(fx), 3)
                 self.assertEqual(fx.receipt()['verdict'], 'readback_DIFFERS')
+
+    def test_stop_and_snapshot_must_match_the_observed_source_before_restore(self):
+        for flaw in ('stop_node', 'stop_generation', 'ready_id', 'missing_digest', 'float_generation',
+                     'command_source_machine_id', 'command_source_generation', 'command_source_node_id',
+                     'command_snapshot_id', 'command_stop_operation_id', 'command_project_id'):
+            with self.subTest(flaw=flaw):
+                fx = Fixture(self, [flaw])
+                self.assertEqual(run(fx), 4)
+                self.assertEqual(fx.receipt()['stage'], 'stop' if flaw.startswith('stop_') else 'snapshot')
+                self.assertNotIn('snapshot-restore', fx.install()['calls'])
+
+    def test_fork_must_stay_on_the_source_node_before_readback(self):
+        for flaw in ('fork_node', 'fork_moved'):
+            with self.subTest(flaw=flaw):
+                fx = Fixture(self, [flaw])
+                self.assertEqual(run(fx), 4)
+                self.assertEqual(fx.receipt()['stage'], 'fork')
+                self.assertEqual(fx.install()['calls'].count('exec'), 1)
 
     def test_failed_steps(self):
         for flaw, stage in (('forced_stop', 'snapshot'), ('online', 'snapshot'), ('snapshot_other_source', 'snapshot'),

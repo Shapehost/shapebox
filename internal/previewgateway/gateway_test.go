@@ -207,3 +207,23 @@ func TestHeadersAndHostileCookiePolicy(t *testing.T) {
 		t.Fatal("valid host cookie refused")
 	}
 }
+
+func TestAmbiguousPreviewMetadataRefusedBeforeAuthority(t *testing.T) {
+	for name, values := range map[string][]string{
+		"Sec-Fetch-Site": {"same-origin", "cross-site"},
+		"Sec-Fetch-Dest": {"document", "serviceworker"},
+		"Service-Worker": {"", "script"},
+		"Origin":         {""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, f, host := testGateway(t)
+			r := previewRequest(host, "192.0.2.9:1", "cookie")
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+			r.Header[name] = values
+			w := serveGateway(g, r)
+			if w.Code != http.StatusForbidden || f.attached != 0 || f.authorized != 0 {
+				t.Fatalf("status %d, attach %d, authorize %d", w.Code, f.attached, f.authorized)
+			}
+		})
+	}
+}

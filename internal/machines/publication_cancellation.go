@@ -134,13 +134,13 @@ func (s *Store) GetPublicationCancellation(ctx context.Context, leaf *x509.Certi
 		return z, false, ErrConflict
 	}
 	if p.State != "canceling" && p.State != "canceled_dispatched" {
-		return z, false, tx.Commit()
+		return confirmedRelease(z, false, tx.Commit())
 	}
 	v, e := loadPublicationCancellation(ctx, tx, p, c)
 	if e != nil {
 		return z, false, e
 	}
-	return v, true, tx.Commit()
+	return confirmedRelease(v, true, tx.Commit())
 }
 func (s *Store) NextPublicationCancellation(ctx context.Context, leaf *x509.Certificate) (PublicationCancellation, bool, error) {
 	var z PublicationCancellation
@@ -164,7 +164,7 @@ func (s *Store) NextPublicationCancellation(ctx context.Context, leaf *x509.Cert
 		if e = authenticate(ctx, tx, leaf, node); e != nil {
 			return z, false, e
 		}
-		return z, false, tx.Commit()
+		return confirmedRelease(z, false, tx.Commit())
 	}
 	if e != nil {
 		return z, false, e
@@ -212,7 +212,7 @@ func (s *Store) CompletePublicationDrain(ctx context.Context, leaf *x509.Certifi
 		if e != nil {
 			return z, false, e
 		}
-		return v, true, tx.Commit()
+		return confirmedRelease(v, true, tx.Commit())
 	}
 	if p.State != "canceling" {
 		return z, false, ErrConflict
@@ -229,7 +229,7 @@ func (s *Store) CompletePublicationDrain(ctx context.Context, leaf *x509.Certifi
 	if e = publicationTransition(ctx, tx, p.OperationID, "canceled", 1, raw); e != nil {
 		return z, false, e
 	}
-	return v, false, tx.Commit()
+	return confirmedRelease(v, false, tx.Commit())
 }
 func (s *Store) CompletePublicationCancellationRelease(ctx context.Context, leaf *x509.Certificate, in PublicationCancellation, status hostruntime.ExportStatus) (PublicationCancellationCompletion, bool, error) {
 	var z PublicationCancellationCompletion
@@ -274,7 +274,7 @@ func (s *Store) CompletePublicationCancellationRelease(ctx context.Context, leaf
 		if e != nil {
 			return z, false, e
 		}
-		return v, true, tx.Commit()
+		return confirmedRelease(v, true, tx.Commit())
 	}
 	if p.State != "canceling" {
 		return z, false, ErrConflict
@@ -312,5 +312,5 @@ func (s *Store) CompletePublicationCancellationRelease(ctx context.Context, leaf
 	}
 	// SEC-07 completion (design §4.1): the release receipt settles the
 	// dispatched cancel admitted by publication.cancel.
-	return v, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, p.NodeID, "publication.cancel", p.ProjectID, p.ID, v.Cancellation.CancelOperationID, hash[:]))
+	return confirmedRelease(v, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, p.NodeID, "publication.cancel", p.ProjectID, p.ID, v.Cancellation.CancelOperationID, hash[:])))
 }

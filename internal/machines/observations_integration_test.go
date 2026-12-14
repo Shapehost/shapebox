@@ -297,3 +297,38 @@ func TestReceiptClockOrderCannotRegressAppliedObservation(t *testing.T) {
 		t.Fatal(revision, e)
 	}
 }
+
+func TestObservationRequiresConfirmedCommit(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	report := runtimeReport(c, "stopped", false)
+	unconfirmed := func(commit bool) {
+		t.Helper()
+		got, replay, err := unconfirmedRelease(t, ctx, s, commit).ObserveRuntime(ctx, cert, report)
+		if !errors.Is(err, errReleaseCommit) || got != (ObservationReceipt{}) || replay {
+			t.Errorf("commit=%t: provisional receipt returned (applied=%t replay=%t err=%v)", commit, got.Applied, replay, err)
+		}
+	}
+	verify := func(released bool, want int) {
+		t.Helper()
+		var compute, disk bool
+		var rows, transitions, events int
+		err := db.QueryRowContext(ctx, `SELECT compute_released_at IS NOT NULL,released_at IS NOT NULL,
+ (SELECT count(*) FROM machine_runtime_observations WHERE operation_id=$2),
+ (SELECT count(*) FROM operation_transitions WHERE operation_id=$2),
+ (SELECT count(*) FROM outbox_events WHERE operation_id=$2 AND event_type='machine.runtime_observed')
+ FROM machine_reservations WHERE machine_id=$1`, c.MachineID, c.OperationID).Scan(&compute, &disk, &rows, &transitions, &events)
+		if err != nil || compute != released || disk || rows != want || transitions != want || events != want {
+			t.Fatal("unexpected failed boot settlement", err, compute, disk, rows, transitions, events)
+		}
+	}
+	unconfirmed(false)
+	verify(false, 0)
+	unconfirmed(true)
+	verify(true, 1)
+	unconfirmed(false) // read-only replay still needs a successful commit
+	got, replay, err := s.ObserveRuntime(ctx, cert, report)
+	if err != nil || !replay || !got.Applied || got.ReportKey != report.ReportKey || got.ObservedState != "stopped" {
+		t.Fatal("failed to reconcile", err)
+	}
+	verify(true, 1)
+}

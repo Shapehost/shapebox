@@ -30,16 +30,20 @@ type SlowTable struct {
 }
 
 // PrebuildIndex is one index the migration builds and accepts pre-built if it
-// is valid and its definition matches Columns exactly. Statement is the exact
+// is valid and its definition matches Columns and Predicate exactly. Statement is the exact
 // CONCURRENTLY statement documented in docs/operator/upgrade.md.
 type PrebuildIndex struct {
 	Name, Table, Columns, Statement string
+	// Predicate is the optional WHERE clause as rendered by pg_get_indexdef,
+	// including the leading space.
+	Predicate string
 }
 
 // SlowMigrations is the registry. Migration 0080 (OPS-14/OPS-17): the
 // operation_transitions build dominates (13 s of 24 s cold at 25M transitions
 // and 5M operations on the lab host). Thresholds keep that 1:5 ratio.
 func SlowMigrations() []SlowMigration {
+	const outboxTable = "outbox_events"
 	return []SlowMigration{{
 		Version: 80,
 		Doc:     "docs/operator/upgrade.md#control-plane (migration 0080)",
@@ -48,10 +52,21 @@ func SlowMigrations() []SlowMigration {
 			{Name: "operation_transitions", RowThreshold: 10_000_000},
 		},
 		Indexes: []PrebuildIndex{
-			{"operations_action_status", "operations", "action, status", "CREATE INDEX CONCURRENTLY operations_action_status ON operations(action, status);"},
-			{"operations_created", "operations", "created_at, id", "CREATE INDEX CONCURRENTLY operations_created ON operations(created_at, id);"},
-			{"operation_transitions_created", "operation_transitions", "created_at, operation_id, transition_key", "CREATE INDEX CONCURRENTLY operation_transitions_created ON operation_transitions(created_at, operation_id, transition_key);"},
+			{"operations_action_status", "operations", "action, status", "CREATE INDEX CONCURRENTLY operations_action_status ON operations(action, status);", ""},
+			{"operations_created", "operations", "created_at, id", "CREATE INDEX CONCURRENTLY operations_created ON operations(created_at, id);", ""},
+			{"operation_transitions_created", "operation_transitions", "created_at, operation_id, transition_key", "CREATE INDEX CONCURRENTLY operation_transitions_created ON operation_transitions(created_at, operation_id, transition_key);", ""},
 		},
+	}, {
+		// 0101 scans all outbox rows to build the partial index. Recommend
+		// prebuilding conservatively based on the total table estimate.
+		Version: 101,
+		Doc:     "docs/operator/upgrade.md#runtime-event-age-index-0101 (migration 0101)",
+		Tables:  []SlowTable{{Name: outboxTable, RowThreshold: 1_000_000}},
+		Indexes: []PrebuildIndex{{
+			Name: "outbox_runtime_age", Table: outboxTable, Columns: "created_at",
+			Statement: "CREATE INDEX CONCURRENTLY outbox_runtime_age ON outbox_events(created_at) WHERE event_type = 'machine.runtime_observed';",
+			Predicate: " WHERE (event_type = 'machine.runtime_observed'::text)",
+		}},
 	}}
 }
 
@@ -77,6 +92,7 @@ type SlowMigrationReport struct {
 	PrebuildRecommended bool          `json:"prebuild_recommended"`
 	Advice              string        `json:"advice"`
 	// Statements are the CONCURRENTLY statements still to run, in order.
+	// A conflicting definition needs manual review and suppresses this list.
 	Statements []string `json:"statements,omitempty"`
 }
 
@@ -101,11 +117,16 @@ type IndexReport struct {
 }
 
 // UpgradeCheck reads the ledger, table estimates and index catalog in one
-// read-only REPEATABLE READ snapshot. It never creates, applies or repairs
+// read-only REPEATABLE READ snapshot. It rechecks proposed repairs against
+// the live catalog after committing. It never creates, applies or repairs
 // anything. It refuses a database with unknown or drifted versions, as Apply
 // would. Caller owns trusted search_path.
 func UpgradeCheck(ctx context.Context, db *sql.DB) (UpgradeReport, error) {
-	return upgradeCheck(ctx, db, migrationPlan(), SlowMigrations())
+	report, err := upgradeCheck(ctx, db, migrationPlan(), SlowMigrations())
+	if err != nil {
+		return UpgradeReport{}, err
+	}
+	return report, nil
 }
 
 func upgradeCheck(ctx context.Context, db *sql.DB, plan []migration, slow []SlowMigration) (UpgradeReport, error) {
@@ -167,6 +188,7 @@ func upgradeCheck(ctx context.Context, db *sql.DB, plan []migration, slow []Slow
 	for _, m := range plan[r.AppliedVersion:] {
 		r.Pending = append(r.Pending, Identity{Version: m.version, Name: m.name, SHA256: m.checksum})
 	}
+	var repairs []prebuildRepair
 	for _, s := range slow {
 		if s.Version <= r.AppliedVersion || s.Version > int64(len(plan)) {
 			continue
@@ -206,42 +228,52 @@ func upgradeCheck(ctx context.Context, db *sql.DB, plan []migration, slow []Slow
 			over = over || tr.OverThreshold
 			rep.Tables = append(rep.Tables, tr)
 		}
-		var absent, bad []string
+		var statements, invalid, conflicts, busy []string
+		var candidates []prebuildRepair
 		for _, ix := range s.Indexes {
-			var state string
-			// Same acceptance as the migration's own check (0080): valid, ready,
-			// live and pg_get_indexdef equal to the exact definition.
-			if err = tx.QueryRowContext(ctx, `SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM pg_class c WHERE c.relname=$2 AND c.relnamespace=(SELECT oid FROM pg_namespace WHERE nspname=$1)) THEN 'absent'
- WHEN EXISTS(SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE c.relname=$2 AND c.relnamespace=(SELECT oid FROM pg_namespace WHERE nspname=$1)
-   AND i.indisvalid AND i.indisready AND i.indislive
-   AND pg_get_indexdef(i.indexrelid)=format('CREATE INDEX %I ON %I.%I USING btree (%s)',$2::text,$1::text,$3::text,$4::text)) THEN 'prebuilt'
- ELSE 'invalid_or_differs' END`, r.Schema, ix.Name, ix.Table, ix.Columns).Scan(&state); err != nil {
+			oid, state, err := prebuildState(ctx, tx, r.Schema, ix)
+			if err != nil {
 				return r, err
 			}
-			rep.Indexes = append(rep.Indexes, IndexReport{Name: ix.Name, State: state})
 			switch state {
 			case "absent":
-				absent = append(absent, ix.Statement)
-			case "invalid_or_differs":
-				bad = append(bad, ix.Name)
-				absent = append(absent, fmt.Sprintf("DROP INDEX CONCURRENTLY %s;", ix.Name), ix.Statement)
+				statements = append(statements, ix.Statement)
+			case "conflict":
+				conflicts = append(conflicts, ix.Name)
+				state = "invalid_or_differs"
+			case "busy":
+				busy = append(busy, ix.Name)
+				state = "invalid_or_differs"
+			case "invalid":
+				invalid = append(invalid, ix.Name)
+				candidates = append(candidates, prebuildRepair{len(r.SlowMigrations), oid, ix})
+				statements = append(statements, fmt.Sprintf("DROP INDEX CONCURRENTLY %s;", ix.Name), ix.Statement)
+				state = "invalid_or_differs"
 			}
+			rep.Indexes = append(rep.Indexes, IndexReport{Name: ix.Name, State: state})
 		}
 		switch {
-		case len(bad) > 0:
+		case len(conflicts) > 0:
 			rep.PrebuildRecommended = true
-			rep.Statements = absent
-			rep.Advice = fmt.Sprintf("migration %04d would refuse (SQLSTATE 42P07): index %s is invalid or differs; drop and rebuild it with the statements below, as the table owner in schema %s", s.Version, strings.Join(bad, ", "), r.Schema)
-		case len(absent) == 0:
+			rep.Advice = fmt.Sprintf("migration %04d would refuse (SQLSTATE 42P07): conflicting object(s) %s in schema %s require manual review of ownership, definition and dependencies before retrying upgrade-check", s.Version, strings.Join(conflicts, ", "), r.Schema)
+		case len(busy) > 0:
+			rep.PrebuildRecommended = true
+			rep.Advice = fmt.Sprintf("migration %04d: an index build or table maintenance may be in progress for %s in schema %s. Wait for it to finish and repeat upgrade-check before any repair", s.Version, strings.Join(busy, ", "), r.Schema)
+		case len(invalid) > 0:
+			repairs = append(repairs, candidates...)
+			rep.PrebuildRecommended = true
+			rep.Statements = statements
+			rep.Advice = fmt.Sprintf("migration %04d would refuse (SQLSTATE 42P07): invalid prebuild(s) %s in schema %s. Confirm no build is active and the definitions still match before rebuilding as the table owner", s.Version, strings.Join(invalid, ", "), r.Schema)
+		case len(statements) == 0:
 			rep.Advice = fmt.Sprintf("all indexes of migration %04d are pre-built and valid; the migration will skip them", s.Version)
 		case len(unknown) > 0:
 			// Fail safe: a CONCURRENTLY build is harmless on a small table.
 			rep.PrebuildRecommended = true
-			rep.Statements = absent
+			rep.Statements = statements
 			rep.Advice = fmt.Sprintf("no row estimate for %s (never analyzed and no activity statistics): run ANALYZE on it and check again, or pre-build the indexes with the statements below while the current release runs, as the table owner in schema %s, before migration %04d runs", strings.Join(unknown, ", "), r.Schema, s.Version)
 		case over:
 			rep.PrebuildRecommended = true
-			rep.Statements = absent
+			rep.Statements = statements
 			rep.Advice = fmt.Sprintf("tables exceed the threshold: pre-build the indexes with the statements below while the current release runs, as the table owner in schema %s, before migration %04d runs", r.Schema, s.Version)
 		default:
 			rep.Advice = fmt.Sprintf("tables are below the threshold; migration %04d is expected to fit its transaction ceiling", s.Version)
@@ -249,5 +281,67 @@ func upgradeCheck(ctx context.Context, db *sql.DB, plan []migration, slow []Slow
 		r.PrebuildRecommended = r.PrebuildRecommended || rep.PrebuildRecommended
 		r.SlowMigrations = append(r.SlowMigrations, rep)
 	}
-	return r, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return UpgradeReport{}, err
+	}
+	if err := r.confirmPrebuildRepairs(ctx, db, repairs); err != nil {
+		return UpgradeReport{}, err
+	}
+	return r, nil
+}
+
+type prebuildRepair struct {
+	report int
+	oid    int64
+	index  PrebuildIndex
+}
+
+// pg_locks is live. A build may have committed between the repeatable-read
+// catalog snapshot and the lock lookup. Recheck the exact index in a new
+// snapshot before returning any DROP advice. This cannot protect against
+// changes after the check, so the operator still confirms before acting.
+func (r *UpgradeReport) confirmPrebuildRepairs(ctx context.Context, db *sql.DB, repairs []prebuildRepair) error {
+	for _, p := range repairs {
+		oid, state, err := prebuildState(ctx, db, r.Schema, p.index)
+		if err != nil {
+			return err
+		}
+		if oid != p.oid || state != "invalid" {
+			rep := &r.SlowMigrations[p.report]
+			rep.Statements = nil
+			rep.Advice = fmt.Sprintf("migration %04d: index %s changed during preflight. Repeat upgrade-check before any repair", rep.Version, p.index.Name)
+		}
+	}
+	return nil
+}
+
+// A name alone does not establish ownership. A conflicting object
+// could enforce uniqueness or belong to an unrelated table. Only
+// an exact, invalid prebuild is eligible for rebuild advice.
+// CREATE INDEX CONCURRENTLY holds a ShareUpdateExclusiveLock
+// on the table while its new index still appears invalid.
+// Other maintenance can hold that lock too. Defer advice in
+// either case, even if progress details are hidden from this role.
+func prebuildState(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, schema string, ix PrebuildIndex) (int64, string, error) {
+	var state string
+	var oid int64
+	err := q.QueryRowContext(ctx, `SELECT c.oid, CASE
+ WHEN pg_catalog.pg_get_indexdef(i.indexrelid) IS DISTINCT FROM pg_catalog.format('CREATE INDEX %I ON %I.%I USING btree (%s)%s',$2::text,$1::text,$3::text,$4::text,$5::text) THEN 'conflict'
+ WHEN i.indisvalid AND i.indisready AND i.indislive THEN 'prebuilt'
+ WHEN NOT i.indisvalid AND i.indislive AND EXISTS (
+   SELECT 1 FROM pg_catalog.pg_locks l
+   WHERE l.locktype='relation' AND l.relation=i.indrelid AND l.granted
+     AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())
+     AND l.mode='ShareUpdateExclusiveLock') THEN 'busy'
+ WHEN NOT i.indisvalid AND i.indislive THEN 'invalid'
+ ELSE 'conflict' END
+ FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_index i ON i.indexrelid=c.oid
+ WHERE c.relname=$2 AND c.relnamespace=(SELECT oid FROM pg_catalog.pg_namespace WHERE nspname=$1)`,
+		schema, ix.Name, ix.Table, ix.Columns, ix.Predicate).Scan(&oid, &state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "absent", nil
+	}
+	return oid, state, err
 }

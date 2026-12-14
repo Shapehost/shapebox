@@ -17,11 +17,15 @@ type snapshotPairSeal struct {
 	ManifestSHA256 string           `json:"manifest_sha256"`
 }
 
-func snapshotSourceSeals(ctx context.Context, p Profile, id string) (retainedDiskSeal, retainedDiskSeal, error) {
+func snapshotSourceSeals(ctx context.Context, p Profile, st PersistentStatus) (retainedDiskSeal, retainedDiskSeal, error) {
+	id := st.OperationID
 	var z retainedDiskSeal
 	owned, e := readPersistentPrepared(p.Workspace, id)
 	if e != nil {
 		return z, z, e
+	}
+	if owned.CommandSHA256 != st.CommandSHA256 || owned.ProfileSHA256 != profileHash(p) || owned.RuntimeProfileSHA256 != p.RuntimeShape().SHA256() || owned.RuntimeUID != p.UID || owned.RuntimeGID != p.GID {
+		return z, z, ErrRecoveryRequired
 	}
 	jail, e := openRetainedJail(p.Workspace, id)
 	if e != nil {
@@ -50,7 +54,15 @@ func snapshotSourceSeals(ctx context.Context, p Profile, id string) (retainedDis
 			return z, z, ErrRecoveryRequired
 		}
 		if e = f.Sync(); e == nil {
-			_, e = verifyOfflineExt4(f)
+			var clean FilesystemCleanEvidence
+			clean, e = verifyOfflineExt4(f)
+			want := st.Shutdown.RootFilesystem
+			if i == 1 {
+				want = st.Shutdown.DataFilesystem
+			}
+			if e == nil && (want == nil || clean != *want) {
+				e = ErrRecoveryRequired
+			}
 		}
 		if e == nil {
 			s, e = hashRetained(ctx, f, s)

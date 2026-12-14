@@ -71,8 +71,10 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 	if len(events) == 0 {
 		return fmt.Errorf("%w: no events", ErrInvalidEvent)
 	}
+	var bounded bool
 	rows := make([]Row, len(events))
 	for i, e := range events {
+		bounded = bounded || e.window != nil
 		e = e.fill(ctx)
 		spec, e2 := validate(e)
 		if e2 != nil {
@@ -150,7 +152,20 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 		}
 		prev = x.RowHash
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE `+t.head+` SET seq=$1,row_hash=$2`, seq, prev); err != nil {
+	update := `UPDATE ` + t.head + ` SET seq=$1,row_hash=$2`
+	if bounded {
+		// The SELECT FOR UPDATE projection can run before waiting on a
+		// concurrent recorder. Sample again after that wait and all inserts.
+		var checked time.Time
+		if err = tx.QueryRowContext(ctx, update+` RETURNING pg_catalog.clock_timestamp()`, seq, prev).Scan(&checked); err != nil {
+			return err
+		}
+		for _, event := range events {
+			if w := event.window; w != nil && (checked.Before(w.start) || !checked.Before(w.end)) {
+				return ErrCommitWindow
+			}
+		}
+	} else if _, err = tx.ExecContext(ctx, update, seq, prev); err != nil {
 		return err
 	}
 	return tx.Commit()

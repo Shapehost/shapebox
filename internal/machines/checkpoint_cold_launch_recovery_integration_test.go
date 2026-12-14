@@ -4,6 +4,7 @@ package machines
 
 import (
 	"errors"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"strings"
 	"testing"
@@ -11,7 +12,18 @@ import (
 )
 
 func TestCheckpointColdLaunchRecoveryHoldsAndRaces(t *testing.T) {
+	testCheckpointColdLaunchRecovery(t, false)
+}
+
+func TestCheckpointColdLaunchRecoveryCommitFailure(t *testing.T) {
+	testCheckpointColdLaunchRecovery(t, true)
+}
+
+func testCheckpointColdLaunchRecovery(t *testing.T, inject bool) {
 	for _, mode := range []string{"recovery_wins", "completed_cold_wins", "prior_disposal_wins"} {
+		if inject && mode != "recovery_wins" {
+			continue
+		}
 		t.Run(mode, func(t *testing.T) {
 			winner := mode == "completed_cold_wins"
 			s, db, ctx, cert, start, template := execStoreFixture(t)
@@ -86,10 +98,9 @@ func TestCheckpointColdLaunchRecoveryHoldsAndRaces(t *testing.T) {
 			if _, e = s.AuthorizeCheckpointColdDisposal(ctx, cert, cold.OperationID, prior.DisposalCommand.SHA256()); e != nil {
 				t.Fatal(e)
 			}
-			disposed, _, e := s.RecoverCheckpointColdLaunch(ctx, "operator", execProject, current.MachineID, "recover", true)
-			if e != nil {
-				t.Fatal(e)
-			}
+			disposed := coldTerminalAdmission(t, ctx, s, inject, "machine.checkpoint.cold-recover-uncertain", usageNow, func(store *Store) (CheckpointColdOperation, bool, error) {
+				return store.RecoverCheckpointColdLaunch(ctx, "operator", execProject, current.MachineID, "recover", true)
+			})
 			if after := usageNow(); after != before {
 				t.Fatal("admission released holds", before, after)
 			}
@@ -106,9 +117,9 @@ func TestCheckpointColdLaunchRecoveryHoldsAndRaces(t *testing.T) {
 			if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2,qualification_valid_until=clock_timestamp()-interval '1 second' WHERE id=$1`, cold.NodeID, strings.Repeat("d", 64)); e != nil {
 				t.Fatal(e)
 			}
-			if _, e = s.AuthorizeCheckpointColdLaunchRecovery(ctx, cert, cold.OperationID, disposed.LaunchRecoveryCommand.SHA256()); e != nil {
-				t.Fatal("disposal grant", e)
-			}
+			coldTerminalGrant(t, ctx, s, inject, cold, executiongrant.CheckpointColdLaunchRecoveryScope, disposed.LaunchRecoveryCommand.SHA256(), disposed.LaunchRecoveryCommand.OperationID, usageNow, func(store *Store) (executiongrant.Grant, error) {
+				return store.AuthorizeCheckpointColdLaunchRecovery(ctx, cert, cold.OperationID, disposed.LaunchRecoveryCommand.SHA256())
+			})
 			qcold := *cold.Command.CheckpointColdRecovery
 			status := launched.Status
 			status.OperationID = cold.OperationID
@@ -153,8 +164,11 @@ func TestCheckpointColdLaunchRecoveryHoldsAndRaces(t *testing.T) {
 			if _, _, e = s.CompleteCheckpointColdLaunchRecovery(ctx, cert, bad); e == nil {
 				t.Fatal("incomplete cleanup accepted")
 			}
-			if _, _, e = s.CompleteCheckpointColdLaunchRecovery(ctx, cert, proof); e != nil {
-				t.Fatal("dispose complete", e)
+			confirmed := checkpointReleaseCommit(t, ctx, s, inject, proof.Command.OperationID, func(store *Store) (CheckpointColdOperation, bool, error) {
+				return store.CompleteCheckpointColdLaunchRecovery(ctx, cert, proof)
+			})
+			if !sameCheckpointJSON(confirmed.LaunchRecoveryReceipt, proof) {
+				t.Fatal("confirmed recovery receipt changed")
 			}
 			if _, replay, e = s.CompleteCheckpointColdLaunchRecovery(ctx, cert, proof); e != nil || !replay {
 				t.Fatal("dispose replay", e)

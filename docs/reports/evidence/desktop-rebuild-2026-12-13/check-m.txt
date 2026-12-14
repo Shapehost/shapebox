@@ -1,0 +1,41 @@
+check_ok builder_exit_0
+check_ok root_0700
+check_ok no_builder_unit_or_mount
+check_ok sha256sums_all
+check_ok sums_network_tools_row
+check_ok sums_agent_row
+check_ok builder_inputs_pinned
+check_ok manifest_inputs_pinned
+check_ok no_cache
+check_ok image_sizes
+check_ok embedded_agent
+check_ok manifest
+check_ok rebind_unit
+check_ok rebind_profile
+check_ok file_stream_enabled
+check_ok no_preview_unit
+check_ok guest_tool:/usr/bin/bash
+check_ok guest_tool:/usr/bin/systemd-run
+check_ok guest_tool:/usr/bin/systemctl
+check_ok guest_tool:/usr/bin/sha256sum
+check_ok guest_tool:/usr/bin/mkfifo
+check_ok guest_tool:/usr/bin/date
+check_ok guest_tool:/usr/bin/sleep
+check_ok guest_tool:/usr/bin/sync
+check_ok guest_tool:/usr/bin/mv
+check_ok guest_tool:/usr/bin/rm
+check_ok guest_tool:/usr/bin/mkdir
+check_ok guest_tool:/usr/bin/cat
+check_ok guest_tool:/usr/bin/busybox
+check_ok base_signature
+snapshot_inrelease_files=3
+check_ok snapshot_suites_3
+check_ok snapshot_signatures
+== pins for the G3 pin PR
+0a240a18817227aac515e04b95462935bfdbfdb55fecae844c1702967ced1323  root.ext4
+93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17  data.ext4
+9e1f6d682d842509685208b918da6b5c6f095e729fbf66509c498baedf364de5  build-manifest.json
+6413aaaaaaf8e58202b87d491790bc522fb880495c3849e2d504f61521642d7a  SHA256SUMS
+adf4f5f2bf82f46251374f83b8cd48e5cb8802d9593886a4dc4f3cbb48d21b23  build.log
+{"base_url": "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz", "data_bytes": 1073741824, "network_rebind_profile": {"capability": "network-rebind-v1", "dns": "1.1.1.1", "initial_rebind_sequence": 0, "interface": "eth0", "ipv6_disabled": true, "version": 1}, "qualified": false, "reproducibility_verified": false, "root_bytes": 2147483648, "snapshot_url": "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z", "source_date_epoch": 1794355200, "version": 1}
+CANDIDATE_OK

@@ -18,5 +18,10 @@ func main() {
 	_, _ = r.Publish(ctx, checkpoint.Manifest{}, checkpoint.Sources{})
 	_, _, _ = r.ClaimResume(ctx, "", "", checkpoint.ResumeIdentity{}, checkpoint.Compatibility{})
 	_, _ = r.Collect(ctx, "", "")
+	_ = r.BeginExportHold(ctx, checkpoint.ExportHold{})
+	_ = r.ReleaseExportHold(ctx, checkpoint.ExportHold{})
+	_, _ = r.Relinquish(ctx, checkpoint.Relinquishment{})
+	_, _ = r.CollectRelinquished(ctx, "", checkpoint.RelinquishedCollectionAuthority{})
+	_, _, _ = r.LookupRelinquishedCollection(ctx, "", checkpoint.RelinquishedCollectionAuthority{})
 	mutate(r)
 }

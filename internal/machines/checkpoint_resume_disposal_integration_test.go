@@ -71,6 +71,14 @@ func checkpointDeletedMachine(t *testing.T, ctx context.Context, db *sql.DB, mac
 }
 
 func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
+	testResumeDisposal(t, false)
+}
+
+func TestResumeDisposalCommitFailure(t *testing.T) {
+	testResumeDisposal(t, true)
+}
+
+func testResumeDisposal(t *testing.T, inject bool) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'admin','owner')`, execProject); e != nil {
 		t.Fatal(e)
@@ -149,8 +157,11 @@ func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 		if usageDisk() != before {
 			t.Fatal("invalid result released hold")
 		}
-		if _, _, e = s.CompleteCheckpointResumeDisposal(ctx, cert, result); e != nil {
-			t.Fatal(e)
+		confirmed := checkpointReleaseCommit(t, ctx, s, inject, result.Command.OperationID, func(store *Store) (ResumeDisposalOperation, bool, error) {
+			return store.CompleteCheckpointResumeDisposal(ctx, cert, result)
+		})
+		if !sameCheckpointJSON(confirmed.Result, result) {
+			t.Fatal("confirmed disposal receipt changed")
 		}
 		if _, replay, e = s.CompleteCheckpointResumeDisposal(ctx, cert, result); e != nil || !replay {
 			t.Fatal("completion replay", e)

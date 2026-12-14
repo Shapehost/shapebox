@@ -6,13 +6,13 @@ external witness checks. A missing file, `failure.json`, failed command, missing
 released marker, unmatched CP operation, inadequate samples or unstable clock
 bounds leaves the gate incomplete.
 
-Run this controller on the operator machine, where existing SSH configuration and
-identities remain. Do not copy SSH keys or witness credentials into the lab for
-sampling. The current lab is reached through the parent at
-`root@192.168.50.141`, with QGA targeting the existing libvirt VM
-`agents-cloud-m0-01`, pinned to UUID
-`7d884427-4524-4109-a73b-fc847229a72d`. Confirm the exact VM name against the owning inventory
-before invoking a run. The witness alias is `agents-cloud-network-test`.
+**[L08N](../plans/completion/delegation.md#l08n) remains held.** L07, S29, an
+independent witness and a [reviewed empty-host slot](../reports/release-n-capacity-2026-12-13.md#what-can-be-staged-before-l01)
+remain prerequisites. The disk pass alone does not authorize network testing.
+Keep lab01 off. For lab02, verify the SSH parent and the QGA name and UUID
+against [the inventory](../../scripts/lab/lab_identity.py) before both commands.
+Run the controller on the operator machine. Keep SSH identities there.
+Verify that the witness alias reaches the approved independent endpoint.
 
 The controller opens its own warmed SSH multiplex connections under separate
 private `/tmp/ac-clock-*/socket` paths. It uses strict host-key verification and
@@ -28,9 +28,9 @@ network configuration and a reviewed controller-local launcher:
 ```sh
 python3 scripts/lab/checkpoint_network_witness_controller.py \
   --witness-ssh-alias agents-cloud-network-test \
-  --parent-ssh-target root@192.168.50.141 \
-  --lab-vm agents-cloud-m0-01 \
-  --lab-vm-uuid 7d884427-4524-4109-a73b-fc847229a72d \
+  --parent-ssh-target "${PARENT_SSH_TARGET:?set the verified parent target}" \
+  --lab-vm agents-cloud-m0-02 \
+  --lab-vm-uuid cb9d447f-5fc1-4e42-9358-4db0d7925d83 \
   --run-id RUN_ID_FROM_PRIVATE_NETWORK_CONFIG \
   --output-directory /absolute/new/controller-evidence-directory \
   --cycles 2 \
@@ -41,7 +41,7 @@ The explicit launcher runs the selected source in the isolated lab using the
 normal service-split fixture with `--managed-checkpoint --checkpoint-io-reliability
 --checkpoint-io-cycles 2 --checkpoint-network --checkpoint-network-config ...`,
 plus its existing candidate/initrd/install flags. Its private network config must
-include `closed_gate` and all five production binary pins. Keep any access-bearing
+include `closed_gate`, `qualification_observer` and all five binary pins. Keep any access-bearing
 values out of command arguments; reference existing protected files. The launcher
 must wait for the lab fixture's exit, propagate its exit code, and leave the
 fixture's final JSON summary as its last nonempty stdout line. An asynchronous
@@ -92,9 +92,9 @@ command after `--` with:
 
 ```sh
 python3 scripts/lab/checkpoint_network_two_cycle_launcher.py \
-  --parent-ssh-target root@192.168.50.141 \
-  --lab-vm agents-cloud-m0-01 \
-  --lab-vm-uuid 7d884427-4524-4109-a73b-fc847229a72d \
+  --parent-ssh-target "${PARENT_SSH_TARGET:?set the verified parent target}" \
+  --lab-vm agents-cloud-m0-02 \
+  --lab-vm-uuid cb9d447f-5fc1-4e42-9358-4db0d7925d83 \
   --bundle /opt/agents-cloud-lab/NEW_NETWORK_SOURCE_BUNDLE \
   --source-manifest-sha256 VERIFIED_MANIFEST_SHA256 \
   --source-commit VERIFIED_SOURCE_COMMIT \
@@ -105,7 +105,7 @@ python3 scripts/lab/checkpoint_network_two_cycle_launcher.py \
 ```
 
 These paths are placeholders requiring root's delivery and review. This command
-starts real work when invoked; do not run it during the existing disk gate.
+starts real work when invoked. Use it only through the controller in an approved slot.
 Use the cycle-dependent default timeouts below; any explicit override must preserve
 the controller evidence-fetch margin above the launcher observation timeout.
 The launcher verifies source inventory before and after execution, checks the five
@@ -133,52 +133,52 @@ its summary; the controller independently requires those exact counts and the
 matching launcher summary. Its proof records `requested_cycles` and `observed_cycles`.
 Two cycles, 99 cycles, or mismatched managed/network counts cannot satisfy 100.
 
-The script retains its historical `checkpoint_network_two_cycle_launcher.py` name
-for compatibility. Neither this option nor a longer timeout resets the RAM client
-between cycles. A 100-cycle run needs a new run/config and newly pinned source bundle
-including this follow-up; do not substitute it into the already staged two-cycle
-bundle. Set reviewed launcher/controller timeouts for the longer run, preserving
-clock/evidence-fetch margin and existing maximum bounds. No timeout alone changes
-the number of cycles. The selected two-cycle bundle remains independently pinned.
+The launcher retains its historical `checkpoint_network_two_cycle_launcher.py`
+name. Keep the RAM client running across cycles. A 100-cycle run requires
+a new run ID, endpoint state, protected configuration, independently pinned
+bundle and new local directories. Preserve every diagnostic artifact.
+Verify matching binary and guest image digests on each attempt. A timeout
+changes the observation window only. It cannot change the cycle count
+or establish that an interrupted launcher has stopped.
 
-Timeouts now derive from the same bounded cycle budget. For100 cycles, the guest
-fixture budget is37,800 seconds, launcher observation39,600 seconds and controller
-observation40,200 seconds. For2 cycles they are2,520/4,320/4,920 seconds. The
-launcher adds1,800 seconds for setup/cleanup; the controller adds600 seconds for
-terminal observation and evidence handling. Its witness sampler remains bounded
-to another120 seconds. Explicit shorter observation overrides can still time out;
-that is failed acceptance with an exact retained live handle, never permission to
-restart an ongoing workload or claim the remaining cycles passed.
+The [default budgets](../../scripts/lab/checkpoint_network_cycle_count.py) are in seconds.
 
-At ten samples per second, the maximum40,320-second sampler produces at most
-403,201 rows. Its128 MiB byte bound covers approximately99 MB of maximal current
-rows; parsing is controller-local and bounded. The client keeps its250 ms workload
-interval, with the reviewed200,000-exchange and128 MiB-per-ledger limits. Both
-client and endpoint binaries, all Python readers, source pins and a fresh endpoint
-run/state must match these limits. Preserve earlier witness state and the frozen
-disk qualification source. None of these source changes update a live run.
+| Cycles | Guest fixture | Launcher | Controller | Sampler |
+|---|---:|---:|---:|---:|
+| 2 | 2,520 | 4,320 | 4,920 | 5,040 |
+| 100 | 37,800 | 39,600 | 40,200 | 40,320 |
 
-Compatibility boundary: the count-aware guest launcher imports
-`scripts/lab/checkpoint_network_cycle_count.py` from its selected remote source
-bundle. The already staged `0e317a372c9a` two-cycle bundle lacks that module.
-Keep using its matching original controller and launcher for that qualification;
-do not run this follow-up launcher against it, even with `--cycles 2`. The later
-100-cycle run requires a freshly verified source bundle including the shared
-module and matching local controller/launcher, even if Go binaries and candidate
-image are unchanged. This change belongs in a separately reviewed PR stacked on
-PR #128; it does not replace the selected two-cycle evidence.
+Allow time for staging, review, recovery and cleanup outside these budgets.
 
-The controller now requires the trusted witness sampler to report the fresh
-endpoint journal's exact `max_sequence: 200000` before starting the lab command,
-and revalidates that cap in every accepted sample. A prior100,000-cap endpoint
-fails preflight; do not mutate its bound journal. Preserve it and provision the
-new reviewed endpoint run/config with matching binary and manifest evidence.
+At ten samples per second the longest sampler window allows up to
+403,201 rows. The client uses a 250 ms interval, a 200,000-exchange
+limit and a 128 MiB limit per ledger. Verify the client, endpoint,
+reader binaries and Python sources against the same reviewed limits.
+Keep earlier witness journals, controller outputs and disk qualification
+sources intact. Each completed network run must have its own matching
+evidence and independently verified witness identity.
 
-Sampler rows are explicitly capped at256 bytes before writing;403,201 rows
-therefore occupy at most103,219,456 bytes, below128 MiB. The controller retains
-both the raw stream and validated prefix, so reserve256 MiB for these two sample
-artifacts in addition to report/log space. This does not increase guest process
-memory or witness journal retention.
+The historical `0e317a372c9a` bundle lacks the shared cycle-count module.
+Keep its original controller and launcher with that evidence. For either
+new run, check for `scripts/lab/checkpoint_network_cycle_count.py` and
+`scripts/lab/checkpoint_joint_capacity.py`, pin the full source
+commit and use the matching controller and launcher. Include the
+[identity modules and qualification observer](#fresh-qualification-provenance-prerequisite).
+Verify the 1 MiB source manifest limit, 10,000-entry ceiling and 512 MiB
+inventory limit before delivery. Check OS disk space for the transfer
+archive and extracted tree separately.
+
+The witness sampler must report the fresh endpoint journal's exact
+`max_sequence: 200000` before the controller starts the lab command.
+The controller checks that cap again in every accepted sample. A prior
+100,000-cap endpoint fails preflight. Preserve its journal and provision
+a new reviewed run with independent sequence-zero evidence.
+
+Allow 384 MiB on the controller for three 128 MiB sample files,
+plus report and log space. The [controller](../../scripts/lab/checkpoint_network_witness_controller.py)
+retains `witness-samples.jsonl`, `collected-witness-samples.jsonl` and
+`validated-witness-samples.jsonl`. The latter two can have identical
+contents and still require separate storage.
 
 ## Retained empty-source preflight failure
 
@@ -191,20 +191,40 @@ retry. The source inventory includes the legitimate zero-byte tracked file
 `docs/reports/evidence/m5-cold-launch-recovery/cold-uncertain-native-vet.log`, while
 the launcher's digest previously required every inventoried file to be nonempty.
 
-The source-inventory digest now opts into empty regular files in both the initial
-and final inventory passes. The default remains nonempty: source manifests,
-configuration and binaries retain their strict checks. Ownership, regular-file,
-no-symlink, permission, size limit and stable-open-file identity checks are
-unchanged. The six focused launcher tests pass, including execution of the actual
-extracted guest digest against real empty/nonempty temporary files, explicit
-opt-in/default refusal, unchanged size bounds and AST checks limiting opt-in to
-the two source inventory passes. Developer-local tests model root ownership only;
-actual root launcher execution remains a separate gate.
+## Exact source delivery before launch
 
-The launcher is imported on the operator side and embeds guest code. A reviewed
-retry must use the corrected launcher, a fresh exact-source inventory/configuration
-pin and verified delivery; do not edit or relabel the previous immutable bundle.
-No retry or remote changes were performed by this source correction.
+Use a fresh, root-owned bundle under exclusive custody from staging through
+the final check. Keep the delivery archive, credentials, config, candidate
+and reports outside the bundle. Keep the independently reviewed digest
+outside it too. Preserve the previous immutable bundle and its original
+evidence. An interrupted or uncertain transfer never authorizes reuse of an
+older harness. Reconcile the failed transfer before a fresh attempt. The
+single-launch and lost-acknowledgment rules above still apply.
+
+The [network launcher](../../scripts/lab/checkpoint_network_two_cycle_launcher.py)
+reads the approved `source-sha256.json` bytes once per check. Use a JSON
+object mapping canonical relative file paths to lowercase SHA-256 values.
+Include every regular file except that manifest. Use at most 64 path
+components per entry and 128 MiB per file within the aggregate limits above.
+Include only directories needed for these files. Each file must have one
+link. Symlinks, bytecode, duplicate names, unlisted files and paths writable
+by group or others fail verification. Tracked empty files such as the log
+above are permitted outside the required inputs.
+
+Use `network_inputs()` from the reviewed launcher for the minimum nonempty
+set. It includes the five network binaries, the qualification observer,
+the harness entrypoint and its required modules. Include every other file
+in the selected reviewed export in the manifest too. A missing file, an obsolete
+harness digest or an unexpected import location stops launch. The guest
+runs Python with `-I -B` and verifies the exact inventory again before
+emitting success. This assumes exclusive custody because the harness
+reopens files after the first check.
+
+The [offline tests](../../scripts/lab/test_checkpoint_network_two_cycle_launcher.py)
+exercise the guest with a synthetic entrypoint, interrupted input, fresh
+retry and post-run drift. A separate test imports the actual reviewed
+entrypoint without calling it. These tests do not establish remote delivery
+or qualify a live network run.
 
 ## Fresh qualification provenance prerequisite
 
@@ -268,12 +288,143 @@ also pass. Linux amd64 observer cross-build succeeds. These local checks do not
 credit an installed fresh capture or two/100-cycle acceptance.
 
 
-For the fresh02 run, replace the historical01 values in **both** launcher and
-controller examples with `--lab-vm agents-cloud-m0-02` and
-`--lab-vm-uuid cb9d447f-5fc1-4e42-9358-4db0d7925d83`. The parent SSH target and
-witness alias remain the separately verified values. Do not target the retained01
-installation or reuse its private fixture configuration. The paired identity
-support merged in PR #242; new VM provisioning alone does not qualify PostgreSQL,
-local storage, BusyBox/cpio/initrd, candidate image, observer or production binary
-pins. Recheck those fresh prerequisites and closed-gate witness sequence-zero
-state before the single launch attempt.
+The [loader](../../scripts/lab/checkpoint_network_config.py) requires exactly
+`control-plane`, `shapebox`, `node-agent`, `guest-agent` and `lab-network-io`
+in `binary_sha256`. Pin the closed-gate symbol resolver separately.
+The helper check binds `shapebox-helper.service` to
+`/opt/shapebox-services/releases/<node-agent SHA-256>/node-agent`.
+A legacy CLI pin or helper path cannot qualify the current build.
+
+Include `scripts/lab/lab_identity.py` and `scripts/lab/labidentity/identity.go`
+in the inventory. Verify the approved database, local storage, BusyBox,
+cpio, snapshot initrd, rebind profile and guest image. The [reproducible
+image builds](../reports/desktop-rebuild-2026-12-13.md) still require
+fresh qualification against the exact release. Keep protected files for
+the lab client separate from the witness host's SSH identity. Before launch,
+verify the independent endpoint starts at sequence zero. Recheck capacity
+and reconcile the prior run before each new attempt.
+
+## Replay a complete current controller directory offline
+
+Use [the replay tool](../../scripts/lab/checkpoint_network_witness_replay.py)
+on the operator machine after the controller and sampler have exited. Keep
+the original private directory under trusted ancestors with mode 0700,
+owned by the operator. Evidence files must be single-link regular files
+with mode 0600. Supply the run ID and requested cycle count from the reviewed
+plan and the exact SHA-256 of `acceptance.json` retained independently at
+collection. Use the reviewed controller source for this run. The tool reads
+local files only and needs no SSH configuration or witness credential.
+
+```sh
+python3.12 -IB scripts/lab/checkpoint_network_witness_replay.py "$CONTROLLER_DIRECTORY" \
+  --run-id "$EXPECTED_RUN_ID" --cycles "$EXPECTED_CYCLES" \
+  --acceptance-sha256 "$RETAINED_ACCEPTANCE_SHA256"
+```
+
+Replay compares the launcher summary, lab report, released marker, clock
+windows and both endpoint clock files. It requires the validated samples
+to match the collected prefix and the beginning of the original stream.
+It reruns the controller's clock and held-gate checks, reconstructs the
+terminal client receipt and compares both that file and the complete
+acceptance file byte for byte. Failure or clock-error markers block replay.
+
+The [controller and replay](../reports/s29-network-cycle-evidence-2026-12-14.md)
+now share the [per-cycle checks](../../scripts/lab/checkpoint_network_cycle_evidence.py).
+Keep that module with the reviewed controller sources. The controller
+requires sequence zero before starting the launcher. Preserve the private
+directory on failure, including any report, marker and collected samples.
+A failed attempt cannot contribute cycles to a later run.
+
+Both paths check for an initial sequence of zero, the held sequence
+between the first cycle's guest observations and a final witness observation
+covering the last guest acknowledgement. For every cycle it compares the
+resume command and operation, machine generation and assignment, and the
+previous resumed runtime with the next source exit. It checks checkpoint
+and resume uniqueness, network client identity, advancing ledger lengths
+and sequences, byte counters and deterministic payload digests. A correct
+count alone cannot establish that the middle of a long run is consistent.
+
+Keep the [managed RAM counter observations](../reports/s29-network-cycle-evidence-2026-12-14.md#managed-ram-counter-continuity)
+before and after every resume, including their host execution times.
+The same process must advance on the guest boot identified by the network
+rebind. The next cycle must start with the exact preceding result.
+Preserve incomplete older reports unchanged when replay refuses them.
+
+Success emits a small summary with `authority=false`. The replay cannot
+verify witness MACs, actual ledger contents, process exit or qualification
+provenance independently. It cannot grant a gate, authorize endpoint
+rotation or clear a lab hold. Preserve discrepancies for investigation.
+Older evidence without these files stays under its original review process.
+
+Run [synthetic regression tests](../../scripts/lab/test_checkpoint_network_witness_replay.py)
+locally with a simulated launcher and sampler.
+
+```sh
+python3.12 -B -m unittest discover -s scripts/lab -p test_checkpoint_network_witness_replay.py -v
+```
+
+## Render the compact inventory offline
+
+Use the [renderer](../../scripts/lab/checkpoint_network_manifest.py) from a
+trusted checkout matching the reviewed source commit. Supply the exact
+uncompressed Git tar that will be extracted into the fresh bundle. Keep
+the archive and a private working directory outside the delivery tree.
+The binary directory supplies the five network programs and the qualification
+observer. Check their hashes against the separately reviewed pins.
+The renderer reads only those six names. Copy only those files into
+`bin/` and keep any extra build outputs outside the delivery tree.
+
+```sh
+set -eu
+set -C
+git archive --format=tar "$REV" > "$WORK/source.tar"
+python3 -I -B scripts/lab/checkpoint_network_manifest.py --binaries "$BIN" \
+  < "$WORK/source.tar" > "$WORK/source-sha256.json"
+shasum -a 256 "$WORK/source-sha256.json"
+```
+
+Record the hash of these exact bytes independently. Do not reformat the
+JSON or add a newline. A failed render requires a new output file. Require
+the normal inventory, source commit, binary, observer and config checks on
+delivery. The renderer cannot authenticate an archive or grant permission
+to launch.
+
+For a **fresh network-only bundle**, the [reviewed smaller export](../reports/s29-joint-flow-2026-12-14.md#network-only-export-review)
+can omit historical evidence. Keep the full source for builds, CI,
+audits and retention. Use a new private work directory and the same
+verified six binaries. From the repository root, render the selected
+export separately.
+
+```sh
+set -eu
+set -C
+git archive --format=tar "$REV" -- . ':(exclude)docs/reports/evidence/**' \
+  > "$WORK/network.tar"
+python3 -I -B scripts/lab/checkpoint_network_manifest.py --binaries "$BIN" \
+  < "$WORK/network.tar" > "$WORK/network-sha256.json"
+shasum -a 256 "$WORK/network.tar" "$WORK/network-sha256.json"
+```
+
+Record the full commit and both tar digests. Independently enumerate
+and hash regular files in both archives. Require the exact difference
+to be the evidence subtree, with every retained path and digest unchanged.
+Check that no runtime dependency needs the omitted files. Verify the
+selected inventory against the selected tar and all six binary pins.
+Rehearse the launcher and configuration checks in isolated Linux before
+delivery. Stop on any mismatch or missing input.
+
+Extract only the selected tar into an empty protected directory. Install
+the corresponding manifest as `source-sha256.json` unchanged. Pin its
+digest independently. Never filter an existing bundle. The same size,
+entry, ownership, observer, configuration and preflight checks apply.
+Verify the entire selected inventory before and after the run.
+
+On 14 December at `5c066ec4d`, a clean export plus six synthetic executable
+files produced 8,076 entries. Default Python JSON spacing took 1,055,377
+bytes, exceeding the launch limit. Compact output used 1,039,226 bytes,
+leaving 9,350 bytes. The launcher's `verify_inventory` accepted the compact
+manifest in a network-disabled Linux ARM64 container with a root-owned
+temporary tree. The synthetic binaries were never executed. Recheck both
+size and digest after each source or artifact change. If compact output
+exceeds the limit, stop before delivery and review the source inventory.
+Do not omit files from an existing bundle or raise the launcher limits.

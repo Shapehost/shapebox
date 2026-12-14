@@ -4,6 +4,7 @@
 #
 #   scripts/ci/hostruntime-chunks.sh groups             # print the group names
 #   scripts/ci/hostruntime-chunks.sh check              # partition check from `go test -list`
+#   scripts/ci/hostruntime-chunks.sh check-list         # read Linux -test.list output from stdin
 #   scripts/ci/hostruntime-chunks.sh run <group> [go test flags...]
 #   scripts/ci/hostruntime-chunks.sh args <group>       # print the -run/-skip flags only
 #
@@ -83,48 +84,81 @@ flags() {
 # first /) selects top-level names, and a -skip with a subtest part skips no
 # top-level test.
 check() {
-	local list bad=0 g run skip names n key
+	local list
 	list=$(go test -list . "$PKG" | grep -E '^(Test|Fuzz)') || { echo "hostruntime-chunks: go test -list failed" >&2; return 1; }
-	declare -A hits=() seen=()
-	while IFS=$'\t' read -r g run skip; do
-		key=$g
-		case "$run$skip" in */*) key=${run%%/*} ;; esac
-		names=$(grep -E -- "${run%%/*}" <<<"$list" || true)
-		case "$skip" in "" | */*) ;; *) names=$(grep -vE -- "$skip" <<<"$names" || true) ;; esac
-		n=$(grep -c . <<<"$names" || true)
-		printf '%-15s %4d top-level tests\n' "$g" "$n"
-		[ -z "${seen[$key]:-}" ] || continue
-		seen[$key]=1
-		while read -r t; do
-			[ -n "$t" ] && hits[$t]=$((${hits[$t]:-0} + 1))
-		done <<<"$names"
-	done < <(table)
-	while read -r t; do
-		case "${hits[$t]:-0}" in
-		1) ;;
-		0) echo "hostruntime-chunks: $t is in no group" >&2; bad=1 ;;
-		*) echo "hostruntime-chunks: $t is in ${hits[$t]} groups" >&2; bad=1 ;;
-		esac
-	done <<<"$list"
-	for t in "$DEATH" "$IO"; do
-		grep -qx -- "$t" <<<"$list" || { echo "hostruntime-chunks: $t is not listed; update the script" >&2; bad=1; }
-	done
-	printf '%-15s %4d\n' total "$(grep -c . <<<"$list")"
-	[ "$bad" = 0 ] && echo "hostruntime-chunks: partition OK"
-	return "$bad"
+	check_list <<<"$list"
+}
+
+# Accept a compiled Linux test binary's -test.list output on other hosts too.
+check_list() {
+	awk -F '\t' -v death="$DEATH" -v io="$IO" '
+		NR == FNR {
+			name[++groups] = $1
+			split($2, pattern, "/")
+			run[groups] = pattern[1]
+			skip[groups] = index($3, "/") ? "" : $3
+			key[groups] = index($2 $3, "/") ? pattern[1] : $1
+			next
+		}
+		/^(Test|Fuzz)/ {
+			if (listed[$0]++) {
+				print "hostruntime-chunks: duplicate test " $0 > "/dev/stderr"
+				bad = 1
+			}
+			total++
+			hits = 0
+			for (g = 1; g <= groups; g++) {
+				if ($0 !~ run[g] || (skip[g] != "" && $0 ~ skip[g])) continue
+				count[g]++
+				if (seen[key[g]] != total) hits++
+				seen[key[g]] = total
+			}
+			if (hits != 1) {
+				print "hostruntime-chunks: " $0 " is in " hits " groups" > "/dev/stderr"
+				bad = 1
+			}
+		}
+		END {
+			for (g = 1; g <= groups; g++) printf "%-15s %4d top-level tests\n", name[g], count[g]
+			if (!listed[death] || !listed[io]) {
+				print "hostruntime-chunks: missing Linux transfer matrix" > "/dev/stderr"
+				bad = 1
+			}
+			printf "%-15s %4d\n", "total", total
+			if (!bad) print "hostruntime-chunks: partition OK"
+			exit bad
+		}
+	' <(table) -
 }
 
 case "${1:-}" in
 groups) table | cut -f1 ;;
 check) check ;;
+check-list) check_list ;;
 args) flags "${2:?group}" ;;
 run)
 	g=${2:?group}
 	shift 2
 	f=$(flags "$g") || exit 2
-	mapfile -t f <<<"$f"
-	echo "hostruntime-chunks: $g: go test ${f[*]} $* $PKG" >&2
-	exec go test "${f[@]}" "$@" "$PKG"
+	# A second selector replaces the group selection, and inherited journal
+	# filters can leave an entire matrix empty while go test reports PASS.
+	case "$g" in
+		io-*|death-*|transfer)
+			if [[ -n ${SHAPEBOX_HJ_SEQUENCES:-} || ${SHAPEBOX_HJ_STRIDE:-1} != 1 ]]; then
+				echo "hostruntime-chunks: unset SHAPEBOX_HJ_SEQUENCES and SHAPEBOX_HJ_STRIDE for full groups" >&2
+				exit 2
+			fi ;;
+	esac
+	for arg in "$@"; do
+		if [[ "$arg" =~ ^--?(test[.])?(args|run|skip|list|fuzz)(=|$) ]]; then
+			echo "hostruntime-chunks: group selection cannot be overridden" >&2
+			exit 2
+		fi
+	done
+	flags_array=()
+	while IFS= read -r line; do flags_array+=("$line"); done <<<"$f"
+	echo "hostruntime-chunks: $g: go test ${flags_array[*]} $* $PKG" >&2
+	exec go test "${flags_array[@]}" "$@" "$PKG"
 	;;
 *) sed -n '2,11p' "$0" >&2; exit 2 ;;
 esac

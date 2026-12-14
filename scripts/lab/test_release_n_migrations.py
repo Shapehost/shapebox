@@ -197,12 +197,52 @@ class ReportTests(unittest.TestCase):
         return run_main('check-report', '--list', str(self.list), '--report', str(path), '--phase', phase)
 
     def test_fresh_database_before_start_passes(self):
-        slow = [{'version': 3, 'tables': [{'name': 'operations', 'estimated_rows': 0}],
-                 'indexes': [{'name': 'i', 'state': 'absent'}], 'prebuild_recommended': False}]
-        rc, out, err = self.check(report(self.entries, slow=slow), 'before-start')
+        rc, out, err = self.check(report(self.entries), 'before-start')
         self.assertEqual(rc, 0, err)
         result = json.loads(out)
         self.assertEqual((result['applied_version'], result['pending_versions'], result['applied']), (0, [1, 2, 3], []))
+
+    def test_real_registry_requires_complete_fresh_observations(self):
+        entries = tool.identities(tool.source_list(ROOT), 'source')
+        slow = dict(version=80, name='operation_scan_indexes', prebuild_recommended=False,
+                    doc='docs/operator/upgrade.md#control-plane (migration 0080)',
+                    advice='tables are below the threshold; migration 0080 is expected to fit its transaction ceiling',
+                    tables=[dict(name=name, estimated_rows=0, row_threshold=n, over_threshold=False)
+                            for name, n in [('operations', 2_000_000), ('operation_transitions', 10_000_000)]],
+                    indexes=[dict(name=name, state='absent') for name in
+                             ('operations_action_status', 'operations_created', 'operation_transitions_created')])
+        age = dict(version=101, name='outbox_runtime_age', prebuild_recommended=False,
+                   doc='docs/operator/upgrade.md#runtime-event-age-index-0101 (migration 0101)',
+                   advice='tables are below the threshold; migration 0101 is expected to fit its transaction ceiling',
+                   tables=[dict(name='outbox_events', estimated_rows=0, row_threshold=1_000_000, over_threshold=False)],
+                   indexes=[dict(name='outbox_runtime_age', state='absent')])
+
+        def check(items, source=entries[:100]):
+            return tool.check_report(source, report(source, slow=items), 'before-start')
+
+        self.assertEqual(check([slow, age], entries)['slow_versions'], [80, 101])
+        for items in ([slow], [age, slow], [slow, slow], [slow, age, age],
+                      [slow, dict(age, version=101.0)], [slow, dict(age, prebuild_recommended=True)],
+                      [slow, dict(age, indexes=[dict(name='outbox_runtime_age', state='prebuilt')])],
+                      [slow, dict(age, tables=[dict(age['tables'][0], row_threshold=999_999)])],
+                      [slow, dict(age, tables=[dict(age['tables'][0], estimated_rows=1)])],
+                      [slow, dict(age, statements=['unexpected'])]):
+            with self.subTest(items=items), self.assertRaises(tool.Refused):
+                check(items, entries)
+        with self.assertRaises(tool.Refused):
+            check([slow, age])
+
+        self.assertEqual(check([slow])['slow_versions'], [80])
+        tables, indexes = slow['tables'], slow['indexes']
+        for items in ([], [slow, slow], [dict(slow, version=80.0)], [dict(slow, name='other')],
+                      [dict(slow, advice='pre-build indexes')], [dict(slow, doc='other')],
+                      [dict(slow, tables=None)], [dict(slow, indexes=[])], [dict(slow, statements=['unexpected'])],
+                      [dict(slow, tables=tables[:1])], [dict(slow, indexes=indexes[:1]*3)],
+                      [dict(slow, indexes=[dict(indexes[0], state='valid'), *indexes[1:]])],
+                      *([dict(slow, tables=[dict(tables[0], **change), tables[1]])] for change in
+                        [dict(estimated_rows=False), dict(row_threshold=1), dict(over_threshold=True), dict(estimated_rows=1)])):
+            with self.subTest(items=items), self.assertRaises(tool.Refused):
+                check(items)
 
     def test_after_start_records_the_applied_list(self):
         rc, out, err = self.check(report(self.entries, applied=3), 'after-start')
@@ -235,6 +275,55 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(rc, 2, (value, phase))
             self.assertIn('refused', err)
 
+    def test_duplicate_keys_and_invalid_numbers_refuse(self):
+        path = self.list.with_name('before.json')
+        raw = json.dumps(report(self.entries))
+        for value in (raw.replace('{"schema"', '{"schema":"other","schema"'),
+                      raw.replace('"version": 1', '"version": 2, "version": 1'),
+                      raw.replace('"applied_version": 0', '"applied_version": 0.0'),
+                      '{"x": Infinity}', '{"x": NaN}', '{"x": 9223372036854775808}', '[' * 2000 + ']' * 2000):
+            with self.subTest(value=value[:50]):
+                path.write_text(value)
+                with self.assertRaises(tool.Refused):
+                    tool.load_json(path)
+
+    def test_list_identity_requires_strict_types_and_consistent_metadata(self):
+        original = self.list.read_text()
+        for value in (original.replace('"count": 3', '"count": 3.0'),
+                      original.replace('"first": 1', '"first": true'),
+                      original.replace('"last": 3', '"last": 2'),
+                      original.replace('"version": 1', '"version": true'),
+                      original.replace('"version": 1', '"version": 2, "version": 1')):
+            self.assertNotEqual(value, original)
+            self.list.write_text(value)
+            with self.assertRaises(tool.Refused):
+                tool.load_list(self.list)
+
+    def test_independent_list_pin_for_reports_and_ledger(self):
+        pin = tool.list_sha256(self.entries)
+        path = self.list.with_name('after.json')
+        path.write_text(json.dumps(report(self.entries, applied=3)))
+        rows = self.list.with_name('rows')
+        commands = [('check-report', '--report', str(path), '--phase', 'after-start'),
+                    ('ledger', '--rows', str(rows))]
+        for altered in (False, True):
+            if altered:
+                self.entries[0]['sha256'] = '0' * 64
+                self.list.write_text(json.dumps(tool.record(self.entries)))
+            rows.write_text(''.join('%d|%s|%s\n' % (e['version'], e['name'], e['sha256']) for e in self.entries))
+            for command in commands:
+                args = (*command, '--list', str(self.list))
+                rc, out, err = run_main(*args)
+                self.assertEqual(rc, 0, err)
+                self.assertIs(json.loads(out)['list_pin_verified'], False)
+                rc, out, err = run_main(*args, '--list-sha256', pin)
+                if altered:
+                    self.assertEqual(rc, 2)
+                    self.assertIn('independent migration pin', err)
+                else:
+                    self.assertEqual(rc, 0, err)
+                    self.assertIs(json.loads(out)['list_pin_verified'], True)
+
     def test_tampered_list_file_refuses(self):
         value = json.loads(self.list.read_text())
         value['migrations'][0]['name'] = 'other'
@@ -260,7 +349,7 @@ class LedgerTests(unittest.TestCase):
         e = self.entries
         cases = [self.rows + [self.rows[2]], [self.rows[0], self.rows[2]],
                  self.rows + ['4|extra|%s' % ('1' * 64)], [self.rows[0], '2|auth|%s' % ('2' * 64)],
-                 [self.rows[0], '2|renamed|%s' % e[1]['sha256']], ['1|operations'], []]
+                 [self.rows[0], '2|renamed|%s' % e[1]['sha256']], ['1|operations'], ['0' + self.rows[0]], ['9' * 5000 + self.rows[0]], []]
         for rows in cases:
             with self.assertRaises(tool.Refused, msg=rows):
                 tool.check_ledger(e, tool.parse_rows('\n'.join(rows)))

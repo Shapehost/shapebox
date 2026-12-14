@@ -1,0 +1,45 @@
+{
+  "dump_bytes": 882092,
+  "fencing": {
+    "discarded_oidc_flows": 0,
+    "expired_bootstrap_tokens": 1,
+    "expired_certificate_recoveries": 0,
+    "expired_enrollment_tickets": 0,
+    "retired_node_certificates": 1,
+    "revoked_auth_sessions": 1,
+    "revoked_nodes": 1,
+    "revoked_preview_sessions": 0
+  },
+  "inventory": {
+    "rows": 176,
+    "sequences": 0,
+    "tables": 124
+  },
+  "marker_interval_seconds": 2.306,
+  "recovery_point_age_seconds": 2.635,
+  "restore_createdb": true,
+  "restore_ms": 721,
+  "restore_superuser": false,
+  "restored_state": {
+    "active_node_identities": 0,
+    "post_backup_marker_rows": 0,
+    "restorable_publications": 1,
+    "unrevoked_sessions": 0
+  },
+  "revision": "1ccc5f09663a40d2580b0b7468c4f91b08d50192",
+  "seed_passed": true,
+  "source_removed": true,
+  "startup_refusals": [
+    "impersonating_origin",
+    "missing_receipt",
+    "source_keys",
+    "tampered_receipt",
+    "wrong_execution_key"
+  ],
+  "timings_seconds": {
+    "control_plane_start_to_serving": 0.312,
+    "create_target_database": 0.124,
+    "restore_cli": 0.746,
+    "rto_disaster_declared_to_serving": 1.182
+  }
+}

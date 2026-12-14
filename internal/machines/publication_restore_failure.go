@@ -128,10 +128,10 @@ func (s *Store) ReportPublicationRestoreFailure(ctx context.Context, leaf *x509.
 		if v.LastClass != r.Class {
 			return z, ErrConflict
 		}
-		return v, tx.Commit()
+		return confirmedResult(v, tx.Commit())
 	}
 	if v.Terminal {
-		return v, tx.Commit()
+		return confirmedResult(v, tx.Commit())
 	}
 	// An abort already requested owns the restore: nothing more is counted.
 	var aborted bool
@@ -139,7 +139,7 @@ func (s *Store) ReportPublicationRestoreFailure(ctx context.Context, leaf *x509.
 		return z, e
 	}
 	if aborted {
-		return v, tx.Commit()
+		return confirmedResult(v, tx.Commit())
 	}
 	if e = publicationAbortUnstarted(ctx, tx, c, m); e != nil {
 		return z, e
@@ -180,11 +180,11 @@ func (s *Store) ReportPublicationRestoreFailure(ctx context.Context, leaf *x509.
 		return z, e
 	}
 	if !abortOperation.Valid {
-		return v, tx.Commit()
+		return confirmedResult(v, tx.Commit())
 	}
 	v.TerminalClass, v.Terminal = r.Class, true
 	fingerprint := sha256.Sum256(leaf.Raw)
-	return v, audit.RecordAndCommit(ctx, tx, audit.Node(c.NodeID, fingerprint[:], "publication.restore.failed", audit.OutcomeAccepted).Target(m.ProjectID, c.MachineID).Operation(abortOperation.String).With("restore_operation_id", c.OperationID, "class", r.Class))
+	return confirmedResult(v, audit.RecordAndCommit(ctx, tx, audit.Node(c.NodeID, fingerprint[:], "publication.restore.failed", audit.OutcomeAccepted).Target(m.ProjectID, c.MachineID).Operation(abortOperation.String).With("restore_operation_id", c.OperationID, "class", r.Class)))
 }
 
 // publicationRestoreTerminalFailureOf returns the terminal failure that

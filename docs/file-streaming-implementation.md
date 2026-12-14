@@ -71,6 +71,21 @@ prepared spool permits an exact full replay while authorized and retained;
 there is no offset resume. Upload `committed` receipts are durable. Cancellation, expiry and release must close/join readers
 before deleting owned spool data. No resume is promised in the initial slice.
 
+## Recovering an interrupted dashboard transfer
+
+Keep **Workspace files** open. When a transfer ID is available, **Check
+status** reads the current record. **Retry same transfer** reuses the
+existing request. If the admission reply was lost, retry can recover the ID
+using the original key. Wait for a status check or retry to finish before
+starting another. **Cancel and release** can interrupt a pending check or
+transfer. Wait for a confirmed outcome before starting a replacement.
+
+After completion, release, cancellation or a definitive refusal to overwrite
+an existing file, the panel stops offering recovery for that transfer. The
+displayed ID remains available for reference. A verified download still
+requires **Save verified file**. Save it before starting a new transfer or
+dismissing the panel.
+
 ## Authority and integration requirements
 
 Bind transfer identity to project, machine, assignment/start command, node and
@@ -227,3 +242,9 @@ Focused source tests cover stable descriptor/path replacement, bounds/symlink/
 cancellation, local atomic create-only output and partial cleanup/substitution,
 metadata-only lost-reply identity and real binary WebSocket upload/download with
 mismatched final status rejection. These tests are not installed runtime proof.
+
+[Source interruption tests](reports/s19-upload-interruption-2026-12-14.md)
+also cover an error returned alongside the final bytes of an upload.
+The sender withholds that chunk and the terminal frame. Check transfer
+status before retrying. A prepared upload still requires fresh Commit
+authority.

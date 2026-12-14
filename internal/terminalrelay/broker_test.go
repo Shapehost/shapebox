@@ -477,3 +477,87 @@ func TestCallerCancelDuringWriteKeepsSharedConnection(t *testing.T) {
 		t.Fatal("connection replaced or ended")
 	}
 }
+
+func TestReplacementBeforeDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		request Request
+		want    error
+	}{
+		{"pty", fixturePTYRequest(t), ErrUnavailable},
+		{"discovery", fixtureRequest(t), noderelay.ErrReconnecting},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, dial := fixtureBroker(t)
+			dial()
+			old := currentPeer(t, b)
+			old.writeGate <- struct{}{}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { _, e := b.Call(ctx, "node-a", tc.request); done <- e }()
+			for {
+				b.mu.Lock()
+				admitted := len(old.pending) == 1
+				b.mu.Unlock()
+				if admitted {
+					break
+				}
+				if ctx.Err() != nil {
+					t.Fatal("call never admitted")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			replacement := dial()
+			<-old.writeGate
+			select {
+			case e := <-done:
+				if !errors.Is(e, tc.want) {
+					t.Fatalf("got %v, want %v", e, tc.want)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("unsent call still waiting after replacement")
+			}
+			b.mu.Lock()
+			clean := old.sequence == 0 && len(old.pending) == 0 && len(old.retired) == 0 && b.count == 0
+			b.mu.Unlock()
+			if !clean {
+				t.Fatal("unsent call consumed a sequence or retained a slot")
+			}
+			q := fixtureRequest(t)
+			go func() { _, e := b.Call(ctx, "node-a", q); done <- e }()
+			next, e := ReadRequest(ctx, replacement)
+			if e != nil || next.Sequence != 1 || next.Discovery == nil {
+				t.Fatal("unexpected first request on replacement", next.Sequence, e)
+			}
+			if e = WriteResponse(ctx, replacement, response(next)); e != nil {
+				t.Fatal(e)
+			}
+			if e = <-done; e != nil {
+				t.Fatal(e)
+			}
+		})
+	}
+}
+
+func TestTerminalGrantRejectsUnrelatedIDs(t *testing.T) {
+	for _, q := range []Request{fixtureRequest(t), fixturePTYRequest(t)} {
+		if e := q.Validate(); e != nil {
+			t.Fatal(e)
+		}
+		p := &q.Grant.Payload
+		for name, field := range map[string]*string{
+			"preview route":      &p.PreviewRouteID,
+			"preview attachment": &p.PreviewAttachmentID,
+			"desktop session":    &p.DesktopSessionID,
+			"desktop attachment": &p.DesktopAttachmentID,
+			"file transfer":      &p.FileTransferID,
+		} {
+			*field = strings.Repeat("a", 32)
+			if q.Validate() == nil {
+				t.Errorf("%s accepted %s ID", p.Scope, name)
+			}
+			*field = ""
+		}
+	}
+}

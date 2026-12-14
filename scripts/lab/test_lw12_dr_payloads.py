@@ -218,7 +218,7 @@ elif cmd == 'restore':
     if st.get('same_exec_key'):
         src['execution_signing_public_key'] = keys['execution_signing_public_key']
     receipt = {'format': 'agents-cloud-restore-receipt-v2', 'completed': True, 'mode': 'fenced', 'restored_at': '2026-12-14T10:00:05Z',
-               'backup_manifest_sha256': st['manifest_sha256'], 'source_snapshot_at': '2026-12-13T02:45:01.123456Z',
+               'backup_manifest_sha256': st['manifest_sha256'], 'source_snapshot_at': '2026-11-27T02:31:01.123456Z',
                'source_external_origin': 'https://127.0.0.1:18443', 'target_external_origin': cfg['external_origin'], 'schema': 'public',
                'migrations': {'version': 78, 'plan_sha256': 'p' * 64}, 'keys': keys, 'source_keys': src,
                'source_execution_key': st.get('receipt_source_execution_key', arg('--source-execution-key')),
@@ -345,7 +345,7 @@ class Fixture:
              'retention': {'daily': 7, 'weekly': 4, 'max_total_bytes': 1 << 34}}))
         plain = self.fake / 'plain'
         plain.mkdir()
-        manifest = {'format': 'agents-cloud-control-plane-backup-v1', 'snapshot_at': '2026-12-13T02:45:01.123456Z',
+        manifest = {'format': 'agents-cloud-control-plane-backup-v1', 'snapshot_at': '2026-11-27T02:31:01.123456Z',
                     'source': {'schema': 'public', 'database': 'ac_rn_0123456789ab', 'server_version': '16.10',
                                'external_origin': 'https://127.0.0.1:18443'},
                     'pg_dump_version': 'pg_dump (PostgreSQL) 16.10', 'files': {'metadata.dump': {'sha256': 'd' * 64, 'bytes': 4096}},
@@ -433,6 +433,17 @@ def port_free(port):
 # ------------------------------------------------------------------- text ----
 class Text(unittest.TestCase):
     PAYLOADS = ('lw12-dr-observe.sh', 'lw12-dr-scratch-pg.sh', 'lw12-dr-restore.sh', 'lw12-dr-cleanup.sh')
+
+    def test_restore_timestamp_carries_at_second_and_day_boundaries(self):
+        body = python_body('lw12-dr-restore.sh')
+        scope = {'time': time}
+        exec(body[body.index('def utc(t):'):body.index('def parse_utc(s):')], scope)
+        for at, expected in ((0.9994, '1970-01-01T00:00:00.999Z'),
+                             (0.9996, '1970-01-01T00:00:01.000Z'),
+                             (86399.9999, '1970-01-02T00:00:00.000Z'),
+                             (1798761599.9999, '2027-01-01T00:00:00.000Z')):
+            with self.subTest(at=at):
+                self.assertEqual(scope['utc'](at), expected)
 
     def test_parse(self):
         for name in self.PAYLOADS:
@@ -740,6 +751,7 @@ class Restore(unittest.TestCase):
         # snapshot 2026-11-27T02:31:01.123456Z; t0 is now
         self.assertAlmostEqual(d['rpo_s'], time.time() - record_time('2026-11-27T02:31:01.123456Z'), delta=120)
         self.assertGreater(d['rpo_s'], 0)
+        self.assertTrue(record.consistent_timing(d, 'onhost'))
         self.assertEqual(d['restored_state']['projects_missing_in_target'], 0)
         self.assertNotIn('ids', d['restored_state'])
         self.assertNotIn('p1', json.dumps(d))
@@ -1117,11 +1129,15 @@ class Record(unittest.TestCase):
                 'restored_state': {'marker_rows_target': 0, 'marker_after_snapshot_original': 1, 'projects_missing_in_target': 0,
                                    'projects_at_snapshot_original': 3, 'nodes_not_revoked': 0, 'unrevoked_sessions': 0},
                 'receipt': {'mode': 'fenced', 'completed': True, 'keys_differ_from_source': True, 'sha256': 'f' * 64,
-                            'backup_manifest_sha256': msha, 'total_ms': 1500, 'stages': [], 'artifacts': {'logical_mib': 0}},
-                'entry_record': {'manifest_sha256': msha, 'snapshot_at': '2026-12-13T02:45:01Z'},
+                            'backup_manifest_sha256': msha, 'source_snapshot_at': '2026-12-14T03:03:20.000000000Z',
+                            'total_ms': 1500, 'stages': [], 'artifacts': {'logical_mib': 0}},
+                'entry_record': {'manifest_sha256': msha, 'snapshot_at': '2026-12-14T05:03:20+02:00'},
                 'key_bundle': {'result': 'verified' if key_custody == 'onhost' else 'offhost: attach'},
-                'times_utc': {'t0': '2026-12-14T10:00:00.000Z', 't_serving': '2026-12-14T10:00:30.000Z'},
-                'rpo_s': 25000.0 + n, 'durations_s': {'rto_total': 30.0 + n, 'copy': 1.0, 'restore': 10.0}})
+                'times_utc': {'t0': '2026-12-14T10:00:%02d.000Z' % n,
+                              't_serving': '2026-12-14T10:00:%02d.000Z' % (30 + 2*n)},
+                'rpo_s': 25000.0 + n, 'durations_s': {'rto_total': 30.0 + n, 'copy': 1.0, 'unseal': 0.0,
+                    'key_bundle_check': None if key_custody == 'offhost' else 1.0, 'verify_restore': 2.0,
+                    'provision_target': 3.0, 'restore': 10.0, 'startup': 12.0}})
             put('cleanup-r%d.json' % n, {'verdict': 'clean', 'run': RUN, 'n': n})
             put('observe-after-r%d.json' % n, {'observation': 'complete', 'run': RUN, 'units': units, 'status': status})
             if key_custody == 'offhost':
@@ -1146,6 +1162,46 @@ class Record(unittest.TestCase):
         self.assertIn('| r1 | `e1` |', md)
         self.assertIn('Objectives: not judged', md)
 
+    def test_timing_evidence_must_match_each_restore(self):
+        for key, value in (('rpo_s', 1), ('rpo_s', True), ('rpo_s', None),
+                           ('times_utc.t_serving', '2026-12-14T10:00:00.999Z'),
+                           ('times_utc.t0', '2026-12-14T10:00:01.002Z'),
+                           ('entry_record.snapshot_at', '2026-12-14T03:03:20+24:00'),
+                           ('receipt.source_snapshot_at', '2026-12-14T03:03:20.000000001Z'),
+                           ('durations_s.rto_total', 0.5), ('durations_s.rto_total', float('inf')),
+                           ('durations_s.rto_total', 31.0001), ('durations_s.startup', 30),
+                           ('durations_s.copy', -0.5), ('durations_s.restore', '1'),
+                           ('durations_s.unseal', False), ('durations_s.key_bundle_check', None),
+                           ('durations_s.provision_target', 'omit')):
+            with self.subTest(key=key, value=value):
+                d = self.evidence()
+                path = d / 'r1.json'
+                doc = json.loads(path.read_text().splitlines()[-1])
+                parent, _, field = key.rpartition('.')
+                obj = doc[parent] if parent else doc
+                if value == 'omit':
+                    del obj[field]
+                else:
+                    obj[field] = value
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives={'rpo_s': 90000, 'rto_s': 60, 'decided_by': 'fixture'})
+                self.assertIn('not judged', result['objectives']['status'])
+                self.assertEqual(result['drill'], 'fail')
+                self.assertFalse(result['runs'][0]['pass'])
+                self.assertEqual(result['measured']['rto_s']['min'], 32.0)
+                self.assertEqual(result['measured']['drill_rpo_s']['min'], 25002.0)
+
+    def test_timing_rounding_and_offhost_custody(self):
+        d = self.evidence(key_custody='offhost')
+        run = json.loads((d / 'r1.json').read_text().splitlines()[-1])
+        run['durations_s']['rto_total'] = 30.999
+        self.assertTrue(record.consistent_timing(run, 'offhost'))
+        run['durations_s']['rto_total'] = 30.998
+        self.assertFalse(record.consistent_timing(run, 'offhost'))
+        run['durations_s']['rto_total'] = 31.0
+        run['durations_s']['key_bundle_check'] = 0
+        self.assertFalse(record.consistent_timing(run, 'offhost'))
+
     def test_objectives_are_judged_only_when_decided(self):
         d = self.evidence()
         s = self.evaluate(d, objectives={'rpo_s': 90000, 'rto_s': 60, 'decided_by': 'brief 7'})
@@ -1161,7 +1217,9 @@ class Record(unittest.TestCase):
         with self.assertRaises(SystemExit):
             record.main(['evaluate', str(d), '--objectives-undecided', '--install-tool', str(self.tool())])
         o = d / 'obj.json'
-        for bad in ({'rpo_s': 0, 'rto_s': 5, 'decided_by': 'x'}, {'rpo_s': 5, 'rto_s': True, 'decided_by': 'x'},
+        for bad in ({'rpo_s': float('nan'), 'rto_s': 1, 'decided_by': 'x'},
+                    {'rpo_s': 1, 'rto_s': float('inf'), 'decided_by': 'x'},
+                    {'rpo_s': 0, 'rto_s': 5, 'decided_by': 'x'}, {'rpo_s': 5, 'rto_s': True, 'decided_by': 'x'},
                     {'rpo_s': 5, 'rto_s': 5, 'decided_by': ' '}, {'rpo_s': 5, 'rto_s': 5}, {'rpo_s': 5, 'rto_s': 5, 'decided_by': 'x', 'y': 1}):
             o.write_text(json.dumps(bad))
             self.assertEqual(record.main(['evaluate', str(d), '--key-custody', 'onhost', '--objectives', str(o),

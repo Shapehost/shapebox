@@ -109,6 +109,7 @@ func TestRebootCollectionRefusesSurvivingReferences(t *testing.T) {
 	g, _, _, _, _ = rebootCollectionContract(t)
 	network := RecoveryRootComponent{Path: g.FleetProfile.Workspace + "/persistent-network", Identity: ObjectIdentity{1, 80}, Mode: 0700}
 	g.NetworkDirectory = &network
+	restrictedGraphOwner(t, &g, owner.OwnerOperationID)
 	g.Nodes = append(g.Nodes, RecoveryGraphNode{Kind: "network", OwnerOperationID: owner.OwnerOperationID, Path: "persistent-network/" + owner.OwnerOperationID + ".intent.json", Identity: ObjectIdentity{1, 81}, Mode: 0600, Links: 1, Size: 10, ContentSHA256: strings.Repeat("c", 64)})
 	sort.Slice(g.Nodes, func(i, j int) bool { return g.Nodes[i].key() < g.Nodes[j].key() })
 	if !g.Valid() {

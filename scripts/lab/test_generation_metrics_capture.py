@@ -82,7 +82,7 @@ class GenerationCaptureBoundaryTests(unittest.TestCase):
         def command(*args):
             events.append(args)
         def baseline():
-            self.assertEqual(events, [('systemctl', 'stop', 'agents-cloud-node.service'), ('systemctl', 'restart', 'agents-cloud-helper.service')])
+            self.assertEqual(events, [('systemctl', 'stop', 'shapebox-node.service'), ('systemctl', 'restart', 'shapebox-helper.service')])
             events.append(('baseline',))
             raise ReachedBaseline()
         def read(path, *args, **kwargs):
@@ -123,7 +123,7 @@ class GenerationConnectTests(unittest.TestCase):
         self.assertEqual(len(sockets), 3)
         self.assertTrue(all(s.closed for s in sockets[:2]))
         self.assertFalse(result.closed)
-        self.assertEqual(result.path, '/run/agents-cloud-helper/helper.sock')
+        self.assertEqual(result.path, '/run/shapebox-helper/helper.sock')
         self.assertLess(clock[0], 10)
 
     def test_permission_read_errors_and_final_capture_never_retry(self):

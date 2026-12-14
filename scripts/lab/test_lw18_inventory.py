@@ -1,0 +1,341 @@
+"""Synthetic data only. No live probe or system command."""
+import contextlib
+import copy
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import lw18_inventory as inv
+
+
+class InventoryTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.packages = {name: ['1.0', 'amd64'] for name in
+                         ('linux-image-6.8.0-1-generic', 'linux-modules-6.8.0-1-generic',
+                          'linux-firmware', 'intel-microcode')}
+        hashes = {}
+        for file in [name + '.deb' for name in self.packages] + ['os.img', 'bios.bin']:
+            (self.directory / file).write_bytes(file.encode())
+            hashes[file] = inv.sha(file.encode())
+        self.disk = dict(name='nvme1n1', kname='nvme1n1', type='disk', mountpoints=[None], size=500_000_000_000,
+                         rota=False, ro=False, serial='serial', model='ssd', rev='v1', tran='nvme',
+                         fstype=None, pttype=None, **{'maj:min': '259:1'})
+        self.osdisk = dict(name='sda', type='disk', mountpoints=['/'], serial='os', **{'maj:min': '8:0'})
+        host = dict(hostname='fixture', uuid='01234567-aaaa-bbbb-cccc-123456789abc',
+                    boot='01234567-aaaa-bbbb-cccc-123456789abd', serial='serial', release='6.8.0-1-generic',
+                    kernel_sha256='1'*64, cmdline_sha256='2'*64, bios_vendor='vendor', bios_version='1',
+                    firmware_rev='v1', microcode='0x49')
+        labs = patch.dict(inv.lab_identity.LABS, {'fixture': host['uuid']}, clear=True)
+        labs.start()
+        self.addCleanup(labs.stop)
+        self.pins = dict(host=dict(host, pci_vendor='0x144d', model='ssd', disk_bytes=str(self.disk['size'])),
+                         artifacts=hashes, packages=self.packages)
+        self.raw = dict(host, arch='x86_64', disk='nvme1n1', dev='259:1', transport='pcie', model='ssd',
+                        sectors='976562500', pci_vendor='0x144d', cgroup='cgroup2', memory='MemTotal: 1024000 kB', product='server', build='build',
+                        bios_date='01/01/2026', os='ID=ubuntu\nVERSION_ID="24.04"\n',
+                        topology='{"lscpu":[{"field":"Architecture:","data":"x86_64"}]}',
+                        cpu='processor: 0\nvendor_id: GenuineIntel\ncpu family: 6\nmodel: 1\nmodel name: Xeon\n'
+                            'stepping: 2\nmicrocode: 0x49\nflags: vmx sse',
+                        packages=''.join(f'{name}\t1.0\tamd64\tinstall ok installed\n' for name in self.packages),
+                        blocks=json.dumps(dict(blockdevices=[self.osdisk, self.disk])))
+
+    def verify(self, raw):
+        return inv.verify(inv.receipt(raw), self.pins, self.directory)
+
+    def test_boot_review_reports_only_marker_and_inventory_binding(self):
+        for line, marker in [(b'private root=value no-kvmapf\n', True),
+                             (b'private "no_kvmapf" quiet', True),
+                             (b'private arg=no-kvmapf-test', True),
+                             (b'private quiet\n', False)]:
+            data = json.dumps(inv.receipt(self.raw | {'cmdline_sha256': inv.sha(line)})).encode()
+            path = self.directory / 'inventory.json'
+            path.write_bytes(data)
+            files = {'/proc/cmdline': line, inv.FILES['boot']: self.raw['boot'].encode()}
+            with (self.subTest(line=line), patch.object(inv.lab_identity, 'require_lab', return_value='fixture'),
+                  patch.object(inv, 'read', side_effect=lambda name: data if name == path else files[name])):
+                result = inv.boot_review(path, inv.sha(data))
+                self.assertEqual(result, dict(scope='boot-marker-only', inventory_sha256=inv.sha(data),
+                                              no_kvmapf_marker=marker, admission=False))
+                with self.assertRaisesRegex(ValueError, 'external digest'):
+                    inv.boot_review(path, '0' * 64)
+
+    def test_boot_review_cli_requires_private_output_and_isolation(self):
+        args = ['lw18_inventory.py', 'boot-review', 'inventory.json', 'a' * 64]
+        for isolated, no_bytecode, terminal in [(False, True, False), (True, False, False),
+                                                  (True, True, True), (True, True, False)]:
+            output = io.StringIO()
+            with (self.subTest(isolated=isolated, no_bytecode=no_bytecode, terminal=terminal),
+                  patch.object(inv.sys, 'argv', args), patch.object(inv.sys, 'flags', isolated=isolated),
+                  patch.object(inv.sys, 'dont_write_bytecode', no_bytecode),
+                  contextlib.redirect_stdout(output), patch.object(output, 'isatty', return_value=terminal),
+                  patch.object(inv, 'boot_review', return_value={'admission': False}) as review):
+                if isolated and no_bytecode and not terminal:
+                    inv.main()
+                    review.assert_called_once_with(*args[2:])
+                    self.assertEqual(json.loads(output.getvalue()), {'admission': False})
+                else:
+                    with self.assertRaisesRegex(ValueError, 'private output'):
+                        inv.main()
+                    review.assert_not_called()
+                    self.assertFalse(output.getvalue())
+
+    def test_boot_review_refuses_drift_and_unreviewed_host(self):
+        line = b'private boot args'
+        data = json.dumps(inv.receipt(self.raw | {'cmdline_sha256': inv.sha(line)})).encode()
+        boot = self.raw['boot'].encode()
+        for hosts, readings in [
+                (['other'], []), (['fixture', 'other'], [boot, line, boot]),
+                (['fixture'], [b'new-boot']), (['fixture'], [boot, line + b' changed']),
+                (['fixture'], [boot, line, b'new-boot'])]:
+            with (self.subTest(hosts=hosts, readings=readings),
+                  patch.object(inv.lab_identity, 'require_lab', side_effect=hosts),
+                  patch.object(inv, 'read', side_effect=[data, *readings]),
+                  self.assertRaises(ValueError)):
+                inv.boot_review(self.directory / 'inventory.json', inv.sha(data))
+
+    def test_inventory_only(self):
+        result = self.verify(self.raw)
+        self.assertFalse(result['admission'])
+        self.assertEqual(result['bytes'], 500_000_000_000)
+        self.assertNotIn('serial', json.dumps(result))
+
+    def test_storage(self):
+        for change in [dict(tran='sata'), dict(size=499_999_999_999), dict(ro=True), dict(rota=True),
+                       dict(serial='os'), dict(rev='v2'), dict(mountpoints=['/data']), dict(fstype='xfs'),
+                       dict(pttype='gpt'), dict(children=[self.osdisk]), {'maj:min': '8:0'}]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.verify(dict(self.raw, blocks=json.dumps(dict(blockdevices=[self.osdisk, self.disk | change]))))
+        for disks in [[self.disk], [self.disk | dict(mountpoints=['/'])], [self.disk, self.disk]]:
+            with self.assertRaises(ValueError):
+                self.verify(dict(self.raw, blocks=json.dumps(dict(blockdevices=disks))))
+
+    def test_drift(self):
+        for key, value in [('arch', 'arm64'), ('transport', 'tcp'), ('serial', 'other'), ('cgroup', 'v1'),
+                           ('os', 'ID=ubuntu'), ('cpu', self.raw['cpu'] + ' hypervisor'), ('microcode', '0x48'),
+                           ('packages', self.raw['packages'].replace('1.0', '2.0')),
+                           ('packages', self.raw['packages'].replace('installed', 'config-files')),
+                           ('boot', self.raw['uuid']), ('kernel_sha256', '3'*64), ('bios_version', '3'),
+                           ('disk', '../nvme1n1'), ('cmdline_sha256', '3'*64)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.verify(self.raw | {key: value})
+
+    def test_integrity(self):
+        doc = inv.receipt(self.raw.copy())
+        doc['raw']['build'] = 'edited'
+        with self.assertRaises(ValueError):
+            inv.verify(doc, self.pins, self.directory)
+        with self.assertRaises(ValueError):
+            inv.decode('{"kernel":1,"kernel":2}')
+        with self.assertRaises(ValueError):
+            inv.pinned(self.directory / 'bios.bin', '0'*64)
+        pins = copy.deepcopy(self.pins)
+        pins['artifacts'].pop('bios.bin')
+        with self.assertRaises(ValueError):
+            inv.verify(inv.receipt(self.raw), pins, self.directory)
+        (self.directory / 'linux-firmware.deb').write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            self.verify(self.raw)
+
+    def test_artifact_hash_streams_and_refuses_a_replaced_path(self):
+        image = self.directory / 'large.img'
+        data = b'a' * (2 << 20) + b'end'
+        image.write_bytes(data)
+        self.assertEqual(inv.file_hash(image), inv.sha(data))
+        # A parent directory can be exchanged without changing the open
+        # file's ctime, size or content. The path must still identify it.
+        old = self.directory / 'before'
+        new = self.directory / 'after'
+        old.mkdir()
+        (old / 'image').write_bytes(data)
+        fstat = inv.os.fstat
+
+        def exchange(fd):
+            if old.exists() and not new.exists():
+                old.rename(new)
+                old.mkdir()
+                (old / 'image').write_bytes(data)
+            return fstat(fd)
+
+        with patch.object(inv.os, 'fstat', side_effect=exchange), self.assertRaisesRegex(ValueError, 'artifact changed'):
+            inv.file_hash(old / 'image')
+
+    def test_capture_stops_before_reading_unpinned_host(self):
+        with patch.object(inv.lab_identity, 'require_lab', side_effect=RuntimeError), patch.object(inv, 'run') as run:
+            with self.assertRaises(RuntimeError):
+                inv.capture('nvme1n1')
+            run.assert_not_called()
+
+    def test_synthetic_capture_and_boot_change(self):
+        fixture = {path: self.raw[k].encode() for k, path in inv.FILES.items()}
+        for name in ('transport', 'serial', 'firmware_rev', 'model'):
+            fixture['/sys/class/nvme/nvme1/' + name] = self.raw[name].encode()
+        fixture['/sys/class/block/nvme1n1/dev'] = self.raw['dev'].encode()
+        fixture['/sys/class/block/nvme1n1/size'] = self.raw['sectors'].encode()
+        fixture['/sys/class/nvme/nvme1/device/vendor'] = self.raw['pci_vendor'].encode()
+        fixture['/proc/cmdline'] = b'private boot args'
+        commands = {cmd: self.raw[key] for key, cmd in inv.COMMANDS.items()}
+        with (patch.object(inv.lab_identity, 'require_lab', return_value='fixture'),
+              patch.object(inv.os, 'uname', return_value=inv.os.uname_result(
+                  ('Linux', 'fixture', self.raw['release'], 'build', 'x86_64'))),
+              patch.object(inv, 'file_hash', return_value=self.raw['kernel_sha256']),
+              patch.object(inv, 'read', side_effect=lambda path: fixture[str(path)]),
+              patch.object(inv.Path, 'samefile', return_value=True),
+              patch.object(inv.Path, 'iterdir', return_value=[]),
+              patch.object(inv, 'run', side_effect=commands.__getitem__)):
+            doc = inv.capture('nvme1n1')
+            self.assertNotIn('private boot args', json.dumps(doc))
+            inv.inspect(doc)
+            with patch.object(inv.Path, 'iterdir', return_value=['dm-1']), self.assertRaisesRegex(ValueError, 'holder'):
+                inv.capture('nvme1n1')
+            with patch.object(inv.Path, 'samefile', return_value=False), self.assertRaisesRegex(ValueError, 'controller'):
+                inv.capture('nvme1n1')
+
+            with patch.object(inv, 'file_hash', side_effect=[self.raw['kernel_sha256'], 'f' * 64]), self.assertRaisesRegex(ValueError, 'changed'):
+                inv.capture('nvme1n1')
+
+            def patch_microcode(cmd):
+                fixture[inv.FILES['microcode']] = b'0x50'
+                return commands[cmd]
+            with patch.object(inv, 'run', side_effect=patch_microcode), self.assertRaisesRegex(ValueError, 'changed'):
+                inv.capture('nvme1n1')
+            fixture[inv.FILES['microcode']] = self.raw['microcode'].encode()
+
+            def reboot(cmd):
+                fixture[inv.FILES['boot']] = b'changed'
+                return commands[cmd]
+            with patch.object(inv, 'run', side_effect=reboot), self.assertRaises(ValueError):
+                inv.capture('nvme1n1')
+
+    def test_partitioned_root_and_dpkg(self):
+        # lsblk -b --json reports integer sizes, booleans and [null] for an
+        # unmounted namespace. A partition or LVM LV may carry the root mount.
+        volume = dict(name='ubuntu--vg-ubuntu--lv', kname='dm-0', type='lvm', mountpoints=['/'],
+                      serial=None, **{'maj:min': '253:0'})
+        partition = dict(name='sda3', kname='sda3', type='part', mountpoints=[None],
+                         children=[volume], serial=None, **{'maj:min': '8:3'})
+        root = dict(self.osdisk, mountpoints=[None], children=[partition])
+        blocks = json.dumps(dict(blockdevices=[root, dict(self.disk, model='ssd   ', rev=None)]))
+        raw = dict(self.raw, blocks=blocks, sectors='976562500\n', pci_vendor='0x144d\n', model='ssd\n')
+        raw['packages'] = raw['packages'].replace('install ok', 'hold ok') + 'old\t1\tamd64\tdeinstall ok config-files\n'
+        self.assertFalse(self.verify(raw)['admission'])
+        for status in ('install reinstreq installed', 'install ok half-configured', 'deinstall ok installed'):
+            changed = raw['packages'].replace('hold ok installed', status)
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                inv.inspect(inv.receipt(dict(raw, packages=changed)))
+        with self.assertRaises(ValueError):
+            inv.inspect(inv.receipt(dict(raw, packages=raw['packages'].replace('amd64', 'all'))))
+
+    def test_foreign_identity_cannot_supply_own_pins(self):
+        for changed in [dict(hostname='foreign'), dict(uuid=self.raw['boot'])]:
+            pins = {**self.pins, 'host': self.pins['host'] | changed}
+            with self.assertRaisesRegex(ValueError, 'unreviewed lab identity'):
+                inv.verify(inv.receipt(self.raw | changed), pins, self.directory)
+
+    def test_virtual_or_ambiguous_namespaces(self):
+        for disk, root, raw in [
+            (dict(kname='nvme2n1'), {}, {}),
+            ({}, dict(serial=None), {}),
+            (dict(serial='000000'), {}, dict(serial='000000')),
+            ({}, dict(serial='SERIAL   '), {}),
+            ({}, {}, dict(sectors='976562499')),
+            ({}, {}, dict(pci_vendor='0x1b36')),
+            ({}, {}, dict(product='Virtual Machine')),
+            (dict(model='Amazon Elastic Block Store'), {}, dict(model='Amazon Elastic Block Store')),
+            ({}, {}, dict(topology='{"lscpu":[{"field":"Architecture:","data":"x86_64"},'
+                          '{"field":"Hypervisor vendor:","data":"KVM"}]}')),
+        ]:
+            blocks = json.dumps(dict(blockdevices=[self.osdisk | root, self.disk | disk]))
+            with self.subTest(disk=disk, root=root, raw=raw), self.assertRaises(ValueError):
+                inv.inspect(inv.receipt(dict(self.raw | raw, blocks=blocks)))
+        with self.assertRaisesRegex(ValueError, 'reviewed identity'):
+            self.verify(dict(self.raw, pci_vendor='0x8086'))
+
+    def pair(self):
+        changed = dict(hostname='second', uuid='01234567-aaaa-bbbb-cccc-123456789abe',
+                       boot='01234567-aaaa-bbbb-cccc-123456789abf', serial='other')
+        inv.lab_identity.LABS['second'] = changed['uuid']
+        blocks = json.dumps(dict(blockdevices=[self.osdisk, self.disk | dict(serial=changed['serial'])]))
+        pins = copy.deepcopy(self.pins)
+        pins['host'].update(changed)
+        other = self.directory / 'second'
+        other.mkdir()
+        for name in pins['artifacts']:
+            (other / name).write_bytes((self.directory / name).read_bytes())
+        return inv.receipt(self.raw | changed | dict(blocks=blocks)), pins, other
+
+    def test_pair_cli_checks_both_inputs_and_redacts_values(self):
+        second = self.pair()
+
+        def args(doc, pins, directory):
+            values = []
+            for name, value in [('receipt', doc), ('pins', pins)]:
+                data = json.dumps(value).encode()
+                (directory / name).write_bytes(data)
+                values.extend([str(directory / name), inv.sha(data)])
+            return [*values, str(directory)]
+
+        first_args = args(inv.receipt(self.raw), self.pins, self.directory)
+        second_args = args(*second)
+        cmd = ['lw18_inventory.py', 'compare', '--first', *first_args, '--second', *second_args]
+        output = io.StringIO()
+        with patch.object(inv.sys, 'argv', cmd), contextlib.redirect_stdout(output):
+            inv.main()
+        self.assertEqual(json.loads(output.getvalue()), dict(
+            scope='inventory-comparison-only', differences=[], kernel_packages_match=True,
+            physical_independence_verified=False, checkpoint_class_verified=False, admission=False))
+        for path in (self.directory / 'receipt', second[2] / 'pins', second[2] / 'linux-firmware.deb'):
+            data = path.read_bytes()
+            path.write_bytes(data + b' ')
+            with self.subTest(path=path), patch.object(inv.sys, 'argv', cmd), self.assertRaises(ValueError):
+                inv.main()
+            path.write_bytes(data)
+
+    def test_pair_rejects_repeated_identity_even_after_review(self):
+        first = inv.receipt(self.raw), self.pins, self.directory
+        doc, pins, other = self.pair()
+        for key in ('hostname', 'uuid', 'boot', 'serial'):
+            value = self.raw[key]
+            if key == 'serial':
+                value = value.upper()
+            raw = doc['raw'] | {key: value}
+            if key == 'hostname':
+                raw['uuid'] = self.raw['uuid']
+            if key == 'serial':
+                raw['blocks'] = json.dumps(dict(blockdevices=[self.osdisk, self.disk | dict(serial=value)]))
+            updated = pins | dict(host=pins['host'] | {key: value, 'uuid': raw['uuid']})
+            with (self.subTest(key=key), patch.dict(inv.lab_identity.LABS, {raw['hostname']: raw['uuid']}),
+                  self.assertRaisesRegex(ValueError, 'repeated host')):
+                inv.compare(first, (inv.receipt(raw), updated, other))
+
+    def test_pair_distinguishes_kernel_packages_from_cpu_and_boot(self):
+        first = inv.receipt(self.raw), self.pins, self.directory
+        doc, pins, directory = self.pair()
+        raw = doc['raw']
+        raw['cpu'] = raw['cpu'].replace('vmx sse', 'sse vmx') + '\ncpu MHz: 1111'
+        self.assertEqual(inv.compare(first, (inv.receipt(raw), pins, directory))['differences'], [])
+        raw['cpu'] = raw['cpu'].replace('0x49', '0x50').replace('stepping: 2', 'stepping: 3')
+        raw.update(microcode='0x50', kernel_sha256='5'*64, build='other build')
+        pins['host'].update(microcode='0x50', kernel_sha256='5'*64)
+        pair = inv.receipt(raw), pins, directory
+        result = inv.compare(first, pair)
+        self.assertTrue(result['kernel_packages_match'])
+        self.assertEqual(result['differences'], ['build', 'kernel_sha256', 'microcode', 'processors'])
+        name = 'linux-modules-6.8.0-1-generic.deb'
+        (directory / name).write_bytes(b'other package')
+        pins['artifacts'][name] = inv.sha(b'other package')
+        result = inv.compare(first, pair)
+        self.assertFalse(result['kernel_packages_match'])
+        self.assertIn('kernel_modules_package', result['differences'])
+        self.assertFalse(result['admission'])
+
+    def test_ambiguous_processors(self):
+        cpu = self.raw['cpu']
+        for text in (cpu + '\n\n' + cpu, cpu + '\nflags: vmx', cpu.replace('processor: 0', 'processor: -1')):
+            with self.subTest(cpu=text), self.assertRaisesRegex(ValueError, 'ambiguous processor'):
+                self.verify(dict(self.raw, cpu=text))

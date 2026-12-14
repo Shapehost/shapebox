@@ -51,9 +51,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/shapehost/shapebox/internal/publicationconfig"
 	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotstore"
 	"github.com/shapehost/shapebox/migrations"
 )
 
@@ -231,15 +231,25 @@ func (r *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// ScaleBackend keeps the publicationconfig dependency in the external test
+// package. The harness still uses the real loader for both seed and verify.
+type ScaleBackend struct {
+	Config   []byte
+	Identity BackendKey
+	Open     func(path string, maxConnections int) (*snapshotstore.Store, error)
+}
+
 type scaleEnv struct {
+	backend                          ScaleBackend
 	endpoint, bucket, access, secret string
 	dir, backendFile, cli            string
-	identityID, identitySHA          string
 	raw                              *s3.Client
 	prefix                           string
 }
 
-func scaleEnvironment(t *testing.T) scaleEnv {
+type scaleConfig func(t *testing.T, endpoint, bucket, prefix, credentials string) ScaleBackend
+
+func scaleEnvironment(t *testing.T, configure scaleConfig) scaleEnv {
 	t.Helper()
 	e := scaleEnv{endpoint: os.Getenv(envEndpoint), bucket: os.Getenv(envBucket), access: os.Getenv(envAccessKey), secret: os.Getenv(envSecretKey), cli: os.Getenv("SHAPEBOX_ARTIFACT_SCALE_CLI")}
 	if e.endpoint == "" {
@@ -253,19 +263,13 @@ func scaleEnvironment(t *testing.T) scaleEnv {
 	creds := filepath.Join(e.dir, "credentials.json")
 	raw, _ := json.Marshal(map[string]string{"access_key_id": e.access, "secret_access_key": e.secret})
 	writeSecret(t, creds, raw)
-	file := publicationconfig.File{Destination: publicationconfig.Destination{Version: 1, ID: "ops18-store", Scope: "local", Endpoint: e.endpoint, Bucket: e.bucket, Prefix: e.prefix, Region: "us-east-1", AllowLoopbackHTTP: true, Contract: "s3-conditional-sha256-v1"}, CredentialsFile: creds}
-	raw, _ = json.Marshal(file)
+	e.backend = configure(t, e.endpoint, e.bucket, e.prefix, creds)
 	e.backendFile = filepath.Join(e.dir, "publication-backend.json")
-	writeSecret(t, e.backendFile, raw)
-	identity, err := file.Destination.Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.identityID, e.identitySHA = identity.ID, identity.ConfigSHA256
+	writeSecret(t, e.backendFile, e.backend.Config)
 	e.raw = s3.New(s3.Options{Region: "us-east-1", BaseEndpoint: aws.String(e.endpoint), UsePathStyle: true, Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return aws.Credentials{AccessKeyID: e.access, SecretAccessKey: e.secret, Source: "ops18"}, nil
 	})})
-	if _, err = e.raw.CreateBucket(context.Background(), &s3.CreateBucketInput{Bucket: aws.String(e.bucket)}); err != nil && !strings.Contains(err.Error(), "BucketAlreadyOwnedByYou") && !strings.Contains(err.Error(), "BucketAlreadyExists") {
+	if _, err := e.raw.CreateBucket(context.Background(), &s3.CreateBucketInput{Bucket: aws.String(e.bucket)}); err != nil && !strings.Contains(err.Error(), "BucketAlreadyOwnedByYou") && !strings.Contains(err.Error(), "BucketAlreadyExists") {
 		t.Fatal("create bucket failed")
 	}
 	return e
@@ -317,7 +321,7 @@ func (e scaleEnv) seed(t *testing.T, tier scaleTier) seeded {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, store, err := publicationconfig.Load(e.backendFile)
+			store, err := e.backend.Open(e.backendFile, 0)
 			if err != nil {
 				mu.Lock()
 				failure = err
@@ -359,7 +363,7 @@ func publishOne(engine *snapshotpublication.Engine, tier scaleTier, pub int, e s
 	spec := snapshotexport.SourceSpec{ProjectID: scaleProject, SnapshotID: tagHex(32, "snapshot", tier.Name, pub), SourceManifestSHA256: tagHex(64, "source", tier.Name, pub),
 		Root: snapshotexport.DiskSpec{Bytes: root.bytes, SHA256: root.sha256()}, Data: snapshotexport.DiskSpec{Bytes: data.bytes, SHA256: data.sha256()}}
 	id := tagHex(32, "publication", tier.Name, pub, e.prefix)
-	ref := ArtifactReference{PublicationID: id, ProjectID: scaleProject, SnapshotID: spec.SnapshotID, State: "released", BackendID: e.identityID, BackendConfigSHA256: e.identitySHA, BackendScope: "local", Source: spec}
+	ref := ArtifactReference{PublicationID: id, ProjectID: scaleProject, SnapshotID: spec.SnapshotID, State: "released", BackendID: e.backend.Identity.ID, BackendConfigSHA256: e.backend.Identity.ConfigSHA256, BackendScope: "local", Source: spec}
 	ctx := context.Background()
 	var payload, gets int64
 	if tier.Version == 1 {
@@ -447,13 +451,13 @@ func (e scaleEnv) verifyInProcess(t *testing.T, tier scaleTier, set ArtifactSet)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, store, err := publicationconfig.LoadWith(e.backendFile, publicationconfig.LoadOptions{MaxConnections: opts.StoreConnections()})
+	store, err := e.backend.Open(e.backendFile, opts.StoreConnections())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 	counter := &countingBackend{next: store, delay: time.Duration(tier.GetDelayMS) * time.Millisecond}
-	backends := map[BackendKey]snapshotpublication.Backend{{e.identityID, e.identitySHA}: counter}
+	backends := map[BackendKey]snapshotpublication.Backend{e.backend.Identity: counter}
 	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/gc/heap/allocs:bytes"}, {Name: "/gc/cycles/total:gc-cycles"}}
 	runtime.GC()
 	debug.FreeOSMemory()
@@ -544,7 +548,7 @@ func (e scaleEnv) verifyCLI(t *testing.T, refs []ArtifactReference, concurrency 
 	return f
 }
 
-func TestArtifactVerificationScale(t *testing.T) {
+func RunArtifactVerificationScale(t *testing.T, configure scaleConfig) {
 	raw := os.Getenv("SHAPEBOX_ARTIFACT_SCALE_PLAN")
 	if raw == "" {
 		t.Skip("SHAPEBOX_ARTIFACT_SCALE_PLAN not set")
@@ -553,7 +557,7 @@ func TestArtifactVerificationScale(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &plan); err != nil || len(plan) == 0 {
 		t.Fatal("SHAPEBOX_ARTIFACT_SCALE_PLAN must be a non-empty JSON array of tiers")
 	}
-	e := scaleEnvironment(t)
+	e := scaleEnvironment(t, configure)
 	t.Cleanup(func() { e.purge(t) })
 	fmt.Printf("ARTIFACT-SCALE-HOST %s\n", mustJSON(map[string]any{"go": runtime.Version(), "gomaxprocs": runtime.GOMAXPROCS(0), "numcpu": runtime.NumCPU(), "sha_ni": cpuFlag("sha_ni"), "cpu_model": cpuModel()}))
 	for _, tier := range plan {

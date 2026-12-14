@@ -6,13 +6,14 @@ const source=readFileSync(new URL('./terminal_controller.js',import.meta.url),'u
 const id='a'.repeat(32),epoch='b'.repeat(32);
 function fixture(){
  const sockets=[],states=[],writes=[],gaps=[],timers=new Map();let tid=0,creates=0,tickets=0,encodes=0;
- const sandbox={TextEncoder:class {encode(text){encodes++;return new TextEncoder().encode(text);}},Uint8Array,atob,btoa,crypto:{randomUUID:()=> 'create-key'},setTimeout:(f,ms)=>{timers.set(++tid,{f,ms});return tid;},clearTimeout:n=>timers.delete(n)};
+ let now=0;
+ const sandbox={Date:{now:()=>now},TextEncoder:class {encode(text){encodes++;return new TextEncoder().encode(text);}},Uint8Array,atob,btoa,crypto:{randomUUID:()=> 'create-key'},setTimeout:(f,ms)=>{timers.set(++tid,{f,ms});return tid;},clearTimeout:n=>timers.delete(n)};
  vm.createContext(sandbox);vm.runInContext(source,sandbox);
  const api={create:async()=>{creates++;return {terminal:{id}};},ticket:async()=>{tickets++;return {ticket:'T'.repeat(43)};},socketURL:()=> 'wss://example.test/attach'};
  const c=new sandbox.AgentsTerminalController({api,socketFactory:(url,protocol)=>{const ws={url,protocol,sent:[],send(raw){this.sent.push(JSON.parse(raw));},close(){this.closed=true;}};sockets.push(ws);return ws;},render:{state:s=>states.push(s),gap:g=>gaps.push(g),write:(bytes,done)=>writes.push({bytes,done})},timers:sandbox});
  const reply=(changes={})=>sockets.at(-1).onmessage({data:JSON.stringify({version:1,session_id:id,agent_epoch:epoch,request_sha256:'c'.repeat(64),status:'running',next_sequence:1,first_offset:0,next_offset:0,...changes})});
  const open=async()=>{await c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)});sockets.at(-1).onopen();reply();};
- return {c,api,sockets,states,writes,gaps,timers,reply,open,get encodes(){return encodes;},get creates(){return creates;},get tickets(){return tickets;}};
+ return {c,api,sockets,states,writes,gaps,timers,reply,open,advance:ms=>{now+=ms;},get encodes(){return encodes;},get creates(){return creates;},get tickets(){return tickets;}};
 }
 test('one frame, renderer acknowledgement controls cursor, empty reads paced',async()=>{
  const a=fixture();await a.open();const ws=a.sockets[0];assert.equal(ws.sent.at(-1).op,'read');
@@ -168,9 +169,9 @@ test('attachment_busy before the open proof retries exactly once and then report
  const pending=busyTimers(a);assert.equal(pending.length,1);a.timers.delete(pending[0][0]);pending[0][1].f();await new Promise(r=>setImmediate(r));
  assert.equal(a.tickets,2);assert.equal(a.sockets.length,2);assert.equal(a.creates,1);
  a.sockets[1].onopen();a.sockets[1].onclose({code:4409,reason:'attachment_busy'});
- assert.equal(a.c.status,'disconnected');assert.equal(a.states.at(-1).message,'Another browser tab or client is attached to this terminal. Disconnect it, then reconnect.');
+ assert.equal(a.c.status,'disconnected');assert.match(a.states.at(-1).message,/tickets.*60 seconds.*shell may expire/);
  assert.equal(busyTimers(a).length,0);
- await a.c.reconnect();a.sockets.at(-1).onopen();a.sockets.at(-1).onclose({code:4409,reason:'attachment_busy'});assert.equal(busyTimers(a).length,1,'explicit reconnect restores the single retry');
+ a.advance(60000);await a.c.reconnect();a.sockets.at(-1).onopen();a.sockets.at(-1).onclose({code:4409,reason:'attachment_busy'});assert.equal(busyTimers(a).length,1,'explicit reconnect after expiry restores the single retry');
  a.c.disconnect();assert.equal(busyTimers(a).length,0,'disconnect cancels the pending retry');
 });
 test('authorization, revocation and ended sessions are never retried automatically',async()=>{
@@ -213,4 +214,198 @@ test('disconnect before the wake reply preserves explicit create retry',async()=
  api.create=create;
  assert.equal(await c.connect(request),true);
  assert.equal(sockets.length,1);
+});
+
+test('ended output drains through renderer acknowledgements without queued mutations or close',async()=>{
+ for(const closing of [false,true]){
+  const a=fixture();await a.open();const ws=a.sockets[0];
+  a.c.input('unsent');a.c.resize(30,90);if(closing)a.c.close();
+  const exit={status:'exited',closed:true,exit_code:7};
+  a.reply({...exit,data:btoa('abc'),next_offset:3});
+  assert.equal(a.c.input('late'),false);assert.equal(a.c.resize(40,100),false);
+  assert.equal(a.c.queuedBytes,0);assert.equal(a.c.queue.length,0);
+  assert.equal(a.c.cursor,0);a.writes[0].done();
+  assert.equal(ws.sent.at(-1).op,'read');assert.equal(ws.sent.at(-1).cursor,3);
+  a.reply({...exit,data:btoa('def'),next_offset:6});a.writes[1].done();
+  assert.equal(ws.sent.at(-1).op,'read');assert.equal(ws.sent.at(-1).cursor,6);
+  a.reply({...exit,next_offset:6});
+  assert.equal(a.c.status,'closed');assert.match(a.states.at(-1).message,/status 7/);
+  assert.deepEqual(ws.sent.slice(1).map(f=>f.op),['read','read','read']);
+  assert.equal(a.timers.size,0);assert.equal(a.c.pendingMutation,null);
+ }
+});
+
+test('a close racing natural exit reports the exit code',async()=>{
+ const a=fixture();await a.open();a.c.close();a.reply();
+ assert.equal(a.sockets[0].sent.at(-1).op,'close');
+ a.reply({status:'exited',closed:true,exit_code:9});
+ assert.equal(a.c.status,'closed');assert.match(a.states.at(-1).message,/status 9/);
+ assert.equal(a.timers.size,0);
+});
+
+test('output expiring during the final drain reports a gap and resumes read-only',async()=>{
+ const a=fixture();await a.open();
+ a.reply({status:'closed',closed:true,data:btoa('abc'),next_offset:3});a.writes[0].done();
+ a.reply({status:'gap',closed:true,error_code:'output_gap',first_offset:20,next_offset:20});
+ assert.equal(a.gaps.length,1);assert.equal(a.c.status,'draining');
+ assert.equal(a.sockets[0].sent.at(-1).cursor,20);
+ a.reply({status:'closed',closed:true,first_offset:20,next_offset:20});
+ assert.equal(a.c.status,'closed');assert.equal(a.timers.size,0);
+});
+
+test('disconnect cancels a close queued behind a read before reconnect',async()=>{
+ const a=fixture();await a.open();a.c.close();a.c.disconnect();
+ const notice=a.states.at(-1);
+ await a.c.reconnect();const ws=a.sockets.at(-1);ws.onopen();a.reply();
+ assert.equal(ws.sent.at(-1).op,'read');
+ assert.match(notice.message,/close was not sent/i);
+ assert.equal(a.c.input('continue'),true);
+ a.reply();assert.equal(ws.sent.at(-1).op,'input');
+});
+
+test('lost close confirmation requires a fresh explicit close after running proof',async()=>{
+ for(const reason of ['disconnect','timeout','relay_ended','attachment_busy','rejected']){
+  const a=fixture();await a.open();a.c.close();a.reply();
+  const ws=a.sockets[0];assert.equal(ws.sent.at(-1).op,'close');
+  if(reason==='disconnect')a.c.disconnect();
+  else if(reason==='timeout')[...a.timers.values()][0].f();
+  else if(reason==='rejected')a.reply({status:'rejected',error_code:'stale_epoch',next_sequence:0});
+  else ws.onclose({reason,code:reason==='relay_ended'?4003:4409});
+  assert.equal(a.c.status,'uncertain',reason);assert.equal(a.timers.size,0);
+  assert.match(a.states.at(-1).message,/close was not confirmed/i);
+  await a.c.reconnect();const next=a.sockets.at(-1);next.onopen();a.reply();
+  assert.equal(next.sent.at(-1).op,'read');
+  assert.equal(a.c.close(),true);a.reply();assert.equal(next.sent.at(-1).op,'close');
+  a.reply({status:'closed',closed:true});assert.equal(a.c.status,'closed');
+  assert.equal(a.creates,1);
+ }
+});
+
+test('interrupted close preserves pending input replay only',async()=>{
+ const a=fixture();await a.open();a.c.input('x');a.reply();
+ const input=a.sockets[0].sent.at(-1);a.c.close();a.c.disconnect();
+ assert.equal(a.c.status,'uncertain');
+ await a.c.reconnect();const ws=a.sockets.at(-1);ws.onopen();a.reply({next_sequence:2});
+ assert.deepEqual(ws.sent.at(-1),input);
+ a.reply({next_sequence:2});assert.equal(ws.sent.at(-1).op,'read');
+});
+
+test('ended proof after lost close confirmation never sends another close',async()=>{
+ const a=fixture();await a.open();a.c.close();a.reply();a.sockets[0].onclose();
+ assert.equal(a.c.status,'uncertain');
+ await a.c.reconnect();const ws=a.sockets.at(-1);ws.onopen();a.reply({status:'exited',exit_code:3});
+ assert.equal(a.c.status,'closed');assert.equal(ws.sent.length,1);assert.equal(a.timers.size,0);
+ assert.match(a.states.at(-1).message,/status 3/);
+});
+
+test('a closed output gap starts the final drain before queued input, resize or close',async()=>{
+ for(const pending of ['input','resize','close']){
+  const a=fixture();await a.open();const ws=a.sockets[0];
+  if(pending==='input')a.c.input('unsent');
+  if(pending==='resize')a.c.resize(40,100);
+  if(pending==='close')a.c.close();
+  a.reply({status:'gap',closed:true,error_code:'output_gap',first_offset:20,next_offset:20});
+  assert.equal(a.c.status,'draining',pending);assert.equal(a.c.cursor,20);
+  assert.equal(a.gaps.length,1);assert.equal(a.c.queuedBytes,0);
+  assert.equal(a.c.input('late'),false);assert.equal(a.c.resize(40,100),false);assert.equal(a.c.close(),false);
+  assert.equal(ws.sent.at(-1).cursor,20);
+  const end={status:'exited',closed:true,exit_code:4,first_offset:20,next_offset:23};
+  a.reply({...end,data:btoa('end')});assert.equal(a.c.cursor,20);
+  a.writes[0].done();a.reply(end);
+  assert.deepEqual(ws.sent.slice(1).map(f=>[f.op,f.cursor]),[['read',0],['read',20],['read',23]]);
+  assert.equal(a.c.status,'closed');assert.match(a.states.at(-1).message,/status 4/);
+  assert.equal(a.c.pendingMutation,null);assert.equal(a.timers.size,0);
+ }
+});
+
+test('a malformed gap cannot advance the output cursor or dispatch pending work',async()=>{
+ for(const fields of [{closed:'false'},{closed:true,exit_code:7}]){
+  const a=fixture();await a.open();a.c.input('pending');
+  a.reply({status:'gap',error_code:'output_gap',first_offset:20,next_offset:20,...fields});
+  assert.equal(a.c.status,'error');assert.equal(a.c.cursor,0);assert.equal(a.gaps.length,0);
+  assert.equal(a.sockets[0].sent.length,2);assert.equal(a.timers.size,0);
+ }
+});
+
+test('a disconnect during a final drain cannot reopen input or silently confirm unseen output',async()=>{
+ for(const running of [true,false]){
+  const a=fixture();await a.open();a.reply({status:'exited',closed:true,exit_code:7,data:btoa('end'),next_offset:3});
+  a.c.disconnect();await a.c.reconnect();const ws=a.sockets.at(-1);ws.onopen();
+  a.reply(running?{next_offset:3}:{status:'exited',closed:true,exit_code:7,next_offset:3});
+  a.writes[0].done();
+  assert.equal(a.c.cursor,0);assert.equal(a.c.input('late'),false);assert.equal(ws.sent.length,1);
+  assert.equal(a.c.status,running?'error':'closed');assert.equal(a.timers.size,0);
+  if(!running)assert.match(a.states.at(-1).message,/3 bytes.*not confirmed/);
+ }
+});
+
+test('canceling a busy retry does not free the refused ticket for a second automatic retry',async()=>{
+ const a=fixture();await a.open();a.c.disconnect();
+ const busy=async()=>{await a.c.reconnect();const ws=a.sockets.at(-1);ws.onopen();ws.onclose({code:4409,reason:'attachment_busy'});};
+ await busy();assert.equal(busyTimers(a).length,1);a.c.disconnect();a.advance(59999);
+ await busy();assert.equal(busyTimers(a).length,0);assert.equal(a.c.status,'disconnected');
+ assert.match(a.states.at(-1).message,/ticket/i);assert.equal(a.tickets,3);assert.equal(a.creates,1);
+});
+
+test('early reconnect ticket quota preserves unconfirmed input and is distinct from authorization failure',async()=>{
+ const a=fixture();await a.open();a.c.input('once');a.reply();a.c.disconnect();
+ const pending=JSON.stringify(a.c.pendingMutation.frame),ticket=a.api.ticket;
+ a.api.ticket=async()=>{throw Object.assign(Error('quota_exceeded'),{status:409});};
+ assert.equal(await a.c.reconnect(),false);assert.equal(a.c.status,'uncertain');
+ assert.match(a.states.at(-1).message,/ticket/i);assert.doesNotMatch(a.states.at(-1).message,/sign in/i);
+ assert.equal(a.timers.size,0);assert.equal(a.sockets.length,1);
+ a.api.ticket=ticket;await a.c.reconnect();const ws=a.sockets.at(-1);ws.onopen();a.reply({next_sequence:2});
+ assert.equal(JSON.stringify(ws.sent.at(-1)),pending);assert.equal(a.creates,1);
+});
+
+test('a late renderer cannot acknowledge a full output frame replayed after reconnect',async()=>{
+ const a=fixture();await a.open();
+ const size=16*1024;
+ const bytes=Uint8Array.from({length:size},(_,i)=>i&255);
+ const old=a.sockets[0];
+ assert.equal(old.sent.at(-1).max_bytes,size);
+ a.reply({data:btoa('abc'),next_offset:3});a.writes[0].done();
+ const frame={data:btoa(String.fromCharCode(...bytes)),next_offset:3+size};
+ a.reply(frame);
+ assert.equal(a.c.input('discard on disconnect'),true);
+ assert.equal(a.c.cursor,3);
+ assert.equal(old.sent.length,3);
+ a.c.disconnect();
+ assert.equal(a.c.queuedBytes,0);
+ assert.equal(await a.c.reconnect(),true);
+ const current=a.sockets.at(-1);current.onopen();
+ a.reply({next_offset:frame.next_offset});
+ assert.deepEqual(current.sent.at(-1),{op:'read',cursor:3,max_bytes:size});
+ a.reply(frame);
+ assert.deepEqual(a.writes[2].bytes,bytes);
+ // Only the callback on the new attachment can release backpressure.
+ a.writes[1].done();
+ assert.equal(a.c.cursor,3);
+ assert.equal(current.sent.length,2);
+ a.writes[2].done();
+ assert.deepEqual(current.sent.at(-1),{op:'read',cursor:frame.next_offset,max_bytes:size});
+ assert.equal(current.sent.length,3);
+ a.reply({status:'exited',closed:true,exit_code:17,next_offset:frame.next_offset});
+ assert.equal(a.c.status,'closed');
+ assert.match(a.states.at(-1).message,/status 17/);
+ assert.equal(a.creates,1);
+ assert.equal(a.tickets,2);
+ assert.equal(a.timers.size,0);
+});
+
+test('one byte over the read limit never renders even at the same encoded length',async()=>{
+ const a=fixture();await a.open();
+ const size=16*1024;
+ // Both lengths occupy the same number of base64 quartets.
+ const data=btoa('x'.repeat(size+1));
+ assert.equal(data.length,btoa('x'.repeat(size)).length);
+ assert.equal(a.c.input('queued'),true);
+ a.reply({data,next_offset:size+1});
+ assert.equal(a.c.status,'error');
+ assert.equal(a.c.cursor,0);
+ assert.equal(a.writes.length,0);
+ assert.equal(a.sockets[0].sent.length,2);
+ assert.equal(a.sockets[0].closed,true);
+ assert.equal(a.c.queuedBytes,0);
+ assert.equal(a.timers.size,0);
 });

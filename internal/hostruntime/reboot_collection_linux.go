@@ -5,6 +5,8 @@ package hostruntime
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,8 +20,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Durable boundaries, in order. Each name is a hook stage used only by the
-// subprocess crash tests; production passes no hook.
+type rebootCollectionHook func(string)
+
+func (h rebootCollectionHook) reached(stage string) {
+	if h != nil {
+		h(stage)
+	}
+}
+
+// Durable boundaries, in order. Production passes no hook. Tests can also
+// observe partial quarantine reads before publication or during replay.
 //
 //	registry_created            cleaned owner only: root registry entry created
 //	root:<writer stage>         cleaned owner only: root fence published
@@ -42,11 +52,7 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 		return empty, ErrInvalid
 	}
 	c, g := in.Command, in.Graph
-	reached := func(stage string) {
-		if hook != nil {
-			hook(stage)
-		}
-	}
+	reached := rebootCollectionHook(hook).reached
 	authorize := func() (GenerationObservation, error) {
 		if e := ctx.Err(); e != nil {
 			return GenerationObservation{}, e
@@ -191,7 +197,12 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 	// graph, and before the collection intent.
 	publish := func() error {
 		if !registered {
-			if e := durableNamespace("mkdir", "reboot-root", func() error { return unix.Mkdirat(statefd, key, 0700) }); e != nil {
+			if e := durableNamespace("mkdir", "reboot-root", func() error {
+				if err := checkCollectionMutation(ctx, in.Grant.Payload.ExpiresAt); err != nil {
+					return err
+				}
+				return unix.Mkdirat(statefd, key, 0700)
+			}); e != nil {
 				return ErrRecoveryRequired
 			}
 			if e := durableSyncDir(statefd, "reboot-root"); e != nil {
@@ -294,7 +305,7 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 			return empty, e
 		}
 	}
-	return advanceRebootCollection(ctx, in, intent, haveMarker, marker, uids, procRoot, authorize, write, quarantinedName, resultName, reached)
+	return advanceRebootCollection(ctx, in, intent, haveMarker, marker, uids, procRoot, authorize, write, quarantinedName, resultName, hook)
 }
 
 func readOptionalRebootJournal(dirfd int, name string, out any) (bool, error) {
@@ -744,7 +755,8 @@ func rebootCollectionTops(c RebootCollectionCommand, g RecoveryGraph) []rebootCo
 	return tops
 }
 
-func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, intent rebootCollectionIntent, haveMarker bool, marker rebootCollectionQuarantined, uids map[uint32]bool, procRoot string, authorize func() (GenerationObservation, error), write func(string, any, string) error, quarantinedName, resultName string, reached func(string)) (RebootCollectionResult, error) {
+func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, intent rebootCollectionIntent, haveMarker bool, marker rebootCollectionQuarantined, uids map[uint32]bool, procRoot string, authorize func() (GenerationObservation, error), write func(string, any, string) error, quarantinedName, resultName string, hook rebootCollectionHook) (RebootCollectionResult, error) {
+	reached := hook.reached
 	var empty RebootCollectionResult
 	c, g := in.Command, in.Graph
 	rootfd, e := openRebootRegisteredRoot(c.Registration)
@@ -800,7 +812,12 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		if e = rebootCollectionRuntimeAbsent(ctx, procRoot, live, uids); e != nil {
 			return empty, e
 		}
-		if e = durableNamespace("mkdir", "reboot-collection:quarantine", func() error { return unix.Mkdirat(rootfd, qname, 0700) }); e != nil {
+		if e = durableNamespace("mkdir", "reboot-collection:quarantine", func() error {
+			if err := checkCollectionMutation(ctx, in.Grant.Payload.ExpiresAt); err != nil {
+				return err
+			}
+			return unix.Mkdirat(rootfd, qname, 0700)
+		}); e != nil {
 			return empty, e
 		}
 		if e = durableSyncDir(rootfd, "reboot-collection:root"); e != nil {
@@ -845,6 +862,17 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		}
 	}
 
+	// Content observations never survive a process restart. Rehash every
+	// surviving regular file on replay, even after a durable marker.
+	verified := make(map[string]unix.Stat_t)
+	prove := func(complete bool) error {
+		proofCtx, cancel := context.WithDeadline(ctx, in.Grant.Payload.ExpiresAt)
+		defer cancel()
+		if err := verifyRebootCollectionQuarantine(proofCtx, qfd, tops, planned, complete, verified, hook); err != nil {
+			return err
+		}
+		return proofCtx.Err()
+	}
 	if !haveMarker {
 		if _, e = authorize(); e != nil {
 			return empty, e
@@ -867,10 +895,12 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 				if !collectionStatMatches(want, original) {
 					return empty, &RecoveryInventoryRefusal{Reason: "collection_original_changed", Path: top.original}
 				}
-				if time.Now().UTC().After(in.Grant.Payload.ExpiresAt) {
-					return empty, ErrRecoveryRequired
-				}
-				if e = durableNamespace("rename", "reboot-collection:"+top.quarantine, func() error { return unix.Renameat2(fleetfd, top.name, qfd, top.quarantine, unix.RENAME_NOREPLACE) }); e != nil {
+				if e = durableNamespace("rename", "reboot-collection:"+top.quarantine, func() error {
+					if err := checkCollectionMutation(ctx, in.Grant.Payload.ExpiresAt); err != nil {
+						return err
+					}
+					return unix.Renameat2(fleetfd, top.name, qfd, top.quarantine, unix.RENAME_NOREPLACE)
+				}); e != nil {
 					return empty, e
 				}
 				reached("renamed:" + top.quarantine)
@@ -893,7 +923,7 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 			}
 		}
 		reached("renames_synced")
-		if e = verifyRebootCollectionQuarantine(ctx, qfd, tops, planned); e != nil {
+		if e = prove(true); e != nil {
 			return empty, e
 		}
 		qIdentity.Device = g.FleetDirectory.Identity.Device
@@ -918,10 +948,20 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		if e = rebootCollectionRuntimeAbsent(ctx, procRoot, live, uids); e != nil {
 			return empty, e
 		}
-		if e = deleteRebootCollectionQuarantine(ctx, in, qfd, tops, planned, reached); e != nil {
+		if haveMarker {
+			if e = prove(false); e != nil {
+				return empty, e
+			}
+		}
+		if e = deleteRebootCollectionQuarantine(ctx, in, qfd, tops, planned, verified, reached); e != nil {
 			return empty, e
 		}
-		if e = durableNamespace("rmdir", "reboot-collection:quarantine", func() error { return unix.Unlinkat(rootfd, qname, unix.AT_REMOVEDIR) }); e != nil {
+		if e = durableNamespace("rmdir", "reboot-collection:quarantine", func() error {
+			if err := checkCollectionMutation(ctx, in.Grant.Payload.ExpiresAt); err != nil {
+				return err
+			}
+			return unix.Unlinkat(rootfd, qname, unix.AT_REMOVEDIR)
+		}); e != nil {
 			return empty, e
 		}
 		if e = durableSyncDir(rootfd, "reboot-collection:root"); e != nil {
@@ -969,14 +1009,15 @@ func rebootCollectionPlannedPath(tops map[string]rebootCollectionTop, relative s
 	return top.original + "/" + rest, true
 }
 
-// verifyRebootCollectionQuarantine proves the quarantine contains exactly the
-// planned objects: nothing missing, nothing foreign, nothing replaced.
-func verifyRebootCollectionQuarantine(ctx context.Context, qfd int, tops []rebootCollectionTop, planned map[string]RebootCollectionResource) error {
+// Before the durable marker the entire tree must be present. After it,
+// only absence is permitted as evidence of interrupted deletion.
+func verifyRebootCollectionQuarantine(ctx context.Context, qfd int, tops []rebootCollectionTop, planned map[string]RebootCollectionResource, complete bool, verified map[string]unix.Stat_t, hook rebootCollectionHook) error {
 	index := map[string]rebootCollectionTop{}
 	for _, top := range tops {
 		index[top.quarantine] = top
 	}
 	seen := 0
+	var remaining int64 = recoveryInventoryBytes
 	var walk func(fd int, prefix string) error
 	walk = func(fd int, prefix string) error {
 		if e := ctx.Err(); e != nil {
@@ -998,6 +1039,16 @@ func verifyRebootCollectionQuarantine(ctx context.Context, qfd int, tops []reboo
 				return &RecoveryInventoryRefusal{Reason: "collection_quarantine_mismatch", Path: original}
 			}
 			seen++
+			if want.Type == "file" {
+				if st.Size < 0 || st.Size > remaining {
+					return ErrRecoveryRequired
+				}
+				remaining -= st.Size
+				if err := verifyQuarantinedFile(ctx, fd, name, st, want.ContentSHA256, hook); err != nil {
+					return err
+				}
+				verified[original] = st
+			}
 			if want.Type == "directory" {
 				child, _, e := openRebootCollectionDirectory(fd, name, want.Identity)
 				if e != nil {
@@ -1015,8 +1066,61 @@ func verifyRebootCollectionQuarantine(ctx context.Context, qfd int, tops []reboo
 	if e := walk(qfd, ""); e != nil {
 		return e
 	}
-	if seen != len(planned) {
+	if complete && seen != len(planned) {
 		return &RecoveryInventoryRefusal{Reason: "collection_quarantine_incomplete"}
+	}
+	return nil
+}
+
+// Only tests observe read progress. The production reader and byte limit
+// remain unchanged, and the hook cannot substitute bytes or alter a digest.
+type rebootCollectionReadObserver struct {
+	io.Reader
+	name string
+	hook rebootCollectionHook
+}
+
+func (r rebootCollectionReadObserver) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.hook("read:" + r.name + ":" + strconv.Itoa(n))
+	}
+	return n, err
+}
+
+// Use the inventory reader's pin-first open and ignore only access time.
+func verifyQuarantinedFile(ctx context.Context, parent int, name string, before unix.Stat_t, digest string, hook rebootCollectionHook) error {
+	fd, err := openInventoryRegularOrDirectory(parent, name, before)
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), name)
+	defer file.Close()
+	h := sha256.New()
+	reader := io.LimitReader(file, before.Size+1)
+	if hook != nil {
+		reader = rebootCollectionReadObserver{reader, name, hook}
+	}
+	n, err := io.Copy(h, &inventoryContextReader{ctx: ctx, reader: reader})
+	if err != nil {
+		return err
+	}
+	var after, named unix.Stat_t
+	if n != before.Size || hex.EncodeToString(h.Sum(nil)) != digest || unix.Fstat(fd, &after) != nil || !inventorySameStat(before, after) ||
+		unix.Fstatat(parent, name, &named, unix.AT_SYMLINK_NOFOLLOW) != nil || !inventorySameStat(before, named) {
+		return ErrRecoveryRequired
+	}
+	return ctx.Err()
+}
+
+// A parent directory may have been entered before a long child walk or
+// fsync. Check again at the actual mutation, including the final rmdir.
+func checkCollectionMutation(ctx context.Context, expiresAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !time.Now().UTC().Before(expiresAt) {
+		return ErrRecoveryRequired
 	}
 	return nil
 }
@@ -1025,7 +1129,7 @@ func verifyRebootCollectionQuarantine(ctx context.Context, qfd int, tops []reboo
 // first, through held directory descriptors. Each unlink rechecks the exact
 // planned identity; each emptied directory is fsynced before its own removal.
 // A foreign, replaced or hard-linked object stops deletion and stays in place.
-func deleteRebootCollectionQuarantine(ctx context.Context, in RebootCollectionExecution, qfd int, tops []rebootCollectionTop, planned map[string]RebootCollectionResource, reached func(string)) error {
+func deleteRebootCollectionQuarantine(ctx context.Context, in RebootCollectionExecution, qfd int, tops []rebootCollectionTop, planned map[string]RebootCollectionResource, verified map[string]unix.Stat_t, reached func(string)) error {
 	index := map[string]rebootCollectionTop{}
 	for _, top := range tops {
 		index[top.quarantine] = top
@@ -1037,11 +1141,8 @@ func deleteRebootCollectionQuarantine(ctx context.Context, in RebootCollectionEx
 			return e
 		}
 		for _, name := range names {
-			if e := ctx.Err(); e != nil {
+			if e := checkCollectionMutation(ctx, in.Grant.Payload.ExpiresAt); e != nil {
 				return e
-			}
-			if time.Now().UTC().After(in.Grant.Payload.ExpiresAt) {
-				return ErrRecoveryRequired
 			}
 			relative := name
 			if prefix != "" {
@@ -1050,7 +1151,7 @@ func deleteRebootCollectionQuarantine(ctx context.Context, in RebootCollectionEx
 			original, ok := rebootCollectionPlannedPath(index, relative)
 			want, known := planned[original]
 			var st unix.Stat_t
-			if !ok || !known || unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || !collectionStatMatches(want, st) {
+			if !ok || !known || unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || !collectionStatMatches(want, st) || (want.Type == "file" && !inventorySameStat(verified[original], st)) {
 				return &RecoveryInventoryRefusal{Reason: "collection_delete_mismatch", Path: original}
 			}
 			if want.Type == "directory" {
@@ -1069,10 +1170,20 @@ func deleteRebootCollectionQuarantine(ctx context.Context, in RebootCollectionEx
 				if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || !collectionStatMatches(want, st) {
 					return &RecoveryInventoryRefusal{Reason: "collection_delete_mismatch", Path: original}
 				}
-				if e = durableNamespace("rmdir", "reboot-collection:"+relative, func() error { return unix.Unlinkat(fd, name, unix.AT_REMOVEDIR) }); e != nil {
+				if e = durableNamespace("rmdir", "reboot-collection:"+relative, func() error {
+					if err := checkCollectionMutation(ctx, in.Grant.Payload.ExpiresAt); err != nil {
+						return err
+					}
+					return unix.Unlinkat(fd, name, unix.AT_REMOVEDIR)
+				}); e != nil {
 					return e
 				}
-			} else if e = durableNamespace("unlink", "reboot-collection:"+relative, func() error { return unix.Unlinkat(fd, name, 0) }); e != nil {
+			} else if e = durableNamespace("unlink", "reboot-collection:"+relative, func() error {
+				if err := checkCollectionMutation(ctx, in.Grant.Payload.ExpiresAt); err != nil {
+					return err
+				}
+				return unix.Unlinkat(fd, name, 0)
+			}); e != nil {
 				return e
 			}
 			reached("deleted:" + original)

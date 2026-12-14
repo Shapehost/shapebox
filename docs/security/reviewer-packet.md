@@ -45,7 +45,7 @@ outcomes in the [findings register](findings-register.md), the
      ownership journal) is still open;
    - the audit log's security questions (brief K8, `docs/decisions-brief.md:227`;
      [design](../design/audit-log.md)).
-3. A second look at the 49 risks the owner accepted on 2026-12-05 (§6 below),
+3. A second look at all accepted risks in the live register (§6 below),
    reopening any that the review does not support (M7-06).
 4. New findings. Add each one to the register with a proposed severity.
 5. The sign-off record (§8 below).
@@ -155,8 +155,13 @@ place it backs.
 ## 5. Blockers and decisions the review touches
 
 **Proposed beta blockers** with a security part
-(`docs/security/findings-register.md:125-137`). The register has 11 in all.
-Blockers 9–11 (DR, soak, capacity) are operational.
+(`docs/security/findings-register.md:125-137`). The original 11 include two with
+recorded dispositions. As of 14 December, five remain open and four
+need lab evidence. See [the nine outstanding assignments](../plans/completion/README.md#proposed-blocker-routing)
+and the [owner review handoff](../plans/completion/human-review.md).
+Blockers 9–11 (DR, soak, capacity) are operational. The owner excluded a
+direct SSH gateway from beta under [N5](findings-register.md#gov-02).
+That decision resolves only the separate gateway clause of M7-06.
 
 | # | Register | State | What the review contributes |
 | --- | --- | --- | --- |
@@ -164,7 +169,7 @@ Blockers 9–11 (DR, soak, capacity) are operational.
 | 2 | [BRW-16](findings-register.md#brw-16) | needs-lab-evidence (LW3) | Confirm the installed check is the right one |
 | 3 | [SEC-25](findings-register.md#sec-25) | needs-lab-evidence (LW6) | §5 item 1; review the LW6 checklist |
 | 4 | [SEC-02](findings-register.md#sec-02) | needs-lab-evidence (LW6) | §5 item 3; the limit defaults |
-| 5 | [SEC-03](findings-register.md#sec-03) | open (D-05; S1 decided 2026-12-05: a trust statement for beta) | Whether a trust statement is acceptable for beta (brief S1) |
+| 5 | [SEC-03](findings-register.md#sec-03) | accepted-risk for beta disk publications only | Confirm the scope of the [trust statement](../operator/snapshot-storage-trust-statement.md) and the separate [guest memory decision](../design/m5-06-durable-suspend-fenced-recovery.md#25-encryption-and-key-custody) |
 | 6 | [REL-02](findings-register.md#rel-02) | open (K1 decided 2026-12-05; no key yet) | Custody review (brief K1) |
 | 7 | [REL-01](findings-register.md#rel-01) | fixed (G5 policy in `SECURITY.md`; private vulnerability reporting enabled on the public repository 2026-12-10) | None beyond checking `SECURITY.md` |
 | 8 | [INS-01](findings-register.md#ins-01) | open (brief #4, U1 decided 2026-12-05) | The upgrade authorization questions (brief U1) |
@@ -172,8 +177,8 @@ Blockers 9–11 (DR, soak, capacity) are operational.
 **[SEC] decisions in the decisions brief.** The owner decides them. Reviewer
 input is requested where a design asks for it. On 2026-12-05 the owner decided
 all of them as the brief recommends, and S5 Q3, Q5 and Q8 on 2026-12-06
-("Accept all three (Recommended)"); A1 still needs the IdP name and N4 the
-domain name.
+("Accept all three (Recommended)"); no shared sign-in provider has been chosen. Confirm the preview
+site separately for each deployment that enables previews.
 
 | Brief entry | IDs | Line |
 | --- | --- | --- |
@@ -206,23 +211,19 @@ stays off).
 
 ## 6. Accepted risks
 
-On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
-(decisions brief batches B and C); they now have the status `accepted-risk`.
-[BRW-31](findings-register.md#brw-31) was fixed by
-[#772](https://github.com/Shapehost/shapebox/pull/772) instead (now `fixed`), and
-[CKP-37](findings-register.md#ckp-37) is not an acceptance item, so it stays
-`accepted-risk-proposed`. The owner also accepted the open rows
-[SEC-87](findings-register.md#sec-87) and [SEC-88](findings-register.md#sec-88)
-(one CP process in beta; revisit with HA), so the register counts 51
-`accepted-risk` rows. The history of the count before that: the register summary
-(`docs/security/findings-register.md:92`), its human-decision table
-(`docs/security/findings-register.md:207`) and the decisions brief
-(`docs/decisions-brief.md:499`) all counted 51 proposals. The brief's table used to list
-51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
-([#761](https://github.com/Shapehost/shapebox/pull/761),
-[#762](https://github.com/Shapehost/shapebox/pull/762)) instead of accepted,
-and this PR corrected both figures from the rows. The groups and
-recommendations below are the brief's (`docs/decisions-brief.md:497-514`).
+The 14 December register has 55 accepted risks
+(`docs/security/findings-register.md:92`). The owner accepted
+49 of the 51 original proposals in batches B and C on 5 December
+(`docs/decisions-brief.md:497-514`, `docs/security/findings-register.md:207`).
+Six further rows cover a single
+control-plane process, disk publication, capped beta egress and
+checkpoint accounting plus stopped-disk capture. The table includes each accepted ID once.
+
+Two original proposals are outside the table. [BRW-31](findings-register.md#brw-31)
+was fixed by [#772](https://github.com/Shapehost/shapebox/pull/772)
+with an in-guest check pending. [CKP-37](findings-register.md#ckp-37)
+remains the only proposed exception. It needs fresh installed transition
+evidence. The owner cannot replace that evidence with a risk acceptance.
 
 | Group (brief) | Rows | Brief recommendation (accepted 2026-12-05 unless noted) |
 | --- | --- | --- |
@@ -231,9 +232,12 @@ recommendations below are the brief's (`docs/decisions-brief.md:497-514`).
 | Revocation latency | [SEC-34](findings-register.md#sec-34) | Accept the bounded intervals |
 | Design confirmations | [SEC-35](findings-register.md#sec-35), [SEC-36](findings-register.md#sec-36), [SEC-37](findings-register.md#sec-37), [BRW-41](findings-register.md#brw-41), [REL-13](findings-register.md#rel-13), [LNX-06](findings-register.md#lnx-06), [LNX-07](findings-register.md#lnx-07), [SNP-36](findings-register.md#snp-36), [SNP-37](findings-register.md#snp-37), [AND-05](findings-register.md#and-05), [OPS-23](findings-register.md#ops-23), [OPS-24](findings-register.md#ops-24), [INS-21](findings-register.md#ins-21), [INS-22](findings-register.md#ins-22) | Confirm as designed |
 | Tenant-visible residuals | [BRW-30](findings-register.md#brw-30), [SNP-34](findings-register.md#snp-34), [BRW-32](findings-register.md#brw-32), [BRW-33](findings-register.md#brw-33), [BRW-35](findings-register.md#brw-35), [BRW-36](findings-register.md#brw-36), [BRW-37](findings-register.md#brw-37), [BRW-38](findings-register.md#brw-38), [BRW-39](findings-register.md#brw-39) | Accept and add a tenant-facing limitations page |
-| Needs a small action | [BRW-31](findings-register.md#brw-31) | Fixed instead of accepted ([#772](https://github.com/Shapehost/shapebox/pull/772), per-session systemd scope); in-guest check pending |
+| Single control plane | [SEC-87](findings-register.md#sec-87), [SEC-88](findings-register.md#sec-88) | Revisit before running more than one control-plane process |
+| Stopped snapshots | [SNP-25](findings-register.md#snp-25) | On 14 December the owner limited beta capture to paired disks from a cleanly stopped machine on the source host. No live capture, RAM or application-consistency guarantee. |
+| Published disks | [SEC-03](findings-register.md#sec-03) | S1 requires client-side encryption before GA. Keep remote suspend off until key management is ready and encrypt real guest memory before any upload. |
+| Capped beta egress | [SEC-06](findings-register.md#sec-06) | N1 requires per-guest limits and abuse handling. Reassess before open beta. |
+| Checkpoint accounting | [CKP-104](findings-register.md#ckp-104) | S6 keeps holds counted after revocation. Review the documented override and its accounting impact. |
 | Other | [SNP-33](findings-register.md#snp-33), [SNP-35](findings-register.md#snp-35), [CKP-29](findings-register.md#ckp-29), [CKP-38](findings-register.md#ckp-38), [BRW-28](findings-register.md#brw-28), [OPS-22](findings-register.md#ops-22), [LAB-26](findings-register.md#lab-26), [LAB-28](findings-register.md#lab-28), [LAB-29](findings-register.md#lab-29), [SEC-89](findings-register.md#sec-89), [CKP-116](findings-register.md#ckp-116) | Per brief S6, S7, A2 and O4; the LAB rows are lab-only; SEC-89 accepted as is (members-visible); CKP-116 accepted as not reachable |
-| Not an acceptance item | [CKP-37](findings-register.md#ckp-37) | Needs a fresh installed transition acceptance; not accepted |
 
 ## 7. Lab runs the review depends on
 
@@ -282,7 +286,7 @@ This extends the tracker's milestone sign-off template
 - Reboot contract Q1–Q11: answer for each, or "deferred" with the blocked step:
 - CKP-10 Q3, Q5, Q6, Q8 (decided by the owner): confirm or reopen each:
 - Audit log security questions (brief K8): answer for each:
-- Accepted risks (49 accepted by the owner 2026-12-05, plus SEC-87 and SEC-88):
+- Accepted risks (all IDs in §6, reconciled against the reviewed register):
   confirm / reopen per row, or per group with the exceptions listed:
 - New findings (register IDs, proposed severity):
 - Lab dependencies: LW6, LW10 and LW12 (OPS-36 part) observed / not yet run;

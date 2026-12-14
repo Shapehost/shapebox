@@ -100,7 +100,12 @@ func (s pgServer) open(dsn string) *sql.DB {
 }
 
 func testServer(t *testing.T) pgServer {
-	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
+	t.Helper()
+	return testServerAt(t, os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
+}
+
+func testServerAt(t *testing.T, dsn string) pgServer {
+	t.Helper()
 	if dsn == "" || os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN") == "" {
 		t.Skip("disposable PostgreSQL and its client tools (SHAPEBOX_TEST_POSTGRES_BIN) required")
 	}

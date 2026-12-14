@@ -38,10 +38,10 @@ The delegate records each answer verbatim and stops if one is missing.
 
 - **Node destinations** must be HTTPS unless they are loopback HTTP with
   `allow_loopback_http`, and only `scope: "local"` may use loopback HTTP
-  (`internal/publicationconfig/config.go:69`; the endpoint rule is
-  `internal/snapshotstore/s3.go:108-113`). A provider VM is therefore
+  (`internal/publicationconfig/config.go:71`; the endpoint rule is
+  `internal/snapshotstore/s3.go:112-117`). A provider VM is therefore
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
-  which replaces the system roots (`internal/publicationconfig/config.go:37-53`).
+  which replaces the system roots (`internal/publicationconfig/config.go:37-55`).
 - **The contract tests** take their endpoint from `loadContractSettings`
   (`internal/snapshotstore/contract_integration_test.go:35` and
   `internal/snapshotstore/protection_integration_test.go:33`;
@@ -255,7 +255,7 @@ tests on a fake tree only; none has run on any host:
     rises and `ShapeboxPublicationRestoreFailedTerminally` fires. Before:
     `pending` until an operator abort.
 - **A7.** Chunks are created with `If-None-Match: *`
-  (`internal/snapshotstore/s3.go:262`). The publication journal is written by
+  (`internal/snapshotstore/s3.go:280`). The publication journal is written by
   temp file and rename, and a leftover `.pending-*` file is removed on read
   (`internal/nodeclient/publication_journal.go:95-154`). A restarted agent
   resumes the same publication ID. The command inbox is the one record family
@@ -407,6 +407,36 @@ Mac environment for the driver (no secret; shapebox reads its own session):
 A8=(VMCTL=<release N shapebox> VMCTL_STATE=<shapebox state dir> EVIDENCE=$E)
 ```
 
+The Mac driver writes a version 2 receipt. It records action, request, exit
+status, classified errors, inventory counts, R1 state, restore and deletion
+operation IDs, retention timestamps and the abort state. Keep the receipt
+private and inspect it before sharing.
+Raw command replies, diagnostics, unrelated machine IDs and nested abort
+commands are excluded. Version 1 receipts may contain these and must stay
+private. The original driver and test are preserved at `99efeece1`.
+
+Keep the fixture project idle except for this drill. The driver calls
+`shapebox user machines --view all` without `--limit` or `--after` so the
+client reads all pages, including deleted machines. Each page is a separate
+read. An unexpected cursor, duplicate ID or foreign project stops the drill.
+Require `inventory_unchanged=true` across R2. Equal counts alone cannot
+prove the same machines remained.
+
+Keep the private `a8-start-$RUN.json` in the evidence directory for both
+variants. Before any after-grace call, the driver requires a successful
+start for the same run, variant, project and publication. The delete reply
+and final start observation must agree on the deletion operation and
+nanosecond grace deadline. The live tombstone must still match both.
+Missing or mismatched start evidence cannot qualify a later collection.
+
+Check the Mac clock against the control plane before starting. The driver
+compares the recorded `grace_until` with the Mac clock at nanosecond precision
+for both after-grace and release. A missing deadline, a revoked tombstone or a
+future deadline cannot pass. Collection must start at or after the grace
+deadline and must finish at or after its recorded start. Polls use a monotonic
+deadline. A reply received after `WAIT_S` cannot establish success, even if
+the request began in time.
+
 **A8a, the restore keeps its authority** (`P8a`, a verified `PUB8a` from F-2):
 
 1. `obs a8a-observe-0 $RUN8A $P8a $PUB8a <pin>`.
@@ -465,12 +495,26 @@ removes the partition.
 4. After `grace_until`, and once a collection pass has run (the collector
    polls; allow 15 minutes): `… PHASE=after-grace WAIT_S=60 …`. Pass:
    `deferred_reason` `restore_reference` and no `collection_started_at`.
-   `missed:not_deferred_yet`: wait 15 minutes, then repeat with a new
-   evidence name. `obs a8b-observe-1 …`: nothing deleted. The recovery view
-   still shows `failure.terminal_failures` 0.
+   The driver checks the live recovery view for the original R1 machine,
+   restore operation and publication, still pending with its reference held.
+   If the result is `missed:not_deferred_yet`, preserve that receipt and wait
+   15 minutes. Retry in a fresh private evidence directory with a mode 0600
+   copy of the exact start receipt, keeping the original run ID. Confirm
+   matching SHA-256 digests before retrying. `obs a8b-observe-1 …` must show
+   nothing deleted. The recovery view still shows `failure.terminal_failures` 0.
 5. Release in this order. The abort does not read the store, but
    collection does.
-   1. Start `… PHASE=release MACHINE=<r1_machine> WAIT_S=3600 …`.
+   1. Start `… PHASE=release MACHINE=<r1_machine> WAIT_S=3600 …` in the
+      original evidence directory. Keep the private `a8-start-$RUN8B.json`
+      receipt there. Release checks that the held start passed for this run,
+      machine, project, publication, deletion operation and grace deadline.
+      Earlier receipts without operation IDs cannot authorize release.
+      It then verifies that the admitted R1 operation is the unique pending
+      restore for this machine with its reference held and abort eligible in
+      `snapshot-recovery --json`. A mismatch stops the driver before abort.
+      The reply must match that restore operation, machine, project and
+      publication. On refusal or failure, inspect the live state and follow
+      the F-6 cleanup procedure before the dead-man deadline.
    2. From a second shell, wait until `shapebox user machines --project $P8b`
       shows R1's machine `deleted`. The abort has then released it.
    3. Remove the partition: `compose "$E/a8b-f6-remove.sh"
@@ -587,8 +631,8 @@ to OBJ-4 verbatim (with no secret values); provider version and TLS CA hash;
 P1 output per bucket and the multipart behaviour found; P2 gauge values and
 times; the P3 call matrix with each answer; the A1–A5 receipts and
 listings; the A6–A8 driver receipts (each payload's JSON, the A8 receipts
-from `$E`), every `lw9-store.sh` observation, the restore and machine
-outputs, and the answers to Q1–Q4; the validated O1 record. It states that the provider VM shares the
+from `$E`, version 2 only), every `lw9-store.sh` observation, the reviewed
+restore outcomes and machine states, and the answers to Q1–Q4; the validated O1 record. It states that the provider VM shares the
 LAN parent with lab02, so nothing here is off-host durability, and that
 TLS was not part of P1 unless P1 ran in the contract suite's TLS mode.
 
@@ -602,7 +646,7 @@ it is sent or run.
 | --- | --- |
 | `scripts/lab/lw9_lab02/lw9-store.sh` (observe read-only; tamper and repair mutating) | `dd7345c4f4e2d0e1f38a255aa59f752bdba7394fb00b52561a61c3ceaa8485d5` |
 | `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
-| `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `d96a056473ffe7fe3d2a20f3fb97c149a939f6375e259c3e09aedbb0adde2cea` |
-| `scripts/lab/test_lw9_lab02.py` (tests) | `255f8d827dd700940f747a8a70d4de9c165a668eb81545a2f3b6baf862a7be79` |
+| `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `5c2ded6f6f93dd8e1c6f53cd784849e6b98982e8e1e1b886be503fe9c948ba5b` |
+| `scripts/lab/test_lw9_lab02.py` (tests) | `3dd1127ba9204a5ad85be71e065e5284eb5564926b770049aca3a916ca9be3f1` |
 | `scripts/lab/lw9_lab02/lw9-store-partition.sh` (F-6, mutating) | `5e389c9dc08cc804fefacca25899031b960cc983cf933b5761a7fa83819ae43d` |
 | `scripts/lab/test_lw9_lab02_store_partition.py` (tests) | `28770d6007893b9e3bc405650bd5c96a4517509b79261c13e43d5804970a8312` |

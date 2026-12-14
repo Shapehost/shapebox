@@ -55,15 +55,15 @@ func TestLegacyProfileCanBeInspectedButNotExecuted(t *testing.T) {
 }
 func TestDelegatedCgroupIncarnationChangesGeneration(t *testing.T) {
 	p, _ := fixture(t)
-	one, e := observeHostGenerationWithCgroups(context.Background(), p, func(context.Context, Profile) (uint64, uint64, error) { return 10, 20, nil })
+	one, e := generationForBindingTest(t, p, func(context.Context, Profile) (uint64, uint64, error) { return 10, 20, nil })
 	if e != nil {
 		t.Fatal(e)
 	}
-	two, e := observeHostGenerationWithCgroups(context.Background(), p, func(context.Context, Profile) (uint64, uint64, error) { return 10, 21, nil })
+	two, e := generationForBindingTest(t, p, func(context.Context, Profile) (uint64, uint64, error) { return 10, 21, nil })
 	if e != nil || one.hash() == two.hash() {
 		t.Fatal("delegated recreation not bound", e)
 	}
-	if _, e = observeHostGenerationWithCgroups(context.Background(), p, func(context.Context, Profile) (uint64, uint64, error) { return 0, 0, ErrRecoveryRequired }); e == nil {
+	if _, e = generationForBindingTest(t, p, func(context.Context, Profile) (uint64, uint64, error) { return 0, 0, ErrRecoveryRequired }); e == nil {
 		t.Fatal("delegation error ignored")
 	}
 }

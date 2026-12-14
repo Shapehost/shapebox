@@ -64,6 +64,14 @@ func collectionResumeAttempt(t *testing.T, s *Store, ctx context.Context, cert *
 }
 
 func TestCheckpointCollectAuthorityLineageAndAccounting(t *testing.T) {
+	testCheckpointCollectAuthorityLineageAndAccounting(t, false)
+}
+
+func TestCheckpointCollectAuthorityLineageAndAccountingCommitFailure(t *testing.T) {
+	testCheckpointCollectAuthorityLineageAndAccounting(t, true)
+}
+
+func testCheckpointCollectAuthorityLineageAndAccounting(t *testing.T, injectCommitFailure bool) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	first, firstReceipt := collectionResumeAttempt(t, s, ctx, cert, start, "first", nil)
 	if _, _, e := s.CompleteResume(ctx, cert, firstReceipt); e != nil {
@@ -151,8 +159,11 @@ func TestCheckpointCollectAuthorityLineageAndAccounting(t *testing.T) {
 		}
 	}
 	assertAccounting(2)
-	if _, replay, e = s.CompleteCheckpointCollect(ctx, cert, result); e != nil || replay {
-		t.Fatal("completion", e)
+	confirmed := checkpointReleaseCommit(t, ctx, s, injectCommitFailure, c.OperationID, func(store *Store) (CheckpointOperation, bool, error) {
+		return store.CompleteCheckpointCollect(ctx, cert, result)
+	})
+	if !sameCheckpointJSON(confirmed.CollectReceipt, result) {
+		t.Fatal("confirmed retry changed the receipt")
 	}
 	assertAccounting(1)
 	if _, replay, e = s.CompleteCheckpointCollect(ctx, cert, result); e != nil || !replay {

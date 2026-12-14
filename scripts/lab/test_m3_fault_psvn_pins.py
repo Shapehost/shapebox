@@ -4,10 +4,10 @@
 docs/runbooks/m3-fault-drivers-p1-s1-v1-n1.md "Pins" and
 docs/runbooks/m3-05-offline-snapshot-readback.md "Pins":
 
-- While AWAITING is true (the PR that adds or changes a driver), every row is
+- For each runbook in AWAITING, every row in that runbook is
   `<pinned at merge>`: nothing may be sent to a lab host. The pins PR after the
-  merge fills each row with the merged file's SHA-256 and sets AWAITING to
-  false; from then on every row must equal the file in this checkout.
+  merge fills each row with the merged file's SHA-256 and removes that
+  runbook from AWAITING; from then on every row must equal the file in this checkout.
 - Each listed file has exactly one row, and scripts/lab/m3_fault_psvn holds
   exactly the pinned payloads.
 
@@ -21,7 +21,7 @@ from pathlib import Path
 
 LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
-AWAITING = True
+AWAITING = {'docs/runbooks/m3-05-offline-snapshot-readback.md'}
 PLACEHOLDER = '<pinned at merge>'
 SECTIONS = {
     'docs/runbooks/m3-fault-drivers-p1-s1-v1-n1.md': ('## Pins', (
@@ -74,8 +74,9 @@ def check(text, heading, expected, root, awaiting):
 
 class Pins(unittest.TestCase):
     def test_rows(self):
+        self.assertLessEqual(AWAITING, SECTIONS.keys())
         for doc, (heading, expected) in SECTIONS.items():
-            check((ROOT / doc).read_text(encoding='utf-8'), heading, expected, ROOT, AWAITING)
+            check((ROOT / doc).read_text(encoding='utf-8'), heading, expected, ROOT, doc in AWAITING)
 
     def test_the_payload_directory_holds_exactly_the_pinned_payloads(self):
         pinned = {p for _, files in SECTIONS.values() for p in files if p.startswith('scripts/lab/m3_fault_psvn/')}

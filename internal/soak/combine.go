@@ -1,11 +1,9 @@
 package soak
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -31,20 +29,17 @@ type recordedRun struct {
 
 func loadRun(dir string) (recordedRun, error) {
 	r := recordedRun{dir: dir}
-	b, err := os.ReadFile(filepath.Join(dir, RunFile))
-	if err != nil {
-		return r, fmt.Errorf("%s: run.json missing", dir)
+	var err error
+	if r.info, err = readRunInfo(dir); err != nil {
+		return r, fmt.Errorf("%s: %w", dir, err)
 	}
-	if err = json.Unmarshal(b, &r.info); err != nil {
-		return r, fmt.Errorf("%s: invalid run.json", dir)
-	}
-	if r.samples, err = ReadSamples(dir); err != nil {
+	if r.samples, err = ReadSamples(dir, r.info.Records); err != nil {
 		return r, fmt.Errorf("%s: samples: %w", dir, err)
 	}
-	if r.events, err = ReadEvents(dir); err != nil {
+	if r.events, err = ReadEvents(dir, r.info.Records); err != nil {
 		return r, fmt.Errorf("%s: events: %w", dir, err)
 	}
-	if r.streams, err = ReadStreams(dir); err != nil {
+	if r.streams, err = ReadStreams(dir, r.info.Records); err != nil {
 		return r, fmt.Errorf("%s: streams: %w", dir, err)
 	}
 	if r.inv, err = readInventories(dir); err != nil {
@@ -58,13 +53,21 @@ func loadRun(dir string) (recordedRun, error) {
 // final sample, so every run had drained by then.
 type combinedWindow struct {
 	base, final time.Time
+	shared      time.Duration
 	problems    []string
 }
 
 func windowOf(runs []recordedRun) combinedWindow {
 	var w combinedWindow
+	var latestStart, earliestDrain time.Time
 	for _, r := range runs {
 		id := r.info.RunID
+		if r.info.SteadyStart.After(latestStart) {
+			latestStart = r.info.SteadyStart
+		}
+		if earliestDrain.IsZero() || r.info.DrainStart.Before(earliestDrain) {
+			earliestDrain = r.info.DrainStart
+		}
 		if r.info.SteadyStart.IsZero() {
 			w.problems = append(w.problems, id+": no steady start")
 		} else if w.base.IsZero() || r.info.SteadyStart.Before(w.base) {
@@ -81,6 +84,12 @@ func windowOf(runs []recordedRun) combinedWindow {
 		} else if first.After(w.final) {
 			w.final = first
 		}
+	}
+	// Pairwise overlap with a middle run is insufficient. Every tenant
+	// must have been in its steady phase during the same interval.
+	w.shared = earliestDrain.Sub(latestStart)
+	if w.shared <= 0 {
+		w.problems = append(w.problems, "no shared steady time across all runs")
 	}
 	return w
 }
@@ -125,6 +134,9 @@ func Combine(dirs []string) (Report, error) {
 		if ri.DrainStart.After(info.DrainStart) {
 			info.DrainStart = ri.DrainStart
 		}
+		if ri.DrainRemaining > math.MaxInt-info.DrainRemaining {
+			return Report{}, errors.New("combined drain_remaining overflows")
+		}
 		info.DrainRemaining += ri.DrainRemaining
 		info.Interrupted = info.Interrupted || ri.Interrupted
 		info.PreserveOnFailure = info.PreserveOnFailure || ri.PreserveOnFailure
@@ -163,18 +175,34 @@ func Combine(dirs []string) (Report, error) {
 		}
 	}
 	rep := evaluate(info, targets, phases, events)
-	c := Check{Name: "combined_window", Status: statusOf(len(w.problems) == 0), Limit: "baseline before every steady start; final after every drain"}
+	c := Check{Name: "combined_window", Status: statusOf(len(w.problems) == 0), Limit: "shared steady time; baseline before every steady start; final after every drain"}
 	if len(w.problems) == 0 {
-		c.Detail = fmt.Sprintf("%d runs; baseline <= %s; final >= %s", len(runs), w.base.Format(time.RFC3339), w.final.Format(time.RFC3339))
+		c.Detail = fmt.Sprintf("%d runs; baseline <= %s; final >= %s; shared steady time %s", len(runs), w.base.Format(time.RFC3339), w.final.Format(time.RFC3339), w.shared)
 	} else {
 		c.Detail = strings.Join(w.problems, "; ")
 	}
 	rep.Checks = append(rep.Checks, c)
+	verified := 0
 	for _, r := range runs {
 		rep.Runs = append(rep.Runs, r.info.RunID)
+		rep.Checks = append(rep.Checks, rep.recordedRunCheck(r.info, r.samples, r.events))
+		// Shared metrics need a joint leak check, but another tenant cannot
+		// supply a run's required verification or browser session.
+		if r.info.Mix.PublicationRestore > 0 {
+			rep.Checks = append(rep.Checks, runPublicationCheck(r.info, r.events))
+		}
+		if r.info.StateCanary {
+			rep.Checks = append(rep.Checks, runCanaryCheck(r.info, r.events))
+		}
+		n := verifiedSessions(r.info, r.streams)
+		verified += n
+		if r.info.Mix.Stream > 0 {
+			rep.Checks = append(rep.Checks, Check{Name: "run_stream_sessions", Target: r.info.RunID, Status: statusOf(n > 0), Final: float64(n), Limit: "> 0 verified sessions when mix.stream > 0"})
+		}
 	}
 	addKernel(&rep, mergeInventories(runs))
-	addStreams(&rep, info, streams)
+	addStorage(&rep, runs)
+	addStreamChecks(&rep, info, streams, verified)
 	rep.Pass = passOf(rep.Checks)
 	return rep, nil
 }
@@ -191,6 +219,11 @@ func runs0(runs []recordedRun, r recordedRun) recordedRun {
 // final inventory any run directory recorded.
 func mergeInventories(runs []recordedRun) []nodeInventories {
 	byNode := map[string]*nodeInventories{}
+	type capture struct {
+		node  string
+		taken time.Time
+	}
+	seen := map[capture]*Inventory{}
 	for _, r := range runs {
 		for _, n := range r.inv {
 			m := byNode[n.node]
@@ -199,6 +232,18 @@ func mergeInventories(runs []recordedRun) []nodeInventories {
 				byNode[n.node] = m
 			}
 			m.err = errors.Join(m.err, n.err)
+			// A tied timestamp must not select different evidence when the
+			// operator reverses the order of the run directories.
+			for _, inv := range []*Inventory{n.base, n.final} {
+				if inv == nil {
+					continue
+				}
+				key := capture{n.node, inv.Taken.UTC()}
+				if prior := seen[key]; prior != nil && !reflect.DeepEqual(prior.Objects, inv.Objects) {
+					m.err = errors.New("conflicting inventories at the same time")
+				}
+				seen[key] = inv
+			}
 			if n.base != nil && (m.base == nil || n.base.Taken.Before(m.base.Taken)) {
 				m.base = n.base
 			}

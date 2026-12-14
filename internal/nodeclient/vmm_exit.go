@@ -31,6 +31,13 @@ type vmmExitAttempt struct {
 	at      time.Time
 }
 
+// SetVMMExitObserver installs a diagnostic counter for first observations
+// of a classified exit. Called under lifecycleMu, the callback must not
+// block or call back into the client. A nil observer disables reporting to it.
+func (c *Client) SetVMMExitObserver(observe func(string)) {
+	c.setLifecycleHook(func() { c.observeVMMExit = observe })
+}
+
 // reportVMMExit carries the helper's typed VMM exit class (INS-04/INS-39) of
 // the node's own runtime into the node journal and the CP record (INS-40).
 // Both observation paths call it on a failed helper lookup: the runtime
@@ -62,6 +69,9 @@ func (c *Client) reportVMMExit(ctx context.Context, command machines.Command, lo
 		return
 	}
 	if !seen || last.class != class {
+		if c.observeVMMExit != nil {
+			c.observeVMMExit(class)
+		}
 		slog.Info("persistent_vmm_exit_observed", "operation_id", command.OperationID, "machine_id", command.MachineID, "class", class)
 	}
 	report := machines.VMMExitReport{Version: 1, OperationID: command.OperationID, CommandSHA256: command.SHA256(), Class: class}

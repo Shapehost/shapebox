@@ -130,6 +130,9 @@ type Client struct {
 	checkpointMu            sync.Mutex
 	checkpointRuntime       CheckpointRuntime
 	snapshotMu              sync.Mutex
+	// Scheduling hints guarded by snapshotMu. The inbox alone is durable.
+	snapshotSeekIndependent bool
+	snapshotRetryNext       string
 	runtimeSnapshot         RuntimeSnapshot
 	runtimeSnapshotLookup   RuntimeSnapshotLookup
 	desktopHelpers          DesktopHelpers
@@ -164,7 +167,8 @@ type Client struct {
 
 	// vmmExits remembers each operation's last dead-VMM report (INS-40),
 	// guarded by lifecycleMu; it only suppresses repeats.
-	vmmExits map[string]vmmExitAttempt
+	vmmExits       map[string]vmmExitAttempt
+	observeVMMExit func(string)
 	// desiredSuspendedRunning rate-limits the CKP-111 log of a runtime still
 	// running under desired 'suspended', guarded by mu.
 	desiredSuspendedRunning map[string]desiredSuspendedRunning
@@ -485,7 +489,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 }
 
 // publishNodeIDLocked copies state.NodeID into nodeIdentity. Call it with mu
-// held (or before the client is shared) after every write of state.NodeID.
+// held (or before the client is shared) after committing a new state.NodeID.
 func (c *Client) publishNodeIDLocked() {
 	id := c.state.NodeID
 	c.nodeIdentity.Store(&id)
@@ -726,6 +730,10 @@ func (c *Client) enroll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Release the mutable credential buffer before waiting for the network.
+	// The request still owns a separate string for JSON encoding.
+	token := strings.TrimSpace(string(ticket))
+	clear(ticket)
 	var result struct {
 		NodeID         string    `json:"node_id"`
 		Pool           string    `json:"pool"`
@@ -735,7 +743,7 @@ func (c *Client) enroll(ctx context.Context) error {
 	}
 	// The persisted CSR makes the redemption idempotent: the control plane
 	// returns the same identity for it while the node is unqualified.
-	if err = c.post(ctx, "/v1/node-enrollments/redeem", map[string]string{"token": strings.TrimSpace(string(ticket)), "csr_pem": string(csrPEM)}, &result, false); err != nil {
+	if err = c.post(ctx, "/v1/node-enrollments/redeem", map[string]string{"token": token, "csr_pem": string(csrPEM)}, &result, false); err != nil {
 		return oversizedRetry("enrollment", err)
 	}
 	member, ok := c.trust.ActiveFor([]byte(result.CAPEM))
@@ -767,10 +775,19 @@ func (c *Client) enroll(ctx context.Context) error {
 	if c.lock == nil || len(c.state.CertificatePEM) > 0 || c.state.NodeID != "" || !bytes.Equal(c.state.CSRPEM, csrPEM) || !bytes.Equal(c.state.KeyPEM, keyPEM) {
 		return errStateChanged
 	}
+	// Keep the relay and other callers on the original identity until both
+	// syncs succeed. A failed directory sync may already have exposed the
+	// rename on disk. A reopen validates that record, while an in-process
+	// retry still needs the original ticket and CSR.
+	previous := c.state
 	c.state.NodeID = result.NodeID
-	c.publishNodeIDLocked()
 	c.state.CertificatePEM = []byte(result.CertificatePEM)
-	return c.save()
+	if err := c.save(); err != nil {
+		c.state = previous
+		return err
+	}
+	c.publishNodeIDLocked()
+	return nil
 }
 
 // Heartbeat holds heartbeatMu for the whole call, so sequence numbers reach the
@@ -781,6 +798,10 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	c.heartbeatMu.Lock()
 	defer c.heartbeatMu.Unlock()
 	c.mu.Lock()
+	if c.revoked {
+		c.mu.Unlock()
+		return ErrNodeRevoked
+	}
 	if c.lock == nil {
 		c.mu.Unlock()
 		return errors.New("client closed")

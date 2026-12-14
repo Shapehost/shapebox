@@ -109,10 +109,19 @@ func TestPublicationCancellationDrainReleaseRetainsDebt(t *testing.T) {
 	if _, _, e = s.DeleteSnapshot(ctx, "operator", "project", snap.ID, "blocked-delete"); !errors.Is(e, ErrConflict) {
 		t.Fatal("drain lost source fence", e)
 	}
+	checkUnconfirmed := func(commit bool) {
+		t.Helper()
+		v, replay, err := unconfirmedRelease(t, ctx, s, commit).CompletePublicationCancellationRelease(ctx, cert, cancellation, receipt)
+		if !errors.Is(err, errReleaseCommit) || replay || v.State != "" || v.ReleasedAt != nil {
+			t.Errorf("unconfirmed release: commit=%v state=%q err=%v", commit, v.State, err)
+		}
+	}
+	checkUnconfirmed(false)
 	final, replay, e := s.CompletePublicationCancellationRelease(ctx, cert, cancellation, receipt)
 	if e != nil || replay || !final.ValidFor(*c) || final.State != "released" {
 		t.Fatal("final", final, e)
 	}
+	checkUnconfirmed(true) // The replay commit acknowledgement was lost.
 	if _, replay, e = s.CompletePublicationCancellationRelease(ctx, cert, cancellation, receipt); e != nil || !replay {
 		t.Fatal("release replay", e)
 	}

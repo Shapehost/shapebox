@@ -1,0 +1,221 @@
+{
+  "cli_sha256": "0975ebe4896f57617de4ee410559adbd718293ceaa8ce8f726eb21617acd155f",
+  "go": "1.27.3",
+  "gomaxprocs": 2,
+  "minio_sha256": "003d8da2a01849cd5b590270d9c0c35799d01ed7dec56df223639f867ac3e540",
+  "platform": "darwin/arm64",
+  "revision": "66b4d79432e521a1126188cc9082c638b29c4226",
+  "test_sha256": "0fd21d32182107890a42b632c39a4691af139017404bba294e5fd50f0f9337a6",
+  "tiers": [
+    {
+      "expected_gets": 13,
+      "expected_object_bytes": 100665462,
+      "fresh_process": {
+        "exit_code": 0,
+        "reported_duration_ms": 123,
+        "sys_cpu_s": 0.02861,
+        "user_cpu_s": 0.083291,
+        "verified": 1,
+        "wall_s": 0.40001375
+      },
+      "in_process": {
+        "allocated_mib": 8.353569030761719,
+        "failures": 0,
+        "gc_cycles": 1,
+        "logical_mib_reported": 96,
+        "object_bytes_read": 100665462,
+        "object_gets": 13,
+        "peak_heap_objects_mib": 10.906929016113281,
+        "store_wait_s": 0.04788961,
+        "sys_cpu_s": 0.019829,
+        "user_cpu_s": 0.07702999999999999,
+        "verified": 1,
+        "wall_s": 0.120742667
+      },
+      "logical_mib": 96,
+      "seed_s": 1.38335225,
+      "stored_bytes": 100665462,
+      "stored_objects": 13,
+      "tier": {
+        "concurrency": 1,
+        "data_mib": 48,
+        "get_delay_ms": 0,
+        "name": "random",
+        "profile": "random",
+        "pubs": 1,
+        "root_mib": 48,
+        "shared_pct": 0,
+        "skip_cli": false,
+        "version": 1
+      }
+    },
+    {
+      "expected_gets": 13,
+      "expected_object_bytes": 100666739,
+      "fresh_process": {
+        "exit_code": 0,
+        "reported_duration_ms": 131,
+        "sys_cpu_s": 0.022884,
+        "user_cpu_s": 0.083345,
+        "verified": 1,
+        "wall_s": 0.143382542
+      },
+      "in_process": {
+        "allocated_mib": 8.374000549316406,
+        "failures": 0,
+        "gc_cycles": 1,
+        "logical_mib_reported": 96,
+        "object_bytes_read": 100666739,
+        "object_gets": 13,
+        "peak_heap_objects_mib": 10.974205017089844,
+        "store_wait_s": 0.046189627,
+        "sys_cpu_s": 0.01864100000000002,
+        "user_cpu_s": 0.07818400000000003,
+        "verified": 1,
+        "wall_s": 0.1212175
+      },
+      "logical_mib": 96,
+      "seed_s": 1.578014458,
+      "stored_bytes": 100666739,
+      "stored_objects": 13,
+      "tier": {
+        "concurrency": 1,
+        "data_mib": 48,
+        "get_delay_ms": 0,
+        "name": "random",
+        "profile": "random",
+        "pubs": 1,
+        "root_mib": 48,
+        "shared_pct": 0,
+        "skip_cli": false,
+        "version": 2
+      }
+    },
+    {
+      "expected_gets": 30,
+      "expected_object_bytes": 164464979,
+      "fresh_process": {
+        "exit_code": 0,
+        "reported_duration_ms": 644,
+        "sys_cpu_s": 0.040617,
+        "user_cpu_s": 0.564648,
+        "verified": 2,
+        "wall_s": 0.656548458
+      },
+      "in_process": {
+        "allocated_mib": 17.842727661132812,
+        "failures": 0,
+        "gc_cycles": 2,
+        "logical_mib_reported": 320,
+        "object_bytes_read": 164464979,
+        "object_gets": 30,
+        "peak_heap_objects_mib": 19.773818969726562,
+        "store_wait_s": 0.094700959,
+        "sys_cpu_s": 0.03958300000000001,
+        "user_cpu_s": 0.566462,
+        "verified": 2,
+        "wall_s": 0.66434125
+      },
+      "logical_mib": 320,
+      "seed_s": 1.956599292,
+      "stored_bytes": 92315552,
+      "stored_objects": 20,
+      "tier": {
+        "concurrency": 1,
+        "data_mib": 80,
+        "get_delay_ms": 0,
+        "name": "mixed",
+        "profile": "mixed",
+        "pubs": 2,
+        "root_mib": 80,
+        "shared_pct": 50,
+        "skip_cli": false,
+        "version": 2
+      }
+    },
+    {
+      "expected_gets": 30,
+      "expected_object_bytes": 164464979,
+      "fresh_process": {
+        "exit_code": 0,
+        "reported_duration_ms": 267,
+        "sys_cpu_s": 0.034968,
+        "user_cpu_s": 0.482927,
+        "verified": 2,
+        "wall_s": 0.283368791
+      },
+      "in_process": {
+        "allocated_mib": 225.73725128173828,
+        "failures": 0,
+        "gc_cycles": 4,
+        "logical_mib_reported": 320,
+        "object_bytes_read": 92315552,
+        "object_gets": 20,
+        "peak_heap_objects_mib": 227.24465942382812,
+        "store_wait_s": 0.239229845,
+        "sys_cpu_s": 0.02785500000000002,
+        "user_cpu_s": 0.47714300000000076,
+        "verified": 2,
+        "wall_s": 0.272786333
+      },
+      "logical_mib": 320,
+      "seed_s": 1.9856667909999999,
+      "stored_bytes": 92315552,
+      "stored_objects": 20,
+      "tier": {
+        "concurrency": 2,
+        "data_mib": 80,
+        "get_delay_ms": 0,
+        "name": "mixed",
+        "profile": "mixed",
+        "pubs": 2,
+        "root_mib": 80,
+        "shared_pct": 50,
+        "skip_cli": false,
+        "version": 2
+      }
+    },
+    {
+      "expected_gets": 1,
+      "expected_object_bytes": 1891,
+      "fresh_process": {
+        "exit_code": 0,
+        "reported_duration_ms": 35,
+        "sys_cpu_s": 0.005853,
+        "user_cpu_s": 0.040326,
+        "verified": 1,
+        "wall_s": 0.048423083
+      },
+      "in_process": {
+        "allocated_mib": 8.09649658203125,
+        "failures": 0,
+        "gc_cycles": 1,
+        "logical_mib_reported": 64,
+        "object_bytes_read": 1891,
+        "object_gets": 1,
+        "peak_heap_objects_mib": 2.7918853759765625,
+        "store_wait_s": 0.001083793,
+        "sys_cpu_s": 0.0010089999999999821,
+        "user_cpu_s": 0.03398099999999982,
+        "verified": 1,
+        "wall_s": 0.035074583
+      },
+      "logical_mib": 64,
+      "seed_s": 0.106937958,
+      "stored_bytes": 1891,
+      "stored_objects": 1,
+      "tier": {
+        "concurrency": 1,
+        "data_mib": 32,
+        "get_delay_ms": 0,
+        "name": "zero",
+        "profile": "zero",
+        "pubs": 1,
+        "root_mib": 32,
+        "shared_pct": 0,
+        "skip_cli": false,
+        "version": 2
+      }
+    }
+  ]
+}

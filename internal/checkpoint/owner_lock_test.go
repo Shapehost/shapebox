@@ -20,6 +20,9 @@ func testOwner() OwnerLock { return OwnerLock{unchecked: true} }
 
 // storeMutations is every Store method that changes durable store state.
 var storeMutations = []string{
+	"BeginExportHold", "ReleaseExportHold", "Relinquish",
+	// Lookup confirms durability under the owner lock and can sweep orphan temporaries.
+	"CollectRelinquished", "LookupRelinquishedCollection",
 	"Publish", "Collect", "CollectOrdinaryTerminal", "CollectTransition", "CollectDamaged", "RetireDamaged",
 	"RecordSourceExit", "ClaimResume", "RecordResumeRunning", "RecordResumeExit", "Retire",
 	"RecordUnlaunchedResumeRetirement", "ClaimTransitionResume", "RecordTransitionAmbiguousRetirement",
@@ -103,6 +106,8 @@ func TestOwnerlessMutationDoesNotCompile(t *testing.T) {
 		"r.Publish undefined",
 		"r.ClaimResume undefined",
 		"r.Collect undefined",
+		"r.CollectRelinquished undefined", "r.LookupRelinquishedCollection undefined",
+		"r.Relinquish undefined", "r.BeginExportHold undefined", "r.ReleaseExportHold undefined",
 		"cannot use r (variable of type *checkpoint.Reader) as *checkpoint.Store value",
 	} {
 		if !strings.Contains(text, want) {

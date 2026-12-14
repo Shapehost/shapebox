@@ -160,6 +160,10 @@ func (c *Client) installRotation(ctx context.Context) ([]byte, error) {
 	c.identityMu.Lock()
 	defer c.identityMu.Unlock()
 	c.mu.Lock()
+	if c.revoked {
+		c.mu.Unlock()
+		return nil, ErrNodeRevoked
+	}
 	if c.lock == nil {
 		c.mu.Unlock()
 		return nil, errors.New("client closed")

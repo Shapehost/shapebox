@@ -13,11 +13,11 @@
 #   and the claim file names under <workspace>/persistent-network (the workspace
 #   is the installed smoke profile's `workspace`);
 # - per ID: the claim's slot, namespace, limits and policy digests (from
-#   <ID>.active.json, else <ID>.intent.json); the named counters and the
+#   <ID>.active.json, with intent-only records diagnostic at most); the named counters and the
 #   anonymous rule counters of `nft -j list table inet T` in the VM namespace,
 #   of `nft -j list table arp T` there (#705: arp_spoof_drops,
 #   arp_malformed_drops) and of `nft -j list table inet T` in the host
-#   namespace, each with the SHA-256 of the listing's rules (counter values
+#   namespace, each with SHA-256 of the rules and full table (handles and counts
 #   removed, so a changed rule shows and a moving counter does not); the
 #   `nft -a list chain inet T ingress_guard` lines (anonymous fragment and
 #   option counters); the neighbour tables (`ip -n NS [-6] -j neigh show dev
@@ -43,9 +43,10 @@ ids, profile_path = sys.argv[1].split(','), sys.argv[2]
 NFT = '/usr/sbin/nft'
 TIMEOUT_S = 10
 LIST_MAX, STR_MAX, OUT_MAX = 64, 300, 96 * 1024
-NAMED = ('private_drops', 'host_drops', 'other_drops', 'ip_spoof_drops', 'mac_spoof_drops', 'mac_spoof_ipv4_drops', 'ipv6_drops',
-         'egress_rate_drops', 'egress_packet_drops', 'conn_rate_drops', 'conn_limit_drops', 'ingress_rate_drops',
-         'arp_spoof_drops', 'arp_malformed_drops')
+HOST_INET = {'private_drops', 'host_drops', 'other_drops', 'ip_spoof_drops', 'mac_spoof_drops', 'ipv6_drops'}
+VM_INET = HOST_INET | {'mac_spoof_ipv4_drops', 'egress_rate_drops', 'egress_packet_drops', 'conn_rate_drops',
+                       'conn_limit_drops', 'ingress_rate_drops'}
+VM_ARP = {'arp_spoof_drops', 'arp_malformed_drops'}
 LIMIT_KEY = re.compile(r'[a-z0-9_]{1,48}')
 HEX64 = re.compile(r'[0-9a-f]{64}')
 problems = []
@@ -108,33 +109,67 @@ def without_counters(node):
     return node
 
 
-def nft_summary(doc, label):
-    if not isinstance(doc, dict) or not isinstance(doc.get('nftables'), list):
-        problems.append('%s: no nftables list' % label)
+def digest(items, go_json=True):
+    raw = json.dumps(items, sort_keys=True, separators=(',', ':'), ensure_ascii=not go_json)
+    if go_json:
+        # encoding/json escapes HTML even inside nft operators such as "&".
+        for char in ('&', '<', '>', '\u2028', '\u2029'):
+            raw = raw.replace(char, '\\u%04x' % ord(char))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def nft_summary(doc, label, family, table, expected, policy):
+    def invalid(reason):
+        problems.append('%s: %s' % (label, reason))
         return None
-    named, anonymous, rules, chains = {}, [], [], []
+
+    def valid_counts(c):
+        return all(type(c.get(k)) is int and 0 <= c[k] < 1 << 64 for k in ('packets', 'bytes'))
+
+    if not isinstance(doc, dict) or not isinstance(doc.get('nftables'), list):
+        return invalid('no nftables list')
+    named, anonymous, rules, chains, objects = {}, [], [], [], []
+    seen_table = False
     for item in doc['nftables']:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or len(item) != 1:
+            return invalid('malformed nftables object')
+        kind, obj = next(iter(item.items()))
+        if kind == 'metainfo':
             continue
-        if isinstance(item.get('counter'), dict):
-            c = item['counter']
-            name = c.get('name')
-            if isinstance(name, str):
-                named[clean(name)] = {'packets': c.get('packets'), 'bytes': c.get('bytes')}
-        elif isinstance(item.get('chain'), dict):
-            chains.append(clean(item['chain'].get('name')))
-        elif isinstance(item.get('rule'), dict):
-            r = item['rule']
-            rules.append(without_counters(r))
-            for e in r.get('expr') or []:
-                if isinstance(e, dict) and isinstance(e.get('counter'), dict):
-                    rest = [x for x in r.get('expr') if not (isinstance(x, dict) and 'counter' in x)]
-                    anonymous.append({'chain': clean(r.get('chain')), 'handle': r.get('handle'),
-                                      'packets': e['counter'].get('packets'), 'bytes': e['counter'].get('bytes'),
+        if not isinstance(obj, dict) or obj.get('family') != family or obj.get('name' if kind == 'table' else 'table') != table:
+            return invalid('unexpected table identity')
+        objects.append(without_counters(item))
+        if kind == 'table':
+            if seen_table:
+                return invalid('duplicate table')
+            seen_table = True
+        elif kind == 'counter':
+            name = obj.get('name')
+            if not isinstance(name, str) or name in named or not valid_counts(obj):
+                return invalid('invalid or duplicate named counter')
+            named[name] = {'packets': obj['packets'], 'bytes': obj['bytes']}
+        elif kind == 'chain':
+            chains.append(clean(obj.get('name')))
+        elif kind == 'rule':
+            expr = obj.get('expr')
+            if not isinstance(expr, list) or not expr or not all(isinstance(e, dict) for e in expr):
+                return invalid('malformed rule')
+            rules.append(without_counters(obj))
+            for e in expr:
+                if isinstance(e.get('counter'), dict):
+                    if not valid_counts(e['counter']) or obj.get('chain') != 'ingress_guard':
+                        return invalid('invalid anonymous counter')
+                    rest = [x for x in expr if 'counter' not in x]
+                    anonymous.append({'chain': obj['chain'], 'handle': obj.get('handle'),
+                                      'packets': e['counter']['packets'], 'bytes': e['counter']['bytes'],
                                       'match': clean(json.dumps(rest, sort_keys=True, separators=(',', ':')))})
-    rule_digest = hashlib.sha256(json.dumps(rules, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    return {'named': {k: named[k] for k in sorted(named)}, 'named_unlisted': sorted(k for k in named if k not in NAMED),
-            'anonymous': capped(anonymous), 'chains': capped(chains), 'rules': len(rules), 'rules_sha256': rule_digest}
+    if not seen_table or not rules or not chains:
+        return invalid('incomplete table')
+    if named.keys() != expected or len(anonymous) != (2 if family == 'inet' else 0):
+        return invalid('unexpected counter inventory')
+    policy.extend(objects)
+    return {'named': named, 'named_unlisted': [], 'anonymous': capped(anonymous), 'chains': capped(chains),
+            'rules': len(rules), 'rules_sha256': digest(rules, go_json=False), 'table_sha256': digest(objects)}
 
 
 def neigh(entries):
@@ -167,6 +202,12 @@ def claim(ws, cid):
         except ValueError:
             problems.append('claim %s%s: not JSON' % (cid, suffix))
             return None
+        if not isinstance(c, dict):
+            problems.append('claim %s%s: not an object' % (cid, suffix))
+            return None
+        if (suffix != '.active.json' or c.get('id') != cid or c.get('namespace') != 'ac-persistent-' + cid
+                or type(c.get('slot')) is not int or not 1 <= c['slot'] <= 32):
+            problems.append('claim %s: missing or mismatched active identity' % cid)
         limits = c.get('limits') if isinstance(c.get('limits'), dict) else {}
         return {'file': cid + suffix, 'sha256': hashlib.sha256(raw).hexdigest(),
                 'id_matches': c.get('id') == cid, 'slot': c.get('slot') if isinstance(c.get('slot'), int) else None,
@@ -235,9 +276,18 @@ for cid in ids:
         doc['claims'].append(c)
         continue
     inns = ['ip', 'netns', 'exec', ns]
-    c['vm_inet'] = nft_summary(run_json(inns + [NFT, '-j', 'list', 'table', 'inet', table], '%s inet' % ns), '%s inet' % ns)
-    c['vm_arp'] = nft_summary(run_json(inns + [NFT, '-j', 'list', 'table', 'arp', table], '%s arp' % ns), '%s arp' % ns)
-    c['host_inet'] = nft_summary(run_json([NFT, '-j', 'list', 'table', 'inet', table], 'host inet %s' % table), 'host inet %s' % table)
+    # Match PersistentNetwork.policyDigest: inet first, then the namespace ARP guard.
+    vm, outer = [], []
+    for key, prefix, family, expected, policy in (
+            ('vm_inet', inns, 'inet', VM_INET, vm), ('vm_arp', inns, 'arp', VM_ARP, vm),
+            ('host_inet', [], 'inet', HOST_INET, outer)):
+        label = ns + ' ' + family if prefix else 'host inet ' + table
+        table_doc = run_json(prefix + [NFT, '-j', 'list', 'table', family, table], label)
+        c[key] = nft_summary(table_doc, label, family, table, expected, policy)
+    if c['claim'] and c['vm_inet'] and c['vm_arp'] and c['host_inet']:
+        for field, objects in (('namespace_policy_sha256', vm), ('host_policy_sha256', outer)):
+            if c['claim'][field] != digest(objects):
+                problems.append('%s: %s mismatch' % (ns, field))
     guard = run(inns + [NFT, '-a', 'list', 'chain', 'inet', table, 'ingress_guard'], '%s ingress_guard' % ns)
     c['ingress_guard'] = capped(clean(l.strip()) for l in (guard or '').splitlines() if l.strip())
     c['neigh_tap0_v4'] = neigh(run_json(['ip', '-n', ns, '-j', 'neigh', 'show', 'dev', 'tap0'], '%s neigh tap0' % ns))

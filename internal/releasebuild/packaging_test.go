@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -139,15 +140,15 @@ func TestShippedControlPlaneUnitIsHardened(t *testing.T) {
 		t.Fatalf("ExecStart = %q", exec)
 	}
 	fields := strings.Fields(exec[0])
-	if fields[0] != "/opt/shapebox/bin/control-plane" || len(fields) < 3 || fields[1] != "--config" || fields[2] != "/etc/shapebox/control-plane.json" {
+	if len(fields) < 3 || fields[0] != "/opt/shapebox/bin/control-plane" || fields[1] != "--config" || fields[2] != "/etc/shapebox/control-plane.json" {
 		t.Fatalf("unexpected ExecStart %q", exec[0])
 	}
-	for _, f := range fields[3:] {
-		switch f {
-		case "--terminal-relay", "--desktop-relay", "--file-stream-relay":
-		default:
-			t.Fatalf("unreviewed control-plane flag %q", f)
-		}
+	// Each relay must be enabled exactly once, in any order.
+	flags := fields[3:]
+	slices.Sort(flags)
+	wantFlags := []string{"--desktop-relay", "--file-stream-relay", "--terminal-relay"}
+	if !slices.Equal(flags, wantFlags) {
+		t.Fatalf("control-plane flags %q, want exactly %q", flags, wantFlags)
 	}
 	filters := strings.Join(d["Service.SystemCallFilter"], " ")
 	if !strings.Contains(filters, "@system-service") || !strings.Contains(filters, "~@privileged") {
@@ -161,6 +162,20 @@ func TestShippedControlPlaneUnitIsHardened(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(exec, ""), "+") || strings.HasPrefix(exec[0], "!") || strings.HasPrefix(exec[0], "@") || strings.HasPrefix(exec[0], "-") {
 		t.Fatal("ExecStart must not carry privilege or failure-ignoring prefixes")
+	}
+}
+
+func TestShippedSysusersExampleUsesAbsoluteReleasePath(t *testing.T) {
+	// systemd 255 searches sysusers.d for relative arguments, even with ./.
+	var examples []string
+	for _, line := range strings.Split(repoFile(t, "packaging/sysusers.d/shapebox-control-plane.conf"), "\n") {
+		if command := strings.TrimSpace(strings.TrimPrefix(line, "#")); strings.HasPrefix(command, "systemd-sysusers ") {
+			examples = append(examples, command)
+		}
+	}
+	const want = "systemd-sysusers /ABSOLUTE/RELEASE/share/sysusers.d/shapebox-control-plane.conf"
+	if len(examples) != 1 || examples[0] != want {
+		t.Fatalf("sysusers examples %q, want %q", examples, want)
 	}
 }
 

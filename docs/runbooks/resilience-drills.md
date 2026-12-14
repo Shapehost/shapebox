@@ -67,7 +67,7 @@ Common evidence keys for every drill: `revision`, `environment`, `fixture_invent
 
 Out-of-band power control for A (BMC/PDU, or hypervisor destroy for a nested lab VM) must have a log that can be captured.
 
-**Fault.** Hard power-off of A with no shutdown. Keep A off for at least 5 minutes, then power it on.
+**Fault.** Hard power-off of A with no shutdown. Keep A off for at least 5 minutes, then power it on. Record the observed power-off and power-on instants as `fault_injected_at` and `fault_cleared_at`. A shorter interval cannot validate as `passed`. Keep the independent power log for review. The [local timing tests](../reports/s35-soak-evidence-2026-12-14.md#host-power-loss-duration) check the timestamps only.
 
 **Expected safe behaviour.**
 - While A is off:
@@ -95,7 +95,7 @@ Out-of-band power control for A (BMC/PDU, or hypervisor destroy for a nested lab
 
 **Preconditions.** An installed CP with its dedicated PostgreSQL, and one node with a running machine and a guest counter. A request driver issues creates and stops with fixed idempotency keys and records every HTTP status.
 
-**Fault.** Stop PostgreSQL, or drop its port, for 2 minutes while requests and node calls are in flight. Variant: blackhole the port so clients see timeouts.
+**Fault.** Stop PostgreSQL, or drop its port, for 2 minutes while requests and node calls are in flight. For the timeout variant, blackhole the port for the same interval. Record the observed outage start and end as `fault_injected_at` and `fault_cleared_at`. The [record validator](../reports/s35-drill-records-2026-12-14.md) rejects a pass below two minutes.
 
 **Expected safe behaviour.**
 - `GET /readyz` answers `503 database_unavailable` within its 1s cache plus 2s probe timeout, while `/healthz` stays 200.

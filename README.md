@@ -6,12 +6,12 @@ operator runs a control plane (HTTP API, PostgreSQL metadata and a web dashboard
 and enrolls dedicated Linux KVM servers as compute nodes. Users of a project then
 create Linux machines on those nodes and use them through the dashboard (browser
 terminal, file transfer and desktop) or the `shapebox` command-line tool. The
-source also covers disk snapshots and forks, publication of snapshots to
-S3-compatible object storage, suspend and resume through RAM checkpoints, and
+source also covers disk snapshots and forks, publication of disk snapshots to
+S3-compatible object storage, suspend and resume through local RAM checkpoints, and
 Android guests. These parts are at different stages; see [Status](#status).
 
 What it does not do: it does not install an operating system on a server (the
-node installer turns an already installed, supported Ubuntu host into a node), it
+node installer turns an existing Ubuntu host that passes preflight into a node), it
 does not depend on Kubernetes or a paid cloud service, and it does not offer live
 migration, GPU passthrough or Windows guests. Firecracker itself is upstream and
 unmodified. The architectural baseline is the
@@ -37,12 +37,15 @@ notes for each subsystem are in [docs/architecture](docs/architecture/) and
 - The M5 (suspend/resume) lab track, execution-order step 5, is complete; the M5
   milestone's other gates remain open. Android support (M6) is prepared in source
   and locally tested, without managed end-to-end acceptance.
-- There is no production release. The only release signing key used so far is a
-  disposable test key ([SECURITY.md](SECURITY.md)). Every install is a fresh
+- There is no production release. Only disposable test keys have signed builds
+  so far ([SECURITY.md](SECURITY.md)). Every install is a fresh
   install: there is no upgrade, rollback or uninstall procedure.
 - The security review is the maintainer's own review, not an independent one.
-  Snapshot data is not encrypted at rest. The control plane has no high
-  availability.
+  The control plane has no high availability.
+- Local snapshots, published disks and local RAM checkpoints are unencrypted
+  at rest. **Remote suspend is disabled.** Before any real guest memory can
+  be uploaded, the deployment must verify encryption on the source node and
+  [key management independent of storage](docs/operator/snapshot-storage-trust-statement.md#planned-before-ga).
 
 [Known operator gaps](docs/operator/known-gaps.md) lists every operator capability
 that is missing in source, and the accepted beta limitations.
@@ -71,8 +74,9 @@ lab hosts. They are not product procedures and are not in the release archive.
 
 ## Requirements
 
-For a compute node, as pinned in [supported versions](docs/supported-versions.md)
-(a draft policy). The node installer's preflight refuses a host that misses the
+The [beta policy](docs/supported-versions.md#beta-release-policy) covers one Linux
+distribution and kernel pair, still awaiting selection and qualification.
+The node installer's preflight refuses a host that misses the
 OS, KVM, cgroup v2 or XFS requirements
 ([preflight statuses](docs/operator/install.md#preflight-statuses)).
 
@@ -175,6 +179,14 @@ installed-host tests need a Linux KVM host. CI runs every test on Linux.
    The release archive ships a reviewed systemd unit for the control plane
    ([service unit](docs/operator/install.md#control-plane-service-unit)). Finish
    the administrator setup in the browser.
+
+   Each deployment chooses its own dashboard address and can use local
+   administrator accounts. App previews are optional and disabled by default.
+   To serve tenant apps, use a separate registered domain for previews.
+   For example, a dashboard at `console.example.com` can use previews under
+   `apps.example.net`. Two subdomains of `example.com` share a browser site.
+   [Check the proposed addresses offline](docs/runbooks/preview-domain.md#check-two-proposed-origins-offline)
+   before configuring DNS or certificates.
 
 3. **Enroll a node** ([install §3](docs/operator/install.md#3-node-preflight-plan-apply),
    [nodes](docs/operator/nodes.md)). Provision the node service account and the XFS

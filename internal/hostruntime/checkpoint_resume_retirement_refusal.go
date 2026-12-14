@@ -11,6 +11,9 @@ const (
 	// The command's historical helper or provenance digest is not the
 	// helper's configured retirement policy.
 	ResumeRetirementRefusedPolicy = "historical_policy_mismatch"
+	// A version 2 policy found no matching provenance digest in a complete,
+	// signed capture inventory. This says nothing about the cause of absence.
+	ResumeRetirementRefusedProvenance = "historical_provenance_not_found"
 	// The protected store ownership is readable and differs from the
 	// command's operator-supplied ExpectedOwnership.
 	ResumeRetirementRefusedOwnership = "expected_ownership_mismatch"
@@ -21,7 +24,7 @@ const (
 
 func resumeRetirementRefusalReason(reason string) bool {
 	switch reason {
-	case ResumeRetirementRefusedPolicy, ResumeRetirementRefusedOwnership, ResumeRetirementRefusedSession:
+	case ResumeRetirementRefusedPolicy, ResumeRetirementRefusedProvenance, ResumeRetirementRefusedOwnership, ResumeRetirementRefusedSession:
 		return true
 	}
 	return false

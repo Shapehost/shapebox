@@ -1,8 +1,7 @@
 package resiliencedrill
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -73,13 +72,10 @@ func DecodeRecord(r io.Reader) (Record, error) {
 	if len(raw) > MaxRecordBytes {
 		return rec, invalid("record exceeds %d bytes", MaxRecordBytes)
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if e = d.Decode(&rec); e != nil {
-		return rec, invalid("malformed JSON")
-	}
-	if d.More() {
-		return rec, invalid("trailing data")
+	// Match field names exactly and reject duplicate members, including
+	// repeated observations that would otherwise hide an earlier value.
+	if e = json.Unmarshal(raw, &rec, json.RejectUnknownMembers(true)); e != nil {
+		return Record{}, invalid("malformed JSON")
 	}
 	return rec, nil
 }
@@ -93,7 +89,7 @@ func ValidateRecord(rec Record) error {
 	}
 	d, ok := Lookup(rec.DrillID)
 	if !ok {
-		return invalid("unknown drill %q", rec.DrillID)
+		return invalid("unknown drill")
 	}
 	if !revisionPattern.MatchString(rec.Revision) {
 		return invalid("revision must be a 40-hex Git SHA")
@@ -122,7 +118,7 @@ func ValidateRecord(rec Record) error {
 	}
 	for k, v := range rec.Observations {
 		if !required[k] {
-			return invalid("unexpected evidence key %q", k)
+			return invalid("unexpected evidence key")
 		}
 		if e := safeText("observation "+k, v, maxObservationBytes); e != nil {
 			return e
@@ -141,6 +137,14 @@ func ValidateRecord(rec Record) error {
 		if len(rec.Deviations) != 0 || !rec.CleanupVerified {
 			return invalid("a passed record requires no deviations and verified cleanup")
 		}
+		// Short attempts remain useful as failed or aborted evidence.
+		duration := rec.FaultClearedAt.Sub(rec.FaultInjectedAt)
+		if rec.DrillID == "m7-database-outage" && duration < 2*time.Minute {
+			return invalid("a passed database outage drill requires at least two minutes of downtime")
+		}
+		if rec.DrillID == "m7-host-power-loss" && duration < 5*time.Minute {
+			return invalid("a passed host power loss drill requires at least five minutes powered off")
+		}
 	case VerdictFailed:
 		if len(rec.Deviations) == 0 {
 			return invalid("a failed record must list its deviations")
@@ -153,7 +157,7 @@ func ValidateRecord(rec Record) error {
 }
 
 func safeText(field, v string, max int) error {
-	if v == "" || len(v) > max || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+	if len(v) > max || strings.TrimSpace(v) == "" || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
 		return invalid("%s must be non-empty bounded UTF-8", field)
 	}
 	for _, p := range secretPatterns {

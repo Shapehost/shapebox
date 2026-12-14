@@ -19,13 +19,15 @@ import (
 
 // RunInfo is written to run.json at start and rewritten at the end.
 type RunInfo struct {
-	RunID       string    `json:"run_id"`
-	Started     time.Time `json:"started"`
-	SteadyStart time.Time `json:"steady_start,omitempty"`
-	DrainStart  time.Time `json:"drain_start,omitempty"`
-	Finished    time.Time `json:"finished,omitempty"`
+	RecordVersion int            `json:"record_version,omitempty"`
+	Records       RecordManifest `json:"records,omitempty"`
+	RunID         string         `json:"run_id"`
+	Started       time.Time      `json:"started"`
+	SteadyStart   time.Time      `json:"steady_start,omitempty"`
+	DrainStart    time.Time      `json:"drain_start,omitempty"`
+	Finished      time.Time      `json:"finished,omitempty"`
 	// DrainRemaining counts harness-created machines and snapshots still
-	// present when the drain gave up.
+	// present when the drain gave up, including unresolved admissions.
 	DrainRemaining int `json:"drain_remaining"`
 	// Interrupted is set when a signal (or caller cancellation) ended the
 	// steady phase early. The drain still runs; the report fails.
@@ -71,15 +73,16 @@ type fleet struct {
 	snapshots map[string]string // snapshot ID -> machine ID
 	// snapCanary holds, per tracked snapshot, the canary record its machine
 	// had when it was taken (only with state_canary).
-	snapCanary map[string]*machineCanary
-	pending    int
-	ordinal    int
+	snapCanary  map[string]*machineCanary
+	pending     int
+	unconfirmed int // unresolved publication admissions, still charged until operator review
+	ordinal     int
 }
 
 func (f *fleet) reserveCreate(max int) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.machines)+f.pending >= max {
+	if len(f.machines)+f.pending+f.unconfirmed >= max {
 		return false
 	}
 	f.pending++
@@ -194,10 +197,11 @@ type Runner struct {
 	// signal is Run's caller context (cancelled by SIGINT/SIGTERM).
 	signal context.Context
 	// stopSteady ends the steady phase early; preserve calls it.
-	stopSteady  context.CancelFunc
-	keepMu      sync.Mutex
-	preserved   *Preserved
-	preserveErr error
+	stopSteady   context.CancelFunc
+	keepMu       sync.Mutex
+	preserved    *Preserved
+	preserveErr  error
+	recordingErr error // first lost observation, protected by keepMu
 }
 
 // NewRunID returns a random request-name-safe run identifier.
@@ -238,6 +242,23 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// A missing row can hide a failure even if subsequent writes and Sync
+// succeed. Stop scheduling work, but let in-flight actions and the ordinary
+// drain (including preserve-on-failure) finish before returning the error.
+func (r *Runner) recorded(err error) {
+	if err == nil {
+		return
+	}
+	r.keepMu.Lock()
+	defer r.keepMu.Unlock()
+	if r.recordingErr == nil {
+		r.recordingErr = fmt.Errorf("incomplete soak evidence: %w", err)
+		if r.stopSteady != nil {
+			r.stopSteady()
+		}
+	}
+}
+
 func (r *Runner) scrapeAll(ctx context.Context) {
 	phase := r.currentPhase()
 	var wg sync.WaitGroup
@@ -251,7 +272,7 @@ func (r *Runner) scrapeAll(ctx context.Context) {
 				// not a target failure.
 				return
 			}
-			r.Rec.Sample(s)
+			r.recorded(r.Rec.Sample(s))
 		}(t)
 	}
 	wg.Wait()
@@ -265,20 +286,23 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	}
 	r.signal = ctx
 	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
-	r.info = RunInfo{RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Stream: r.Cfg.Stream, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure, StateCanary: r.Cfg.StateCanary != nil}
+	r.info = RunInfo{RecordVersion: 1, RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Stream: r.Cfg.Stream, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure, StateCanary: r.Cfg.StateCanary != nil}
 	for _, t := range r.Cfg.Targets {
 		r.info.Targets = append(r.info.Targets, t.Name)
 	}
 	if err := r.writeInfo(); err != nil {
-		return Report{}, err
+		return Report{}, errors.Join(err, r.Rec.Close())
 	}
 
 	r.phase.Store(PhaseBaseline)
 	r.scrapeAll(ctx)
-	if !sleepCtx(ctx, r.Cfg.SampleInterval.Duration) {
-		return Report{}, ctx.Err()
+	if r.recordingErr != nil || !sleepCtx(ctx, r.Cfg.SampleInterval.Duration) {
+		return Report{}, errors.Join(ctx.Err(), r.recordingErr, r.Rec.Close())
 	}
 	r.scrapeAll(ctx)
+	if r.recordingErr != nil {
+		return Report{}, errors.Join(r.recordingErr, r.Rec.Close())
+	}
 
 	// Cancelling ctx (SIGINT/SIGTERM) ends the steady phase early but must not
 	// skip the drain: harness-created machines and snapshots are still deleted
@@ -298,10 +322,13 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 
 	r.phase.Store(PhaseSteady)
 	r.info.SteadyStart = time.Now().UTC()
-	r.writeInfo()
+	r.recorded(r.writeInfo())
 	steady, stopSteady := context.WithTimeout(ctx, r.Cfg.Duration.Duration)
 	r.keepMu.Lock()
 	r.stopSteady = stopSteady
+	if r.recordingErr != nil {
+		stopSteady()
+	}
 	r.keepMu.Unlock()
 	var wg sync.WaitGroup
 	for w := 1; w <= r.Cfg.Workers; w++ {
@@ -318,13 +345,12 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 
 	r.phase.Store(PhaseDrain)
 	r.info.DrainStart = time.Now().UTC()
-	r.writeInfo()
+	r.recorded(r.writeInfo())
 	r.info.DrainRemaining = r.drain(cleanup)
 	if err := r.finishPreserved(); err != nil {
 		stopSampler()
 		<-samplerDone
-		r.Rec.Close()
-		return Report{}, fmt.Errorf("cannot write %s: %w", PreservedFile, err)
+		return Report{}, errors.Join(fmt.Errorf("cannot write %s: %w", PreservedFile, err), r.recordingErr, r.Rec.Close())
 	}
 	if kept := r.keptLabels(); kept != nil {
 		r.info.PreservedFailure, r.info.Preserved = true, kept
@@ -335,11 +361,15 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	stopSampler()
 	<-samplerDone
 	r.scrapeAll(cleanup)
-	r.info.Finished = time.Now().UTC()
-	if err := r.writeInfo(); err != nil {
+	// Never publish a finished run.json before all records are complete.
+	// BuildReport and Combine both refuse an unfinished run on later replay.
+	manifest, closeErr := r.Rec.closeWithManifest()
+	if err := errors.Join(r.recordingErr, closeErr); err != nil {
 		return Report{}, err
 	}
-	if err := r.Rec.Close(); err != nil {
+	r.info.Records = manifest
+	r.info.Finished = time.Now().UTC()
+	if err := r.writeInfo(); err != nil {
 		return Report{}, err
 	}
 	report, err := BuildReport(r.Cfg.OutputDirectory)
@@ -365,7 +395,7 @@ func (r *Runner) recordStep(worker int, action, step string, m *fleetMachine, op
 		r.failures.Add(1)
 	}
 	r.actions.Add(1)
-	r.Rec.Event(ev)
+	r.recorded(r.Rec.Event(ev))
 	if m != nil && err == nil {
 		r.fleet.mu.Lock()
 		e := ev
@@ -470,7 +500,7 @@ func (r *Runner) pick() string {
 	weights := []struct {
 		name string
 		w    int
-	}{{"create", mix.Create}, {"stop_start", mix.StopStart}, {"delete", mix.Delete}, {"snapshot", mix.Snapshot}, {"checkpoint_cycle", mix.CheckpointCycle}, {"storage_pressure", mix.StoragePressure}, {"snapshot_restore", mix.SnapshotRestore}, {"stream", mix.Stream}}
+	}{{"create", mix.Create}, {"stop_start", mix.StopStart}, {"delete", mix.Delete}, {"snapshot", mix.Snapshot}, {"checkpoint_cycle", mix.CheckpointCycle}, {"storage_pressure", mix.StoragePressure}, {"snapshot_restore", mix.SnapshotRestore}, {"stream", mix.Stream}, {"publication_restore", mix.PublicationRestore}}
 	total := 0
 	for _, w := range weights {
 		total += w.w
@@ -588,6 +618,8 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		}
 		r.stream(ctx, w, m, kind)
 		r.fleet.release(m, "", false)
+	case "publication_restore":
+		return r.publicationRestore(ctx, w)
 	case "snapshot_restore":
 		return r.snapshotRestore(ctx, w)
 	}
@@ -743,9 +775,11 @@ func (r *Runner) drain(ctx context.Context) int {
 	for id, owner := range r.fleet.snapshots {
 		snapshots = append(snapshots, tracked{id, r.fleet.machines[owner]})
 	}
+	// No machine ID is available for these admissions. Do not guess which
+	// machine belongs to this run or claim a clean drain.
+	remaining := r.fleet.unconfirmed
 	r.fleet.mu.Unlock()
 	sort.Slice(snapshots, func(i, j int) bool { return snapshots[i].id < snapshots[j].id })
-	remaining := 0
 	for _, s := range snapshots {
 		// A kept machine's snapshots stay, including those of a machine kept
 		// by an earlier drain snapshot failure.

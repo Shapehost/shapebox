@@ -21,14 +21,47 @@ since() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.3f", b - a }'; }
 # Target server credentials reach psql only through its environment.
 [[ $SHAPEBOX_TEST_RESTORE_DATABASE_URL =~ ^postgres://([^:]+):([^@]+)@([^:/]+):([0-9]+)/ ]]
 export PGUSER=${BASH_REMATCH[1]} PGPASSWORD=${BASH_REMATCH[2]} PGHOST=${BASH_REMATCH[3]} PGPORT=${BASH_REMATCH[4]} PGSSLMODE=disable PGPASSFILE=/dev/null
-schema=$(sed -n 's/^ *"schema": "\([a-z0-9_]*\)".*/\1/p' $d/seed.json)
-q() { $pg/psql -X -qAt -v ON_ERROR_STOP=1 -d agents_cloud_restored -c "SET search_path=$schema" -c "$1"; }
+schema=$(sed -n 's/^ *"schema": "\([a-z0-9_]*\)".*/\1/p' "$d/seed.json")
+[[ $schema =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "unexpected drill schema" >&2; exit 1; }
+target_db=shapebox_restored
+[[ $(<"$d/target/database-url") == */"$target_db"\?* ]] || { echo "unexpected drill target database" >&2; exit 1; }
+q() { $pg/psql -X -qAt -v ON_ERROR_STOP=1 -d "$target_db" -c "SET search_path=$schema" -c "$1"; }
 
+# The drill is a self-contained fixture. Match the exact withSearchPath URL
+# used by the CLI so a check on a different login or host cannot certify it.
+check_managed() {
+  local database=$1 result prefix="postgres://drill:$PGPASSWORD@$PGHOST:$PGPORT"
+  # The fixture generates a plain credential and one host. Reject forms
+  # libpq could split or interpret differently from the CLI URL parser.
+  [[ $PGPASSWORD =~ ^[a-zA-Z0-9._~-]+$ &&
+     $PGHOST =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ &&
+     $PGPORT =~ ^[1-9][0-9]{0,4}$ && $PGPORT -le 65535 &&
+     $SHAPEBOX_TEST_RESTORE_DATABASE_URL == "$prefix/postgres?sslmode=disable" &&
+     $(<"$d/target/database-url") == "$prefix/$target_db?search_path=$schema&sslmode=disable" ]] ||
+    { echo "managed drill target mismatch" >&2; return 1; }
+  result=$("$pg/psql" -X -qAt -w -v ON_ERROR_STOP=1 -d "$database" -c "
+    SELECT current_user = 'drill' AND session_user = current_user
+      AND rolcanlogin AND rolcreatedb AND NOT rolsuper AND NOT rolcreaterole
+      AND NOT rolreplication AND NOT rolbypassrls
+      AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
+      AND current_database() = '$database'
+      AND (current_database() = 'postgres' OR
+           (SELECT datdba FROM pg_database WHERE datname = current_database()) = r.oid)
+    FROM pg_roles r WHERE rolname = current_user")
+  [[ $result == t ]] || { echo "managed drill role not confirmed" >&2; return 1; }
+}
 t0=$(ts) # disaster declared: source server and schema are gone
+managed_verified=false
+case ${SHAPEBOX_DR_ROLE:-default} in
+  default) ;;
+  managed) check_managed postgres ;;
+  *) echo "unknown drill role" >&2; exit 1 ;;
+esac
+
 # The target database takes the backup's encoding and collation (the restore
 # refuses any other), not those of the image the drill happens to use.
 encoding=$(dbfield encoding); collation=$(dbfield collation); ctype=$(dbfield ctype)
-$pg/psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE agents_cloud_restored TEMPLATE template0 ENCODING '$encoding' LC_COLLATE '$collation' LC_CTYPE '$ctype'"
+$pg/psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $target_db TEMPLATE template0 ENCODING '$encoding' LC_COLLATE '$collation' LC_CTYPE '$ctype'"
 # OPS-05 K1: the key bundle is checked in custody and never reaches the
 # fenced target, which gets fresh authority keys of its own. OPS-05 K5 Q5a:
 # the source execution key disposition is required; the drill's source key is
@@ -38,36 +71,64 @@ $bin/control-plane-recovery verify-key-bundle --backup $d/backups/backup-1 --key
 t1=$(ts)
 $bin/control-plane-recovery restore --backup $d/backups/backup-1 --target-config $d/target/server.json --postgres-bin $pg \
   --mode fenced --source-execution-key retained --publication-backend $d/key-custody/publication-backend.json > $d/restore.json
+if [[ ${SHAPEBOX_DR_ROLE:-default} == managed ]]; then
+  check_managed "$target_db"
+  managed_verified=true
+fi
 t2=$(ts)
 $bin/control-plane --config $d/target/server.json > $d/cp.out 2> $d/cp.err &
 cp=$!
+trap 'kill "$cp" 2>/dev/null || true; wait "$cp" 2>/dev/null || true' EXIT
 for _ in $(seq 600); do grep -q 'is serving' $d/cp.out && break; kill -0 $cp 2>/dev/null || break; sleep 0.05; done
 grep -q 'is serving' $d/cp.out
 t3=$(ts)
 exec 3<>/dev/tcp/127.0.0.1/9443 && exec 3>&- # listener accepts connections
 
 marker=$(q "SELECT count(*) FROM projects WHERE id='dr-after-backup'")
+original=$(q "SELECT count(*) FROM projects WHERE id='project'")
 active_nodes=$(q "SELECT count(*) FROM nodes WHERE state<>'Revoked'")
 live_sessions=$(q "SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL")
 publications=$(q "SELECT count(*) FROM snapshot_publications WHERE state IN ('verified','released')")
+[[ $original == 1 && $marker == 0 && $active_nodes == 0 && $live_sessions == 0 && $publications == 1 ]] ||
+  { echo "unexpected restored state" >&2; exit 1; }
 kill $cp; wait $cp || true
+trap - EXIT
 
 # The startup gate must refuse impersonation, wrong keys, tampered or missing receipts.
 refusal() { # name config
-  if timeout 20 $bin/control-plane --config "$2" > $d/neg.out 2> $d/neg.err; then echo "\"$1\":\"STARTED\""; return; fi
-  grep -q 'is serving' $d/neg.out && { echo "\"$1\":\"SERVED\""; return; }
-  echo "\"$1\":\"refused: $(tr -d '"\n' < $d/neg.err | cut -c1-120)\""
+  local rc=0 expected=receipt
+  case "$1" in wrong_execution_key|source_keys) expected=keys ;; esac
+  timeout 20 $bin/control-plane --config "$2" > $d/neg.out 2> $d/neg.err || rc=$?
+  if [[ $rc != 1 ]] || grep -q 'is serving' $d/neg.out ||
+     ! grep -q "^control plane failed: restored installation $expected " $d/neg.err; then
+    echo "$1: expected restored installation $expected refusal, exit $rc" >&2
+    return 1
+  fi
+  echo "\"$1\":\"refused: restored installation $expected\""
 }
 sed 's#restore-receipt.json#tampered-receipt.json#' $d/target/server.json > $d/target/server-tampered.json
 sed 's/"completed": true/"completed": false/' $d/target/restore-receipt.json > $d/target/tampered-receipt.json
 sed 's#restore-receipt.json#absent-receipt.json#' $d/target/server.json > $d/target/server-missing.json
-negatives="$(refusal impersonating_origin $d/target/server-impersonating.json),$(refusal wrong_execution_key $d/target/server-wrong-key.json),$(refusal source_keys $d/target/server-source-keys.json),$(refusal tampered_receipt $d/target/server-tampered.json),$(refusal missing_receipt $d/target/server-missing.json)"
+negatives=""
+for probe in impersonating_origin wrong_execution_key source_keys tampered_receipt missing_receipt; do
+  case "$probe" in
+    impersonating_origin) suffix=impersonating ;;
+    wrong_execution_key) suffix=wrong-key ;;
+    source_keys) suffix=source-keys ;;
+    *) suffix=${probe%_receipt} ;;
+  esac
+  result=$(refusal "$probe" "$d/target/server-$suffix.json")
+  negatives="${negatives:+$negatives,}$result"
+done
 
 cat > $d/results.json <<JSON
 {
+  "managed_restore_role_verified": $managed_verified,
+  "pre_backup_project_rows": $original,
   "seed": $(cat $d/seed.json),
   "key_bundle_in_custody": $(cat $d/key-bundle.json),
   "restore_receipt": $(cat $d/restore.json),
+  "disaster_declared_unix": $t0,
   "timings_seconds": {
     "create_target_database": $(since $t0 $t1),
     "restore_cli": $(since $t1 $t2),

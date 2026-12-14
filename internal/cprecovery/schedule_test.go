@@ -52,7 +52,10 @@ func fakeEntry(t *testing.T, root string, at, snapshot time.Time, verified bool,
 	}
 	f.Close()
 	if verified {
-		r := BackupRecord{Format: recordFormat, Name: name, CreatedAt: snapshot, SnapshotAt: snapshot, VerifiedAt: snapshot.Add(time.Minute), Encrypted: true, Files: map[string]FileDigest{sealedFile: {SHA256: strings.Repeat("a", 64), Bytes: size}}}
+		r := BackupRecord{Format: recordFormat, Name: name, CreatedAt: snapshot, SnapshotAt: snapshot, VerifiedAt: snapshot.Add(time.Minute),
+			ManifestSHA256: strings.Repeat("b", 64), Inventory: InventorySummary{Tables: 2, Rows: 3},
+			RestoreCheck: RestoreCheck{Database: "ac_backup_verify_" + strings.Repeat("c", 32), Tables: 2, Rows: 3, Dropped: true},
+			Encrypted:    true, EncryptionKeyID: strings.Repeat("d", 32), Files: map[string]FileDigest{sealedFile: {SHA256: strings.Repeat("a", 64), Bytes: size}}}
 		if err = createPrivateJSON(filepath.Join(dir, recordFile), r); err != nil {
 			t.Fatal(err)
 		}
@@ -327,11 +330,23 @@ func TestDamagedRecordIsNotVerified(t *testing.T) {
 
 func TestRecordMustDescribeItsEntry(t *testing.T) {
 	cases := map[string]func(*BackupRecord){
-		"other entry's record": func(r *BackupRecord) { r.Name = "cp-20000101T000000Z" },
-		"wrong format":         func(r *BackupRecord) { r.Format = "agents-cloud-control-plane-backup-verification-v0" },
-		"no snapshot":          func(r *BackupRecord) { r.SnapshotAt = time.Time{} },
-		"no files":             func(r *BackupRecord) { r.Files = map[string]FileDigest{} },
-		"unlisted file":        func(r *BackupRecord) { r.Files = map[string]FileDigest{manifestFile: {Bytes: 1}} },
+		"other entry's record":     func(r *BackupRecord) { r.Name = "cp-20000101T000000Z" },
+		"wrong format":             func(r *BackupRecord) { r.Format = "agents-cloud-control-plane-backup-verification-v0" },
+		"no snapshot":              func(r *BackupRecord) { r.SnapshotAt = time.Time{} },
+		"no creation time":         func(r *BackupRecord) { r.CreatedAt = time.Time{} },
+		"no verification time":     func(r *BackupRecord) { r.VerifiedAt = time.Time{} },
+		"invalid manifest digest":  func(r *BackupRecord) { r.ManifestSHA256 = "absent" },
+		"no scratch identity":      func(r *BackupRecord) { r.RestoreCheck.Database = "" },
+		"scratch cleanup failed":   func(r *BackupRecord) { r.RestoreCheck.Dropped = false },
+		"table mismatch":           func(r *BackupRecord) { r.RestoreCheck.Tables++ },
+		"row mismatch":             func(r *BackupRecord) { r.RestoreCheck.Rows++ },
+		"empty inventory":          func(r *BackupRecord) { r.RestoreCheck.Tables, r.Inventory.Tables = 0, 0 },
+		"negative rows":            func(r *BackupRecord) { r.RestoreCheck.Rows, r.Inventory.Rows = -1, -1 },
+		"no key identifier":        func(r *BackupRecord) { r.EncryptionKeyID = "" },
+		"sealed file as plaintext": func(r *BackupRecord) { r.Encrypted, r.EncryptionKeyID = false, "" },
+		"missing file hash":        func(r *BackupRecord) { r.Files[sealedFile] = FileDigest{Bytes: 1 << 20} },
+		"no files":                 func(r *BackupRecord) { r.Files = map[string]FileDigest{} },
+		"unlisted file":            func(r *BackupRecord) { r.Files = map[string]FileDigest{manifestFile: {Bytes: 1}} },
 	}
 	t.Run("extra backup file beside the record", func(t *testing.T) {
 		root := privateDir(t)
@@ -346,17 +361,32 @@ func TestRecordMustDescribeItsEntry(t *testing.T) {
 			root := privateDir(t)
 			e := fakeEntry(t, root, day0, day0, true, 1<<20)
 			p := filepath.Join(root, e.Name, recordFile)
-			raw, _ := os.ReadFile(p)
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
 			var r BackupRecord
-			json.Unmarshal(raw, &r)
+			if err = json.Unmarshal(raw, &r); err != nil {
+				t.Fatal(err)
+			}
 			damage(&r)
-			os.Remove(p)
+			if err = os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
 			if err := createPrivateJSON(p, r); err != nil {
 				t.Fatal(err)
 			}
-			entries, _ := scanEntries(root)
-			if len(entries) != 1 || entries[0].Verified {
-				t.Fatalf("%s: entry taken for verified", name)
+			// A damaged record must neither displace the last known
+			// recovery point nor be removed as an incomplete attempt.
+			prior := day0.Add(-time.Hour)
+			good := fakeEntry(t, root, prior, prior, true, 1<<20)
+			// A clock correction gave this run an earlier snapshot.
+			current := fakeEntry(t, root, day0.Add(time.Hour), prior.Add(-time.Hour), true, 1<<20)
+			run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root,
+				Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 20, MaxDeletionsPerRun: 1}}}
+			got := run.prune(true, current.Name)
+			if got.Foreign != 1 || got.Verified != 2 || got.NewestVerified != good.Name || len(got.Deleted) != 0 {
+				t.Fatalf("unexpected retention: %+v", got)
 			}
 		})
 	}
@@ -594,7 +624,10 @@ func TestOffsiteHook(t *testing.T) {
 	}
 	// The hook gets a minimal environment, not the job's.
 	t.Setenv("SHAPEBOX_TEST_JOB_ONLY", "1")
-	ok := script("ok", `[ -z "$SHAPEBOX_TEST_JOB_ONLY" ] || exit 9; printf '%s %s %s' "$1" "$SHAPEBOX_BACKUP_NAME" "$SHAPEBOX_BACKUP_SEALED" > `+seen+`; echo secret-destination-output`)
+	t.Setenv("NOTIFY_SOCKET", "/test/notify")
+	t.Setenv("CREDENTIALS_DIRECTORY", "/test/credentials")
+	t.Setenv("PGPASSWORD", "parent-only")
+	ok := script("ok", `[ -z "${SHAPEBOX_TEST_JOB_ONLY+x}${NOTIFY_SOCKET+x}${CREDENTIALS_DIRECTORY+x}${PGPASSWORD+x}" ] || exit 9; printf '%s %s %s' "$1" "$SHAPEBOX_BACKUP_NAME" "$SHAPEBOX_BACKUP_SEALED" > `+seen+`; echo secret-destination-output`)
 	bad := script("bad", "exit 3")
 	slow := script("slow", "exec sleep 30")
 	run := func(cmd string, timeout time.Duration) OffsiteStatus {
@@ -769,8 +802,16 @@ func TestFutureDatedRecordIsReported(t *testing.T) {
 // older than the newest verified one are deleted.
 func TestUnreadableRecordMakesEntryForeign(t *testing.T) {
 	for name, touch := range map[string]func(string) error{
-		"hard link": func(p string) error { return os.Link(p, filepath.Join(filepath.Dir(filepath.Dir(p)), "staged.json")) },
-		"mode 0640": func(p string) error { return os.Chmod(p, 0o640) },
+		"hard link":      func(p string) error { return os.Link(p, filepath.Join(filepath.Dir(filepath.Dir(p)), "staged.json")) },
+		"mode 0640":      func(p string) error { return os.Chmod(p, 0o640) },
+		"truncated JSON": func(p string) error { return os.Truncate(p, 5) },
+		"trailing delimiter": func(p string) error {
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(p, append(raw, ']'), 0o600)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := privateDir(t)
@@ -880,5 +921,77 @@ func TestRetentionProtectsVerifiedEntriesUntilCustodyMatches(t *testing.T) {
 	st := run.pruneRun(true, fresh.Name, &KeyIdentityStatus{Result: KeyIdentityExported})
 	if st.Verified != 1 || len(st.Deleted) != 1 || st.Deleted[0].Name != old.Name {
 		t.Fatalf("after export: %+v", st)
+	}
+}
+
+func TestScheduledCopyClockRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		last, finished, end time.Time
+		keep                bool
+	}{
+		{"prior failure retained a valid copy", day0.Add(-time.Hour), day0, day0, true},
+		{"exact boundary", day0, day0, day0, true},
+		{"clock rolled back", day0.Add(time.Hour), day0.Add(time.Hour), day0, false},
+		{"copy after previous finish", day0, day0.Add(-time.Minute), day0, false},
+		{"rollback during run", day0, day0, day0.Add(-time.Second), false},
+		{"missing finish", day0, time.Time{}, day0, false},
+		{"before Unix epoch", time.Date(1442, 5, 26, 0, 25, 26, 0, time.UTC), day0, day0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := privateDir(t)
+			prev := ScheduleStatus{Format: statusFormat, StartedAt: day0.Add(-time.Minute), FinishedAt: tc.finished,
+				Offsite: OffsiteStatus{Configured: true, Result: "failed", LastSuccessAt: &tc.last}}
+			if err := writeStatus(root, prev); err != nil {
+				t.Fatal(err)
+			}
+			cfg := ScheduleConfig{Version: 1, ServerConfig: "/nonexistent/cp.json", BackupRoot: root, PostgresBin: "/usr/bin",
+				VerifyDatabaseURLFile: "/nonexistent/url", EncryptionKeyFile: "/nonexistent/key", Offsite: &OffsiteHook{Command: "/nonexistent/hook"},
+				MetricsTextfile: filepath.Join(privateDir(t), "backup.prom"), Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30}}
+			now := day0
+			st, err := (ScheduleRun{Config: cfg, Now: func() time.Time {
+				current := now
+				now = tc.end
+				return current
+			}}).Run(t.Context())
+			if err == nil || st.FailedStage != "configuration" || st.Offsite.Result != "skipped" {
+				t.Fatal(st, err)
+			}
+			if last := st.Offsite.LastSuccessAt; (last != nil) != tc.keep || last != nil && !last.Equal(tc.last) {
+				t.Fatalf("last successful copy = %v", last)
+			}
+			raw, err := os.ReadFile(cfg.MetricsTextfile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.keep && !bytes.Contains(raw, []byte("\nshapebox_backup_offsite_last_success_timestamp_seconds 0\n")) {
+				t.Fatal("missing zero copy timestamp")
+			}
+		})
+	}
+}
+
+func TestBackupMetricTimestampRange(t *testing.T) {
+	ancient := time.Date(1442, 5, 26, 0, 25, 26, 0, time.UTC)
+	future := time.Date(2500, 1, 1, 0, 0, 0, 500000000, time.UTC)
+	raw, err := BackupTextfile(ScheduleStatus{StartedAt: future, FinishedAt: future, Offsite: OffsiteStatus{LastSuccessAt: &ancient}, Retention: RetentionStatus{NewestVerifiedSnapshotAt: &future}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp, err := metrics.ParseText(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{"shapebox_backup_last_run_timestamp_seconds": float64(future.Unix()) + .5, "shapebox_backup_offsite_last_success_timestamp_seconds": 0, "shapebox_backup_last_verified_snapshot_timestamp_seconds": float64(future.Unix()) + .5}
+	for _, s := range exp.Samples {
+		if v, ok := want[s.Name]; ok {
+			if v != s.Value {
+				t.Errorf("%s got %v want %v", s.Name, s.Value, v)
+			}
+			delete(want, s.Name)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatal("missing metrics", want)
 	}
 }

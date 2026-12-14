@@ -69,6 +69,11 @@ func TestRecordVMMExitShowsClassAndKeepsCapacity(t *testing.T) {
 	if m.VMMExit == nil || m.VMMExit.Class != hostruntime.VMMExitOOMOwnLimit || m.VMMExit.ReportedAt.IsZero() || m.ObservedState != "running" || m.DesiredState != "running" {
 		t.Fatalf("listed %+v vmm_exit %+v", m, m.VMMExit)
 	}
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		again, err := fault.RecordVMMExit(ctx, cert, vmmExitReport(c, hostruntime.VMMExitOOMOwnLimit))
+		checkRecoveryError(t, "exit replay", err, again)
+	}
 	if replay, e = s.RecordVMMExit(ctx, cert, vmmExitReport(c, hostruntime.VMMExitOOMOwnLimit)); e != nil || !replay {
 		t.Fatal("identical report is not a replay", replay, e)
 	}

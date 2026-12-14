@@ -188,7 +188,7 @@ func (s *Store) CreateDesktop(ctx context.Context, p auth.Principal, project, ma
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -233,7 +233,7 @@ func (s *Store) CreateDesktop(ctx context.Context, p auth.Principal, project, ma
 	if e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 func randomDesktopID() (string, error) { return id() }
 func (s *Store) GetDesktop(ctx context.Context, p auth.Principal, project, machine, id string) (DesktopSession, error) {
@@ -244,9 +244,9 @@ func (s *Store) GetDesktop(ctx context.Context, p auth.Principal, project, machi
 	defer tx.Rollback()
 	r, e := desktopLoad(ctx, tx, p, project, machine, id, true)
 	if e != nil {
-		return r, e
+		return DesktopSession{}, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 
 // CompleteDesktopDiscovery is callable only with a transport-verified node certificate.
@@ -294,14 +294,14 @@ func (s *Store) CompleteDesktopDiscovery(ctx context.Context, leaf *x509.Certifi
 		if *r.Result != result {
 			return empty, ErrConflict
 		}
-		return r, tx.Commit()
+		return confirmedResult(r, tx.Commit())
 	}
 	raw, _ := json.Marshal(result)
 	r, e = scanDesktop(tx.QueryRowContext(ctx, `UPDATE desktop_sessions SET discovery_result=$2,phase='ready' WHERE id=$1 RETURNING `+desktopColumns, r.ID, string(raw)))
 	if e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 func (s *Store) RevokeDesktop(ctx context.Context, p auth.Principal, project, machine, id string) (DesktopSession, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -311,16 +311,16 @@ func (s *Store) RevokeDesktop(ctx context.Context, p auth.Principal, project, ma
 	defer tx.Rollback()
 	r, e := desktopLoad(ctx, tx, p, project, machine, id, false)
 	if e != nil {
-		return r, e
+		return DesktopSession{}, e
 	}
 	if r.RevokedAt == nil {
 		r, e = scanDesktop(tx.QueryRowContext(ctx, `UPDATE desktop_sessions SET phase='revoked',revoked_at=clock_timestamp() WHERE id=$1 RETURNING `+desktopColumns, id))
 		if e != nil {
-			return r, e
+			return DesktopSession{}, e
 		}
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE desktop_attachments SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE desktop_id=$1`, id); e != nil {
-		return r, e
+		return DesktopSession{}, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }

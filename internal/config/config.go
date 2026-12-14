@@ -77,6 +77,9 @@ type Config struct {
 	// threshold and the alert stays off: the right size depends on the
 	// installation (design Q5). Explicit values must lie in 1 MiB..64 TiB.
 	OutboxAlertTableBytes int64 `json:"outbox_alert_table_bytes,omitempty"`
+	// Zero disables pruning. This window only applies to superseded
+	// machine.runtime_observed events in the transactional outbox.
+	OutboxRuntimeObservationRetentionSeconds int64 `json:"outbox_runtime_observation_retention_seconds,omitempty"`
 	// ExecutionRetiredPublicKeys are verification-only Ed25519 public keys
 	// (base64url, unpadded) of execution signing keys replaced by a scheduled
 	// rotation. They re-verify CP-retained grant records only.
@@ -189,6 +192,9 @@ func (c Config) Validate() error {
 	}
 	if c.AuditHeadLockTimeoutMS != 0 && (c.AuditHeadLockTimeoutMS < 100 || c.AuditHeadLockTimeoutMS > 60000) {
 		return errors.New("audit head lock timeout must be between 100 and 60000 ms")
+	}
+	if seconds := c.OutboxRuntimeObservationRetentionSeconds; seconds != 0 && (seconds < 3600 || seconds > 365*86400) {
+		return errors.New("outbox runtime observation retention must be zero or between one hour and 365 days in seconds")
 	}
 	if c.OutboxAlertTableBytes != 0 && (c.OutboxAlertTableBytes < MinOutboxAlertTableBytes || c.OutboxAlertTableBytes > MaxOutboxAlertTableBytes) {
 		return errors.New("outbox alert table bytes must be between 1 MiB and 64 TiB")

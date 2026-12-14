@@ -1,0 +1,94 @@
+{
+  "scenario": "bounded-peak",
+  "shape": {
+    "version": 1,
+    "vcpus": 1,
+    "memory_mib": 512,
+    "overhead_mib": 512,
+    "disk_mib": 3072,
+    "snapshot_mib": 512,
+    "pids_max": 64
+  },
+  "envelope": {
+    "version": 1,
+    "policy": {
+      "version": 1,
+      "node": {
+        "memory_max_bytes": 268435456,
+        "swap_max_bytes": 0,
+        "transfer_slots": 1
+      },
+      "host": {
+        "system_reserve_bytes": 2147483648,
+        "helper_reserve_bytes": 268435456,
+        "node_reserve_bytes": 268435456,
+        "runtime_budget_bytes": 6442450944
+      }
+    },
+    "host_total_bytes": 17179869184,
+    "fleet": {
+      "uid_base": 200000,
+      "gid_base": 200000,
+      "vcpus": 2,
+      "memory_mib": 2048,
+      "disk_mib": 25280
+    },
+    "qualification_reserve": {
+      "vcpus": 1,
+      "memory_mib": 1024,
+      "disk_mib": 3584
+    },
+    "node_executable_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "cgroups": [
+      {
+        "path": "/",
+        "memory_max": "max",
+        "memory_swap_max": "max"
+      },
+      {
+        "path": "/system.slice",
+        "memory_max": "9126805504",
+        "memory_swap_max": "0"
+      },
+      {
+        "path": "/system.slice/shapebox-helper.service",
+        "memory_max": "6710886400",
+        "memory_swap_max": "0"
+      },
+      {
+        "path": "/system.slice/shapebox-helper.service/persistent",
+        "memory_max": "2147483648",
+        "memory_swap_max": "0"
+      },
+      {
+        "path": "/system.slice/shapebox-helper.service/smoke",
+        "memory_max": "1073741824",
+        "memory_swap_max": "0"
+      },
+      {
+        "path": "/system.slice/shapebox-helper.service/supervisor",
+        "memory_max": "268435456",
+        "memory_swap_max": "0"
+      },
+      {
+        "path": "/system.slice/shapebox-node.service",
+        "memory_max": "268435456",
+        "memory_swap_max": "0"
+      }
+    ]
+  },
+  "visible_cpus": 4,
+  "memory_available_bytes": 4294967296,
+  "xfs_available_bytes": 83886080000,
+  "xfs_free_inodes": 50000,
+  "xfs_total_inodes": 60000,
+  "other_growth_bytes": 4294967296,
+  "parent_available_bytes": 118111600640,
+  "parent_projected_free_bytes": 42949672960,
+  "root_bytes": 2147483648,
+  "data_bytes": 1073741824,
+  "firecracker_bytes": 12582912,
+  "jailer_bytes": 4194304,
+  "kernel_bytes": 25165824,
+  "initrd_bytes": 67108864
+}

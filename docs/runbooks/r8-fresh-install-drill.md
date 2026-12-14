@@ -1,6 +1,10 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
-Status: **drilled twice.** The first drill (10 and 11 December 2026,
+**13 December 2026** · [The fourth drill](../reports/r8-fresh-install-drill-2026-12-13.md)
+passed the R8 install through revocation on `eb20ab604`. The report also
+covers a separate post-resume snapshot failure outside the R8 steps.
+
+The first drill (10 and 11 December 2026,
 [report](../reports/r8-fresh-install-drill-2026-12-10.md)) was FAIL: the node steps failed on a
 product bug (P1), and the teardown tool refused twice (P2, P3). The second drill (11 December 2026,
 [report](../reports/r8-fresh-install-drill-2026-12-11.md)) ran this page on a release with the
@@ -541,8 +545,8 @@ ps -o user= -o group= -p "$(systemctl show -p MainPID --value shapebox-node.serv
 
 Expected:
 
-- the three units are `active` and `enabled`, each with a `Description=Shapebox …`
-  line (`shapebox-network.service` exists only with managed forwarding);
+- the helper and node units are `active` and `enabled`. With managed forwarding,
+  `shapebox-network.service` is `active` and [`static`](../../internal/serviceinstall/forwarding.go#L111). Each description starts with `Shapebox`;
 - `ControlGroup=/system.slice/shapebox-helper.service`, whose directory holds
   `supervisor`, `smoke` and `persistent`;
 - the helper socket and the node's credentials directory exist;
@@ -921,8 +925,9 @@ record stays listed: it is cordoned and not revoked, because teardown does not t
 the control plane (`cp_unverified`). It also stays `Ready` until its last heartbeat is
 2 minutes old (the `node_inventory` view). The old identity will not return, so revoke
 it with `shapebox user node-revoke --node OLD --confirm OLD --reason decommission`
-([nodes](../operator/nodes.md#revocation)). Expected: `204`, and the old node is listed
-`Revoked`. Not yet drilled. The helper's new qualification adds operation, receipt,
+([nodes](../operator/nodes.md#revocation)). The CLI prints `"revoked":true`. Confirm with `shapebox user nodes` that
+the old node is `Revoked` and the replacement remains `Ready`. Both states
+were observed on 13 December. The helper's new qualification adds operation, receipt,
 provenance and network records to the retained workspace, so the `diff` above
 holds only before the reinstall. Stop both units again before the control-plane
 removal. This reinstall row covers a workspace whose owners are

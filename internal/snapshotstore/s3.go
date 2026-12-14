@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
@@ -31,6 +33,9 @@ import (
 var (
 	ErrInvalid     = errors.New("invalid snapshot object-store configuration or request")
 	ErrUnavailable = errors.New("snapshot object store unavailable")
+	// ErrStorageFull records an explicit HTTP 507 on a write. It identifies
+	// the service response, not the device, quota or underlying cause.
+	ErrStorageFull = fmt.Errorf("%w: insufficient storage for write", ErrUnavailable)
 )
 
 // expectContinueTimeout bounds the wait for a provider's 100 Continue before
@@ -168,6 +173,12 @@ func (s *Store) request(ctx context.Context, key string) (int64, string, error) 
 	return objectLimit(key)
 }
 func cleanError(ctx context.Context, err error) error {
+	return cleanErrorFor(ctx, err, "")
+}
+
+// Only a matching S3 error can establish absence. A missing bucket or
+// a proxy 404 must never let collection treat a manifest as deleted.
+func cleanErrorFor(ctx context.Context, err error, missingCode string) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
@@ -180,8 +191,11 @@ func cleanError(ctx context.Context, err error) error {
 	var response *smithyhttp.ResponseError
 	if errors.As(err, &response) {
 		switch response.HTTPStatusCode() {
-		case 404:
-			return snapshotpublication.ErrNotFound
+		case http.StatusNotFound:
+			var api smithy.APIError
+			if missingCode != "" && errors.As(err, &api) && api.ErrorCode() == missingCode {
+				return snapshotpublication.ErrNotFound
+			}
 		case 409, 412:
 			return snapshotpublication.ErrConflict
 		}
@@ -198,6 +212,10 @@ func (s *Store) PutIfAbsent(ctx context.Context, key string, body io.Reader, siz
 	if e != nil {
 		return e
 	}
+	return s.putValidated(ctx, key, body, size, limit, want)
+}
+
+func (s *Store) putValidated(ctx context.Context, key string, body io.Reader, size, limit int64, want string) error {
 	if size <= 0 || size > limit || nilValue(body) {
 		return ErrInvalid
 	}
@@ -261,7 +279,14 @@ func (s *Store) PutIfAbsent(ctx context.Context, key string, body io.Reader, siz
 	}
 	_, e = s.api.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key), Body: seeker, ContentLength: aws.Int64(size), ChecksumSHA256: aws.String(base64.StdEncoding.EncodeToString(sum)), IfNoneMatch: aws.String("*"), ContentType: aws.String("application/octet-stream")})
 	if e != nil {
-		return cleanError(ctx, e)
+		clean := cleanError(ctx, e)
+		// Preserve cancellation and conflict precedence. A generic 500 or
+		// incomplete upload is not evidence that the store ran out of space.
+		var response *smithyhttp.ResponseError
+		if clean == ErrUnavailable && errors.As(e, &response) && response.HTTPStatusCode() == http.StatusInsufficientStorage {
+			return ErrStorageFull
+		}
+		return clean
 	}
 	return ctx.Err()
 }
@@ -271,12 +296,16 @@ func (s *Store) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	if e != nil {
 		return nil, e
 	}
+	return s.openValidated(ctx, key, limit)
+}
+
+func (s *Store) openValidated(ctx context.Context, key string, limit int64) (io.ReadCloser, error) {
 	out, e := s.api.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key)})
 	if e != nil {
 		if out != nil && out.Body != nil {
 			out.Body.Close()
 		}
-		return nil, cleanError(ctx, e)
+		return nil, cleanErrorFor(ctx, e, "NoSuchKey")
 	}
 	if out == nil || nilValue(out.Body) || out.ContentLength == nil || *out.ContentLength <= 0 || *out.ContentLength > limit {
 		if out != nil && out.Body != nil {
@@ -382,9 +411,14 @@ func (t boundedResponseTransport) RoundTrip(request *http.Request) (*http.Respon
 		return nil, ErrUnavailable
 	}
 	limit := maxControlResponseBytes
+	var bucketRoot string
 	if request.Method == http.MethodGet && response.StatusCode >= 200 && response.StatusCode < 300 {
 		switch {
 		case bucketConfigRequest(request):
+			bucketRoot = "ObjectLockConfiguration"
+			if request.URL.Query().Has("versioning") {
+				bucketRoot = "VersioningConfiguration"
+			}
 		case listingRequest(request):
 			limit = maxListingResponseLen
 		default:
@@ -398,6 +432,9 @@ func (t boundedResponseTransport) RoundTrip(request *http.Request) (*http.Respon
 		return nil, canceled
 	}
 	if readErr != nil || closeErr != nil || int64(len(raw)) > limit {
+		return nil, ErrUnavailable
+	}
+	if bucketRoot != "" && (response.StatusCode != http.StatusOK || !standardBucketResponse(raw, bucketRoot)) {
 		return nil, ErrUnavailable
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))

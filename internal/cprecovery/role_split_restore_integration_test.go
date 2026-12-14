@@ -73,6 +73,7 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
+	seedRetainedUpgrade(t, ctx, runtime)
 	recordEvents(t, ctx, runtime, 1, 3)
 	dir := privateDir(t)
 	src := installation(t, dir, "https://cp.split.test")
@@ -120,6 +121,21 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	if err = migrations.CheckRuntimeRole(ctx, tgtRuntimeDB, tgtRuntime); err != nil {
 		t.Fatal(err)
 	}
+	var retained bool
+	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT n.state='Revoked' AND h.sequence=1
+ AND h.head_sha256=sha256(u.canonical_entry) AND u.envelope=decode('00ff01','hex')
+ AND o.authorization_state='voided' AND o.receipt=decode('00ff02','hex')
+ FROM node_upgrade_heads h JOIN node_service_upgrades u USING(node_id,install_receipt_sha256,sequence)
+ JOIN node_upgrade_outcomes o USING(node_id,install_receipt_sha256,sequence)
+ JOIN nodes n ON n.id=h.node_id WHERE h.node_id=repeat('b',32)`).Scan(&retained); err != nil || !retained {
+		t.Fatal("restored issuer evidence or node fence", err)
+	}
+	for _, statement := range []string{"UPDATE node_service_upgrades SET envelope=envelope", "DELETE FROM node_upgrade_outcomes", "DELETE FROM node_upgrade_heads"} {
+		var denied *pgconn.PgError
+		if _, err := tgtRuntimeDB.ExecContext(ctx, statement); !errors.As(err, &denied) || denied.Code != "42501" {
+			t.Fatal("restored issuer permissions", statement, err)
+		}
+	}
 	receipt, err := LoadReceipt(target.cfg.RecoveryReceiptFile)
 	if err != nil || receipt.CheckConfig(target.cfg) != nil || receipt.CheckDatabase(ctx, tgtRuntimeDB) != nil {
 		t.Fatal("restored installation does not start as its runtime role", err)
@@ -166,4 +182,44 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 			t.Fatal("restore check", err, rc)
 		}
 	})
+}
+
+// Opaque synthetic evidence tests byte retention and permissions, never a
+// valid grant. Keep a voided completion across the fenced restore.
+func seedRetainedUpgrade(t *testing.T, ctx context.Context, runtime *sql.DB) {
+	t.Helper()
+	tx, err := runtime.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES(repeat('a',32),'issuer@example.test','unused',true)`,
+		`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after)
+ VALUES(repeat('b',32),'lab','serial',sha256('node'),now(),now()+interval '1 hour')`,
+		`INSERT INTO node_artifact_policies(id,issuer_user_id,request_key,pool,manifest,manifest_sha256)
+ VALUES(repeat('c',32),repeat('a',32),repeat('d',32),'lab','{}',repeat('e',64))`,
+		`INSERT INTO node_upgrade_heads(node_id,install_receipt_sha256,key_id,head_sha256)
+ VALUES(repeat('b',32),sha256('install'),sha256('key'),
+ sha256(convert_to('linux_node_service_upgrade_issuer/v1','UTF8')||decode('00','hex')||
+ convert_to(repeat('b',32)||encode(sha256('install'),'hex'),'UTF8')))`,
+		`INSERT INTO node_service_upgrades(node_id,install_receipt_sha256,sequence,grant_id,admin_id,
+ request_key_sha256,request_sha256,parent_sha256,canonical_entry,envelope,envelope_sha256,
+ generation_sha256,manifest_sha256,policy_id,issued_at,expires_at)
+ SELECT node_id,install_receipt_sha256,1,repeat('e',32),repeat('a',32),sha256('request'),sha256('inputs'),
+ head_sha256,'entry',decode('00ff01','hex'),sha256(decode('00ff01','hex')),sha256('generation'),
+ sha256('manifest'),repeat('c',32),now()-interval '10 minutes',now()+interval '10 minutes' FROM node_upgrade_heads`,
+		`INSERT INTO node_upgrade_outcomes(node_id,install_receipt_sha256,sequence)
+ SELECT node_id,install_receipt_sha256,1 FROM node_upgrade_heads`,
+		`UPDATE node_upgrade_heads SET sequence=1,canonical_bytes=5,head_sha256=sha256('entry'),last_issued_at=now()-interval '10 minutes'`,
+		`UPDATE node_upgrade_outcomes SET voided_at=now()-interval '5 minutes',void_reason='maintenance_changed'`,
+		`UPDATE node_upgrade_outcomes SET reported_at=now(),report_sha256=sha256(decode('00ff02','hex')),receipt=decode('00ff02','hex'),authorization_state='voided'`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 }

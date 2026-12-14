@@ -864,8 +864,8 @@ func TestRetireMachineSessionsRechecksDeletion(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = f.s.retireMachineSessions(f.ctx, f.first.MachineID); e != nil {
-		t.Fatal(e)
+	if changed, err := f.s.retireMachineSessions(f.ctx, f.first.MachineID); err != nil || changed {
+		t.Fatal("retired running machine", changed, err)
 	}
 	if f.count(t, `SELECT count(*) FROM terminal_sessions WHERE id=$1 AND `+terminalLive, id) != 1 {
 		t.Fatal("running machine record ended")

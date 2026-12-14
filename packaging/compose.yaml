@@ -22,6 +22,25 @@ services:
       - database-secret:/run/shapebox-init/database-secret
     restart: "no"
 
+  # Run explicitly with "compose run --rm renew-tls", then refresh local
+  # certificate trust and restart control-plane to load the new leaf.
+  renew-tls:
+    platform: ${SHAPEBOX_PLATFORM:?Set linux/amd64 or linux/arm64 to match the built image}
+    image: ${SHAPEBOX_CONTROL_PLANE_IMAGE:?Set the locally built or independently verified control-plane image}
+    profiles: [tools]
+    user: "61003:61003"
+    entrypoint: ["/usr/local/bin/dev-compose-init"]
+    command: ["--renew-tls"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    mem_limit: 128m
+    cpus: 1
+    volumes:
+      - config:/run/shapebox-init/config
+    restart: "no"
+
   postgres:
     image: ${SHAPEBOX_POSTGRES_IMAGE:?Set the reviewed PostgreSQL16 image pinned by digest}
     environment:

@@ -4,6 +4,8 @@ import json,os,re,select,subprocess,sys,time
 from pathlib import Path
 fd,name,token,receipt,docker,lifecycle=sys.argv[1:];fd=int(fd)
 def run(args):return subprocess.run([docker,*args],capture_output=True,text=True,timeout=10)
+def require(ok):
+ if not ok:raise ValueError('unconfirmed container identity or cleanup')
 def exact_error(result, message, inspect=False, codes=(1,)):
  allowed=('', '\n', '[]', '[]\n') if inspect else ('', '\n')
  return result.returncode in codes and result.stdout in allowed and result.stderr in (message,message+'\n')
@@ -13,12 +15,12 @@ def missing_container(result, inspect=False, subject=None, codes=(1,)):
 def absent_as(subject):
  r=run(['inspect','--type','container',subject])
  if missing_container(r,inspect=True,subject=subject):return True
- assert r.returncode==0
+ require(r.returncode==0)
  owned_id(r.stdout);return False
 def owned_id(raw):
  values=json.loads(raw)
- assert len(values)==1 and values[0]['Name']=='/'+name and values[0]['Config']['Labels']['agents-cloud.m3.executor']==token
- identity=values[0]['Id'];assert re.fullmatch('[0-9a-f]{64}',identity)
+ require(len(values)==1 and values[0]['Name']=='/'+name and values[0]['Config']['Labels']['agents-cloud.m3.executor']==token)
+ identity=values[0]['Id'];require(re.fullmatch('[0-9a-f]{64}',identity))
  return identity
 
 spec=json.loads(Path(lifecycle).read_bytes())
@@ -41,17 +43,19 @@ try:
  r=run(['inspect','--type','container',name])
  if r.returncode==0:
   identity=owned_id(r.stdout)
-  stage='remove';r=run(['rm','-f',name])
+  # Auto-removal can free the name for a different container between calls.
+  stage='remove';r=run(['rm','-f',identity])
   # --rm can win after inspection; only an explicit not-found result is benign.
   # Docker 29.x CLI exits 0 for a forced remove of a missing container, so that exact
   # diagnostic is not reported as our removal.
-  gone=missing_container(r,codes=(0,1));removed=r.returncode==0 and not gone
+  gone=missing_container(r,subject=identity,codes=(0,1))
+  removed=r.returncode==0 and not r.stderr and r.stdout in (identity,identity+'\n')
   # Pending removal names the inspected ID (older daemons) or the exact owned random
   # name (Docker 29.x); both are bound by owned_id above. Absence of both the name and
   # the inspected ID is verified below.
-  assert removed or gone or any(exact_error(r,'Error response from daemon: removal of container '+subject+' is already in progress') for subject in (identity,name))
+  require(removed or gone or any(exact_error(r,'Error response from daemon: removal of container '+subject+' is already in progress') for subject in (identity,name)))
  else:
-  assert missing_container(r,inspect=True)
+  require(missing_container(r,inspect=True))
  stage='verify_absence';until=time.monotonic()+5
  while True:
   absent=absent_as(name) and (identity is None or absent_as(identity))

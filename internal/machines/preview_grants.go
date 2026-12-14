@@ -43,12 +43,15 @@ func (s *Store) PreviewDiscovery(ctx context.Context, p auth.Principal, project,
 	}
 	g, e = s.signer.SignPreviewDiscoveryUntil(r.Discovery, now, until)
 	if e != nil {
-		return d, g, e
+		return d, executiongrant.Grant{}, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE preview_routes SET discovery_authorized_at=COALESCE(discovery_authorized_at,$2) WHERE id=$1`, id, now); e != nil {
-		return d, g, e
+		return d, executiongrant.Grant{}, e
 	}
-	return r.Discovery, g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return d, executiongrant.Grant{}, e
+	}
+	return r.Discovery, g, nil
 }
 
 // AuthorizePreviewRequest signs only a server-built exact attachment descriptor.
@@ -104,7 +107,7 @@ func (s *Store) AuthorizePreviewRequest(ctx context.Context, token, host string,
 		g, e = s.signer.SignPreviewRenew(guestpreview.Renew{Version: 1, Identity: q.Identity, ExpiresAt: q.ExpiresAt}, checkedNow)
 	}
 	if e != nil {
-		return g, e
+		return executiongrant.Grant{}, e
 	}
-	return g, tx.Commit()
+	return confirmedResult(g, tx.Commit())
 }

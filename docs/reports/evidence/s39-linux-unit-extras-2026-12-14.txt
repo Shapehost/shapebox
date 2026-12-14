@@ -1,0 +1,113 @@
+Disposable PostgreSQL, configuration and recovery
+4e575142c2b06f315d702c64c3f7bc6c4ce34c8d
+postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+NoNewPrivs:	1
+9f3a9b235a1079de102ff4daa26831b831db767227e9ca84599fc3f14e9658ae  /fixtures/control-plane
+9d31865421dd79b301341b2c89c3181cf7c450dc4914991223978713d4335875  /fixtures/cprecovery
+--- PASS: TestDatabaseWaitRealConfigurationFaults (0.01s)
+--- PASS: TestBackupFailsWhenArtifactsDoNotReadBack (0.85s)
+--- PASS: TestBackupRefusesOversizedArtifactsBeforeDump (0.33s)
+--- PASS: TestScheduledBackupKeyIdentityCheck (2.61s)
+--- PASS: TestClientMajorPreflight (1.15s)
+--- PASS: TestManagedRoleRestore (5.52s)
+--- PASS: TestManagedRolePublicSchemaVariants (6.04s)
+--- PASS: TestRoleSplitBackupRestoreRoundTrip (1.55s)
+--- PASS: TestScheduledBackupCycle (3.75s)
+--- PASS: TestDropScratchRequiresNameAndOID (0.36s)
+server stopped
+
+Installer staging and plan comparison
+4e575142c2b06f315d702c64c3f7bc6c4ce34c8d
+Python 3.12.16
+Linux 6.8.0-100-generic aarch64 GNU/Linux
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+NoNewPrivs:	1
+8a8468bb47c62ec10372c3e924b378c11259f3d39e80918ea6457c951581254b  /fixtures/release-plan-review
+443d20a10514d933a3f044d91f6b0a4c2a631cda7aa910cd034ed5b9305d6e1c  /fixtures/serviceinstall
+8a8468bb47c62ec10372c3e924b378c11259f3d39e80918ea6457c951581254b  /root/release-plan-review
+--- PASS: TestPendingRegistrationPythonStaging (0.30s)
+--- PASS: TestReleaseNPlanReview (0.50s)
+--- PASS: TestReleaseNServices (0.15s)
+
+Record, generated archives, purge, account lifecycle
+4e575142c2b06f315d702c64c3f7bc6c4ce34c8d
+Linux 6.8.0-100-generic aarch64 GNU/Linux
+CapEff:	00000000a80425fb
+CapBnd:	00000000a80425fb
+NoNewPrivs:	1
+fb46216f15f730a2f313d443270f788955f569ce2001f69827e92963f606a8f1  /fixtures/d03teardown
+e7a5809a9e2acd21c1d5619dd4d4caada7c4afe7d9681009d0731f313845e114  /fixtures/lab-storage-contract
+fda03c9c3b4c8426173c83fb7174a233d91de88c98391e5e0e3221f8fbd15027  /fixtures/m3purge
+f99de109bd3f39f8268276f367bcca0bcb5fb8c606f921c3d081dc7c26bffaa2  /fixtures/m3teardown
+493b738eec23dc53cdd9a75599772b5498e265032fc127ed96eac2ecb0ff9746  /fixtures/m5purge
+--- PASS: TestCompressedProtectedRecordReplayAndFailClosed (1.91s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/altered-key (0.62s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/partial (0.00s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/symlink (0.00s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/hardlink (0.00s)
+    --- PASS: TestCompressedProtectedRecordReplayAndFailClosed/public-mode (0.00s)
+m3teardown: tests for installation m3-20261118
+--- PASS: TestExportAppliedArchiveForPurge (0.05s)
+--- PASS: TestExportM5ArchivesForPurge (0.34s)
+    --- PASS: TestExportM5ArchivesForPurge/success (0.06s)
+    --- PASS: TestExportM5ArchivesForPurge/abandon (0.08s)
+    --- PASS: TestExportM5ArchivesForPurge/abandon-w5-dead (0.08s)
+    --- PASS: TestExportM5ArchivesForPurge/cold-loss (0.04s)
+    --- PASS: TestExportM5ArchivesForPurge/abandon-w5ppp (0.09s)
+m3teardown: tests for installation m3-20261119
+--- PASS: TestExportAppliedArchiveForPurge (0.03s)
+--- PASS: TestExportM5ArchivesForPurge (0.00s)
+    --- SKIP: TestExportM5ArchivesForPurge/success (0.00s)
+    --- SKIP: TestExportM5ArchivesForPurge/abandon (0.00s)
+    --- SKIP: TestExportM5ArchivesForPurge/abandon-w5-dead (0.00s)
+    --- SKIP: TestExportM5ArchivesForPurge/cold-loss (0.00s)
+    --- SKIP: TestExportM5ArchivesForPurge/abandon-w5ppp (0.00s)
+--- PASS: TestEndToEndOnARealTeardownArchive (0.02s)
+--- PASS: TestEndToEndOnRealR4Archives (0.25s)
+    --- PASS: TestEndToEndOnRealR4Archives/success (0.04s)
+    --- PASS: TestEndToEndOnRealR4Archives/abandon (0.05s)
+    --- PASS: TestEndToEndOnRealR4Archives/abandon-w5-dead (0.06s)
+    --- PASS: TestEndToEndOnRealR4Archives/cold-loss (0.02s)
+    --- PASS: TestEndToEndOnRealR4Archives/abandon-w5ppp (0.07s)
+--- PASS: TestRealAccountRemoval (0.05s)
+
+M3 account and device checks, both profiles
+4e575142c2b06f315d702c64c3f7bc6c4ce34c8d
+f99de109bd3f39f8268276f367bcca0bcb5fb8c606f921c3d081dc7c26bffaa2  /fixture
+m3teardown: tests for installation m3-20261118
+--- PASS: TestRealAccountRemoval (0.06s)
+--- PASS: TestSpecialsIdle (0.00s)
+    --- PASS: TestSpecialsIdle/device_held_open (0.00s)
+    --- PASS: TestSpecialsIdle/process_working_in_the_jail (0.00s)
+    --- PASS: TestSpecialsIdle/live_listener (0.00s)
+    --- PASS: TestSpecialsIdle/bound_datagram_socket (0.00s)
+    --- PASS: TestSpecialsIdle/socket_replaced_by_another_inode (0.00s)
+--- PASS: TestM5W3ppAbandonLiveHolderProbe (0.01s)
+m3teardown: tests for installation m3-20261119
+--- PASS: TestRealAccountRemoval (0.06s)
+--- PASS: TestSpecialsIdle (0.00s)
+    --- PASS: TestSpecialsIdle/device_held_open (0.00s)
+    --- PASS: TestSpecialsIdle/process_working_in_the_jail (0.00s)
+    --- PASS: TestSpecialsIdle/live_listener (0.00s)
+    --- PASS: TestSpecialsIdle/bound_datagram_socket (0.00s)
+    --- PASS: TestSpecialsIdle/socket_replaced_by_another_inode (0.00s)
+--- PASS: TestM5W3ppAbandonLiveHolderProbe (0.01s)
+m3teardown: tests for installation m3-20261118
+--- PASS: TestM5W3ppAbandonPlanRefusesMutations (0.01s)
+    --- PASS: TestM5W3ppAbandonPlanRefusesMutations/a_jail_device_held_by_another_process (0.01s)
+m3teardown: tests for installation m3-20261119
+--- PASS: TestM5W3ppAbandonPlanRefusesMutations (0.01s)
+    --- PASS: TestM5W3ppAbandonPlanRefusesMutations/a_jail_device_held_by_another_process (0.01s)
+
+Observer child execution under UID and GID 61002
+4e575142c2b06f315d702c64c3f7bc6c4ce34c8d
+CapEff:	00000000000000c0
+CapBnd:	00000000000000c0
+NoNewPrivs:	1
+f268b48655636b035141633c9cbbe0dfa50bcd509b93def91d6e9b517797bb73  /fixtures/observer
+=== RUN   TestDroppedChildExecutesOwnedPublicBinary
+--- PASS: TestDroppedChildExecutesOwnedPublicBinary (0.01s)
+PASS

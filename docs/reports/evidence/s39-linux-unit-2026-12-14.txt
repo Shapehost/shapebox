@@ -1,0 +1,315 @@
+4e575142c2b06f315d702c64c3f7bc6c4ce34c8d
+go version go1.27.3 linux/arm64
+Linux 6.8.0-100-generic aarch64 GNU/Linux
+CapEff:	00000000a80425fb
+CapBnd:	00000000a80425fb
+NoNewPrivs:	1
+unit packages=155
+
+Package outcomes with top-level test invocation counts
+package result pass skip fail
+cmd/android-acceptance pass 7 0 0
+cmd/control-plane pass 65 1 0
+cmd/control-plane-recovery pass 6 0 0
+cmd/dev-compose-init skip 0 0 0
+cmd/guest-agent skip 0 0 0
+cmd/guest-bootstrap skip 0 0 0
+cmd/lab-create-kill skip 0 0 0
+cmd/lab-d03-teardown pass 3 0 0
+cmd/lab-guest-probe pass 1 0 0
+cmd/lab-m3-purge pass 3 0 0
+cmd/lab-m3-teardown pass 4 0 0
+cmd/lab-m5-purge pass 4 0 0
+cmd/lab-m5-teardown pass 9 1 0
+cmd/lab-network-endpoint skip 0 0 0
+cmd/lab-network-gate-symbol skip 0 0 0
+cmd/lab-network-io skip 0 0 0
+cmd/lab-publication-cancel-cleanup pass 3 0 0
+cmd/lab-publication-observe pass 2 0 0
+cmd/lab-publication-verify skip 0 0 0
+cmd/lab-resilience-drill pass 1 0 0
+cmd/lab-runtime pass 2 0 0
+cmd/lab-storage-contract pass 2 1 0
+cmd/node-agent pass 49 0 0
+cmd/reboot-inventory-inspect pass 4 0 0
+cmd/release-build pass 1 0 0
+cmd/shapebox pass 82 0 0
+cmd/soak-harness pass 5 0 0
+internal/allowretryfixture skip 0 0 0
+internal/androidacceptance pass 35 0 0
+internal/androiddisplay pass 4 0 0
+internal/androidops pass 26 0 0
+internal/androidorientation pass 5 0 0
+internal/androidruntime pass 19 0 0
+internal/androidtext pass 4 0 0
+internal/audit pass 23 0 0
+internal/auth pass 4 0 0
+internal/authpolicy pass 6 0 0
+internal/bootstrapfile pass 2 0 0
+internal/config pass 24 0 0
+internal/cprecovery pass 84 9 0
+internal/createkill pass 34 0 0
+internal/d03teardown pass 23 1 0
+internal/desktoprelay pass 22 0 0
+internal/desktoprfb pass 22 0 0
+internal/devcompose pass 8 0 0
+internal/diagnostics pass 4 0 0
+internal/docscheck pass 44 0 0
+internal/enrollment pass 2 0 0
+internal/execidentity pass 1 0 0
+internal/executiongrant pass 39 0 0
+internal/faultnet pass 2 0 0
+internal/filestreamrelay pass 18 0 0
+internal/fsidentity pass 1 0 0
+internal/guestbootstrap pass 5 0 0
+internal/guestdesktop pass 4 0 0
+internal/guestdesktopbridge pass 17 0 0
+internal/guestexec pass 12 0 0
+internal/guestexecjob pass 5 0 0
+internal/guestfile pass 8 0 0
+internal/guestfilestream pass 89 0 0
+internal/guestfilestreambridge pass 8 0 0
+internal/guestfilestreamidentity pass 4 0 0
+internal/guestpreview pass 2 0 0
+internal/guestpreviewbridge pass 19 0 0
+internal/guestprobe pass 12 0 0
+internal/guestprotocol pass 99 10 0
+internal/guestpty pass 7 0 0
+internal/hostpath pass 10 1 0
+internal/hostpath/hostpathtest skip 0 0 0
+internal/hoststack pass 6 0 0
+internal/httpapi pass 108 0 0
+internal/idleexit pass 6 0 0
+internal/installer pass 28 1 0
+internal/labnetwork pass 21 0 0
+internal/legacylayout pass 7 0 0
+internal/localhelper pass 228 1 0
+internal/m3purge pass 25 1 0
+internal/m3teardown pass 398 14 0
+internal/m5purge pass 61 1 0
+internal/machines pass 73 0 0
+internal/metrics pass 21 0 0
+internal/metrics/rulecheck pass 8 0 0
+internal/networkprofile pass 2 0 0
+internal/nodepki pass 17 0 0
+internal/noderelay pass 2 0 0
+internal/noderelaytest skip 0 0 0
+internal/nodeteardown pass 86 0 0
+internal/oidclogin pass 3 0 0
+internal/operations pass 6 0 0
+internal/previewgateway pass 48 0 0
+internal/previeworigin pass 6 0 0
+internal/previewrelay pass 30 0 0
+internal/publicationconfig pass 8 0 0
+internal/ratelimit pass 7 0 0
+internal/release pass 46 2 0
+internal/releasebuild pass 28 0 0
+internal/resiliencedrill pass 7 0 0
+internal/resourcepolicy pass 6 0 0
+internal/revs3frozen skip 0 0 0
+internal/rolesplittest skip 0 0 0
+internal/runtimeartifacts skip 0 0 0
+internal/runtimeprofile pass 3 0 0
+internal/securityepoch pass 5 0 0
+internal/servicecredentials pass 2 1 0
+internal/serviceinstall pass 187 18 0
+internal/sharedlimit pass 4 0 0
+internal/snapshotexport pass 29 1 0
+internal/snapshotpublication pass 46 0 0
+internal/snapshotstore pass 47 0 0
+internal/soak pass 80 0 0
+internal/streamdriver pass 30 0 0
+internal/streamlimit pass 5 0 0
+internal/teardownproof pass 3 0 0
+internal/teardownproof/assignmenttest skip 0 0 0
+internal/telemetry pass 17 0 0
+internal/terminalrelay pass 43 0 0
+internal/transitiontest pass 6 0 0
+internal/transitiontest/admissiontest skip 0 0 0
+internal/upgradeevents skip 0 0 0
+internal/upgradegrant pass 1 0 0
+internal/userclient pass 89 0 0
+internal/vmm/firecracker pass 13 0 0
+migrations pass 2 0 0
+scripts/lab/capacity-latency pass 4 0 0
+scripts/lab/checkpointackbarrier pass 6 0 0
+scripts/lab/d03-cp-observe pass 7 0 0
+scripts/lab/failed-network-terminal pass 2 0 0
+scripts/lab/faultclient pass 6 0 0
+scripts/lab/file-stream-fault-client pass 3 0 0
+scripts/lab/file-stream-integrity-client pass 1 0 0
+scripts/lab/file-stream-replay-client pass 2 0 0
+scripts/lab/file-stream-retention-observer pass 1 1 0
+scripts/lab/idle-terminal-client pass 3 0 0
+scripts/lab/interaction-latency-client pass 11 0 0
+scripts/lab/labidentity pass 1 0 0
+scripts/lab/lw2-stream-fault-client pass 19 0 0
+scripts/lab/lw9review pass 6 0 0
+scripts/lab/m1review pass 8 0 0
+scripts/lab/minimal-capacity pass 7 0 0
+scripts/lab/p1bridgeharness pass 1 0 0
+scripts/lab/preview-helper-client pass 3 0 0
+scripts/lab/preview-hostile-client pass 4 0 0
+scripts/lab/preview-hostile-fixture skip 0 0 0
+scripts/lab/preview-http-fixture pass 5 0 0
+scripts/lab/previewhostile skip 0 0 0
+scripts/lab/qualification-provenance-observer pass 3 0 0
+scripts/lab/rebootrequest pass 3 0 0
+scripts/lab/release-plan-review skip 0 0 0
+scripts/lab/sec28-multi-cp-probe skip 0 0 0
+scripts/lab/stream-close-client pass 15 0 0
+scripts/lab/teardown-baseline skip 0 0 0
+scripts/lab/terminal-relay-client pass 7 0 0
+scripts/lab/terminal-stress-client pass 5 0 0
+scripts/lab/warm-file-client pass 9 0 0
+tools/rotation-journal-fixture skip 0 0 0
+
+Skipped tests and subtests
+cmd/control-plane TestDatabaseWaitRealConfigurationFaults
+cmd/lab-m5-teardown TestPlanRefusesPendingValues
+cmd/lab-storage-contract TestCompressedProtectedRecordReplayAndFailClosed
+internal/cprecovery TestBackupFailsWhenArtifactsDoNotReadBack
+internal/cprecovery TestBackupRefusesOversizedArtifactsBeforeDump
+internal/cprecovery TestScheduledBackupKeyIdentityCheck
+internal/cprecovery TestClientMajorPreflight
+internal/cprecovery TestManagedRoleRestore
+internal/cprecovery TestManagedRolePublicSchemaVariants
+internal/cprecovery TestRoleSplitBackupRestoreRoundTrip
+internal/cprecovery TestScheduledBackupCycle
+internal/cprecovery TestDropScratchRequiresNameAndOID
+internal/d03teardown TestRealAccountRemoval
+internal/guestprotocol TestNetworkRebindRealNamespace
+internal/guestprotocol TestPTYCloseKillsDescendantsThatEscapedProcessGroupAndSession
+internal/guestprotocol TestPTYNaturalExitKillsEscapedDescendants
+internal/guestprotocol TestPTYCloseLeavesOtherSessionsAndTheAgent
+internal/guestprotocol TestPTYScopeKillAloneReachesEscapedDaemon
+internal/guestprotocol TestPTYFreezeFallbackKillsEscapedDescendants
+internal/guestprotocol TestPTYManagerSweepsScopesOfEarlierAgent
+internal/guestprotocol TestPTYRestartAfterAgentCrashKillsOrphanedScope
+internal/guestprotocol TestPTYCrashingAgentHelper
+internal/guestprotocol TestPTYScopeDrainReportsLiveScopeAndFreezeThaws
+internal/hostpath TestHostPathInventoryDump
+internal/installer TestDataIdentityOnRealFilesystems
+internal/localhelper TestHelperNotifyChildProcess
+internal/m3purge TestEndToEndOnARealTeardownArchive
+internal/m3purge TestTamperingBeforePlanRefuses/retained_anchor_changed
+internal/m3purge TestTamperingBeforePlanRefuses/teardown_state_gained_a_file
+internal/m3teardown TestRealAccountRemoval
+internal/m3teardown TestSpecialsIdle
+internal/m3teardown TestM5W3ppAbandonPlanRefusesMutations/a_jail_device_held_by_another_process
+internal/m3teardown TestM5W3ppAbandonLiveHolderProbe
+internal/m3teardown TestColdAttachOnTheKernel
+internal/m3teardown TestR4DrainsPassOnPublishedREVS5Store
+internal/m3teardown TestM5W2pRecordedValuesCatchMutations/M5.FaultSettled
+internal/m3teardown TestM5W2pppRecordedValuesCatchMutations/M5.FaultSettled
+internal/m3teardown TestM5W2ppppRecordedValuesCatchMutations/M5.FaultSettled
+internal/m3teardown TestM5W2ppppRecordedValuesCatchMutations/M5.Transition
+internal/m3teardown TestExportAppliedArchiveForPurge
+internal/m3teardown TestExportM5ArchivesForPurge
+internal/m3teardown TestRealAccountRemoval
+internal/m3teardown TestSpecialsIdle
+internal/m3teardown TestM5W3ppAbandonPlanRefusesMutations/a_jail_device_held_by_another_process
+internal/m3teardown TestM5W3ppAbandonLiveHolderProbe
+internal/m3teardown TestColdAttachOnTheKernel
+internal/m3teardown TestR4DrainsPassOnPublishedREVS5Store
+internal/m3teardown TestM5W2pRecordedValuesCatchMutations/M5.FaultSettled
+internal/m3teardown TestM5W2pppRecordedValuesCatchMutations/M5.FaultSettled
+internal/m3teardown TestM5W2ppppRecordedValuesCatchMutations/M5.Transition
+internal/m3teardown TestM5W2ppppRecordedValuesCatchMutations/M5.FaultSettled
+internal/m3teardown TestExportAppliedArchiveForPurge
+internal/m3teardown TestExportM5ArchivesForPurge
+internal/m5purge TestEndToEndOnRealR4Archives
+internal/m5purge TestTamperingBeforePlanRefuses/abandon/lab_secret_replaced_by_an_equal_copy
+internal/m5purge TestTamperingBeforePlanRefuses/abandon/retained_anchor_changed
+internal/m5purge TestTamperingBeforePlanRefuses/abandon/retained_anchor_touched_(chmod)
+internal/m5purge TestTamperingBeforePlanRefuses/abandon/new_retained_anchor
+internal/m5purge TestTamperingBeforePlanRefuses/abandon/teardown_state_gained_a_file
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5/lab_secret_replaced_by_an_equal_copy
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5/retained_anchor_changed
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5/retained_anchor_touched_(chmod)
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5/new_retained_anchor
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5/teardown_state_gained_a_file
+internal/m5purge TestTamperingBeforePlanRefuses/success/lab_secret_replaced_by_an_equal_copy
+internal/m5purge TestTamperingBeforePlanRefuses/success/retained_anchor_changed
+internal/m5purge TestTamperingBeforePlanRefuses/success/retained_anchor_touched_(chmod)
+internal/m5purge TestTamperingBeforePlanRefuses/success/new_retained_anchor
+internal/m5purge TestTamperingBeforePlanRefuses/success/teardown_state_gained_a_file
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_secret_rewritten_in_place
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_secret_replaced_by_a_symlink
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_secret_hardlinked
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_secret_replaced_by_an_equal_copy
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_secret_mode_widened
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_secret_deleted_by_someone_else
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_secret_owner_changed
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/unexpected_file_in_the_lab_copy
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_evidence_changed
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_evidence_removed
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_directory_mode_changed
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/retained_anchor_changed
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/retained_anchor_touched_(chmod)
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/new_retained_anchor
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/teardown_settled_record_changed
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/teardown_state_gained_a_file
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/lab_secret_held_open
+internal/m5purge TestTamperingBeforePlanRefuses/cold-loss/mount_under_the_lab_copy
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5ppp/lab_secret_replaced_by_an_equal_copy
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5ppp/retained_anchor_changed
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5ppp/retained_anchor_touched_(chmod)
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5ppp/new_retained_anchor
+internal/m5purge TestTamperingBeforePlanRefuses/abandon-w5ppp/teardown_state_gained_a_file
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_secret_rewritten_in_place
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_secret_replaced_by_a_symlink
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_secret_hardlinked
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_secret_replaced_by_an_equal_copy
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_secret_mode_widened
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_secret_deleted_by_someone_else
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_secret_owner_changed
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/unexpected_file_in_the_lab_copy
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_evidence_changed
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_evidence_removed
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_directory_mode_changed
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/teardown_settled_record_changed
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/lab_secret_held_open
+internal/m5purge TestTamperingBetweenPlanAndApplyRefuses/cold-loss/mount_under_the_lab_copy
+internal/release TestExtractCrashHelper
+internal/release TestExtractFsizeHelper
+internal/servicecredentials TestCredentialReadOnlyMount
+internal/serviceinstall TestOrdinaryCleanupDrainFixture
+internal/serviceinstall TestForwardingExceptHeldOnTheKernel
+internal/serviceinstall TestSettledSuspendDrainFixture
+internal/serviceinstall TestTwoOwnerDrainFixture
+internal/serviceinstall TestPublishedTransitionDrainFixture
+internal/serviceinstall TestPendingRegistrationPythonStaging
+internal/serviceinstall TestReleaseNPlanReview
+internal/serviceinstall TestReleaseNServices
+internal/serviceinstall TestRetirementPolicyInstallerNoWiderThanHelper
+internal/serviceinstall TestRetirementPolicyApplyReadBackOnHost
+internal/serviceinstall TestRetirementPolicyReplayOnHost
+internal/serviceinstall TestRetirementPolicyLegacyReplayOnHost
+internal/serviceinstall TestINS42Openat2Probe
+internal/serviceinstall TestShippedUnitSandboxesAllowOpenat2
+internal/serviceinstall TestNodeUnitsForbidExecOfWrittenFiles
+internal/serviceinstall TestNodeUnitsRunTheAgentExecStart
+internal/serviceinstall TestNodeUnitRunIsReadOnly
+internal/serviceinstall TestPackagedUnitsRunIsReadOnly
+internal/snapshotexport TestCompressedMemoryMeasurement
+scripts/lab/file-stream-retention-observer TestDroppedChildExecutesOwnedPublicBinary
+
+End-of-run storage and memory events
+End of unit selection, status 0
+=== RUN   TestHostPathInventoryDump
+--- PASS: TestHostPathInventoryDump (10.15s)
+PASS
+ok  	github.com/shapehost/shapebox/internal/hostpath	10.186s
+912 /tmp/inventory
+b852ee6562063ad3f07b069976f64119c26c8d8de94e3fa96ba69489be8a5959  /tmp/inventory
+Filesystem      Size  Used Avail Use% Mounted on
+tmpfs           1.6G  312K  1.6G   1% /tmp
+tmpfs           512M   60K  512M   1% /root
+/dev/vdb1        79G   36G   43G  46% /gocache
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0

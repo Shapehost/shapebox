@@ -164,7 +164,7 @@ func (p CollectionProgress) Follows(old CollectionProgress) bool {
 			}
 			return w.ManifestsApplied == 0 && !w.MarksComplete
 		}
-		if w.ManifestsApplied < o.ManifestsApplied || (o.MarksComplete && (!w.MarksComplete || w.Marked != o.Marked)) {
+		if w.ManifestsApplied < o.ManifestsApplied || (o.MarksComplete && (!w.MarksComplete || w.Marked != o.Marked || w.ManifestsApplied != o.ManifestsApplied)) {
 			return false
 		}
 		for i := range oldMarks {

@@ -25,7 +25,7 @@ LW9 drivers" section (`scripts/lab/test_lw9_lab02_pins.py`). Each payload:
 | --- | --- | --- | --- |
 | `lw9-store.sh` | lab02 (QGA) | `MODE=observe` read-only; `MODE=tamper`/`repair` **mutating**, one object | listings for A2–A4 and A6–A8; the A6 tamper and its repair |
 | `lw9-upload-kill.sh` | lab02 (QGA) | **mutating**, one `SIGKILL` | A7 |
-| `lw9_restore_race.py` | the Mac | control-plane calls through `vmctl user` | A8 |
+| `lw9_restore_race.py` | the Mac | control-plane calls through `shapebox user`, receipt version 2 | A8 |
 | `lw9-store-partition.sh` | lab02 (QGA) | **mutating**, one owned `inet agents_cloud_drill` table; `MODE=remove` lifts it | A8b (prerequisite F-6) |
 
 `lw9-store-partition.sh` (F-6) differs from the other payloads in three

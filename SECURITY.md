@@ -30,7 +30,7 @@ Tenant-visible limitations that are accepted for the beta are listed in [limitat
 
 ## Supported versions and fixes
 
-See [docs/supported-versions.md](docs/supported-versions.md). The support window and backport policy are an open owner decision. No release has been published as production-supported yet.
+Only the latest beta release receives fixes, including security fixes. Earlier beta releases receive no backports. Planned withdrawal of support for a Linux host or Firecracker version gets 30 days’ notice. Urgent security changes get immediate notice. The [beta policy](docs/supported-versions.md) covers one tested host distribution and kernel pair. The exact kernel remains unselected, and no production-supported release has been published.
 
 ## Release trust caveat
 

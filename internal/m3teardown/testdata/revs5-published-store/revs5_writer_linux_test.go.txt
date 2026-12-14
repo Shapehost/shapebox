@@ -3,7 +3,7 @@
 // This file is not part of this module's build: it lives in testdata. It is
 // copied into internal/hostruntime of a `git archive 209328d6` tree (REV_S5,
 // the helper lab02 runs) by write-store.sh beside it, so the store it writes
-// is written by REV_S5's own code. TestR4DrainsPassOnPublishedREVS5Store
+// is written by REV_S5's own code. TestR4DrainsOnPublishedStores
 // (internal/m3teardown) then runs this revision's r4 and vmctl drains over it.
 
 package hostruntime

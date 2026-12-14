@@ -238,7 +238,7 @@ func errorClasses(e error) string {
 	for _, c := range []struct {
 		name string
 		err  error
-	}{{"ErrUnavailable", ErrUnavailable}, {"ErrNotFound", snapshotpublication.ErrNotFound}, {"ErrConflict", snapshotpublication.ErrConflict}, {"ErrInvalid", snapshotpublication.ErrInvalid}, {"ErrRetained", snapshotpublication.ErrRetained}, {"deadline", context.DeadlineExceeded}} {
+	}{{"ErrStorageFull", ErrStorageFull}, {"ErrUnavailable", ErrUnavailable}, {"ErrNotFound", snapshotpublication.ErrNotFound}, {"ErrConflict", snapshotpublication.ErrConflict}, {"ErrInvalid", snapshotpublication.ErrInvalid}, {"ErrRetained", snapshotpublication.ErrRetained}, {"deadline", context.DeadlineExceeded}} {
 		if errors.Is(e, c.err) {
 			classes = append(classes, c.name)
 		}

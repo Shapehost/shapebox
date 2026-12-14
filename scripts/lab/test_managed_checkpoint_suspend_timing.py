@@ -77,7 +77,7 @@ class HelperSuspendTimingTests(unittest.TestCase):
 
     def test_reads_only_the_helper_unit_since_the_cycle(self):
         result, calls = self.read([event()])
-        self.assertEqual(calls[0][0], ['journalctl', '-u', 'agents-cloud-helper.service', '-o', 'cat', '--no-pager', '-q', '--since', '@1700000000'])
+        self.assertEqual(calls[0][0], ['journalctl', '-u', 'shapebox-helper.service', '-o', 'cat', '--no-pager', '-q', '--since', '@1700000000'])
         self.assertEqual(calls[0][1], dict(capture_output=True, timeout=30))
         self.assertEqual(result, dict(available=True, operation_id=OP, command_sha256=SHA, total_ms=4200, stages_ms=json.loads(event().split(' ', 2)[2])['stages_ms'],
                                       snapshot_create_ms=3100, failed_events=0, grant_budget_ms=29980, grant_headroom_ms=25780))

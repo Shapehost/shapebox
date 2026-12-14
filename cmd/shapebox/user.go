@@ -61,14 +61,14 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) > 0 && operatorCommand(args[0]) {
 		return userOnboardingCommand(args, input, out)
 	}
-	if len(args) > 0 && (args[0] == "recovery-root-register" || args[0] == "reboot-retire" || args[0] == "reboot-collect" || args[0] == "reboot-collect-repair") {
+	if len(args) > 0 && (args[0] == "recovery-root-register" || args[0] == "reboot-retire" || args[0] == "reboot-collect" || args[0] == "reboot-collect-repair" || args[0] == "reboot-collect-status") {
 		return userRebootCommand(args, out)
 	}
 	if len(args) > 0 && args[0] == "certificate-recovery-ticket" {
 		return userCertificateRecoveryCommand(args, out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: shapebox user checkpoint-transition-policy-approve|checkpoint-transition-policy-revoke|checkpoint-transition-prepare|checkpoint-resume-dispose|checkpoint-resume-disposal|checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|user-disable|project-create|member-set|member-remove|nodes|node-maintenance-plan|node-maintenance-set|node-revoke|node-ca-rotation|publication-holder|artifact-policies|enrollment-ticket|enrollment-ticket-cancel|certificate-recovery-ticket|certificate-recovery-cancel|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-suspend-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|exec-job-start|exec-job-status|exec-job-cancel|exec-job-wait|file-upload|file-download|file-transfer|file-cancel|android-install|android-operation|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort|publication-delete|publication-delete-revoke|publication-retention|publication-collection-reassign [flags]")
+		return errors.New("usage: shapebox user recovery-root-register|reboot-retire|reboot-collect|reboot-collect-repair|reboot-collect-status|checkpoint-transition-policy-approve|checkpoint-transition-policy-revoke|checkpoint-transition-prepare|checkpoint-resume-dispose|checkpoint-resume-disposal|checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|user-disable|project-create|member-set|member-remove|nodes|node-maintenance-plan|node-maintenance-set|node-revoke|node-ca-rotation|publication-holder|artifact-policies|enrollment-ticket|enrollment-ticket-cancel|certificate-recovery-ticket|certificate-recovery-cancel|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-suspend-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|exec-job-start|exec-job-status|exec-job-cancel|exec-job-wait|file-upload|file-download|file-transfer|file-cancel|android-install|android-operation|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort|publication-delete|publication-delete-revoke|publication-retention|publication-collection-reassign [flags]")
 	}
 	action := args[0]
 	if action == "activity" || action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {
@@ -182,15 +182,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	print := func(data json.RawMessage) error {
-		var formatted any
-		if json.Unmarshal(data, &formatted) != nil {
-			return errors.New("invalid API result")
-		}
-		encoder := json.NewEncoder(out)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(formatted)
-	}
+	print := func(data json.RawMessage) error { return printUserResult(out, data) }
 	switch action {
 	case "exec":
 		if file, ok := input.(*os.File); ok {
@@ -387,4 +379,17 @@ func readBoundedInput(ctx context.Context, input io.Reader, limit int64) ([]byte
 		}
 		return nil, ctx.Err()
 	}
+}
+
+func printUserResult(out io.Writer, data json.RawMessage) error {
+	var formatted any
+	// Keep 64-bit identifiers exact when formatting API replies for reuse.
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if decoder.Decode(&formatted) != nil || decoder.Decode(new(any)) != io.EOF {
+		return errors.New("invalid API result")
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(formatted)
 }

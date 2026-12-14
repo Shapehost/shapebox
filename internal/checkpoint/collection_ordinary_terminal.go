@@ -158,6 +158,9 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 		if !storeID.MatchString(id) || !storeHash.MatchString(pin) || !authority.Valid() || authority.TerminalAt.After(time.Now().UTC()) {
 			return ErrInvalid
 		}
+		if err := requireNoExportHold(root, id); err != nil {
+			return err
+		}
 		if e := ordinaryPublicationNames(root, id, authority); e != nil {
 			return e
 		}

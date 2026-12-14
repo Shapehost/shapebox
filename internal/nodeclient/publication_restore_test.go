@@ -338,12 +338,32 @@ func TestPublicationRestoreWorkerDoesNotHoldClientMutexAndJoinsCancellation(t *t
 	if closed.Load() {
 		t.Fatal("backend closed while read active")
 	}
+	// A canceled restore still owns the slot until the read returns and
+	// its backend closes. An idle collector may time out in that window.
+	collector := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{}}
+	settings := publicationBackendSettings{Role: machines.PublicationRoleCollector, Open: func(context.Context) (snapshotpublication.Backend, func(), error) {
+		if !closed.Load() {
+			t.Error("collector overlapped restore cleanup")
+		}
+		return collector, func() {}, nil
+	}}
+	wait, stop := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	waitErr := c.sweepPublicationMultipart(wait, settings)
+	stop()
 	close(blocked.leave)
 	if err := <-done; err == nil {
 		t.Fatal("cancellation ignored")
 	}
 	if !closed.Load() {
 		t.Fatal("backend not closed")
+	}
+	if !errors.Is(waitErr, context.DeadlineExceeded) || collector.multipart.Load() != 0 {
+		t.Fatal("queued collector did not wait for the full restore", waitErr)
+	}
+	retry, stopRetry := context.WithTimeout(t.Context(), time.Second)
+	defer stopRetry()
+	if err := c.sweepPublicationMultipart(retry, settings); err != nil || collector.multipart.Load() != 1 {
+		t.Fatal("collector could not retry after restore cleanup", err)
 	}
 	if ready, err := c.publicationRestorePrepared(command); err != nil || ready {
 		t.Fatal("canceled download became prepared", err)

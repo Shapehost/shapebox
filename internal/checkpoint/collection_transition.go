@@ -132,6 +132,9 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 		if !storeID.MatchString(id) || !storeHash.MatchString(pin) || !storeHash.MatchString(ownerSHA) {
 			return ErrInvalid
 		}
+		if err := requireNoExportHold(root, id); err != nil {
+			return err
+		}
 		if r, ok, e := readTransitionCollectionLocked(root, id, pin); e != nil {
 			return e
 		} else if ok {

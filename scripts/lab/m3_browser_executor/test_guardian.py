@@ -22,7 +22,11 @@ if failure=='foreign_missing':sys.stderr.write('Error response from daemon: No s
 if failure=='extra_output':print('unexpected output');sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
 
 if sys.argv[1]=='rm':
- (root/'rm-called').touch()
+ (root/'rm-called').write_text(json.dumps(sys.argv[1:]))
+ if failure in ('removed', 'name_reused'):
+  (root/'gone').touch();print('a'*64);sys.exit(0)
+ if failure=='wrong_id_success':
+  (root/'gone').touch();print('b'*64);sys.exit(0)
  if failure=='progress':
   (root/'progress').write_text('0');sys.stderr.write('Error response from daemon: removal of container '+'a'*64+' is already in progress');sys.exit(1)
  if failure=='progress_name':
@@ -31,12 +35,16 @@ if sys.argv[1]=='rm':
   sys.stderr.write('Error response from daemon: removal of container '+failure.split(':',1)[1]+' is already in progress');sys.exit(1)
  if failure=='progress_renamed':
   (root/'name-gone').touch();sys.stderr.write('Error response from daemon: removal of container owned is already in progress');sys.exit(1)
- if failure=='not_found':
-  (root/'gone').touch();sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
- if failure=='not_found_exit0':
-  (root/'gone').touch();sys.stderr.write('Error response from daemon: No such container: owned\\n');sys.exit(0)
+ if failure.startswith('not_found'):
+  (root/'gone').touch()
+  target='owned' if 'by_name' in failure else 'a'*64
+  sys.stderr.write('Error response from daemon: No such container: '+target+'\\n')
+  sys.exit(0 if failure.endswith('exit0') else 1)
  sys.stderr.write('permission denied');sys.exit(1)
 subject=sys.argv[-1]
+if failure=='name_reused' and subject=='owned' and (root/'gone').exists():
+ print(json.dumps([{'Id':'b'*64,'Name':'/owned','Config':{'Labels':{'agents-cloud.m3.executor':'foreign'}}}]))
+ sys.exit(0)
 if subject=='owned' and (root/'name-gone').exists():print('[]');sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
 if (root/'progress').exists():
  count=int((root/'progress').read_text())+1;(root/'progress').write_text(str(count))
@@ -56,7 +64,27 @@ if subject not in ('owned','a'*64):sys.exit(3)
             finally:
                 os.close(readfd)
             self.assertEqual(completed.returncode, 0, completed.stderr)
+            if (root / 'rm-called').exists():
+                self.assertEqual(json.loads((root / 'rm-called').read_text()), ['rm', '-f', 'a' * 64])
             return json.loads((root / 'receipt').read_text()), (root / 'rm-called').exists()
+    def test_removal_targets_only_the_inspected_id(self):
+        result, called = self.run_case('removed')
+        self.assertTrue(called and result['removed'] and result['container_absent'])
+        self.assertFalse(result['error'])
+    def test_reused_name_never_confirms_absence(self):
+        result, called = self.run_case('name_reused')
+        self.assertTrue(called and result['removed'])
+        self.assertFalse(result['container_absent'])
+        self.assertTrue(result['error'])
+        self.assertEqual(result['error_stage'], 'verify_absence')
+    def test_remove_reply_must_identify_the_inspected_container(self):
+        for mode in ('not_found_by_name', 'not_found_by_name_exit0', 'wrong_id_success'):
+            with self.subTest(mode=mode):
+                result, called = self.run_case(mode)
+                self.assertTrue(called and result['error'])
+                self.assertFalse(result['removed'])
+                self.assertFalse(result['container_absent'])
+                self.assertEqual(result['error_stage'], 'remove')
     def test_auto_remove_race_still_checks_absence(self):
         result, removed = self.run_case('not_found')
         self.assertTrue(removed)

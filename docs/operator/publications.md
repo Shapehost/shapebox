@@ -5,7 +5,7 @@ Status: DRAFT. This page describes behaviour in source on
 evidence only ([M4 retention report](../reports/m4-remote-retention-gc-2026-11-17.md),
 [collection follow-ups report](../reports/m4-collection-followups-2026-11-17.md)).
 No independent object-storage provider has been qualified, so nothing here is
-an off-host durability or retention guarantee.
+an off-host durability or retention guarantee. See [CLI settings](#reading-the-recovery-view) before running any example.
 
 ## Delete a publication
 
@@ -13,9 +13,9 @@ A project member with write access (owner, admin or operator) can delete a
 publication. Deletion records a **tombstone**; it does not remove objects at once.
 
 ```sh
-shapebox user publication-delete --project <project> --publication <id> --request <name>
-shapebox user publication-retention --project <project> --publication <id>
-shapebox user publication-delete-revoke --project <project> --publication <id> --request <name>
+shapebox user publication-delete --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID" --request "$DELETE_REQUEST"
+shapebox user publication-retention --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID"
+shapebox user publication-delete-revoke --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID" --request "$UNDO_REQUEST"
 ```
 
 `--request` names a locally persisted request. Reuse the same name to retry
@@ -104,11 +104,11 @@ by a collection that cannot run.
 Collection runs on one assigned **collector** node. Initially that is the node
 that uploaded the publication, because it holds the destination credentials. If
 that node is gone, a platform administrator who also has write membership of the
-project can move collection to another node:
+project can move collection to another node. Set `NODE_ID` to the new collector and `DISPOSITION` to `source_revoked` or `source_declared_lost`.
 
 ```sh
-shapebox user publication-collection-reassign --project <project> --publication <id> \
-  --to-node <node> --source-disposition source_revoked|source_declared_lost --request <name>
+shapebox user publication-collection-reassign --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID" \
+  --to-node "$NODE_ID" --source-disposition "$DISPOSITION" --request "$REASSIGN_REQUEST"
 ```
 
 The API is `POST /v1/projects/{project}/publications/{id}/collection-reassign`
@@ -205,10 +205,10 @@ is described under [enforcement](#enforcement). Whether `"enforce"` should
 become the default is an open human question (design §7 Q6).
 
 ```sh
-shapebox user publication-holder list [--node NODE]
-shapebox user publication-holder grant --node NODE --role publisher|collector \
+shapebox user publication-holder list --origin "$ORIGIN" [--node NODE] [--after CURSOR]
+shapebox user publication-holder grant --origin "$ORIGIN" --node NODE --role publisher|collector \
     [--backend-id ID --backend-config-sha256 HEX --backend-scope local|independent_unqualified]
-shapebox user publication-holder revoke --holder HOLDER_ID --confirm HOLDER_ID
+shapebox user publication-holder revoke --origin "$ORIGIN" --holder HOLDER_ID --confirm HOLDER_ID
 ```
 
 - `grant` names this control plane's configured destination unless all three
@@ -227,10 +227,34 @@ shapebox user publication-holder revoke --holder HOLDER_ID --confirm HOLDER_ID
 - Each grant and withdrawal records `publication.holder.grant` or `.revoke`
   ([audit](audit.md)). Rows are never deleted, and a row's node, identity and
   role never change.
-- Routes: `GET /v1/publication-credential-holders[?node=ID]`,
+- Routes: `GET /v1/publication-credential-holders[?node=ID][&rotation_due=true][&after=CURSOR]`,
   `POST /v1/publication-credential-holders`,
   `POST /v1/publication-credential-holders/revoke`. Administrators only; the
   POSTs are step-up sensitive.
+
+### Reading all holder records
+
+Each page contains up to 500 records. Live grants come first, followed by
+withdrawn grants. Within each group, newer grants come first and equal
+timestamps sort by holder ID. When `truncated` is true, copy `next` into
+`--after` on the next call. Keep the same node and rotation filters.
+
+```sh
+shapebox user publication-holder list --origin "$ORIGIN" --node node-a --rotation-due
+shapebox user publication-holder list --origin "$ORIGIN" --node node-a --rotation-due --after "$cursor"
+```
+
+Set `cursor` to the previous response's `next` value. A final page has
+`truncated: false` and omits `next`. If an older server returns a truncated
+page without a cursor, the inventory is incomplete. Upgrade the server
+before relying on the result.
+
+Each request rechecks administrator access and reads a new database
+snapshot. For a complete inventory, keep the holder set stable and finish
+listing before recording rotations. Restart from the beginning after
+changes. A withdrawn or filtered-out anchor can invalidate a cursor.
+Other rows may move between requests without invalidating it. A recorded
+rotation says nothing about whether the provider has disabled a credential.
 
 ### The node's own role (consistency check)
 
@@ -340,6 +364,12 @@ row, if any), `collector_reported_role` (the role it last reported) and
 `collector_holders` (live `collector` holders of the identity on non-revoked
 nodes of the project's pool, shown also when it is `0`). These are evidence only.
 
+The collector ID, stranded reason and holder evidence in one retention
+response come from the same database snapshot. If a reassignment overlaps
+the read, that response can still describe the previous collector. Refresh
+after the move commits before acting on the new collector's status. See the
+[overlapping reassignment test](../reports/s24-holder-reassignment-2026-12-14.md).
+
 ### Credential rotation report
 
 Slice S5. Revoking a node does not revoke its bucket credential at the
@@ -349,8 +379,8 @@ row of a revoked node whose credential is not recorded as rotated is
 without withdrawing their rows) or was withdrawn with the node.
 
 ```sh
-shapebox user publication-holder list --rotation-due [--node NODE]
-shapebox user publication-holder rotated --holder HOLDER_ID --confirm HOLDER_ID
+shapebox user publication-holder list --origin "$ORIGIN" --rotation-due [--node NODE] [--after CURSOR]
+shapebox user publication-holder rotated --origin "$ORIGIN" --holder HOLDER_ID --confirm HOLDER_ID
 ```
 
 - Every row of `list` carries `rotation_due`; `--rotation-due`
@@ -435,8 +465,8 @@ typed refusal (`POST /v1/nodes/publications/cancellation-refused`, reason
 
 ## Limits
 
-- Source and contract evidence only (PostgreSQL 16 and SeaweedFS 4.53 in local
-  containers). Delete/list consistency, versioning and object lock on the
+- Source and local contract evidence only (PostgreSQL 16, SeaweedFS 4.53
+  and MinIO). Delete/list consistency, versioning and object lock on the
   qualified provider are untested.
 - A sweep honors at most 65,536 manifests per project; above that it keeps
   everything and the debt stays charged. There is no total chunk-key bound.
@@ -455,3 +485,63 @@ typed refusal (`POST /v1/nodes/publications/cancellation-refused`, reason
 - `source_declared_lost` trusts the administrator. A node that is alive but
   declared lost cannot collect once the move commits, but it is not otherwise
   fenced.
+
+## Resuming a sweep after an interruption
+
+The manifest listing digest covers object names. A replacement under the
+same name leaves that digest unchanged. Before deleting from a resumed
+window, the collector rereads the plan protectors already applied to that
+window and checks each available SHA-256 pin. It also checks that the saved
+marks cover their references. A completed window must account for every
+listed protector. An inconsistency stops deletion and keeps the debt held.
+
+Each run also compares the target's direct read with the listing. For an
+unlisted plan protector without a pin, the collector requires a direct
+read to confirm absence. An unlisted pinned protector always stops the
+sweep. If only the final manifest deletion remains after a restart, the
+collector checks the listed plan protectors again before finishing. These
+checks cover up to 1,024 planned protectors. See the
+[interrupted sweep tests](../reports/s24-sweep-consistency-2026-12-14.md).
+
+The collector still relies on the project write fence. A foreign
+manifest outside the plan can contribute saved marks without being reread.
+An unpinned protector cannot prove that its current bytes match an earlier
+generation. A writer outside the fence can still change objects during a
+run. Investigate unexpected changes before retrying.
+
+## Stalled uploads
+
+If a publication remains pending, check the node's **Worker errors** panel
+for publication HTTP 507 responses. The [capacity procedure](../runbooks/alerts.md#object-store-capacity-during-publication)
+covers provider quotas, delayed space reclamation, automatic retries and
+cancellation. Keep the existing identity and reservations until the upload
+verifies or cancellation and cleanup settle. A provider can also return
+generic errors when full.
+
+## Reading the recovery view
+
+Set `ORIGIN` to the HTTPS origin used at login, without a path or trailing
+slash. Repeat any custom `--ca-file` and `--state-dir` options used at login.
+Set `PROJECT_ID` to your project ID and look up `PUBLICATION_ID` in the
+recovery view. Use distinct request names for deletion, undo and
+reassignment. Run only the action you intend.
+
+Open the project's snapshot recovery list or run
+`shapebox user snapshot-recovery --origin "$ORIGIN" --project "$PROJECT_ID"` with your configured
+client. Use **Source machine** to identify the machine captured by a
+snapshot. **Captured disk sizes** shows the logical root and data sizes
+at capture. An unavailable size is unknown, not zero.
+
+Match **Source snapshot** on a publication to the snapshot ID. A local
+reservation can fall to zero while the publication retains its remote
+reservation. Check both rows before deleting anything. After deleting a
+publication, follow its collection status until release is verified.
+
+## Beta retention policy
+
+[The owner chose explicit deletion](../decisions-brief.md#storage-and-retention).
+Shapebox does not automatically expire a snapshot or a publication when
+it reaches a particular age. Deleting a local snapshot leaves a separate
+publication and its storage charge in place. Review both inventories.
+After an explicit [publication deletion](#delete-a-publication), the grace
+period and active restore references can still defer collection.

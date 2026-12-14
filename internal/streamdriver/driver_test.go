@@ -358,11 +358,14 @@ func TestCancelEndsSessionCleanly(t *testing.T) {
 	for _, kind := range Kinds {
 		t.Run(string(kind), func(t *testing.T) {
 			g := newFakeGateway(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			client := g.client(t)
+			// A clean close is guaranteed between steps. Keep the next step
+			// beyond the deadline so cancellation cannot race its socket I/O.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			s := spec(kind)
-			s.Duration, s.Interval = time.Minute, 50*time.Millisecond
-			r := Run(ctx, g.client(t), s)
+			s.Duration, s.Interval = time.Minute, 5*time.Second
+			r := Run(ctx, client, s)
 			if r.Steps < 1 {
 				t.Fatalf("result %+v", r)
 			}
@@ -554,6 +557,8 @@ func TestServerContractViolations(t *testing.T) {
 		{"long_name", Desktop, func(g *fakeGateway) { g.longName = true }, "protocol", 0},
 		{"rect_outside", Desktop, func(g *fakeGateway) { g.rectOutside = true }, "integrity", 0},
 		{"colour_map", Desktop, func(g *fakeGateway) { g.colourMap = true }, "protocol", 0},
+		{"wrong_receipt", File, func(g *fakeGateway) { g.badReceipt = true }, "integrity", 1},
+		{"put_receipt", File, func(g *fakeGateway) { g.putReceipt = true }, "integrity", 0},
 		{"no_receipt", File, func(g *fakeGateway) { g.noReceipt = true }, "integrity", 1},
 		{"put_phase", File, func(g *fakeGateway) { g.putPrepared = true }, "protocol", 0},
 		{"extra_data", File, func(g *fakeGateway) { g.extraData = true }, "protocol", 0},
@@ -689,5 +694,49 @@ func TestTerminalCancelWhileAwaitingEchoIsCanceled(t *testing.T) {
 	time.AfterFunc(400*time.Millisecond, cancel)
 	if r := Run(ctx, g.client(t), spec(Terminal)); r.Error != "canceled" || r.IntegrityFailures != 0 || r.Steps != 0 {
 		t.Fatalf("result %+v", r)
+	}
+}
+
+// Lose the reply only after the gateway has applied the action.
+type lostFileReply struct {
+	Client
+	action   string
+	lostID   string
+	releases []string
+}
+
+func (c *lostFileReply) FileTransferAction(ctx context.Context, project, machine, id, action string) (userclient.FileTransfer, error) {
+	if action == "release" {
+		c.releases = append(c.releases, id)
+	}
+	out, err := c.Client.FileTransferAction(ctx, project, machine, id, action)
+	if err == nil && action == c.action {
+		c.lostID = id
+		return userclient.FileTransfer{}, io.ErrUnexpectedEOF
+	}
+	return out, err
+}
+
+func TestFileLostActionReply(t *testing.T) {
+	for _, action := range []string{"prepare", "commit", "release"} {
+		t.Run(action, func(t *testing.T) {
+			g := newFakeGateway(t)
+			c := &lostFileReply{Client: g.client(t), action: action}
+			r := Run(context.Background(), c, spec(File))
+			if r.Error == "" || c.lostID == "" || len(c.releases) != 1 || c.releases[0] != c.lostID {
+				t.Fatalf("error=%q lost=%q releases=%q", r.Error, c.lostID, c.releases)
+			}
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if !g.released[c.lostID] {
+				t.Fatal("admitted transfer not released")
+			}
+			if action == "commit" && len(g.files) != 1 {
+				t.Fatal("lost commit reply changed published file count")
+			}
+			if action == "release" && (r.Error != "release_failed" || r.Steps != 1) {
+				t.Fatalf("unconfirmed release: %+v", r)
+			}
+		})
 	}
 }

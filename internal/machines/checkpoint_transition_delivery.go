@@ -111,23 +111,26 @@ func (s *Store) prepareTransitionResume(ctx context.Context, leaf *x509.Certific
 		return q, g, e
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &q) != nil {
-		return q, g, ErrConflict
+		return hostruntime.TransitionResumePreparationRequest{}, executiongrant.Grant{}, ErrConflict
 	}
 	if !q.ValidAt(now) {
 		q = hostruntime.TransitionResumePreparationRequest{Version: 1, Command: *c, IssuedAt: now, ExpiresAt: now.Add(9 * time.Minute)}
 		if !q.Valid() {
-			return q, g, ErrConflict
+			return hostruntime.TransitionResumePreparationRequest{}, executiongrant.Grant{}, ErrConflict
 		}
 		raw, _ = json.Marshal(q)
 		if _, e = tx.ExecContext(ctx, `UPDATE checkpoint_transition_attempts SET preparation_request=$2 WHERE operation_id=$1`, r.Command.OperationID, string(raw)); e != nil {
-			return q, g, e
+			return hostruntime.TransitionResumePreparationRequest{}, executiongrant.Grant{}, e
 		}
 	}
 	g, e = s.signer.SignCheckpoint(executiongrant.CheckpointTransitionPrepareScope, q.SHA256(), r.Command.NodeID, r.Command.NodeGeneration, r.Command.OperationID, now, q.ExpiresAt)
 	if e != nil {
-		return q, g, e
+		return hostruntime.TransitionResumePreparationRequest{}, executiongrant.Grant{}, e
 	}
-	return q, g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return hostruntime.TransitionResumePreparationRequest{}, executiongrant.Grant{}, e
+	}
+	return q, g, nil
 }
 func (s *Store) authorizeTransitionResume(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionResumeExecution) (executiongrant.Grant, error) {
 	var g executiongrant.Grant
@@ -214,7 +217,10 @@ func (s *Store) authorizeTransitionResume(ctx context.Context, leaf *x509.Certif
 	if e != nil {
 		return g, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return executiongrant.Grant{}, e
+	}
+	return g, nil
 }
 
 // Completion consumes historical issued execution authority; current policy
@@ -246,7 +252,7 @@ func (s *Store) completeTransitionResume(ctx context.Context, leaf *x509.Certifi
 		if !bytes.Equal(old, raw) {
 			return zero, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if (cp.State != "transitioning" && cp.State != "transition_terminal") || cp.ResumeCommand == nil || cp.ResumeCommand.SHA256() != r.Command.SHA256() {
 		return zero, false, ErrConflict
@@ -322,5 +328,5 @@ func (s *Store) completeTransitionResume(ctx context.Context, leaf *x509.Certifi
 		return zero, false, e
 	}
 	r.Result = &input
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }

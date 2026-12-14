@@ -109,16 +109,19 @@ func (s *Store) Suspend(ctx context.Context, actor, project, machine, key string
 	if e != nil {
 		return r, replayed, e
 	}
-	// An explicit successful replay of the current suspension records explicit
-	// intent, even if its idempotency key originally belonged to idle admission.
-	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies p SET suspension_reason='user' FROM machines m WHERE p.machine_id=m.id AND m.id=$1 AND m.current_operation_id=$2 AND m.desired_state='suspended'`, machine, r.Discovery.Source.StartOperationID); e != nil {
-		return r, replayed, e
-	}
-	// SEC-07: an exact replay records nothing; the admission's event stands.
+	// An explicit replay can take over the current idle suspension. A
+	// canceled discovery or aborted suspend leaves the source operation
+	// unchanged, so matching the start operation alone is insufficient.
 	if replayed {
-		return r, true, tx.Commit()
+		if r.State != "retired" && r.State != "suspend_aborted" {
+			if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies p SET suspension_reason='user' FROM machines m WHERE p.machine_id=m.id AND m.id=$1 AND m.current_operation_id=$2 AND m.desired_state='suspended'`, machine, r.Discovery.Source.StartOperationID); e != nil {
+				return CheckpointOperation{}, false, e
+			}
+		}
+		// SEC-07: an exact replay records nothing; the admission's event stands.
+		return confirmedRelease(r, true, tx.Commit())
 	}
-	return r, false, audit.RecordAndCommit(ctx, tx, suspendEvent(audit.User(actor, "machine.suspend", audit.OutcomeAccepted), project, machine, r))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, suspendEvent(audit.User(actor, "machine.suspend", audit.OutcomeAccepted), project, machine, r)))
 }
 
 // suspendEvent completes the admission event e of a suspend of machine:

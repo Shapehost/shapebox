@@ -59,7 +59,7 @@ do not repeat them.
 | Need | Status |
 | --- | --- |
 | Suspend, resume, cold recovery, collect and delete | exist: `shapebox user suspend`, `resume`, `checkpoint-*` (`cmd/shapebox/user.go:68`) |
-| Sustained two-disk writer, probe and continuity check | the reviewed texts exist: `WRITER_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:20-40`), started in the guest as a transient unit (`scripts/lab/checkpoint_io_reliability_fixture.py:119`), `PROBE_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:42-58`), `expected_digest` (`scripts/lab/checkpoint_io_reliability_fixture.py:66`) and `continuity` (`scripts/lab/checkpoint_io_reliability_fixture.py:88`). The adapter exists, not run on any host: [`lw5_io_writer.py`](../../scripts/lab/lw5_lab02/README.md#lw5_io_writerpy-g1) imports these and sends them through `shapebox user exec` for an installed host (pinned). Never hand-copy the texts |
+| Sustained two-disk writer, probe and continuity check | the reviewed texts exist: `WRITER_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:20-40`), started in the guest as a transient unit (`scripts/lab/checkpoint_io_reliability_fixture.py:160`), `PROBE_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:42-58`), `expected_digest` (`scripts/lab/checkpoint_io_reliability_fixture.py:80`) and `continuity` (`scripts/lab/checkpoint_io_reliability_fixture.py:111`). The adapter exists, not run on any host: [`lw5_io_writer.py`](../../scripts/lab/lw5_lab02/README.md#lw5_io_writerpy-g1) imports these and sends them through `shapebox user exec` for an installed host (pinned). Never hand-copy the texts |
 | Node-agent restart with a live VMM | exists: `scripts/lab/m3_lab02_qga/m1-restart-node.sh:10-12` restarts only the node unit when a VMM runs. Re-pin for release N |
 | Holds and ownership observation | exist for the M5 install: `scripts/lab/m5_lab02/observe-holds.sh`, `observe-ownership.sh`. Re-pin for release N's paths and database |
 | Helper death at a chosen boundary, default unit | exists, not run: [`lw5-helper-kill.sh`](../../scripts/lab/lw5_lab02/README.md#lw5-helper-killsh-k1-k5) (no drop-in; one gdb boundary per run; refuses without gdb on the host); needs CF-H1 |
@@ -189,13 +189,13 @@ catches a wrong build before the run.
 
 With `max_machines` 1, the one machine is long-lived: once it exists, a
 `create` pick does nothing (it has no fallback action,
-`internal/soak/runner.go:492-494`), so about a third of the picks are idle,
+`internal/soak/runner.go:521-523`), so about a third of the picks are idle,
 a third are a checkpoint cycle and a third are `storage_pressure`
 (`dd … conv=fsync`, 256 MiB), each followed by the 5 s think time. One cycle
 therefore costs far more than one suspend plus one resume. A cycle has no
 event of its own: the harness records it as a `suspend` event followed, only
 if that succeeded, by a `resume` event on the same machine
-(`internal/soak/runner.go:559-570`). A **completed cycle** is such a pair with
+(`internal/soak/runner.go:588-599`). A **completed cycle** is such a pair with
 both outcomes `success`. Run a 20-minute
 smoke with the same config first, check that pattern in its `events.jsonl`,
 and set `duration` from its measured cycle rate (formula above). The

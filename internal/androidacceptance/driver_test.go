@@ -142,7 +142,8 @@ func (a fakeAPI) Templates(ctx context.Context) ([]machines.Template, error) {
 
 func (a fakeAPI) add(container string) *fakeMachine {
 	id := a.w.id()
-	f := &fakeMachine{m: machines.Machine{ID: id, OperationID: a.w.id(), CurrentOperationID: a.w.id(), NodeID: "node-a", DesiredState: "running", ObservedState: "running", RuntimeCurrent: true}, container: container, packages: map[string]bool{}, data: map[string]int{}}
+	f := &fakeMachine{m: machines.Machine{ID: id, ProjectID: fixtureProject, TemplateID: "tmpl", Generation: 1, AssignmentID: a.w.id(), AssignmentEpoch: 1, NodeGenerationSHA256: hexN(1, 64), OperationID: a.w.id(), NodeID: "node-a", DesiredState: "running", ObservedState: "running", RuntimeCurrent: true}, container: container, packages: map[string]bool{}, data: map[string]int{}}
+	f.m.CurrentOperationID = f.m.OperationID
 	a.w.newBoot(f)
 	f.identity.AndroidID, f.identity.ADBKeys = hexN(99, 64), hexN(98, 64)
 	a.w.machines[id] = f
@@ -194,6 +195,7 @@ func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
 	f := a.w.machines[id]
 	switch action {
 	case "stop":
+		f.m.LifecycleOperationID = a.w.id()
 		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "stopped", "stopped", false
 		if a.w.on("stop_hangs") {
 			f.m.ObservedState = "running"
@@ -236,7 +238,7 @@ func (a fakeAPI) CheckpointAction(ctx context.Context, name, action, id string) 
 	f := a.w.machines[id]
 	switch action {
 	case "suspend":
-		c := &machines.CheckpointOperation{ID: a.w.id(), MachineID: id, State: "suspended", SuspendReceipt: &hostruntime.SuspendResult{}}
+		c := a.suspend(f)
 		if a.w.hit("suspend_aborts") {
 			c.State = "aborted"
 		}
@@ -249,7 +251,7 @@ func (a fakeAPI) CheckpointAction(ctx context.Context, name, action, id string) 
 		c.State = "running"
 		f.m.CurrentOperationID = a.w.id()
 		a.w.lastRuntime = f.m.CurrentOperationID
-		c.ResumeCommand = &machines.Command{Version: 5, Action: "machine.resume"}
+		a.resume(f, c)
 		if a.w.hit("cold_fallback") {
 			c.ResumeCommand.Version = 4
 		}
@@ -272,7 +274,11 @@ func (a fakeAPI) CheckpointAction(ctx context.Context, name, action, id string) 
 	case "checkpoint-delete":
 		c := a.w.cps[f.snapshot]
 		c.State = "retired"
-		c.CleanupReceipt = &hostruntime.CheckpointCleanupResult{ArtifactsRemoved: !a.w.on("cleanup_no_proof")}
+		if a.w.hit("cleanup_manifest_changed") {
+			c.SuspendReceipt.Manifest.Artifacts.Memory.SHA256 = hexN(888, 64)
+		}
+		a.cleanup(c)
+		f.m.LifecycleOperationID = c.CleanupCommand.OperationID
 		f.m.DesiredState, f.m.ObservedState = "deleted", "deleted"
 		return *c, nil
 	}
@@ -293,7 +299,7 @@ func (a fakeAPI) Collect(ctx context.Context, name, id string) (machines.Checkpo
 	}
 	c := a.w.cps[id]
 	c.State = "retired"
-	c.CollectReceipt = &hostruntime.CheckpointCollectResult{ArtifactsRemoved: true, BackingRemoved: !a.w.hit("collect_backing_kept")}
+	a.collect(c)
 	return *c, nil
 }
 
@@ -304,11 +310,29 @@ func (a fakeAPI) CreateSnapshot(ctx context.Context, name, machine string) (mach
 	if a.w.hit("snapshot_create") {
 		return machines.Snapshot{}, errFake
 	}
-	s := &machines.Snapshot{ID: a.w.id(), SourceMachineID: machine, State: "ready", Manifest: &hostruntime.SnapshotManifest{}}
+	m := a.w.machines[machine].m
+	hash := hexN(8, 64)
+	cmd := hostruntime.SnapshotCommand{Version: 1, Action: "create", OperationID: a.w.id(), SnapshotID: a.w.id(), ProjectID: m.ProjectID,
+		SourceMachineID: m.ID, SourceGeneration: m.Generation, SourceAssignmentID: m.AssignmentID, SourceAssignmentEpoch: m.AssignmentEpoch,
+		SourceStartOperationID: m.CurrentOperationID, SourceStartCommandSHA256: hash, DiskOwnerOperationID: m.CurrentOperationID,
+		SourceNodeID: m.NodeID, SourceNodeGenerationSHA256: m.NodeGenerationSHA256, StopOperationID: m.LifecycleOperationID,
+		ShutdownEvidenceSHA256: hash, QualifiedProfileSHA256: hash, ArtifactPolicyID: "policy", KernelSHA256: hash, RootFSSHA256: hash, DataDiskSHA256: hash, IssuedAt: a.w.now}
+	if a.w.on("snapshot_owner") {
+		cmd.DiskOwnerOperationID = a.w.id()
+	}
+	if a.w.on("snapshot_epoch") {
+		cmd.SourceAssignmentEpoch++
+	}
+	manifest := hostruntime.SnapshotManifest{Version: 1, Command: cmd, Consistency: "offline", Durability: "local_ready", CreatedAt: a.w.now,
+		Root: hostruntime.SnapshotDisk{Bytes: 4096, SHA256: hash}, Data: hostruntime.SnapshotDisk{Bytes: 4096, SHA256: hash}}
+	s := &machines.Snapshot{ID: cmd.SnapshotID, ProjectID: m.ProjectID, NodeID: m.NodeID, TemplateID: m.TemplateID, CreateOperationID: cmd.OperationID, Command: cmd, SourceMachineID: machine, State: "ready", Manifest: &manifest, ManifestSHA256: manifest.SHA256()}
 	if a.w.on("snapshot_fails") {
 		s.State = "deleting"
 	}
 	a.w.snaps[s.ID] = s
+	if a.w.on("snapshot_reply_lost") {
+		return machines.Snapshot{}, errFake
+	}
 	return *s, nil
 }
 
@@ -316,7 +340,29 @@ func (a fakeAPI) Snapshot(ctx context.Context, id string) (machines.Snapshot, er
 	if e := ctx.Err(); e != nil {
 		return machines.Snapshot{}, e
 	}
-	return *a.w.snaps[id], nil
+	s := *a.w.snaps[id]
+	manifest := *s.Manifest
+	s.Manifest = &manifest
+	if s.State == "ready" {
+		switch {
+		case a.w.on("snapshot_no_data"):
+			manifest.Data.Bytes = 0
+			s.ManifestSHA256 = manifest.SHA256()
+		case a.w.on("snapshot_other_command"):
+			manifest.Command.OperationID = a.w.id()
+			s.ManifestSHA256 = manifest.SHA256()
+		case a.w.on("snapshot_hash"):
+			s.ManifestSHA256 = hexN(2, 64)
+		case a.w.on("snapshot_project"):
+			s.ProjectID = "other"
+		}
+	} else if s.State == "deleted" && a.w.on("deleted_other_manifest") {
+		manifest.Data.Bytes++
+		s.ManifestSHA256 = manifest.SHA256()
+	} else if s.State == "deleted" && a.w.on("deleted_other_snapshot") {
+		s.ID = a.w.id()
+	}
+	return s, nil
 }
 
 func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkResult, error) {
@@ -337,7 +383,9 @@ func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkRe
 	if !a.w.on("fork_app_lost") {
 		maps.Copy(f.packages, src.packages)
 	}
-	if !a.w.on("fork_data_lost") {
+	if a.w.on("fork_data_shared") {
+		f.data = src.data
+	} else if !a.w.on("fork_data_lost") {
 		maps.Copy(f.data, src.data)
 	}
 	f.identity.AndroidID, f.identity.ADBKeys = src.identity.AndroidID, src.identity.ADBKeys
@@ -351,10 +399,24 @@ func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkRe
 		f.boot = src.boot
 	}
 	d := androidruntime.AndroidForkDisclosure()
-	if a.w.on("fork_no_disclosure") {
-		return ForkResult{Machine: f.m}, nil
+	result := ForkResult{Machine: f.m, Disclosure: &d}
+	result.Operation = RestoreOperation{ID: f.m.OperationID, ProjectID: f.m.ProjectID, Action: "machine.restore"}
+	result.Operation.DesiredState.Target = snap
+	switch {
+	case a.w.on("fork_no_disclosure"):
+		result.Disclosure = nil
+	case a.w.on("restore_other_target"):
+		result.Operation.DesiredState.Target = a.w.id()
+	case a.w.on("restore_other_action"):
+		result.Operation.Action = "machine.create"
+	case a.w.on("restore_other_template"):
+		result.Machine.TemplateID = "other"
+	case a.w.on("restore_inventory_mismatch"):
+		result.Machine.ID = a.add(container).m.ID
+	case a.w.on("restore_reply_lost"):
+		return ForkResult{}, errFake
 	}
-	return ForkResult{Machine: f.m, Disclosure: &d}, nil
+	return result, nil
 }
 
 func (a fakeAPI) DeleteSnapshot(ctx context.Context, name, id string) error {
@@ -393,7 +455,11 @@ func (a fakeAPI) Android(ctx context.Context, id string, q AndroidRequest) (Andr
 		if a.w.hit("binding_mismatch") {
 			b.ContainerID = hexN(3, 64)
 		}
-		return done(androidops.Result{Action: "describe", Binding: b, Display: &androidorientation.Snapshot{Epoch: f.display, Orientation: "portrait", Width: 720, Height: 1280, Ready: true}})
+		epoch := f.display
+		if a.w.hit("describe_empty_epoch") {
+			epoch = ""
+		}
+		return done(androidops.Result{Action: "describe", Binding: b, Display: &androidorientation.Snapshot{Epoch: epoch, Orientation: "portrait", Width: 720, Height: 1280, Ready: true}})
 	case "install":
 		if app, ok := a.w.apks[q.Upload.Descriptor.ContentSHA256]; ok {
 			return a.installApp(f, b, app, q.Upload.Descriptor.ContentSHA256)
@@ -455,11 +521,18 @@ func (a fakeAPI) Android(ctx context.Context, id string, q AndroidRequest) (Andr
 		}
 		a.w.seq++
 		f.display = hexN(a.w.seq, 32)
+		if a.w.hit("orientation_reuses_boot_epoch") {
+			f.display = hexN(f.boot, 32)
+		}
 		f.app.taps, f.app.swipe = 0, SwipeNone // activity recreated
 		if a.w.on("rotate_kills_app") {
 			f.app.launched = false
 		}
-		return done(androidops.Result{Action: "orientation", Binding: b, Display: &androidorientation.Snapshot{Epoch: f.display, Orientation: q.Orientation, Width: w, Height: h, Ready: true}})
+		display := &androidorientation.Snapshot{Epoch: f.display, Orientation: q.Orientation, Width: w, Height: h, Ready: true}
+		if a.w.hit("orientation_empty_epoch") {
+			display.Epoch = ""
+		}
+		return done(androidops.Result{Action: "orientation", Binding: b, Display: display})
 	}
 	return refused()
 }
@@ -471,7 +544,14 @@ func (a fakeAPI) installApp(f *fakeMachine, b androidops.Binding, app fakeAPK, s
 		if a.w.on("abi_untyped") {
 			return refused()
 		}
-		return AndroidOutcome{OperationID: hexN(2, 32), Status: "completed", Refused: true, Detail: `exit=1 timed_out=false canceled=false truncated=false stderr="` + ABIRefusalCode + `"`}, nil
+		if a.w.on("abi_stderr") {
+			return AndroidOutcome{OperationID: hexN(2, 32), Status: "completed", Refused: true, Detail: `exit=1 stderr="` + ABIRefusalCode + `"`}, nil
+		}
+		pkg := app.pkg
+		if a.w.on("abi_foreign") {
+			pkg = "com.example.other"
+		}
+		return done(androidops.Result{Action: "install", Binding: b, Package: pkg, Refusal: androidops.RefusalNativeABI, APKNativeABIs: []string{"arm64-v8a"}})
 	}
 	if a.w.on("install_hash:" + app.pkg) {
 		sum = hexN(9, 64)
@@ -596,7 +676,7 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 	if v.frozen != nil {
 		app = v.frozen
 	}
-	launched := app.launched && !v.blank
+	launched := app.launched && !v.blank && !v.w.hit("blank_probe_frame")
 	key := fmt.Sprint(v.width, launched, app.taps, app.swipe)
 	if pix, ok := frameCache[key]; ok {
 		return &Frame{Width: v.width, Height: v.height, Pix: pix, ReceivedAt: v.w.now}, nil
@@ -628,6 +708,9 @@ func (v *fakeViewer) Tap(ctx context.Context, x, y int) error {
 	}
 	if _, durable := DurableFixtures[v.f.foreground]; durable {
 		band := (1280 - statusBar - navBar) / 4
+		if v.f.phase == "fork" && v.w.on("fork_write_lost:"+v.f.foreground) {
+			return nil
+		}
 		if y >= statusBar && y < statusBar+band && !v.w.on("durable_write_lost") && !v.w.on("durable_write_lost:"+v.f.foreground) {
 			v.f.data[v.f.foreground]++
 		}
@@ -651,7 +734,7 @@ func (v *fakeViewer) Swipe(ctx context.Context, x1, y1, x2, y2 int) error {
 		if x2 < x1 {
 			v.f.app.swipe = SwipeLeft
 		}
-		if v.w.on("swipe_taps") {
+		if v.w.on("swipe_taps") || v.w.hit("swipe_taps_at:"+v.f.phase) || (v.f.phase == "resume" && v.w.hit("resume_swipe_taps")) {
 			v.f.app.taps++
 		}
 	}
@@ -682,17 +765,20 @@ func (o fakeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, e
 		stage = "display"
 	}
 	b := f.binding()
+	if f.phase == "resume" && o.w.hit("foreign_ready_container") {
+		b.ContainerID = hexN(999, 64)
+	}
 	return Readiness{Version: 1, Verb: "readiness", MachineID: m.ID, Stage: stage, GuestBootID: b.GuestBootID, ContainerID: b.ContainerID}, nil
 }
 
 func goodExposure(id string) Exposure {
 	ports := map[string][]androidruntime.PortBinding{androidruntime.ADBContainerPort: {{HostIP: androidruntime.ADBHostIP, HostPort: androidruntime.ADBHostPort}}}
 	dev, srv := fmt.Sprint(androidruntime.ADBDevicePort), fmt.Sprint(androidruntime.ADBServerPort)
-	input := "-A INPUT -p tcp -m tcp --dport " + dev + " -j DROP\n-A INPUT -p tcp -m tcp --dport " + srv + " -j DROP\n"
+	input := "-A INPUT ! -i lo -p tcp -m tcp --dport " + dev + " -j DROP\n-A INPUT ! -i lo -p tcp -m tcp --dport " + srv + " -j DROP\n"
 	return Exposure{Version: 1, Verb: "exposure", MachineID: id,
 		GuestListeners: "LISTEN 0 4096 127.0.0.1:" + dev + " 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:" + srv + " 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*",
 		ContainerPorts: ports, PortBindings: ports, NetworkMode: "bridge", FirewallInputV4: input, FirewallInputV6: input,
-		FirewallDockerUser: "-A DOCKER-USER -p tcp -m tcp --dport " + dev + " -j DROP", GuestInterfaces: []string{"lo", "docker0", "veth1"}, RuntimeNetworkMode: "isolated_no_nic",
+		FirewallDockerUser: "-A DOCKER-USER ! -i lo -p tcp -m tcp --dport " + dev + " -j DROP", GuestInterfaces: []string{"lo", "docker0", "veth1"}, RuntimeNetworkMode: "isolated_no_nic",
 		HostListeners: "LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*"}
 }
 
@@ -716,6 +802,16 @@ func (o fakeObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, err
 		g += 60
 	}
 	ms := o.w.now.UnixMilli()
+	if o.w.hit("clock_missing") {
+		return ClockSample{Version: 1, Verb: "clock", MachineID: m.ID}, nil
+	}
+	if o.w.hit("clock_wrap") {
+		// 1000 * 2^61 is zero modulo 2^64.
+		g += 1 << 61
+	}
+	if o.w.hit("clock_reversed") {
+		return ClockSample{Version: 1, Verb: "clock", MachineID: m.ID, HostBeforeUnixM: ms + 100, GuestUnixS: g, HostAfterUnixM: ms - 100}, nil
+	}
 	return ClockSample{Version: 1, Verb: "clock", MachineID: m.ID, HostBeforeUnixM: ms - 100, GuestUnixS: g, HostAfterUnixM: ms + 100}, nil
 }
 
@@ -727,8 +823,17 @@ func (o fakeObserver) Identity(ctx context.Context, m MachineRef) (Identity, err
 		return Identity{}, errFake
 	}
 	f := o.w.machines[m.ID]
+	if f.phase == "fork" && o.w.on("fork_reassigned") {
+		f.m.AssignmentEpoch++
+	}
 	id := f.identity
 	id.Version, id.Verb, id.MachineID, id.ContainerID = 1, "identity", m.ID, f.container
+	if o.w.hit("identity_other_container") {
+		id.ContainerID = hexN(1212, 64)
+	}
+	if o.w.hit("identity_empty_hostname") {
+		id.Hostname = ""
+	}
 	return id, nil
 }
 
@@ -737,7 +842,7 @@ func goodPrivilege(m MachineRef, container string) Privilege {
 	return Privilege{Version: 1, Verb: "privilege", MachineID: m.ID, OwnerOperation: m.OperationID, CurrentOperation: m.CurrentOperationID,
 		RuntimeUID: 70000, RuntimeGID: 80000, RuntimeNetworkMode: "isolated_no_nic", OwnershipVerified: true, VMMPID: 4242, VMMExe: "firecracker",
 		VMMCgroup: helperCgroup + m.CurrentOperationID, VMMThreads: []PrivilegeThread{thread, thread}, HelperCgroupMembers: []CgroupMember{{4242, "firecracker"}},
-		GuestContainerID: container, GuestContainerPrivileged: true}
+		HostContainerRuntimes: []string{}, HostAndroidProcesses: []string{}, GuestContainerID: container, GuestContainerPrivileged: true}
 }
 
 func (o fakeObserver) Privilege(ctx context.Context, m MachineRef) (Privilege, error) {
@@ -745,6 +850,9 @@ func (o fakeObserver) Privilege(ctx context.Context, m MachineRef) (Privilege, e
 		return Privilege{}, e
 	}
 	x := goodPrivilege(m, o.w.machines[m.ID].container)
+	if o.w.hit("privilege_other_container") {
+		x.GuestContainerID = strings.Repeat("f", 64)
+	}
 	if o.w.hit("privilege_host_docker") {
 		x.HostContainerRuntimes = []string{"812 /usr/bin/dockerd -H fd://"}
 	}
@@ -778,7 +886,7 @@ func (o fakeObserver) Leaks(ctx context.Context, ops []string) (Leaks, error) {
 	if e := ctx.Err(); e != nil {
 		return Leaks{}, e
 	}
-	l := Leaks{Version: 1, Verb: "leaks", Operations: ops}
+	l := Leaks{Version: 1, Verb: "leaks", Operations: ops, LiveProcesses: []string{}, WorkPaths: []string{}, Cgroups: []string{}, Namespaces: []string{}, HostADBListens: []string{}}
 	if o.w.on("leak") {
 		l.LiveProcesses = []string{"firecracker 123"}
 	}
@@ -819,7 +927,7 @@ var probeAPK = []byte("probe apk bytes")
 func driver(w *world, cycles int) *Driver {
 	sum := sha256.Sum256(probeAPK)
 	d := &Driver{API: fakeAPI{w}, Foreign: fakeForeign{w}, Observer: fakeObserver{w}, Ports: fakePorts{w}, RunID: "android-accept-test0001",
-		Config: Config{Project: "proj", TemplateID: "tmpl", APK: probeAPK, APKSHA256: hex.EncodeToString(sum[:]), Cycles: cycles, ExternalADBTargets: []string{"192.0.2.1:1"}},
+		Config: Config{Project: fixtureProject, TemplateID: "tmpl", APK: probeAPK, APKSHA256: hex.EncodeToString(sum[:]), Cycles: cycles, ExternalADBTargets: []string{"192.0.2.1:1"}},
 		Now:    func() time.Time { return w.now },
 		Sleep: func(ctx context.Context, d time.Duration) error {
 			if e := ctx.Err(); e != nil {
@@ -911,6 +1019,7 @@ var failureCases = []struct {
 	{"M6-01.create", map[string]int{"create": 1}},
 	{"M6-01.cold_readiness", map[string]int{"stuck:cold": -1}},
 	{"M6-01.describe", map[string]int{"android_describe": 1}},
+	{"M6-01.describe", map[string]int{"describe_empty_epoch": 1}},
 	{"M6-01.binding_matches_node", map[string]int{"binding_mismatch": 1}},
 	{"M6-02.first_frame", map[string]int{"viewer_geometry": 1}},
 	{"M6-02.first_frame_png", map[string]int{"evidence": 1}},
@@ -922,10 +1031,13 @@ var failureCases = []struct {
 	{"M6-02.text_no_focus_refused", map[string]int{"text_delivered": -1}},
 	{"M6-02.text_no_focus_refused", map[string]int{"text_transport": -1}},
 	{"M6-02.orientation_landscape", map[string]int{"orientation_size": 1}},
+	{"M6-02.orientation_landscape", map[string]int{"orientation_empty_epoch": 1}},
 	{"M6-02.orientation_landscape_frame", map[string]int{"viewer_geometry": 2}},
 	{"M6-02.orientation_stale_epoch_refused", map[string]int{"stale_accepted": -1}},
 	{"M6-02.orientation_stale_epoch_refused", map[string]int{"stale_unknown": -1}},
 	{"M6-02.orientation_portrait", map[string]int{"orientation_size": 2}},
+	{"M6-02.orientation_portrait", map[string]int{"orientation_empty_epoch": 2}},
+	{"M6-02.orientation_portrait", map[string]int{"orientation_reuses_boot_epoch": 2}},
 	{"M6-02.orientation_portrait_frame", map[string]int{"viewer_geometry": 3}},
 	{"M6-02.viewer", map[string]int{"viewer_open": 4}},
 	{"M6-02.input.probe_visible", map[string]int{"rotate_kills_app": -1}},
@@ -941,11 +1053,20 @@ var failureCases = []struct {
 	{"M6-05.other_project_denied", map[string]int{"foreign_allowed": -1}},
 	{"M6-05.adb_loopback_only", map[string]int{"exposure_wildcard": 1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_host_docker": -1}},
+	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_other_container": -1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_observer": -1}},
 	{"M6-05.no_public_adb", map[string]int{"public_adb": -1}},
 	{"M6-03.source_identity", map[string]int{"identity": 1}},
 	{"M6-01.stop", map[string]int{"stop_hangs": -1}},
 	{"M6-03.snapshot", map[string]int{"snapshot_fails": -1}},
+	{"M6-03.snapshot", map[string]int{"snapshot_epoch": -1}},
+	{"M6-03.snapshot", map[string]int{"snapshot_owner": -1}},
+	{"M6-03.snapshot_delete", map[string]int{"deleted_other_manifest": -1}},
+	{"M6-03.snapshot", map[string]int{"snapshot_no_data": -1}},
+	{"M6-03.snapshot", map[string]int{"snapshot_other_command": -1}},
+	{"M6-03.snapshot", map[string]int{"snapshot_hash": -1}},
+	{"M6-03.snapshot", map[string]int{"snapshot_project": -1}},
+	{"M6-03.snapshot_delete", map[string]int{"deleted_other_snapshot": -1}},
 	{"M6-03.restore", map[string]int{"restore": 1}},
 	{"M6-03.fork_disclosure", map[string]int{"fork_no_disclosure": -1}},
 	{"M6-03.fork_readiness", map[string]int{"stuck:fork": -1}},
@@ -954,6 +1075,9 @@ var failureCases = []struct {
 	{"M6-03.fork_new_boot", map[string]int{"fork_same_boot": -1}},
 	{"M6-03.fork_container_identity_copied", map[string]int{"fork_new_container": -1}},
 	{"M6-03.fork_identity", map[string]int{"identity": 2}},
+	{"M6-03.source_identity", map[string]int{"identity_other_container": 1}},
+	{"M6-03.fork_identity", map[string]int{"identity_other_container": 2}},
+	{"M6-03.platform_identity_reset", map[string]int{"identity_empty_hostname": 2}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_platform_kept": -1}},
 	{"M6-03.android_identifiers_copied", map[string]int{"fork_android_id_reset": -1}},
 	{"M6-03.fork_delete", map[string]int{"name:fork-delete": -1}},
@@ -970,6 +1094,7 @@ var failureCases = []struct {
 	{"M0-10.resume", map[string]int{"cold_fallback": 1}},
 	{"M0-10.resume", map[string]int{"resume_foreign_checkpoint": 1}},
 	{"M0-10.binder_display_ready", map[string]int{"stuck:resume": -1}},
+	{"M0-10.binder_display_ready", map[string]int{"foreign_ready_container": 1}},
 	{"M0-10.same_incarnation", map[string]int{"resume_new_boot": 1}},
 	{"M0-10.adb_loopback_only", map[string]int{"exposure_wildcard": 2}},
 	{"M0-10.clock", map[string]int{"clock_skew": 1}},
@@ -1024,6 +1149,56 @@ func TestEveryAssertionHasAFailureCase(t *testing.T) {
 	sort.Strings(missing)
 	if len(slices.Compact(missing)) > 0 {
 		t.Fatalf("assertions without a fail-path case: %v", slices.Compact(missing))
+	}
+}
+
+func TestUnverifiedCaptureIsNotRestoredOrDeleted(t *testing.T) {
+	for _, fault := range []string{"snapshot_epoch", "snapshot_owner", "snapshot_reply_lost"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[fault] = -1
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || r.Teardown["passed"] != false || !failedIDs(r)["teardown.snapshot_delete"] || len(w.snaps) != 1 || len(w.machines) != 1 {
+				t.Fatalf("unverified capture was not held for reconciliation: %v", r.Failures)
+			}
+			for _, s := range w.snaps {
+				if s.State != "ready" {
+					t.Fatalf("unverified snapshot changed to %s", s.State)
+				}
+			}
+		})
+	}
+}
+
+func TestUnverifiedRestoreNeverBecomesADeletionTarget(t *testing.T) {
+	for _, fault := range []string{"restore_other_target", "restore_other_action", "restore_other_template", "restore_inventory_mismatch", "restore_reply_lost"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[fault] = -1
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || r.Teardown["passed"] != false || !failedIDs(r)["M6-03.restore"] || !failedIDs(r)["teardown.fork_delete"] || len(w.machines) < 2 {
+				t.Fatalf("unverified restore was not held for reconciliation: %v", r.Failures)
+			}
+			for id, f := range w.machines {
+				if id != r.Identity["machine_id"] && f.m.DesiredState != "running" {
+					t.Fatalf("unverified machine changed to %s", f.m.DesiredState)
+				}
+			}
+			if s := w.snaps[r.Identity["snapshot_id"]]; s == nil || s.State != "ready" {
+				t.Fatal("snapshot not retained for reconciliation")
+			}
+		})
+	}
+}
+
+func TestForkReassignmentBlocksDeletionAndTeardownRetry(t *testing.T) {
+	w := newWorld()
+	w.faults["fork_reassigned"] = -1
+	r := driver(w, 2).Run(t.Context())
+	f := w.machines[r.Identity["fork_machine_id"]]
+	if f == nil || f.m.DesiredState != "running" || r.Passed || r.Teardown["passed"] != false ||
+		!failedIDs(r)["M6-03.fork_delete"] || !failedIDs(r)["teardown.fork_delete"] {
+		t.Fatalf("reassigned fork was not held for reconciliation: %v", r.Failures)
 	}
 }
 
@@ -1285,5 +1460,44 @@ func TestTeardownOutlivesCancelledStep(t *testing.T) {
 		if f.m.ObservedState != "deleted" {
 			t.Fatalf("machine %s left %s after a cancelled run", f.m.ID, f.m.ObservedState)
 		}
+	}
+}
+
+func TestInvalidResumeClockEvidence(t *testing.T) {
+	for _, fault := range []string{"clock_missing", "clock_wrap", "clock_reversed"} {
+		t.Run(fault, func(t *testing.T) {
+			r := run(t, map[string]int{fault: 1}, 2)
+			if r.Passed || !failedIDs(r)["M0-10.clock"] || len(r.Cycles) != 1 || r.Cycles[0].ClockSkewMS != nil || r.Teardown["passed"] != true {
+				t.Fatalf("passed=%t failures=%v cycles=%d cleanup=%v", r.Passed, r.Failures, len(r.Cycles), r.Teardown["passed"])
+			}
+		})
+	}
+}
+
+func TestProbeNeedsTwoConsecutiveReadableFrames(t *testing.T) {
+	w := newWorld()
+	w.faults["blank_probe_frame"] = 2
+	d := driver(w, 2)
+	d.Config.UITimeout = 10 * time.Second
+	v := &fakeViewer{w: w, f: &fakeMachine{app: &appState{launched: true, swipe: SwipeRight}}, width: 720, height: 1280}
+	_, _, err := d.waitScreen(context.Background(), v, func(s ProbeScreen) bool { return s.Swipe == SwipeRight })
+	if err != nil || w.hits["frame"] != 4 {
+		t.Fatalf("want two readable frames after the blank second frame, got %d total frames: %v", w.hits["frame"], err)
+	}
+}
+
+func TestSourceRestartRequiresForkAndSnapshotCleanup(t *testing.T) {
+	for _, fault := range []string{"name:fork-delete", "name:snapshot-delete"} {
+		t.Run(fault, func(t *testing.T) {
+			r := run(t, map[string]int{fault: -1}, 2)
+			if r.Passed || r.Teardown["passed"] != true || len(r.Cycles) != 0 {
+				t.Fatalf("unexpected outcome after %s: %v, teardown %v", fault, r.Failures, r.Teardown)
+			}
+			for _, a := range r.Assertions {
+				if a.ID == "M6-01.start" || a.ID == "M6-01.cold_restart_readiness" {
+					t.Fatalf("source restart attempted before cleanup after %s", fault)
+				}
+			}
+		})
 	}
 }

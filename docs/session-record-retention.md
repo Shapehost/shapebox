@@ -110,7 +110,12 @@ pruned. Retirement of a deleted machine's records takes the machine row
 
 Each project batch and each deleted machine is its own transaction. A pass
 that is interrupted (deadline, restart, a killed database session) leaves each
-record either untouched or pruned with its tombstone; the next pass continues.
+record either untouched or pruned with its tombstone. The next pass continues.
+A worker rechecks the reboot hold after acquiring the machine lock. Competing
+workers count a retirement only when their own transaction changes records and
+commits. A lost commit reply can leave more tombstones than the worker could
+confirm. Check the tombstone count below for the durable history. See the
+[interrupted pass and retry tests](reports/s24-retention-retry-2026-12-14.md).
 
 ## Troubleshooting
 

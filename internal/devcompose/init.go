@@ -1,5 +1,5 @@
-// Package devcompose initializes new, explicitly mounted development volumes.
-// It never adopts an existing configuration or prints generated credentials.
+// Package devcompose initializes fresh development volumes and separately
+// supports renewal of the localhost certificate on initialized volumes.
 package devcompose
 
 import (
@@ -149,13 +149,7 @@ func initialize(ctx context.Context, configPath, databasePath string, port int, 
 	if e != nil {
 		return e
 	}
-	serial, e := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if e != nil {
-		return e
-	}
-	now := time.Now().UTC()
-	cert := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "Shapebox local development"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(30 * 24 * time.Hour), DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true}
-	der, e := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	certPEM, e := localhostCertificate(key, time.Now().UTC())
 	if e != nil {
 		return e
 	}
@@ -188,7 +182,7 @@ func initialize(ctx context.Context, configPath, databasePath string, port int, 
 	for _, item := range []struct {
 		name string
 		b    []byte
-	}{{"config.json", append(raw, '\n')}, {"database-url", []byte(dsn.String() + "\n")}, {"tls.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}, {"tls.key", keyPEM}, {"node-ca.crt", caCert}, {"node-ca.key", caKey}, {"execution.key", executionKey}} {
+	}{{"config.json", append(raw, '\n')}, {"database-url", []byte(dsn.String() + "\n")}, {"tls.crt", certPEM}, {"tls.key", keyPEM}, {"node-ca.crt", caCert}, {"node-ca.key", caKey}, {"execution.key", executionKey}} {
 		if e = ctx.Err(); e != nil {
 			return e
 		}
@@ -220,7 +214,7 @@ func initialize(ctx context.Context, configPath, databasePath string, port int, 
 	}
 	// This non-secret marker is the final file. The roots are handed to their
 	// owners only after all content is complete; no later path creation is needed.
-	if e = cv.write("initialized.json", []byte("{\"format\":1,\"scope\":\"local-development\"}\n"), UID, chown); e != nil {
+	if e = cv.write("initialized.json", []byte(initializedMarker), UID, chown); e != nil {
 		return e
 	}
 	if e = ctx.Err(); e != nil {
@@ -245,4 +239,19 @@ func initialize(ctx context.Context, configPath, databasePath string, port int, 
 	}
 	success = true
 	return nil
+}
+
+const initializedMarker = "{\"format\":1,\"scope\":\"local-development\"}\n"
+
+func localhostCertificate(key *ecdsa.PrivateKey, now time.Time) ([]byte, error) {
+	serial, e := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if e != nil {
+		return nil, e
+	}
+	cert := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "Shapebox local development"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(30 * 24 * time.Hour), DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true}
+	der, e := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	if e != nil {
+		return nil, e
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }

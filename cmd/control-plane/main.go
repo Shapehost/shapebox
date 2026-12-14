@@ -34,6 +34,7 @@ import (
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/metrics"
 	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/operations"
 	"github.com/shapehost/shapebox/internal/previewgateway"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 	"github.com/shapehost/shapebox/internal/previewrelay"
@@ -52,7 +53,7 @@ func run() error {
 	path := flag.String("config", "", "path to control-plane JSON configuration")
 	historicalRecovery := flag.Bool("historical-recovery", false, "restrict API to historical checkpoint recovery and disable scheduled maintenance")
 	fileStreamEnabled := flag.Bool("file-stream-relay", false, "enable bounded authenticated file streaming")
-	previewEnabled := flag.Bool("preview", false, "enable separately isolated private preview gateway")
+	previewEnabled := flag.Bool("preview", false, "enable private previews on a separate registered domain using the preview configuration block")
 	desktopEnabled := flag.Bool("desktop-relay", false, "enable bounded authenticated desktop relay")
 	terminalEnabled := flag.Bool("terminal-relay", false, "enable bounded authenticated terminal relay")
 	flag.Parse()
@@ -67,7 +68,7 @@ func run() error {
 	}
 	cfg, err := config.Load(*path)
 	if err != nil {
-		return errors.New("invalid configuration")
+		return config.RedactLoadError(err, "invalid configuration")
 	}
 	secret, err := config.ReadSecret(cfg.DatabaseURLFile)
 	if err != nil {
@@ -349,6 +350,10 @@ func run() error {
 		maintainExecPrivacy(ctx, machineStore, observability.observeLoop)
 	})
 	defer stopMaintenance()
+	stopPruning := startOutboxPruning(stopCtx, *historicalRecovery,
+		time.Duration(cfg.OutboxRuntimeObservationRetentionSeconds)*time.Second,
+		operations.Store{DB: db}.PruneRuntimeEvents, observability)
+	defer stopPruning()
 	if previewCerts != nil {
 		// The preview certificate is re-read every minute (SEC-74), also in
 		// historical recovery mode: it changes no state.
@@ -454,6 +459,14 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 		observe("idle_reconcile", start, idleErr != nil && ctx.Err() == nil)
 		if idleErr != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Idle reconciliation deferred")
+		}
+		start = time.Now()
+		expiryBatch, expiryCancel := context.WithTimeout(ctx, 5*time.Second)
+		_, expiryErr := store.ExpireUpgrades(expiryBatch)
+		expiryCancel()
+		observe("upgrade_expiry", start, expiryErr != nil && ctx.Err() == nil)
+		if expiryErr != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Upgrade expiry recording deferred")
 		}
 		// BRW-05: end deleted machines' records and prune ended ones past
 		// the retention window into tombstones.

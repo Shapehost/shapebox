@@ -65,9 +65,9 @@ func (s *Store) Resume(ctx context.Context, actor, project, machine, key string)
 	}
 	// SEC-07: an exact replay records nothing; the admission's event stands.
 	if replayed {
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
-	return r, false, audit.RecordAndCommit(ctx, tx, resumeEvent(actor, project, machine, r))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, resumeEvent(actor, project, machine, r)))
 }
 
 // resumeEvent is the admission event of a resume of machine by actor: the

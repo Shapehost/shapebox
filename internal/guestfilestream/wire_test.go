@@ -215,3 +215,114 @@ func TestWireMissingTerminalIsNotCleanEOF(t *testing.T) {
 		t.Fatalf("missing terminal: %v", err)
 	}
 }
+
+func TestWireTruncatedBodyNeverSignalsCleanEOF(t *testing.T) {
+	var header [12]byte
+	binary.BigEndian.PutUint32(header[8:], 3)
+	for _, partial := range []string{"", "x", "xy"} {
+		raw := append(header[:], partial...)
+		err := ReceivePayload(io.Discard, bytes.NewReader(raw), wireDescriptor([]byte("xyz")))
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("chunk with %d bytes: %v", len(partial), err)
+		}
+	}
+}
+
+func TestAmbiguousMetadataPreservesDestinationAndNextFrame(t *testing.T) {
+	for _, body := range []string{
+		`{"state":"uncertain","state":"released"}`,
+		`{"State":"released"}`,
+		`{"receipt":{"state":"committed","st\u0061te":"released"}}`,
+		`{"state":"` + string([]byte{0xff}) + `"}`,
+	} {
+		src := bytes.NewBuffer(metadataFrame([]byte(body)))
+		if err := WriteMetadata(src, map[string]string{"state": "absent"}); err != nil {
+			t.Fatal(err)
+		}
+		previous := &Receipt{State: "committed"}
+		output := Status{State: "original", Receipt: previous}
+		if err := ReadMetadata(src, &output); !errors.Is(err, ErrInvalid) || output.State != "original" || output.Receipt != previous {
+			t.Errorf("ambiguous metadata changed destination: %s (%v)", body, err)
+		}
+		if err := ReadMetadata(src, &output); err != nil || output.State != "absent" || output.Receipt != nil {
+			t.Fatalf("next frame lost: %v", err)
+		}
+	}
+}
+
+// A reader can report an interruption together with bytes that exactly
+// fill a chunk, then return EOF on the next call.
+type boundarySource struct {
+	data []byte
+	stop int
+	err  error
+}
+
+func (s *boundarySource) Read(p []byte) (int, error) {
+	if len(s.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, s.data)
+	s.data = s.data[n:]
+	s.stop -= n
+	if s.stop == 0 {
+		return n, s.err
+	}
+	return n, nil
+}
+
+func TestSendPayloadInterruptedReadAtChunkBoundary(t *testing.T) {
+	data := bytes.Repeat([]byte{0x42}, MaxChunkBytes+37)
+	d := wireDescriptor(data)
+	for _, tc := range []struct {
+		name       string
+		at, staged int
+		err, want  error
+	}{
+		{"first chunk", MaxChunkBytes, 0, io.ErrClosedPipe, io.ErrClosedPipe},
+		{"last chunk", len(data), MaxChunkBytes, io.ErrClosedPipe, io.ErrClosedPipe},
+		{"early EOF", MaxChunkBytes, 0, io.EOF, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var wire, staged bytes.Buffer
+			source := &boundarySource{data: data, stop: tc.at, err: tc.err}
+			if err := SendPayload(&wire, source, d); !errors.Is(err, tc.want) {
+				t.Fatalf("source interruption returned %v", err)
+			}
+			if err := ReceivePayload(&staged, &wire, d); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("interrupted payload returned %v", err)
+			}
+			if !bytes.Equal(staged.Bytes(), data[:tc.staged]) {
+				t.Fatal("staged bytes differ")
+			}
+		})
+	}
+	var wire, got bytes.Buffer
+	source := &boundarySource{data: data, stop: len(data), err: io.EOF}
+	if err := SendPayload(&wire, source, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReceivePayload(&got, &wire, d); err != nil || !bytes.Equal(got.Bytes(), data) {
+		t.Fatalf("clean retry: %v", err)
+	}
+}
+
+type idleSource int
+
+func (s *idleSource) Read([]byte) (int, error) {
+	(*s)++
+	if *s > 1000 {
+		return 0, io.ErrClosedPipe
+	}
+	return 0, nil
+}
+
+func TestSendPayloadStopsWhenSourceMakesNoProgress(t *testing.T) {
+	for _, data := range [][]byte{nil, []byte("x")} {
+		var source idleSource
+		var wire bytes.Buffer
+		if err := SendPayload(&wire, &source, wireDescriptor(data)); !errors.Is(err, io.ErrNoProgress) || wire.Len() != 0 {
+			t.Fatalf("no progress at size %d: %v after %d calls", len(data), err, source)
+		}
+	}
+}

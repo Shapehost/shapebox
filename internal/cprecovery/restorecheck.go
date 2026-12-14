@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -42,11 +43,11 @@ var localeValue = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
 // VerifyBackup it creates one new, randomly named database with the backup's
 // encoding and collation, runs the same pg_restore as Restore into it,
 // re-checks the migration identities and compares the restored inventory with
-// the backup's. The scratch database is then dropped by its recorded OID and
-// its absence verified. Nothing else on the scratch server is touched: the
-// tool never reuses, renames or drops a database it did not create in this
-// call. No fencing, keys or artifacts are involved; this checks the metadata
-// dump only.
+// the backup's. Cleanup checks the recorded name and OID before dropping
+// by name, then verifies that neither remains. The scratch server must
+// exclude concurrent database renames and replacements during cleanup.
+// This checks publication references in the metadata dump without reading
+// remote objects, installing keys or fencing the scratch database.
 func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, err error) {
 	started := time.Now()
 	if o.Timeout <= 0 {
@@ -119,15 +120,15 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 	}
 	var oid uint32
 	if err = admin.QueryRowContext(ctx, `SELECT oid FROM pg_database WHERE datname=$1`, r.Database).Scan(&oid); err != nil {
-		return r, refuse("restore_check", "scratch database identity unavailable; remove "+r.Database+" by hand")
+		return r, refuse("restore_check", "scratch database identity unavailable; investigate "+r.Database+" before manual cleanup")
 	}
-	// The scratch database is always removed, under its own budget, even
-	// when the restore or the comparison fails or the deadline passed.
+	// Always attempt cleanup under its own budget, even if the restore
+	// or comparison failed or the deadline passed.
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
 		defer stop()
 		if r.Dropped = dropScratch(cleanup, admin, r.Database, oid); !r.Dropped && err == nil {
-			err = refuse("restore_check", "restore verified but scratch database "+r.Database+" could not be removed; drop it by hand")
+			err = refuse("restore_check", fmt.Sprintf("scratch cleanup unverified for %s (OID %d); confirm identity before manual cleanup", r.Database, oid))
 		}
 	}()
 
@@ -176,6 +177,9 @@ func restoredInventory(ctx context.Context, db *sql.DB, v VerifiedBackup) (Inven
 	if err = compareInventory(v.Inventory, inv); err != nil {
 		return Inventory{}, errors.New("restored metadata differs from the backup: " + err.Error())
 	}
+	if err = checkRestoredArtifacts(ctx, tx, v); err != nil {
+		return Inventory{}, err
+	}
 	return inv, nil
 }
 
@@ -185,12 +189,14 @@ func dropScratch(ctx context.Context, admin *sql.DB, name string, oid uint32) bo
 	var now uint32
 	switch err := admin.QueryRowContext(ctx, `SELECT oid FROM pg_database WHERE datname=$1`, name).Scan(&now); {
 	case errors.Is(err, sql.ErrNoRows):
-		return true
+		// A rename frees the name but keeps the restored database. Check
+		// both identities below without following or dropping the new name.
 	case err != nil || now != oid:
 		return false
-	}
-	if _, err := admin.ExecContext(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
-		return false
+	default:
+		if _, err := admin.ExecContext(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			return false
+		}
 	}
 	var exists bool
 	if err := admin.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1 OR oid=$2)`, name, oid).Scan(&exists); err != nil {

@@ -26,6 +26,9 @@ var errAuditVerifyFailed = errors.New("audit chain verification failed")
 // There is no MAC, checkpoint, signature or anchor check yet (design Q1, Q2,
 // Q4), and the receipt says so.
 func auditCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "verify-receipt" {
+		return auditVerifyReceipt(args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "verify" {
 		return errors.New(auditVerifyUsage)
 	}
@@ -76,7 +79,30 @@ func auditCommand(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(map[string]any{"receipt": receipt, "receipt_sha256": digest})
+	return writeAuditReceipt(out, receipt, digest)
+}
+
+func auditVerifyReceipt(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("audit verify-receipt", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	path := flags.String("receipt", "", "absolute path to the saved audit verify output")
+	expected := flags.String("sha256", "", "separately retained receipt SHA-256")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *path == "" || *expected == "" {
+		return errors.New("usage: shapebox audit verify-receipt --receipt FILE --sha256 DIGEST")
+	}
+	raw, err := readOwnedFile(*path, audit.MaxReceiptBytes, errors.New("audit receipt file unreadable or invalid"))
+	if err != nil {
+		return err
+	}
+	r, err := audit.CheckReceiptFile(raw, *expected)
+	if err != nil {
+		return err
+	}
+	return writeAuditReceipt(out, r, *expected)
+}
+
+func writeAuditReceipt(out io.Writer, receipt audit.Receipt, digest string) error {
+	b, err := json.Marshal(audit.ReceiptFile{Receipt: receipt, SHA256: digest})
 	if err != nil {
 		return err
 	}

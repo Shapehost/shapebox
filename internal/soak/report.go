@@ -2,11 +2,12 @@ package soak
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,47 +77,45 @@ type Capacity struct {
 
 // Report is the full soak result.
 type Report struct {
-	Pass          bool           `json:"pass"`
-	RunID         string         `json:"run_id"`
-	Started       time.Time      `json:"started"`
-	Finished      time.Time      `json:"finished"`
-	SteadySeconds float64        `json:"steady_seconds"`
-	Actions       []ActionStats  `json:"actions"`
-	Latencies     []LatencyStats `json:"latencies"`
-	Capacity      Capacity       `json:"capacity"`
-	Trends        []Trend        `json:"trends"`
-	Checks        []Check        `json:"checks"`
-	Samples       map[string]int `json:"samples_by_phase"`
+	Pass           bool             `json:"pass"`
+	RunID          string           `json:"run_id"`
+	Started        time.Time        `json:"started"`
+	Finished       time.Time        `json:"finished"`
+	SteadySeconds  float64          `json:"steady_seconds"`
+	Actions        []ActionStats    `json:"actions"`
+	Latencies      []LatencyStats   `json:"latencies"`
+	Capacity       Capacity         `json:"capacity"`
+	Trends         []Trend          `json:"trends"`
+	Checks         []Check          `json:"checks"`
+	Samples        map[string]int   `json:"samples_by_phase"`
+	SteadyCoverage []SteadyCoverage `json:"steady_coverage,omitempty"`
 	// Streams summarises stream sessions by kind (mix.stream).
 	Streams []StreamStats `json:"streams,omitempty"`
 	// StateLoss is the typed canary result; nil when canaries were off.
 	StateLoss *StateLossSummary `json:"state_loss,omitempty"`
 	// Kernel holds one typed inventory comparison per node whose baseline or
 	// final inventory the run directory holds (inventory.go).
-	Kernel []InventoryDiff `json:"kernel_objects,omitempty"`
+	Kernel  []InventoryDiff  `json:"kernel_objects,omitempty"`
+	Storage *StorageEvidence `json:"storage_paths,omitempty"`
 	// Runs lists the run IDs a combined report covers (combine.go).
 	Runs []string `json:"runs,omitempty"`
 }
 
 // BuildReport reads a run directory and evaluates it.
 func BuildReport(dir string) (Report, error) {
-	var info RunInfo
-	b, err := os.ReadFile(filepath.Join(dir, RunFile))
+	info, err := readRunInfo(dir)
 	if err != nil {
-		return Report{}, errors.New("run.json missing")
+		return Report{}, err
 	}
-	if err = json.Unmarshal(b, &info); err != nil {
-		return Report{}, errors.New("invalid run.json")
-	}
-	samples, err := ReadSamples(dir)
+	samples, err := ReadSamples(dir, info.Records)
 	if err != nil {
 		return Report{}, fmt.Errorf("samples: %w", err)
 	}
-	events, err := ReadEvents(dir)
+	events, err := ReadEvents(dir, info.Records)
 	if err != nil {
 		return Report{}, fmt.Errorf("events: %w", err)
 	}
-	streams, err := ReadStreams(dir)
+	streams, err := ReadStreams(dir, info.Records)
 	if err != nil {
 		return Report{}, fmt.Errorf("streams: %w", err)
 	}
@@ -125,9 +124,53 @@ func BuildReport(dir string) (Report, error) {
 		return Report{}, fmt.Errorf("inventory: %w", err)
 	}
 	rep := Evaluate(info, samples, events)
+	rep.Checks = append(rep.Checks, rep.recordedRunCheck(info, samples, events))
 	addKernel(&rep, inv)
+	addStorage(&rep, []recordedRun{{dir: dir, info: info}})
 	addStreams(&rep, info, streams)
+	rep.Pass = passOf(rep.Checks)
 	return rep, nil
+}
+
+// Check each run before pooling its evidence. A peer can supply shared
+// leak measurements, but cannot prove this runner finished its workload.
+func (rep *Report) recordedRunCheck(info RunInfo, samples []Sample, events []Event) Check {
+	c := Check{Name: "recorded_run", Target: info.RunID, Status: "fail"}
+	switch {
+	case info.Interrupted:
+		c.Detail = "steady phase interrupted"
+	case info.Started.IsZero() || info.SteadyStart.Before(info.Started) ||
+		info.DrainStart.Before(info.SteadyStart) || info.Finished.Before(info.DrainStart):
+		c.Detail = "missing or unordered phase timestamps"
+	case info.Duration.Duration <= 0 || info.DrainStart.Sub(info.SteadyStart) < info.Duration.Duration:
+		c.Detail = "missing duration or steady phase shorter than configured"
+	case len(info.Targets) == 0:
+		c.Detail = "missing metrics targets"
+	default:
+		coverage, problem := info.steadyCoverage(samples)
+		rep.SteadyCoverage = append(rep.SteadyCoverage, coverage...)
+		if problem != "" {
+			c.Detail = problem
+			return c
+		}
+		for _, e := range events {
+			if info.duringSteady(e.Phase, e.Time) && e.Action != "" && !strings.HasPrefix(e.Action, "drain_") && (e.Outcome == "success" || e.Outcome == "failure") {
+				// Compare cleanup with this run's own final observations.
+				// Shared leak checks can use a later tenant's final scrape.
+				if c.Detail = info.drainProblem(samples, events); c.Detail != "" {
+					return c
+				}
+				c.Status = "pass"
+				return c
+			}
+		}
+		c.Detail = "no completed steady workload action"
+	}
+	return c
+}
+
+func (info RunInfo) duringSteady(phase string, at time.Time) bool {
+	return phase == PhaseSteady && !at.Before(info.SteadyStart) && !at.After(info.DrainStart)
 }
 
 func quantile(sorted []float64, q float64) float64 {
@@ -270,10 +313,147 @@ func byLabel(values map[string]float64, name, label string) map[string]float64 {
 	return out
 }
 
+// Unlike operation counts, the control plane emits all resource gauges
+// even when idle. A missing value cannot establish a zero reservation.
+func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
+	const timestamp = "shapebox_observability_snapshot_timestamp_seconds"
+	var observed bool
+	var scrapes, snapshots int
+	valid := true
+	for _, s := range t.all {
+		if !s.OK {
+			continue
+		}
+		scrapes++
+		count := 0
+		for k, value := range s.Values {
+			switch k {
+			case timestamp:
+				// Zero means the exporter has never read the database.
+				observed = true
+				snapshots++
+				if value <= 0 {
+					valid = false
+				}
+			case "shapebox_capacity_reserved_machines":
+				count++
+			case `shapebox_capacity_reserved{resource="vcpu"}`,
+				`shapebox_capacity_reserved{resource="memory_mib"}`,
+				`shapebox_capacity_reserved{resource="disk_mib"}`,
+				`shapebox_capacity_allocatable{resource="vcpu"}`,
+				`shapebox_capacity_allocatable{resource="memory_mib"}`,
+				`shapebox_capacity_allocatable{resource="disk_mib"}`:
+				observed = true
+				count++
+			default:
+				// Reject extra label variants that sum or byLabel would pool.
+				if strings.HasPrefix(k, "shapebox_capacity_") || strings.HasPrefix(k, timestamp) {
+					switch parseKey(k).name {
+					case "shapebox_capacity_reserved", "shapebox_capacity_allocatable", "shapebox_capacity_reserved_machines", timestamp:
+						observed, valid = true, false
+					}
+				}
+				continue
+			}
+			if value < 0 || math.IsInf(value, 0) || math.Trunc(value) != value {
+				observed, valid = true, false
+			}
+		}
+		valid = valid && count == 7
+	}
+	if observed {
+		valid = valid && (snapshots == 0 || snapshots == scrapes)
+		add(Check{Name: "capacity_evidence", Target: target, Status: statusOf(valid),
+			Limit: "machine count and all six resource gauges on every successful scrape, positive snapshot time if exported"})
+	}
+}
+
+// A failed node statfs removes free_bytes but retains readable=0.
+// Require both gauges for every observed volume on all successful scrapes.
+// Failed scrapes are handled by scrape_failure_ratio.
+func checkFilesystems(target string, t *targetSamples, tolerance float64, add func(Check)) {
+	const freeMetric = "shapebox_node_filesystem_free_bytes"
+	const readableMetric = "shapebox_node_filesystem_readable"
+	valid := make(map[string]int)
+	scrapes := 0
+	for _, sample := range t.all {
+		if !sample.OK {
+			continue
+		}
+		scrapes++
+		free := byLabel(sample.Values, freeMetric, "volume")
+		readable := byLabel(sample.Values, readableMetric, "volume")
+		// Record even a volume that never returned a usable value.
+		for volume := range readable {
+			if _, ok := free[volume]; !ok {
+				free[volume] = -1
+			}
+		}
+		for volume, value := range free {
+			if volume != "" && readable[volume] == 1 && value >= 0 && !math.IsInf(value, 0) {
+				valid[volume]++
+			} else {
+				valid[volume] = 0
+			}
+		}
+	}
+	base := byLabel(t.lastBaseline.Values, freeMetric, "volume")
+	final := byLabel(t.lastFinal.Values, freeMetric, "volume")
+	for _, volume := range slices.Sorted(maps.Keys(valid)) {
+		c := Check{Name: "disk_free_" + volume, Target: target, Status: "fail"}
+		if valid[volume] != scrapes {
+			// A later tenant can settle shared disk usage, but cannot supply
+			// an earlier tenant's missing observations to the load ladder.
+			c.Name = "filesystem_evidence_" + volume
+			c.Detail = "missing or unreadable filesystem measurement on a successful scrape"
+		} else {
+			c.Baseline, c.Final = base[volume], final[volume]
+			c.Status = statusOf(c.Final >= c.Baseline-tolerance)
+			c.Limit = ">= baseline - " + strconv.FormatFloat(tolerance, 'g', -1, 64)
+		}
+		add(c)
+	}
+}
+
 // Evaluate computes the report from recorded data.
 func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 	targets, phases := groupSamples(samples)
-	return evaluate(info, targets, phases, events)
+	rep := evaluate(info, targets, phases, events)
+	if info.Mix.PublicationRestore > 0 {
+		rep.Checks = append(rep.Checks, runPublicationCheck(info, events))
+		rep.Pass = passOf(rep.Checks)
+	}
+	if info.StateCanary {
+		rep.Checks = append(rep.Checks, runCanaryCheck(info, events))
+		rep.Pass = passOf(rep.Checks)
+	}
+	return rep
+}
+
+func validMachineLabel(label string) bool {
+	ordinal, err := strconv.Atoi(strings.TrimPrefix(label, "m"))
+	return err == nil && ordinal > 0 && label == fmt.Sprintf("m%05d", ordinal)
+}
+
+// Keep the full state-loss history, but credit a successful verification
+// only to the runner whose steady workload produced it.
+func runCanaryCheck(info RunInfo, events []Event) Check {
+	n := 0
+	for _, e := range events {
+		if e.Action != ActionCanaryVerify || e.Outcome != "success" || e.Error != "" ||
+			e.Machine == "" || !info.duringSteady(e.Phase, e.Time) {
+			continue
+		}
+		if !validMachineLabel(e.Machine) {
+			continue
+		}
+		switch e.Step {
+		case "stop_start", "checkpoint_cycle", "snapshot_restore":
+			n++
+		}
+	}
+	return Check{Name: "run_canary_verifications", Target: info.RunID, Status: statusOf(n > 0),
+		Final: float64(n), Limit: "> 0 successful steady lifecycle verifications when state_canary configured"}
 }
 
 // evaluate judges grouped samples. Leak checks compare each target's
@@ -339,6 +519,7 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 				failed++
 			}
 		}
+		checkCapacityEvidence(n, t, add)
 		add(ratioCheck("scrape_failure_ratio", n, float64(failed)/float64(len(t.all)), tol.ScrapeFailure, true, ""))
 		if t.lastBaseline == nil || t.lastFinal == nil {
 			// Without both samples no leak can be ruled out for this target.
@@ -393,14 +574,7 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 		notAbove("helper_processes", "shapebox_node_helper_cgroup_pids", nil, tol.HelperPids)
 		notAbove("helper_oom_kills", "shapebox_node_helper_cgroup_oom_kills_total", nil, 0)
 		notAbove("host_oom_kills", "shapebox_node_host_oom_kills_total", nil, 0)
-		for vol := range byLabel(final, "shapebox_node_filesystem_free_bytes", "volume") {
-			match := func(l map[string]string) bool { return l["volume"] == vol }
-			b, okB := sum(base, "shapebox_node_filesystem_free_bytes", match)
-			f, okF := sum(final, "shapebox_node_filesystem_free_bytes", match)
-			if okB && okF {
-				add(Check{Name: "disk_free_" + vol, Target: n, Status: statusOf(f >= b-tol.DiskFreeBytes), Baseline: b, Final: f, Limit: ">= baseline - " + strconv.FormatFloat(tol.DiskFreeBytes, 'g', -1, 64)})
-			}
-		}
+		checkFilesystems(n, t, tol.DiskFreeBytes, add)
 	}
 	// Reservation and hold leak checks exist only for a target exporting the
 	// control-plane aggregates; a run without one cannot pass silently.
@@ -641,12 +815,9 @@ func capacity(names []string, targets map[string]*targetSamples) Capacity {
 			v := s.Values
 			if m, ok := sum(v, "shapebox_capacity_reserved_machines", nil); ok && m >= c.PeakReservedMachines {
 				c.PeakReservedMachines = m
-				for r, x := range byLabel(v, "shapebox_capacity_reserved", "resource") {
-					c.PeakReserved[r] = x
-				}
-				for r, x := range byLabel(v, "shapebox_capacity_allocatable", "resource") {
-					c.AllocatableAtPeak[r] = x
-				}
+				// Keep both maps from the same observation, even if incomplete.
+				c.PeakReserved = byLabel(v, "shapebox_capacity_reserved", "resource")
+				c.AllocatableAtPeak = byLabel(v, "shapebox_capacity_allocatable", "resource")
 			}
 			if m, ok := sum(v, "shapebox_machines", func(l map[string]string) bool { return l["state"] == "running" }); ok {
 				c.PeakRunningMachines = math.Max(c.PeakRunningMachines, m)
@@ -711,9 +882,24 @@ func Markdown(r Report) string {
 	for _, c := range r.Checks {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", c.Name, c.Target, strings.ToUpper(c.Status), f3(c.Baseline), f3(c.Final), c.Limit, c.Detail)
 	}
+	if len(r.SteadyCoverage) > 0 {
+		b.WriteString("\n## Steady scrape coverage\n\n| Run | Target | Successful nonempty scrapes | Longest gap | From | To |\n| --- | --- | --- | --- | --- | --- |\n")
+		for _, c := range r.SteadyCoverage {
+			fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s |\n", c.RunID, c.Target, c.Samples, c.Longest, c.From.Format(time.RFC3339Nano), c.To.Format(time.RFC3339Nano))
+		}
+	}
 	b.WriteString("\n## Client-observed actions\n\n| Action | Count | Failures | p50 s | p90 s | p99 s | max s | Errors |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, a := range r.Actions {
-		fmt.Fprintf(&b, "| %s | %d | %d | %s | %s | %s | %s | %v |\n", a.Action, a.Count, a.Failures, f3(a.P50), f3(a.P90), f3(a.P99), f3(a.Max), a.Errors)
+		latency := func(seconds float64) string {
+			if a.Count == a.Failures {
+				return "—"
+			}
+			if seconds > 0 && seconds < 0.001 {
+				return "<0.001"
+			}
+			return f3(seconds)
+		}
+		fmt.Fprintf(&b, "| %s | %d | %d | %s | %s | %s | %s | %v |\n", a.Action, a.Count, a.Failures, latency(a.P50), latency(a.P90), latency(a.P99), latency(a.Max), a.Errors)
 	}
 	b.WriteString("\n## Server-side latency (bucket upper bounds)\n\n| Target | Family | Labels | Count | Mean s | p50 s | p90 s | p99 s |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, l := range r.Latencies {

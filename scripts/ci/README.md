@@ -32,6 +32,18 @@ On the lab-host runner (`labci-run.sh`), run one group per container, after `chm
 
 Each group selects tests with `-run`, so `TestMain` reports a missing environment precondition as a warning and continues, where a whole-package run would exit 2. Read the warnings at the top of each group's output.
 
+For a cross-built Linux binary, capture its complete `-test.list "^(Test|Fuzz)"`
+output on Linux and run `scripts/ci/hostruntime-chunks.sh check-list < names.txt`.
+Both checks use the same partition logic. Keep the binary revision with the
+list. The check cannot detect an omitted ordinary test in an incomplete
+input list. A partition check alone provides no execution evidence.
+
+The `run` command rejects extra test selectors. It also refuses
+`SHAPEBOX_HJ_SEQUENCES` and strides other than 1 for the transfer groups.
+For a sampled diagnostic use the test binary directly and record the
+selection. The `args` command prints flags only. A custom runner must
+preserve the complete selection and clear sampling variables itself.
+
 ## nodeclient
 
 `./internal/nodeclient` needs no split: on a tmpfs `TMPDIR` the whole package runs with `-race` in under 10 minutes. On a disk `TMPDIR` its fsyncs make it take 24 to 34 minutes, so there it needs `-timeout 60m`. On `labci-run.sh` use `TMPDIR=/tmp/w` (tmpfs), not `/root/tmp`. See [docs/testing/nodeclient-test-environment.md](../../docs/testing/nodeclient-test-environment.md) ([TST-137](../../docs/security/findings-register.md#tst-137)).

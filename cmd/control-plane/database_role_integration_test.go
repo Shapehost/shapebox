@@ -126,3 +126,48 @@ func TestPrepareDatabaseRoleSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A runtime database role can be correctly granted while the migration
+// history belongs to another build. Startup must stop in either role mode.
+func TestDatabaseStartupRefusesIncompatibleHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		version      int64
+		want         error
+	}{
+		{"checksum", "UPDATE schema_migrations SET sha256=repeat('0',64) WHERE version=$1", migrations.Version, migrations.ErrDrift},
+		{"future", "INSERT INTO schema_migrations(version,name,sha256) VALUES($1,'future',repeat('1',64))", migrations.Version + 1, migrations.ErrUnknownVersion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := rolesplittest.New(t)
+			ctx := t.Context()
+			cfg := config.Config{DatabaseRuntimeRole: f.RuntimeRole, MigrationDatabaseURLFile: filepath.Join(t.TempDir(), "absent")}
+			if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 1); err != nil {
+				t.Fatal(err)
+			}
+			var log bytes.Buffer
+			for range 2 {
+				if _, err := prepareDatabase(ctx, cfg, f.Runtime, 1, &log); err != nil {
+					t.Fatal("current schema refused", err)
+				}
+			}
+			if _, err := f.Owner.ExecContext(ctx, tc.change, tc.version); err != nil {
+				t.Fatal(err)
+			}
+			_, split := prepareDatabase(ctx, cfg, f.Runtime, 2, &log)
+			_, single := prepareDatabase(ctx, config.Config{}, f.Owner, 2, &log)
+			for _, err := range []error{split, single} {
+				if !errors.Is(err, tc.want) || databaseStartError(err).Error() != "database initialization failed" || log.Len() != 0 {
+					t.Fatal("unexpected startup result for incompatible migration history")
+				}
+			}
+			if err := migrations.Verify(ctx, f.Owner); !errors.Is(err, tc.want) {
+				t.Fatal("migration history changed", err)
+			}
+			status, err := migrations.ReadSecurityFloor(ctx, f.Owner)
+			if err != nil || status.Floor != 1 {
+				t.Fatal("failed start changed security floor", err)
+			}
+		})
+	}
+}

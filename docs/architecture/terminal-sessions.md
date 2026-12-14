@@ -26,7 +26,7 @@ Revision starts at 1 and advances on epoch binding, actual phase changes and clo
 
 ## Single-use tickets and limits
 
-Tickets contain 32 random bytes encoded as unpadded URL-safe base64. Only a domain-separated SHA-256 digest is stored. Raw tokens are excluded from generic JSON serialization and are returned once to the trusted caller for an authenticated private response. The future browser must present a ticket in its first bounded WebSocket message, never in a URL or diagnostic log.
+Tickets contain 32 random bytes encoded as unpadded URL-safe base64. Only a domain-separated SHA-256 digest is stored. Raw tokens are excluded from generic JSON serialization and are returned once to the trusted caller for an authenticated private response. The browser presents a ticket in its first bounded WebSocket message, never in a URL or diagnostic log.
 
 Consumption atomically checks every binding and establishes one active attachment. An existing live attachment conflicts. Reconnect requires a new ticket after release or lease expiry; an old attachment cannot renew or release its successor. Ticket and attachment expiry use the database clock and are capped by authentication-session and terminal expiry.
 
@@ -42,8 +42,31 @@ Consumption atomically checks every binding and establishes one active attachmen
 
 Expired ticket rows can be deleted because missing/expired capabilities cannot be redeemed. Terminal identity tombstones remain to prevent accidental OpenID reuse. Full capacity is an explicit operational limit, not unbounded retention or automatic identity reclamation. Expiry denies interaction independently of cleanup scheduling.
 
-## Next transport gate
+## Close and reconnect
 
-Implement browser WebSocket → authenticated gateway → dedicated outbound mTLS node stream. Validate cookie, exact Origin and CSRF on ticket creation; consume the first-message ticket once; fence node stream replacement and correlated results; bound queues, bytes, request counts and deadlines. Recheck permission before dispatch and before output, and close idle revoked streams periodically. Revocation cannot recall bytes already dispatched.
+Initial qualification covers one control-plane process. Restart drops
+in-memory payloads and pending results. The [gateway](../../internal/httpapi/terminal.go)
+checks the authenticated browser session, origin and ticket before attachment
+and checks its authorization before dispatch and again before output.
+Revocation cannot recall bytes already dispatched. An interruption can
+leave the outcome of an input or resize uncertain. Explicit reconnect uses
+the original OpenID, settings and guest epoch. The [browser controller](../../internal/httpapi/terminal_controller.js)
+checks the sequence before replaying an unconfirmed mutation. It discards
+unsent work and never replays an unsequenced close. Passive reads can
+refresh the guest PTY idle timer. Machine-idle accounting tracks accepted
+input separately from passive viewing.
 
-Initially qualify one control-plane process. Restart drops in-memory payloads and pending results; uncertain mutations must not be resent automatically. Reconnect may replay only the same OpenID/settings/epoch. Current guest read polling refreshes the shell's idle timer, but future machine-idle accounting must not treat passive viewing as active use. Add xterm.js only after actual authorized relay and revocation acceptance.
+A read may report an ended shell while data remains buffered. An output
+gap may also carry `closed: true` when the retained prefix has expired.
+That gap supplies the oldest available offset and no exit code. The browser
+reports the output gap, disables mutations and reads the remaining
+output. It advances the data cursor after the renderer acknowledges each
+batch. The gateway closes metadata after an empty ended read. An explicit
+confirmed close and an original-open result confirming the shell has ended
+can also close metadata.
+
+If the connection drops during the final drain, the controller refuses a
+later claim that the same shell is running. An ended original-open result
+reports the tail offset. The browser warns about any bytes beyond its
+confirmed display cursor. The [local comparison cases](../reports/s18-closed-output-gap-2026-12-14.md)
+cover both uninterrupted and interrupted drains.

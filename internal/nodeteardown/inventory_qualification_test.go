@@ -1,0 +1,42 @@
+package nodeteardown
+
+import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestPairedQualificationTrust(t *testing.T) {
+	key := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
+	q := inventoryQualification{QualificationChallengeID: strings.Repeat("a", 32), ExecutionPublicKey: key(1)}
+	active := fmt.Sprintf(`{"node_id":"node","public_key":%q}`, key(1))
+	retired := fmt.Sprintf(`{"node_id":"node","public_key":%q,"retired_public_keys":[%q]}`, key(2), key(1))
+	for name, doc := range map[string]string{"active": active, "retired": retired} {
+		if !q.trustedBy([]byte(doc), "node") {
+			t.Fatal(name)
+		}
+	}
+	for name, doc := range map[string]string{
+		"wrong node":        strings.Replace(active, `"node"`, `"other"`, 1),
+		"unknown key":       strings.Replace(active, key(1), key(2), 1),
+		"duplicated active": strings.Replace(retired, key(2), key(1), 1),
+		"bad predecessor":   strings.Replace(retired, key(2), "bad", 1),
+		"missing active":    fmt.Sprintf(`{"node_id":"node","retired_public_keys":[%q]}`, key(1)),
+		"too many retired":  fmt.Sprintf(`{"node_id":"node","public_key":%q,"retired_public_keys":[%q,%q,%q,%q,%q]}`, key(1), key(2), key(3), key(4), key(5), key(6)),
+		"null list":         active[:len(active)-1] + `,"retired_public_keys":null}`,
+		"duplicate name":    `{"node_id":"other",` + active[1:],
+		"case alias":        strings.Replace(active, "public_key", "Public_Key", 1),
+		"unknown field":     `{"version":1,` + active[1:],
+		"trailing":          active + active,
+	} {
+		if q.trustedBy([]byte(doc), "node") {
+			t.Fatal(name)
+		}
+	}
+	q.QualificationChallengeID = ""
+	if q.trustedBy([]byte(active), "node") {
+		t.Fatal("missing challenge")
+	}
+}

@@ -3,6 +3,7 @@ package nodeteardown
 import (
 	"context"
 	"io"
+	"os"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
@@ -45,6 +46,9 @@ type Environment struct {
 	Drain func(context.Context, hostruntime.Profile) error
 	// Inventory is the read-only reboot inventory reader (T2).
 	Inventory func(context.Context, hostruntime.RecoveryInventoryRequest) (hostruntime.RecoveryGraph, error)
+	// heldData is borrowed from Build or Apply for the duration of the
+	// inventory walk, never reopened to replace the installer lock.
+	heldData *os.File
 	// InventoryRequest is an optional operator-supplied, pinned request for
 	// a workspace that has owners. Its SHA-256 is bound into the plan.
 	InventoryRequest       *hostruntime.RecoveryInventoryRequest

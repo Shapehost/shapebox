@@ -50,10 +50,15 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	if !settings.Identity.Enabled || settings.Open == nil {
 		return nil
 	}
+	// Plan fetch, slot contention and backend setup consume the same work
+	// budget as deletion. Only reports can use the reserved tail of the run.
+	start := time.Now()
 	deleteBound := machines.PublicationCollectionRunLimit - machines.PublicationCollectionReportReserve
 	wallDeadline := collectionWallClock().Round(0).Add(deleteBound)
-	ctx, cancel := context.WithTimeout(ctx, machines.PublicationCollectionRunLimit)
+	ctx, cancel := context.WithDeadline(ctx, start.Add(machines.PublicationCollectionRunLimit))
 	defer cancel()
+	work, stopWork := context.WithDeadline(ctx, start.Add(deleteBound))
+	defer stopWork()
 	var reply struct {
 		Page *machines.PublicationCollectionPage `json:"collection_page"`
 	}
@@ -63,13 +68,13 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 		Paged          bool                         `json:"paged"`
 		CredentialRole string                       `json:"credential_role,omitempty"`
 	}{&identity, true, settings.Role}
-	if e := c.publicationPost(ctx, "collection-next", request, &reply); e != nil {
+	if e := c.publicationPost(work, "collection-next", request, &reply); e != nil {
 		return e
 	}
 	if reply.Page == nil {
 		return c.sweepPublicationMultipart(ctx, settings)
 	}
-	run, e := c.fetchPublicationCollection(ctx, *reply.Page)
+	run, e := c.fetchPublicationCollection(work, *reply.Page)
 	if e != nil {
 		return e
 	}
@@ -77,12 +82,15 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	if collection.NodeID != node || !samePublicationBackend(collection.Backend, settings.Identity) {
 		return errors.New("assigned publication collection binding mismatch")
 	}
-	release, e := c.acquirePublicationTransfer(ctx)
+	release, e := c.acquirePublicationTransfer(work)
 	if e != nil {
 		return e
 	}
 	defer release()
-	backend, closeBackend, e := settings.Open(ctx)
+	if !collectionWallClock().Round(0).Before(wallDeadline) {
+		return errCollectionRunExpired
+	}
+	backend, closeBackend, e := settings.Open(work)
 	if e != nil {
 		return errors.New("publication backend unavailable; collection retained")
 	}
@@ -118,8 +126,6 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 		}
 		return nil
 	}
-	work, stopWork := context.WithTimeout(ctx, deleteBound)
-	defer stopWork()
 	report, e := engine.CollectRun(work, boundedCollectionRemover(remover, wallDeadline, collectionWallClock), collection.Plan, snapshotpublication.CollectionRun{From: run.Progress, Checkpoint: checkpoint})
 	if e != nil {
 		if errors.Is(e, snapshotpublication.ErrRetained) {
@@ -232,12 +238,14 @@ func (c *Client) sweepPublicationMultipart(ctx context.Context, settings publica
 	if !c.publicationMultipartSweep.IsZero() && now.Sub(c.publicationMultipartSweep) < publicationMultipartInterval {
 		return nil
 	}
-	c.publicationMultipartSweep = now
 	release, e := c.acquirePublicationTransfer(ctx)
 	if e != nil {
 		return e
 	}
 	defer release()
+	// Only a backend attempt consumes the interval. A canceled waiter
+	// never acquired the slot and must remain due on the next idle pass.
+	c.publicationMultipartSweep = time.Now()
 	backend, closeBackend, e := settings.Open(ctx)
 	if e != nil {
 		return errors.New("publication backend unavailable; multipart sweep deferred")

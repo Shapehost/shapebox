@@ -16,9 +16,10 @@ die() { echo "run.sh: refused: $*" >&2; exit 2; }
 [ $# -eq 1 ] || die "usage: run.sh <config>"
 cfg=$1
 out=$("$PY" -I "$here/operator_config.py" --helper start "$cfg") || exit 2
-LOG_DIR="" WORK_DIR="" RUNNER_CHECKOUT="" RUNNER_SHA256="" RUNNER_CONFIG="" STAGE_DIR="" engine=""
+profile="" LOG_DIR="" WORK_DIR="" RUNNER_CHECKOUT="" RUNNER_SHA256="" RUNNER_CONFIG="" STAGE_DIR="" engine=""
 while IFS='=' read -r key value; do
   case $key in
+    COLIMA_PROFILE) profile=$value ;;
     LOG_DIR) LOG_DIR=$value ;;
     WORK_DIR) WORK_DIR=$value ;;
     RUNNER_CHECKOUT) RUNNER_CHECKOUT=$value ;;
@@ -30,6 +31,10 @@ while IFS='=' read -r key value; do
 done <<EOF
 $out
 EOF
+if [ -n "$profile" ]; then
+  unset DOCKER_HOST
+  export DOCKER_CONTEXT="colima-$profile"
+fi
 [ -n "$LOG_DIR" ] && [ -n "$WORK_DIR" ] && [ -n "$RUNNER_CHECKOUT" ] && [ -n "$RUNNER_SHA256" ] \
   && [ -n "$RUNNER_CONFIG" ] && [ -n "$STAGE_DIR" ] && [ -n "$engine" ] || die "config values missing"
 # The gate measured one engine's VM; the executor must run on that same engine.

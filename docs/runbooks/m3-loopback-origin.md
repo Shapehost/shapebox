@@ -305,7 +305,7 @@ these files:
 It also adds `operator/m1_live.py`, `operator/node_revoke.py` and the read-only
 payload `observe-revoked.sh`. Those rows were pinned at the merge of PR #426
 (head `cabcd0ef`, merge `40619bb8`), after its review fixes, and verified
-against the files at that merge commit. The other rows are unchanged:
+against that merge. At the time these files stayed unchanged:
 `sampler.sh`, every observe payload and both `m1-restart-*` payloads. The
 restart payloads needed no change for the live-machine procedure. Each prints
 the lab02 `date -u` time just before `systemctl restart`, which is the time
@@ -339,17 +339,17 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `m1-restart-node.sh` (mutating; sent once, rerun 9 B) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
 | `observe-revoked.sh` (read-only; `SINCE` and optional `DB` prepended; changed: reports the node agent's stop behaviour, #472) | `387de0ff00fe0afac2d2c6ed37f8513eb49761495c3128a69bf7e96984520d44` |
 | `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` and optional `DB` prepended; changed: `node_inventory` readiness, qualification times, coalesced-validation comment) | `6f4de6adb06aebf77463a75756d4f9fbe63d41a56d065bf7f92372d3a41877a0` |
-| `operator/operator_config.py` (read-only validator; changed) | `d765d3adb884987c2ced6cfaf41434beb25837f80e2ab6fe210435268d743ba6` |
+| `operator/operator_config.py` (read-only validator; changed) | `93c2f8da87fea7a65998c772c57f841ce0bc8377f9e3a06898275554ad34c356` |
 | `operator/vm.sh` (allowlisted `vmctl user`; changed: M1 `create`) | `dfb02c50356934338e8db8338ea056cee7f25801aab381efd98fc3adc5e380a0` |
-| `operator/gate-watch.sh` (read-only; changed: memory-headroom gate) | `7f807067d1ee863a1c9d2d4c2aed4ce7cf7fe8bfcaf7f6ffb73c8bbecd420d63` |
+| `operator/gate-watch.sh` (read-only; changed: memory-headroom gate) | `32129e780cc2fb697bde64b3c0a02396c6dda140f18c1ad062e77923aa1f0ea2` |
 | `operator/rotation-watch.sh` (read-only; changed: `rotation.current`/`.last`) | `3b6881fee15f02b41303475ba5e8599ee0c23aff10f8c3ff91fb5ebd46dd4670` |
-| `operator/sampler.sh` (read-only) | `e6833355db044defc4dcfb16799046c91f892beeb8844ea112bdd30af6944aab` |
-| `operator/run.sh` (one runner invocation; changed: start conditions) | `d07305e3ea312c08e0a66dac5df0d81f2f467c77623dc525080d560e97967dbe` |
+| `operator/sampler.sh` (read-only) | `b6b39c070afcf2527de76c51434caaf15cb6cad8aa1b591b8a6dce17b58245ba` |
+| `operator/run.sh` (one runner invocation; changed: start conditions) | `037478d4fa12692b10577737d9d22c0007dd104106f7ba780952a72cc3fe96f6` |
 | `operator/m1_live.py` (follow-on B; new) | `3dd6b742d1e770794c687dda0bef834ab4c9811bc4517d96ccd260d3ab24e2f5` |
 | `operator/node_revoke.py` (step C, irreversible; run once, rerun 9 C, node `fb235e48`) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
-| `operator/operator.conf.example` (template, not executed; changed) | `97b8a174faf6572fdd8ed39eb997635d728104ad424be69cb90d2419dfdecc11` |
+| `operator/operator.conf.example` (template, not executed; changed) | `a41c2ef30d3f9203742b1a91c1fbd6c71d68c0e2e27cbf7f89245b6907fd11b0` |
 | `observe-service-cgroups.sh` (read-only; nothing prepended; changed: owned set = the r2 tool's `ownedCgroups`, object store reported separately) | `53d38607395aeda0eba3a4a3b95de58e568edf3444355e45eff9cdfa477c1db0` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-revoked.sh` behaviour and `observe-terminal.sh` readiness/qualification tests; G12 R1, #508: the cgroup parity test reads `ownedCgroups` from `spec.go` `Use()`) | `2ffa1beb2ed28f66f03920942bee88f047d7e575e37d5c61f5365cf9b13560cd` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-revoked.sh` behaviour and `observe-terminal.sh` readiness/qualification tests; G12 R1, #508: the cgroup parity test reads `ownedCgroups` from `spec.go` `Use()`) | `95e3a63e0127f1acf93813e56f5fac15c36c6a06f120d6f781c585d139951ff4` |
 
 The terminal cold-restart diagnosis
 ([report](../reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md))
@@ -448,7 +448,7 @@ Docker absence parsing accepts only exact recognized missing-container/object me
    and write a new `0600` runner config naming `STAGE_DIR/executor.py` and the
    pinned vmctl. Never reuse a directory from an earlier rerun.
 3. Copy [`operator.conf.example`](../../scripts/lab/m3_lab02_qga/operator/operator.conf.example)
-   into `LOG_DIR` as `operator.conf` (`0600`) and fill in every key.
+   into `LOG_DIR` as `operator.conf` (`0600`) and fill in all required keys. For a [dedicated VM](#dedicated-colima-profile) set the optional profile too.
    `WORK_DIR` must not exist yet; `RUNNER_SHA256` is the
    [merged runner pin](#runner-pin-detached-package-install). The gate and slot
    values are reviewed settings: keep the example's `3 × 60 s` at
@@ -688,8 +688,8 @@ requires the failure record within 10 s of the kill. On 18 November that took
 
 **Before a live step-3 run:**
 
-1. The VM is shared with other projects all day, so container presence is no
-   longer the gate. `gate-watch.sh` (above) requires `GATE_READINGS`
+1. The default VM is shared with other projects. In headroom mode their
+   containers are logged. `gate-watch.sh` (above) requires `GATE_READINGS`
    consecutive readings with `MemAvailable` at or above
    `GATE_MEM_FLOOR_MIB`, which is never below 2 GiB. The executor's initial
    admission needed 959 MiB and its probe peak was 470 MiB non-reclaimable;
@@ -702,9 +702,11 @@ requires the failure record within 10 s of the kill. On 18 November that took
 
 Exit 2 means the VM decided the outcome: either the adapter's admission refused
 the run, or a global OOM killed executor processes. Fix the VM; do not rerun the
-lab workflow yet. A dedicated or larger Colima profile would remove the shared
-constraint. That is an operator decision; this repository changes nothing about
-Colima.
+lab workflow yet. On 14 December the owner authorized a temporary dedicated
+Colima profile when resources permit. Keep the existing context unchanged.
+Use the same dedicated engine for every reading, probe and browser phase.
+Check the engine identity against the guest hostname and memory total.
+Verify cleanup and remove only the temporary profile after testing.
 
 **Diagnostics after any browser failure.** The run directory holds
 `<phase>-browser-progress.json`, which is replaced at each stage and every 5 s.
@@ -743,3 +745,40 @@ Captures are bounded to 4 s each and skip a crashed or disconnected page.
 
 `oom_kill > 0` with `oom = 0` means the VM, not the container limit, killed the
 process. Deletion is never refused for memory.
+
+## Dedicated Colima profile
+
+For an approved temporary VM, use a unique profile and its matching Docker
+context. Edit the existing gate settings in place in the private operator
+config. The following example uses strict mode.
+
+```text
+COLIMA_PROFILE=sbbrw1214
+GATE_MODE=strict
+GATE_ALLOW_CONTAINERS=
+```
+
+Omit `COLIMA_PROFILE` to retain the original Docker selection and default
+Colima SSH target. A named profile must use 1–56 lowercase letters, digits
+or internal hyphens. The reserved name `default` and an empty value are
+refused. These helpers neither create nor delete profiles.
+
+Before the run, verify the VM has the reviewed executor image and the
+private paths it needs. For the standalone memory probe and any separate
+browser driver, select the same context in that process, for example
+`env -u DOCKER_HOST DOCKER_CONTEXT=colima-sbbrw1214 python3 scripts/lab/m3_browser_executor/memory_probe.py`.
+Do not switch the global Docker context.
+
+The gate and sampler read the named VM with `colima ssh -p`. The gate
+requires the engine name and VM hostname to equal `colima-sbbrw1214`
+in this example, with equal memory totals. The run checks the measured
+engine before claiming the directory. The runner, executor, guardian and
+Docker event collector inherit the selected context. Sampling records
+failures after launch without aborting an active workflow. Stop before
+launch if the profile or its context is unavailable. Use fresh inputs
+and repeat the gate after any profile change.
+
+The current table updates the validator, gate, sampler, runner wrapper,
+config example and helper tests for named profiles. Historical helper
+bytes remain in their original revisions. The mock tests do not qualify
+an installed run.

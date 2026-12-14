@@ -75,6 +75,9 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 		defer close(p.done)
 		sent := false
 		err := s.withOwned(work, func(root int) error {
+			if err := requireNoExportHold(root, m.CheckpointID); err != nil {
+				return err
+			}
 			dir, e := openCheckpointDir(root, m.CheckpointID)
 			if e != nil {
 				return e
@@ -182,6 +185,9 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 			case action := <-p.actions:
 				var result preparedOwnershipResult
 				result.err = func() error {
+					if err := requireNoExportHold(root, m.CheckpointID); err != nil {
+						return err
+					}
 					if e := work.Err(); e != nil {
 						return e
 					}

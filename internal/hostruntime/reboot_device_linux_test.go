@@ -74,7 +74,7 @@ func TestRebootDeviceInventory(t *testing.T) {
 				t.Fatal("observed wrong device")
 			}
 			return stamp, nil
-		}, func(g RecoveryGraph, check func() error) error { return check() })
+		}, func(g RecoveryGraph, check func() error) error { return check() }, nil)
 	}
 	graph, e := inspect()
 	if e != nil {

@@ -687,6 +687,12 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 				g.diskMiB += c.Resources.MemoryMiB + c.Resources.DiskMiB + 64
 			}
 		} else {
+			// A relinquished source also has no resume claim. Never project
+			// it as an ordinary suspended capture or grant cleanup authority.
+			if owner.Relinquishment != nil {
+				store.Close()
+				return g, ErrRecoveryRequired
+			}
 			g.owners[id] = owner
 		}
 		store.Close()

@@ -14,9 +14,10 @@ import (
 )
 
 // helperExecPackages are the packages linked into the helper whose children
-// must get an explicit environment: the host-side ones the helper runs, plus
-// androidruntime and androidtext, which run in the guest but already comply.
-var helperExecPackages = []string{"localhelper", "hostruntime", "installer", "androidruntime", "androidtext"}
+// must get an explicit environment. Include the guest Android packages
+// and cprecovery, reached through machines' restore receipt checks. The
+// helper itself does not run PostgreSQL tools or offsite backup hooks.
+var helperExecPackages = []string{"localhelper", "hostruntime", "installer", "androidruntime", "androidtext", "cprecovery"}
 
 // guestOnlyExecPackages are linked into the helper but start processes only
 // inside the guest agent and its desktop supervisor, some of them (the guest

@@ -103,11 +103,18 @@ sys.stdout.write(open(p).read())
 '''
 
 
+HOST_COUNTERS = dict.fromkeys(('private_drops', 'host_drops', 'other_drops', 'ip_spoof_drops', 'mac_spoof_drops', 'ipv6_drops'), 0)
+VM_COUNTERS = dict(HOST_COUNTERS, mac_spoof_ipv4_drops=0, egress_rate_drops=0, egress_packet_drops=0,
+                   conn_rate_drops=0, conn_limit_drops=0, ingress_rate_drops=0, other_drops=3, private_drops=1)
+
+
 def nft_table(family, table, counters, anon=()):
     items = [{'metainfo': {'version': '1.0.6', 'json_schema_version': 1}},
              {'table': {'family': family, 'name': table, 'handle': 3}},
              {'chain': {'family': family, 'table': table, 'name': 'ingress_guard', 'handle': 1, 'type': 'filter',
                         'hook': 'prerouting', 'prio': -300, 'policy': 'accept'}}]
+    if family == 'inet':
+        items.append({'set': {'family': family, 'table': table, 'name': 'denied4', 'type': 'ipv4_addr', 'elem': ['10.0.0.0/8']}})
     for i, (name, packets) in enumerate(sorted(counters.items())):
         items.append({'counter': {'family': family, 'name': name, 'table': table, 'handle': 10 + i, 'packets': packets,
                                   'bytes': packets * 60}})
@@ -115,8 +122,10 @@ def nft_table(family, table, counters, anon=()):
                                'expr': [{'match': {'op': '==', 'left': {'meta': {'key': 'iifname'}}, 'right': 'tap0'}},
                                         {'counter': name}, {'drop': None}]}})
     for i, (what, packets) in enumerate(anon):
+        field = {'payload': {'protocol': 'ip', 'field': what}}
+        left = {'&': [field, 0x3fff]} if what == 'frag-off' else field
         items.append({'rule': {'family': family, 'table': table, 'chain': 'ingress_guard', 'handle': 80 + i,
-                               'expr': [{'match': {'op': '!=', 'left': {'payload': {'protocol': 'ip', 'field': what}}, 'right': 5}},
+                               'expr': [{'match': {'op': '!=', 'left': left, 'right': 0 if what == 'frag-off' else 5}},
                                         {'counter': {'packets': packets, 'bytes': packets * 80}}, {'drop': None}]}})
     return json.dumps({'nftables': items})
 
@@ -162,6 +171,16 @@ def plain(name, values, env=None):
 
 
 # ---------------------------------------------------------------- LW6 ----------
+# Golden values from hostruntime.canonicalPoolObjects and poolObjectsDigest
+# on the nft_table fixtures. Host inet alone, then namespace inet + arp.
+POLICY_DIGESTS = {
+    ID1: ('bc17eeb625ede2e5454042a051cac0a19ac1c8a3ad2a109cab4f153e02449b2e',
+          '737455024176337deb00fbabb411e3fc387def8023eefd99cb9ec5d8165aa646'),
+    ID2: ('204c849027cac4bf584351d7bd3b8018a0cb1a3ee1ba5735b8201530f11e836f',
+          '8ac90ee029835df3532c2421945760b40f926af91bfc5ddd33caee1909a6511c'),
+}
+
+
 class LW6Fixture(Fixture):
     def __init__(self, test, ids=(ID1, ID2)):
         super().__init__(test)
@@ -184,12 +203,11 @@ class LW6Fixture(Fixture):
             write(ws / 'persistent-network' / (i + '.active.json'), json.dumps(
                 {'version': 1, 'id': i, 'namespace': 'ac-persistent-' + i, 'slot': slot, 'owner': 'x', 'uplink': 'enp1s0',
                  'limits': {'egress_bits_per_second': 50000000, 'max_concurrent_flows': 1024, 'nested': {'x': 1}},
-                 'namespace_policy_sha256': 'c' * 64, 'host_policy_sha256': 'd' * 64, 'tap_mac': '06:00:fc:00:%02x:01' % slot}))
+                 'namespace_policy_sha256': POLICY_DIGESTS[i][1], 'host_policy_sha256': POLICY_DIGESTS[i][0], 'tap_mac': '06:00:fc:00:%02x:01' % slot}))
             write(ws / 'persistent-network' / (i + '.intent.json'), '{}')
-            write(ns / ('nft_inet_%s.json' % t), nft_table('inet', t, {'other_drops': 3, 'private_drops': 1, 'ipv6_drops': 0,
-                                                                     'conn_limit_drops': 0}, [('frag-off', 2), ('hdrlength', 1)]))
+            write(ns / ('nft_inet_%s.json' % t), nft_table('inet', t, VM_COUNTERS, [('frag-off', 2), ('hdrlength', 1)]))
             write(ns / ('nft_arp_%s.json' % t), nft_table('arp', t, {'arp_spoof_drops': 5, 'arp_malformed_drops': 0}))
-            write(host / ('nft_inet_%s.json' % t), nft_table('inet', t, {'other_drops': 0}))
+            write(host / ('nft_inet_%s.json' % t), nft_table('inet', t, HOST_COUNTERS, [('frag-off', 0), ('hdrlength', 0)]))
             write(ns / 'nft_chain_ingress_guard.txt', 'table inet %s {\n\tchain ingress_guard { # handle 1\n'
                   '\t\tip frag-off & 0x3fff != 0 counter packets 2 bytes 160 drop # handle 80\n\t}\n}\n' % t)
             write(ns / 'ip_neigh_show_dev_tap0.json', json.dumps([{'dst': '10.252.0.%d' % (4 * slot + 2), 'dev': 'tap0',
@@ -273,10 +291,10 @@ class LW6Run(unittest.TestCase):
         self.assertEqual(c1['claim']['file'], ID1 + '.active.json')
         self.assertEqual(c1['claim']['slot'], 1)
         self.assertEqual(c1['claim']['limits'], {'egress_bits_per_second': 50000000, 'max_concurrent_flows': 1024})
-        self.assertEqual(c1['claim']['namespace_policy_sha256'], 'c' * 64)
+        self.assertEqual(c1['claim']['namespace_policy_sha256'], POLICY_DIGESTS[ID1][1])
         self.assertEqual(c1['vm_inet']['named']['other_drops'], {'packets': 3, 'bytes': 180})
         self.assertEqual(c1['vm_arp']['named']['arp_spoof_drops']['packets'], 5)
-        self.assertEqual(c1['host_inet']['named'], {'other_drops': {'packets': 0, 'bytes': 0}})
+        self.assertEqual(c1['host_inet']['named'], {k: {'packets': 0, 'bytes': 0} for k in HOST_COUNTERS})
         self.assertEqual([(a['handle'], a['packets']) for a in c1['vm_inet']['anonymous']['items']], [(80, 2), (81, 1)])
         self.assertIn('frag-off', c1['vm_inet']['anonymous']['items'][0]['match'])
         self.assertTrue(any('counter packets 2' in l for l in c1['ingress_guard']['items']))
@@ -291,17 +309,85 @@ class LW6Run(unittest.TestCase):
             if line.startswith('nft'):
                 self.assertRegex(line, r'^nft\[[^\]]+\] (-j list table (inet|arp) acpn_[0-9a-f]{12}|-a list chain inet acpn_[0-9a-f]{12} ingress_guard|--version)$')
 
-    def test_counter_values_do_not_move_the_rule_digest_but_a_rule_change_does(self):
+    def test_digest_tracks_rules_chains_and_sets_but_ignores_handles_and_counter_values(self):
         f = LW6Fixture(self, ids=(ID1,))
-        first = self.observe(f, (ID1,))['claims'][0]['vm_inet']['rules_sha256']
+        first = self.observe(f, (ID1,))['claims'][0]['vm_inet']
+        path = f.fake / 'ns' / ('ac-persistent-' + ID1) / ('nft_inet_acpn_%s.json' % ID1[:12])
+        doc = json.loads(path.read_text())
+        for item in doc['nftables']:
+            obj = next(iter(item.values()))
+            if 'handle' in obj:
+                obj['handle'] += 500
+            if 'counter' in item:
+                obj.update(packets=999, bytes=9999)
+            for e in obj.get('expr', []):
+                if isinstance(e.get('counter'), dict):
+                    e['counter'].update(packets=42, bytes=420)
+        write(path, json.dumps(doc))
+        changed = self.observe(f, (ID1,))['claims'][0]['vm_inet']
+        for field in ('rules_sha256', 'table_sha256'):
+            self.assertEqual(changed[field], first[field])
+        for kind, field, value in [('chain', 'policy', 'drop'), ('set', 'elem', []), ('rule', 'chain', 'forward_guard')]:
+            with self.subTest(kind=kind):
+                obj = next(i[kind] for i in doc['nftables'] if kind in i)
+                before = obj[field]
+                obj[field] = value
+                write(path, json.dumps(doc))
+                obj[field] = before
+                d = self.observe(f, (ID1,), code=3)
+                self.assertIn('namespace_policy_sha256 mismatch', str(d['problems']))
+                changed = d['claims'][0]['vm_inet']
+                self.assertNotEqual(changed['table_sha256'], first['table_sha256'])
+                if kind == 'rule':
+                    self.assertNotEqual(changed['rules_sha256'], first['rules_sha256'])
+
+    def test_active_claim_must_match_host_namespace_and_arp(self):
+        f = LW6Fixture(self, ids=(ID1,))
+        path = f.root / 'var/lib/agents-cloud/runtime/persistent-network' / (ID1 + '.active.json')
+        claim = json.loads(path.read_text())
+        for key, value in [('id', ID2), ('namespace', 'ac-persistent-' + ID2), ('slot', True),
+                           ('host_policy_sha256', POLICY_DIGESTS[ID2][0])]:
+            with self.subTest(key=key):
+                write(path, json.dumps(dict(claim, **{key: value})))
+                d = self.observe(f, (ID1,), code=3)
+                self.assertIn('host_policy_sha256 mismatch' if key == 'host_policy_sha256' else 'active identity', str(d['problems']))
+        write(path, json.dumps(claim))
+        arp = f.fake / 'ns' / ('ac-persistent-' + ID1) / ('nft_arp_acpn_%s.json' % ID1[:12])
+        write(arp, arp.read_text().replace('tap0', 'tap1'))
+        self.assertIn('namespace_policy_sha256 mismatch', str(self.observe(f, (ID1,), code=3)['problems']))
+        path.unlink()
+        self.assertIn('active identity', str(self.observe(f, (ID1,), code=3)['problems']))
+
+    def test_incomplete_or_ambiguous_nft_evidence_is_refused(self):
+        f = LW6Fixture(self, ids=(ID1,))
         ns = f.fake / 'ns' / ('ac-persistent-' + ID1)
-        t = 'acpn_' + ID1[:12]
-        write(ns / ('nft_inet_%s.json' % t), nft_table('inet', t, {'other_drops': 999, 'private_drops': 7, 'ipv6_drops': 1,
-                                                                 'conn_limit_drops': 3}, [('frag-off', 20), ('hdrlength', 10)]))
-        self.assertEqual(self.observe(f, (ID1,))['claims'][0]['vm_inet']['rules_sha256'], first)
-        write(ns / ('nft_inet_%s.json' % t), nft_table('inet', t, {'other_drops': 3, 'private_drops': 1, 'ipv6_drops': 0,
-                                                                 'conn_limit_drops': 0}, [('frag-off', 2)]))
-        self.assertNotEqual(self.observe(f, (ID1,))['claims'][0]['vm_inet']['rules_sha256'], first)
+        path = ns / ('nft_inet_acpn_%s.json' % ID1[:12])
+        original = path.read_text()
+        for case in ('empty', 'wrong table', 'missing limiter', 'duplicate', 'negative', 'bool', 'missing anonymous', 'bad bytes'):
+            with self.subTest(case=case):
+                doc = json.loads(original)
+                items = doc['nftables']
+                counter = next(i for i in items if i.get('counter', {}).get('name') == 'conn_rate_drops')
+                if case == 'empty':
+                    items.clear()
+                elif case == 'wrong table':
+                    items[1]['table']['name'] = 'another'
+                elif case == 'missing limiter':
+                    items.remove(counter)
+                elif case == 'duplicate':
+                    items.append(counter)
+                elif case == 'negative':
+                    counter['counter']['packets'] = -1
+                elif case == 'bool':
+                    counter['counter']['packets'] = True
+                elif case == 'missing anonymous':
+                    items.pop()
+                else:
+                    del items[-1]['rule']['expr'][1]['counter']['bytes']
+                write(path, json.dumps(doc))
+                d = self.observe(f, (ID1,), code=3)
+                self.assertEqual(d['observation'], 'refused')
+                self.assertTrue(any('ac-persistent-%s inet' % ID1 in p for p in d['problems']['items']))
 
     def test_a_missing_namespace_or_table_is_refused_with_exit_3(self):
         f = LW6Fixture(self, ids=(ID1,))

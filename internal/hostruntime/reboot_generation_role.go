@@ -79,7 +79,7 @@ func (q RecoveryInventoryRequest) validGenerationRole() bool {
 // Each claim names a graph owner, at most one per owner (it is that owner's
 // last incarnation, design §4.3 rule 5), is never a routed operation, and no
 // graph node path contains its operation id (design §4.5 step 4).
-func (g RecoveryGraph) undeliveredClaimsBound(owners map[string]RecoveryOwnerProfile, paths, routed map[string]bool) bool {
+func (g RecoveryGraph) undeliveredClaimsBound(owners map[string]RecoveryOwnerProfile, paths map[string]bool, routeOwners map[string]string) bool {
 	if g.Version != RebootRegistrationVersion3 {
 		return g.UndeliveredTransitions == nil
 	}
@@ -88,7 +88,7 @@ func (g RecoveryGraph) undeliveredClaimsBound(owners map[string]RecoveryOwnerPro
 	}
 	claimed := map[string]bool{}
 	for _, u := range g.UndeliveredTransitions {
-		if _, ok := owners[u.OwnerOperationID]; !ok || claimed[u.OwnerOperationID] || routed[u.OperationID] {
+		if _, ok := owners[u.OwnerOperationID]; !ok || claimed[u.OwnerOperationID] || routeOwners[u.OperationID] != "" {
 			return false
 		}
 		if _, ok := owners[u.OperationID]; ok {

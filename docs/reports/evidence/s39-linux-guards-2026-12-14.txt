@@ -1,0 +1,206 @@
+macOS arm64, hostruntime
+--- PASS: TestCheckpointColdDiskCloneSeamIsReflinkInProduct (0.07s)
+--- PASS: TestSnapshotRestoreDiskCloneSeamIsReflinkInProduct (0.06s)
+--- PASS: TestCheckpointDamageAdmissionCallerGuard (0.06s)
+--- PASS: TestCheckpointStoreOwnerLockSources (0.24s)
+--- PASS: TestCheckpointStoreOwnerLockGuardRejectsBypasses (2.37s)
+--- PASS: TestHostruntimeDurableSeamIsOnlyInstalledByTests (0.07s)
+--- PASS: TestFailureCauseDetailsAreHostLiterals (0.07s)
+--- PASS: TestFirecrackerAPISerializationPin (0.01s)
+--- PASS: TestFixturePIDsCannotBeLive (0.11s)
+--- PASS: TestFixturePIDGuardScan (0.00s)
+--- PASS: TestFleetRouteIndexSitesAreClassified (0.07s)
+--- PASS: TestFleetRouteWritersCheckWitnessAndBudget (0.06s)
+--- PASS: TestRebootRoutePathLiteralsAreListed (0.07s)
+--- PASS: TestFleetRouteRetirementHasNoProductCaller (0.13s)
+--- PASS: TestPersistentBootEntersEveryLaunchStage (0.00s)
+--- PASS: TestHostileGuestSpoofGuardIndependentlyRefuses (0.00s)
+--- PASS: TestHostileGuestARPGuardEveryProfileAndSlot (0.01s)
+--- PASS: TestHostileGuestFragmentGuardIndependentlyRefuses (0.00s)
+--- PASS: TestFragmentGuardRunsAfterDefragmentation (0.00s)
+--- PASS: TestUpgradeFactEnvelopeRefusesForeignNodeExecutable (0.00s)
+--- PASS: TestOwnerLocksApplyRebootRecoveryFence (0.13s)
+--- PASS: TestOwnerLockGuardRejectsUnfencedPrimitives (0.31s)
+--- PASS: TestTenantNetworkPoolReadersAreClassified (0.25s)
+--- PASS: TestTenantNetworkRecoveryCallersArePinned (0.24s)
+ok  	github.com/shapehost/shapebox/internal/hostruntime	4.632s
+
+Linux arm64, native Go test, unit package count before test output
+6f46ae269184334695b3f2082dfc54157e58f368
+go version go1.27.3 linux/arm64
+Linux 6.8.0-100-generic aarch64 GNU/Linux
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+NoNewPrivs:	1
+155
+hostruntime tests: warning: the test environment does not meet 1 precondition(s); see docs/testing/hostruntime-test-environment.md
+  - HOME=/root: the tmpfs filesystem is mounted noexec, so fixtures that run helper programs from the test directory fail with "permission denied"; mount it with exec
+  continuing because -test.run or -test.list selects tests; a selected test that needs a missing precondition fails on its own
+--- PASS: TestCheckpointColdDiskCloneSeamIsReflinkInProduct (0.19s)
+--- PASS: TestSnapshotRestoreDiskCloneSeamIsReflinkInProduct (0.18s)
+--- PASS: TestCheckpointDamageAdmissionCallerGuard (0.19s)
+--- PASS: TestCheckpointStoreOwnerLockSources (0.66s)
+--- PASS: TestCheckpointStoreOwnerLockGuardRejectsBypasses (2.86s)
+--- PASS: TestTransitionGuardedChildProcess (0.00s)
+--- PASS: TestTransitionGuardedStopPreservesRecoveryResources (0.00s)
+--- PASS: TestTransitionGuardedRefusalNeverStartsChild (0.00s)
+    checkpoint_transition_spawn_guard_kernel_linux_test.go:150: explicit privileged transition guard test opt-in required (scripts/ci/privileged-transition-guard.sh)
+--- SKIP: TestTransitionSpawnGuardRefusalSettlesOnRealBoot (0.00s)
+--- PASS: TestPersistentDeleteAndCaptureDirectoryMutateOnlyThroughTheSeam (0.00s)
+--- PASS: TestQualificationCaptureDirectoryCreateIsRoutedThroughTheSeam (0.00s)
+--- PASS: TestRebootCollectionMutatesOnlyThroughTheSeam (0.00s)
+--- PASS: TestJournalScanReadersBarrierTheirDirectory (0.17s)
+--- PASS: TestHostruntimeDurableSeamIsOnlyInstalledByTests (0.15s)
+--- PASS: TestFailureCauseDetailsAreHostLiterals (0.16s)
+--- PASS: TestFirecrackerAPISerializationPin (0.09s)
+--- PASS: TestFixturePIDsCannotBeLive (0.26s)
+--- PASS: TestFixturePIDGuardScan (0.00s)
+--- PASS: TestFleetRouteIndexSitesAreClassified (0.18s)
+--- PASS: TestFleetRouteWritersCheckWitnessAndBudget (0.16s)
+--- PASS: TestRebootRoutePathLiteralsAreListed (0.19s)
+--- PASS: TestFleetRouteRetirementHasNoProductCaller (0.35s)
+--- PASS: TestPersistentBootEntersEveryLaunchStage (0.00s)
+--- PASS: TestSmokeSetupInstallsARPGuardInOneTransaction (0.00s)
+--- PASS: TestHostileGuestSpoofGuardIndependentlyRefuses (0.00s)
+--- PASS: TestHostileGuestARPGuardEveryProfileAndSlot (0.01s)
+--- PASS: TestHostileGuestFragmentGuardIndependentlyRefuses (0.00s)
+--- PASS: TestFragmentGuardRunsAfterDefragmentation (0.00s)
+--- PASS: TestPersistentNetworkARPGuardInstalledBoundAndRemoved (0.00s)
+--- PASS: TestPersistentNetworkARPGuardTamperRequiresRecovery (0.00s)
+--- PASS: TestPersistentNetworkPreARPGuardAllocationReleasesUnchanged (0.00s)
+--- PASS: TestRecoveryNamespaceTableInventoryAcceptsOnlyOwnARPGuard (0.00s)
+--- PASS: TestUpgradeFactEnvelopeRefusesForeignNodeExecutable (0.00s)
+--- PASS: TestGuardedSpawnCommitIsTheLastStepBeforeStart (0.00s)
+--- PASS: TestPidfdLivenessProbeIsTheOnlyPollGuard (0.22s)
+--- PASS: TestOwnerLocksApplyRebootRecoveryFence (0.63s)
+--- PASS: TestOwnerLockGuardRejectsUnfencedPrimitives (0.76s)
+--- PASS: TestRebootInventoryFamilyAuditCoversWriters (0.62s)
+--- PASS: TestRebootInventoryHistoryFamiliesClassified (0.09s)
+--- PASS: TestRebootInventoryTransitionPhasesClassified (0.15s)
+--- PASS: TestRebootInventoryPersistentFamiliesClassified (0.09s)
+--- PASS: TestSEC90CheckpointJournalHookSeamIsOnlyInstalledByTests (0.13s)
+--- PASS: TestSEC90ExecRetirementHookSeamIsOnlyInstalledByTests (0.11s)
+--- PASS: TestSEC90OperationsWorkspaceLockedHookSeamIsOnlyInstalledByTests (0.11s)
+--- PASS: TestSEC90OperationsJournalHookSeamIsOnlyInstalledByTests (0.11s)
+--- PASS: TestSEC90PersistentWorkspaceLockedHookSeamIsOnlyInstalledByTests (0.10s)
+--- PASS: TestSEC90PersistentJournalHookSeamIsOnlyInstalledByTests (0.09s)
+--- PASS: TestSEC90Slice5bJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5bJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5cJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5cJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5dJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5dJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5eJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5eJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5fJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5fJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5fFleetRepinGuard (0.00s)
+--- PASS: TestSEC90Slice5gJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5gJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5gAccountingRepinGuard (0.00s)
+--- PASS: TestTenantNetworkPoolReadersAreClassified (0.44s)
+--- PASS: TestTenantNetworkRecoveryCallersArePinned (0.45s)
+ok  	github.com/shapehost/shapebox/internal/hostruntime	10.017s
+--- PASS: TestHostPathInventoryGuard (40.27s)
+ok  	github.com/shapehost/shapebox/internal/hostpath	40.304s
+--- PASS: TestTransitionRefusalCauseArgumentsAreHostLiterals (0.03s)
+--- PASS: TestHelperChildProcessesSetExplicitEnvironment (0.29s)
+--- PASS: TestHelperExecPackagesCoverLinkedPackages (0.56s)
+ok  	github.com/shapehost/shapebox/internal/localhelper	0.886s
+--- PASS: TestOutboxStatementsAreTheKnownSet (0.79s)
+--- PASS: TestRuntimeObservedRowsHaveNoReader (0.64s)
+--- PASS: TestOutboxClaimAndAckHaveNoProductionCaller (0.55s)
+--- PASS: TestOutboxSchemaAndScriptsHaveNoOtherReader (0.27s)
+ok  	github.com/shapehost/shapebox/internal/operations	2.248s
+--- PASS: TestAndroidContainerMountCoverage (0.00s)
+--- PASS: TestAndroidCapturedGuestMountCoverage (0.00s)
+--- PASS: TestUncontainedPTYManagerHasNoProductCaller (0.39s)
+ok  	github.com/shapehost/shapebox/internal/guestprotocol	0.391s
+
+Linux arm64, executable HOME cross-built hostruntime repeat
+6f46ae269184334695b3f2082dfc54157e58f368
+go version go1.27.3 linux/arm64
+Linux 6.8.0-100-generic aarch64 GNU/Linux
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+NoNewPrivs:	1
+e2dbec73478d9813c909b7dfb39d7f3f54b30687c935b427a49292e834ed1427  /fixtures/hostruntime
+testing hostruntime
+--- PASS: TestCheckpointColdDiskCloneSeamIsReflinkInProduct (0.11s)
+--- PASS: TestSnapshotRestoreDiskCloneSeamIsReflinkInProduct (0.11s)
+--- PASS: TestCheckpointDamageAdmissionCallerGuard (0.11s)
+--- PASS: TestCheckpointStoreOwnerLockSources (0.64s)
+--- PASS: TestCheckpointStoreOwnerLockGuardRejectsBypasses (2.54s)
+--- PASS: TestTransitionGuardedChildProcess (0.00s)
+--- PASS: TestTransitionGuardedStopPreservesRecoveryResources (0.00s)
+--- PASS: TestTransitionGuardedRefusalNeverStartsChild (0.00s)
+    checkpoint_transition_spawn_guard_kernel_linux_test.go:150: explicit privileged transition guard test opt-in required (scripts/ci/privileged-transition-guard.sh)
+--- SKIP: TestTransitionSpawnGuardRefusalSettlesOnRealBoot (0.00s)
+--- PASS: TestPersistentDeleteAndCaptureDirectoryMutateOnlyThroughTheSeam (0.00s)
+--- PASS: TestQualificationCaptureDirectoryCreateIsRoutedThroughTheSeam (0.00s)
+--- PASS: TestRebootCollectionMutatesOnlyThroughTheSeam (0.00s)
+--- PASS: TestJournalScanReadersBarrierTheirDirectory (0.13s)
+--- PASS: TestHostruntimeDurableSeamIsOnlyInstalledByTests (0.13s)
+--- PASS: TestFailureCauseDetailsAreHostLiterals (0.15s)
+--- PASS: TestFirecrackerAPISerializationPin (0.08s)
+--- PASS: TestFixturePIDsCannotBeLive (0.18s)
+--- PASS: TestFixturePIDGuardScan (0.00s)
+--- PASS: TestFleetRouteIndexSitesAreClassified (0.12s)
+--- PASS: TestFleetRouteWritersCheckWitnessAndBudget (0.13s)
+--- PASS: TestRebootRoutePathLiteralsAreListed (0.12s)
+--- PASS: TestFleetRouteRetirementHasNoProductCaller (0.28s)
+--- PASS: TestPersistentBootEntersEveryLaunchStage (0.00s)
+--- PASS: TestSmokeSetupInstallsARPGuardInOneTransaction (0.00s)
+--- PASS: TestHostileGuestSpoofGuardIndependentlyRefuses (0.00s)
+--- PASS: TestHostileGuestARPGuardEveryProfileAndSlot (0.01s)
+--- PASS: TestHostileGuestFragmentGuardIndependentlyRefuses (0.00s)
+--- PASS: TestFragmentGuardRunsAfterDefragmentation (0.00s)
+--- PASS: TestPersistentNetworkARPGuardInstalledBoundAndRemoved (0.00s)
+--- PASS: TestPersistentNetworkARPGuardTamperRequiresRecovery (0.00s)
+--- PASS: TestPersistentNetworkPreARPGuardAllocationReleasesUnchanged (0.00s)
+--- PASS: TestRecoveryNamespaceTableInventoryAcceptsOnlyOwnARPGuard (0.00s)
+--- PASS: TestUpgradeFactEnvelopeRefusesForeignNodeExecutable (0.00s)
+--- PASS: TestGuardedSpawnCommitIsTheLastStepBeforeStart (0.00s)
+--- PASS: TestPidfdLivenessProbeIsTheOnlyPollGuard (0.17s)
+--- PASS: TestOwnerLocksApplyRebootRecoveryFence (0.52s)
+--- PASS: TestOwnerLockGuardRejectsUnfencedPrimitives (0.59s)
+--- PASS: TestRebootInventoryFamilyAuditCoversWriters (0.52s)
+--- PASS: TestRebootInventoryHistoryFamiliesClassified (0.07s)
+--- PASS: TestRebootInventoryTransitionPhasesClassified (0.12s)
+--- PASS: TestRebootInventoryPersistentFamiliesClassified (0.09s)
+--- PASS: TestSEC90CheckpointJournalHookSeamIsOnlyInstalledByTests (0.16s)
+--- PASS: TestSEC90ExecRetirementHookSeamIsOnlyInstalledByTests (0.14s)
+--- PASS: TestSEC90OperationsWorkspaceLockedHookSeamIsOnlyInstalledByTests (0.15s)
+--- PASS: TestSEC90OperationsJournalHookSeamIsOnlyInstalledByTests (0.13s)
+--- PASS: TestSEC90PersistentWorkspaceLockedHookSeamIsOnlyInstalledByTests (0.14s)
+--- PASS: TestSEC90PersistentJournalHookSeamIsOnlyInstalledByTests (0.11s)
+--- PASS: TestSEC90Slice5bJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5bJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5cJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5cJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5dJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5dJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5eJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5eJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5fJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5fJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5fFleetRepinGuard (0.00s)
+--- PASS: TestSEC90Slice5gJournalPathPrimitivesGuard (0.00s)
+--- PASS: TestSEC90Slice5gJournalPathPrimitivesGuardRejectsBypasses (0.00s)
+--- PASS: TestSEC90Slice5gAccountingRepinGuard (0.00s)
+--- PASS: TestTenantNetworkPoolReadersAreClassified (0.42s)
+--- PASS: TestTenantNetworkRecoveryCallersArePinned (0.44s)
+
+Linux arm64, cross-built M3 separately
+6f46ae269184334695b3f2082dfc54157e58f368
+go version go1.27.3 linux/arm64
+Linux 6.8.0-100-generic aarch64 GNU/Linux
+CapEff:	0000000000000003
+CapBnd:	0000000000000003
+NoNewPrivs:	1
+7fcfa5771b282b617cd2069cc20048af4da03337611339932fa967560f3bb8cf  /fixtures/m3teardown
+testing m3teardown
+m3teardown: tests for installation m3-20261118
+--- PASS: TestProcessGuardNamesTheTunnel (0.01s)
+m3teardown: tests for installation m3-20261119
+--- PASS: TestProcessGuardNamesTheTunnel (0.00s)

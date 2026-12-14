@@ -45,6 +45,7 @@ var (
 )
 
 type finding struct {
+	id               string
 	line             int
 	group            string
 	severity, status string
@@ -173,7 +174,7 @@ func parseFindings(lines []string) (findings []finding, stated map[string][2]int
 			problems = append(problems, fmt.Sprintf("%s: finding row has %d cells, want 7 (escape a literal | as \\| even inside a code span)", where, len(cells)))
 			continue
 		}
-		f := finding{line: at, group: m[3], category: cells[2]}
+		f := finding{id: id, line: at, group: m[3], category: cells[2]}
 		if group != "" && f.group != group {
 			problems = append(problems, fmt.Sprintf("%s: %s row sits under the %s section", where, f.group, group))
 		}

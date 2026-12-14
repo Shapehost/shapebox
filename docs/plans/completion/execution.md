@@ -1,0 +1,1906 @@
+# Completion work, 13 December 2026
+
+**Batch four is underway in the renewed Linux window.** See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) still records 3 bounded completions, 44 tasks in progress and 3 TODO. No new task or milestone gate closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. There was no new rental or publication.
+
+## Batch one
+
+The coordinator refreshed main at `eb20ab604` and preserved all seven local commits through `b2451d8c31d976fb1fc10512e52e651671520a81`. At the start of batch one the R8 snapshot retest used `6205d6492`. The source and release checks below end at `16e27fcdb98af244528b28dab72651a47505bd76`. The tracker and register changes at the end of batch one were documentation only.
+
+- At the end of batch one the [source queue](assignments.csv) recorded 11 verified first deliverables and two blocked assignments. Each result names the scope that was checked. Larger cards still need their remaining work. The [integration queue](integrations.csv) records the first design and compatibility tests separately.
+- The [register](../../security/findings-register.md) now holds 700 rows including INS-46, SNP-59 and SNP-60. Of 186 requiring action, 133 are open, 52 need installed proof and one awaits a decision. Severity totals are 9 proposed blockers, 39 high, 94 medium and 44 low. The remaining 460 fixed and 54 accepted risks retain their prior scope.
+- The [findings ledger](findings.csv) preserves baseline status and records subsequent evidence separately. The [task ledger](milestones.csv) links partial results. The [human review packet](human-review.md) lists outstanding decisions and the limits of owner self-review.
+
+## Teardown
+
+**S01, S04 and S38 · `bca5a4297`.** The [December refusal](../../reports/r8-fresh-install-drill-2026-12-13.md#final-cleanup-and-open-finding) reached the real drain walk in a local fixture. The [reader](../../../internal/hostruntime/deleted_snapshot_evidence_linux.go) verifies a deleted pair against journal history, owner, route, disk and manifest identity, deletion receipts and surviving references. The drain accepts complete evidence and rejects a missing receipt. [Attribution](../../../internal/nodeteardown/workspace_linux.go) requires an independent node identity and inventory coverage, matching owner and record identities and a separate workload decision.
+
+Independent review kept **INS-46 open**. The mixed installation also retained deleted fork preparation and restore records, warm-stop intents and stopped receipts. The [ordinary reader](../../../internal/hostruntime/reboot_inventory_deletions_linux.go) and [checkpoint reader](../../../internal/hostruntime/reboot_inventory_checkpoint_deletions_linux.go) do not cover that combination. The warm exit successor and cleanup proof must agree with the retained machine decision. There is no supported issuer of the required recovery inventory for this installation. [Batch two](#mixed-teardown) addresses the local reader and fixture gaps. A handwritten request or removal of history would invalidate the proof.
+
+## Snapshots
+
+**S22 · `04e4e17b2` and `ee3b197cb`.** The two-machine test reproduced starvation before the fix. The [node](../../../internal/nodeclient/snapshot.go) reports saved receipts first, retries persisted commands and can exclude busy sources for one poll after an operation-specific failure. The [store](../../../internal/machines/snapshot_delivery.go) preserves ordering among eligible operations without releasing reservations. Scheduling hints are transient. Recovery after restart uses the journal.
+
+Review exposed additional cases. Interrupted helper replies now permit independent work, including a truncated HTTP 200. Oversized or malformed complete replies, wrong helper identity, redirects, incomplete control-plane authorization and invalid receipts stop dispatch. A hard failure on an independent operation stays first for retry. Tests cover an older peer, duplicate source, interrupted completion, authorization refusal and restart.
+
+Restore without a pinned immutable initramfs retains HTTP 409 and `no_capacity`, adds `snapshot_initramfs_required` for authorized callers and explains the prerequisite in the browser. The refusal creates no restore reference. Unrelated placement errors stay generic. **SNP-59 and SNP-60 need installed proof** in L02 and, for queue progress across recovery, L09. These local tests do not establish the cause of all 47 historical calls.
+
+## Installation
+
+| Work | Evidence and limits |
+|---|---|
+| S02 and S09 | `08eb68f65` makes the portable CLI build and refuses live qualification off Linux. `1aea2569b` and `4c99841f7` provide the [format 4 build and check](../../runbooks/release-n-format4.md). An independent record hash is required before using staged tools. Disposable signing proves the tooling only. Production custody, freshness and rollback protection remain open. |
+| S05 and S06 | `1cb428a28` provides an [offline installer review](../../../scripts/lab/release_n_lab02_install_v4.py). It checks artifact pins, device and ticket identity, permissions, restore initramfs and replay. Reapproved VMM substitutions failed after independent review added runtime pin checks. Host observations are synthetic. The [transport audit](../../reports/lab-transport-2026-12-13.md) found a rejected partial archive at its final path. The current uploader is external. No live apply or cleanup was attempted. |
+| S03 | `15c660408` checks [signed upgrade plans](../../design/node-service-upgrade.md) against the installed generation. Review found substituted runtime trust and mismatched resource envelopes. Negative tests now reject both. Only offline pre-intent validation for the supported class is covered. Issuance, replay journal, locked apply, rollback, recovery and installed continuity remain with S08 and its dependencies. |
+| S07 | `cdc19331f` reconciles the [hardware evidence](../../reports/hardware-admission-2026-12-13.md). Fourteen existing evidence files verified. Three jailed guests booted after an initial failure on one SATA host. Kernel provenance, an independent NVMe pair, managed Android capacity and uninterrupted soak time remain outstanding. |
+
+## Identity and consumer compatibility
+
+**X01 and S11 · `f4c516e9a` and `281cc64dd`.** The [client contract](consumer-contract.md), [trust proposal](../../design/server-client-trust.md) and [access matrix](../../design/identity-access-matrix.md) separate existing cookie and CSRF behavior from prospective delegated access. Tests exercise a signed local issuer, role and membership boundaries, logout, session eviction and open event streams. An unrelated authorization header cannot replace the cookie or CSRF check. No delegated grants were enabled. The actual issuer, claim mapping and installed revocation still need D-04 and L03. The consumer comparison remains separate and version approval is pending.
+
+## Verification
+
+- Two clean Linux amd64 builds with the same disposable key at `16e27fcdb98af244528b28dab72651a47505bd76` produced archive SHA-256 `1fe814c937d72edd861ce2fcd670f3daeaabc8b4327386f0ccfeae2c96044e8b`. The Mac verifier passed. Paired archive tampering and substituted public keys failed verification. The format is for fresh lab use, with compatibility epoch zero. A new key changes the signed output.
+- Six release-N suites passed 120 tests under Python 3.12 including the opt-in real build. Eight separate transport fixtures passed. All 275 Node tests in 20 files passed. The portable CLI built with Go 1.27.3.
+- Clean Linux ARM64 exports used a disposable PostgreSQL 16 instance and serialized Go checks. Both vet configurations passed. At `04e4e17b2` the host-runtime CI source guards, host path guard, drain, attribution, upgrade, identity and focused integration and race tests passed. The real-boot transition guard was skipped. At `16e27fcdb` both vet configurations and the changed node snapshot race tests passed again. Full privileged CI, live browser sessions against an installed guest and KVM drills remain outside this run.
+- Strict documentation checks and generated register counts passed. The coordinator checked 1,096 links and ledger references, including all 700 finding IDs, 85 public assignment briefs and 50 task rows.
+
+## Batch two
+
+After batch two the [assignment queue](assignments.csv) listed 12 verified source deliverables and two blocked roles. S04 needs an inventory issuer. S08 needs the durable upgrade journal and S04. The first-batch results above describe their original revisions. No installed window, release decision, finding closure or tracker promotion occurred in this batch.
+
+### Mixed teardown
+
+**S04 and S38** worked from `129bd531be37c2dabd2931f205fa32f960dadcba`. At `c9b497a73` a [version 2 qualification-lane fixture](../../../internal/hostruntime/teardown_warm_linux_test.go) reproduces the retained shape of the December drill. It contains two deleted sources, two local forks, two deleted disk pairs and one direct warm resume followed by a stop and checkpoint cleanup. The fixture uses simulated guests and local files. The [drain check](../../../internal/hostruntime/teardown_mixed_drain_linux_test.go) and repeated teardown inventory pass without mutating retained evidence.
+
+- The reader binds the warm stop to the exact runtime, shutdown, exit, retired ownership, collected artifacts and cleanup. Review found mismatched disk sizes and assignment IDs in the first fixture. [Capture checks](../../../internal/hostruntime/teardown_capture_linux.go) now cover every warm capture, including one without a restore, and reject a capture after source deletion.
+- The [fork reader](../../../internal/hostruntime/teardown_fork_linux.go) binds the source, paired journal, restore markers, distinct prepared disks, shutdown and machine delete. Ordinary recovery still refuses the additional histories. [Registration](../../../internal/hostruntime/teardown_registration.go) also refuses them if a caller supplies the graph directly.
+- At `ffb800470` the planner checks the checkpoint deletion records against the graph and matches snapshot identities in the live descriptor's device coordinates. An independent shared lock conflicted with the installer's exclusive DATA lock. The paired reader now verifies and borrows that exact descriptor. Tests cover a competing lock, wrong inode, version 3 refusal and preservation of exclusivity. An additional temporary harness exercised the actual workspace classification twice under the installer lock. Both passes retained the workspace.
+
+**INS-46 remains open.** The [issuer proposal](../../design/teardown-inventory-issuer.md) identifies missing control-plane export and Linux composition steps. Local inspection does not prove control-plane release of every hold. No product-issued request, installed plan, apply, receipt or reinstall was exercised. The proof covers one direct warm resume and local forks. It does not cover transitions, imported forks, arbitrary restart chains or removal of retained data.
+
+### Staging and upgrade
+
+- **S05 and S06** delivered the [bounded stdin receiver](../../runbooks/release-n-staging.md) at `ae64d0f17`. It verifies ownership, permissions, size, digest and readback before publishing without replacement. It accepts a non-secret input in a private, exclusive staging directory. The receiver limits files to 8 GiB and the CLI to 30 minutes. A hard interruption on macOS may leave a private temporary file. Consumers must require a successful exit even if a complete file exists. The external writer, enrollment ticket path and installed workflow have not changed.
+- **S03 and S08** delivered [offline replay validation](../../design/node-service-upgrade.md) at `27198588e`. Tests exercise a synthetic issuer, authorization reuse after rollback or completion, and interruption at each of 13 recorded stages. The validator assumes independently verified history and an installation head. It cannot authenticate files, issue production approvals or execute an upgrade.
+
+### Batch two verification
+
+The checked source commit is `ffb800470665bfe9e1fce3b95bec76e543d8dfd5`. Later documentation and ledger edits do not change the binaries.
+
+- Two clean Linux amd64 builds using one disposable signing key produced the same archive SHA-256 `fccce2c6b70102559cc31ac294c9678fab42a44a899eccc99b9dea36898ddafa`. All 17 release builder tests passed, including verifier and tamper checks. No signing material or deliverable was retained.
+- Both Go vet configurations and the Linux host-runtime and path source guards passed. The full node teardown package passed with the race detector. Focused race tests passed for the new host-runtime evidence and upgrade cases.
+- All 16 staging tests passed on macOS and again as root in a disposable Linux container. The installer fixture produced the same review after staging. Portable Go reboot and upgrade tests passed and the macOS CLI built.
+- Linux used the existing byte-copy fallback for fixtures on storage without reflinks. The real-boot transition guard was skipped. Four publication import tests required executable tmpfs and the Linux 6.8 kernel's `CAP_DAC_READ_SEARCH` for `linkat(AT_EMPTY_PATH)`. Those tests ran separately with a disposable test binary, no network and no host mounts.
+
+## Batch three
+
+Base `513ad500d6a7f5849d274b5cba97407b9bee5b07`. Three writers worked in parallel on the preview, transport and journal. The coordinator added the database query. Subsequent waves reviewed those changes, added restart coverage and automated ledger checks. The [queue](assignments.csv) still has 12 verified source deliverables and two blocked roles. No installed assignment, finding or milestone changed status.
+
+### Teardown scope
+
+- **S04 with S12 and S38**. The [offline preview](../../design/teardown-inventory-issuer.md) at `eddb57091` compares a synthetic signed export with independent administrator, node, generation, installation, freshness and local deletion evidence. Review added independent scope substitutions. The challenge, snapshot revision and trusted key come from fixtures. A valid export can be replayed during its five-minute window.
+- At `976bf9df8` the [read-only query](../../../internal/machines/teardown_inventory.go) requires an enabled platform administrator and a fully cordoned node. The whole query fails if any machine on that node lacks a matching released reservation, differs from the expected generation or lacks either desired or observed deleted state. Review found that migration 0068 permits reuse of canceled generations. The query now rejects canceled and cross-node history. A [restart test](../../../internal/machines/teardown_inventory_restart_integration_test.go) checks the original operation and rejects a broken predecessor.
+- **INS-46 stays open.** These are independent checks. No path signs the query output or turns it into an installed request. Historical qualification, command and receipt validation, checkpoint and snapshot holds, locked local capture and revalidation remain outstanding. L14 still needs teardown, receipt verification and reinstall.
+
+### Local transfer
+
+**S06 and S05**. At `00e710535` the [sender](../../runbooks/release-n-staging.md#local-sender-results) streams a verified non-secret input to the receiver in a local subprocess. Review reproduced a source directory replacement that escaped the original check. Reopening the directory and comparing its identity before the final block now catches it. The timeout covers pipe writes and receiver exit. A blocked filesystem operation can exceed it. Forced termination can leave a private temporary file on macOS. Remote delivery, purge and protected ticket handling remain open under LAB-18 and TST-022.
+
+### Journal replay
+
+**S03 and S08**. At `70d2f98ee` the [Linux reader](../../design/node-service-upgrade.md#linux-journal-scan-for-offline-fixtures) checks installation pins, scans twice and rejects pending, missing, reordered or replaced records. It depends on a caller-held installation lock, independent pins and an authenticating record verifier. The tests supply a fixture verifier. The scans alone cannot exclude concurrent writes. INS-01 and CKP-09 still require production verification, crash recovery and installed compatibility evidence.
+
+### Batch three verification
+
+The checked source commit is `b99e779cbe78bcc533f0b06f13dedd2e00e112de`. The [ledger test](../../../internal/docscheck/completion_test.go) checks unique assignments, ownership and review references, and exact register coverage without rewriting historical status.
+
+- On isolated Linux ARM64 with PostgreSQL 16.16, both cross-project and restart integration tests passed twice under the race detector. The full node teardown package and focused upgrade plan tests also passed with race detection. The macOS CLI built and the portable preview and upgrade checks passed.
+- All eight sender tests and 16 receiver tests passed on macOS and as root on isolated Linux. The transfer fixture exceeded 32 MiB. No ticket, external host or paid resource was used.
+- Two clean Linux amd64 builds using one disposable signing key produced archive SHA-256 `ff74f649898ba77ea25a76cf5716abb7c92a3b09111bbab20cc09225e83f5b3b`. All 17 release-builder tests passed. The fixture removed its worktree, signing material and build outputs.
+- Both Go vet configurations and the Linux host-runtime and host-path source guards passed. The real-boot transition case was skipped. Strict documentation checks, register counts and 961 link and ledger references passed. The live register has 133 open and 52 awaiting lab evidence. The ledger preserves 135 open and 50 awaiting lab evidence in its historical status column.
+
+## Batch four
+
+Base `c5297202a140194afa2a66867bea76f1374f9085`. The user renewed Linux access and allowed Scaleway deployment if needed. The six-zone hourly catalog had no available offer with two NVMe devices of at least 500 GB each and 32 GB RAM within the previous €0.667 hourly limit. Lab02 was sufficient for the image builds. Lab01 remained off.
+
+### Guest image evidence
+
+**S17**. The [desktop and minimal rebuilds](../../reports/desktop-rebuild-2026-12-13.md) used the same independently verified guest agent on four fresh builds. The [comparison](../../runbooks/desktop-comparison.md) at `3b7b48a85` distinguishes image, input and metadata differences. Nine synthetic tests passed. Real readback and byte comparisons support BRW-02 closure for these inputs. The register now has 132 open, 52 awaiting lab proof, one proposed exception, 461 fixed and 54 accepted risks. Of 185 actionable findings, nine have blocker severity, 39 high, 93 medium and 44 low. No installed workflow or gate passed on that basis.
+
+### Source verification
+
+- S04 at `7b9e11e75` checks [historical generation and ordinary deletion evidence](../../design/teardown-inventory-issuer.md) in the same read-only PostgreSQL snapshot. Four regression cases passed incorrectly before review fixes and now refuse wrong targets and late predecessor stops. The tests also reject failed startup with verified cleanup. Mixed checkpoint, snapshot and fork histories still need separate proofs.
+- S03 and S08 at `2b6fd88a1` check [canonical records and a signed head](../../design/node-service-upgrade.md). All 17 Linux upgrade plan tests passed with race detection. A trusted current digest and historical evidence are still caller inputs. No locked apply or recovery was exercised.
+- S06 at `362e6b180` added [mutually authenticated loopback transport](../../runbooks/release-n-staging.md). All 32 Python tests passed on macOS and Linux. The QGA delivery used for S17 was separate. Protected enrollment and remote purge remain outstanding.
+- S13 at `0b8917bd8` exercises [interrupted create and delete replay](../../../internal/machines/create_n3_integration_test.go) against PostgreSQL. S23 at `e3cfa1fc3` rejects ambiguous S3 absence responses and tests retry after simulated storage exhaustion. Neither test establishes installed failure recovery.
+- S14 and S15 at `185d6fd5f` covered two simulated nodes with concurrent PostgreSQL placement, cancellation and retry under the race detector five times. Network accounting exercised 17 cases across 32 slots and two profiles. Kernel enforcement, live resource pressure and independent hosts remain outstanding.
+- S25 at `6d9f311ac` rejects retry exits that precede retirement of the previous process on both write and replay. The regression failed before the fix. The affected Linux fault tests passed serially after the shared temporary filesystem ran out of space. Historical invalid state needs recovery.
+- S16 at `db2ca5169` adds lower bounds for free XFS inodes during boot, restart, capture and restore. The first 30 Linux cases passed before review increased the bounds to account for directories and copies. Four revised capacity and inode cases passed on Linux at `16cc93cd3`. L07 still needs installed pressure and recovery evidence.
+- S32 at `d9102c1f7` rejects incomplete restore receipts and preserves backups with malformed verification records. Recovery, recovery CLI and control plane tests passed on macOS. A stale receipt from the same origin with the same keys and migrations still needs independent restore identity. L12 remains held.
+
+- S12 at `b4fdaa164` rejects ambiguous revocation JSON and stops heartbeat and key rotation after revocation. Five malformed responses reproduced the issue. Focused race tests passed five times. The [Linux manifest](../../reports/evidence/linux-isolated-2026-12-13.csv) records a pass for `TestConcurrentVerifiedRevocationStopsIdentityTraffic` at `319865b05`. Installed renewal and revocation remain open.
+- S24 at `d7df1e0a3` validates protector and manifest accounting before releasing publication capacity. Local unit tests passed. PostgreSQL and installed collection evidence remain outstanding.
+- S26 at `e45d71da3` checks reboot inventory device identity and route ownership, including retired routes. The offline suite passed 62 cases and skipped a root-only case. L13 requires controlled boot transitions and retained journal verification.
+
+### Installed disk diagnostic
+
+The owner reserved up to 48 hours on Linux including cleanup. The coordinator uses **15 December 2026 at 16:36 UTC** as the latest end. Lab01 stays off. Preserve unrelated guests. Return lab02 to its original off state after settlement. The parent had 145 GB available and lab02 had 85.8 GB available on XFS with project quotas. The coordinator closed the lab CI gate and compared the drained parent observations before launch.
+
+The [disk runbook](../../runbooks/release-n-linux-100-cycle.md) uses the S0 slot before install A. Release `185d6fd5f0e49f94813b20533da592c8b0037548` was built twice with a disposable signing key. Lab02 verified and extracted the archive. The harness at `fbcae26094c77b04164341cc2e75c214451b86c0` verified the complete script inventory, release manifest, four binaries, initrd, candidate manifest and checksums, and matched the guest agent. The database and empty-installation checks passed.
+
+| Input | SHA-256 |
+|---|---|
+| Signed archive | `5265bba791c7d9ee15d15b9c30ac30b9ded03603b77031fb1c6390e8d60f09c9` |
+| Initrd | `68ab04c4f9a282367cbdc1fc2c3abc605cc01659628f7985cc704b55d07f2220` |
+| Diagnostic inventory | `dbefa827a64aa55a624807745d95946ffb6a4a010f098accf74bceb260a7e616` |
+
+The two-cycle diagnostic `service-split-b4af20725e26` started on 13 December at 16:51 UTC. Both cycles and independent cleanup checks passed. The [100-cycle attempt](../../reports/release-n-lw8-disk-2026-12-13.md) began at 16:58 UTC and failed after 20 verified cycles when the first retirement invalidated a live-count assumption. Both machines and all holds were settled separately. A separate run-specific archive preserved all 32 earlier anchors. The updated diagnostic passed both cycles and independent cleanup checks with no retirements. The [independent 100-cycle pass](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) later closed CKP-30 and CKP-31. The network campaign requires its own witness.
+
+### Parallel source checks
+
+The coordinator tested an isolated export of `aab531ce4` against a private PostgreSQL 16.16 instance built from the checksum-verified upstream archive. It listened only on a private local socket. All 44 top-level race-enabled integration tests passed across preview access, publication collection, checkpoint registration and teardown. Eleven selected package suites and Go vet with and without integration tags passed. These checks cover source changes made after the installed release. The [issuer design](../../design/teardown-inventory-issuer.md) separates the verified database history from authority to act on a stopped node. Independent review continues.
+
+| Role | Revision | Result and limit |
+|---|---|---|
+| S10 | `5ccca10bf` | Explicit localhost certificate renewal preserves other credentials. Native unit tests and Linux cross-builds passed. Installed renewal and native amd64 Compose remain open. |
+| S18 | `fca8aae7c` | Replacement before dispatch and mixed-scope refusal passed repeated race tests. Live reconnect and failover remain open. |
+| S19 | `45abe1701` | Truncated frames, ambiguous metadata and membership revocation passed race and database tests. Installed recovery remains open. |
+| S20 | `a5665a13c` | Foreign terminal denials on both boots passed 21 Node and 28 Python tests. Live browser checks remain open. |
+| S21 | `e9e1518ae` | TLS renewal, origin checks and PostgreSQL revocation tests passed. Each installation needs separate site and public trust evidence. |
+| S24 | `d7df1e0a3` | Protector completeness and bounded accounting passed unit and PostgreSQL tests. Installed collection remains open. |
+| S27 | `724cb348c` | Disk owner reuse refused. Native checkpoint suite passed. Publication, fencing and two-host recovery remain open. |
+| S28 | `a048f0074` | Stale cancellation cannot replace newer idle intent. PostgreSQL race tests passed. Installed interruption remains open. |
+| S30 | `c4699487e` | Read-only mount and pre-allocation checks passed Go and 77 Python cases. Hardware and installed Binder proof remain open. |
+| S31 | `dc754a624` | Typed APK refusal, fork identity and cleanup checks passed local and database tests. Live viewer and real app persistence remain open. |
+| S33 | `521864e4c` | Ambiguous PEM and inconsistent trust reports refused. Unit tests passed. Installed rotation and recovery remain open. |
+| S34 | `9ba8460bc` | Regression after stale poll no longer double counts. Race tests passed. Installed p95 and p99 measurements remain open. |
+| S35 | `ced503458` | Incomplete runs and ambiguous drill records refused. Four race suites passed. No 72-hour soak or live fault qualification. |
+| S36 | `a301033db` | Bounded deletion step tested on disposable PostgreSQL. No scheduler, production window or index migration. |
+| S37 | `7f77a8f0b` | Column and reachable writer roles refused. PostgreSQL audit suite passed. One cross-node race assertion passed on rerun only. Independent anchors and retention remain open. |
+| S40 | `8dbcf6891` | Reviewed historical evidence and refusal. Warm transition remains blocked. Keep lab01 off. |
+
+The [retained installation review](../../reports/retained-installation-review-2026-12-13.md) used historical evidence only. The Android capacity checks require a fresh preflight after assets are installed. Browser and identity settings belong to each installation. The public project has no default hosted provider or tenant preview domain.
+
+### Independent review and client checks
+
+All eleven teardown integration suites passed under the race detector on private PostgreSQL. Revision `0742821df` adds eleven negative cases and tightens operation targets, release flags and applied receipts. A verified database history alone grants no permission to delete data.
+
+S42 at `69ddcfa98` passed 52 Node tests, client race checks and API event stream checks. The CLI trust test requires the Linux journal. Installed browser qualification remains open. S43 mapped all 54 accepted risks in the [wider release review](beyond-beta.md). No exception was extended by that review.
+
+### Source evidence after the failed disk run
+
+The [Linux fixtures](../../reports/release-n-linux-fixtures-2026-12-13.md) cover revocation, ticket delivery, scoped downloads, storage and reboot inventory in isolated transient units. They carry separate source pins from L08D.
+
+- The protected [ticket rehearsal](../../runbooks/release-n-ticket-fixture.md) and buffer cleanup at `5cf594157` and `73b397dd0` leave on-disk retirement open. Systemd reload and installer replay still depend on the file.
+- The [upgrade verifier](../../design/node-service-upgrade.md) at `f6ca3c42d` passed 17 native tests. Revision `d1e6cfc75` also verifies the signed historical upgrade and rollback archives. Its witness is synthetic. Linux execution and durable authority remain open.
+- The [teardown query](../../design/teardown-inventory-issuer.md) at `a1543bd88` refused outstanding storage holds. The planner at `ee32dee60` passed portable isolated checkpoint attribution tests. Neither changes the installed decision. The [reinstall preflight](../../../scripts/lab/release_n_reinstall_preflight.py) at `aba3011e1` distinguishes a retained account from an empty lab.
+- Optional consumer evidence covers [delegation](../../design/delegated-sessions.md), [API compatibility](../../design/api-compatibility.md), [replay](../../design/server-client-replay.md), [accounts](../../design/portable-accounts.md), [inventory](../../design/machine-inventory-policy.md), [snapshots](../../design/snapshot-portability.md) and [execution](../../design/usage-execution-evidence.md). Authenticated grants remain a proposal.
+
+### Independent checks during the second disk campaign
+
+The candidate on lab02 remains `185d6fd5f`. The following changes were tested separately.
+
+| Work | Evidence | Still required |
+|---|---|---|
+| S04 | [Database and local inventory](../../design/teardown-inventory-issuer.md) at `0b3762321`, `1d5842d5e`, `984a2238a` and `e62bf3096` now share the proof format at `ffc9cf944`. All 13 focused PostgreSQL tests passed under the race detector, including cancellation, withdrawal of maintenance and changed authority during signing. | Trusted independent scope and freshness, installed Linux evidence, applicable plan, interrupted apply, receipt and reinstall. INS-46 remains open. |
+| S05 and S06 | [Preflight capture](../../runbooks/release-n-format4.md#compare-a-complete-preflight-capture) at `d239339e2` binds the agent size and digest to the verified release. The [ticket handoff](../../runbooks/release-n-ticket-channel.md) at `eeeccab17` and `a565990ac` checks the durable claim across the write. [Reconciliation](../../../internal/enrollment/ticket_reconciliation.go) at `4853bcfa1` checks issuer state and the expected certificate request. | Authenticated host inputs, installed credential retirement, ticketless reboot, recovery after interruption and real transport cleanup. |
+| S08 | [Historical verification](../../design/node-service-upgrade.md) at `c58c58149` checks release continuity and rollback floors. Revision `fb392c6a5` also verifies the retained initial installation and signed archive. | Trusted acquisition and retention, authority, Linux execution and installed upgrade and rollback. |
+| S16 and S26 | `6f88911a6` rejects qualification pool collisions with tenant routes. `7f2ae9f86` exercises inode counts across restart phases. Both passed in the [later Linux suite](../../reports/linux-isolated-2026-12-13.md) at `53fd1eaa0`. | L07 pressure and L13 reboot remain open. Payload inode estimates do not guarantee space for journal writes. |
+
+The full macOS race suite at `524c78e0e` and the tagged PostgreSQL machine suite at `d239339e2` are separate runs. macOS reported node agent and CLI failures, including missing Linux journal primitives. Preserve those results and test the affected cases on Linux. No source-only run qualifies an installed milestone.
+
+### Storage, recovery and hardware preparation
+
+At `be181da5b`, eight [local storage contracts and two disaster recovery runs](../../reports/local-storage-recovery-2026-12-13.md) passed, including a real SeaweedFS backend. The TCP outage test at `d239339e2` passed three times with the loopback database. S39 added a [read-only inventory collector](../../runbooks/lw18-preinstall-inventory.md) for a future approved NVMe host. At 18:33 UTC a second six-zone stock check found one matching Paris offer reporting low stock at the earlier hourly limit. No server was ordered.
+
+The [offline ticket retirement model](../../reports/release-n-ticket-retirement-2026-12-13.md) at `014a0f421` checks the previous accepted restart. Reconciliation at `2a0c748c9` binds original audit events. Earlier reservations without that history cannot be reconciled through this path. The Linux client replay case and real service transition remain outstanding. The [paired inventory preview](../../design/teardown-inventory-issuer.md) at `e37f61085` covers restarted forks separately from normal planning. `195d21020` rechecks database evidence after refreshing authority. The [upgrade verifier](../../design/node-service-upgrade.md) at `fc5c8086a` separates signing roles and rejects reused authorization IDs in history.
+
+### Regression checks during the second disk attempt
+
+The disk observer recorded 23 verified cycles by 18:52 UTC. This passed the earlier failure point. Both helpers recorded retirements. The [terminal report](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) supersedes this checkpoint. The separate [network replay tool](../../runbooks/network-checkpoint-witness-controller.md) at `048b6dc4a` checks saved witness data offline. It cannot replace the independent live witness.
+
+The tagged machine run at `d239339e2` had three failures. The TCP proxy required a network database address. The two checkpoint network tests used an isolated resume fixture. At `a93a4c6e9` both focused PostgreSQL race runs passed with a restricted warm resume and matching fleet route. The [expanded restore checks](../../reports/local-storage-recovery-2026-12-13.md#tenant-and-artifact-recheck) passed on both backends. The CLI race suite passed on macOS at `e3bc00db6` after checking the exact journal refusal before the missing identity check.
+
+At `d894497a7` the [Python CI baseline](../../ci.md) was corrected and the affected files reran with 122 tests including four skips. S39 inventory version 2 at `db84f9220` passed nine synthetic tests. Require fresh evidence with reviewed lab identity, device capacity and controller details before accepting a new host.
+
+### Profile and installation review
+
+The [capacity calculation](../../reports/release-n-capacity-2026-12-13.md) and [profile sequence](../../reports/release-n-profile-sequence-2026-12-13.md) changed the assessment of L01. A matching qualification binds one runtime profile and artifact manifest. The documented desktop LW6 requires two simultaneous guests while lab02 has room for one with the qualification reserve. L08N also needs an empty environment. Earlier teardown archives can prevent L14 from planning a second teardown. Preserve the existing order as the acceptance baseline. Require an explicit sequence review before installing or crediting a different profile.
+
+The [offline installer](../../runbooks/release-n-format4.md) at `67cedb1ad` and `7ab362f8c` binds node and trust configuration and rejects an unapproved capture or zero installer time. All 22 focused Python tests passed on synthetic inputs. S04 at `e80bae4fb` checks authorized fork stops, stable UID and chronology. At `c607e87f8` the [paired reader](../../design/teardown-inventory-issuer.md) repeats graph, receipt and journal verification after refreshing authority. The macOS teardown race suite passed. S08 at `db11162c2` and `0736b2d53` checks upgrade replay continuity and rejects contradictory installation stamps. The [witness replay](../../runbooks/network-checkpoint-witness-controller.md) at `1149c4847` passed 19 offline tests. The network identity update at `6393fb9b0` passed 47 offline tests. None of these revisions changes the installed disk candidate.
+
+### Local CI follow-up
+
+- At `81442392b` all 282 Node tests across 20 files passed with Node 22.22.3 and Playwright 1.62.1. No skips or listed failures. The previous run at `e3bc00db6` failed three files. The repaired fixtures supply the correct project and private session data and check the full multiline renderer. This includes synthetic Chromium tests with loopback peers.
+- The broad macOS race run at `524c78e0e` exposed 17 node agent failures, one CLI failure, 18 host runtime failures, 319 node client failures and a stale service installer assertion. The command retest at `5e55b6a45` passed with 16 skips. Fifteen agent startup cases verified the platform refusal before skipping. Linux journal cases still need Linux execution. The installer test now follows the extracted enrollment constructor and secret flags through receipt generation at `203af4efd`.
+- At `66b364178` all 24 runtime guards selected by CI and the host path inventory guard passed on macOS. Revision `ba1ada8fb` classifies the development certificate lock, the teardown DATA lock check and a graph reader. Retest on the prescribed Linux environment.
+- The Python suite at `db84f9220` failed the disk-space fixture and a historical pin lookup in a shallow checkout. The focused run at `5e55b6a45` ran 20 tests with one skip using a deterministic free-space boundary. A complete run requires the historical Git object.
+
+### Replay and issuer verification
+
+At `b8642fc90` all 23 native [upgrade plan](../../design/node-service-upgrade.md) tests passed on macOS with race detection. A consumed grant now binds its signed ID to its exact envelope digest. A fresh signature cannot reuse that ID after completion or rollback. The challenged private proof uses v2. Retest the Linux journal separately. Durable issuance, host locking and installed interruption evidence remain open.
+
+The [teardown reader](../../design/teardown-inventory-issuer.md) checks fork stop chronology at `213db76fe` and `1ad801734`, renewed local evidence at `dc38edd3e` and snapshot ownership at `b0640cc33`, `6ff029f2d` and `7419a5bba`. Revisions `60f9f0d00` and `6719308de` require an accepted historical qualification from the locked workspace and an independent execution key. At `e0e8a273b` both control-plane reads require the selected challenge. Multiple renewals can share a generation. At `d624eacfe` private v2 reviews bind the challenge and receipt digest on both sides. A v1 export requires a new review. Live authority and installed evidence remain open. The [ticket handoff](../../reports/release-n-ticket-retirement-2026-12-13.md) uses a disposable issuer and synthetic installation.
+
+- The broad PostgreSQL race suite at `db84f9220` passed 596 top-level machine tests in 1,638 seconds over loopback with SCRAM authentication. Two tests skipped. The [separate recovery report](../../reports/local-storage-recovery-2026-12-13.md) records the dedicated restore drills. The seed later passed in the dedicated CLI drill below.
+- The full-history Python run at `81442392b` passed the CI policy for 202 of 210 tracked files. The 2,725 cases include 68 skips and two listed failures in the historical M3 and M5 lab02 installers. Seven archived copies and one Linux root fixture were excluded.
+- At `0cb27d8cf` all 48 selected database tests, 11 package checks, both vet configurations and strict documentation checks passed. The lab tests now resolve physical checkout paths. The stream cancellation test at `a40d43557` passed eight race runs after moving cancellation between steps. These results do not change the candidate running on lab02.
+
+### Installation evidence and recording failures
+
+- **S03 and S08.** At `6307db1c5` the next [upgrade proposal](../../design/node-service-upgrade.md) must match the verified head, installed plan, release, floors, runtime artifacts and signed target. At `fb36dc5df` the reader reproduces the installed node and helper preflight configuration digests. All 24 portable upgrade tests passed with race detection. Revision `fd578649f` also rejects unrelated signed heads and incompatible node settings. The witness is synthetic.
+- **S04.** At `d8371eb56` the [paired verifier](../../design/teardown-inventory-issuer.md) observes ordinary and warm terminal receipts on both locked reads. At `77103f1a1` ordinary owners without a journal identity need an independent assignment digest. The local terminal command cannot by itself establish project membership. Keep L14 blocked.
+- **S05 and S06.** The [desktop profile](../../runbooks/release-n-format4.md) at `04900ae1b` passed 25 Python cases on 3.12 and 3.13 and 16 comparative checks with the Go validator. At `12b64bc47` the [v2 channel](../../runbooks/release-n-ticket-channel.md) binds both TLS identities and the separate plan pin. At `1cc3c39be` all 114 service installation tests passed on macOS with integration tags and race detection. The [ticket review](../../reports/release-n-ticket-retirement-2026-12-13.md) at `579cf198f`, `b4791bdde`, `58b5a0ebc` and `616fca7e1` rejects superseded identities, reconstructs history and checks the private directory before and after append. The fresh digest still needs independent publication. No ticket was removed from an installation.
+- **S35.** The [soak runner](../../runbooks/soak.md) at `909602302` stops scheduling work when it cannot record evidence. It drains resources under the configured policy and publishes completion only after a successful sync and close. Both package suites passed with race detection. The final regression test exercised sample, event and stream write failures three times each. No installed soak ran.
+- **Local CI.** The clean macOS race selection at `60f9f0d00` passed 117 packages. Fourteen more had no tests. The selection omits the dedicated host runtime, checkpoint and node client suites and the nested mount case. During an isolated Python review with the proposed network launcher, a simulated cgroup reader observed a truncated status file. Revision `99efeece1` publishes complete snapshots atomically. Eight repetitions of the failing case and all 45 LW9 driver and pin tests passed. The deployed scripts and active disk campaign were unchanged.
+
+### Independent verification and recovery
+
+- **S04 and S37.** The [assignment verifier](../../design/teardown-inventory-issuer.md#assignment-history-and-the-missing-trust-anchor) at `c96607a3a` and `ba0acb25a` reconstructs ordinary assignments from the audit history. Review at `b217bc5a0` added nine refusal cases for snapshot deletion and fork stop ordering. The offline witness at `fade79c63` requires two fresh signed replies at the same tip and continuity from a separate retained pin. A stale witness remains possible. L14 still needs an independent authority.
+- **S05 and S06.** The optional [desktop smoke profile](../../runbooks/release-n-format4.md) at `0d9be9413` requires independent reservation checks for UID and GID 61001. The private service plan comparison at `ede87cbc4` passed 30 Python tests on 3.12 and 3.13 and three Go race tests including 13 substitutions. At `80f56c4f5` the [offline append review](../../reports/release-n-ticket-retirement-2026-12-13.md#reconciling-an-interrupted-offline-append) matched complete records after failed syncs and lost replies. No external pin advanced.
+- **S23 and S35.** All nine [local S3 contracts](../../reports/local-storage-recovery-2026-12-13.md#interrupted-paired-publication-and-restore) passed at `11c0e8ca8`. At `b6da5bbc2` the soak reader checks new recordings against file digests and row counts, catching loss of whole trailing rows. Legacy recordings remain readable with weaker evidence.
+- **Verification.** At `c9fd47d8c` the repeat loopback PostgreSQL suite passed 596 cases in 1,485 seconds with the same two exclusions. Both vet configurations failed at `f73cc2621` on unkeyed test literals. At `c942c3285` both passed alongside 49 database cases, 11 package checks and strict documentation checks. An isolated review of the proposed network launcher against `99efeece1` passed Python CI policy with 2,739 cases, 68 skips, two listed historical failures and no retries. The live disk campaign continues on its pinned bundle.
+
+### Local control plane and installer checks
+
+- **S32.** The [fenced CLI drill](../../reports/local-storage-recovery-2026-12-13.md#cli-recovery-after-losing-the-source) at `1ccc5f096` restored from private S3 and PostgreSQL fixtures after removal of the source cluster. All five startup refusal cases passed. The [managed-role and migration suites](../../reports/local-storage-recovery-2026-12-13.md#managed-roles-and-migrations) passed 91 and 96 tests respectively. D-06 and L12 remain open.
+- **S05 and S06.** At `2618aa4fe` the plan review refused four more re-sealed IPv4 substitutions. At `7ef4b789f` the Python comparison used the Go test's private directory. Review at `f6a9d1db8` refused return to an earlier installation boot and pinned the intended file list across callbacks. No live ticket was consumed.
+- **S34.** At `0d4a4f7d3` the [capacity tool](../../operator/supported-capacity.md) checks offline p95 and p99 and distinguishes overflow from a finite HTTP bound. The first 70 Python tests passed. No installed latency limits follow from synthetic data.
+
+### Storage contracts and release review
+
+- **S23 and S32.** The [managed recovery runs](../../reports/local-storage-recovery-2026-12-13.md#checked-database-role-and-repeated-measurements) verified PostgreSQL target ownership. At `66b4d7943` all ten [storage contracts](../../reports/local-storage-recovery-2026-12-13.md#minio-and-versioned-rollback) passed on local MinIO with and without shared bucket versioning, and on SeaweedFS. Five local artifact workloads passed with both the library and CLI. Keep independent and installed recovery open.
+- **S04 and S38.** At `683785a6f` the paired verifier checks the same signed audit tip on refresh. At `a7e668f1f` the producer refused eleven ambiguous histories. The [retained marker review](../../reports/release-n-profile-sequence-2026-12-13.md) at `f0c231adc` found a further reason to hold L01. A clean S0 preflight can coexist with archives that block T3. No retained files were opened or moved by the new preflight.
+- **S05 and S16.** At `e1d536391` [migration verification](../../runbooks/release-n-lab02-install-tooling.md#migration-list-assertion-release_n_migrationspy) checks a separately supplied list digest. The reviewed patch passed both real CLI reports and ledger verification against the prior 98-entry pin. At `2dbf26dd5` and `927c74852` the [minimal capacity calculator](../../reports/release-n-minimal-sizing-2026-12-13.md) passed synthetic bounds and refusal tests. A feasible observed installation remains unproven.
+- **CI.** At `fade79c63` the macOS race selection passed 117 packages, with 15 more containing no tests. At `683785a6f` all 50 selected database tests, 11 package checks, both vet configurations, 24 host runtime guards, the host path guard and strict documentation checks passed. The full-history Python run at `e1d536391` passed policy with 2,750 cases in 202 files, including 68 skips and two listed historical failures. No retry was needed.
+
+### Deployment scope and local verification
+
+The owner confirmed that each deployment chooses its addresses. No exact hostname is needed for local qualification. Ordinary sibling subdomains share a browser site. Keep public previews disabled pending the [dedicated domain and browser checks](../../runbooks/preview-domain.md#operator-and-human-decisions). A private suffix can change the source policy result after list updates, but does not establish operational approval. No shared login provider has been chosen. Keep local sign-in enabled.
+
+The following loopback PostgreSQL suites ran with the Go race detector and integration tags. Counts cover top-level tests at the recorded revisions only.
+
+| Revision | Scope | Passed | Skipped | Interpretation |
+|---|---|---:|---:|---|
+| `1cf24704b` | Enrollment | 84 | 0 | Local database |
+| `1cf24704b` | Control plane, audit, auth, operations, installation, limits, teardown, snapshot store and observation | 507 | 14 | Excludes skipped fixtures |
+| `1cf24704b` | CLI rerun | 87 | 1 | Four initial database refusals on database `test` passed on the required `shapebox_test`. The draft evidence test skipped. |
+| `06f338870` | Service installation | 117 | 0 | No installed host changes |
+| `01353e79e` | HTTP API | 231 | 4 | The cross-node lookup case failed at `1cf24704b` and passed after refreshing the checkpoint. Account recovery, idle, OIDC and snapshot browser fixtures skipped. This run predates the stronger other-node assertion at `064db5dc0`. |
+| `42897d9d0` | HTTP API | 231 | 4 | The stronger other-node assertion passed. The same four browser fixtures skipped. |
+
+The [mixed history test](../../../internal/nodeteardown/inventory_mixed_history_test.go) at `c8aa44135` checks seven interleaved owners. The [witness experiment](../../design/teardown-freshness.md) at `b6e8591f3` and `82791eea9` challenges both reads and rejects late responses. Upgrade replay at `c06b5346e` and `d2ad463c6` propagates cancellation and checks the deadline during replay and after validation. The tests used local keys. Independent custody, current storage and live comparisons remain open.
+
+The host path guard failed at `c06b5346e` because the standalone observer and planner passed different DATA sources through one helper. At `f28c881d7` the helper shares only fixed system roots. The original host path guard and all 24 runtime source guards passed on a clean archive.
+
+### Offline reviews and integration reruns
+
+- **S03 and S08.** The [issuer history verifier](../../design/upgrade-issuer.md) at `673f7b422` and `6581e527c` reconciles consumed grants against a pinned prefix. It refuses invalid release order even for unused grants. Durable issuance remains open.
+- **S16.** The [sizing calculator](../../reports/release-n-minimal-sizing-2026-12-13.md) at `a042a46fe` can check the policy, maintenance, project eligibility, slots and quota for an empty node and project. Omitted placement inputs leave that check unperformed.
+- **S23 and S24.** The [managed publisher CA](../../design/managed-publisher-ca.md) at `cbb6c10de` binds the source, service credential, replay and teardown. The [LW9 review](../../reports/lw9-service-review-2026-12-13.md) at `ccb27bfbe` and `955cb5e03` verifies supplied observations. The [A8b driver](../../scripts/lab/lw9_lab02/lw9_restore_race.py) at `02eae6405` and `2061eb1ae` checks the start receipt, original operations, grace and collection timing. No provider or fault drill ran on the installed host.
+- **Verification.** Two administrator guards failed at `c06b5346e` on the new offline witness check. At `cde893ef4` the audit inventory records its read-only scope. Eight affected packages passed with the race detector. PostgreSQL integration passed 122 service installation tests and 51 selected machine tests without skips. A working-directory documentation run scanned generated lab artifacts and failed. The strict check passed with the tracked sources and documentation isolated from generated files.
+
+### Linux verification after settlement
+
+The [isolated Linux report](../../reports/linux-isolated-2026-12-13.md)
+records six passed groups and two earlier failures. All 103 root cases
+passed at `53fd1eaa0` after two test setup fixes. Across four revisions
+444 distinct node-client cases passed. The host baseline and CI gate
+were restored. Keep L01 and L14 held.
+
+The clean macOS race selection at `c06b5346e` failed in audit and host
+path checks. After both corrections the full selection at `f5f7b45b8`
+passed 120 packages, with another 16 containing no tests. The Python
+suite at `f28c881d7` exposed an initial restart classification error.
+At `0168b1aa0` all 204 exercised files passed repository policy, with
+2,787 tests including 68 skips and two listed failures. The follow-up
+at `319865b05` also checked final observations and incomplete evidence.
+See the [M1 candidate pins](../../runbooks/m1-follow-on-release-n.md#unpublished-candidate-hashes).
+
+### Upgrade transactions and offline reviews
+
+- S03 at `83914d86b` ran 15 selected maintenance and issuer cases three times
+  with race detection on disposable PostgreSQL. All 45 passed without skips.
+  The caller-owned reader saw an uncommitted cordon and stale heartbeat.
+  Rolling back restored the original assessment. At `d765337ca` all four
+  [storage contract cases](../../design/upgrade-issuer-storage.md) passed
+  three times without skips, including two nodes racing for one administrator
+  request key. These use unsigned fixture bytes. No live grant was issued.
+- S12 at `cbe4577cb` rejects contradictory systemd observations in the
+  [format-4 reviewer](../../reports/m1-format4-2026-12-13.md). The offline
+  package passed race and vet checks. L14 still requires installed evidence.
+- S27 at `28456d3d4` passed independent review and 12 focused race tests.
+  The [suspend receipt check](../../reports/checkpoint-rollforward-eligibility-2026-12-13.md)
+  requires an independently retained digest. Existing ownership cannot
+  reconstruct it. Keep R2 and R3 held.
+
+### Transaction contention and boot changes
+
+At `6bebcc293` two disposable PostgreSQL runs with the race detector
+passed all 21 selected maintenance, mixed ownership and issuer tests and
+three upgrade fact tests three times each. No skips occurred. The
+[policy lock](../../../internal/machines/upgrade_target.go) blocked a
+competing revocation. When the revoker committed first, assessment waited
+and refused the revoked policy. The [maintenance assessment](../../../internal/machines/upgrade_maintenance.go)
+also refused a concurrent uncordon and a certificate with less than 30
+minutes remaining. These internal checks issue no authorizations.
+
+The [boot matrix](../../reports/reboot-readiness-2026-12-13.md) records
+the changed-generation refusal for a stopped machine. The [LW13 runbook](../../runbooks/release-n-reboot-replay.md#r5-replay-and-refusal-checks)
+now expects that refusal and includes every held owner in inventory.
+S12, S16, S26 and S29 are verified for their recorded source and fixture
+results. L07, L08N, L13 and L14 remain held. S04 at `23130ddc8` checks
+both witness deadlines and S08 at `4e0c6070a` bounds observations by
+installation and attempt times. Neither check establishes live settlement.
+
+### Schema 99 and retained evidence
+
+[Migration and restore verification](../../reports/upgrade-storage-2026-12-13.md)
+records the new schema, role checks and the separate failed inventory test.
+The [offline G-R1 composer](../../design/reboot-request.md) at `49960a309`
+rejects directory aliases. The [R4 parser](../../reports/m1-format4-2026-12-13.md)
+at `0ebfb5295` also rejects impossible PIDs and signal values. Neither
+tool acquires installed evidence. The 98-entry installation pins continue
+to identify the older build only.
+
+### Schema 100 and private issuance
+
+The [100-entry ledger](../../reports/upgrade-storage-2026-12-13.md) at
+`0b4837966` passed all 100 migration cases. The list digest is
+`d5000b8e81c93612168dc9c39dcffea4b7ef88b1c4189fa2381050ba0899a86e`.
+The [partial index measurement](../../reports/upgrade-expiry-plan-2026-12-13.md)
+at `e1aefa7fc` reduced candidate buffer hits from 2,762 to 2 on synthetic
+data. The [shared migration lock](../../../migrations/verify.go) at
+`102d05460` protects the schema and floor check inside issuance.
+
+S03 and S08 now cover [private class (ii) issuance](../../design/upgrade-issuer-storage.md).
+The first composed test supplied an invalid operator ID. After `c4e4a7e80`
+corrected the fixture, the wire and composed PostgreSQL tests each passed
+three race runs at `c9335d13a`. They exercise concurrent matching requests,
+a held audit lock, changed inputs, stale checkpoints and retries without
+the archive. Expiry and invalidation preserve the signed bytes. These tests
+use disposable credentials and simulated independent evidence. The
+[genesis check](../../../internal/serviceinstall/upgrade_genesis.go) at
+`df4a4d8fc` passed 22 fixture cases. It cannot register a live installation.
+S04 at `c9d7b0188` requires two fresh challenges for ordinary assignments in
+the [locked preview](../../design/teardown-freshness.md). No installed
+teardown, upgrade or gate decision follows from these checks.
+
+### First grants, restoration and witness replies
+
+The [issuer results](../../reports/upgrade-storage-2026-12-13.md#first-issuance-and-delayed-audit-checks)
+cover 69 passing PostgreSQL test executions at `4a4a87b02`, including a
+first-grant race and audit expiry. At `af851aabf` both vet configurations,
+24 host runtime guards and the host path guard passed on macOS. The earlier
+broad race selection at `081af9dc9` passed 122 packages and failed four
+documentation citations. `60d361254` remapped those references. A further
+tracker insertion shifted three register citations. `659b7ba66` restored
+their positions and the strict documentation suite passed.
+
+S04 at `f86a8dd99` pinned local evidence before callbacks after two
+regressions reproduced acceptance of replaced data. The [assignment responder](../../../internal/machines/teardown_assignment_witness.go)
+at `983901d57` and [upgrade responder](../../../internal/serviceinstall/upgrade_issuer_responder.go)
+at `3cd7a5c9d` check independent observations around signing with test keys.
+The [completion comparison](../../design/upgrade-report.md) at `cca233244`
+checks one fixture against its journal. Live witnesses, report attribution,
+restored authority and installed acceptance remain open.
+
+At 22:05 UTC on 13 December a new six-zone hourly catalog check found low
+Paris stock for an EPYC 8024P at €0.37 per hour and a 7313P at €0.667 per
+hour. The API validated Ubuntu 24.04 on one disk of the 8024P offer with
+no setup fee. This was an availability check only. No rental or physical
+qualification follows from a listing.
+
+### Linux report comparison and protected restore
+
+The [locked report review](../../design/upgrade-report.md#acceptance-coverage)
+at `f63a27602` rejects journal replacement even after the initial two
+walks. The first container attempt could not mount a macOS temporary path.
+A read-only binary mount under the workspace resolved the fixture issue.
+The tests ran in a disposable Linux arm64 container without network access.
+They did not touch the retained lab installation. The separate
+[audit verifier](../../../internal/audit/verify.go) at `4826d281d` passed
+21 selected PostgreSQL runs after rejecting malformed and oversized
+offline details. Its historical hash vectors were unchanged.
+
+[Restore reconciliation](../../design/upgrade-issuer-storage.md) now
+compares the registered installation set under one snapshot and checks
+the protected restore receipt. All five selected tests passed three times
+at `2ba2837aa`. At `21292972d` seven tests passed three times, including
+orphaned records and row-level security. This read-only comparison grants
+no permission to resume issuance. Independent custody and installation
+observations are still required.
+
+### Installer lock lifetime and assignment history
+
+At `4a4a87b02` the clean macOS race selection passed 123 packages.
+The selection excludes hostruntime, checkpoint, nodeclient and the
+Linux-only nested mount case. At `f118208e5` both vet configurations,
+24 host runtime guards and the host path guard passed on macOS.
+These runs do not replace the required Linux jobs.
+
+The [first installation lease](../../design/upgrade-issuer.md#first-installation-and-lock-lifetime)
+at `2e6da6a9d` and `e70554327` preserves the installation lock through
+the transaction. Nine signed history and issuance runs passed. At
+`64a784ac0` all 23 selected PostgreSQL cases passed three times including
+audit waits crossing each of the grant, observation and certificate limits.
+At `c41d179b4` six Linux arm64 tests passed three times in a disposable
+container. The [restore check](../../design/upgrade-issuer-storage.md#restore-inventory-verification)
+at `3b3283ffe` moved the migration prefix into the inventory snapshot
+after a concurrent drift regression. Independent live authority remains open.
+
+The [assignment review](../../design/teardown-freshness.md) at `a98ac16cb`
+passed six PostgreSQL test executions and 66 subtests under a restricted
+reader, including permission loss, schema substitution, elapsed deadlines
+and row-level security. At `f118208e5` signed inventory, checkpoint and
+mixed snapshot scenarios passed 12 executions. All used disposable
+databases. No installed request, revocation or teardown occurred.
+
+### Remote delivery, cleanup and CI evidence
+
+At `acb7a019d` the [isolated OpenSSH test](../../reports/release-n-ssh-loopback-2026-12-14.md)
+passed 30 cases including a 33,554,449-byte transfer, interruption at
+4 MiB, retry, peer checks and preservation of an existing destination.
+A test-only receiver ran inside the container. TST-022 needs the remote
+workflow and exact harness verification before launch.
+
+For LAB-04, the failed command in the three historical cleanup paths
+was `node network-recover`. Its precise refusal remains unknown. At
+`0a66325cb` the [fixture](../../../scripts/lab/managed_forwarding_reboot.py)
+records the command, exit status and a fixed refusal category without
+copying command arguments or raw output. All 31 selected forwarding,
+desktop and oneshot tests passed. The [e604 archive](../../retained-e604-archive-recovery.md#actual-lab-recovery)
+removed nine installation entries from active paths and preserved runtime
+data and the schema. It does not prove accounting release. The
+[d03d cleanup](../../reports/retained-d03-peer-cleanup-2026-11-17.md) and
+[13345 review](../../reports/retained-installation-review-2026-12-13.md)
+cover different retained owners. LAB-03 and LAB-04 remain open.
+Do not start lab01 or attempt automatic removal.
+
+The [repository setting check](../../ci.md#enabling-required-checks-and-branch-protection-human-step)
+confirmed private reporting and external workflow approval. Neither base
+branch required checks or had protection. No remote setting changed.
+At `f63e7b358` the clean Linux arm64 selection passed 48 test executions
+and the portable race selection passed 159. The Linux amd64 service
+installer compiled and passed vet. These were isolated checks only.
+
+### Offline review on 14 December
+
+- **S03 and S08.** At `2c21d3df7` the [proposal review](../../design/node-service-upgrade.md#offline-review-before-intent)
+  passed 51 Linux arm64 and 162 portable race-test executions across the
+  selected packages. The Linux lock fixture at `23472cc85` passed eight
+  cases after releasing the fixture's initial lock. At `0f04748f0` ten
+  Linux cases passed three times, including expiry during the final walk
+  and identical-byte receipt replacement. No apply or recovery was run.
+- **S04.** At `28dee6411` both signed inventory reads checked the schema
+  and all 32 required tables. The PostgreSQL selection passed 21 times.
+  The qualification guard recognizes that lock list at `9f138a628`.
+  At `99b738784` the locked preview checks a separately retained assignment
+  checkpoint across both challenges and local walks. Three race-test runs
+  passed for both packages. Installed checkpoint custody and L14 remain open.
+- **S06.** The [network launcher](../../runbooks/network-checkpoint-witness-controller.md)
+  at `4a0299bf9` requires the exact pinned inventory before import and after
+  execution. All 63 selected Linux cases passed. Interrupted staging blocked
+  import and a fresh retry succeeded. TST-022 still needs remote validation.
+- **S39.** The [Linux helper report](../../reports/tst-005-helper-2026-12-14.md)
+  records 45 selected passes with a UID 0 peer and three non-root controls.
+  Nine failures reproduced with the wrong peer UID. See the [subsequent pinned fixture verification](#lab-tooling-and-kernel-clone-verification).
+- **S11 and S21.** Each installation selects its own sign-in provider
+  and dashboard address. Sibling subdomains share a browser site.
+  Keep public previews disabled for that combination. Local sign-in
+  remains available to operators. No hosted name
+  or identity provider becomes a project default.
+
+### Locked review and transport follow-up
+
+- At `b62cf50bf` both vet selections, all 24 runtime source guards and
+  the host path guard passed. The checks first identified an unclassified
+  installation lock and two release catalog paths. The review classified
+  the DATA lock and added component validation before joining filenames.
+- At `79d95bc2c` the selected Linux arm64 tests passed 54 times and
+  the portable race selection passed 171 times. At `33210d111` eight
+  [catalog and proposal scenarios](../../../internal/serviceinstall/upgrade_catalog_review_linux_test.go)
+  passed three times with disposable signed archives and synthetic witnesses.
+- The [checkpoint reader](../../../internal/nodeteardown/inventory_checkpoint_linux.go)
+  at `fb088bea5` and [locked planner test](../../../internal/nodeteardown/inventory_checkpoint_review_linux_test.go)
+  at `70b4f9626` exercise mixed owners, retained evidence and real DATA
+  exclusion. The installed comparator still rejects the synthetic root.
+- The [SSH follow-up](../../reports/release-n-ssh-loopback-2026-12-14.md)
+  at `cdce9a6c5` passed 45 isolated cases. The actual launcher inventory
+  check refused changed or stale inputs. A lost acknowledgement after
+  publication left the destination intact and stopped the client.
+  No deployed target or external witness participated.
+- At `d597f74d8` the [retained archive and journal checks](../../design/retained-teardown-chain.md#read-only-linux-evidence)
+  passed alongside the checkpoint tests in 42 top-level Linux arm64
+  executions. Linux amd64 compilation and vet passed. The first container
+  lacked the reboot contract fixture. Mounting the checked-in test data
+  read-only restored the real locked planner test. L01 and L14 stay held.
+- The wider macOS race selection at `23472cc85` passed 122 packages
+  and failed two source checks. At `8ca027af1` the outbox guard pins the
+  exact teardown query, schema check and lock list. At `0a126a507` the
+  helper child environment guard includes both recovery subprocesses.
+  Focused race tests passed for both corrections.
+
+### Independent evidence and deployment checks
+
+- **S04.** At `c88eb0ba0` the [combined PostgreSQL review](../../design/teardown-freshness.md)
+  passed six top-level executions with 96 subtest passes over three runs.
+  Two independent pools, four witness challenges and unchanged external
+  scope are required. The [original verification fixture](../../design/retained-teardown-chain.md#read-only-linux-evidence)
+  at `fc0434b1f` exercised reused paths. No prior lab evidence was adopted.
+- **S08.** At `9c3d1e1c9` all 55 selected Linux arm64 tests passed
+  three times. Every one of the 13 [interruption prefixes](../../design/upgrade-interruption-review.md)
+  requires retained issuance. Removing that check in a disposable copy
+  failed all 13 cases. Recovery actions and installed proof remain open.
+- **S21.** At `251ee3c82` the [new offline diagnostic](../../runbooks/preview-domain.md#check-two-proposed-origins-offline)
+  accepted distinct sites and refused sibling subdomains. The CLI,
+  configuration and origin test selections passed three race runs.
+  DNS, ownership, certificates and browser qualification remain open.
+- **S39.** The [Linux guard run](../../reports/s39-linux-guards-2026-12-14.md)
+  at `6f46ae269` passed 62 runtime tests, the host path guard and ten
+  targeted unit checks. One privileged kernel test skipped. The Linux
+  result covers 39 additional runtime selections beyond macOS.
+
+### Local storage and recovery checks
+
+- **S23.** The [MinIO drill](../../reports/s23-minio-bucket-protection-2026-12-14.md)
+  checked prefix exclusions and governance retention. At `f86c09e3a`
+  ambiguous lock settings fail closed. At `1e5bbd80b` seven Linux metric
+  cases passed three times with independent versioning admission.
+  [Resumed collection](../../operator/publications.md) at `8f7ea6c9d`
+  checks the protector list and saved marks again before deletion.
+- **S32.** The [sealed copy drill](../../reports/scheduled-copy-2026-12-14.md)
+  verified recovery after pruning and an interrupted transfer. At `156f1ada3`
+  clock rollback can no longer carry a future success into the next run.
+  L11 and L12 still require installed evidence.
+- **S33.** The [CA rotation review](../../design/authority-key-rotation.md)
+  at `c1639cc00` reproduced an inode change even after unstage restored the
+  original bytes. At `6a512d97a` three Linux tests passed three times for
+  private comparison of installation and rotation receipts. No installed
+  replay, adoption or teardown was authorized.
+- **S39.** The clean macOS race rerun at `6f46ae269` passed 124 packages
+  after the two guard fixes. It excluded hostruntime, checkpoint, nodeclient
+  and the nested mount case. Linux verification is tracked separately.
+
+### Interruption and monitoring evidence
+
+- **S14.** Five PostgreSQL tests passed three times at `91c35ac09`.
+  [Two simulated nodes](../../reports/lnx17-interrupted-placement-2026-12-14.md)
+  could move a request before commit. Neither a lost acknowledgement nor
+  a late observation allowed a committed assignment to move. L18 remains open.
+- **S24.** The [interrupted collection drill](../../reports/s24-minio-interrupted-collection-2026-12-14.md)
+  reproduced a deletion after a pinned manifest changed under the same name.
+  At `8f7ea6c9d` all 11 local MinIO contracts passed. Rechecking an interrupted
+  window can cost up to 1,024 additional reads. Keep the foreign writer
+  fence and require installed reassignment and accounting evidence.
+- **S32 and S34.** At `156f1ada3` the six PostgreSQL schedule executions
+  passed again. Default and integration vet, 24 macOS runtime guards and the
+  host path guard passed. At `3123f0047` an unreadable monitored filesystem
+  raises a warning. At `a42ac3bc2` a [clock warning](../../runbooks/alerts.md#shapeboxbackupclockskew)
+  covers stale textfiles even if the backup scheduler stops. Prometheus
+  2.55.1 and 3.7.3 checked all 59 rules and passed all three fixture files
+  in network-isolated containers. Installed delivery remains open.
+- **S35.** Before `cf7ee82a6` [combined reports](../../runbooks/soak.md#several-harness-processes)
+  passed when the first tenant drained before the third started, or when
+  one tenant supplied all canary and browser evidence. Both regressions
+  now fail the report. Three race runs passed for the soak package, CLI
+  and resilience drill package. A positive overlap is only a minimum
+  validity check. No installed 72-hour run or fault approval is implied.
+
+### Checkpoint faults and release verification
+
+- **S25.** At `ae6a52d83` the [retry drill](../../reports/ckp03-retry-faults-2026-12-14.md)
+  recorded no violations across 245 modeled power-loss states, 99 I/O
+  injections, 1,264 recovery states and ten child-process deaths. Actual
+  power loss, installed helper and VMM interruption remain untested here.
+- **S34.** At `d8bc4bb68` both pinned Prometheus versions passed the
+  [expanded filesystem fixtures](../../reports/s34-filesystem-alerts-2026-12-14.md)
+  from a clean archive. The capacity thresholds still need real host data.
+- **S09.** At `4d0fc649d` the [signed inventory verifier](../../../internal/release/sbom.go)
+  rejected seven previously accepted ambiguous SPDX documents. Tests
+  covered duplicate fields, escaped names, case, UTF-8 and conflicting
+  relationship identifiers. Verification and extraction both refused
+  each document and published nothing. Both release packages passed
+  three race runs. Guest and kernel coverage and signing custody remain open.
+
+### Release and audit verification
+
+- **S02 and S09.** The [paired format 4 build](../../reports/format4-rebuild-2026-12-14.md)
+  at `4d0fc649d` matched all four output digests and the pinned offline
+  check. It predates the audit and gateway changes below. The separate
+  [guest inventory](../../reports/rel12-guest-inventory-2026-12-14.md)
+  at `cc3f43679` reconciles 126 historical package records. It cannot
+  authenticate missing binaries or qualify the rebuilt candidate.
+- **S37.** Three [regression cases](../../../internal/audit/audit_test.go)
+  failed before `92014d95a`. Reusing the caller's row buffer could reject
+  a valid chain or change the previously accepted hash before the next
+  link or head check. The [verifier](../../../internal/audit/verify.go)
+  now retains its computed digest. The audit package passed three race
+  runs. On disposable PostgreSQL 16 three race runs each passed
+  `TestVerifyDetectsDatabaseTampering`, `TestVerifyDocumentedLimits`
+  and `TestVerifyReadOnlyRole` with 21 passing tamper subtests. The
+  cluster stopped after verification. The receipt is still unanchored.
+- **S39.** The [Linux report](../../reports/s39-linux-guards-2026-12-14.md)
+  records 132 passing packages and 23 without tests at `4e575142c`.
+  The nodeclient suite at `f9ca39ff0` passed 446 top-level tests.
+  See the report for conditional skips and the additional fixtures.
+  The paired published-store check at `9479f1a8b` exercises both the
+  legacy refusal and a current successful profile.
+
+### Session, operation and retained history checks
+
+- **S20.** The [gateway tests](../../reports/s20-membership-revocation-2026-12-14.md)
+  at `032ed1285` closed idle desktop and terminal WebSockets when membership
+  ended. The account remained signed in and further tickets were refused.
+  The route matrix passed 6,680 cases, including 1,745 project isolation
+  cases. Simulated endpoints leave BRW-16 open for L03.
+- **S21.** At `c0c84e034` the [offline command](../../runbooks/preview-domain.md#check-two-proposed-origins-offline)
+  distinguishes a shared browser site, nested hosts, public suffixes and
+  malformed origins. Policy, configuration, gateway and CLI selections
+  passed three race runs. The compiled command refused sibling subdomains
+  and accepted an unrelated pair. No deployment address is required by default.
+- **S42.** All 282 Node tests passed at `6f7c156d2` before the new client
+  changes. At `325c346bc` and `cb8be85de` the [CLI and dashboard](../../reports/s42-machine-replay-2026-12-14.md)
+  check stop and delete reply identity before following an operation. The
+  report distinguishes CLI restart recovery from dashboard session retry.
+- **S04.** At `3ed5c6257` the [retained history responder](../../design/retained-teardown-chain.md)
+  requires the independent current history before and after signing.
+  Three portable race runs passed, as did 48 selected Linux top-level
+  executions over three runs. Linux amd64 compile and vet passed.
+  This remains a private fixture without a live independent publisher.
+
+### Additional local qualification
+
+- **S20 and S21.** At `ef398b8b0` the [upload test](../../reports/s20-membership-revocation-2026-12-14.md)
+  stopped after 64 KiB without committing the upload. Preview access
+  after removal failed before another attachment. At `52f6617e6` the
+  [TLS renewal check](../../runbooks/preview-domain.md#local-renewal-check)
+  verified both generated route names against a private root and refused
+  a mismatched key. L03 and L17 remain open.
+- **S31.** Three clock cases passed incorrectly before `43690a7c3`.
+  Missing, reversed or overflowing readings now fail the cycle and
+  preserve cleanup. At `bff94cc19` the [receipt tests](../../reports/m0-10-checkpoint-identity-2026-12-14.md)
+  verified the links across 100 simulated cycles. L15 remains held.
+- **S39.** The [checkpoint suite](../../reports/s39-linux-guards-2026-12-14.md)
+  passed 127 top-level tests at `032ed1285`. It covered 953 modeled power-loss
+  states and 384 injected I/O errors. Both [storage-full runs](../../reports/s39-linux-storage-full-2026-12-14.md)
+  passed with isolated 128 MiB data volumes. Neither result qualifies a
+  physical host or the selected deployment provider.
+- **S42.** At `43690a7c3` the Node suite passed 288 tests in 20 files
+  after the [additional client checks](../../reports/s42-machine-replay-2026-12-14.md).
+  The earlier Python 3.12 run at `4c2297721` met the CI baseline with
+  2,799 tests, 72 skips and two expected failures in frozen M3 and M5
+  installation tests. There were no retries.
+
+### Storage signals, access and CI
+
+- **S23.** At `0b5999ac2` and `6929a6c6c` an explicit PUT response of
+  HTTP 507 produces a [redacted node warning](../../runbooks/alerts.md#object-store-capacity-during-publication)
+  when readback cannot establish success. Both SDK 507 cases returned
+  generic errors before the change. Three race runs passed for the store
+  and publication packages. On Linux ARM64 50 node-agent and 63 publication
+  tests passed. A child-only entry ran through its parent. The earlier
+  [SeaweedFS drill](../../reports/s39-linux-storage-full-2026-12-14.md)
+  returned HTTP 500, which remains ambiguous. The control plane has no
+  dedicated signal and provider qualification remains open.
+- **S11.** At `e93e77efb` three race runs covered [local recovery and
+  role changes](../../design/identity-access-matrix.md). The same account
+  lost desktop control but retained viewer access after demotion. No
+  operator login service was configured.
+- **S39.** At `d6f613895` and `fa445f816` the documentation checks
+  distinguish ignored working copies from tracked exports. A shared
+  checkout had timed out after ten minutes. The full checks passed
+  after scoping generated directories and retaining configured checkout
+  trust. Archives still receive a complete scan. The frozen M3 and M5
+  input digests matched their runbooks.
+
+### Integrated build and interruption tests
+
+- **S09 and S39.** The [second pair of builds](../../reports/format4-rebuild-2026-12-14.md#integrated-rebuild-and-local-staging)
+  agreed at `d7c595d4f`, including the SPDX subject checks in `aff3661d1`.
+  Six files passed local staging, overwrite refusal and offline verification.
+  Both vet configurations, 24 runtime guards and the host path guard passed.
+  This was a disposable signing exercise with no installed upgrade.
+- **S03, S04 and S08.** [Upgrade replay](../../reports/upgrade-witness-retry-2026-12-14.md)
+  covered witness outage and authority loss at `f66e277de`. The
+  [retained history test](../../design/retained-teardown-chain.md#interrupted-publication-on-disposable-postgresql)
+  at `4c81c3fca` exercised contention, rollback and lost acknowledgement
+  in two PostgreSQL sessions. A busy row during signing prevented a reply.
+  Neither test supplies a live issuer or the missing original lab history.
+- **S15 and S39.** The [LW6 collector](../../runbooks/lw6-hostile-guest-network.md)
+  rejected eight previously accepted malformed observations at `c60f17c1f`.
+  The [LW18 inventory](../../runbooks/lw18-preinstall-inventory.md) at
+  `62972e44b` checks for capture drift. The 59 payload and pin cases and
+  ten inventory cases passed with Python 3.9 and 3.12. Kernel-specific
+  UDP observations remain pending under the approved N2 policy.
+- **S31.** The [Android evidence tests](../../reports/m0-10-checkpoint-identity-2026-12-14.md)
+  at `d7c595d4f` refused eleven additional mismatched resume or cleanup
+  records. The [fork checks](../../runbooks/android-managed-acceptance.md#snapshot-identity-and-cleanup) at `3030a0927` also bind both disk descriptions
+  and cleanup to the admitted capture. Installed Android remains open.
+- **S32 and S35.** [Scheduled backup](../../reports/scheduled-copy-2026-12-14.md)
+  tests covered out-of-range dates at `2e7ec450e` and database rename at
+  `6a64a7267`. The [soak checks](../../runbooks/soak.md) at `0c6bbba01`
+  require each tenant to demonstrate its own workload and configured
+  stream traffic. Independent restore and an uninterrupted soak remain open.
+- **S42.** All 289 tests across 20 Node files passed at `c0fd25e40`.
+  The [authorization checks](../../reports/s42-machine-replay-2026-12-14.md)
+  covered a cached collector reassignment after demotion and delayed
+  recovery responses arriving after dashboard privileges changed.
+
+## Database and checkpoint checks
+
+- **S09, S36 and S39.** The [schema 101 rehearsal](../../reports/format4-rebuild-2026-12-14.md)
+  and [staging checks](../../reports/release-n-staging-upgrade-check-2026-12-14.md)
+  exercise both slow migrations. At `4ebb89c37`, 102 migration and 96
+  recovery tests passed on PostgreSQL 16.16. [Runtime event pruning](../../reports/outbox-retention-2026-12-14.md)
+  preserves the newest revision per operation. D-06 remains open.
+- **S12 and S33.** [Node rotation](../../reports/s12-node-rotation-2026-12-14.md)
+  exercised lost acknowledgements and restart with a real client and mTLS
+  handler. [CA cutover](../../design/authority-key-rotation.md) refuses
+  conflicting role aliases until a fresh report resolves them.
+- **S14, S22–S24, S26 and S28.** The [runtime](../../reports/lnx17-interrupted-placement-2026-12-14.md#runtime-observation-retries),
+  [snapshot](../../reports/s22-s24-snapshot-release-2026-12-14.md),
+  [checkpoint](../../reports/s26-checkpoint-commit-2026-12-14.md) and
+  [keepalive](../../idle-wake-orchestration.md#keepalive-confirmation-and-retry)
+  checks distinguish rollback from a lost commit response. The fixtures
+  use disposable databases. Installed interruption drills remain open.
+- **S27 and S31.** [Offline checkpoint tests](../../reports/checkpoint-publication-2026-12-14.md)
+  passed with synthetic memory and protected MinIO versions at `40d540883`.
+  [Android restore evidence](../../runbooks/android-managed-acceptance.md#snapshot-identity-and-cleanup)
+  must match the admitted snapshot at `53ec03f01`. Neither result
+  qualifies a guest for transfer or substitutes for an Android device.
+
+## Source ownership and transfer evidence
+
+**S27 remains open.** Revision `189a84ee2` includes the checks below.
+The [local resume controls](../../reports/s27-local-resume-2026-12-14.md)
+confirmed that a revoked node can still use an existing bucket credential.
+The [owner decision](#remote-suspend-decision) requires encryption before any real guest memory upload.
+
+On macOS ARM64, Go 1.27.3 with the race detector, private PostgreSQL
+16.16 and loopback MinIO passed 49 top-level checkpoint publication tests
+at `189a84ee2` in 20.283 seconds. At `8851b796e` all 55 passed in 20.566
+seconds, including [marker races](../../reports/checkpoint-marker-races-2026-12-14.md)
+and [upload consistency](../../reports/s27-upload-consistency-2026-12-14.md).
+Neither run skipped tests. The [grant inventory](../../reports/checkpoint-transfer-grants-2026-12-14.md)
+checks result types, leaving behavioral enforcement open.
+
+| Capability | Evidence and limits |
+| --- | --- |
+| Source export | [Request identity and range](../../reports/checkpoint-export-requests-2026-12-14.md), [owner lock and holds](../../reports/checkpoint-export-hold-2026-12-14.md), [quota and staging](../../reports/checkpoint-upload-accounting-2026-12-14.md). No grant registration or upload worker. |
+| Durable storage | [MinIO and scratch recovery](../../reports/checkpoint-publication-2026-12-14.md) and [28 interruption points](../../reports/s27-publication-crash-2026-12-14.md). The fixture uses synthetic memory. |
+| Placement | [Linux observations](../../reports/s27-linux-platform-2026-12-14.md) and [reciprocal canary evidence](../../reports/checkpoint-class-qualification-2026-12-14.md). No live class qualification. |
+| Fencing | [Local relinquishment](../../reports/checkpoint-relinquish-2026-12-14.md), [source evidence](../../reports/checkpoint-fence-evidence-2026-12-14.md) and [observation races](../../reports/checkpoint-fence-tripwires-2026-12-14.md). Operator evidence and authenticated issuance remain external. |
+| Recovery | [Reboot refusals](../../reports/checkpoint-transfer-inventory-2026-12-14.md) preserve unfamiliar records. The [schema 101 review](../../reports/checkpoint-transfer-fence-inventory-2026-12-14.md) found 54 initial tables and 26 more candidates. The transfer trigger and import remain open. |
+
+**S03, S04 and S08.** [Upgrade review](../../reports/upgrade-data-lock-2026-12-14.md)
+requires the original exclusive lock. The [teardown witness](../../design/retained-teardown-chain.md#interrupted-publication-on-disposable-postgresql)
+rechecks its independent head after comparison. Neither change repairs
+missing original lab evidence.
+
+**S28 and S36.** [Queued idle actions](../../reports/idle-wake-authority-2026-12-14.md)
+recheck session expiry after lock waits. [Concurrent retention tests](../../reports/outbox-retention-2026-12-14.md#concurrent-writes-and-replay)
+preserved all 33 runtime receipts. The production retention window is unset.
+
+**S09 and S39.** The [paired drain test](../../reports/s39-paired-drain-guard-2026-12-14.md)
+preserves historical service names. The clean macOS race selection at
+`27c41cf0b` passed 125 packages. It excludes hostruntime, checkpoint,
+nodeclient and the nested mount case. The separate Linux checkpoint run
+at `1faf90fe4` passed 137 top-level tests with two child-only skips.
+At `303ec35f6`, all 289 Node tests passed. Python CI at `34775b800`
+accepted 205 files with 2,805 tests including 72 skips and two listed
+historical installer failures. The [local build](../../reports/format4-rebuild-2026-12-14.md#source-ownership-build)
+and follow-up validations use separate source revisions.
+
+## Source collection and placement
+
+On 14 December the [S24 sweep regression](../../reports/s24-sweep-consistency-2026-12-14.md)
+confirmed that a storage listing can omit a readable protector. Sweep now
+retains data on contradictions and checks the final retry window.
+
+The [schema 102 rehearsal](../../reports/checkpoint-machine-placement-2026-12-14.md)
+closed the in-place node change at the database boundary. The design now
+tracks 31 placement reads. The transfer admission matrix remains open.
+At `7f30137e7`, all 96 PostgreSQL recovery tests passed under the race
+detector in 134.601 seconds with no skips.
+
+[S27 collection](../../reports/checkpoint-release-2026-12-14.md) and
+[import identity](../../reports/checkpoint-import-identity-2026-12-14.md)
+cover separate checks on synthetic fixtures. A local collection receipt
+alone cannot authorize a return or release a machine reservation. The
+installed candidate, hardware holds and milestone decisions are unchanged.
+
+## Admission and runtime checks
+
+The [admission retry](../../reports/s14-admission-commit-2026-12-14.md)
+and [local snapshot](../../reports/s22-snapshot-backing-2026-12-14.md)
+fixtures verify uncertain commits and lost accounting under schema 102.
+[Terminal activity](../../reports/terminal-idle-accounting-2026-12-14.md)
+closed CKP-27 after 87 passing runs and two deliberate regressions.
+[Exit observations](../../reports/node-exit-observations-2026-12-14.md)
+passed on a simulated node. OPS-10 remains open. The
+[import replay tests](../../reports/checkpoint-import-identity-2026-12-14.md)
+exercise scratch writer death while the parent retains the lock.
+
+These are local qualifications. No service upgrade or new installed run
+took place. The number of formally accepted gates remains zero.
+
+## Release, teardown and restore checks
+
+The [schema 102 build](../../reports/format4-rebuild-2026-12-14.md#schema-102-build)
+at `d86372617` passed two builds, bootstrap, staging and fresh PostgreSQL
+migration checks. The [checkpoint exit regression](../../reports/checkpoint-exit-proof-2026-12-14.md)
+is included. The initial Linux checkpoint run at `4522c493f` failed the
+reader method inventory. The rebuild adds both owner-only collection
+methods to the source checks and negative compilation test.
+
+Later changes are separate from that build.
+
+- [Assignment freshness](../../design/teardown-freshness.md#scope-refresh-and-complete-history-limits)
+  now covers an append during the final scope read. At `e6d3a53cc`,
+  both PostgreSQL tests passed three times under race with no skips.
+- [Upgrade inputs](../../reports/upgrade-issuer-inputs-2026-12-14.md)
+  reject impossible lifetimes before witness signing.
+- [Local snapshot recovery](../../reports/s22-manifest-recovery-2026-12-14.md)
+  isolates broken manifests. All 290 Node tests in 20 files passed at
+  `4ffe42cab`. [Publication restore](../../reports/s23-publication-restore-recovery-2026-12-14.md)
+  later added missing boot prerequisites and uncertain report tests.
+- [Parent capacity](../../reports/s39-parent-capacity-rechecks-2026-12-14.md)
+  now has 27 local tests, including the interrupted short-job coordinator.
+  Installed integration, the L01 marker reconciliation and L07 remain open.
+
+## Integrated local verification
+
+At `d86372617` the [Linux checkpoint rerun](../../reports/checkpoint-release-2026-12-14.md#linux-package-rerun)
+passed in 611.136 seconds. At `214c864d0` the clean macOS ARM64 race
+run passed 125 packages. It excluded hostruntime, checkpoint, nodeclient
+and the nested mount case. These checks cover separate candidates.
+
+The [retained mount](../../reports/retained-archive-mounts-2026-12-14.md)
+and [journal summary](../../reports/s34-checkpoint-journal-summary-2026-12-14.md)
+checks preserve the installation hold. Local [stream replay](../../reports/s36-outbox-stream-2026-12-14.md)
+passed during competing prunes. Cleanup remains off by default.
+The [soak and outage fixtures](../../reports/s35-soak-evidence-2026-12-14.md)
+now require verification during each tenant's steady interval and at least
+five minutes offline for power loss. Installed evidence is outstanding.
+
+At `a0b472df0`, both vet configurations, 24 runtime source guards,
+the host-path inventory and all 291 Node tests across 20 files passed.
+The [reboot graph checks](../../reports/reboot-qualification-pool-2026-12-14.md)
+and [backup retention checks](../../reports/s32-retention-records-2026-12-14.md)
+now reject inconsistent histories. The [pressure measurement command](../../reports/s39-parent-capacity-rechecks-2026-12-14.md)
+has synthetic coverage only. At `0c8ed8233`, all 61 checkpoint publication
+checks passed including [scratch staging and seal](../../reports/checkpoint-import-identity-2026-12-14.md#scratch-staging-and-seal).
+No new installed or production capability is enabled.
+
+## Standalone setup and recovery
+
+Each installation chooses its own sign-in and domains. The [local
+administrator test](../../reports/s11-local-administrator-2026-12-14.md)
+verified first setup, login, owner access and logout over loopback HTTPS.
+[Migration preflight](../../reports/s10-installation-migration-preflight-2026-12-14.md)
+ran on a temporary database. [Preview diagnostics](../../runbooks/preview-domain.md#check-an-installations-configuration-offline)
+explain the separate browser site requirement. No public preview or DNS
+change was made.
+
+- [File upload](../../reports/s19-upload-interruption-2026-12-14.md)
+  now stops on a source error at a chunk boundary.
+- [Original verification](../../design/retained-teardown-chain.md#original-verification-under-the-data-lock)
+  checks the archive after service probes and rejects failed retry receipts.
+- [Checkpoint progress](../../reports/checkpoint-import-identity-2026-12-14.md#independent-progress-on-postgresql)
+  survived lost replies in a disposable database. The [writer review](../../reports/checkpoint-transfer-writers-2026-12-14.md)
+  counted 422 sites. Production transfer remains disabled.
+
+## Local integration results
+
+The [collection status build](../../reports/format4-rebuild-2026-12-14.md#collection-status-build)
+at `d7b606a48` passed default and integration vet, 24 hostruntime source
+guards and the host-path inventory. The [Linux test guide](../../testing/hostruntime-test-environment.md)
+explains the PID 1 fixture requirement. Separate clean runs passed 293
+Node tests at `6ef1ee7d2` and the Python 3.12 CI policy at `ac4ac6377`.
+The latter counted 2,844 tests across 208 files, 72 skips and two listed
+pre-R8 installer failures in the frozen M3 and M5 records. Eight files
+were archived or outside the unittest runner. There were no retries.
+
+- [Collection status and rehash](../../reports/reboot-collection-status-2026-12-14.md)
+  cover uncertain commits and replay. Measure the [hash budget](../../reports/reboot-collection-hashing-budget-2026-12-14.md)
+  before installed deletion. [Transfer pruning](../../reports/checkpoint-transfer-prune-2026-12-14.md)
+  used scratch tables only.
+- [Two-cluster recovery](../../reports/s32-two-cluster-recovery-2026-12-14.md)
+  and the [sealed restore](../../reports/s32-sealed-metadata-2026-12-14.md)
+  exercised temporary databases. The latter restored 40,609 rows after
+  source removal. [Managed CA delivery](../../reports/s24-managed-ca-2026-12-14.md)
+  used a simulated Linux service mount and loopback TLS.
+- [Observability](../../reports/s34-alert-inventory-2026-12-14.md) covered
+  104 panels and 60 alerts. [Soak inputs](../../reports/s35-soak-evidence-2026-12-14.md)
+  now compare storage claims and require inventories across all tenants.
+  [Android](../../reports/m0-10-checkpoint-identity-2026-12-14.md#cycle-completion-and-input-continuity)
+  and [cold recovery](../../reports/s42-cold-recovery-2026-12-14.md)
+  have local evidence only.
+- [Signed history reads](../../design/retained-teardown-chain.md#authenticating-the-independent-history)
+  ran after this build. They cannot reconstruct missing original observations
+  for the retained lab markers. The installation hold remains.
+
+The [holder inventory](../../reports/s24-holder-inventory-2026-12-14.md)
+now supports continuation. The [file-transfer tests](../../reports/s19-transfer-completion-2026-12-14.md)
+cover lost cleanup replies and receipt validation. [Fleet cleanup](../../reports/s36-outbox-fleet-2026-12-14.md)
+recovered 257 events after rollback. [Publisher recovery](../../design/retained-teardown-chain.md#recovering-an-interrupted-publisher-append)
+used local stores. No provider, installation or authority decision changed.
+
+## Integrated regression checks
+
+At `d7b606a48` the clean macOS ARM64 race suite passed 126 packages,
+excluding hostruntime, checkpoint, nodeclient and the nested mount case.
+The previous run at `6ef1ee7d2` had a stale administrator audit classification
+corrected in `2d4fca4da`. The updated holder read passed the focused audit
+guard at `b1e323f02`.
+
+On disposable PostgreSQL 16.16 with the race detector, the machines
+package at `a0b472df0` passed 686 top-level tests in 2,085.567 seconds.
+The independent restore and private drill entry skipped in that run.
+See the [separate restore](../../reports/s32-two-cluster-recovery-2026-12-14.md).
+The HTTP package failed its positive snapshot delivery fixture, repaired
+by `2dbb1148e`. At `33486b66f` the remaining failure was a partial stream
+expectation, corrected in `7d1a21e65`. The complete HTTP package at
+`b1e323f02` passed 238 top-level tests in 442.494 seconds. Four opt-in
+browser fixture entries skipped for account recovery, idle, OIDC and
+snapshot recovery. The wrapper returned nonzero on any skip. Both
+package results refer to the Go test output, without browser credit.
+
+The [compressed S3 engine](../../reports/s23-engine-memory-2026-12-14.md)
+passed 72 local processes. [Canceled collection](../../reports/s24-canceled-sweep-reassignment-2026-12-14.md)
+and [exec retirement](../../reports/checkpoint-transfer-exec-2026-12-14.md)
+used simulated workloads. [Recovery status](../../reports/s22-recovery-status-parity-2026-12-14.md)
+includes retention and import failures. The [publisher restart test](../../design/retained-teardown-chain.md#independent-postgresql-restart-rehearsal)
+used two database clusters on the same host. Remote recovery, managed
+compression and installed qualification remain held.
+
+## December client and recovery checks
+
+The [capacity coordinator](../../reports/s39-parent-capacity-rechecks-2026-12-14.md#revocation-and-cleanup-timing)
+now rechecks approval after durable writes. The [Linux guards](../../reports/s39-linux-guards-2026-12-14.md#collection-and-upgrade-recheck)
+ran at `f8b150d96`. At `8e58d557f` both vet configurations, 24 macOS
+runtime source guards and the host-path inventory passed. The
+[latency appendix](../../runbooks/lab-load-test.md) previously accepted
+five impossible duration totals. These included an idle series that
+gained time, finite intervals above and below their buckets, an impossible
+first observation and an overflow below its lower bound. All now fail.
+Five top-level tests passed three times with race detection, including
+10,000 observations at the same upper boundary.
+
+[Local issuer recovery](../../reports/upgrade-issuer-postgres-2026-12-14.md)
+included nine immediate database shutdowns. See also [enrollment recovery](../../reports/s12-enrollment-process-death-2026-12-14.md),
+[Compose TLS checks](../../reports/s10-compose-tls-reload-2026-12-14.md)
+and [offline audit receipts](../../reports/s37-offline-receipt-2026-12-14.md).
+These tests do not establish independent custody or authorize live upgrades.
+
+[Paired disk recovery](../../reports/local-storage-recovery-2026-12-13.md#paired-disks-after-process-death-on-14-december)
+passed on two local providers after 36 abrupt client exits. A
+[transfer slot fix](../../reports/s16-transfer-slot-2026-12-14.md)
+preserves multipart cleanup eligibility after a canceled wait. M4-02
+still requires an independent recovery host.
+
+At `8d066a35e` 300 Node tests passed across 20 files with no skips.
+[Terminal closure](../../reports/s18-terminal-close-drain-2026-12-14.md)
+and [operation watches](../../reports/s42-operation-revisions-2026-12-14.md)
+were included. [Desktop admission](../../reports/s20-desktop-admission-2026-12-14.md)
+was tested separately after that revision. Installed browser tests remain open.
+
+The [native ARM64 Compose run](../../reports/s10-compose-arm64-2026-12-14.md)
+verified certificate renewal and persistence at `dc085d85e`.
+[Issuer role checks](../../reports/upgrade-issuer-roles-2026-12-14.md)
+used all 102 migrations. [Queued placement](../../reports/s14-queued-placement-2026-12-14.md)
+verified independent progress on two simulated nodes. At `8d066a35e`
+the Python 3.12 policy passed with 2,847 tests, 72 skips and two listed
+frozen installer failures. None retried.
+
+## Standalone sign-in, placement and import retries
+
+[Standalone setup](../../reports/s11-standalone-return-to-login-2026-12-14.md)
+returns administrators to local sign-in after their password change.
+[Repeated placement](../../reports/s14-repeated-claims-2026-12-14.md)
+released all 400 reservations and cleared finite queues in four rounds.
+Two sustained runs saw 15 consecutive refusals for a project. No
+starvation bound or physical two-host result follows from this test.
+
+[Import verification](../../reports/checkpoint-import-identity-2026-12-14.md#changes-during-final-observation)
+rechecks scratch metadata after the final observation, including on replay.
+Both vet configurations, 24 macOS source guards and the host-path inventory
+passed at `8ce2aafa6`. Production import remains disabled.
+
+The [offline upgrade adapter](../../reports/upgrade-issuer-adapter-2026-12-14.md)
+verified two signed rows and refused an inconsistent history. The
+[disposable build](../../reports/format4-rebuild-2026-12-14.md#import-observation-build)
+includes that reader. Subsequent changes checked the import journal buffers,
+[reserved reporting time](../../reports/s16-collection-work-budget-2026-12-14.md)
+and [preserved recovery instructions](../../reports/s22-recovery-refresh-order-2026-12-14.md)
+while dashboard requests overlapped.
+
+## Deployment settings and dashboard verification
+
+The [setup guide](../../../README.md#installing) and
+[preview checklist](../../runbooks/preview-domain.md) keep domain choices
+local to each installation. The CLI accepted `console.example.com` with
+`apps.example.net`. It rejected a dashboard and preview
+base on sibling subdomains of one site. Neither hostname
+was configured. The origin, gateway and relay packages passed 84
+top-level checks under race at `106254834`. Nine configuration and
+control-plane checks passed under race at `8c2640347`. These used local
+trust. L17 still requires the deployment's own DNS and browser evidence.
+
+The [Chromium recheck](../../reports/s20-desktop-admission-2026-12-14.md#chromium-fixture-recheck)
+passed with a corrected desktop fixture. The later
+[file transfer checks](../../reports/s19-dashboard-transfer-recovery-2026-12-14.md)
+verified that a stale response cannot override a newer transfer result.
+[Network pool cleanup](../../reports/s15-network-pool-pressure-2026-12-14.md)
+preserved 32 active slots. [Stopped-node review](../../reports/teardown-final-refresh-2026-12-14.md)
+rejected four stale comparisons with a real directory lock and synthetic
+authority. L14 remains held.
+
+## Interrupted publication and delayed operations
+
+[Local publication](../../reports/checkpoint-publication-2026-12-14.md#interrupted-local-publication-across-generations)
+distinguished a shared stage from a checkpoint-specific provenance record.
+The [ordinary store](../../reports/checkpoint-import-identity-2026-12-14.md#ordinary-store-boundary)
+refused version 5 without changing the records. The
+[deletion drill](../../reports/s13-interrupted-create-delete-retry-2026-12-14.md)
+verified rollback and eight concurrent retries. [Idle wake](../../reports/idle-wake-commit-2026-12-14.md)
+now checks the stored deadline after waiting for the audit head.
+
+At `8c2640347` all 314 Node tests passed with no skips. The subsequent
+[installer checks](../../reports/s05-offline-artifact-bounds-2026-12-14.md)
+enforce artifact limits without optional captures. No lab state changed.
+
+The [standalone Chromium test](../../reports/s11-standalone-return-to-login-2026-12-14.md)
+brought the Node run to 315 passing tests in 21 files with zero skips.
+The [paired inventory comparison](../../reports/s07-paired-inventory-2026-12-14.md)
+exercised distinct synthetic hosts. It provides no hardware qualification.
+
+## Staging and operation replay
+
+The [staging receiver](../../reports/s06-staging-sync-2026-12-14.md)
+rechecked the file and directory after sync. A fresh local staging of
+[build 8ce2aafa6](../../reports/format4-rebuild-2026-12-14.md#import-observation-build)
+passed with that change. All six files verified. The receiver refused
+a bad archive digest and a repeated delivery of each file.
+
+[Operation reconnect](../../reports/s42-operation-reconnect-2026-12-14.md)
+covered backward cursors and duplicate revision fields. Both vet
+configurations, 24 macOS runtime source checks and the host-path inventory
+passed at `ee430c3f1`. The [collection rehearsal](../../reports/reboot-collection-hashing-budget-2026-12-14.md#local-cancellation-and-expiry-rehearsal)
+stopped mutations after cancellation or expiry and completed a retry.
+These results do not qualify installed recovery.
+
+## Publication capacity and retry evidence
+
+At `af95aea3b` the [node counter](../../cmd/node-agent/metrics.go)
+starts at zero and reports a subset of publication worker errors. The
+[dashboard](../../../packaging/grafana/node-agent.json) charts failed
+passes with an explicit HTTP 507 write refusal and no verified readback.
+The earlier [storage results](#storage-signals-access-and-ci) and
+[operator procedure](../../runbooks/alerts.md#object-store-capacity-during-publication)
+explain why generic failures cannot establish available capacity.
+
+- The new assertion failed before registration. Three node-agent runs
+  under race passed, including disabled metrics, exposition, series limits
+  and dashboard validation. Native and Linux AMD64 vet passed.
+- The [SDK tests](../../../internal/snapshotstore/s3_test.go) and
+  [publication retry](../../../internal/snapshotstore/publication_test.go)
+  passed three times under race on macOS ARM64. The
+  [worker test](../../../internal/nodeclient/publication_publish_backoff_test.go)
+  required Linux openat2. Three runs in a network-disabled Linux ARM64
+  container passed for v1, v2, unavailable and same-text errors. Deferred
+  retries reported no fresh refusal.
+- No live Grafana instance, installed provider or control-plane event
+  was tested. SNP-14 remains open for ambiguous failures, control-plane
+  visibility and qualification with an independent provider.
+
+[Terminal reconnect](../../reports/s18-terminal-close-reconnect-2026-12-14.md)
+no longer replays a pending close. [Reboot cleanup](../../reports/reboot-collection-hashing-budget-2026-12-14.md)
+stopped between reads on expiry. [Latency accounting](../../reports/s34-recording-accounting-2026-12-14.md)
+checks per-tenant sample counts. Separately, the clean Python policy run
+at `95a801cff` passed with 2,857 tests, 72 skips, two listed failures
+and no retries. It predates these changes.
+
+## Release and restore reconciliation
+
+The [real build tests](../../reports/format4-rebuild-2026-12-14.md#independent-refusal-cases)
+checked each refusal separately. The [locally staged build](../../reports/format4-rebuild-2026-12-14.md#recovery-and-soak-build)
+includes the [database inventory comparison](../../reports/s32-restored-publications-2026-12-14.md#local-minio-recheck)
+and [soak cleanup checks](../../reports/s35-soak-evidence-2026-12-14.md#interruption-and-drain-accounting).
+The installed release remains unchanged. The earlier macOS race run at
+`1cf055482` passed 126 packages excluding hostruntime, checkpoint, nodeclient
+and the nested mount case. It predates the new recovery code.
+At `c38e9c89f` the host-path inventory still named two previous soak
+readers. After review, `f550be37c` records only the shared reader's
+fixed run.json leaf and the same operator input. The inventory, both
+vet configurations and 24 macOS runtime source checks passed.
+
+The [desktop comparator](../../reports/s17-desktop-prerequisites-2026-12-14.md)
+checks package and viewer prerequisites. Android fixtures check
+[available resources](../../reports/s30-android-capacity-2026-12-14.md)
+and [fork independence](../../reports/s31-android-fork-write-2026-12-14.md).
+These synthetic runs do not establish guest qualification.
+
+## Network evidence and enrollment persistence
+
+The [combined browser suite](../../reports/s18-terminal-close-reconnect-2026-12-14.md#combined-browser-suite)
+passed 323 tests in 21 files after replacing the stale T2 source check.
+The [network acceptance verifier](../../reports/s29-network-cycle-evidence-2026-12-14.md)
+requires a complete ordered chain, including the intervening 98 rows in
+a 100-cycle run. The two-cycle and full network gates remain separate
+and held. The [enrollment client](../../reports/s12-enrollment-local-save-2026-12-14.md)
+now waits for both syncs before advertising the new identity.
+
+The [active index rehearsal](../../reports/s36-active-prebuild-2026-12-14.md)
+showed the staged `1adce8ce6` build could advise dropping an index
+that was still being built. Do not act on its repair suggestions.
+The later `1bcfa66b6` checker withholds them during observed maintenance
+and rechecks proposed repairs against a fresh database snapshot. Operator
+confirmation is still required.
+
+## Index repair build and concurrent checks
+
+The [local rebuild](../../reports/format4-rebuild-2026-12-14.md#active-index-repair-build)
+at `bee0c09b4` includes the revised checker. The docs, vet, 24 hostruntime
+guards and host path inventory passed at `6679cbb44`. Subsequent changes
+include [one snapshot for collector reassignment](../../reports/s24-holder-reassignment-2026-12-14.md)
+and [suspend-aware lab deadlines](../../reports/s39-parent-capacity-rechecks-2026-12-14.md#suspended-parent-and-interrupted-journal).
+The latter used fixtures only. No installation or release gate changed.
+
+The [offline teardown review](../../reports/teardown-final-refresh-2026-12-14.md#expiry-between-observations)
+now stops between observations on expiry or clock rollback. The
+[upgrade interruption drill](../../reports/upgrade-interruption-phases-2026-12-14.md)
+accounts for services stopped before journal persistence. It verified
+30 interruption states and all 13 rollback prefixes with disposable keys.
+Installed apply still requires independent authority.
+
+## Transfer recovery and workload evidence
+
+- [Runtime interruption tests](../../reports/s39-linux-guards-2026-12-14.md#transfer-interruption-and-power-loss)
+  passed 1,867 forced process exits and 6,856 simulated power-loss states.
+  I/O injection has separate results. The [checkpoint import fixture](../../reports/s27-import-publication-2026-12-14.md)
+  uses synthetic files only. Ordinary storage still refuses version 5.
+- [Soak reports](../../reports/s35-soak-evidence-2026-12-14.md#filesystem-measurements-across-scrapes)
+  reject incomplete measurements on observed volumes, including an
+  unreadable sample followed by recovery.
+- [Creation retry inspection](../../reports/s13-create-absence-2026-12-14.md)
+  checks launch, disk and reservation evidence together.
+  [Transfer recovery](../../reports/s19-transfer-endpoint-recovery-2026-12-14.md)
+  checks endpoint close results before acknowledging progress.
+- [Desktop lifecycle](../../reports/s20-browser-lifecycle-2026-12-14.md)
+  passed 40 checks each in Firefox and Chromium with simulated services.
+  Installed workflow, reboot and desktop evidence remain outstanding.
+- The clean Python run at `7dbd2a573` failed the D03 operator test.
+  The mock missed a function already bound as a default argument. At
+  `d6fd7093d` three focused runs passed with OS probes stubbed for absent,
+  present and inaccessible processes. No operator observation code changed.
+
+## Transaction results and capacity evidence
+
+The PostgreSQL fixtures cover [queued placement cancellation](../../reports/s14-admission-cancellation-2026-12-14.md),
+[snapshot delivery](../../reports/s22-snapshot-delivery-2026-12-14.md)
+and [idle and manual suspension](../../reports/s28-idle-lifecycle-confirmation-2026-12-14.md).
+Clients must retry an unconfirmed admission with its original key.
+The [capacity reader](../../reports/s34-recording-accounting-2026-12-14.md#timing-and-verdict-consistency)
+keeps timestamps to the nanosecond and checks versioned verdicts before
+evaluating the ladder.
+
+At `edb83693a` the standard Node suite passed 323 tests in 21 files
+without skips. Later work verified [terminal composition](../../reports/s20-browser-lifecycle-2026-12-14.md#terminal-composition)
+and [desktop snapshot pins](../../reports/s17-desktop-prerequisites-2026-12-14.md#independent-snapshot-checks).
+Neither demonstrates a native input method on an installed guest.
+
+## Checkpoint delivery and installation checks
+
+The [latest staged build](../../reports/format4-rebuild-2026-12-14.md#snapshot-delivery-and-idle-policy-build)
+at `7b36f8723` predates the following local transaction fixes.
+
+- [Checkpoint and transition delivery](../../reports/s25-checkpoint-delivery-confirmation-2026-12-14.md),
+  [historical checkpoint collection](../../reports/s25-checkpoint-collection-confirmation-2026-12-14.md)
+  and [publication retention](../../reports/s24-collection-confirmation-2026-12-14.md)
+  withhold unconfirmed results. The [event cursor](../../reports/s36-step-cursor-2026-12-14.md)
+  replayed 12,291 samples despite tied timestamps and concurrent cleanup.
+  [Operation updates](../../reports/s42-notification-revision-2026-12-14.md)
+  reject responses behind the latest notification.
+- The [native ARM64 Compose run](../../reports/s10-compose-readiness-2026-12-14.md#native-arm64-rerun)
+  verified writable database readiness at both startup points. The
+  [receiver tests](../../reports/s06-staging-sync-2026-12-14.md#abrupt-receiver-death-during-publication)
+  recovered from four forced exits using fresh destinations.
+- Synthetic [network cycle checks](../../reports/s29-network-cycle-evidence-2026-12-14.md#managed-ram-counter-continuity)
+  now compare RAM counters and guest clocks. L08N remains held.
+- The Python run at `d6fd7093d` passed D03 but failed the LW9 upload wait
+  test when slow startup consumed its polling interval. The test now
+  advances its temporary journal on polls four and seven. The first
+  rerun found a stale test digest. After updating only that digest,
+  all 79 LW9 tests passed at `a570d6972`. Driver bytes did not change.
+
+## Integrated reruns and transition recovery
+
+The clean Python run at `a3831ac6b` confirmed the remaining failure
+was the test checksum. At `3cac5bcba` all 209 selected files met CI
+policy, covering 2,901 tests with 72 skips and two listed failures in
+the pinned M3 and M5 installers. There were no retries. Seven archives
+and the root-only APT fixture were outside that selection. At `d67fb1ab6`
+all 330 Node tests in 21 files passed without skips. The [native race
+selection and runtime timeouts](../../reports/s39-linux-guards-2026-12-14.md#whole-package-timeouts)
+are separate results.
+
+- [Terminal output](../../reports/s18-closed-output-gap-2026-12-14.md)
+  stays read-only after a closed gap. [Transition selection and cleanup](../../reports/s25-checkpoint-delivery-confirmation-2026-12-14.md#selection-observation-and-cleanup),
+  [resume retirement](../../reports/s26-resume-retirement-confirmation-2026-12-14.md)
+  and [disposal](../../reports/s26-transition-disposal-confirmation-2026-12-14.md)
+  now cover unconfirmed commits and replay.
+- [Android capacity](../../reports/s30-android-capacity-2026-12-14.md#capacity-changes-during-candidate-validation)
+  is checked again after hashing. [Cleanup](../../reports/s31-android-fork-write-2026-12-14.md#resume-operations-and-final-cleanup)
+  must include every resumed operation. These tests are synthetic.
+- The [database recovery fixture](../../reports/s32-sequence-restore-2026-12-14.md)
+  detects one-unit changes in large sequence definitions. It does not
+  establish a production recovery target.
+
+## Administrator sessions, lifecycle reads and alerts
+
+The [standalone administrator](../../reports/s11-local-https-browser-2026-12-14.md)
+used local HTTPS and PostgreSQL. [Deferred desktop loading](../../reports/s11-local-https-browser-2026-12-14.md#deferred-desktop-loading)
+reduced cold sign-in from 70 requests to 18 without changing the limits.
+[Preview TLS rotation](../../reports/s21-preview-root-rotation-2026-12-14.md)
+covered both routes with overlapping trust roots. Each deployment controls
+its own domains. No public listener or shared sign-in provider was enabled.
+
+At `8a7dcc613` an interrupted read returned one inventory row, a stopped
+desired state and one priority ID alongside the commit error, both after
+rollback and after a lost acknowledgement. The [regression](../../../internal/machines/lifecycle_read_commit_integration_test.go)
+at `8d8579381` requires empty results and verifies the pending stop on retry.
+All four focused tests passed three times with race detection.
+
+A clean archive of `8d8579381` passed 47 top-level commit tests without
+skips against a disposable PostgreSQL database under race detection.
+These include [transition preparation](../../reports/s26-transition-admission-confirmation-2026-12-14.md),
+[ordinary disposal](../../reports/s26-ordinary-disposal-confirmation-2026-12-14.md)
+and [suspend recovery](../../reports/s27-suspend-recovery-commit-2026-12-14.md).
+Separate checks cover [terminal sessions](../../reports/s18-terminal-commit-2026-12-14.md)
+and [prelaunch](../../reports/s26-prelaunch-confirmation-2026-12-14.md).
+At `0c53ba078`, strict documentation checks, both vet selections, 24
+runtime source guards and the host path inventory check passed.
+
+The [capacity reader](../../reports/s34-recording-accounting-2026-12-14.md#intermediate-http-histogram-series)
+checks unexpected intermediate series. The [beta route](../../runbooks/alerts.md#beta-notifications)
+selected the owner for 13 critical rules and suppressed paging for 47
+warnings. [Local delivery](../../reports/s34-alertmanager-delivery-2026-12-14.md)
+tested firing and resolution on both channels. [Prometheus](../../reports/s34-prometheus-delivery-2026-12-14.md)
+forwarded synthetic alerts to both routes. Installed forwarding and
+owner receipt remain open under OPS-04.
+
+The clean Node run at `ea5033512` passed 332 tests across all 21 files,
+without skips. At `d7237ade4`, 15 selected PostgreSQL tests passed under
+race detection, including [ordinary cleanup repair](../../reports/s26-ordinary-cleanup-confirmation-2026-12-14.md),
+[resume recovery](../../reports/s27-resume-recovery-commit-2026-12-14.md)
+and [suspend abort](../../reports/s27-suspend-abort-commit-2026-12-14.md).
+The selection overlaps the earlier 47 tests. Separate runs verified
+[disposal repair](../../reports/s26-ordinary-disposal-repair-2026-12-14.md).
+The [locally staged build](../../reports/format4-rebuild-2026-12-14.md#lifecycle-read-and-terminal-build)
+predates these latest changes.
+
+The [Grafana drill](../../reports/s34-grafana-rendering-2026-12-14.md) rendered
+104 data panels and returned numeric samples for all 137 queries. The
+scrapes were synthetic. Installed workloads and thresholds remain open.
+
+## Recovery accounting and Linux coverage
+
+- [Machine delivery](../../reports/s13-lifecycle-delivery-2026-12-14.md)
+  now confirms command receipts, stop and deletion requests and their
+  grants. Five tests passed three times with PostgreSQL and race detection.
+- The [damage](../../reports/s25-damage-confirmation-2026-12-14.md),
+  [discovery](../../reports/s25-discovery-refresh-2026-12-14.md),
+  [cleanup](../../reports/s25-cleanup-confirmation-2026-12-14.md),
+  [cold recovery](../../reports/s26-cold-recovery-confirmation-2026-12-14.md),
+  [cold disposal](../../reports/s26-cold-disposal-confirmation-2026-12-14.md)
+  and [suspend residue](../../reports/s27-suspend-disposal-commit-2026-12-14.md)
+  tests cover local retry and accounting. They do not qualify installed
+  reboot or physical removal.
+- [Recovery timestamps](../../reports/s32-recovery-timing-2026-12-14.md)
+  must agree with snapshot identity and the time service resumed.
+  [Journal settings](../../reports/s34-journal-configuration-2026-12-14.md)
+  can be checked from local exports. Recovery objectives, retention
+  decisions and installed verification remain open.
+- [Split Linux coverage](../../reports/s39-linux-guards-2026-12-14.md#split-linux-coverage)
+  accounts for 1,435 passes, 42 skips and two separately tracked
+  matrices. At `2fb21008d` Python CI ran 209 of 217 tracked files.
+  All 2,904 tests met the CI policy with 72 skips, two listed historical
+  installer failures and no retries. The 51 LW9 driver tests ran in
+  parallel with other files. The later five group runner tests passed
+  separately.
+
+## Sample coverage and session retries
+
+[Parent comparisons](../../reports/s39-parent-drift-2026-12-14.md)
+preserve changes found at intermediate samples even after the host returns
+to baseline. A historical three-sample comparison reproduced the extra
+containers, service and changed firewall digest after disposal. The
+original desktop drift remains unattributed.
+
+[Soak summaries](../../reports/s35-steady-scrape-coverage-2026-12-14.md)
+show the longest steady scrape gap for each run and target. The
+[capacity proposal](../../reports/s34-recording-accounting-2026-12-14.md#shared-steady-time-across-tenants)
+checks for a common steady interval across versioned recordings.
+No capacity target or gap limit was selected.
+
+Local PostgreSQL checks cover [template discovery and restart](../../reports/s13-catalog-restart-confirmation-2026-12-14.md),
+[desktop leases](../../reports/s17-desktop-confirmation-2026-12-14.md),
+[file transfers](../../reports/s19-file-transfer-confirmation-2026-12-14.md)
+and [preview attachments](../../reports/s21-preview-attachment-commit-2026-12-14.md).
+An interrupted preview attachment now gets a bounded cleanup attempt.
+A database outage can still delay cleanup. Installed sessions remain open.
+
+## Attachment and publication verification
+
+At `f54a064ea` all 15 selected store tests passed three times with race
+detection on disposable PostgreSQL. They cover [unsent desktop and terminal attachments](../../reports/s17-s18-unsent-attachments-2026-12-14.md),
+[preview cleanup](../../reports/s21-preview-attachment-commit-2026-12-14.md),
+[file transfer](../../reports/s19-file-transfer-confirmation-2026-12-14.md)
+and [publication verification](../../reports/s23-publication-confirmation-2026-12-14.md).
+Lease cleanup after an uncertain reply remains best effort during a database outage.
+Separate tests cover [journal retirement](../../reports/s24-journal-confirmation-2026-12-14.md),
+[guest downloads](../../design/scoped-file-access.md#local-recheck-on-14-december-2026)
+and [cleanup plan equivalence](../../reports/s36-prune-plan-equivalence-2026-12-14.md).
+The [staging report](../../reports/format4-rebuild-2026-12-14.md#publication-and-attachment-build)
+identifies the exact build and what changed afterward.
+
+## Machine results and consumer evidence
+
+At `22fe38db2`, four PostgreSQL tests exposed ten provisional results
+during rollback or lost acknowledgement. The [terminal grant](../../../internal/machines/terminal_grants_integration_test.go),
+[maintenance](../../../internal/machines/node_maintenance_integration_test.go),
+[qualification](../../../internal/machines/qualification_provenance_integration_test.go)
+and [exit](../../../internal/machines/vmm_exit_integration_test.go) checks
+now require empty results on error. With the changes in `28e0364c6`
+overlaid on `9b27566e1`, nine tests passed three times with race detection.
+
+At `ca7bd2f71`, 21 race-enabled tests passed on disposable PostgreSQL,
+including those nine, transition grants and publication cancellation.
+The [new source check](../../../internal/machines/commit_result_guard_test.go)
+rejects direct returns of data alongside commit errors. Three existing
+no-result returns now use the same confirmation helper as successful reads.
+They already returned zero values. Eight examples check the rule, which
+does not analyze separate assignments or helper bodies. Both Go vet
+configurations, 24 host-runtime source checks and the host-path guard passed
+on macOS.
+
+Separate fixtures cover [guest execution](../../reports/guest-exec-confirmation-2026-12-14.md),
+[request retirement](../../reports/s24-exec-retirement-confirmation-2026-12-14.md),
+[holder accounting](../../reports/s23-holder-confirmation-2026-12-14.md),
+[metrics and Android reads](../../reports/metrics-android-read-confirmation-2026-12-14.md)
+and [ordinary admission](../../reports/s26-ordinary-admission-confirmation-2026-12-14.md).
+Consumer evidence covers [inventory cursors](../../reports/x06-inventory-cursors-2026-12-14.md)
+and [operation replay](../../reports/x07-operation-feed-continuity-2026-12-14.md).
+The [two-cycle reservation fixture](../../reports/x12-reservation-replay-2026-12-14.md)
+shows why the current row cannot reconstruct historical compute usage.
+Project-wide feeds and usage history remain unavailable.
+
+The [PostgreSQL inventory](../../reports/rel12-compose-postgres-2026-12-14.md)
+matched the image used for Compose acceptance. It includes 145 packages
+and the server executable. The unsigned inventory passed SPDX 2.3 schema
+validation. Current guest artifacts and signing remain open under REL-12.
+
+## Dashboard restart and recovery build
+
+The [ARM64 dashboard restart](../../reports/s10-dashboard-renewal-2026-12-14.md)
+reloaded the renewed leaf while PostgreSQL kept running. The
+[amd64 rehearsal](../../reports/format4-rebuild-2026-12-14.md#recovery-and-cleanup-build)
+includes the [restore catalog fix](../../reports/x11-snapshot-verification-2026-12-14.md)
+and [bounded cleanup](../../reports/s36-outbox-server-timeout-2026-12-14.md).
+Separate offline tests cover [monitoring delivery](../../reports/s34-monitoring-ci-2026-12-14.md)
+and [object-store readiness](../../reports/s39-object-store-readiness-2026-12-14.md).
+The installed candidate and gate decisions are unchanged.
+
+## Native browser and separate recovery drills
+
+[Chromium on native ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md)
+passed setup, password change, session invalidation and logout. A separate
+API session survived renewal and service recreation. The
+[store run](../../reports/s32-managed-recovery-2026-12-14.md) passed 734
+tests at `a82d2e92a`. Both skipped recovery paths ran separately at
+`5883d2419` with six restore checks and three measured drills.
+[Snapshot completion and queue progress](../../reports/s22-snapshot-replay-queue-2026-12-14.md)
+and [terminal overlap](../../reports/s18-early-reconnect-2026-12-14.md)
+have focused evidence. The [desktop measurements](../../reports/s16-desktop-sizing-2026-12-14.md)
+describe historical disk preflight only.
+
+## Browser suite and history checks
+
+The [combined dashboard run](../../reports/s39-dashboard-suite-2026-12-14.md)
+verified four opt-in fixtures and cleanup. Separate checks cover
+[inventory continuation](../../reports/s42-inventory-continuation-2026-12-14.md),
+[two-node placement](../../reports/s14-import-placement-cancellation-2026-12-14.md),
+[snapshot queue progress](../../reports/s22-snapshot-queue-limit-2026-12-14.md),
+[download interruption](../../reports/s19-download-membership-2026-12-14.md)
+and [historical transfer limits](../../warm-file-cleanup.md#resume-limit-checked-on-14-december-2026).
+
+The [sealed history restore](../../reports/s32-sealed-history-2026-12-14.md)
+recovered 340,609 rows after dropping the source database. Both clusters
+ran on one host. The [desktop inventory](../../reports/rel12-desktop-2026-12-14.md)
+covers two builds. Minimal guest package evidence and signing remain open.
+The [restart matrix](../../reports/s28-restart-ancestry-2026-12-14.md)
+separates local histories from installed evidence. The
+[process death checks](../../reports/s39-linux-guards-2026-12-14.md#process-death-and-recovery-outcomes)
+confirmed 1,867 interruptions across 26 scenarios. The
+[interrupted cycle diagnostic](../../reports/s29-interrupted-progress-2026-12-14.md)
+and [drill record checks](../../reports/s35-drill-records-2026-12-14.md)
+give no additional installed credit.
+
+## Independent recovery checks
+
+The [snapshot queue review](../../reports/s22-snapshot-source-review-2026-12-14.md)
+identified three ways a deletion command could disagree with the original
+capture. The [follow-up](../../reports/s22-deletion-confirmation-2026-12-14.md)
+found that completion replay could still accept a different retained
+manifest. Both checks now require the original pair. The
+[checkpoint history review](../../reports/s28-ancestry-review-2026-12-14.md)
+rejected four conflicting histories. The
+[retirement checks](../../reports/s24-retention-retry-2026-12-14.md)
+cover lock waits, lost replies and continued operator history. These
+fixtures leave installed verification open.
+
+The [desktop retry run](../../reports/s20-desktop-busy-2026-12-14.md)
+covered Chromium and Firefox. The [dashboard review](../../reports/s39-browser-cleanup-review-2026-12-14.md)
+found and fixed a leftover database schema after driver loss. All four
+normal cases and eight driver failures cleaned up at `44e93a791`.
+The same revision passed all 355 Node tests in 24 files without skips.
+
+The [Linux fault totals](../../reports/s39-linux-guards-2026-12-14.md#io-failures-during-durable-transfers)
+cover 31 sequences. The [timing review](../../reports/s39-linux-timing-2026-12-14.md)
+uses only completed group durations. The [parent comparison](../../reports/s39-parent-drift-2026-12-14.md)
+separates changes already visible before recovery from those observed
+during individual runs. The [minimal image comparison](../../reports/rel12-minimal-2026-12-14.md)
+confirmed disk hash agreement but lacks matching package records.
+The [local history build](../../reports/format4-rebuild-2026-12-14.md#stopped-disk-history-and-snapshot-deletion)
+predates the receipt fix. No installed candidate changed.
+
+## Retained manifest and fixture confirmation
+
+[The current local build](../../reports/format4-rebuild-2026-12-14.md#retained-manifest-replay-build)
+at `df127ec99` includes the receipt fix. Independent checking confirmed
+both signatures and the signed hashes, sizes and modes of 17 archive
+members, including five SBOMs. No production trust is implied. At
+`68fe0e63a` all 39 top-level `TestSnapshot` matches passed under the
+race detector in disposable PostgreSQL. Separate single-branch mutations
+confirmed that the manifest comparison detects both altered capture and
+altered deletion history. Follow-up reviews confirmed
+[retirement accounting](../../reports/s24-retention-confirmation-2026-12-14.md)
+and [recovered ancestry](../../reports/s28-ancestry-confirmation-2026-12-14.md).
+
+The [eight optional Linux sequences](../../reports/s39-linux-guards-2026-12-14.md#optional-transfer-sequences)
+covered 432 injections and 15,887 simulated power-loss states during
+injection. All 18 first-attempt successes despite an error occurred
+during final idle checks after the receipt write. A temporary mutation
+ignoring receipt sync errors failed four file and three directory cases.
+The [installer baseline comparison](../../reports/s39-linux-guards-2026-12-14.md#installer-baseline-comparison)
+keeps the two historical failures visible. The
+[IPv6 run](../../reports/s39-browser-confirmation-2026-12-14.md) passed
+all four workflows. The [minimal records](../../reports/rel12-minimal-2026-12-14.md#independent-review)
+still lack the original package evidence.
+
+## Remote suspend decision
+
+On 14 December the owner required encryption **before any real guest
+memory upload**, including lab and canary runs. Keep remote suspend
+disabled until key management is ready. A node can retain its storage
+credential after revocation. The [design](../../design/m5-06-durable-suspend-fenced-recovery.md)
+assigns an external key manager to each deployment, separate from storage.
+Implementation still requires key recovery, authenticated transfer,
+independent fencing and a qualified second host.
+
+At `4b6fb2a24` the [plaintext publisher](../../../internal/checkpointpublication/synthetic_publisher_test.go)
+builds only in tests. It refuses non-fixture memory before writing. The
+[ordinary store](../../../internal/snapshotstore/checkpoint_refusal_test.go)
+refused all six checkpoint key types. The race run passed 110 tests
+including two loopback MinIO checks. Independent Linux amd64 command
+dependency review found no production checkpoint publisher. CKP-08,
+M5-06 and L18R remain open.
+
+## Checkpoint hardware and rehearsal evidence
+
+The [installed disk campaign](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification)
+passed 100 cycles and cleanup. The earlier d03d resume 13 failure remains
+unexplained. The [capacity checks](../../reports/s29-joint-capacity-2026-12-14.md)
+and [joint replay](../../reports/s29-joint-flow-2026-12-14.md) cover synthetic
+two-cycle and 100-cycle flows. The [six-binary rehearsal](../../reports/s29-joint-flow-2026-12-14.md#six-binary-rehearsal)
+at `47b436e89` left 8,786 bytes of manifest space. Require a fresh export,
+reviewed pins, L07, S29, a separate empty host slot and independent
+sequence-zero witness before L08N.
+
+The [G-R2 comparison](../../reports/s26-journal-compare-2026-12-14.md)
+used synthetic inventories. The [G-R4 observer](../../reports/s26-clone-observer-2026-12-14.md)
+refused unsupported cloning. The initial positive tests substituted the clone operation. A later
+lab02 check used real XFS kernel clones on synthetic images. L05 and L13 still need installed evidence. L13 requires L12,
+actual captures, G-R3, cloning of the intended fixture, approved pins, isolated
+equipment and explicit power consent.
+
+At 06:31 UTC on 14 December the hourly catalog showed empty stock for
+both approved Paris configurations in fr-par-1 and fr-par-2. The server
+list was empty. No allocation occurred. The preferred option is one
+EPYC 8024P at €0.37 per hour for at most four hours including deletion
+(€1.48 before VAT). The earlier 7313P alternative shares the overall
+€2.67 cap. Neither configuration alone proves two-host recovery.
+
+## Regression checks on 14 December
+
+- At `df127ec99`, 127 race-enabled unit packages passed. At `b020e1c38`,
+  the PostgreSQL race selection passed 765 top-level tests in 2,448.907
+  seconds. The recovery drill and seed skipped. The separate recovery
+  test passed at `5883d2419` with local object storage.
+- At `47b436e89`, Python policy passed with 234 tracked files, 226
+  selected and 3,023 tests. There were 84 skips, two listed installer
+  failures and no retries. The increase from [72 skips](../../reports/s39-linux-python-2026-12-14.md)
+  comes from 12 clone cases covered in the separate Linux run.
+- At `4716e6f03` all ten [retained schema tests](../../../scripts/lab/test_retained_schema_backup.py)
+  passed twice on PostgreSQL 17.12 in network-disabled disposable Linux
+  containers. Eight require that fixture. They exercised local peer
+  maintenance, restore, view checks and removal. TCP trust was confined
+  to container loopback. No retained lab data was used.
+- At `4b6fb2a24` both vet modes, 24 source checks and the host path
+  inventory guard passed. All [twelve timed groups](../../reports/s39-linux-timing-2026-12-14.md)
+  fit the current timeout. No CI policy changed.
+
+## Lab tooling and kernel clone verification
+
+- [LAB-57](../../reports/lab-transport-2026-12-13.md#lab-57-recheck-on-14-december)
+  was corrected in `5b1fc9129`. Independent Linux ARM64 verification
+  passed eleven tests five times with three concurrent fixture processes.
+  Three historical pin checks passed. No live purge ran.
+- [TST-005](../../reports/tst-005-pinned-2026-12-14.md) takes the documented
+  environment option. The runner at `eb19d337c` covers 55 selected cases.
+  Its result does not cover the full CI matrix or installed hardware.
+- The [clone observer](../../reports/s26-clone-observer-2026-12-14.md)
+  ran at 06:46 UTC on lab02. Kernel FICLONE succeeded on the XFS data
+  volume. Both valid prefixes passed, including a partial suffix. A dirty
+  journal and a wrong digest were refused. All four original image hashes
+  were unchanged. Private scratch was removed and the parent inventory
+  matched. The shared gate reopened. No real workload, power interruption
+  or G-R4 closure is claimed.
+
+## Beta policy and lab evidence
+
+On 14 December the owner [approved U5](../../decisions-brief.md#upgrade-and-release).
+Ship the control plane and node together. Only the latest beta receives
+fixes. Initially support one qualified Linux distribution and kernel pair.
+Give 30 days’ notice before a planned Linux or Firecracker support drop
+and immediate notice for urgent security changes. REL-03, REL-07 and
+REL-08 close as policy decisions. The exact pair, production signature,
+installed upgrade and release approval still need evidence.
+
+[LAB-12 and LAB-17](../../reports/lab-transport-2026-12-13.md#lab02-evidence-reconciliation-on-14-december)
+close for historical lab02 checks only. The November effective SSH checks
+and December XFS kernel clones cannot substitute for L01 preflight.
+[INS-14](../../reports/s10-dashboard-renewal-2026-12-14.md) closes for
+documented manual development renewal. INS-12 still needs native amd64.
+
+## Private preview and release evidence
+
+The [private preview evidence review](../../idle-wake-orchestration.md#private-preview-evidence-review)
+confirmed 83 archived hashes and 25 browser checks. BRW-15 closes for
+the installed private path only. The six current PostgreSQL passes
+cover explicit suspension and cross-project denial. L17 remains held.
+
+At `247fb4d28` the [historical guest inventory](../../reports/rel12-guest-inventory-2026-12-14.md#challenge-and-snapshot-consistency)
+rejected 27 inconsistent records. The retained inventory stayed byte-identical.
+At `42fd50a7f` the [offline install review](../../reports/s05-offline-artifact-bounds-2026-12-14.md#control-plane-packaging)
+bound the four control-plane packaging files. A separate projection using
+the `47b436e89` record accepted all four and refused 12 changed, removed
+or extra entries. Repeat approval of the new layout digest. REL-12 and
+INS-07 still require independent release and installed evidence.
+
+## Retirement correction and publication contention
+
+The [retirement refusal](../../checkpoint-resume-retirement-refusal.md)
+at `110badd1f` covers S6 Q8. A fully verified, nonempty version 2 history
+without the requested digest can settle the command before any retirement
+intent. Incomplete evidence stays held. A corrected digest requires a new
+key. No reservation is released by refusal. Read the compatibility rules
+before rollout. CKP-103 remains open for other stuck retirements.
+
+- The earlier validator at `18d90b01d` rejected the new reason in the
+  correction and bounded history tests. The Linux ARM64 run passed 17
+  selected checks including exact replay, corrected completion and 14
+  negative cases. A second run at `cefb8ecca` passed 16 selected tests
+  including two signed pairs and a wrong node in either position.
+- At `05f98fc02` seven PostgreSQL retirement tests passed three times
+  with the race detector in 28.728 seconds. The tests include unchanged
+  holds, a conflicting key, historical replay, the 16-refusal bound and
+  rejection after execution authority. Both vet modes, 24 source checks,
+  the host path guard and 49 targeted Python checks passed.
+- The [publication admission test](../../reports/s22-publication-slot-2026-12-14.md)
+  at `964d470de` retried the losing project's own request after verified
+  release or cancellation. Fifteen PostgreSQL and 18 Linux worker test
+  executions passed. SNP-08 still needs sustained contention evidence.
+- At `2af1d1122` 126 race packages passed, 17 had no tests and the
+  historical import check failed. The new shared scanner was classified
+  as product code. At `d65d93c16` the scanner itself joined the historical
+  import scan. Only the M3 and M5 purge packages import it. The focused
+  guard passed with no additional product references allowed.
+
+## Updated build and explicit deletion
+
+The [2eade2ab7 rebuild](../../reports/format4-rebuild-2026-12-14.md#retirement-refusal-build)
+reproduced the archive, passed bootstrap and staging, and verified all
+8,091 network inventory files. Remeasure the remaining 7,624 manifest
+bytes on the next export. These are local disposable artifacts.
+
+S7 settled [SNP-24](../../operator/publications.md#beta-retention-policy)
+with explicit deletion. At `2eade2ab7` seven PostgreSQL race tests passed
+twice. They covered tombstone grace and collection, protected references,
+restore races, exclusion of tombstones from recovery, foreign IDs, replay
+and continued publication charges after local deletion. No remote provider
+retention or automatic expiry is claimed.
+
+## Lab settlement
+
+[Lab02 shut down cleanly](../../reports/s39-parent-drift-2026-12-14.md#lab02-returned-to-its-original-off-state)
+on 14 December. Lab01 remained off and the CI guest kept running. One
+of 15 observations recorded a temporary additional service. The final
+two matched the baseline. The shared gate reopened at 07:14 UTC.
+No retained marker or power test was part of this cleanup.
+
+## Local regression and policy checks
+
+- **S39.** The clean macOS ARM64 Go 1.27.3 race run at `cefb8ecca`
+  passed 127 packages including the historical dependency guard.
+  Seventeen packages had no tests. The selection excluded hostruntime,
+  checkpoint and nodeclient, which have separate jobs, and skipped
+  the nested mount case of TestInventoryRefuses. The [Linux dashboard
+  rehearsal](../../reports/s39-linux-dashboard-2026-12-14.md) passed four
+  scenarios twice after the first build exceeded memory. The second
+  successful run used race detection for the HTTP tests. The CLI
+  ran without it both times.
+- **S22.** [Repeated competition](../../reports/s22-publication-slot-2026-12-14.md#repeated-competition)
+  produced up to eight consecutive refusals across 384 competitive admissions.
+  The second set of 192 also checked final ownership of both charges
+  and the source reference.
+  No wait bound was established. At `2eade2ab7` four snapshot tests ran
+  twice under the race detector against PostgreSQL 16.16 on macOS ARM64.
+  All eight passed without skips. They covered capture locks, quota,
+  replay and deletion, unconfirmed shutdown refusal, fresh identity
+  on cold restore and refusal of live capture after restart. The runtime
+  was synthetic. The owner clarified S7 on 14 December. Beta capture
+  covers paired disks from a cleanly stopped machine on its source host.
+- **S24.** The [retention policy](../../operator/publications.md#beta-retention-policy)
+  resolves the duplicate policy question in SNP-21. Live snapshots stay
+  disabled. M4-05 was still in progress at this point. Forks can copy credentials,
+  an accepted beta risk under SNP-34.
+- **S07.** The [compatibility review](../../reports/ins-15-compatibility-2026-12-14.md)
+  recovered the lab02 object store version and the original lab01
+  cloud image digest. The November desktop run recorded Chromium
+  148.0.7778.0. INS-15 remains open for the original M1 browser.
+
+## Component acceptance and host observations
+
+- **M1-01 completed.** The [component review](../../reports/m1-component-review-2026-12-14.md)
+  covered all five Linux command dependency lists and two linked service
+  binaries. At `43808cddb`, 47 native race tests and 12 PostgreSQL
+  executions passed. At `44d9bbe80` the full migration and operations
+  suites passed 110 and 23 top-level tests respectively without skips.
+  Independent review confirmed task coverage. This was the fourth
+  task completed out of 50. Installed restart and revocation tests,
+  history retention and G1 remain open.
+- **S07.** The [G0 review](../../reports/g0-gap-review-2026-12-14.md)
+  records evidence and outstanding work for all twelve M0 tasks.
+  The [boot marker check](../../runbooks/lw18-preinstall-inventory.md#review-the-historical-boot-workaround)
+  failed its new tests before implementation. At `0095b5429` all 17
+  synthetic inventory tests passed twice, including an independent
+  run. The review checks the command line digest and boot identity.
+  No host was probed. REL-09 remains open.
+- **S34.** The [offline journal check](../../reports/s34-journal-configuration-2026-12-14.md#service-routing)
+  now distinguishes service output routing from host settings. No
+  retention period or delivery destination was selected.
+
+## Recovery view and candidate review
+
+- **M4-05 completed.** At `5c2bfd537`, [Chromium, CLI and PostgreSQL](../../reports/s22-snapshot-browser-2026-12-14.md#source-disk-size-and-retention)
+  confirmed the difference between captured sizes and current reservations.
+  The four dashboard scenarios passed and cleaned up. The focused suites
+  passed 38 executions without skips. Live capture is disabled. SNP-25
+  is accepted for beta. Independent-host recovery remains open. Five tasks now meet their
+  recorded criteria. No gate changed.
+- **S09 and S17.** Both [new archives](../../reports/format4-rebuild-2026-12-14.md#recovery-view-build)
+  passed local staging checks. Their [guest agent](../../reports/m2-image-review-2026-12-14.md)
+  differs from the one inside both December templates. Require fresh
+  builds for this candidate.
+- **S13.** The [lifecycle review](../../reports/m2-lifecycle-review-2026-12-14.md)
+  records 28 PostgreSQL and 14 Linux test passes. Installed cancellation
+  during launch and serial diagnostics tied to that runtime remain open.
+
+## Tracker verification and snapshot readback
+
+At `4d7853e44`, the milestone check began comparing the plan with
+live task states while retaining historical CSV fields. In an isolated
+copy, moving one completion back to in progress in the plan alone
+failed the check. Both vet modes and strict documentation checks passed.
+At `803b55dcc`, the [browser and CLI](../../reports/s22-snapshot-browser-2026-12-14.md#historical-durability-and-local-availability)
+distinguished the historical disk guarantee from current availability.
+Both retained R8 receipts matched the readback driver. M3-05 remains
+in progress.
+
+### Image rebuild, terminal fixtures and snapshot interruption
+
+The [four image builds](../../reports/desktop-rebuild-2026-12-14.md)
+at `5c2bfd537` reproduced both disk pairs. The guest agent matches
+the staged archive. Six desktop metadata files differed. The
+[transaction review](../../reports/m5-transaction-review-2026-12-14.md)
+covers the 100 disk cycles. All 24 additional PostgreSQL checks passed.
+[Direct Firecracker S0(a,b)](../../reports/firecracker-cut-2026-12-14.md)
+passed on the read-only minimal image. The test copies were removed,
+lab02 shut down gracefully and the shared gate reopened. No installed
+abort, remote suspend or change to archive ownership occurred.
+
+The [terminal and desktop review](../../reports/m3-terminal-desktop-review-2026-12-14.md)
+covers the 16 KiB boundary and offline client build. The subsequent
+`87bb92652` adds S1 progress checks and ten source pins. Independent
+review matched all 23 pins to the merged sources and all ten pin tests
+passed. Both additional [Mac clients](../../reports/m3-client-builds-2026-12-14.md)
+reproduced from clean builds. [Cold navigation](../../runbooks/m3-cold-navigation.md) has
+a separate fixture at `8ea18100d`. Its ten simulated tests passed.
+Actual page review and installed stream and fault drills are outstanding.
+
+### Minimal image metadata readback
+
+After the [first shutdown](../../reports/firecracker-cut-2026-12-14.md#lab-return),
+a fresh parent and VM inventory, reserve check and gate drain preceded
+a short lab02 boot at 08:21 UTC. The coordinator read only five build
+records from each of the two new minimal candidates through the
+UUID-bound guest agent. Both manifest and checksum list hashes matched
+the original verifier receipts. The [minimal reader](../../reports/rel12-minimal-2026-12-14.md#retained-package-records)
+confirmed all 126 package records and matching input pins. The
+unsigned minimal and desktop inventories cover 129 and 336 entries
+respectively. Neither establishes signed or installed coverage.
+No installation, archived marker change or guest workload occurred.
+
+Lab02 shut down gracefully again at 08:22 UTC. All eight new parent
+observations matched the reference except for time. Lab01 remained off
+with autostart disabled. The fully allocated CI guest retained ID 1.
+The last check at 08:22:43 UTC showed 124,266,061,824 bytes free and
+70,254,141,440 projected after active growth. Only the approved exclusion
+of lab01 growth applied. The raw all-disk verdict remained negative.
+Two final inventories matched and the shared gate and backup reopened.
+
+### Baseline and control plane recheck
+
+The [December baseline](../../reports/m0-baseline-2026-12-14.md)
+separates three direct boots from 100 nested disk cycles. The
+[M1 recheck](../../reports/m1-recheck-2026-12-14.md) at `62b4e94df`
+passed 371 Node tests, the four dashboard workflows, standalone
+administration and the selected Go suites. Later commits `b5730c16c`
+and `4b7321172` bind the original desktop socket and package cold
+navigation separately. The [offline package](../../runbooks/m3-cold-navigation.md#offline-packaging)
+passed independent review with seven staging tests on Python 3.9
+and 3.12 and 28 Node tests. Installed navigation remains held.
+
+### Host inventory and installation candidate
+
+The [dashboard fix](../../reports/m1-inventory-2026-12-14.md#dashboard-correction)
+and [installer refusal checks](../../reports/m1-recheck-2026-12-14.md#reboot-marker-and-plan-review)
+were included together in the local [9d1808855 rehearsal](../../reports/format4-rebuild-2026-12-14.md#inventory-and-preflight-build).
+Its guest agent matches both rebuilt templates. The full inventory has
+2,322 bytes free. The [smaller trial export](../../reports/s29-joint-flow-2026-12-14.md#isolated-linux-check)
+remains a proposal. At `52143ab06` a separately reviewed
+[restart checker](../../reports/m1-format4-2026-12-13.md#r2-process-continuity-review-on-14-december)
+passed synthetic process-identity tests. It cannot replace installed R2.
+
+At `9d1808855` all 375 Node tests and all five Chromium workflows
+passed. The disposable database had no fixture schemas left. The Linux
+ARM64 container passed 72 top-level checks across the hostruntime,
+helper, guest protocol and operations selections. The privileged
+`TestTransitionSpawnGuardRefusalSettlesOnRealBoot` skipped. The separate
+host-path inventory guard passed. At `572f06041` the [storage guide](../../operator/known-gaps.md#linux-guest-container-layers)
+distinguishes workspace storage from proposed development-image layer
+paths. Neither current Linux template includes a container engine.
+
+At 08:33 UTC both approved hourly offers still showed empty stock in
+both Paris zones. The project had no rented server. The remaining lab
+window cannot accommodate an uninterrupted 72-hour soak.
+
+### Synthetic recovery checks
+
+The [memory and state fixture](../../reports/checkpoint-publication-2026-12-14.md#synthetic-encryption-and-key-recovery)
+at `9a382723d` recovered the original synthetic digests. The key model
+at `c8d7d433a` and `1168ce6c9` tested rotation, scope and revocation.
+The real decoder still refuses the proposed mode. No provider, protected
+publication or recovery path was activated.
+
+The `9d1808855` Python 3.12 policy run selected 227 of 235 files.
+It counted 3,038 tests with 84 skips, two [listed historical installer
+failures](../../ci.md) and zero retries. The seven archived files and
+one root-only APT fixture remained outside this run.
+
+At the same revision the macOS ARM64 Go 1.27.3 race run passed 127
+packages in the CI unit selection. It excluded the separate hostruntime,
+checkpoint and nodeclient jobs and skipped the nested-mount inventory
+case. The Linux source checks above cover their named selection only.
+Independent review matched both archives, all 8,134 staged files, 102
+migrations, five binary SPDX documents and the guest agent digest.
+The later synthetic encryption tests were verified separately.
+
+## Replay and restore verification
+
+A clean export of `f9896c734` passed 20 selected top-level race tests
+on macOS ARM64 across HTTP, machine storage and checkpoint packages.
+The disposable PostgreSQL 16.16 cluster retained zero test schemas and
+stopped. The run included [Chromium reconnect](../../reports/s42-machine-replay-2026-12-14.md#native-event-stream-reconnect),
+[collection while a receipt was blocked](../../reports/local-storage-recovery-2026-12-13.md#collection-during-restore-completion)
+and [competing retries](../../reports/release-n-lw8-disk-2026-12-13.md#restore-evidence-review).
+The later quota test ran separately.
+
+Review matched all 1,600 published disk measurement fields to the
+redacted records. The harness correction applies to future CLI replay
+observations only. The [encrypted layout experiment](../../reports/checkpoint-publication-2026-12-14.md#synthetic-encryption-and-key-recovery)
+uses synthetic data and a simulated external key manager. No installed
+role or release gate changed state.
+
+## Owner decisions and isolated acceptance
+
+On 14 December the owner accepted [SNP-25](../../security/findings-register.md#snp-25)
+for cleanly stopped paired disks on the source host. Five PostgreSQL
+tests ran twice under the race detector at `1072f7adf`. They covered
+capture locking and accounting, refusal after an unconfirmed shutdown
+or restart, restore identity and recovery charges. Both historical R8
+readbacks matched their 16 comparisons. The selected release still
+needs the installed software and file persistence workflow.
+
+- **S18 and S20** verified an [isolated broker crash](../../reports/m3-terminal-desktop-review-2026-12-14.md#pending-write-and-broker-exit),
+  a [dedicated browser workflow and separate browser shutdown](../../reports/s20-browser-lifecycle-2026-12-14.md#dedicated-browser-rehearsal)
+  and independent gateway lease expiry. Use a separate B1 run. Immediate
+  recovery counts. It cannot prove expiry. Require an actual service
+  crash during a pending write for installed BRW-25.
+- **S25 and S42** verified [XFS writable clones](../../reports/release-n-lw8-disk-2026-12-13.md#offline-xfs-clone-proof)
+  and [compiled CLI inventory](../../reports/s42-machine-replay-2026-12-14.md#cli-pagination-and-operation-fields).
+  At `a41b68b39` all 23 selected integrated race tests passed including
+  real Chromium SSE replay and inventory CLI execution. No test schemas
+  remained. Both disposable local VMs were removed.
+- **S05, S09 and S29** corrected the [manual account setup example](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
+  and verified two new release archives. The full network inventory
+  matched. The [smaller option](../../reports/s29-joint-flow-2026-12-14.md#network-only-export-review)
+  needs fresh checks at delivery. Manual control-plane installation
+  and replay are still outside the product installer.
+- **S39** verified 127 macOS race packages at `38bc4f11f` with the
+  same dedicated package and nested-mount exclusions as the earlier
+  run. Python selected 227 of 235 files, 3,039 tests with 84 skipped,
+  the two listed frozen pre-R8 failures and no retry. Node passed all
+  376 tests at `d14288108`. Linux source checks at `a024326c2` passed
+  72 tests, with the real-boot case skipped. The path guard passed
+  separately. These checks cover different revisions. They do not
+  qualify the latest staged build for installation.
+
+## Named browser gate and release sources
+
+- **S20 and S39** passed the [strict named gate and guardian cleanup](../../reports/s20-browser-lifecycle-2026-12-14.md#named-profile-and-guardian-verification)
+  at `da11da990`. Both synthetic cases passed with one missed sample
+  each. The dedicated VM was removed. The installed browser workflow
+  still needs a matched image and reviewed driver pins. The clean Node
+  run at `5c4b38cbe` passed 376 tests in 25 files without skips.
+- **S09** verified the [unsigned disk and runtime companion](../../reports/rel12-guest-inventory-2026-12-14.md#supplemental-disk-and-runtime-inventory).
+  On 14 December at 09:49 UTC the [source checklist](../../signed-release-archives.md#source-publication-checklist)
+  matched five anonymous downloads against public main at
+  `eb20ab6049cd81239ccfb30542890b2256d7885f`. The noVNC patch SHA-256
+  was `350b0ab402e1158bd8204b20335be13cc617b0aaf3f87c154adb15bc86ba1d0e`.
+  These files match the local `1072f7adf` tree. Its exact source commit
+  still needs publication and verification before distribution.
+- **S31** verified the simulated rotation round trip at `eb98309d8`
+  and `3c2257698`. A stale portrait epoch or an invalid display epoch
+  now fails [Android acceptance](../../runbooks/android-managed-acceptance.md).
+  At `d4a3044fb` the [host JNI test](../../android-sample-apps.md#offline-native-storage-check)
+  passed across two JVMs, including copy isolation and damaged records.
+  Installed Android remains pending.
+- **S35** verified [capacity at the measured peak](../../reports/s35-soak-evidence-2026-12-14.md#capacity-at-the-measured-peak)
+  at `6060f4650`. Incomplete observations fail and prior scrapes no
+  longer contribute to the peak. Database freshness and the installed
+  72-hour soak remain separate checks. At `beddcc6b2`, [latency readers](../../reports/s35-soak-evidence-2026-12-14.md#latency-measurements-and-recorded-zeroes)
+  rejected missing durations and null measurements. Both vet modes passed.
+- **S07** found neither approved offer available in either Paris zone
+  at 09:44 UTC. Both server lists were empty. No allocation was made.
+
+## Next dispatch
+
+1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.
+2. **S04 with S12 and S38** need independent authority and witness inputs for the stopped-node comparison. The locked fixture uses synthetic inputs. Keep L14 held.
+3. **S03 and S08** need an authenticated issuer, independently published current head and retained historical proofs. Keep apply blocked until authority, interrupted recovery and S04 prerequisites are met.
+
+The owner controls signing custody, issuer mapping, human security review, capacity and recovery targets. Keep lab01 off. Lab02 is off. Any later approved operation requires fresh identity, capacity and coordination checks. The earlier rental ended. See [resource prerequisites](README.md#lab-sequence-and-external-dependencies) before allocating another host.

@@ -29,6 +29,11 @@ func TestQualificationProvenanceAuthorityBindsCurrentAcceptedReceipt(t *testing.
 	raw, _ := json.Marshal(receipt)
 	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{ID: qid, Receipt: `$2::jsonb`, ReceiptSHA256: `$3`, Args: []any{string(raw), p.ReceiptSHA256}})
 
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		result, err := fault.AuthorizeQualificationProvenance(ctx, cert, p)
+		checkRecoveryError(t, "accepted qualification", err, result)
+	}
 	authorization, e := s.AuthorizeQualificationProvenance(ctx, cert, p)
 	if e != nil {
 		t.Fatal("authorize exact accepted receipt", e)

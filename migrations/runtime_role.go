@@ -54,6 +54,14 @@ var AuditRuntimePrivileges = map[string][]string{
 // migrate` raises in the migration transaction.
 var readOnlyRuntimeTables = map[string]bool{"schema_migrations": true, "release_security_floor": true}
 
+// The issuer appends immutable grant bytes. Only the installation head
+// and outcome evidence advance. The runtime cannot erase any history.
+var upgradeRuntimePrivileges = map[string][]string{
+	"node_service_upgrades": {"SELECT", "INSERT"},
+	"node_upgrade_heads":    {"SELECT", "INSERT", "UPDATE"},
+	"node_upgrade_outcomes": {"SELECT", "INSERT", "UPDATE"},
+}
+
 // ordinaryRuntimePrivileges are what the runtime role holds on every other
 // table and view: the DML the control plane uses. Never TRUNCATE,
 // REFERENCES or TRIGGER.
@@ -69,6 +77,9 @@ func isAuditTable(name string) bool { return strings.HasPrefix(name, "audit_") }
 
 func runtimePrivileges(name string) []string {
 	if p, ok := AuditRuntimePrivileges[name]; ok {
+		return p
+	}
+	if p, ok := upgradeRuntimePrivileges[name]; ok {
 		return p
 	}
 	if readOnlyRuntimeTables[name] {
@@ -179,7 +190,7 @@ func grantRuntime(ctx context.Context, tx *sql.Tx, role string) error {
 			continue
 		}
 		public := "REVOKE TRUNCATE, REFERENCES, TRIGGER ON TABLE " + target + " FROM PUBLIC"
-		if _, audit := AuditRuntimePrivileges[r.name]; audit || readOnlyRuntimeTables[r.name] {
+		if _, audit := AuditRuntimePrivileges[r.name]; audit || readOnlyRuntimeTables[r.name] || upgradeRuntimePrivileges[r.name] != nil {
 			public = "REVOKE ALL ON TABLE " + target + " FROM PUBLIC"
 		}
 		// REVOKE ALL on a table also revokes every column privilege of it.
@@ -313,13 +324,40 @@ func checkRelations(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, role, schema string, rels []relation) error {
+	upgradeTables := make(map[string]bool)
+	hasLedger := false
 	for _, r := range rels {
 		if r.runtimeOwns {
 			return refuseRole("runtime role %s is a member of the owner of %s", role, r.name)
 		}
+		if r.name == "schema_migrations" && r.kind == "r" {
+			hasLedger = true
+		}
+		if _, ok := upgradeRuntimePrivileges[r.name]; ok {
+			if r.kind != "r" {
+				return refuseRole("upgrade relation %s is not an ordinary table in schema %s", r.name, schema)
+			}
+			upgradeTables[r.name] = true
+		}
 		if isAuditTable(r.name) {
 			if _, ok := AuditRuntimePrivileges[r.name]; !ok || r.kind != "r" {
 				return refuseRole("audit relation %s has no runtime privileges defined", r.name)
+			}
+		}
+	}
+	// CheckRuntimeRole runs before Verify, including on an older installation.
+	// An applied 0099 with missing history is drift, not a pending migration.
+	// Never bless a partial schema by reconciling its grants.
+	if hasLedger && len(upgradeTables) < len(upgradeRuntimePrivileges) {
+		var applied bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+quoteIdent(schema)+`.schema_migrations WHERE version=99)`).Scan(&applied); err != nil {
+			return err
+		}
+		if applied {
+			for name := range upgradeRuntimePrivileges {
+				if !upgradeTables[name] {
+					return refuseRole("upgrade table %s is missing from schema %s after migration 0099", name, schema)
+				}
 			}
 		}
 	}

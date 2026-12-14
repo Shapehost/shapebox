@@ -72,7 +72,7 @@ func publishReleased(t *testing.T, s *Store, ctx context.Context, cert *x509.Cer
 	return p
 }
 func completedReport(c PublicationCollection) PublicationCollectionResult {
-	report := snapshotpublication.CollectionReport{PublicationID: c.PublicationID, ManifestSHA256: c.Plan.Target.ManifestSHA256, TargetChunks: 3, DeletedChunks: 2, RetainedSharedChunks: 1, ProtectorsRead: len(c.Plan.Protectors), ManifestDeleted: true, ManifestAbsenceChecked: true}
+	report := snapshotpublication.CollectionReport{PublicationID: c.PublicationID, ManifestSHA256: c.Plan.Target.ManifestSHA256, TargetChunks: 2, DeletedChunks: 2, ProtectorsRead: len(c.Plan.Protectors), ManifestDeleted: true, ManifestAbsenceChecked: true}
 	return PublicationCollectionResult{PublicationID: c.PublicationID, TombstoneOperationID: c.TombstoneOperationID, PlanSHA256: c.PlanSHA256, Report: report}
 }
 
@@ -179,7 +179,7 @@ func TestPublicationRetentionTombstoneGraceCollectionAndUploadFence(t *testing.T
 		t.Fatal("completion replay", e)
 	}
 	bad = result
-	bad.Report.DeletedChunks, bad.Report.RetainedSharedChunks = 3, 0
+	bad.Report.TargetChunks, bad.Report.DeletedChunks = 3, 3
 	if _, _, e = s.CompletePublicationCollection(ctx, cert, bad); !errors.Is(e, ErrConflict) {
 		t.Fatal("different completion accepted", e)
 	}
@@ -270,14 +270,7 @@ func TestPublicationDeleteRestoreRace(t *testing.T) {
 	for _, mode := range []string{"restore-first", "delete-first", "concurrent", "concurrent", "concurrent"} {
 		t.Run(mode, func(t *testing.T) {
 			s, db, ctx, sourceCert, _, p, backend := publicationRestoreFixture(t)
-			var artifacts []byte
-			if e := db.QueryRowContext(ctx, `SELECT manifest FROM node_artifact_policies LIMIT 1`).Scan(&artifacts); e != nil {
-				t.Fatal(e)
-			}
-			addQualifiedNode(t, db, ctx, "node-b", strings.Repeat("b", 32), "bb", string(artifacts))
-			if e := s.ConfigureCapacity(ctx, "admin", "node-b", Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}); e != nil {
-				t.Fatal(e)
-			}
+			addPublicationRestoreTarget(t, db, ctx, s)
 			var restoreErr, deleteErr error
 			restore := func() {
 				_, _, restoreErr = s.RestorePublication(ctx, "operator", "project", p.ID, "restore", backend)
@@ -502,5 +495,160 @@ func TestPublicationDeleteRevokeUnknownOrForeignIDAnswersLikeUnknown(t *testing.
 	}
 	if n := revokes(); n != 2 {
 		t.Fatal("revoke operations", n)
+	}
+}
+
+func addPublicationRestoreTarget(t *testing.T, db *sql.DB, ctx context.Context, s *Store) {
+	t.Helper()
+	var artifacts []byte
+	if e := db.QueryRowContext(ctx, `SELECT manifest FROM node_artifact_policies LIMIT 1`).Scan(&artifacts); e != nil {
+		t.Fatal(e)
+	}
+	addQualifiedNode(t, db, ctx, "node-b", strings.Repeat("b", 32), "bb", string(artifacts))
+	if e := s.ConfigureCapacity(ctx, "admin", "node-b", Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}); e != nil {
+		t.Fatal(e)
+	}
+}
+
+// A drained abort still needs a removal receipt. A successful import releases
+// its staging reference but keeps its machine. Either receipt may arrive last.
+func TestPublicationCollectionWaitsForLastRestoreReceipt(t *testing.T) {
+	for _, order := range []string{"running-first", "abort-first"} {
+		t.Run(order, func(t *testing.T) {
+			s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
+			// Admission permits only one active import per node.
+			addPublicationRestoreTarget(t, db, ctx, s)
+			other := deliveryCert(t, db, ctx, "node-b")
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			admit := func(key string, cert *x509.Certificate) *Command {
+				t.Helper()
+				m, replay, err := s.RestorePublication(ctx, "operator", "project", p.ID, key, backend)
+				if err != nil || replay {
+					t.Fatal("admission", key, err)
+				}
+				c, err := s.NextCommand(ctx, cert)
+				if err != nil || c == nil || c.OperationID != m.OperationID {
+					t.Fatal("dispatch", key, c, err)
+				}
+				if _, err := s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); err != nil {
+					t.Fatal(err)
+				}
+				return c
+			}
+			// Keep the last receipt on node-b so the collector on node-a
+			// can authenticate while the receipt holds its node identity lock.
+			success, aborted := admit("restore-a", cert), admit("restore-b", other)
+			runningCert, abortCert := cert, other
+			if order == "abort-first" {
+				success, aborted = aborted, success
+				runningCert, abortCert = other, cert
+			}
+			if _, _, err := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			expireGrace(t, db, ctx, p.ID)
+			a, _, err := s.AbortPublicationRestore(ctx, "operator", "project", aborted.MachineID, "abort")
+			if err != nil {
+				t.Fatal(err)
+			}
+			drained, err := s.DrainPublicationRestoreAbort(ctx, abortCert, a.Abort)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt := publicationAbortTestReceipt(t, drained)
+			running := runtimeReport(*success, "running", true)
+			checkHolds := func(active ...*Command) {
+				t.Helper()
+				var n int
+				if err := db.QueryRowContext(ctx, `SELECT count(*) FROM publication_restore_references WHERE publication_id=$1 AND released_at IS NULL`, p.ID).Scan(&n); err != nil || n != len(active) {
+					t.Fatal("active restore references", n, "want", len(active), err)
+				}
+				for _, c := range active {
+					if !restoreHoldsHeld(t, db, c.MachineID) {
+						t.Fatal("missing import reservation", c.OperationID)
+					}
+				}
+				if !remoteHeld(t, db, ctx, p.ID) {
+					t.Fatal("remote storage released before collection")
+				}
+				if n > 0 {
+					// Require a fresh deferral, even if the previous poll had the same reason.
+					if _, err := db.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET next_check_at=tombstoned_at,deferred_reason=NULL WHERE publication_id=$1 AND revoked_at IS NULL`, p.ID); err != nil {
+						t.Fatal(err)
+					}
+					if claim, err := s.NextPublicationCollection(ctx, cert, backend); err != nil || claim != nil || deferredReason(t, db, ctx, p.ID) != "restore_reference" {
+						t.Fatal("collection must defer for active imports", claim, err)
+					}
+				}
+			}
+			checkHolds(success, aborted)
+			finishRunning := func() error {
+				_, _, err := s.ObserveRuntime(ctx, runningCert, running)
+				return err
+			}
+			finishAbort := func() error {
+				_, err := s.CompletePublicationRestoreAbort(ctx, abortCert, receipt)
+				return err
+			}
+			first, last, pending := finishRunning, finishAbort, aborted
+			if order == "abort-first" {
+				first, last, pending = finishAbort, finishRunning, success
+			}
+			if err := first(); err != nil {
+				t.Fatal(err)
+			}
+			checkHolds(pending)
+
+			// Park the last receipt at its reference update. Wait for PostgreSQL
+			// to confirm the overlap before asking for a fresh collection decision.
+			gate := holdRow(t, db, ctx, `SELECT operation_id FROM publication_restore_references WHERE operation_id=$1 FOR UPDATE`, pending.OperationID)
+			var blocker int
+			if err := gate.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&blocker); err != nil {
+				t.Fatal(err)
+			}
+
+			done := make(chan error, 1)
+			go func() { done <- last() }()
+			for {
+				var blocked bool
+				if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=current_setting('application_name') AND $1=ANY(pg_blocking_pids(pid)))`, blocker).Scan(&blocked); err != nil {
+					t.Fatal(err)
+				}
+				if blocked {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatal("receipt bypassed reference lock", err)
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			checkHolds(pending)
+			if err := gate.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal("last receipt", err)
+			}
+			checkHolds()
+			recheckNow(t, db, ctx, p.ID)
+			claim, err := s.NextPublicationCollection(ctx, cert, backend)
+			if err != nil || claim == nil || !claim.Valid() || claim.PublicationID != p.ID {
+				t.Fatal("collection after last receipt", claim, err)
+			}
+			for _, wantReplay := range []bool{false, true} {
+				result, replay, err := s.CompletePublicationCollection(ctx, cert, completedReport(*claim))
+				if err != nil || replay != wantReplay || result.CollectedAt == nil || remoteHeld(t, db, ctx, p.ID) {
+					t.Fatal("collection completion", replay, err)
+				}
+			}
+			var intact bool
+			if err := db.QueryRowContext(ctx, `SELECT live.released_at IS NULL AND live.compute_released_at IS NULL AND aborted.released_at IS NOT NULL AND aborted.compute_released_at IS NOT NULL
+				FROM machine_reservations live, machine_reservations aborted
+				WHERE live.machine_id=$1 AND aborted.machine_id=$2`, success.MachineID, aborted.MachineID).Scan(&intact); err != nil || !intact {
+				t.Fatal("incorrect machine reservations after collection", err)
+			}
+		})
 	}
 }

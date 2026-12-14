@@ -44,9 +44,9 @@ test('recovery rows show the fork disclosure of each template, with a fixed fall
  assert.equal(rows.some(r=>field(r,'Android fork disclosure')!==undefined),false);
 });
 test('restore answers show the returned fork disclosure; other recovery actions do not',async()=>{
- const refresh=()=>({status:200,ok:true,json:async()=>({snapshots:[],publications:[],restores:[]})});
+ const refresh=()=>({status:200,ok:true,json:async()=>({project_id:'project',snapshots:[],publications:[],restores:[]})});
  const reply=body=>({status:202,ok:true,json:async()=>body});
- const restore=async(a,path,body)=>{a.responses.push(reply(body),refresh());await a.run("beginRecovery('restore','"+path+"',{eligible:true})");return a.get('recovery-message').textContent;};
+ const restore=async(a,path,body)=>{a.responses.push(reply({...body,machine:{...body.machine,project_id:'project',operation_id:'fork',current_operation_id:'fork'}}),refresh());await a.run("beginRecovery('restore','"+path+"',{eligible:true})");return a.get('recovery-message').textContent;};
  const a=app();await settle();a.run("projectID='project';canManage=true");const fallback=a.run('forkDisclosureText(undefined)');
  let m=await restore(a,'/v1/projects/project/snapshots/s/restore',{machine:{id:'m1'},fork_disclosure:linuxFork});
  assert.ok(m.startsWith('Fork disclosure: '+linuxFork.summary+' Request accepted'),m);
@@ -56,8 +56,282 @@ test('restore answers show the returned fork disclosure; other recovery actions 
  assert.ok(m.startsWith('Fork disclosure: '+fallback+' Request accepted'),m);
  m=await restore(a,'/v1/projects/project/snapshots/s/restore',{machine:{id:'m4'},fork_disclosure:{version:1,summary:7}});
  assert.ok(m.startsWith('Fork disclosure: '+fallback+' Request accepted'),m);
- for(const path of ['/v1/projects/project/machines/m/publication-restore-abort','/v1/projects/project/snapshots/s/publications','/v1/projects/project/publications/p/restore-abort']){
-  a.responses.push(reply({machine:{id:'m'},fork_disclosure:linuxFork}),refresh());await a.run("beginRecovery('publish','"+path+"',{eligible:true})");
-  assert.doesNotMatch(a.get('recovery-message').textContent,/Fork disclosure/);
+ a.responses.push(reply({publication:{id:'p',snapshot_id:'s',project_id:'project',operation_id:'publish'}}),refresh());
+ await a.run("beginRecovery('publish','/v1/projects/project/snapshots/s/publications',{eligible:true})");
+ assert.match(a.get('recovery-message').textContent,/Request accepted/);
+ assert.doesNotMatch(a.get('recovery-message').textContent,/Fork disclosure/);
+});
+for(const source of ['snapshots','publications'])test(source+' explain the immutable initramfs prerequisite only for that admission refusal',async()=>{
+ for(const reason of ['snapshot_initramfs_required',undefined]){
+  const a=app();await settle();a.run("projectID='project';canManage=true");
+  a.responses.push({status:409,ok:false,json:async()=>({error:'no_capacity',reason})},
+                   {status:200,ok:true,json:async()=>({snapshots:[],restores:[],publications:[]})});
+  await a.run("beginRecovery('restore','/v1/projects/project/"+source+"/s/restore',{eligible:true})");
+  const message=a.get('recovery-message').textContent;
+  if(reason)assert.match(message,/pinned immutable initramfs/);
+  else {assert.match(message,/no_capacity/);assert.doesNotMatch(message,/initramfs/);}
+  assert.equal(a.run('recoveryRequest'),null);
  }
+});
+test('recovery withholds mixed project rows and invalid restore identities',async()=>{
+ const a=app();await settle();a.run("projectID='project';canManage=true");
+ const empty={project_id:'project',snapshots:[],publications:[],restores:[]};
+ for(const changes of [{project_id:'foreign'},{snapshots:[{snapshot:{id:'s',project_id:'foreign'}}]},{publications:[{publication:{id:'p',project_id:'foreign'}}]},{restores:[{machine_id:'m',operation_id:'../other',publication_id:'p'}]}]){
+  a.responses.push({status:200,ok:true,json:async()=>({...empty,...changes})});
+  await a.run('refreshRecovery()');
+  assert.equal(a.run('recoveryData'),null);
+  assert.equal(a.get('recovery-list').children.length,0);
+  assert.match(a.get('recovery-message').textContent,/invalid project recovery view/);
+ }
+});
+test('recovery verifies admitted operation before displaying a reply and retains retry identity',async()=>{
+ const fork={machine:{id:'m',project_id:'project',operation_id:'op',current_operation_id:'op'}};
+ const publication={publication:{id:'p',project_id:'project',snapshot_id:'s',operation_id:'op'}};
+ const cancel={publication:{id:'p',project_id:'project',operation_id:'original',cancel_operation_id:'cancel'}};
+ const tombstone={tombstone:{publication_id:'p',project_id:'project',operation_id:'delete'}};
+ const undo={tombstone:{...tombstone.tombstone,revoke_operation_id:'undo'}};
+ const abort={abort:{command:{machine_id:'m',restore_project_id:'project',operation_id:'restore'},abort:{abort_operation_id:'abort',spec:{restore:{operation_id:'restore',project_id:'project',identity:{machine_id:'m'}}}}}};
+ const deletion={operation:{action:'delete',snapshot_id:'s',operation_id:'op',command:{project_id:'project',action:'delete',snapshot_id:'s',operation_id:'op'}}};
+ for(const [action,path,good,bad] of [
+  ['abort','machines/m/publication-restore-abort',abort,{abort:{...abort.abort,command:{...abort.abort.command,machine_id:'foreign'}}}],
+  ['cancel','publications/p/cancel',cancel,{publication:{...cancel.publication,cancel_operation_id:'original'}}],
+  ['delete','publications/p/delete',tombstone,{tombstone:{...tombstone.tombstone,project_id:'foreign'}}],
+  ['delete-revoke','publications/p/delete-revoke',undo,tombstone],
+  ['restore','snapshots/s/restore',fork,{machine:{...fork.machine,project_id:'foreign'}}],
+  ['restore','publications/p/restore',fork,{machine:{...fork.machine,current_operation_id:'foreign'}}],
+  ['publish','snapshots/s/publications',publication,{publication:{...publication.publication,snapshot_id:'foreign'}}],
+  ['delete','snapshots/s/delete',deletion,{operation:{...deletion.operation,command:{...deletion.operation.command,operation_id:'foreign'}}}]
+ ]){
+  const a=app();await settle();a.run("projectID='project';canManage=true");
+  const reply=body=>({status:202,ok:true,json:async()=>body});
+  a.responses.push(reply(bad));
+  await a.run("beginRecovery('"+action+"','/v1/projects/project/"+path+"',{eligible:true})");
+  const first=a.calls.at(-1);
+  assert.equal(a.get('retry-recovery').hidden,false);
+  assert.doesNotMatch(a.get('recovery-message').textContent,/accepted|foreign/);
+  a.responses.push({status:429,ok:false,json:async()=>({error:'try_later'})});
+  await a.run('sendRecovery()');
+  assert.equal(a.get('retry-recovery').hidden,false);
+  a.responses.push(reply({...good,replayed:true}),reply({project_id:'project',snapshots:[],publications:[],restores:[]}));
+  await a.run('sendRecovery()');
+  assert.equal(a.calls.at(-2).path,first.path);
+  assert.equal(a.calls.at(-2).options.body,first.options.body);
+  assert.match(a.get('recovery-message').textContent,/Request accepted/);
+  assert.equal(a.run('recoveryRequest'),null);
+ }
+});
+
+test('machine polling drops manager recovery data and late replies across viewer demotion',async()=>{
+ for(const late of ['read','mutation','retry']){
+  const a=app();await settle();
+  const ok=value=>({status:200,ok:true,json:async()=>value});
+  const data={project_id:'project',snapshots:[{snapshot:{id:'s',project_id:'project'}}],publications:[],restores:[]};
+  const poll=async manage=>{
+   a.responses.push(ok({can_manage:manage,templates:[]}),ok({machines:[]}));
+   await a.run('refreshMachines()');
+  };
+  a.run("projectID='project';canManage=true");
+  a.responses.push(ok(data));
+  await a.run('refreshRecovery()');
+  assert.equal(a.get('recovery-list').children.length,1);
+  let release;
+  const pending=new Promise(resolve=>release=resolve);
+  const publish="beginRecovery('publish','/v1/projects/project/snapshots/s/publications',{eligible:true})";
+  if(late==='retry')a.responses.push({status:503,ok:false,json:async()=>({error:'unavailable'})});
+  else a.responses.push({status:late==='read'?200:202,ok:true,json:()=>pending});
+  const request=a.run(late==='read'?'refreshRecovery()':publish);
+  await settle();
+  if(late==='retry')assert.equal(a.get('retry-recovery').hidden,false);
+  await poll(false);
+  assert.equal(a.run('canManage'),false);
+  assert.equal(a.get('recovery-area').hidden,true);
+  assert.equal(a.get('recovery-list').children.length,0);
+  assert.equal(a.get('recovery-message').textContent,'');
+  assert.equal(a.get('retry-recovery').hidden,true);
+  assert.equal(a.get('project-select').disabled,false);
+  assert.equal(a.run('recoveryRequest'),null);
+  await poll(true);
+  assert.equal(a.get('recovery-area').hidden,false);
+  assert.equal(a.get('refresh-recovery').disabled,false);
+  const calls=a.calls.length;
+  release(late==='read'?data:{publication:{id:'pub',project_id:'project',snapshot_id:'s',operation_id:'publish'}});
+  await request;
+  assert.equal(a.calls.length,calls);
+  assert.equal(a.run('recoveryData'),null);
+  assert.equal(a.get('recovery-list').children.length,0);
+  assert.equal(a.get('recovery-message').textContent,'');
+  a.responses.push(ok(data));
+  await a.run('refreshRecovery()');
+  assert.equal(a.get('recovery-list').children.length,1);
+ }
+});
+
+test('cold recovery tracks the requested operation and preserves the key on incomplete replies',async()=>{
+ const ok=body=>({status:200,ok:true,json:async()=>body});
+ for(const [action,field] of [
+  ['checkpoint-cold-recover',''],
+  ['checkpoint-cold-dispose','disposal_command'],
+  ['checkpoint-cold-recover-uncertain','launch_recovery_command'],
+  ['checkpoint-cold-recover-contained','contained_recovery_command']
+ ]){
+  const a=app();await settle();
+  const machine=field?{id:'m',cold_pending:true,desired_state:'running',observed_state:'pending'}:
+   {id:'m',desired_state:'suspended',observed_state:'resume_refused'};
+  a.run("projectID='project';canManage=true;machines="+JSON.stringify([machine]));
+  const cold={identity:{operation_id:'boot'}};
+  const recovery={project_id:'project',machine_id:'m',checkpoint_id:'cp',operation_id:'boot',
+   command:{machine_id:'m',action:'machine.checkpoint.cold-recover',operation_id:'boot',checkpoint_cold_recovery:cold}};
+  const good=field?{...recovery,[field]:{operation_id:'cleanup',cold}}:recovery;
+  const op=field?'cleanup':'boot';
+  const invalid=[{}, {cold_recovery:{...good,project_id:'foreign'}},{cold_recovery:{...good,machine_id:'other'}},
+   {cold_recovery:{...good,command:{...good.command,operation_id:'other'}}},
+   {cold_recovery:good,machine:{id:'other'}}];
+  if(field)invalid.push({cold_recovery:recovery},{cold_recovery:{...good,[field]:{operation_id:'boot',cold}}},
+   {cold_recovery:{...good,[field]:{operation_id:'cleanup',cold:{identity:{operation_id:'other'}}}}});
+  let first;
+  for(const reply of invalid){
+   a.responses.push(ok(reply));
+   await a.run(first?'sendMachine()':"beginMachine('"+action+"','m')");
+   first??=a.calls.at(-1);
+   assert.equal(a.calls.at(-1).path,first.path);
+   assert.equal(a.calls.at(-1).options.body,first.options.body);
+   assert.equal(a.get('retry-machine').hidden,false,action);
+   assert.doesNotMatch(a.get('machine-operation').textContent,/accepted|foreign|other/);
+  }
+  // The machine may no longer be on the active page after admission.
+  a.responses.push(ok({cold_recovery:good,replayed:true}),ok({can_manage:true,templates:[]}),ok({machines:[]}),
+   {status:503,ok:false,json:async()=>({error:'unavailable'})});
+  await a.run('sendMachine()');
+  assert.equal(a.calls.at(-4).options.body,first.options.body);
+  assert.equal(a.calls.at(-1).path,'/v1/projects/project/operations/'+op);
+  assert.equal(a.run('selectedMachineID'),'m');
+  assert.equal(a.run('machineRequest'),null);
+  assert.match(a.get('machine-operation').textContent,/status has not been confirmed/);
+  assert.doesNotMatch(a.get('machine-operation').textContent,/pending|succeeded/);
+  a.responses.push(ok({can_manage:true,templates:[]}),ok({machines:[]}),ok({ID:op,ProjectID:'project',Status:'running'}));
+  await a.run('refreshMachines()');
+  assert.match(a.get('machine-operation').textContent,new RegExp(op+': running'));
+ }
+});
+
+test('recovery distinguishes counted failures, terminal import cleanup and publication retention',async()=>{
+ const a=app();await settle();
+ const view={snapshots:[],publications:[
+  {publication:{id:'a',state:'released'}},
+  {publication:{id:'b',state:'released'},retention:'collecting',remote_reserved_mib:17},
+  {publication:{id:'c',state:'released'},retention:'collected',remote_reserved_mib:0},
+ ],restores:[
+  {machine_id:'new',state:'pending'},
+  {machine_id:'retry',state:'pending',failure:{last_class:'timeout',terminal_failures:2,terminal:false,details:'private debug text'}},
+  {machine_id:'draining',state:'failed_releasing',staging_reserved_mib:32,reference_held:true,failure:{last_class:'store_missing',terminal_failures:5,terminal_class:'store_missing',terminal:true}},
+  {machine_id:'done',state:'failed',staging_reserved_mib:0,reference_held:false,failure:{last_class:'integrity_mismatch',terminal_failures:5,terminal_class:'integrity_mismatch',terminal:true}}
+ ]};
+ a.run("projectID='project';canManage=true;recoveryData="+JSON.stringify(view)+";renderRecovery()");
+ const [retained,collecting,collected,fresh,retry,draining,done]=a.get('recovery-list').children;
+ assert.deepEqual([retained,collecting,collected].map(r=>field(r,'Retention')),['Retained','collecting','collected']);
+ assert.equal(field(collecting,'Current remote reservation'),'17 MiB');
+ assert.equal(field(fresh,'Last import failure'),undefined);
+ assert.equal(field(retry,'Last import failure'),'timeout');
+ assert.equal(field(retry,'Failures counted toward automatic abort'),'2');
+ assert.equal(field(retry,'Terminal failure'),undefined);
+ assert.ok(retry.children[1].children.every(c=>!c.textContent.includes('private debug text')));
+ assert.deepEqual([draining,done].map(r=>[field(r,'State'),field(r,'Terminal failure'),field(r,'Current staging reservation'),field(r,'Reference held')]),[
+  ['failed_releasing','store_missing','32 MiB','Yes'],['failed','integrity_mismatch','0 MiB','No']
+ ]);
+});
+
+test('recovery holds actions until the post-admission read finishes',async()=>{
+ for(const outcome of ['updated','unavailable','project-changed','rejected']){
+  const a=app();await settle();
+  const data={project_id:'project',snapshots:[{snapshot:{id:'s',project_id:'project'},actions:{publish:{eligible:true}}}],publications:[],restores:[]};
+  a.run("projectID='project';canManage=true;recoveryData="+JSON.stringify(data)+";renderRecovery()");
+  const publish=()=>a.get('recovery-list').children[0].children.find(v=>v.textContent==='Publish');
+  assert.equal(publish().disabled,false);
+  let release;
+  const pending=new Promise(resolve=>release=resolve);
+  const notice=outcome==='rejected'?/Request rejected/:/Request accepted/;
+  const reply=outcome==='rejected'?{status:409,ok:false,json:async()=>({error:'conflict'})}:
+   {status:202,ok:true,json:async()=>({publication:{id:'p',project_id:'project',snapshot_id:'s',operation_id:'op'}})};
+  a.responses.push(reply,{status:outcome==='unavailable'?503:200,ok:outcome!=='unavailable',json:()=>pending});
+  const first=publish().listeners.click();await settle();
+  assert.match(a.get('recovery-message').textContent,notice);
+  assert.equal(publish().disabled,true);
+  assert.equal(a.get('refresh-recovery').disabled,true);
+  const calls=a.calls.length;
+  await publish().listeners.click();
+  assert.equal(a.calls.length,calls);
+  if(outcome==='project-changed')a.run("clearMachines();projectID='other'");
+  release(outcome==='unavailable'?{error:'temporarily_unavailable'}:{...data,snapshots:[]});
+  await first;
+  assert.equal(a.get('refresh-recovery').disabled,false);
+  assert.equal(a.get('project-select').disabled,false);
+  assert.equal(a.run('recoveryBusy'),false);
+  if(outcome==='project-changed')assert.equal(a.get('recovery-message').textContent,'');
+  else{
+   assert.match(a.get('recovery-message').textContent,notice);
+   assert.match(a.get('recovery-message').textContent,outcome==='unavailable'?/Recovery state unavailable/:/Observed/);
+  }
+ }
+});
+
+test('older recovery refresh cannot overwrite the exact retry after a lost reply',async()=>{
+ const a=app();await settle();a.run("projectID='project';canManage=true");
+ let release;
+ const pending=new Promise(resolve=>release=resolve);
+ a.responses.push({status:503,ok:false,json:()=>pending},{status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});
+ const older=a.run('refreshRecovery()');await settle();
+ await a.run("beginRecovery('publish','/v1/projects/project/snapshots/s/publications',{eligible:true})");
+ const first=a.calls.at(-1);
+ const notice=a.get('recovery-message').textContent;
+ assert.match(notice,/Retry preserves/);
+ release({error:'older_error'});await older;
+ assert.equal(a.get('recovery-message').textContent,notice);
+ assert.equal(a.get('retry-recovery').disabled,false);
+ a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});
+ await a.get('retry-recovery').listeners.click();
+ assert.equal(a.calls.at(-1).path,first.path);
+ assert.equal(a.calls.at(-1).options.body,first.options.body);
+});
+
+test('recovery distinguishes source snapshots and separately retained publications',async()=>{
+ const a=app();await settle();
+ const view={snapshots:[{snapshot:{id:'s',state:'deleted'}}],restores:[],publications:[
+  {publication:{id:'a',snapshot_id:'s',state:'released'},remote_reserved_mib:17},
+  {publication:{id:'b',state:'released'},retention:'collected'},
+ ]};
+ a.run("projectID='project';canManage=true;recoveryData="+JSON.stringify(view)+";renderRecovery()");
+ const [,retained,collected]=a.get('recovery-list').children;
+ assert.equal(field(retained,'Source snapshot'),'s');
+ assert.equal(field(retained,'Current remote reservation'),'17 MiB');
+ assert.equal(field(collected,'Source snapshot'),'Unavailable');
+});
+
+test('declining local deletion after the publication warning sends no request',async()=>{
+ const a=app();await settle();
+ const before=a.calls.length;
+ a.run("projectID='publications';canManage=true;window.confirm=text=>{window.promptText=text;return false;}");
+ a.run("beginRecovery('delete','/v1/projects/publications/snapshots/s/delete',{eligible:true})");
+ assert.match(a.run('window.promptText'),/Deleting a local snapshot leaves its publications and their remote reservations in place/);
+ a.run("beginRecovery('delete','/v1/projects/publications/publications/p/delete',{eligible:true})");
+ assert.match(a.run('window.promptText'),/Delete this publication\?.*after the grace period/);
+ assert.equal(a.calls.length,before);
+ assert.equal(a.run('recoveryRequest'),null);
+});
+
+test('snapshot source and captured disk sizes remain separate from current reservations',async()=>{
+ const a=app();await settle();
+ const manifest={root:{bytes:256},data:{bytes:512}};
+ const view={snapshots:[
+  {snapshot:{id:'s',source_machine_id:'source',state:'deleted',manifest},local_reserved_mib:0},
+  {snapshot:{id:'pending'},local_reserved_mib:128},
+  {snapshot:{id:'invalid',manifest},manifest_invalid:true},
+  {snapshot:{id:'partial',manifest:{root:{bytes:256}}}}
+ ],restores:[],publications:[]};
+ a.run("projectID='project';canManage=true;recoveryData="+JSON.stringify(view)+";renderRecovery()");
+ const [deleted,pending,invalid,partial]=a.get('recovery-list').children;
+ assert.equal(field(deleted,'Source machine'),'source');
+ assert.equal(field(deleted,'Captured disk sizes'),'Root 256 bytes, data 512 bytes');
+ assert.equal(field(deleted,'Current local reservation'),'0 MiB');
+ assert.equal(field(pending,'Current local reservation'),'128 MiB');
+ for(const item of [pending,invalid,partial])assert.equal(field(item,'Captured disk sizes'),'Unavailable');
 });

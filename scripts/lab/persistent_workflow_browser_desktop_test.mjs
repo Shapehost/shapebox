@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {createHash,randomBytes} from 'node:crypto';
-import {mkdtemp,realpath,chmod,writeFile,readFile,readdir,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,realpath,chmod,writeFile,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {loadBrowser} from './snapshot_recovery_browser.mjs';
@@ -52,7 +52,16 @@ test('failure error text is bounded and never carries a credential',()=>{
 
 async function privateDir(prefix){const dir=await realpath(await mkdtemp(join(tmpdir(),prefix)));await chmod(dir,0o700);return dir;}
 async function request(dir,f,phase='initial'){
- const q={phase,generation:1,project_id:f.project,foreign_project_id:f.foreign,machine_id:f.machine,receipt_id:hex(),marker:f.marker,origin:f.origin,ca_file:join(dir,'ca.pem'),file_sha256:sha(f.content),file_bytes:65536,file_name:'workflow-'+f.marker,data_path:'/data/workflow-'+f.marker,package:'hello',package_version:'2.10-3build1',profiles:Object.fromEntries(['operator','viewer','foreign'].map(r=>[r,{user_id:f.users[r],state_dir:'/private/'+r}])),required_checks:[...requiredChecks(phase)],receipt_path:join(dir,phase+'-receipt.json')};
+ const q={phase,generation:1,project_id:f.project,foreign_project_id:f.foreign,machine_id:f.machine,receipt_id:hex(),marker:f.marker,origin:f.origin,ca_file:join(dir,'ca.pem'),file_sha256:sha(f.content),file_bytes:65536,file_name:'workflow-'+f.marker,data_path:'/data/workflow-'+f.marker,package:'hello',package_version:'2.10-3build1',profiles:Object.fromEntries(['operator','viewer','foreign'].map(r=>[r,{user_id:f.users[r],state_dir:join(dir,r)}])),required_checks:[...requiredChecks(phase)],receipt_path:join(dir,phase+'-receipt.json')};
+ // The native cross-project checks authenticate independently of Chromium.
+ if(f.dir){
+  await writeFile(q.ca_file,await readFile(join(f.dir,'cert.pem')),{mode:0o600});
+  for(const [role,profile] of Object.entries(q.profiles)){
+   await mkdir(profile.state_dir,{mode:0o700});
+   const session={version:1,origin:q.origin,user_id:profile.user_id,cookie:role,expires_at:new Date(Date.now()+3600000).toISOString()};
+   await writeFile(join(profile.state_dir,'session.json'),JSON.stringify(session),{mode:0o600});
+  }
+ }
  const path=join(dir,phase+'.json');await writeFile(path,JSON.stringify(q),{mode:0o600});return {q,path};
 }
 async function fake(desktop){
@@ -69,9 +78,9 @@ async function fake(desktop){
 }
 // Test-only setup: the throwaway fixture certificate is accepted here, and only
 // here. Production setup() never passes context options (see the integration test).
-function adapterFor(timing=fast){
+function adapterFor(timing=fast,engine='chromium'){
  const adapter=new BrowserAdapter(undefined,admit,timing);
- adapter.setup=async function(q){const {chromium}=await loadBrowser();this.attach(await chromium.launch({headless:true}));for(const role of ['operator','viewer','foreign'])await this.openRole(q,role,role,{ignoreHTTPSErrors:true});};
+ adapter.setup=async function(q){const browsers=await loadBrowser();this.attach(await browsers[engine].launch({headless:true}));for(const role of ['operator','viewer','foreign'])await this.openRole(q,role,role,{ignoreHTTPSErrors:true});};
  return adapter;
 }
 async function untilStep(adapter,step,timeout=60000){const end=Date.now()+timeout;while(adapter.step!==step){assert(Date.now()<end,'step '+step+' not reached; at '+adapter.stage+'/'+adapter.step);await new Promise(done=>setTimeout(done,50));}}
@@ -266,3 +275,180 @@ test('a refused first attach (nothing of this run to release) is never retried',
  assert.match(String(r.error?.message),/refused with no earlier attachment to release \(not retried\)/);
  assert.deepEqual(attachLog(r),[['desktop_control',1,'refused']]);assert.equal(r.d.attach_refused,1);assert.deepEqual(r.checks,{});
 });
+
+// Opt in with both Playwright browsers installed. The fixture simulates the
+// guest Firefox process independently of the browser driving the dashboard.
+if(process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1')for(const engine of ['firefox','chromium']){
+ test(engine+' synthetic desktop lifecycle',{timeout:360000},async t=>{
+  const f=await fake({terminal_delay_ms:300,release_delay_ms:250});
+  const dir=await privateDir('desktop-run-');
+  const adapter=adapterFor({...fast,releaseSettleMs:600,attachRetryMs:1500},engine);
+  try{
+   const {q,path}=await request(dir,f);
+   for(const phase of ['initial','cold_restart','deleted']){
+    if(phase!=='initial'){
+     const action=phase==='cold_restart'?'stop':'delete',nonce=hex();
+     assert.deepEqual(await adapter.beforeLifecycle(action,nonce),{receipt_id:nonce,completed:true});
+     assert.deepEqual(await f.command(action),{ok:action});
+     if(action==='stop')assert.deepEqual(await f.command('start'),{ok:'start',generation:2});
+     Object.assign(q,{phase,generation:2,receipt_id:hex(),required_checks:[...requiredChecks(phase)],receipt_path:join(dir,phase+'-receipt.json')});
+     await writeFile(path,JSON.stringify(q),{mode:0o600});
+    }
+    try{assert.deepEqual(await adapter.phase(path,q.receipt_id),{receipt_id:q.receipt_id,completed:true});}
+    catch(error){
+     const record=await json(join(dir,phase+'-browser-failure.json')).catch(()=>null);
+     if(record)t.diagnostic([record.stage,record.step,record.error].join(' '));
+     throw error;
+    }
+    const checks=Object.fromEntries(q.required_checks.map(name=>[name,true]));
+    assert.deepEqual(await json(q.receipt_path),{phase,receipt_id:q.receipt_id,generation:q.generation,project_id:f.project,machine_id:f.machine,checks});
+    if(phase==='deleted')continue;
+    const evidence=await json(join(dir,phase+'-browser-evidence.json'));
+    assert.equal(adapter.browser.browserType().name(),engine);
+    assert.equal(evidence.browser_version,adapter.browser.version());
+    assert.equal(evidence.foreign_project_id,f.foreign);
+    assert.deepEqual(evidence.checks,checks);
+    assert.equal(evidence.screenshot_sha256,sha(await readFile(join(dir,phase+'-browser.png'))));
+    t.diagnostic(engine+' '+evidence.browser_version+' '+phase+' checks '+q.required_checks.length);
+   }
+   assert.equal(adapter.browser,null);
+   assert.equal((await f.command('stats')).transfers,6);
+   const d=await f.desktop();
+   assert.equal(d.markers,2);assert.equal(d.max_live_attachments,1);assert.equal(d.lost_keys,0);
+  }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
+ });
+}
+
+// Exercise the actual xterm input path. Chromium can drive the browser's IME
+// via CDP. Firefox gets a synthetic DOM event sequence for the same edits.
+for(const engine of process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1'?['chromium','firefox']:['chromium']){
+ test(engine+' terminal composition commits only final UTF-8 once',{timeout:60000},async t=>{
+  const f=await fake({}),dir=await privateDir('terminal-composition-'),adapter=adapterFor(fast,engine);
+  try{
+   const {q}=await request(dir,f);await adapter.setup(q);
+   const page=adapter.pages.operator;await adapter.select(page,q);await adapter.terminal(page,q);
+   const input=page.locator('#terminal-screen .xterm-helper-textarea');
+   await input.focus();
+   await input.evaluate(el=>{
+    window.compositions=[];
+    for(const name of ['compositionstart','compositionupdate','compositionend'])
+     el.addEventListener(name,e=>window.compositions.push({name,data:e.data,trusted:e.isTrusted}));
+   });
+   const cdp=engine==='chromium'?await page.context().newCDPSession(page):null;
+   const update=async(text,first=false)=>{
+    if(cdp)return cdp.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
+    await input.evaluate((el,{text,first})=>{
+     if(first){
+      window.compositionBase=el.value;
+      el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:''}));
+     }
+     el.dispatchEvent(new CompositionEvent('compositionupdate',{bubbles:true,data:text}));
+     el.value=window.compositionBase+text;
+     el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertCompositionText',data:text,isComposing:true}));
+    },{text,first});
+   };
+   const end=async text=>{
+    if(cdp)return text?cdp.send('Input.insertText',{text}):update('');
+    await update(text);
+    await input.evaluate((el,data)=>el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data})),text);
+   };
+   // Wait for two independent TTY reads so a queued mutation has a chance
+   // to reach the peer. Neither the helper textarea nor local echo is proof.
+   const check=async expected=>{
+    const target=(await f.command('stats')).terminalReads+2,until=Date.now()+5000;
+    while((await f.command('stats')).terminalReads<target){
+     assert(Date.now()<until,'terminal polling stopped');await page.waitForTimeout(20);
+    }
+    const bytes=Buffer.from(expected);
+    assert.deepEqual(await f.command('terminal-input'),[{length:bytes.length,sha256:sha(bytes)}]);
+   };
+   await update('に',true);await update('にほん');await check('');
+   await end('日本');await check('日本');
+   await update('と',true);await update('とう');await check('日本');
+   await end('');await check('日本');
+   await update('か',true);await end('家');await check('日本家');
+   await page.keyboard.press('x');await check('日本家x');
+   await page.waitForFunction(()=>document.querySelector('#terminal-screen .xterm-rows')?.textContent.includes('日本家x'));
+   const events=await page.evaluate(()=>window.compositions);
+   assert.deepEqual(events.filter(e=>e.name==='compositionend').map(e=>e.data),['日本','','家']);
+   assert.equal(events.filter(e=>e.name==='compositionstart').length,3);
+   const updates=events.filter(e=>e.name==='compositionupdate');
+   for(const candidate of ['に','にほん','と','とう','か'])assert(updates.some(e=>e.data===candidate));
+   // Chromium 151 reports untrusted compositionend even for CDP. Check
+   // how composition started and changed independently of its outcome.
+   assert(events.filter(e=>e.name!=='compositionend').every(e=>e.trusted===!!cdp));
+   assert.equal(adapter.failures,0);
+   t.diagnostic(engine+' '+adapter.browser.version()+' composition events '+events.length+', trusted '+events.filter(e=>e.trusted).length);
+  }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
+ });
+}
+
+// Exercise the dashboard's seven-second timer, without the workflow adapter's
+// explicit reconnect. Browser processes are independent so the first can exit
+// while the viewer is still alive and waiting for the machine-wide slot.
+for(const engine of process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1'?['chromium','firefox']:['chromium']){
+ test(engine+' desktop busy retry after browser teardown',{timeout:90000},async t=>{
+  const f=await fake({typed_busy:true,release_delay_ms:250});
+  const dir=await privateDir('desktop-retry-');
+  const owner=adapterFor(fast,engine),viewer=adapterFor(fast,engine);
+  try{
+   const {q}=await request(dir,f);
+   await owner.setup(q);
+   const control=owner.pages.operator;
+   await owner.select(control,q);
+   await owner.connectDesktop(control,q,'control');
+   await viewer.setup(q);
+   const page=viewer.pages.viewer;
+   await viewer.select(page,q);
+   const tickets=[];
+   let busyErrors=0;
+   page.on('console',message=>{
+    if(message.type()==='error'&&message.text()==='Failed when connecting: Connection closed (code: 4409, reason: attachment_busy)')busyErrors++;
+   });
+   page.on('request',request=>{
+    if(request.method()==='POST'&&request.url().endsWith('/tickets'))tickets.push(request.url());
+   });
+   const status=page.locator('#desktop-status');
+   for(let attempt=0;attempt<2;attempt++){
+    await viewer.row(page,q).getByRole('button',{name:'View desktop',exact:true}).click();
+    await page.locator('#desktop-connect').click();
+    await status.filter({hasText:'Retrying once in 7 seconds'}).waitFor();
+    assert.equal(tickets.length,attempt+1);
+    assert.deepEqual(await f.command('attachments'),{live:1,streams:1});
+    if(attempt===0)await page.locator('#desktop-dismiss').click();
+   }
+   assert.notEqual(tickets[0],tickets[1],'a dismissed desktop must not be reused');
+   await owner.close();
+   assert.equal(owner.browser,null);
+   await status.filter({hasText:'Connected in view-only mode.'}).waitFor();
+   await page.locator('#desktop-screen canvas').waitFor();
+   await page.waitForFunction(()=>window.__workflowSockets.at(-1)?.messages>=5);
+   const sockets=await page.evaluate(()=>window.__workflowSockets.map(s=>({
+    code:s.closeCode??null,opened:s.opened,closed:s.closed,openedAt:s.openedAt,closedAt:s.closedAt,
+   })));
+   assert.deepEqual(sockets.map(s=>[s.code,s.opened,s.closed]),[[4409,true,true],[4409,true,true],[null,true,false]]);
+   assert(sockets[2].openedAt-sockets[1].closedAt>=6900,'desktop retry fired too early');
+   assert.deepEqual(tickets,[tickets[0],tickets[1],tickets[1]],'only the current panel can retry');
+   assert.deepEqual(await f.command('attachments'),{live:1,streams:1});
+   await page.locator('#desktop-close').click();
+   await viewer.closedSocket(page,2);
+   await status.filter({hasText:'Desktop access closed'}).waitFor();
+   // The socket may close before the gateway finishes releasing its slot.
+   const deadline=Date.now()+3000;
+   let remaining=await f.command('attachments');
+   while(remaining.live&&Date.now()<deadline){
+    await new Promise(resolve=>setTimeout(resolve,50));
+    remaining=await f.command('attachments');
+   }
+   assert.deepEqual(remaining,{live:0,streams:0});
+   const d=await f.desktop();
+   assert.equal(d.attach_refused,2);
+   assert.equal(d.max_live_attachments,1);
+   assert.equal(d.ticket_quota_refused+d.session_quota_refused,0);
+   assert.equal(owner.crashes+viewer.crashes,0);
+   assert.equal(busyErrors,2,'expected one noVNC refusal per busy socket');
+   assert.equal(owner.failures+viewer.failures,busyErrors,'unexpected dashboard error');
+   t.diagnostic(engine+' '+viewer.browser.version()+' retry delay '+(sockets[2].openedAt-sockets[1].closedAt)+' ms');
+  }finally{await owner.close();await viewer.close();await f.close();await rm(dir,{recursive:true});}
+ });
+}

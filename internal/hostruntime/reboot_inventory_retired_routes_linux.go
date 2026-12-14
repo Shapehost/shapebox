@@ -68,6 +68,10 @@ func (s *recoveryInventorySnapshot) consumeRetiredRoutes(claims map[string]Recov
 		if route.OperationID != id || route.Owner != owner || route.Version != 1 || route.ProfileSHA256 != baseProfile {
 			return inventoryFailure("retired route identity")
 		}
+		// K8 applies from the first retired copy, even while the live twin remains.
+		if route.NetworkMode == "restricted_ipv4_egress" && s.networkRecordsNamed(id) {
+			return inventoryFailure("retired route has pool records")
+		}
 		if twin, ok := live[id]; ok {
 			// T1: the live route stays the Route node.
 			twinFile := s.files["fleet/"+id+".json"]
@@ -81,9 +85,6 @@ func (s *recoveryInventorySnapshot) consumeRetiredRoutes(claims map[string]Recov
 			continue
 		}
 		// T2: the copy is the Route node.
-		if route.NetworkMode == "restricted_ipv4_egress" && s.networkRecordsNamed(id) {
-			return inventoryFailure("retired route has pool records")
-		}
 		if err := s.consume(name, "fleet", owner, nil); err != nil {
 			return err
 		}

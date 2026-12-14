@@ -111,7 +111,7 @@ func (s *Store) RepairOrdinaryResumeCleanup(ctx context.Context, actor, project,
 		if e != nil {
 			return zero, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, false, err
@@ -197,7 +197,7 @@ func (s *Store) RepairOrdinaryResumeCleanup(ctx context.Context, actor, project,
 	if err = observationEvent(ctx, tx, repairID, "operation.requested", 0, body); err != nil {
 		return zero, false, err
 	}
-	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-cleanup-repair", project, machine, repairID))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-cleanup-repair", project, machine, repairID)))
 }
 
 func ordinaryCleanupRepairNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, repairID string) (OrdinaryCleanupRepairOperation, OrdinaryResumeCleanupOperation, CheckpointOperation, error) {
@@ -244,7 +244,10 @@ func (s *Store) NextOrdinaryCleanupRepair(ctx context.Context, leaf *x509.Certif
 	if r.Command.SHA256() != hash {
 		return zero, ErrConflict
 	}
-	return r, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return zero, err
+	}
+	return r, nil
 }
 func (s *Store) PrepareOrdinaryCleanupRepair(ctx context.Context, leaf *x509.Certificate, repairID, hash string) (hostruntime.OrdinaryResumeCleanupPreparationRequest, executiongrant.Grant, error) {
 	var q hostruntime.OrdinaryResumeCleanupPreparationRequest
@@ -277,23 +280,26 @@ func (s *Store) PrepareOrdinaryCleanupRepair(ctx context.Context, leaf *x509.Cer
 	}
 	now = now.UTC()
 	if len(raw) > 0 && (json.Unmarshal(raw, &q) != nil || !q.Valid() || q.Command.SHA256() != hash || q.Repair != r.Repair) {
-		return q, g, ErrConflict
+		return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 	}
 	if !q.ValidAt(now) {
 		q = hostruntime.OrdinaryResumeCleanupPreparationRequest{Version: 1, Command: d.Command, Repair: r.Repair, IssuedAt: now, ExpiresAt: now.Add(5 * time.Minute)}
 		if !q.Valid() {
-			return q, g, ErrConflict
+			return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 		}
 		body, _ := json.Marshal(q)
 		if _, err = tx.ExecContext(ctx, `UPDATE checkpoint_ordinary_cleanup_repairs SET preparation_request=$2 WHERE repair_id=$1`, repairID, string(body)); err != nil {
-			return q, g, err
+			return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, err
 		}
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeCleanupPrepareScope, q.SHA256(), cp.NodeID, d.Command.Disposal.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256, r.Repair.OperationID, now, q.ExpiresAt)
 	if err != nil {
-		return q, g, err
+		return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, err
 	}
-	return q, g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, g, nil
 }
 func (s *Store) AuthorizeOrdinaryCleanupRepair(ctx context.Context, leaf *x509.Certificate, input hostruntime.OrdinaryResumeCleanupExecution) (executiongrant.Grant, error) {
 	var g executiongrant.Grant
@@ -332,9 +338,15 @@ func (s *Store) AuthorizeOrdinaryCleanupRepair(ctx context.Context, leaf *x509.C
 	if json.Unmarshal(raw, &q) != nil || !q.ValidAt(now) || q.Command.SHA256() != d.Command.SHA256() || q.Repair != r.Repair || p.RequestSHA256 != q.SHA256() || p.PreparedAt.Before(q.IssuedAt) || p.PreparedAt.After(now.Add(5*time.Second)) || !p.ExpiresAt.After(now) || p.ExpiresAt.After(q.ExpiresAt) {
 		return g, ErrConflict
 	}
-	var count int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_ordinary_cleanup_grants WHERE operation_id=$1`, d.Command.OperationID).Scan(&count); err != nil {
+	count, live, err := s.ordinaryCleanupGrant(ctx, tx, input, cp.NodeID, cp.ResumeCommand.NodeGeneration, r.Repair.OperationID, now)
+	if err != nil {
 		return g, err
+	}
+	if live != nil {
+		if err = tx.Commit(); err != nil {
+			return g, err
+		}
+		return *live, nil
 	}
 	if count >= 16 {
 		return g, ErrConflict
@@ -345,14 +357,17 @@ func (s *Store) AuthorizeOrdinaryCleanupRepair(ctx context.Context, leaf *x509.C
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeCleanupScope, input.SHA256(), cp.NodeID, cp.ResumeCommand.NodeGeneration, r.Repair.OperationID, now, until)
 	if err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
 	body, _ := json.Marshal(input)
 	gbody, _ := json.Marshal(g)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO checkpoint_ordinary_cleanup_grants(operation_id,sequence,execution_sha256,request,execution,grant_body) VALUES($1,$2,$3,$4,$5,$6)`, d.Command.OperationID, count+1, input.SHA256(), string(raw), string(body), string(gbody)); err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
-	return g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return g, nil
 }
 
 // Completion records repair outcomes without rewriting any issued intent. A

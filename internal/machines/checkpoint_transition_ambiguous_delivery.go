@@ -75,7 +75,10 @@ func (s *Store) prepareTransitionAmbiguous(ctx context.Context, leaf *x509.Certi
 	if err != nil {
 		return q, grant, err
 	}
-	return q, grant, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.TransitionAmbiguousPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, grant, nil
 }
 
 // The ledger never refreshes an existing execution's expiry. Every runtime scope
@@ -121,7 +124,10 @@ func (s *Store) authorizeTransitionAmbiguous(ctx context.Context, leaf *x509.Cer
 	if err != nil {
 		return grant, err
 	}
-	return grant, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return grant, nil
 }
 
 func (s *Store) completeTransitionAmbiguous(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionAmbiguousResult) (TransitionAmbiguousOperation, bool, error) {
@@ -145,7 +151,7 @@ func (s *Store) completeTransitionAmbiguous(ctx context.Context, leaf *x509.Cert
 		if !sameCheckpointJSON(op.Result, input) {
 			return zero, false, ErrConflict
 		}
-		return op, true, tx.Commit()
+		return confirmedRelease(op, true, tx.Commit())
 	}
 	// A completed physical observation remains reportable after issuer revocation.
 	// Only exact issued execution and current attempt are consumed here.
@@ -215,5 +221,5 @@ func (s *Store) completeTransitionAmbiguous(ctx context.Context, leaf *x509.Cert
 		}
 	}
 	op.Result = &input
-	return op, false, tx.Commit()
+	return confirmedRelease(op, false, tx.Commit())
 }

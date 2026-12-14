@@ -1,6 +1,9 @@
 # Resume retirement refusal settlement (CKP-103)
 
-Status: implemented in source. It has been run in unit, Linux helper and lab-host PostgreSQL tests. It has no installed evidence yet.
+The original settlement has unit, Linux helper and lab-host PostgreSQL
+coverage. The [S6 decision](decisions-brief.md#storage-and-retention)
+adds one refusal reason for a missing provenance match. Neither the
+original settlement nor this extension has installed acceptance evidence.
 
 ## Problem
 
@@ -10,7 +13,7 @@ Status: implemented in source. It has been run in unit, Linux helper and lab-hos
 - the command's historical helper and provenance digests against its configured retirement policy;
 - the machine's manager session against the retained exited source session.
 
-If that comparison fails permanently, nothing settles the retirement:
+Without a typed outcome, a permanent mismatch leaves the retirement unsettled.
 
 - A second retirement is refused.
 - Checkpoint collect, reboot retirement and reboot collection all refuse.
@@ -20,7 +23,10 @@ Before this change, the only exit was the installation-wide r4 abandon teardown.
 
 ## Settlement
 
-The settlement is a **refusal**, not a cancel or a new destructive action. When the helper refuses a command before any retirement history of the attempt exists, it publishes a durable refusal receipt. With that receipt, the control plane settles the retirement back to `resuming`.
+A helper can publish a durable **refusal** before any retirement history
+of the attempt exists. The control plane can settle the retirement back
+to `resuming` only if no execution row exists and the receipt meets the
+[settlement checks](#control-plane).
 
 The checkpoint then looks exactly as it did before admission:
 
@@ -29,7 +35,7 @@ The checkpoint then looks exactly as it did before admission:
 - the same machine and checkpoint reservations;
 - no released compute.
 
-A corrected retirement of the same attempt can then be admitted. It completes on the existing path.
+A corrected retirement of the same attempt can then be admitted within the refusal limit. It must pass all preparation and execution checks.
 
 The settlement releases nothing. In particular, it never releases a copy that a retirement intent might reference. Once such an intent may exist, the completion path is the only exit.
 
@@ -40,6 +46,7 @@ The helper decides a refusal under the manager lock and the checkpoint abort loc
 | Reason | Condition |
 |---|---|
 | `historical_policy_mismatch` | A configured and audited policy names other historical helper or provenance digests than the command. A missing or unaudited policy is not typed. |
+| `historical_provenance_not_found` | Under policy version 2, the helper verifies a nonempty protected capture history and finds no capture matching the supplied provenance digest (R2a). |
 | `expected_ownership_mismatch` | The store ownership record is readable and differs from `ExpectedOwnership`. This is `checkpoint.ErrOwnershipMismatch`, which still matches `ErrConflict`. A missing or unreadable record is not typed. |
 | `active_session` | The manager holds a live session other than the retained exited source session of this checkpoint. This is the W3c shape before #555. |
 
@@ -55,6 +62,28 @@ The refusal is written only when none of the following exist for the attempt:
 - the disposal intent.
 
 Every existing parent directory must be a trusted directory. If any of these exist, the original error is returned and no refusal is written.
+
+### Provenance no-match under policy version 2
+
+Only a verified negative result in [current provenance preparation](../internal/hostruntime/checkpoint_resume_retirement_current_linux.go)
+qualifies. The bounded directory must contain complete capture and
+acceptance pairs. The helper validates the protected capture data and
+the issuer and node bindings of each acceptance. It requires a successful
+directory sync and stable directory identity and change time.
+
+An empty or unreadable directory, orphan record, malformed entry,
+invalid acceptance or failed durability check cannot establish a no-match.
+A generic `ErrNotFound` is insufficient. A matching capture that fails
+the helper, generation, compatibility or time checks cannot produce this
+reason either. The existing [no-history gate](../internal/hostruntime/checkpoint_resume_retirement_refusal_linux.go)
+still applies.
+
+A missing match can reflect either a wrong command digest or a lost
+capture pair. Check independent qualification evidence before admitting
+a new retirement. Use the correct digest only if the matching capture
+and acceptance are retained. If the required evidence is gone, preserve
+the journals and escalate. Repeating guesses consumes the refusal budget
+and cannot reconstruct a capture.
 
 ### Durable receipt
 
@@ -127,7 +156,7 @@ Upgrade changes no existing row. The current view (`checkpointColumns`), the mac
 
 ## Compatibility
 
-Every addition is optional:
+The original #674 compatibility matrix describes pairings with REV_S3.
 
 | Pairing | Behaviour |
 |---|---|
@@ -136,7 +165,26 @@ Every addition is optional:
 | This node, REV_S3 control plane | The refuse route is unrouted (`403 invalid_origin`). The journaled refusal is retried every pass without blocking other work. |
 | REV_S3 node, this control plane | The node never posts a refusal. |
 
-An older control plane cannot start against the upgraded database.
+A control plane predating migration `0075` cannot start against that
+upgraded database. The Q8 reason adds no further migration. Policy
+version 2 still uses a version 1 command and a version 1 refusal.
+The [reason validator](../internal/hostruntime/checkpoint_resume_retirement_refusal.go)
+is shared across components.
+
+**Rollout for Q8.** Verify support in the control plane, node, helper and
+reboot inventory reader before relying on this reason. A helper without
+Q8 leaves a missing match untyped. A node without Q8 rejects an unknown
+reason in the response or lookup. A control plane with migration `0075`
+but without Q8 rejects the settlement even though the schema is compatible.
+Preserve the journaled refusal for replay on compatible components.
+
+Before rollback, account for [node journals](../internal/nodeclient/checkpoint_resume_retirement.go),
+[helper tombstones](../internal/hostruntime/checkpoint_resume_retirement_refusal_linux.go)
+and [reboot inventory](../internal/hostruntime/reboot_inventory_resume_retirement_linux.go).
+Older readers can reject the new reason even after settlement. Never
+remove or rewrite these records to force a downgrade. Replacing a running
+helper can itself break the historical executable identity required by
+policy version 2. A rollout cannot guarantee recovery of an existing claim.
 
 ## Remainder (CKP-103 partial)
 
@@ -144,8 +192,8 @@ An older control plane cannot start against the upgraded database.
 
   The tombstone makes this case permanent. Before this change, such a retirement could still complete if the refusing condition went away: the operator restores the policy, or the helper restart drops a stray session. Now the helper's refusal tombstone refuses every later preparation of that command, so only the r4 teardown is left. Reaching this case needs execution authority to be granted, the execution not to run inside that preparation session, and a typed mismatch to appear before the next preparation. The review of #674 judged this rare and fail-closed, and recorded it here.
 
-  Helper locking would make a refusal safe here too: a refusal holds the manager lock that every session holds, and a tombstoned command cannot get a new session. Allowing it, however, means trusting helper lock discipline over the control plane's own "never granted" fact, so it is left to a decision.
-- **Permanent preparation failures that are not typed.** These include a missing or unaudited policy, a mismatch of the version 2 provenance capture, a compatibility change, and network residue. They still need the r4 teardown.
+  Helper locking would make a refusal safe here too: a refusal holds the manager lock that every session holds, and a tombstoned command cannot get a new session. The owner retained the control plane’s own never-granted requirement in S6.
+- **Permanent preparation failures that are not typed.** These include a missing or unaudited policy, incomplete version 2 evidence, a matched capture with incompatible bindings, a compatibility change, and network residue. They still need the r4 teardown.
 - **Destructive abandon.** Releasing a claimed attempt's copy without a helper receipt would need a new destructive operator action. That is deliberately not implemented; see below.
 
 ### For the human: destructive abandon (not implemented)
@@ -154,6 +202,7 @@ The register's alternative was a typed abandon that releases the claimed attempt
 
 Releasing the copy safely also needs a disposal of the staged `persistent-disks/<attempt>` tree. Without one, the budget would no longer match bytes on disk. That is new destructive helper work: deleting copies that have no retirement plan. This change stops at the refusal, which releases nothing.
 
-A design decision is needed on whether to add an abandon disposal of an unretired staged tree, and under which proof.
-
-The [abandon design](design/checkpoint-resume-retirement-abandon.md) (Proposed, with owner questions) splits the remainder into classes. It finds that typing more failures gives most of them no exit. A refusal settles back to `resuming`, and every retirement of the same attempt hits the same failure again. That failure comes from the helper's configuration or build (an unaudited policy; under version 2, a helper replaced since the claim), or from the immutable resume command (a compatibility change, which includes a host reboot; network residue of the attempt). The one exception is a wrong provenance digest in a version 2 command, which a corrected retirement can fix. So the real question is whether to have a destructive abandon at all.
+The [owner decision](decisions-brief.md#storage-and-retention) retains
+teardown as the only destructive exit for beta. The [abandon design](design/checkpoint-resume-retirement-abandon.md)
+proposes a separately fenced operation before GA. It still needs
+implementation and review. A refusal grants no teardown authority.

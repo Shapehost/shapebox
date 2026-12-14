@@ -284,3 +284,34 @@ test("refused publish is terminal and names the existing file", async () => {
   await new Promise((r) => setTimeout(r));
   assert.equal(h.calls.filter((c) => c[0] === "download").length, 2);
 });
+
+test("terminal transfers cannot re-enter recovery after the controller drops them", async () => {
+  for (const phase of ["complete", "released", "committed", "canceled", "target_exists"]) {
+    const h = harness();
+    h.ui.changed({ phase, transferId: "original" });
+    assert.equal(h.el("file-transfer-status-check").disabled, true, phase);
+    assert.equal(h.el("file-transfer-id").textContent, "Transfer original");
+    for (const action of ["status-check", "cancel", "retry"])
+      h.el("file-transfer-" + action).listeners.click();
+    assert.deepEqual(h.calls, []);
+    h.el("file-transfer-name").value = "next.txt";
+    await h.ui.start("get");
+    assert.equal(h.calls[0][0], "download");
+  }
+});
+
+test("recovery buttons stay locked during status, retry and release requests", () => {
+  for (const phase of ["checking", "preparing", "canceling"]) {
+    const h = harness();
+    h.ui.changed({ phase, transferId: "original" });
+    for (const action of ["status-check", "retry", "upload", "download"]) {
+      const button = h.el("file-transfer-" + action);
+      assert.equal(button.disabled, true, phase + " " + action);
+      button.listeners.click();
+    }
+    const cancel = h.el("file-transfer-cancel");
+    assert.equal(cancel.disabled, phase === "canceling");
+    if (cancel.disabled) cancel.listeners.click();
+    assert.deepEqual(h.calls, []);
+  }
+});

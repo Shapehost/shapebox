@@ -81,27 +81,30 @@ func (s *Store) CheckpointRecoveryProbe(ctx context.Context, leaf *x509.Certific
 	if r.RecoveryProbe != nil && r.RecoveryProbe.ValidAt(now) {
 		probe = *r.RecoveryProbe
 		if !sameCheckpointJSON(probe.Resume, r.ResumeReceipt) {
-			return probe, grant, ErrConflict
+			return hostruntime.CheckpointRecoveryProbe{}, executiongrant.Grant{}, ErrConflict
 		}
 	} else {
 		challenge, e := id()
 		if e != nil {
-			return probe, grant, e
+			return hostruntime.CheckpointRecoveryProbe{}, executiongrant.Grant{}, e
 		}
 		probe = hostruntime.CheckpointRecoveryProbe{Version: 1, ChallengeID: challenge, Resume: *r.ResumeReceipt, IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
 		if !probe.Valid() {
-			return probe, grant, ErrConflict
+			return hostruntime.CheckpointRecoveryProbe{}, executiongrant.Grant{}, ErrConflict
 		}
 		raw, _ := json.Marshal(probe)
 		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET recovery_probe=$2 WHERE id=$1`, checkpointID, string(raw)); e != nil {
-			return probe, grant, e
+			return hostruntime.CheckpointRecoveryProbe{}, executiongrant.Grant{}, e
 		}
 	}
 	grant, e = s.signer.SignCheckpoint(executiongrant.CheckpointRecoveryProbeScope, probe.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, operation, now, probe.ExpiresAt)
 	if e != nil {
-		return probe, grant, e
+		return hostruntime.CheckpointRecoveryProbe{}, executiongrant.Grant{}, e
 	}
-	return probe, grant, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return hostruntime.CheckpointRecoveryProbe{}, executiongrant.Grant{}, e
+	}
+	return probe, grant, nil
 }
 
 // ObserveCheckpointRecovery preserves desired intent and every reservation. A
@@ -124,7 +127,7 @@ func (s *Store) ObserveCheckpointRecovery(ctx context.Context, leaf *x509.Certif
 		if !sameCheckpointJSON(*r.RecoveryObservation, input) {
 			return zero, false, ErrConflict
 		}
-		return *r.RecoveryObservation, true, tx.Commit()
+		return confirmedRelease(*r.RecoveryObservation, true, tx.Commit())
 	}
 	m, e := checkpointRecoveryCurrent(ctx, tx, r)
 	if e != nil {
@@ -151,5 +154,5 @@ func (s *Store) ObserveCheckpointRecovery(ctx context.Context, leaf *x509.Certif
 	if e = observationEvent(ctx, tx, m.CurrentOperationID, "machine.runtime_observed", m.ObservedRevision+1, raw); e != nil {
 		return zero, false, e
 	}
-	return input, false, tx.Commit()
+	return confirmedRelease(input, false, tx.Commit())
 }

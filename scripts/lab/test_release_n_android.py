@@ -193,7 +193,7 @@ class Specs(unittest.TestCase):
                               args['linux_node'], args['linux_project'], args.get('standalone', False), nodes)
 
     def test_artifacts_follow_go_field_order_and_pins(self):
-        tags = go_struct_tags('internal/hostruntime/artifacts.go', 'RuntimeArtifacts')
+        tags = go_struct_tags('internal/runtimeartifacts/artifacts.go', 'RuntimeArtifacts')
         with pinned():
             a = ra.expected_artifacts()
             self.assertEqual(list(a), [t for t in tags if t != 'initrd'])

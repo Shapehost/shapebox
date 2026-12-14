@@ -22,7 +22,7 @@ Add `node_ca_cert_file` and `node_ca_key_file` absolute paths to the existing co
 
 The protected-output operator command `shapebox user enrollment-ticket --pool POOL --request NAME --output /ABSOLUTE/PRIVATE-TICKETS/node.ticket` now exposes issuance through the normal authenticated API; include the connection and state flags described in the [persistent Linux workflow](runbooks/linux-user-workflow.md). It writes the raw ticket only to an exclusive mode-0600 file and prints safe metadata.
 
-An authenticated platform administrator issues a ticket with `POST /v1/node-enrollments`, exact configured Origin and session CSRF header. The JSON body is `{"pool":"lab","key":"unique-operation-key","ttl_seconds":600}`. Only the first successful response contains the raw ticket; store it directly in an owner-only agent ticket file without logging it. Replay returns metadata only. If the first response is lost, a new issuance key is needed; the previous ticket remains live until expiry because cancellation is not implemented. TTL is one minute to one hour.
+An authenticated platform administrator issues a ticket with `POST /v1/node-enrollments`, exact configured Origin and session CSRF header. The JSON body is `{"pool":"lab","key":"unique-operation-key","ttl_seconds":600}`. Only the first successful response contains the raw ticket; store it directly in an owner-only agent ticket file without logging it. Replay returns metadata only. If the first issuance response is lost, replay the issuance request to identify the ticket. [Cancel the unredeemed ticket](operator/nodes.md#cancelling-a-ticket) before issuing a replacement with a new request key. TTL is one minute to one hour.
 
 Agent configuration uses absolute protected paths:
 
@@ -46,6 +46,15 @@ Provision the public trust files through a trusted path before enrollment. `serv
 ```
 
 The agent creates its own key/CSR, verifies pinned trust, and persists identity/sequence. Same-CSR redemption retry returns the exact issued certificate and node while active/unexpired; another CSR conflicts. Ticket expiry does not erase an already-consumed matching receipt, but certificate expiry/revocation disables replay. The issuer assigns the node identity instead of trusting requested CSR SANs.
+
+If ticket redemption succeeded but the reply or local save failed, preserve
+the state directory and original bootstrap input. Check local storage before
+restarting the agent with the same configuration. A failed file sync leaves
+the original CSR in place. A failed directory sync can leave the issued
+identity visible after rename. The agent checks the saved identity on
+restart or retries with the original CSR if still unenrolled. Reconcile
+a refusal with the administrator before changing tickets or identity.
+See the [local recovery cases](reports/s12-enrollment-local-save-2026-12-14.md).
 
 Administrators read `GET /v1/nodes` and revoke with `POST /v1/nodes/{id}/revoke` under the same Origin/CSRF boundary. Heartbeats require mTLS and current database certificate identity; revocation rejects subsequent updates. Capabilities are bounded untrusted observations and cannot self-promote Ready. `GET /v1/nodes` without a query returns at most 1,000 records and is unavailable above that; `GET /v1/nodes?limit=N&after=ID` pages any inventory size ([operator nodes](operator/nodes.md#inventory)). An unredeemed ticket can be cancelled with `POST /v1/node-enrollments/{id}/cancel` ([cancelling a ticket](operator/nodes.md#cancelling-a-ticket)).
 

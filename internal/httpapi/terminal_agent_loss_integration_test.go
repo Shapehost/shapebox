@@ -116,6 +116,10 @@ func TestTerminalOldSessionDeniedAfterAgentLossWithTypedReason(t *testing.T) {
 	expectStale(old, terminalFrame{Op: "input", Sequence: 3, Data: []byte("echo adopted\r")})
 	expectStale(old, terminalFrame{Op: "read", MaxBytes: 1024})
 	expectStale(old, terminalFrame{Op: "resize", Sequence: 3, Rows: 40, Cols: 120})
+	// A rejected close does not prove the shell ended or release the
+	// attachment. A later read still receives the guest's refusal.
+	expectStale(old, terminalFrame{Op: "close"})
+	expectStale(old, terminalFrame{Op: "read", MaxBytes: 1024})
 	old.Close(websocket.StatusNormalClosure, "")
 
 	// Reattach the same terminal with a fresh ticket. The previous attachment is

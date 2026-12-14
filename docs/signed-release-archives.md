@@ -1,12 +1,12 @@
 # Signed release archives and trust bootstrap
 
-Status: bounded signed-archive/bootstrap and fresh service installation accepted; see the [validation report](reports/m1-signed-release-archives-2026-11-14.md). This is not Ready/KVM runtime qualification. Container/Compose delivery, control-plane deployment, upgrades, rollback and uninstall remain separate required work.
+**Beta packaging ([U5](decisions-brief.md#upgrade-and-release)).** Ship the control plane and node agent together in a single signed Linux amd64 archive. [Compose](control-plane-compose.md) remains development-only. The [validation report](reports/m1-signed-release-archives-2026-11-14.md) covers bounded archive verification, bootstrap and fresh service installation. Runtime and upgrade qualification remain separate.
 
 ## Trust boundary
 
 A release signature authenticates bytes to an independently trusted Ed25519 public key. It does not establish that the signer is trustworthy, that the source was reviewed, that a release is current, or that its binaries are safe to execute. An unsigned checksum authenticates nothing by itself.
 
-**The signing key used so far is a disposable test key.** No artifact signed with it is a production release. Production key custody, rotation/revocation and public-key distribution remain open owner decisions (tracker D-03/D-04); this document and the SBOM/notices below do not change that.
+**All release builds so far use disposable test keys.** No production release has been published. The owner selected offline Ed25519 custody with a sealed backup ([K1](decisions-brief.md#keys-and-custody)). Production key provisioning, independent public-key distribution and revocation procedures remain outstanding. Rotation is deferred past beta.
 
 Operators obtain the publisher public key through a separate authenticated channel and pin it as an explicit PEM input. A key downloaded beside the archive cannot bootstrap its own trust. The manifest key ID identifies the selected key; it is not a trust decision. The initial qualification uses a disposable test signing key only. Production key provisioning, custody, rotation/revocation and distribution are not delivered by this slice.
 
@@ -36,7 +36,7 @@ For a selected version, the fixed output basenames are `shapebox-<vSemVer>-linux
 
 Each archive also contains the project's `LICENSE` (Apache-2.0) and `NOTICE` at the archive root (mode 0644, copied verbatim from the clean source tree under the same rules as the packaging files; the build refuses if either is missing, empty, oversized or linked, or if `LICENSE` is not a recognized licence text), `THIRD_PARTY_NOTICES`, one `sbom/<binary>.spdx.json` per shipped binary (see [SBOMs and third-party notices](#sboms-and-third-party-notices)), and the four reviewed packaging files `share/systemd/shapebox-control-plane.service`, `share/systemd/shapebox-control-plane-backup.service`, `share/systemd/shapebox-control-plane-backup.timer` and `share/sysusers.d/shapebox-control-plane.conf` (`internal/releasebuild/build.go`, `packaged`; their names change with the on-host rename, R8) (mode 0644, copied verbatim from the clean source tree; the build refuses a missing, empty, oversized or linked source). They are ordinary archive entries, so their sizes and SHA-256 digests are listed in the signed manifest `files` array and the signature covers them. A build given a compatibility declaration (`release-build --compat`) also ships `share/shapebox/compat.json`. No manifest field was added for them, so manifests signed before this change (four `bin/*` entries only) still parse and verify exactly as before with the verifier of their own release (formats 1 to 3; see [Format 4](#format-4-the-shapebox-release)).
 
-Mandatory SBOMs (REL-11, verifier part). Manifest `format` 2 makes the SBOMs mandatory, and the signature covers the format number. The verifier accepts a format-2 manifest only if every `bin/<name>` entry has exactly one `sbom/<name>.spdx.json` entry (mode 0644, 1 byte to 4 MiB), there is no other `sbom/` entry, and no binary is nested. It then checks each SBOM's bytes against their signed digest. Each SBOM must be an SPDX 2.3 document with exactly one `DESCRIBES` relationship from `SPDXRef-DOCUMENT`. The described package must be named `bin/<name>`, carry the manifest version, and have exactly one `SHA256` checksum equal to the signed digest of that binary. No other package may claim a `bin/` name. A format-2 release that fails any of these checks does not verify, and extraction publishes nothing. Format 1 is unchanged, in the same way that #684 left releases without `compat.json` unchanged: its SBOM entries are ordinary files that nothing requires or interprets, and its receipt is byte-identical. Formats 3 and 4 keep every format-2 rule. `THIRD_PARTY_NOTICES` is not required by format 1 or format 2.
+Mandatory SBOMs (REL-11, verifier part). Manifest `format` 2 makes the SBOMs mandatory, and the signature covers the format number. The verifier accepts a format-2 manifest only if every `bin/<name>` entry has exactly one `sbom/<name>.spdx.json` entry (mode 0644, 1 byte to 4 MiB), there is no other `sbom/` entry, and no binary is nested. It then checks each SBOM's bytes against their signed digest. The current verifier requires valid UTF-8, unique JSON member names and exact spelling of the fields it reads. It allows unrelated SPDX metadata. Each SBOM must be an SPDX 2.3 document with exactly one `DESCRIBES` relationship from `SPDXRef-DOCUMENT`. The relationship must name a nonempty identifier distinct from the document ID. A supplied `documentDescribes` list or inverse `DESCRIBED_BY` relationship for the document must agree with that binary. The described package must be named `bin/<name>`, carry the manifest version, and have exactly one `SHA256` checksum equal to the signed digest of that binary. No other package may claim a `bin/` name. A format-2 release that fails any of these checks does not verify, and extraction publishes nothing. Format 1 is unchanged, in the same way that #684 left releases without `compat.json` unchanged: its SBOM entries are ordinary files that nothing requires or interprets, and its receipt is byte-identical. Formats 3 and 4 keep every format-2 rule. `THIRD_PARTY_NOTICES` is not required by format 1 or format 2.
 
 Mandatory licence files (REL-04). Manifest `format` 3 keeps every format-2 rule and also requires `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` at the archive root, each mode 0644 and at least 1 byte (`LICENSE` and `NOTICE` at most 64 KiB). A format-3 manifest without them, or with them nested, renamed, empty, executable or oversized, can be neither signed nor verified, and extraction publishes nothing; their bytes are bound by the ordinary signed per-file digests. The verifier does not interpret their text. Format 1 and format 2 are unchanged: releases signed before this change, including the M5 lab releases (format 1, no `LICENSE` or `NOTICE`), verify exactly as before, and a licence file there is an ordinary entry. A format-3 manifest lowered to 2 or 1 breaks its signature. Format 3 was the producer default from 2026-12-06 (owner decision, applied after the M5 track closed) until format 4 (R5), which keeps every format-3 rule. Pre-rename format 1 to 3 releases follow the pre-rename helpers (see [Format 4](#format-4-the-shapebox-release)); release N, which `scripts/lab/release_n_build.py` builds at its own pinned revision with `--manifest-format 1` for the M5 payload, still follows the pinned `verify-bootstrap.py` path.
 
@@ -68,11 +68,11 @@ Determinism: documents are rendered from sorted inputs with fixed field order. T
 
 Known limits:
 
-- The project is licensed Apache-2.0 ([LICENSE](../LICENSE), [NOTICE](../NOTICE); owner decision G4, 2026-12-05). Releases built before this change (all M5 lab releases) carry neither file and say in `THIRD_PARTY_NOTICES` that the project has no licence file; they stay valid. A new release is refused without `LICENSE`/`NOTICE` only if it is signed as format 3, which the bootstrap helper does not accept yet. Format 3 becomes the default only after the M5 track closes (owner decision 2026-12-06).
-- noVNC's `LICENSE.txt` mixes MPL-2.0 (core JS, which is what is embedded) with other licenses for assets that are not shipped; it is carried verbatim. MPL-2.0 source availability for the (locally patched) `core/rfb.js` is met by publishing the source commit named in the manifest on public GitHub (owner decision G4, 2026-12-05; [NOTICE](../NOTICE) records the obligation). The repository is public since 2026-12-10 (`github.com/Shapehost/shapebox`), so the obligation is met for every release whose source commit is pushed there. No source archive is produced by `release-build` yet.
+- The project is licensed Apache-2.0 ([LICENSE](../LICENSE), [NOTICE](../NOTICE); owner decision G4, 2026-12-05). Releases built before this change (all M5 lab releases) carry neither file and say in `THIRD_PARTY_NOTICES` that the project has no licence file; they stay valid. Format 4 inherits the mandatory licence files from format 3.
+- The owner chose public GitHub publication for the modified MPL-2.0 noVNC source. See the [source publication checklist](#source-publication-checklist) and [NOTICE](../NOTICE). The builder does not create a source archive.
 - SBOMs describe what the binaries link, not the guest images, Compose images, PostgreSQL, Firecracker or kernel artifacts; those are out of scope here.
 - SBOMs and notices are unsigned beyond the manifest: they are authenticated only as archive entries after verification, and there is no standalone detached SBOM signature or attestation format (REL-02/REL-11 remainder). Format 2 binds each SBOM to its binary, but it does not check that the listed components are complete or true.
-- Vulnerability reporting ([SECURITY.md](../SECURITY.md): GitHub private vulnerability reporting, live since 2026-12-10) is decided; the [supported-versions policy](supported-versions.md) is still a draft with owner-decision placeholders.
+- [SECURITY.md](../SECURITY.md) explains private reporting. Under the [beta policy](supported-versions.md#beta-release-policy), only the latest beta receives fixes. Planned Linux host or Firecracker support withdrawals get 30 days’ notice. Urgent security changes get immediate notice.
 
 ## Operator sequence
 
@@ -96,11 +96,11 @@ This slice does not authorize in-place upgrade, automatic downgrade, adoption of
 - Verify that each shipped SBOM and `THIRD_PARTY_NOTICES` is a signed-manifest entry whose digest matches the extracted bytes, that SBOM/notice bytes are identical across repeated builds, and that a missing/unrecognized license or a module-cache hash mismatch refuses the build.
 - Review the exact final source and evidence before release/merge. No qualification is inferred solely from source compilation.
 
-## Full M1-03 and project queue
+## Beta distribution and verification scope
 
-Signed archives are the first packaging increment. Container images and verification, development Compose, control-plane deployment, upgrade/rollback/uninstall boundaries and production trust distribution remain open. Existing embedded dashboard and systemd installer functionality should be credited separately rather than relabelled as signed packaging.
+The [format 4 build](reports/format4-rebuild-2026-12-14.md#joint-network-rehearsal-build) includes the control plane, recovery tool, guest agent, node agent and CLI. Its manifest also binds the control-plane and backup services, backup timer and sysusers definition. Installation is an explicit [operator step](operator/install.md).
 
-M1-02 OIDC/general account management and M5 managed suspend/resume remain substantive next capabilities. Public preview deployment, independent-host/storage durability, Android and broader M0–M7 qualification remain open.
+An offline check of both builds at `47b436e89` matched all 17 regular files to their manifest sizes, hashes and modes, including five Linux amd64 executables. The four service and account files matched the repository bytes. On Ubuntu 24.04 ARM64, systemd 255 verified the three unit files against the archived executable paths. The sysusers dry run proposed UID and GID 61003. No account was created, service started or archived binary executed.
 
 ## Independent verifier bootstrap helper
 
@@ -123,4 +123,32 @@ After independently authenticating the companion, the current CLI flags are:
 /PROTECTED/shapebox-v1.2.3-linux-amd64.shapebox release extract --manifest /PROTECTED/shapebox-v1.2.3-linux-amd64.manifest.json --signature /PROTECTED/shapebox-v1.2.3-linux-amd64.manifest.sig --archive /PROTECTED/shapebox-v1.2.3-linux-amd64.tar.gz --trusted-key /PROTECTED/publisher.pem --version v1.2.3 --os linux --arch amd64 --destination /PROTECTED/new-release
 ```
 
-These are intended command forms, not recorded installation results. The destination must not exist. Container/Compose packaging is the next substantive queue before OIDC and managed suspend/resume.
+These commands describe verification and extraction. See the [operator guide](operator/install.md) for fresh installation requirements.
+
+## Source publication checklist
+
+1. Verify and extract the archive with the [operator sequence](#operator-sequence) through step 4. Record the authenticated manifest digest and full `source_commit`. Use a clean source checkout containing that exact commit.
+2. Check that the release commit is available through a public branch or tag of [Shapehost/shapebox](https://github.com/Shapehost/shapebox). Record the public reference and commit URL. A public repository alone does not establish that the release commit is available.
+3. Save the following Bash script outside the checkout. From the repository root, run it with the full verified commit as its only argument. It compares five anonymous downloads with the Git blobs and stops on any failure.
+
+```bash
+set -eu
+commit=${1:?pass the verified full source_commit}
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || exit 2
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+base="https://raw.githubusercontent.com/Shapehost/shapebox/$commit"
+for file in LICENSE NOTICE internal/httpapi/vendor/novnc/{LICENSE.txt,provenance.json,core/rfb.js}; do
+  git --no-replace-objects show "$commit:$file" > "$tmp/expected"
+  code=$(curl -q --fail --silent --show-error --max-time 30 "$base/$file" -w '%{http_code}' -o "$tmp/public")
+  test "$code" = 200
+  cmp "$tmp/expected" "$tmp/public"
+  digest=$(shasum -a 256 < "$tmp/public") || exit 1
+  digest=${digest%% *}
+  [[ $digest =~ ^[0-9a-f]{64}$ ]] || exit 1
+  printf '%s  %s\n' "$digest" "$file"
+done
+```
+
+4. Compare the downloaded `LICENSE` and `NOTICE` digests with the signed manifest entries. Compare the patched `core/rfb.js` digest with both the noVNC provenance record and the control-plane SPDX file entry. Review the patch list for any additional modified files and repeat the comparison for each. Check the upstream notice texts and source references in `THIRD_PARTY_NOTICES`.
+5. Retain the UTC check time, reference, manifest digest, comparison results and reviewer decision with the release evidence. Hold publication of binaries if source availability or any comparison is unresolved. Recheck availability throughout distribution.

@@ -126,7 +126,7 @@ func (s *Store) IssuePreviewTicket(ctx context.Context, p auth.Principal, projec
 		return out, e
 	}
 	out = PreviewTicket{token, id, r.ExpectedHost, until}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 
 // ConsumePreviewTicket resolves the issuing principal internally. The separate
@@ -186,7 +186,7 @@ func (s *Store) ConsumePreviewTicket(ctx context.Context, token, host string) (P
 		return out, ErrConflict
 	}
 	out = PreviewSession{ID: sid, Token: sessionToken, RouteID: route, ExpectedHost: host, ExpiresAt: until.UTC(), UserID: r.UserID}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 func previewStoredAuthority(ctx context.Context, tx *sql.Tx, route, host string, fresh bool) (PreviewRoute, error) {
 	r, e := scanPreview(tx.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM preview_routes WHERE id=$1 AND expected_host=$2`, route, host))
@@ -321,7 +321,7 @@ func (s *Store) AttachPreviewAdmitted(ctx context.Context, token, host string, a
 	// SEC-07: attachments are deleted at detach; the event keeps the attach.
 	// The preview browser session authenticated it, not an auth session.
 	ev := audit.User(r.UserID, "preview.attach", audit.OutcomeSucceeded).Authn(audit.AuthnTicket, "").Target(r.Discovery.Runtime.ProjectID, r.Discovery.MachineID).With("preview_route_id", r.ID, "browser_session_id", sid, "attachment_id", attachment)
-	return PreviewAttachment{Identity: identity, ExpiresAt: until, UserID: r.UserID, OpenGrant: g}, audit.RecordAndCommit(ctx, tx, ev)
+	return s.confirmPreviewAttachment(ctx, token, host, PreviewAttachment{Identity: identity, ExpiresAt: until, UserID: r.UserID, OpenGrant: g}, audit.RecordAndCommit(ctx, tx, ev))
 }
 func (s *Store) CheckPreviewAttachment(ctx context.Context, token, host, attachment string) (PreviewAttachment, error) {
 	return s.previewAttachment(ctx, token, host, attachment, false)
@@ -352,28 +352,28 @@ func (s *Store) previewAttachment(ctx context.Context, token, host, attachment s
 		return out, e
 	}
 	if previewDecode(raw, &out.Identity) != nil || out.Identity != previewIdentity(r, attachment) {
-		return out, ErrConflict
+		return PreviewAttachment{}, ErrConflict
 	}
 	out.ExpiresAt = out.ExpiresAt.UTC()
 	if renew {
 		now, until, e := previewLeaseWindow(ctx, tx, r)
 		if e != nil {
-			return out, e
+			return PreviewAttachment{}, e
 		}
 		if sessionExpiry.Before(until) {
 			until = sessionExpiry
 		}
 		result, e := tx.ExecContext(ctx, `UPDATE preview_attachments SET leased_at=$2,expires_at=$3 WHERE id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND $3>expires_at`, attachment, now, until)
 		if e != nil {
-			return out, e
+			return PreviewAttachment{}, e
 		}
 		n, _ := result.RowsAffected()
 		if n != 1 {
-			return out, ErrConflict
+			return PreviewAttachment{}, ErrConflict
 		}
 		out.ExpiresAt = until
 	}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 
 // DiscardPreviewAttachment deletes this browser session's attachment whose
@@ -412,4 +412,18 @@ func (s *Store) ReleasePreviewAttachment(ctx context.Context, token, host, attac
 		return ErrUnauthorized
 	}
 	return nil
+}
+
+// A missing commit acknowledgement can leave a live row even though the
+// gateway never received an open grant. No node has seen this attachment.
+// Keep the audit event, but try to free this exact slot independently of
+// the request deadline. On rollback there is no row to discard.
+func (s *Store) confirmPreviewAttachment(ctx context.Context, token, host string, a PreviewAttachment, err error) (PreviewAttachment, error) {
+	if err == nil {
+		return a, nil
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	_ = s.DiscardPreviewAttachment(cleanup, token, host, a.Identity.AttachmentID)
+	return PreviewAttachment{}, err
 }

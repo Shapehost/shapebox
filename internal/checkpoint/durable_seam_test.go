@@ -18,6 +18,7 @@ import (
 )
 
 var dfOrdinary = []string{"publish", "source-exit", "claim", "running", "resume-exit", "retire", "collect"}
+var dfRetry = []string{"publish", "source-exit", "claim", "unlaunched-retire", "retry-claim", "retry-running", "retry-exit", "retry-retire", "retry-collect"}
 var dfTransition = []string{"publish", "source-exit", "claim", "unlaunched-retire", "transition-claim", "transition-running", "transition-exit", "transition-retire", "transition-collect"}
 
 // dfTerminal collects a launched resume's checkpoint through the ordinary
@@ -55,6 +56,14 @@ func (in *dfInputs) bindTransition(prior Ownership) {
 	in.refs = []ResumeRetirementDisposalReference{{Version: 1, OperationID: strings.Repeat("5", 32), RetirementSHA256: retired.SHA256(), ReceiptSHA256: strings.Repeat("6", 64), DisposedAt: retired.RetiredAt.Add(time.Second)}}
 }
 
+// A same-host retry has the same retirement chain as a transition, but
+// keeps the original node generation and uses the ordinary v2 owner.
+func (in *dfInputs) retryIdentity() ResumeIdentity {
+	r := in.r
+	r.NodeGenerationSHA256 = in.m.Source.NodeGenerationSHA256
+	return r
+}
+
 // dfStep runs one durable store step with deterministic inputs. fresh is the
 // claim's launch authority and false for every other step.
 func dfStep(ctx context.Context, s *Store, in *dfInputs, step string) (fresh bool, err error) {
@@ -83,6 +92,16 @@ func dfStep(ctx context.Context, s *Store, in *dfInputs, step string) (fresh boo
 		if o, err = s.RecordUnlaunchedResumeRetirement(ctx, id, pin, in.unlaunched()); err == nil && in.r.OperationID == "" {
 			in.bindTransition(o)
 		}
+	case "retry-claim":
+		_, fresh, err = s.ClaimResume(ctx, id, pin, in.retryIdentity(), m.Compatibility)
+	case "retry-running":
+		_, err = s.RecordResumeRunning(ctx, id, pin, in.retryIdentity(), in.runtime)
+	case "retry-exit":
+		_, err = s.RecordResumeExit(ctx, id, pin, in.retryIdentity(), in.exit)
+	case "retry-retire":
+		_, err = s.RetireAfterResumeDisposals(ctx, id, pin, in.refs)
+	case "retry-collect":
+		_, err = s.CollectAfterResumeDisposals(ctx, id, pin, in.refs)
 	case "transition-claim":
 		_, fresh, err = s.ClaimTransitionResume(ctx, id, pin, in.p, in.r, m.Compatibility)
 	case "transition-running":

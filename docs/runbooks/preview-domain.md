@@ -1,18 +1,40 @@
 # Preview domain, DNS and certificate qualification (SEC-08)
 
-Status: **checklist, nothing decided.** The source rules below are enforced
-and tested locally ([SEC-08](../security/findings-register.md#sec-08), partial).
-Every item under [Operator and human decisions](#operator-and-human-decisions)
-is still open: the preview domain (D-04), public DNS, Public Suffix List
-registration, CAA, certificate issuance and rotation. No public preview
-deployment has been qualified. A local HTTPS hostname mapping is browser
-integration evidence, not a public deployment
-([private preview implementation](../private-preview-implementation.md), step 5).
+**Deployment-specific configuration.** Each operator chooses their own dashboard and optional preview base. Standalone installations can use local accounts with previews disabled. No hosted account, shared login provider, DNS delegation or preview domain is needed for that configuration.
+
+| Dashboard | Preview base | Policy result |
+|---|---|---|
+| `https://console.example.com` | Disabled | No preview listener |
+| `https://console.example.com` | `https://box.example.com` | Refused because both belong to the same browser site |
+| `https://console.example.com` | `https://box.example.net` | Separate sites. The operator must still complete the public deployment checklist. |
+
+Use a dedicated registrable domain for tenant content. A wildcard certificate alone cannot isolate browser cookies. Keep public previews disabled until the [operator checklist](#operator-and-human-decisions) and [SEC-08](../security/findings-register.md#sec-08) evidence are complete. A domain choice or trust decision for one deployment never applies to another.
 
 The preview gateway serves tenant-controlled web content. Its origin is the
 cookie boundary between that content and the dashboard, and between the
 previews of different tenants. The gateway is opt-in (`--preview` with a
 `preview` configuration block).
+
+## Check two proposed origins offline
+
+Run this before buying a domain or changing DNS. Supply the two HTTPS
+origins without a path, wildcard or trailing slash.
+
+```sh
+shapebox diagnostics preview-origins --dashboard https://console.example.com --base https://box.example.net
+```
+
+The command uses the gateway's origin policy and the Public Suffix List
+compiled into this build. It reads no configuration and makes no network
+requests. Exit 1 explains whether the address format, a public suffix, nested
+hosts or a shared browser site caused the refusal. If the dashboard and
+previews share a site, keep the dashboard address and use a separate
+registered domain for previews, or leave previews disabled. Exit 0
+means the dashboard and preview sites are separate. Read the second
+sentence to see whether preview hosts share a browser site with each
+other. Follow the [deployment checklist](#operator-and-human-decisions)
+for ownership, browser support, DNS and TLS. Skip this check when previews
+are disabled.
 
 ## What the source enforces
 
@@ -59,7 +81,7 @@ or adds a header, so it has no opt-out.
 
 ## Operator and human decisions
 
-None of these items is decided here. Record each decision, who made it and when
+Public deployment remains unqualified. Each operator owns the following decisions. Record each decision, who made it and when
 in the [implementation tracker](../implementation-tracker.md) (D-04) and in the
 SEC-08 row.
 
@@ -126,6 +148,20 @@ SEC-08 row.
    same project. Decide whether this is acceptable or whether restored
    installations need a new preview base.
 
+## Local renewal check
+
+Run `go test -race -count=3 ./cmd/control-plane -run '^TestPreviewTrustedRenewal$'`
+to check the [listener and client trust fixture](../../cmd/control-plane/previewcert_trust_test.go).
+It serves two generated route names over loopback TLS 1.3. Clients verify
+both names and the three-certificate chain against a temporary private root.
+An empty trust store must fail. A mismatched renewal key must leave the
+old chain in service. A matching replacement must serve the new leaf and
+intermediate to both routes without restarting. The fixture then
+[rotates the issuing chain](../reports/s21-preview-root-rotation-2026-12-14.md).
+Clients trusting both roots verify fresh connections before and after the
+switch. Clients trusting only the retired root must reject the new chain.
+No system trust settings, public DNS records or operator keys are involved.
+
 ## Qualification evidence still required
 
 - An installed control plane with a real public wildcard record and a
@@ -137,3 +173,27 @@ SEC-08 row.
   behave as described above.
 - A DNS zone audit showing no dangling records under the base.
 - A renewal drill under the chosen rotation procedure.
+
+## Check an installation's configuration offline
+
+For an existing control-plane JSON file, validate the configuration locally
+before restarting the service.
+
+```sh
+shapebox diagnostics --offline --config "$CONTROL_PLANE_CONFIG"
+```
+
+The dashboard uses `external_origin`. The optional preview gateway uses
+`preview.base_origin`. Both this command and control-plane startup explain
+a shared browser site, nested hosts, an unsupported suffix or an invalid
+origin format without printing either address in the error. A sibling
+subdomain or different port on the same registered domain still shares
+the dashboard's browser site. Keep your dashboard address and use a
+separate registered domain you control for previews.
+
+If the installation only needs the dashboard, omit the entire `preview`
+configuration block and the `--preview` startup flag. The loader validates
+a supplied block even when the flag is absent. Removing a block from a
+deployment with active previews requires planning for service interruption.
+The offline check does not establish DNS ownership, wildcard certificate
+coverage or reachability.

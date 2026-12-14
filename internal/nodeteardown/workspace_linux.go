@@ -10,9 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
@@ -32,8 +33,9 @@ import (
 // checks on top of the drain verifier: each of those directories has the
 // shape its writer leaves, and under the decision record's
 // typed_teardown_completed (or with no decision) every owner is a completed
-// machine delete (completedDelete). Such a workspace object carries
-// AttributionDrainVerifiedRetained: it is retained and never purged on this
+// ordinary delete or verified isolated warm checkpoint delete. Such a
+// workspace object carries AttributionDrainVerifiedRetained. It is
+// retained and never purged on this
 // attribution (PurgeMayRemove, Plan.checkRetention). A stale or forged
 // local record can therefore only make the plan retain the workspace,
 // never delete it. An operator-supplied request is still read when given,
@@ -123,7 +125,16 @@ func (p *planner) classifyWorkspace() {
 		}
 	}
 	if q := p.env.InventoryRequest; q != nil && (len(owners) > 0 || len(readerOnly) > 0) {
-		p.inventoryAttribution(ws, id, *q)
+		paired := slices.Contains(rootChildren, "paired-snapshots")
+		var checkpoints []checkpointDeleteEvidence
+		if paired {
+			// Snapshot deletion is separate from the workload decision.
+			var ok bool
+			if checkpoints, ok = p.pairedOwnerReceipts(ws, owners); !ok {
+				return
+			}
+		}
+		p.inventoryAttribution(ws, id, *q, paired, checkpoints)
 		return
 	}
 	if len(readerOnly) > 0 {
@@ -181,16 +192,22 @@ func (p *planner) classifyWorkspace() {
 // inventory request, read whenever the workspace has owners or a root child
 // only the reader's content checks attribute. It is the stronger form of the
 // drain-verified rule and is kept for operators who supply one.
-func (p *planner) inventoryAttribution(ws string, id *Identity, q hostruntime.RecoveryInventoryRequest) {
+func (p *planner) inventoryAttribution(ws string, id *Identity, q hostruntime.RecoveryInventoryRequest, paired bool, checkpoints []checkpointDeleteEvidence) {
 	if p.env.Inventory == nil {
 		p.refuse(ws, ReasonInventoryRequired, "")
 		return
 	}
-	if q.FleetProfile.Workspace != ws {
+	if q.FleetProfile.Workspace != ws || paired && (p.cp.Enrollment != EnrollmentEnrolled || q.NodeID == "" || q.NodeID != p.cp.NodeID) {
 		p.refuse(ws, ReasonInventoryRequestMismatch, "")
 		return
 	}
-	graph, err := p.env.Inventory(p.ctx, q)
+	var graph hostruntime.RecoveryGraph
+	var err error
+	if paired && p.env.heldData != nil {
+		graph, err = hostruntime.InspectTeardownInventoryLocked(p.ctx, q, p.env.heldData)
+	} else {
+		graph, err = p.env.Inventory(p.ctx, q)
+	}
 	if err != nil {
 		var refusal *hostruntime.RecoveryInventoryRefusal
 		var version *hostruntime.RebootVersionRefusal
@@ -211,13 +228,93 @@ func (p *planner) inventoryAttribution(ws string, id *Identity, q hostruntime.Re
 		return
 	}
 	graphSHA := graph.SHA256()
-	if graphSHA == "" || !sha256Text(p.env.InventoryRequestSHA256) {
+	if graphSHA == "" || !sha256Text(p.env.InventoryRequestSHA256) || !checkpointDeletesMatch(checkpoints, graph) {
 		p.refuse(ws, ReasonInventoryRefused, "")
+		return
+	}
+	bindings, _, _ := hostruntime.RebootNodeHeldBindings(graph)
+	if paired != (len(bindings) > 0) || paired && !p.deletedSnapshotsMatch(ws, id, q, graph, bindings) {
+		p.refuse(ws+"/paired-snapshots", ReasonInventoryRefused, "")
 		return
 	}
 	evidence := "drain verifier passed; inventory reader accepted the root: request sha256 " + p.env.InventoryRequestSHA256 + ", graph sha256 " + graphSHA
 	p.objects[ws] = Object{Path: ws, Class: ClassRuntime, Evidence: evidence, State: "present", Disposition: DispositionRetain, Identity: id}
 	p.retained = append(p.retained, Retained{Object: ws, Reason: "runtime workspace retained until the data-retention decision (Q1)"})
+}
+
+// Match the complete inventory to an independent read of the deleted
+// journal under the same workspace identity. This never grants purge.
+func (p *planner) deletedSnapshotsMatch(ws string, id *Identity, q hostruntime.RecoveryInventoryRequest, graph hostruntime.RecoveryGraph, bindings map[string]hostruntime.RecoverySnapshotBinding) bool {
+	return p.deletedSnapshotHistory(ws, id, q, graph, bindings) != nil
+}
+
+func (p *planner) deletedSnapshotHistory(ws string, id *Identity, q hostruntime.RecoveryInventoryRequest, graph hostruntime.RecoveryGraph, bindings map[string]hostruntime.RecoverySnapshotBinding) []hostruntime.DeletedSnapshotEvidence {
+	fd, err := p.fs.openDir(ws)
+	if err != nil {
+		return nil
+	}
+	root := os.NewFile(uintptr(fd), ws)
+	defer root.Close()
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Dev != id.Device || st.Ino != id.Inode {
+		return nil
+	}
+	history, err := hostruntime.VerifyDeletedSnapshotHistoryAt(p.ctx, root)
+	if err != nil || len(history) == 0 || len(history) != len(bindings) {
+		return nil
+	}
+	if !snapshotAttributionMatches(q, graph, bindings, history) {
+		return nil
+	}
+	return history
+}
+
+// Node-held graph records have no owner. Bind them explicitly to the
+// independent project and machine claims, fleet routes and boot artifacts.
+func snapshotAttributionMatches(q hostruntime.RecoveryInventoryRequest, graph hostruntime.RecoveryGraph, bindings map[string]hostruntime.RecoverySnapshotBinding, history []hostruntime.DeletedSnapshotEvidence) bool {
+	owners := make(map[string]hostruntime.RecoveryOwnerProfile, len(graph.Owners))
+	for _, owner := range graph.Owners {
+		owners[owner.OwnerOperationID] = owner
+	}
+	routes := map[string]*hostruntime.RecoveryFleetRoute{}
+	journal := map[string]hostruntime.RecoveryGraphNode{}
+	for _, n := range graph.Nodes {
+		if n.Snapshot != nil {
+			journal[n.Path] = n
+		}
+		if n.Route != nil {
+			routes[n.Route.OperationID] = n.Route
+		}
+	}
+	profile := q.FleetProfile
+	initrd := ""
+	if profile.Initrd != nil {
+		initrd = profile.Initrd.SHA256
+	}
+	generation := q.OldGeneration.SHA256()
+	for _, item := range history {
+		// The graph is returned in the descriptor's device coordinates.
+		// The independent live pin must agree, even after device renumbering.
+		for _, record := range item.Records {
+			n, ok := journal[record.Path]
+			if !ok || n.Identity.Device != q.Root.AllowedParent.Identity.Device || record.Identity != n.Identity || record.SHA256 != n.ContentSHA256 {
+				return false
+			}
+			delete(journal, record.Path)
+		}
+		c, b := item.Capture, item.Binding
+		owner, ok := owners[c.DiskOwnerOperationID]
+		route := routes[c.SourceStartOperationID]
+		if !ok || owner.MachineID != b.SourceMachineID || owner.ProjectID != b.ProjectID ||
+			route == nil || route.Owner != owner.OwnerOperationID || route.CommandSHA256 != c.SourceStartCommandSHA256 ||
+			c.SourceNodeID != q.NodeID || c.SourceNodeGenerationSHA256 != generation || c.QualifiedProfileSHA256 != q.OldGeneration.ProfileSHA256 ||
+			c.KernelSHA256 != profile.Kernel.SHA256 || c.InitrdSHA256 != initrd || c.RootFSSHA256 != profile.RootFS.SHA256 || c.DataDiskSHA256 != profile.DataDisk.SHA256 ||
+			routes[c.OperationID] != nil || routes[item.Delete.OperationID] != nil ||
+			b.State != hostruntime.RecoverySnapshotDeleted || bindings[b.SnapshotID] != b {
+			return false
+		}
+	}
+	return len(journal) == 0
 }
 
 // initialQualificationLane attributes the qualification lane directory of a
@@ -402,9 +499,6 @@ func sha256Text(s string) bool {
 	return true
 }
 
-// operationName is the shape of an owner or operation directory name.
-var operationName = regexp.MustCompile(`^[a-f0-9]{32}$`)
-
 // deletionRecordLimit is the delete writer's journal bound.
 const deletionRecordLimit = 65536
 
@@ -515,15 +609,16 @@ func (p *planner) drainVerifiedChild(ws, name string) *Object {
 }
 
 // ownersRetained checks every owner directory under fleet/ against the
-// decision record's attestation. An owner that is a completed machine delete
-// (completedDelete) is accepted. Any other owner is accepted only when the
+// decision record's attestation. Without inventory an enrolled node can
+// also retain a verified, checkpoint-deleted warm owner. Any other owner
+// without a completed ordinary delete is accepted only when the
 // record says loss_accepted; otherwise (typed_teardown_completed, or no
 // decision bound) it is unattributed with owner_not_deleted.
 func (p *planner) ownersRetained(ws string, owners []string) (deleted, loss int, ok bool) {
 	ok = true
 	for _, owner := range owners {
 		switch {
-		case operationName.MatchString(owner) && p.completedDelete(ws, owner):
+		case operationName.MatchString(owner) && (p.completedDelete(ws, owner) || p.retainedCheckpointDelete(ws, owner)):
 			deleted++
 		case p.workload == WorkloadTeardownAcceptedLoss:
 			loss++

@@ -132,5 +132,5 @@ func (s *Store) AuthorizePublicationRestore(ctx context.Context, leaf *x509.Cert
 	if e != nil {
 		return z, e
 	}
-	return grant, tx.Commit()
+	return confirmedResult(grant, tx.Commit())
 }

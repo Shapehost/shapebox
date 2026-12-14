@@ -4,17 +4,16 @@ Status: DRAFT. Source on `codex/network-retention-integration`. Design:
 [post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §4 and
 §10.6. Register: [CKP-105](../security/findings-register.md#ckp-105).
 
-**The abort is off by default and must stay off in production until the S0(a)
-real-Firecracker check has run in a lab window.** The helper's abort removes
+**The abort is off by default and must stay off in production pending installed
+fault and recovery qualification.** The helper's abort removes
 the snapshot files a failed `PUT /snapshot/create` left behind and then
 resumes the paused guest. It is safe only if Firecracker v1.16.0 serves one
 API request at a time, so that an answered `Inspect` proves the cut snapshot
 create has finished and cannot re-create its files after they were removed.
-That is inferred from the Firecracker source, not documented, and the S0
-real-Firecracker test (`testdata/firecracker-api-serialization.json`,
-design §10.1) has not run yet. Enable the abort only on a lab installation
-until that evidence exists, and again only after any Firecracker upgrade has
-been re-pinned.
+[Lab02 observed that ordering](../reports/firecracker-cut-2026-12-14.md)
+on the pinned v1.16.0 binary. Request scheduling remains undocumented.
+Repeat S0(a,b) before enabling a lab abort in the S4 window and re-pin
+after each Firecracker upgrade. S0(c) and installed recovery remain open.
 
 ## What it does
 

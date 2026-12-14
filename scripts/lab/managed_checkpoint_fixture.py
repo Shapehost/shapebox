@@ -58,7 +58,7 @@ def exited(runtime):
         return True
 
 
-HELPER_UNIT = 'agents-cloud-helper.service'
+HELPER_UNIT = 'shapebox-helper.service'
 # The helper's checkpoint_suspend_timing event (C5 of the M5 exit-gate audit,
 # CKP-105): one line per suspend that reached the manager. The helper logs it
 # with the Go log prefix; journalctl -o cat keeps that prefix.
@@ -145,6 +145,21 @@ def summarize_suspend_timing(cycles):
     return summary
 
 
+def exact_key_replay(calls, checkpoint_id, resume_command):
+    """Count successful CLI replies per cycle, excluding internal admission retries."""
+    for action, expected in (('suspend', checkpoint_id), ('resume', resume_command)):
+        replies = calls[action]
+        if not expected or len(replies) < 2:
+            return False
+        key = replies[0][0]
+        # Python considers True == 1 and 5 == 5.0, unlike typed command fields.
+        encoded = json.dumps(expected, sort_keys=True)
+        if not key or any(k != key or json.dumps(value, sort_keys=True) != encoded
+                          for k, value in replies):
+            return False
+    return True
+
+
 def run(*, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, ack_loss=None, cycle_strategy=None, dead_resume=None, admission_retry=None):
     mid, peer_id = owned_id(first['id']), owned_id(peer['id'])
     owner = owned_id(first['operation_id'])
@@ -176,7 +191,11 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         invoke=lambda: subprocess.run(args, capture_output=True, timeout=65)
         result = admission_retry(invoke, action) if admission_retry is not None else invoke()
         check(result.returncode == 0 and len(result.stdout) <= 262144 and len(result.stderr) <= 16384, 'Managed checkpoint CLI failed: ' + action)
-        return json.loads(result.stdout)
+        reply = json.loads(result.stdout)
+        if action in ('suspend', 'resume'):
+            field = 'id' if action == 'suspend' else 'resume_command'
+            calls[action].append((request_key, reply['checkpoint'][field]))
+        return reply
 
     def checkpoint_state(cid, expected):
         code, row = request('/v1/projects/' + project + '/checkpoints/' + owned_id(cid))
@@ -229,6 +248,7 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
     before = baseline
     current = first
     for cycle in range(cycle_strategy.cycles if cycle_strategy else 2):
+        calls = {'suspend': [], 'resume': []}
         cycle_started = time.monotonic()
         cycle_wall = time.time()
         progress['stage'] = 'suspend_' + str(cycle + 1)
@@ -273,7 +293,7 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         peer_unchanged()
         status = cli('checkpoint', checkpoint_id=cid)
         check(status['resume_receipt'] == resumed['resume_receipt'], 'Status receipt changed')
-        progress['cycles'].append(dict(checkpoint_id=cid, machine=current, before=before, after=after, source_exit=receipt['source_exit'], resume_runtime=resumed['resume_receipt']['runtime'], exact_key_replay=cycle_strategy is None or cycle == 1))
+        progress['cycles'].append(dict(checkpoint_id=cid, machine=current, before=before, after=after, source_exit=receipt['source_exit'], resume_runtime=resumed['resume_receipt']['runtime'], exact_key_replay=exact_key_replay(calls, cid, resumed['resume_command'])))
         if cycle == 0 and ack_loss is not None:
             ack_loss.progress.update(completed=True, stage='guest_continuity_verified', before=before, after=after, post_restart_authorized_exec=True)
         before = after

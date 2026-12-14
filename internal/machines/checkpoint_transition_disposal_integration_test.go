@@ -3,6 +3,9 @@
 package machines
 
 import (
+	"context"
+	"crypto/x509"
+	"database/sql"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"strings"
@@ -12,32 +15,44 @@ import (
 )
 
 func TestTransitionDisposalReleasesOnlyVerifiedTargetCopy(t *testing.T) {
+	testTransitionDisposal(t, false)
+}
+
+func TestTransitionDisposalCommitFailure(t *testing.T) {
+	testTransitionDisposal(t, true)
+}
+
+func testTransitionDisposal(t *testing.T, inject bool) {
 	s, db, ctx, cert, admitted := terminalTransitionFixture(t)
-	terminal, _, err := s.requestTransitionTerminal(ctx, "admin", execProject, admitted.Command.MachineID, "terminal", "never_launched", transitionExpectedOwner(admitted))
-	if err != nil {
-		t.Fatal("terminal request", err)
-	}
-	tq, _, err := s.prepareTransitionTerminal(ctx, cert, terminal.Command.OperationID, terminal.Command.SHA256())
+	terminal := lifecycleAdmission(t, ctx, s, inject, func(store *Store) (TransitionTerminalOperation, bool, error) {
+		return store.requestTransitionTerminal(ctx, "admin", execProject, admitted.Command.MachineID, "terminal", "never_launched", transitionExpectedOwner(admitted))
+	})
+	tq, _, err := lifecyclePreparation(t, ctx, s, inject, terminal.Command.OperationID, func(store *Store) (hostruntime.TransitionTerminalPreparationRequest, executiongrant.Grant, error) {
+		return store.prepareTransitionTerminal(ctx, cert, terminal.Command.OperationID, terminal.Command.SHA256())
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tp := hostruntime.TransitionTerminalPreparation{Version: 1, CommandSHA256: terminal.Command.SHA256(), RequestSHA256: tq.SHA256(), SessionID: strings.Repeat("7", 32), InventorySHA256: strings.Repeat("8", 64), PreparedAt: tq.IssuedAt, ExpiresAt: tq.ExpiresAt}
-	if _, err = s.authorizeTransitionTerminal(ctx, cert, hostruntime.TransitionTerminalExecution{Command: terminal.Command, Preparation: tp}); err != nil {
+	if _, err = lifecycleGrant(t, ctx, s, inject, terminal.Command.OperationID, func(store *Store) (executiongrant.Grant, error) {
+		return store.authorizeTransitionTerminal(ctx, cert, hostruntime.TransitionTerminalExecution{Command: terminal.Command, Preparation: tp})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	tr := hostruntime.TransitionTerminalResult{Version: 1, Command: terminal.Command, Preparation: tp, QuarantineSHA256: strings.Repeat("9", 64), CompletedAt: time.Now().UTC()}
-	if _, _, err = s.completeTransitionTerminal(ctx, cert, tr); err != nil {
-		t.Fatal(err)
-	}
-	op, replay, err := s.requestTransitionDisposal(ctx, "admin", execProject, admitted.Command.MachineID, "dispose", terminal.Command.OperationID)
-	if err != nil || replay {
-		t.Fatal("disposal request", err)
-	}
+	checkpointReleaseCommit(t, ctx, s, inject, terminal.Command.OperationID, func(store *Store) (TransitionTerminalOperation, bool, error) {
+		return store.completeTransitionTerminal(ctx, cert, tr)
+	})
+	op := lifecycleAdmission(t, ctx, s, inject, func(store *Store) (TransitionDisposalOperation, bool, error) {
+		return store.requestTransitionDisposal(ctx, "admin", execProject, admitted.Command.MachineID, "dispose", terminal.Command.OperationID)
+	})
 	again, replay, err := s.requestTransitionDisposal(ctx, "admin", execProject, admitted.Command.MachineID, "dispose", terminal.Command.OperationID)
 	if err != nil || !replay || again.Command.SHA256() != op.Command.SHA256() {
 		t.Fatal("request replay", err)
 	}
-	q, pg, err := s.prepareTransitionDisposal(ctx, cert, op.Command.OperationID, op.Command.SHA256())
+	q, pg, err := lifecyclePreparation(t, ctx, s, inject, op.Command.OperationID, func(store *Store) (hostruntime.TransitionDisposalPreparationRequest, executiongrant.Grant, error) {
+		return store.prepareTransitionDisposal(ctx, cert, op.Command.OperationID, op.Command.SHA256())
+	})
 	if err != nil {
 		t.Fatal("prepare", err)
 	}
@@ -50,7 +65,9 @@ func TestTransitionDisposalReleasesOnlyVerifiedTargetCopy(t *testing.T) {
 	if _, _, err = s.completeTransitionDisposal(ctx, cert, result); err == nil {
 		t.Fatal("unissued disposal released holds")
 	}
-	g, err := s.authorizeTransitionDisposal(ctx, cert, e)
+	g, err := lifecycleGrant(t, ctx, s, inject, op.Command.OperationID, func(store *Store) (executiongrant.Grant, error) {
+		return store.authorizeTransitionDisposal(ctx, cert, e)
+	})
 	if err != nil {
 		t.Fatal("authorize", err)
 	}
@@ -84,6 +101,36 @@ func TestTransitionDisposalReleasesOnlyVerifiedTargetCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if inject {
+		confirmed := checkpointReleaseCommit(t, ctx, s, inject, result.Command.OperationID, func(store *Store) (TransitionDisposalOperation, bool, error) {
+			return store.CompleteCheckpointTransitionDisposal(ctx, cert, result)
+		})
+		if !sameCheckpointJSON(confirmed.Result, result) {
+			t.Fatal("confirmed disposal receipt changed")
+		}
+	} else {
+		raceTransitionDisposal(t, s, db, ctx, cert, result)
+	}
+
+	_, replay, err = s.completeTransitionDisposal(ctx, cert, result)
+	if err != nil || !replay {
+		t.Fatal("complete replay", err)
+	}
+	var valid bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND compute_released_at IS NOT NULL AND disk_released_at IS NULL AND released_at IS NULL) AND (SELECT count(*) FROM checkpoint_resume_copy_releases WHERE resume_operation_id=$2 AND copy_disk_mib=$3)=1`, admitted.Command.MachineID, admitted.Command.OperationID, op.Command.CopyBudgetMiB()).Scan(&valid); err != nil || !valid {
+		t.Fatal("allocation boundary", err)
+	}
+	changed := result
+	changed.CompletedAt = changed.CompletedAt.Add(time.Microsecond)
+	if _, _, err = s.completeTransitionDisposal(ctx, cert, changed); err == nil {
+		t.Fatal("rewrote immutable release receipt")
+	}
+	completeTransitionCleanupTest(t, s, db, ctx, cert, admitted)
+
+}
+
+func raceTransitionDisposal(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, result hostruntime.TransitionDisposalResult) {
+	t.Helper()
 	blocker, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -148,20 +195,5 @@ func TestTransitionDisposalReleasesOnlyVerifiedTargetCopy(t *testing.T) {
 	if first != 1 {
 		t.Fatal("expected one immutable write", first)
 	}
-
-	_, replay, err = s.completeTransitionDisposal(ctx, cert, result)
-	if err != nil || !replay {
-		t.Fatal("complete replay", err)
-	}
-	var valid bool
-	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND compute_released_at IS NOT NULL AND disk_released_at IS NULL AND released_at IS NULL) AND (SELECT count(*) FROM checkpoint_resume_copy_releases WHERE resume_operation_id=$2 AND copy_disk_mib=$3)=1`, admitted.Command.MachineID, admitted.Command.OperationID, op.Command.CopyBudgetMiB()).Scan(&valid); err != nil || !valid {
-		t.Fatal("allocation boundary", err)
-	}
-	changed := result
-	changed.CompletedAt = changed.CompletedAt.Add(time.Microsecond)
-	if _, _, err = s.completeTransitionDisposal(ctx, cert, changed); err == nil {
-		t.Fatal("rewrote immutable release receipt")
-	}
-	completeTransitionCleanupTest(t, s, db, ctx, cert, admitted)
 
 }

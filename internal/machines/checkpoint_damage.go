@@ -125,18 +125,21 @@ func (s *Store) CheckpointDamageProbe(ctx context.Context, leaf *x509.Certificat
 		}
 		q = hostruntime.CheckpointDamageProbe{Version: 1, ChallengeID: challenge, Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: *r.ResumeCommand.CheckpointResume, IssuedAt: now, ExpiresAt: now.Add(hostruntime.CheckpointDamageProbeWindow)}
 		if !q.Valid() {
-			return q, grant, ErrConflict
+			return hostruntime.CheckpointDamageProbe{}, executiongrant.Grant{}, ErrConflict
 		}
 		body, _ := json.Marshal(q)
 		if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_damage_probes(checkpoint_id,challenge_id,probe,issued_at,expires_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(checkpoint_id) DO UPDATE SET challenge_id=EXCLUDED.challenge_id,probe=EXCLUDED.probe,issued_at=EXCLUDED.issued_at,expires_at=EXCLUDED.expires_at`, r.ID, q.ChallengeID, string(body), q.IssuedAt, q.ExpiresAt); e != nil {
-			return q, grant, e
+			return hostruntime.CheckpointDamageProbe{}, executiongrant.Grant{}, e
 		}
 	}
 	grant, e = s.signer.SignCheckpoint(executiongrant.CheckpointDamageProbeScope, q.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, operation, now, q.ExpiresAt)
 	if e != nil {
-		return q, grant, e
+		return hostruntime.CheckpointDamageProbe{}, executiongrant.Grant{}, e
 	}
-	return q, grant, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return hostruntime.CheckpointDamageProbe{}, executiongrant.Grant{}, e
+	}
+	return q, grant, nil
 }
 
 // ObserveCheckpointDamage records the helper's diagnosis for the pending
@@ -165,7 +168,7 @@ func (s *Store) ObserveCheckpointDamage(ctx context.Context, leaf *x509.Certific
 		if recordedCheckpoint != r.ID || json.Unmarshal(recorded, &old) != nil || !sameCheckpointJSON(old, input) {
 			return zero, false, ErrConflict
 		}
-		return old, true, tx.Commit()
+		return confirmedRelease(old, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return zero, false, e
@@ -203,7 +206,7 @@ func (s *Store) ObserveCheckpointDamage(ctx context.Context, leaf *x509.Certific
 	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_damage_diagnoses(challenge_id,checkpoint_id,machine_id,project_id,node_id,trigger,class,diagnosis_sha256,observation) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, input.Probe.ChallengeID, r.ID, m.ID, r.ProjectID, r.NodeID, d.Trigger, d.Class, d.SHA256(), string(body)); e != nil {
 		return zero, false, e
 	}
-	return input, false, tx.Commit()
+	return confirmedRelease(input, false, tx.Commit())
 }
 
 // CheckpointDamageRecord is one recorded diagnosis, as operators read it.
@@ -271,20 +274,20 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 	// Not read-only: admin() locks the administrator's row FOR SHARE.
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
-		return out, e
+		return CheckpointDamageReport{}, e
 	}
 	defer tx.Rollback()
 	if e = admin(ctx, tx, actor); e != nil {
-		return out, e
+		return CheckpointDamageReport{}, e
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1`, machine).Scan(&out.MachineID); errors.Is(e, sql.ErrNoRows) {
 		return out, ErrUnauthorized
 	} else if e != nil {
-		return out, e
+		return CheckpointDamageReport{}, e
 	}
 	rows, e := tx.QueryContext(ctx, `SELECT challenge_id,checkpoint_id,node_id,trigger,class,diagnosis_sha256,observation,recorded_at FROM checkpoint_damage_diagnoses WHERE machine_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, machine, checkpointDamageReadLimit)
 	if e != nil {
-		return out, e
+		return CheckpointDamageReport{}, e
 	}
 	defer rows.Close()
 	out.Diagnoses = []CheckpointDamageRecord{}
@@ -294,11 +297,11 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 		var r CheckpointDamageRecord
 		var raw []byte
 		if e = rows.Scan(&r.ChallengeID, &r.CheckpointID, &r.NodeID, &r.Trigger, &r.Class, &r.DiagnosisSHA256, &raw, &r.RecordedAt); e != nil {
-			return out, e
+			return CheckpointDamageReport{}, e
 		}
 		var o hostruntime.CheckpointDamageObservation
 		if json.Unmarshal(raw, &o) != nil || !o.Diagnosis.Valid() || o.Diagnosis.Class != r.Class || o.Diagnosis.CheckpointID != r.CheckpointID || o.Diagnosis.SHA256() != r.DiagnosisSHA256 {
-			return out, ErrConflict
+			return CheckpointDamageReport{}, ErrConflict
 		}
 		r.Diagnosis, r.RecordedAt = o.Diagnosis, r.RecordedAt.UTC()
 		out.Diagnoses = append(out.Diagnoses, r)
@@ -308,11 +311,11 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 		byCheckpoint[r.CheckpointID] = append(byCheckpoint[r.CheckpointID], o.Diagnosis)
 	}
 	if e = rows.Err(); e != nil {
-		return out, e
+		return CheckpointDamageReport{}, e
 	}
 	fences, e := tx.QueryContext(ctx, `SELECT checkpoint_id,operation_id,challenge_id,class,reason,disk_data_preserved,operator_disposal,requested_at,completed_at,COALESCE(deletion_operation_id,'') FROM checkpoint_damage_fences WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, checkpointDamageReadLimit)
 	if e != nil {
-		return out, e
+		return CheckpointDamageReport{}, e
 	}
 	out.Fences = []CheckpointDamageFenceSummary{}
 	for fences.Next() {
@@ -320,7 +323,7 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 		var completed sql.NullTime
 		if e = fences.Scan(&f.CheckpointID, &f.OperationID, &f.ChallengeID, &f.Class, &f.Reason, &f.DiskDataPreserved, &f.OperatorDisposal, &f.RequestedAt, &completed, &f.DeletionOperationID); e != nil {
 			fences.Close()
-			return out, e
+			return CheckpointDamageReport{}, e
 		}
 		f.RequestedAt = f.RequestedAt.UTC()
 		f.State, f.QuotaAttribution = "fencing", "project"
@@ -336,7 +339,7 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 	e = fences.Err()
 	fences.Close()
 	if e != nil {
-		return out, e
+		return CheckpointDamageReport{}, e
 	}
 	policy := s.checkpointDamagePolicy()
 	out.Policy = policy
@@ -350,5 +353,8 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 		}
 		out.Checkpoints = append(out.Checkpoints, summary)
 	}
-	return out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return CheckpointDamageReport{}, e
+	}
+	return out, nil
 }

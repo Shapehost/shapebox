@@ -72,17 +72,20 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 	if err != nil {
 		return err
 	}
-	done := false
+	// An unsuccessful action may return an empty record. Keep the ID
+	// from admission for cleanup even when a later reply is lost.
+	id := t.ID
+	releaseNeeded := true
 	defer func() {
-		if done {
+		if !releaseNeeded {
 			return
 		}
 		// Cancel a transfer that did not finish so it holds no guest staging.
 		cleanup, end := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer end()
-		f.c.FileTransferAction(cleanup, f.spec.Project, f.spec.Machine, t.ID, "release")
+		f.c.FileTransferAction(cleanup, f.spec.Project, f.spec.Machine, id, "release")
 	}()
-	t, err = f.c.FileTransferAction(ctx, f.spec.Project, f.spec.Machine, t.ID, "prepare")
+	t, err = f.c.FileTransferAction(ctx, f.spec.Project, f.spec.Machine, id, "prepare")
 	if err != nil {
 		return err
 	}
@@ -115,14 +118,12 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 		f.r.IntegrityFailures++
 		return errIntegrity
 	}
-	want, _ := t.Command.SHA256()
-	bound, _ := status.Command.SHA256()
-	if want != bound || status.Descriptor == nil || *status.Descriptor != *t.Descriptor {
+	if !status.ValidFor(*t.Command) || status.Descriptor == nil || *status.Descriptor != *t.Descriptor {
 		f.r.IntegrityFailures++
 		return errIntegrity
 	}
 	if get {
-		if status.State != "streamed" || status.Receipt == nil || !status.Receipt.ValidFor(*t.Command) || status.Receipt.State != "streamed" || !bytes.Equal(received.Bytes(), f.data) {
+		if status.State != "streamed" || !bytes.Equal(received.Bytes(), f.data) {
 			f.r.IntegrityFailures++
 			return errIntegrity
 		}
@@ -144,12 +145,15 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 	}
 	f.r.closed(got)
 	if get {
-		t, err = f.c.FileTransferAction(ctx, f.spec.Project, f.spec.Machine, t.ID, "release")
+		// A lost release reply is ambiguous. Report it once without
+		// automatically issuing another release in deferred cleanup.
+		releaseNeeded = false
+		t, err = f.c.FileTransferAction(ctx, f.spec.Project, f.spec.Machine, id, "release")
 		if err != nil || t.Phase != "released" {
 			return errRelease
 		}
 	} else {
-		t, err = f.c.FileTransferAction(ctx, f.spec.Project, f.spec.Machine, t.ID, "commit")
+		t, err = f.c.FileTransferAction(ctx, f.spec.Project, f.spec.Machine, id, "commit")
 		if err != nil {
 			return err
 		}
@@ -158,6 +162,6 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 			return errIntegrity
 		}
 	}
-	done = true
+	releaseNeeded = false
 	return nil
 }

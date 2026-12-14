@@ -19,6 +19,14 @@ func cancelDiscoveryResult(r CheckpointOperation) hostruntime.CheckpointDiscover
 	return hostruntime.CheckpointDiscoveryResult{Version: 1, Discovery: r.Discovery, RequestSHA256: r.Discovery.SHA256(), Compatibility: compat, ProfileSHA256: r.Discovery.Source.ProfileSHA256, GuestBootID: r.Discovery.Source.GuestBootID, ObservedAt: r.Discovery.IssuedAt}
 }
 func TestCheckpointDiscoveryCancellationAuthorityAndHolds(t *testing.T) {
+	testCheckpointDiscoveryCancellation(t, false)
+}
+
+func TestCheckpointDiscoveryCancellationCommitFailure(t *testing.T) {
+	testCheckpointDiscoveryCancellation(t, true)
+}
+
+func testCheckpointDiscoveryCancellation(t *testing.T, inject bool) {
 	s, db, ctx, cert, current, template := execStoreFixture(t)
 	peer := execStoreMachine(t, s, ctx, cert, template, "cancel-peer")
 	r, _, e := s.Suspend(ctx, "operator", execProject, current.MachineID, "cancel-source")
@@ -42,9 +50,13 @@ func TestCheckpointDiscoveryCancellationAuthorityAndHolds(t *testing.T) {
 	if e != nil {
 		t.Fatal("refresh before cancellation", e)
 	}
-	done, replay, e := s.CancelCheckpointDiscovery(ctx, "operator", execProject, r.ID, "cancel")
-	if e != nil || replay || done.State != "retired" {
-		t.Fatal(done, e)
+	// The cancellation operation is created in this transaction. Track the
+	// original suspend, whose cancellation is part of that same commit.
+	done := checkpointCommitStatus(t, ctx, s, inject, r.Discovery.Source.SuspendOperationID, "canceled", func(store *Store) (CheckpointOperation, bool, error) {
+		return store.CancelCheckpointDiscovery(ctx, "operator", execProject, r.ID, "cancel")
+	})
+	if done.State != "retired" || done.ID != r.ID {
+		t.Fatal("unexpected cancellation result", done.ID, done.State)
 	}
 	canceled := wantAudit(t, ctx, db, "checkpoint.discovery.cancel", "operator", execProject, r.ID, "")
 	if canceled.Outcome != "succeeded" || canceled.Operation == "" || detail(canceled, "machine_id") != current.MachineID || detail(canceled, "suspend_operation_id") != r.Discovery.Source.SuspendOperationID {
@@ -88,7 +100,7 @@ func TestCheckpointDiscoveryCancellationAuthorityAndHolds(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, replay, e = s.CancelCheckpointDiscovery(ctx, "operator", execProject, r.ID, "cancel"); e != nil || !replay {
+	if _, replay, e := s.CancelCheckpointDiscovery(ctx, "operator", execProject, r.ID, "cancel"); e != nil || !replay {
 		t.Fatal("historical replay", e)
 	}
 	if _, _, e = s.CancelCheckpointDiscovery(ctx, "operator", execProject, newer.ID, "cancel"); !errors.Is(e, ErrConflict) {

@@ -100,11 +100,13 @@ func (h *Handler) nodeSnapshotRequest(w http.ResponseWriter, r *http.Request) bo
 	leaf := r.TLS.PeerCertificates[0]
 	switch r.URL.Path {
 	case "/v1/nodes/snapshots/next":
-		var in struct{}
+		var in struct {
+			Busy []string `json:"busy_source_machine_ids,omitempty"`
+		}
 		if !decodeFile(w, r, &in) {
 			return true
 		}
-		v, e := h.machines.NextSnapshot(r.Context(), leaf)
+		v, e := h.machines.NextSnapshotOutside(r.Context(), leaf, in.Busy)
 		if e != nil {
 			machineError(w, e)
 		} else {

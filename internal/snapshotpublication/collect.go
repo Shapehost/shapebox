@@ -326,16 +326,23 @@ func (e *Engine) CollectRun(ctx context.Context, remover Remover, plan Collectio
 
 // verifyManifestAbsent reads the target manifest back after deleting it.
 func (e *Engine) verifyManifestAbsent(ctx context.Context, project, id string, report *CollectionReport) error {
-	stream, err := e.backend.Open(ctx, manifestKey(project, id))
-	if stream != nil {
-		stream.Close()
-	}
-	if !errors.Is(err, ErrNotFound) {
-		if err == nil {
-			err = ErrConflict
-		}
+	if err := e.requireManifestAbsent(ctx, project, id); err != nil {
 		return err
 	}
 	report.ManifestAbsenceChecked = true
+	return nil
+}
+
+func (e *Engine) requireManifestAbsent(ctx context.Context, project, id string) error {
+	stream, err := e.backend.Open(ctx, manifestKey(project, id))
+	if stream != nil {
+		return errors.Join(ErrConflict, err, stream.Close())
+	}
+	if err == nil {
+		return ErrConflict
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
 	return ctx.Err()
 }

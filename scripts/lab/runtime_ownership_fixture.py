@@ -47,7 +47,7 @@ def verify(workspace, machine, expected):
     check(prepared['boot_id'] == Path('/proc/sys/kernel/random/boot_id').read_text().strip(), 'Ownership host boot mismatch')
     work = root / 'persistent-disks' / operation
     jail = work / 'jails' / 'firecracker' / operation / 'root'
-    cg = Path('/sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent') / operation
+    cg = Path('/sys/fs/cgroup/system.slice/shapebox-helper.service/persistent') / operation
     namespace = Path('/run/netns') / ('ac-persistent-' + operation)
     for name, path in {'work': work, 'jail': jail, 'root_disk': jail/'root.ext4', 'data_disk': jail/'data.ext4', 'cgroup': cg, 'namespace': namespace}.items():
         check(prepared[name] == object_identity(path), 'Prepared resource identity changed: ' + name)

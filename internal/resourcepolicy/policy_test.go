@@ -99,3 +99,18 @@ func TestExplicitPolicyRejectsUnsignedValuesOutsideOSLimits(t *testing.T) {
 		t.Fatal("unsigned host total accepted")
 	}
 }
+
+// Individually representable OS limits can still wrap a uint64 sum.
+// A naive addition would yield a total of 11 bytes in this case.
+func TestExplicitPolicyRejectsWrappedHostSumWithValidFields(t *testing.T) {
+	p := fixture()
+	p.Host.SystemReserveBytes = math.MaxInt64
+	p.Host.HelperReserveBytes = math.MaxInt64
+	p.Host.RuntimeBudgetBytes = 3
+	if err := p.ValidateStructure(); err != nil {
+		t.Fatal("expected individually valid fields", err)
+	}
+	if err := p.Validate(math.MaxInt64, 2, 1); !errors.Is(err, ErrInvalid) {
+		t.Fatal("wrapped host reservation accepted", err)
+	}
+}

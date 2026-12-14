@@ -25,15 +25,15 @@ func TestUserRestorePrintsForkDisclosure(t *testing.T) {
 	android, _ := json.Marshal(androidruntime.AndroidForkDisclosure())
 	hostile, _ := json.Marshal(androidruntime.ForkDisclosure{Version: 1, Summary: "copies\x1b[2Jdisks\nreset"})
 	answers := map[string]string{
-		"/v1/projects/project1/snapshots/snap1/restore":   `{"machine":{"id":"m1"},"replayed":false,"fork_disclosure":` + string(linux) + `}`,
-		"/v1/projects/project1/publications/pub1/restore": `{"machine":{"id":"m2"},"replayed":false,"fork_disclosure":` + string(android) + `}`,
-		"/v1/projects/project1/snapshots/snap2/restore":   `{"machine":{"id":"m3"},"replayed":false}`,
-		"/v1/projects/project1/snapshots/snap3/restore":   `{"machine":{"id":"m4"},"replayed":false,"fork_disclosure":{"version":2,"summary":"future"}}`,
-		"/v1/projects/project1/snapshots/snap4/restore":   `{"machine":{"id":"m5"},"replayed":false,"fork_disclosure":` + string(hostile) + `}`,
-		"/v1/projects/project1/machines/machine1/stop":    `{"machine":{"id":"machine1"},"fork_disclosure":` + string(linux) + `}`,
-		"/v1/projects/project1/snapshots/snap5/restore":   `{"machine":{"id":"m6"},"replayed":false,"fork_disclosure":{"version":1,"summary":"  "}}`,
-		"/v1/projects/project1/publications/pub2/restore": `{"machine":{"id":"m7"},"replayed":false}`,
-		"/v1/projects/project1/snapshots/snap6/restore":   `{"machine":{"id":"m8"},"fork_disclosure":"not-an-object"}`,
+		"/v1/projects/project1/snapshots/snap1/restore":   `{"machine":{"id":"m1","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"replayed":false,"fork_disclosure":` + string(linux) + `}`,
+		"/v1/projects/project1/publications/pub1/restore": `{"machine":{"id":"m2","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"replayed":false,"fork_disclosure":` + string(android) + `}`,
+		"/v1/projects/project1/snapshots/snap2/restore":   `{"machine":{"id":"m3","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"replayed":false}`,
+		"/v1/projects/project1/snapshots/snap3/restore":   `{"machine":{"id":"m4","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"replayed":false,"fork_disclosure":{"version":2,"summary":"future"}}`,
+		"/v1/projects/project1/snapshots/snap4/restore":   `{"machine":{"id":"m5","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"replayed":false,"fork_disclosure":` + string(hostile) + `}`,
+		"/v1/projects/project1/machines/machine1/start":   `{"machine":{"id":"machine1","project_id":"project1","operation_id":"create","current_operation_id":"start"},"fork_disclosure":` + string(linux) + `}`,
+		"/v1/projects/project1/snapshots/snap5/restore":   `{"machine":{"id":"m6","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"replayed":false,"fork_disclosure":{"version":1,"summary":"  "}}`,
+		"/v1/projects/project1/publications/pub2/restore": `{"machine":{"id":"m7","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"replayed":false}`,
+		"/v1/projects/project1/snapshots/snap6/restore":   `{"machine":{"id":"m8","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"fork_disclosure":"not-an-object"}`,
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/login" {
@@ -109,7 +109,7 @@ func TestUserRestorePrintsForkDisclosure(t *testing.T) {
 	if _, notice = run(t, "snapshot-restore", "--snapshot", "snap4", "--request", "fork-hostile"); notice != "Fork disclosure: copies [2Jdisks reset\n" {
 		t.Fatalf("control characters reached the terminal: %q", notice)
 	}
-	if _, notice = run(t, "stop", "--machine", "machine1", "--request", "stop-1"); notice != "" {
+	if _, notice = run(t, "start", "--machine", "machine1", "--request", "start-1"); notice != "" {
 		t.Fatal("non-restore action printed a fork disclosure", notice)
 	}
 }

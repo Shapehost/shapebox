@@ -37,11 +37,28 @@ command with the same name and inputs** after a timeout, lost reply, or lost
 stdout. Request bytes and an unpredictable idempotency key are synced before the
 first POST. Changed inputs under the same name fail. Successful responses are
 synced before output and replayed only after fresh project permission checks.
+For publication collector reassignment, the client also checks the current
+session's user ID and platform administrator status before displaying a
+cached assignment. The permission checks never resubmit the assignment.
 A different request name means a different mutation; do not change names merely
 because a reply was lost. At most 1024 requests are retained per state directory;
 there is no automatic history deletion. Definitive business rejections are
 retained, while transport, authentication, throttling, and server errors preserve
 the unresolved request for retry.
+
+For create, start and fork, watch `machine.current_operation_id`. On start,
+`machine.operation_id` still names the original create. The client checks
+the project, the requested template on create, and the machine ID on start.
+Fork responses identify the new machine but omit the source ID. Keep the
+original request name and source when retrying.
+
+For stop and delete, the client checks the returned machine ID and requires
+a lifecycle operation distinct from the original create operation. A mismatched
+live reply leaves the request ready for a same-name retry. If a retained reply
+fails validation, the client withholds it without reposting. Inspect inventory
+and operation history before taking further action. Watch `stop.operation_id`
+or `deletion.operation_id` from the accepted response. Confirm deletion in
+`--view history` even if the machine has vanished from the active page.
 
 All network requests have a 20-second deadline within a bounded command context
 (default 2 minutes, maximum 30 minutes). Watch polls every 3 seconds by default,

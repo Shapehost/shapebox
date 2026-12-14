@@ -152,13 +152,17 @@ func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, 
 		if c.RestoreProjectID != project {
 			return ErrConflict
 		}
-		var available bool
-		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots s JOIN snapshot_restore_references r ON r.snapshot_id=s.id WHERE s.id=$1 AND s.project_id=$2 AND s.node_id=$3 AND s.state='ready' AND s.manifest_sha256=$4 AND r.operation_id=$5 AND r.machine_id=$6 AND r.released_at IS NULL)`, c.SnapshotID, project, c.NodeID, c.SnapshotManifestSHA256, c.OperationID, c.MachineID).Scan(&available); e != nil {
-			return e
-		}
-		if !available {
+		snapshot, err := scanSnapshot(tx.QueryRowContext(ctx, `SELECT `+snapshotColumns+` FROM disk_snapshots
+ WHERE id=$1 AND project_id=$2 AND node_id=$3 AND state='ready' AND manifest_sha256=$4
+ AND EXISTS(SELECT 1 FROM snapshot_restore_references WHERE snapshot_id=$1 AND operation_id=$5 AND machine_id=$6 AND released_at IS NULL)
+ FOR SHARE`, c.SnapshotID, project, c.NodeID, c.SnapshotManifestSHA256, c.OperationID, c.MachineID))
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrConflict
 		}
+		if err != nil {
+			return err
+		}
+		return requireSnapshotBacking(ctx, tx, snapshot)
 	}
 	return nil
 }
@@ -209,7 +213,7 @@ func (s *Store) NextCommand(ctx context.Context, leaf *x509.Certificate) (*Comma
 	if received {
 		return nil, tx.Commit()
 	}
-	return &c, tx.Commit()
+	return confirmedResult(&c, tx.Commit())
 }
 func scanCommandReceipt(row scanner) (CommandReceipt, error) {
 	var r CommandReceipt
@@ -242,7 +246,7 @@ func (s *Store) AckCommand(ctx context.Context, leaf *x509.Certificate, operatio
 		if r.CommandSHA256 != hash {
 			return empty, ErrConflict
 		}
-		return r, tx.Commit()
+		return confirmedResult(r, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, e
@@ -271,7 +275,7 @@ func (s *Store) AckCommand(ctx context.Context, leaf *x509.Certificate, operatio
 		if r.CommandSHA256 != hash {
 			return empty, ErrConflict
 		}
-		return r, tx.Commit()
+		return confirmedResult(r, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, e
@@ -280,5 +284,5 @@ func (s *Store) AckCommand(ctx context.Context, leaf *x509.Certificate, operatio
 	if e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }

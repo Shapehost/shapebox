@@ -129,7 +129,7 @@ func TestAccountRecoveryBrowserFixture(t *testing.T) {
 	nonce, _ := auth.GenerateToken()
 	suffix := fmt.Sprintf("%x", []byte(nonce)[:12])
 	schema := "account_browser_" + suffix
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := browserFixtureContext(10 * time.Minute)
 	defer cancel()
 	admin := stdlib.OpenDB(*cfg)
 	defer admin.Close()

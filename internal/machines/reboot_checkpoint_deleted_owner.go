@@ -86,6 +86,16 @@ type rebootCheckpointDeletedHold struct {
 // locks the machine FOR UPDATE first; a completed anchor and its released
 // holds are immutable (migration 0098).
 func rebootCheckpointDeletedRead(ctx context.Context, tx *sql.Tx, machine, generation string) (rebootCheckpointDeletedRow, error) {
+	return checkpointDeletedRead(ctx, tx, machine, generation, true)
+}
+
+// A repeatable-read teardown preview cannot take row locks. Reboot
+// registration still locks the machine and all its evidence in order.
+func checkpointDeletedRead(ctx context.Context, tx *sql.Tx, machine, generation string, forShare bool) (rebootCheckpointDeletedRow, error) {
+	machineLock, holdLock, lock := "", "", ""
+	if forShare {
+		machineLock, holdLock, lock = " FOR SHARE OF m,r", " FOR SHARE OF h", " FOR SHARE"
+	}
 	var r rebootCheckpointDeletedRow
 	e := tx.QueryRowContext(ctx, `SELECT m.project_id,m.operation_id,m.node_id,m.desired_state,m.observed_state,COALESCE(m.current_operation_id,''),r.node_id,r.released_at IS NOT NULL AND r.compute_released_at IS NOT NULL,r.reboot_storage_release_receipt IS NULL,
  EXISTS(SELECT 1 FROM machine_incarnations i WHERE i.machine_id=m.id AND i.node_generation_sha256=$2),
@@ -94,14 +104,14 @@ func rebootCheckpointDeletedRead(ctx context.Context, tx *sql.Tx, machine, gener
  EXISTS(SELECT 1 FROM machine_deletions d WHERE d.machine_id=m.id),
  EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_cleanups o JOIN machine_checkpoints c ON c.id=o.checkpoint_id WHERE c.machine_id=m.id),
  EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries k WHERE k.machine_id=m.id)
- FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1 FOR SHARE OF m,r`, machine, generation).Scan(&r.project, &r.operation, &r.node, &r.desired, &r.observed, &r.current, &r.reserved, &r.released, &r.unreceipted, &r.incarnated, &r.retired, &r.collected, &r.deleted, &r.cleaned, &r.cold)
+ FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1`+machineLock, machine, generation).Scan(&r.project, &r.operation, &r.node, &r.desired, &r.observed, &r.current, &r.reserved, &r.released, &r.unreceipted, &r.incarnated, &r.retired, &r.collected, &r.deleted, &r.cleaned, &r.cold)
 	if errors.Is(e, sql.ErrNoRows) {
 		return r, ErrConflict
 	}
 	if e != nil {
 		return r, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 ORDER BY id FOR SHARE`, machine)
+	rows, e := tx.QueryContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 ORDER BY id`+lock, machine)
 	if e != nil {
 		return r, e
 	}
@@ -123,7 +133,7 @@ func rebootCheckpointDeletedRead(ctx context.Context, tx *sql.Tx, machine, gener
 		return r, e
 	}
 	r.holds = map[string]rebootCheckpointDeletedHold{}
-	rows, e = tx.QueryContext(ctx, `SELECT h.checkpoint_id,h.released_at IS NOT NULL,h.release_receipt FROM machine_checkpoint_reservations h JOIN machine_checkpoints c ON c.id=h.checkpoint_id WHERE c.machine_id=$1 ORDER BY h.checkpoint_id FOR SHARE OF h`, machine)
+	rows, e = tx.QueryContext(ctx, `SELECT h.checkpoint_id,h.released_at IS NOT NULL,h.release_receipt FROM machine_checkpoint_reservations h JOIN machine_checkpoints c ON c.id=h.checkpoint_id WHERE c.machine_id=$1 ORDER BY h.checkpoint_id`+holdLock, machine)
 	if e != nil {
 		return r, e
 	}
@@ -151,7 +161,7 @@ func rebootCheckpointDeletedRead(ctx context.Context, tx *sql.Tx, machine, gener
 		return r, e
 	}
 	r.decoded = len(receipt) > 0 && decodeStrictJSON(command, &r.command) == nil && decodeStrictJSON(receipt, &r.result) == nil
-	e = tx.QueryRowContext(ctx, `SELECT status,action,project_id FROM operations WHERE id=$1 FOR SHARE`, r.command.OperationID).Scan(&r.opStatus, &r.opAction, &r.opProject)
+	e = tx.QueryRowContext(ctx, `SELECT status,action,project_id FROM operations WHERE id=$1`+lock, r.command.OperationID).Scan(&r.opStatus, &r.opAction, &r.opProject)
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return r, e
 	}
@@ -162,6 +172,12 @@ func rebootCheckpointDeletedRead(ctx context.Context, tx *sql.Tx, machine, gener
 // and derives the binding. The start command (rule 8), graph (rule 9) and
 // guest file and exec retirement (rule 10) checks are the callers'.
 func rebootCheckpointDeletedBinding(r rebootCheckpointDeletedRow, owner, project, node, generation, profile string) (hostruntime.RebootCheckpointDeletedOwnerBinding, error) {
+	return checkpointDeletedBinding(r, owner, project, node, generation, profile, "")
+}
+
+// Only a teardown preview may supply the independently verified final
+// stopped resume operation. Reboot registration never has this exception.
+func checkpointDeletedBinding(r rebootCheckpointDeletedRow, owner, project, node, generation, profile, stoppedResume string) (hostruntime.RebootCheckpointDeletedOwnerBinding, error) {
 	var b hostruntime.RebootCheckpointDeletedOwnerBinding
 	mismatch := deletedOwnerRefusal(RebootRefusalCheckpointDeletionReceiptMismatch)
 	// Rule 1 and 2: the machine of this owner, deleted and released on this
@@ -264,7 +280,7 @@ func rebootCheckpointDeletedBinding(r rebootCheckpointDeletedRow, owner, project
 	// variant's resume exit, has no such successor.
 	resumed = append(resumed, c.StartOperationID)
 	for _, op := range resumed {
-		if !sources[op] {
+		if !sources[op] && (stoppedResume == "" || op != stoppedResume || op != c.StartOperationID) {
 			return b, deletedOwnerRefusal(RebootRefusalCheckpointDeletedOwnerScope)
 		}
 	}

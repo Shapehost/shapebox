@@ -99,10 +99,20 @@ func RuntimeSnapshot(ctx context.Context, socket string, in RuntimeSnapshotReque
 		return result, err
 	}
 	if err = helperRequest(ctx, socket, 0, 95*time.Second, "POST", "/v1/linux-runtime/snapshot", bytes.NewReader(raw), &result); err != nil {
-		return result, err
+		return result, snapshotRequestFailure(err)
 	}
 	if result.ValidateFor(in.Command) != nil {
 		return hostruntime.SnapshotResult{}, errors.New("invalid snapshot receipt binding")
 	}
 	return result, nil
+}
+
+// Only transport loss and an operation refusal may defer this source.
+// An invalid success response or untrusted socket stops reconciliation.
+func snapshotRequestFailure(err error) error {
+	var rejection *HelperRejection
+	if errors.Is(err, errHelperTransportLost) || errors.As(err, &rejection) && rejection.Status == http.StatusConflict {
+		return hostruntime.ErrSnapshotUnavailable
+	}
+	return err
 }

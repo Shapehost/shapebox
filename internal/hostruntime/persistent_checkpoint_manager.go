@@ -85,7 +85,7 @@ func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand,
 		if err != nil {
 			return zero, err
 		}
-		if owner.SourceExit == nil || *owner.SourceExit != old.SourceExit {
+		if owner.Relinquishment != nil || owner.SourceExit == nil || *owner.SourceExit != old.SourceExit {
 			return zero, ErrRecoveryRequired
 		}
 		timer.replay()

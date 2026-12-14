@@ -188,11 +188,13 @@ func (r Result) ValidateFor(q Request) error {
 			return ErrInvalid
 		}
 	case "closed":
-		if r.ErrorCode != "" || !r.Closed {
+		if r.ErrorCode != "" || !r.Closed || r.ExitCode != nil {
 			return ErrInvalid
 		}
 	case "gap":
-		if q.Op != "read" || r.ErrorCode != "output_gap" || len(r.Data) != 0 || q.Cursor >= r.FirstOffset || r.NextOffset != r.FirstOffset {
+		// An ended session can lose old output. Only a subsequent ended
+		// read can report the exit status after this cursor adjustment.
+		if q.Op != "read" || r.ExitCode != nil || r.ErrorCode != "output_gap" || len(r.Data) != 0 || q.Cursor >= r.FirstOffset || r.NextOffset != r.FirstOffset {
 			return ErrInvalid
 		}
 	case "unknown", "rejected":

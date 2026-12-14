@@ -1,0 +1,89 @@
+# Network cycle acceptance, 14 December 2026
+
+The [count test](../../scripts/lab/test_checkpoint_network_cycle_count.py)
+previously obtained a 100-cycle proof by appending 98 empty objects to
+two managed and two network observations. The new regression places
+the empty rows between valid endpoints and sets the claimed verification
+count to 100. Eleven cases failed before the changes at `d7d58c961`.
+
+## What changed
+
+- The [guest count check](../../scripts/lab/checkpoint_network_cycle_count.py)
+  requires the exact verification count and consecutively numbered
+  network observations paired with the managed machine generations.
+- The [controller](../../scripts/lab/checkpoint_network_witness_controller.py)
+  requires sequence zero before starting the launcher. Before issuing
+  acceptance it now uses the same [cycle checks](../../scripts/lab/checkpoint_network_cycle_evidence.py)
+  as [offline replay](../../scripts/lab/checkpoint_network_witness_replay.py).
+  The final sampled sequence must cover the last guest acknowledgement.
+- The [temporary directory tests](../../scripts/lab/test_checkpoint_network_witness_replay.py)
+  passed a complete 100-cycle fixture through both paths. A sequence
+  regression in cycle 50 left a failure marker, the original lab report,
+  gate marker and collected samples, with no acceptance file. Replay
+  also refused older-style receipts with a nonzero starting sequence or
+  a final witness observation behind the guest.
+
+## Verification
+
+A clean archive passed all 79 network tests and 23 disk tests in a local
+Linux container running Python 3.12.16 with networking disabled. The
+container's default filesystem lacked `O_TMPFILE` support. A private
+tmpfs for the synthetic bundles allowed the real staging checks to run.
+On macOS, Python 3.9.6, 3.12.13 and 3.13.13 each passed 75 network
+tests and skipped the four Linux-only bundle tests.
+
+```sh
+python3 -B -W error -m unittest discover -s scripts/lab -p 'test_checkpoint_network_*.py'
+python3 -B -W error -m unittest discover -s scripts/lab -p 'test_checkpoint_disk_*.py'
+```
+
+A byte comparison against the parent of `d7d58c961` matched both valid
+synthetic proof objects for 2 and 100 cycles, and the complete two-cycle
+`acceptance.json` and `terminal-client.json` files. No retained receipts
+were changed. Previously pinned bundles keep their original source pins.
+
+These fixtures used no live host, external witness or guest. They cannot
+verify witness secrets, actual network isolation or durable guest data.
+[CKP-34](../security/findings-register.md#ckp-34) still requires installed
+evidence under the [witness procedure](../runbooks/network-checkpoint-witness-controller.md).
+
+## Managed RAM counter continuity
+
+The earlier 100-cycle synthetic report contained no managed RAM counter
+samples. The controller accepted it even when the process-continuity and
+peer-preservation flags were explicitly false. The revised synthetic
+report includes the observations recorded by the
+[managed fixture](../../scripts/lab/managed_checkpoint_fixture.py).
+
+The [shared verifier](../../scripts/lab/checkpoint_network_cycle_evidence.py)
+now checks the managed observations independently of the network client's
+own progress. It requires a positive integer counter that advances on
+every resume, stable process ID and start ticks, the same boot ID as the
+network rebind and an exact match between each post-resume observation
+and the following cycle's starting observation. Guest time must not
+regress. It must fall within the recorded host execution interval with
+the fixture's three-second tolerance. Both completion flags must be true.
+
+The [100-cycle tests](../../scripts/lab/test_checkpoint_network_cycle_count.py)
+rejected 13 faults covering missing evidence, PID, start ticks, boot ID,
+stalled or boolean counters, regressed guest time, out-of-range time,
+reversed or infinite host bounds, a changed carried observation, and
+false or numeric completion flags. Removing cycle 50's starting sample
+preserved the failure marker, report, gate and collected samples without
+publishing acceptance. The [offline replay tests](../../scripts/lab/test_checkpoint_network_witness_replay.py)
+also rejected an older-style receipt with a missing observation even
+after recomputing the report, terminal and acceptance digests.
+
+The valid 2-cycle and 100-cycle fixtures produced byte-identical proof
+objects with the old and new checks when given the same complete inputs.
+All 81 network tests passed under CPython 3.12.16 on Linux ARM64 with
+external networking disabled. On macOS ARM64 CPython 3.9.6, 3.12.14 and
+3.13.13 each passed 77 tests and skipped four Linux-only tests.
+
+```sh
+python3 -B -W error -m unittest discover -s scripts/lab -p 'test_checkpoint_network_*.py'
+```
+
+These checks establish consistency within synthetic evidence. The test
+used no guest, remote network, live witness or installed workflow. No
+historical artifacts were changed. L08N remains open.

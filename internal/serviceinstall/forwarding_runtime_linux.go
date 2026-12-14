@@ -399,6 +399,18 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 		if len(strings.Split(rel, string(os.PathSeparator))) > 7 {
 			return ErrRecoveryRequired
 		}
+		// Only the root family can be attributed by the pinned journal
+		// reader. It checks every child, including seals and deletion
+		// receipts, and refuses live references. This verifies drain only.
+		if rel == "paired-snapshots" {
+			if !d.IsDir() || parentDir == nil {
+				return ErrRecoveryRequired
+			}
+			if _, err := hostruntime.VerifyDeletedSnapshotHistoryAt(ctx, parentDir); err != nil {
+				return fmt.Errorf("%w: %w", ErrRecoveryRequired, err)
+			}
+			return filepath.SkipDir
+		}
 		if d.IsDir() {
 			switch d.Name() {
 			case "checkpoint-cold-contained-recovery", "checkpoint-cold-launch-recovery", "checkpoint-cold-recovery", "persistent", "persistent-ownership", "persistent-disks":

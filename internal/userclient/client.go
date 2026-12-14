@@ -216,23 +216,33 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 	return data, response.Cookies(), nil
 }
 
+type authenticatedSession struct {
+	User struct {
+		ID            string `json:"id"`
+		Email         string `json:"email"`
+		PlatformAdmin bool   `json:"platform_admin"`
+	} `json:"user"`
+	CSRF      string    `json:"csrf"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (c *Client) currentSession(ctx context.Context) (*authenticatedSession, error) {
+	data, _, err := c.request(ctx, "/v1/session", "GET", nil, true)
+	if err != nil {
+		return nil, err
+	}
+	var result authenticatedSession
+	if !uniqueKeys(data) || json.Unmarshal(data, &result) != nil || result.User.ID != c.session.UserID || result.CSRF == "" || !time.Now().Before(result.ExpiresAt) {
+		return nil, errors.New("invalid authenticated session response")
+	}
+	return &result, nil
+}
+
 // Session verifies the stored cookie against the server and returns no bearer material.
 func (c *Client) Session(ctx context.Context) (json.RawMessage, error) {
-	data, _, e := c.request(ctx, "/v1/session", "GET", nil, true)
+	result, e := c.currentSession(ctx)
 	if e != nil {
 		return nil, e
-	}
-	var result struct {
-		User struct {
-			ID            string `json:"id"`
-			Email         string `json:"email"`
-			PlatformAdmin bool   `json:"platform_admin"`
-		} `json:"user"`
-		CSRF      string    `json:"csrf"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
-	if json.Unmarshal(data, &result) != nil || result.User.ID != c.session.UserID || result.CSRF == "" || !time.Now().Before(result.ExpiresAt) {
-		return nil, errors.New("invalid authenticated session response")
 	}
 	c.session.CSRF = result.CSRF
 	c.session.ExpiresAt = result.ExpiresAt
@@ -340,6 +350,20 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 		}
 	}
 	data, _, e := c.request(ctx, path, "GET", nil, true)
+	if e == nil && (resource == "snapshot" || resource == "snapshots" || resource == "snapshot-recovery") && !validSnapshotRead(data, resource, project, id) {
+		return nil, errors.New("snapshot response does not match request")
+	}
+	if e == nil && resource == "checkpoint-cold-status" && !validMachineAdmission(project, resource, id, data, nil) {
+		return nil, errors.New("cold recovery status does not match request")
+	}
+	if e == nil && resource == "operation" {
+		var op struct{ ID, ProjectID string }
+		// Operation fields are typed, but DesiredState and ObservedState
+		// are arbitrary JSON whose object keys are case-sensitive.
+		if !uniqueObjectKeys(data, false) || json.Unmarshal(data, &op) != nil || op.ID != id || op.ProjectID != project {
+			return nil, errors.New("operation response does not match request")
+		}
+	}
 	return data, e
 }
 
@@ -392,6 +416,16 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 	return c.mutateWith(ctx, name, project, action, target, acknowledge, nil)
 }
 func (c *Client) mutateWith(ctx context.Context, name, project, action, target string, acknowledge bool, extra map[string]string) (json.RawMessage, error) {
+	return c.namedMutation(ctx, name, project, action, target, acknowledge, extra, false)
+}
+
+// ReplayPublicationRestore reuses an existing named restore admission. If
+// its private request file is missing it cannot safely generate a new key.
+func (c *Client) ReplayPublicationRestore(ctx context.Context, name, project, publication string) (json.RawMessage, error) {
+	return c.namedMutation(ctx, name, project, "publication-restore", publication, false, nil, true)
+}
+
+func (c *Client) namedMutation(ctx context.Context, name, project, action, target string, acknowledge bool, extra map[string]string, replayOnly bool) (json.RawMessage, error) {
 	if e := c.authenticated(); e != nil {
 		return nil, e
 	}
@@ -408,6 +442,9 @@ func (c *Client) mutateWith(ctx context.Context, name, project, action, target s
 	var p pendingRequest
 	e := c.store.read(file, &p)
 	if errors.Is(e, os.ErrNotExist) {
+		if replayOnly {
+			return nil, errors.New("missing retained restore request")
+		}
 		if e = c.store.requestBudget(); e != nil {
 			return nil, e
 		}
@@ -472,6 +509,20 @@ func (c *Client) mutateWith(ctx context.Context, name, project, action, target s
 		if json.Unmarshal(catalog, &access) != nil || !access.CanManage {
 			return nil, &APIError{Status: 403, Code: "unauthorized"}
 		}
+		// Collector reassignment also requires current platform authority.
+		// Project management alone permits the other publication actions.
+		if action == "publication-collection-reassign" {
+			session, err := c.currentSession(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if !session.User.PlatformAdmin {
+				return nil, &APIError{Status: 403, Code: "unauthorized"}
+			}
+		}
+		if !validMachineAdmission(project, action, target, p.Response, extra) {
+			return nil, errors.New("invalid retained machine admission")
+		}
 		return p.Response, nil
 	}
 	path := "/v1/projects/" + project + "/machines"
@@ -500,6 +551,9 @@ func (c *Client) mutateWith(ctx context.Context, name, project, action, target s
 			}
 		}
 		return nil, e
+	}
+	if !validMachineAdmission(project, action, target, data, extra) {
+		return nil, errors.New("invalid machine admission; retry the same request name")
 	}
 	p.Response = data
 	if e = c.store.write(file, p); e != nil {

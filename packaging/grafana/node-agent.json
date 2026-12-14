@@ -360,9 +360,18 @@
           },
           "expr": "sum by (instance, worker) (increase(shapebox_node_worker_errors_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{instance}} {{worker}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (instance) (increase(shapebox_node_publication_storage_full_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} publication HTTP 507 (subset)"
         }
       ],
-      "description": "ShapeboxNodeWorkerErrors",
+      "description": "ShapeboxNodeWorkerErrors. HTTP 507 is a subset of publication errors. Count each failed pass once.",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -695,7 +704,7 @@
     {
       "id": 17,
       "type": "timeseries",
-      "title": "VMM exits by outcome",
+      "title": "VMM stop receipts and classified exit observations",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -720,7 +729,16 @@
             "uid": "${datasource}"
           },
           "expr": "sum by (outcome) (increase(shapebox_node_vmm_exits_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
-          "legendFormat": "{{outcome}}"
+          "legendFormat": "stop {{outcome}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (class) (increase(shapebox_node_vmm_exit_observations_total{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "lookup {{class}}"
         }
       ],
       "options": {
@@ -1074,7 +1092,7 @@
     {
       "id": 39,
       "type": "timeseries",
-      "title": "Launch stage p95",
+      "title": "Launch stage p95 and p99",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1099,10 +1117,19 @@
             "uid": "${datasource}"
           },
           "expr": "histogram_quantile(0.95, sum by (le, path, stage) (rate(shapebox_node_helper_launch_stage_seconds_bucket{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
-          "legendFormat": "{{path}} {{stage}}"
+          "legendFormat": "p95 {{path}} {{stage}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.99, sum by (le, path, stage) (rate(shapebox_node_helper_launch_stage_seconds_bucket{job=\"shapebox-node-agent\", instance=~\"$instance\"}[$__rate_interval])))",
+          "legendFormat": "p99 {{path}} {{stage}}"
         }
       ],
-      "description": "Host-observed launch stages timed by the helper (OPS-10). guest_ready is the host waiting for the guest agent's ready reply.",
+      "description": "Estimated percentiles of completed stages across the selected nodes. Values at 90 seconds can include longer observations. The helper measures guest_ready while waiting for the guest agent's ready reply.",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1415,7 +1442,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 84
       },
@@ -1459,8 +1486,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 6,
         "y": 84
       },
       "fieldConfig": {
@@ -1502,8 +1529,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 12,
         "y": 84
       },
       "fieldConfig": {
@@ -1524,6 +1551,52 @@
         }
       ],
       "description": "ShapeboxNodeFilesystemInodesLow",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 46,
+      "type": "timeseries",
+      "title": "Filesystem read success",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 84
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "shapebox_node_filesystem_readable{job=\"shapebox-node-agent\", instance=~\"$instance\"}",
+          "legendFormat": "{{instance}} {{volume}}"
+        }
+      ],
+      "description": "1 when capacity was readable, 0 when unknown. ShapeboxNodeFilesystemUnreadable",
       "options": {
         "legend": {
           "displayMode": "list",

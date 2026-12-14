@@ -264,11 +264,24 @@ class NetworkCheckpointCycles:
         self.execute(['/bin/sh', '-c', "set -eu; test ! -L /etc/resolv.conf; test \"$(stat -c '%u:%g:%a:%h' /etc/resolv.conf)\" = 0:0:644:1; test \"$(cat /etc/resolv.conf)\" = 'nameserver 1.1.1.1'; test \"$(cat /proc/sys/net/ipv6/conf/eth0/disable_ipv6)\" = 1; /usr/sbin/ip -V >/dev/null; /usr/sbin/sysctl -V >/dev/null; systemctl show guest-agent -p ExecStart --value | grep -q -- --firecracker-network-rebind; for u in systemd-networkd.service systemd-resolved.service NetworkManager.service; do test \"$(systemctl is-enabled \"$u\" 2>/dev/null || :)\" = masked; done"])
         self.execute(['/bin/sh', '-c', 'set -eu; systemctl is-active --quiet guest-file-stream.service; systemctl show guest-file-stream.service -p ExecStart --value | grep -q -- --file-stream'])
         self.progress['guest_file_stream_ready'] = True
-        free=self.execute(['/bin/df','-B1','--output=avail','/','/data']).splitlines()
-        check(len(free)==3 and all(value.strip().isdigit() for value in free[1:]),'Cannot verify ledger disk headroom')
-        available=[int(value.strip()) for value in free[1:]]
-        check(all(value>=MAX_NETWORK_LEDGER_BYTES+(32<<20) for value in available),'Insufficient bounded ledger disk headroom')
-        self.progress['ledger_disk_preflight']=dict(root_available_bytes=available[0],data_available_bytes=available[1],max_bytes_per_ledger=MAX_NETWORK_LEDGER_BYTES,reserve_bytes_per_filesystem=32<<20)
+        from checkpoint_joint_capacity import BEFORE_PROBE_SCRIPT, RESERVE, joint_limit, parse_probe
+        try:
+            before = parse_probe(self.execute(['/bin/sh', '-c', BEFORE_PROBE_SCRIPT]))
+            binary = self.binary.lstat()
+            check(stat.S_ISREG(binary.st_mode), 'Expected a regular network client')
+            # Reject insufficient capacity before either upload. Repeat after
+            # startup, retaining the lower bound even if free space increased.
+            # One initial ACK, then two advancing observations per cycle.
+            # Exhausting the cap is itself a stop condition.
+            check(joint_limit(before, before, binary.st_size) >= 2 * self.cycles + 2,
+                  'Insufficient joint disk headroom for requested cycles')
+        except ValueError as exc:
+            raise RuntimeError('Insufficient or invalid joint disk headroom') from exc
+        self.progress['ledger_disk_preflight'] = dict(
+            root_available_bytes=before['root']['available_bytes'],
+            data_available_bytes=before['data']['available_bytes'],
+            max_bytes_per_ledger=MAX_NETWORK_LEDGER_BYTES, reserve_bytes_per_filesystem=RESERVE)
+        self.progress['joint_capacity'] = dict(before=before, client_bytes=binary.st_size)
         client = self.upload('file-upload', self.binary, 'network-client-' + self.run_id)
         key = self.upload('file-put', self.credential, 'network-key-' + self.run_id)
         self.execute(['/usr/bin/install', '-d', '-m', '0700', self.control])
@@ -349,7 +362,18 @@ class NetworkCheckpointCycles:
     def suspend(self, cycle, cli, current):
         if cycle == 0:
             self.start()
-            self.execute(['/bin/sleep', '3'])
+            from checkpoint_joint_capacity import PROBE_SCRIPT, joint_limit, parse_probe
+            capacity = self.progress['joint_capacity']
+            try:
+                # Keep the existing startup delay and guest command count.
+                after = parse_probe(self.execute(['/bin/sh', '-c', '/bin/sleep 3 || exit 1\n' + PROBE_SCRIPT]))
+                limit = joint_limit(capacity['before'], after, capacity['client_bytes'])
+            except ValueError as exc:
+                raise RuntimeError('Joint disk headroom changed or insufficient') from exc
+            check(limit >= 2 * self.cycles + 2, 'Insufficient joint disk headroom for requested cycles')
+            devices = {key: after[key]['device'] for key in ('root', 'data')}
+            self.disk.configure_network_limit(limit, filesystem_devices=devices)
+            capacity.update(after=after, max_records=limit)
         if self.peer_check is not None:
             self.progress.setdefault("peer_checks", []).append(self.peer_check(cycle, "before_suspend", current))
         first = self.advancing()

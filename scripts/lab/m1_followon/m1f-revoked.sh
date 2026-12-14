@@ -222,19 +222,28 @@ def n(counts, name):
 
 
 def settle(pid, seconds_):
-    """Watch for any restart after the exit of `pid`; the samples that changed."""
+    """Check all reads through the final sample, bounding only the displayed history."""
     end, changes, last = time.monotonic() + seconds_, [], None
-    while time.monotonic() < end:
+    fields = ('ActiveState', 'SubState', 'NRestarts', 'ExecMainPID', 'MainPID')
+    complete, restarted = True, False
+    while True:
+        final = time.monotonic() >= end
         st = show()
-        key = tuple(st.get(k) for k in ('ActiveState', 'SubState', 'NRestarts', 'ExecMainPID', 'MainPID'))
-        if key != last:
-            last = key
-            if len(changes) < 20:
-                changes.append(dict(zip(('ActiveState', 'SubState', 'NRestarts', 'ExecMainPID', 'MainPID'), key)))
+        key = tuple(st.get(k) for k in fields)
+        active, sub, count, exited_pid, main_pid = key
+        if (st.get('rc') != 0 or not active or not sub or
+                not all(v and v.isdecimal() for v in (count, exited_pid, main_pid))):
+            complete = False
+        elif (alive(st) or count != '0' or exited_pid not in (pid, '0') or main_pid != '0'):
+            restarted = True
+        elif active not in ('inactive', 'failed'):
+            complete = False
+        if key != last and len(changes) < 20:
+            changes.append(dict(zip(fields, key)))
+        last = key
+        if final:
+            return {'seconds': seconds_, 'changes': changes, 'restarted': restarted, 'complete': complete}, st
         time.sleep(POLL_S)
-    restarted = any(c.get('ActiveState') in ('active', 'activating') or c.get('NRestarts') not in ('0', None)
-                    or c.get('ExecMainPID') not in (pid, '0', None) or c.get('MainPID') not in ('0', None) for c in changes)
-    return changes, restarted
 
 
 def sample_ok(st):
@@ -274,7 +283,9 @@ def watch(d):
     doc['initial_sample'] = first
     if first.get('rc') != 0:
         refuse('systemctl show of the node unit failed')
-    if alive(first):
+    # An activating unit in auto-restart has already lost its main process.
+    # Preserve the failed exit instead of polling for the exit of MainPID=0.
+    if not down(first):
         pid = first.get('MainPID')
         doc['initial'] = 'running'
         st = wait_exit(pid, wait_s)
@@ -289,14 +300,13 @@ def watch(d):
         pid, st = first.get('ExecMainPID'), first
     doc['exit_sample'] = st
     doc['exit_sample_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-    changes, restarted = settle(st.get('ExecMainPID'), SETTLE_S)
-    doc['settle'] = {'seconds': SETTLE_S, 'changes': changes, 'restarted': restarted}
-    doc['after_sample'] = show()
+    doc['settle'], doc['after_sample'] = settle(st.get('ExecMainPID'), SETTLE_S)
+    no_restart = doc['settle']['complete'] and not doc['settle']['restarted']
     counts = journal(since)
     doc['journal'] = counts
     m = marker(d)
     doc['marker'] = m
-    checks = {'exit_sample': sample_ok(st), 'no_restart': not restarted, 'revocation_line': n(counts, 'revoked') >= 1,
+    checks = {'exit_sample': sample_ok(st), 'no_restart': no_restart, 'revocation_line': n(counts, 'revoked') >= 1,
               'no_failure_lines': all(n(counts, k) == 0 for k in ('agent_failed', 'restart_counter', 'start_limit')),
               'marker': marker_ok(m)}
     if doc.get('show') == 'collected':
@@ -348,15 +358,14 @@ def start(d):
     except (KeyError, ValueError):
         run_ms = None
     doc['run_ms'] = run_ms
-    changes, restarted = settle(st.get('ExecMainPID'), SETTLE_S)
-    doc['settle'] = {'seconds': SETTLE_S, 'changes': changes, 'restarted': restarted}
-    doc['after_sample'] = show()
+    doc['settle'], doc['after_sample'] = settle(st.get('ExecMainPID'), SETTLE_S)
+    no_restart = doc['settle']['complete'] and not doc['settle']['restarted']
     counts = journal(since)
     doc['journal'] = counts
     after = marker(d)
     doc['marker'] = after
     checks = {'start_rc_0': doc.get('start_rc') == 0, 'exit_sample': sample_ok(st),
-              'immediate': run_ms is not None and 0 <= run_ms <= MAX_RUN_MS, 'no_restart': not restarted,
+              'immediate': run_ms is not None and 0 <= run_ms <= MAX_RUN_MS, 'no_restart': no_restart,
               'one_revocation_line': n(counts, 'revoked') == 1, 'one_exit_77': n(counts, 'exit_77') == 1 and n(counts, 'exit') == 1,
               'no_other_lines': all(n(counts, k) == 0 for k in ('agent_failed', 'heartbeat', 'restart_counter', 'start_limit')),
               'marker': marker_ok(after) and after == m}

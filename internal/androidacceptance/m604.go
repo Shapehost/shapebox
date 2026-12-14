@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/androidops"
 	"github.com/shapehost/shapebox/internal/userclient"
 )
 
@@ -28,7 +29,7 @@ const (
 	AppABIRefused = "abi_refused"
 	// ABIRefusalCode is the typed pre-install refusal for an APK without
 	// x86_64 native code (audit slice M6-S1).
-	ABIRefusalCode = "apk_native_abi_unsupported"
+	ABIRefusalCode = androidops.RefusalNativeABI
 	// MaxApps bounds one app set (each app records a few requests).
 	MaxApps = 8
 	// MaxGraphicsSwipes bounds the fixed swipe script.
@@ -74,7 +75,7 @@ func (m *M604) Validate() error {
 		switch {
 		case !appName.MatchString(a.Name) || names[a.Name]:
 			return fmt.Errorf("m6_04: app name %q invalid or repeated", a.Name)
-		case a.Package == "" || a.Package == ProbePackage || packages[a.Package]:
+		case !androidops.TenantPackage(a.Package) || a.Package == ProbePackage || packages[a.Package]:
 			return fmt.Errorf("m6_04: app %s package %q invalid or repeated", a.Name, a.Package)
 		case a.Kind != AppDurable && a.Kind != AppABIRefused:
 			return fmt.Errorf("m6_04: app %s kind must be %s or %s", a.Name, AppDurable, AppABIRefused)
@@ -186,21 +187,30 @@ func (d *Driver) writeDurable(ctx context.Context, v Viewer, a App, prefix strin
 	if _, e = d.screenshot("app-"+a.Name+"-fresh", f); e != nil {
 		return d.fail(prefix+".screenshot", "M6-04 app UI", e)
 	}
-	if e = v.Tap(ctx, s.WriteX, s.WriteY); e != nil {
-		return d.fail(prefix+".durable_write", "M6-04 durable data", e)
-	}
-	want := DurableExpect(a.Package, 1)
-	s, f, e = d.waitDurable(ctx, v, func(s DurableScreen) bool { return s.Same(want) })
-	if !d.check(prefix+".durable_write", "M6-04 durable data", "one tap writes and reads back "+want.String(), e == nil, errText(e, s.String())) {
+	if !d.advanceDurable(ctx, v, s, prefix, "app-"+a.Name+"-written") {
 		return false
-	}
-	if _, e = d.screenshot("app-"+a.Name+"-written", f); e != nil {
-		return d.fail(prefix+".screenshot", "M6-04 app UI", e)
 	}
 	if d.written == nil {
 		d.written = map[string]int{}
 	}
-	d.written[a.Package] = want.Generation
+	d.written[a.Package] = s.Generation + 1
+	return true
+}
+
+// advanceDurable writes exactly once and verifies the fixture's readback.
+// The fork advances independently and must never change the source expectation.
+func (d *Driver) advanceDurable(ctx context.Context, v Viewer, current DurableScreen, prefix, label string) bool {
+	if e := v.Tap(ctx, current.WriteX, current.WriteY); e != nil {
+		return d.fail(prefix+".durable_write", "M6-04 durable data", e)
+	}
+	want := DurableExpect(current.Package, current.Generation+1)
+	s, f, e := d.waitDurable(ctx, v, func(s DurableScreen) bool { return s.Same(want) })
+	if !d.check(prefix+".durable_write", "M6-04 durable data", "one tap writes and reads back "+want.String(), e == nil, errText(e, s.String())) {
+		return false
+	}
+	if _, e = d.screenshot(label, f); e != nil {
+		return d.fail(prefix+".screenshot", "M6-04 app UI", e)
+	}
 	return true
 }
 
@@ -214,9 +224,20 @@ func (d *Driver) refuseApp(ctx context.Context, a App, prefix string) {
 		return
 	}
 	b := d.binding
-	o, e := d.API.Android(ctx, d.source.ID, AndroidRequest{Action: "install", Binding: &b, TransferID: up.TransferID, Upload: &up.Upload})
-	d.check(prefix+".abi_refused", "M6-04 ABI refusal", "install definitely refused with "+ABIRefusalCode+" before the package manager", refusedOutcome(o, e) && strings.Contains(o.Detail, ABIRefusalCode), errText(e, o.Status+" "+short(o.Detail)))
-	res, _, e := d.android(ctx, d.source.ID, AndroidRequest{Action: "list", Binding: &b})
+	// The guest reports an ABI refusal as a completed typed install result.
+	// An admission error or a diagnostic on stderr cannot prove that verdict.
+	res, _, e := d.android(ctx, d.source.ID, AndroidRequest{Action: "install", Binding: &b, TransferID: up.TransferID, Upload: &up.Upload})
+	var refusal *androidops.InstallRefusal
+	observed := "no typed install refusal"
+	if e == nil {
+		refusal = androidops.RefusalOf(*res)
+		if refusal != nil {
+			observed = refusal.Code + " " + refusal.Package + " " + strings.Join(refusal.APKNativeABIs, ",")
+		}
+	}
+	d.check(prefix+".abi_refused", "M6-04 ABI refusal", "install of "+a.Package+" refused with "+ABIRefusalCode+" before the package manager",
+		refusal != nil && refusal.Code == ABIRefusalCode && refusal.Package == a.Package, errText(e, observed))
+	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "list", Binding: &b})
 	d.check(prefix+".not_installed", "M6-04 ABI refusal", "third-party package list lacks "+a.Package, e == nil && !slices.Contains(res.Packages, a.Package), errText(e, func() string {
 		if res == nil {
 			return ""
@@ -251,7 +272,9 @@ func (d *Driver) verifyDurable(ctx context.Context, machine, phase string) bool 
 		s, f, e := d.waitDurable(ctx, v, func(s DurableScreen) bool { return s.Same(want) })
 		if d.check(prefix+".durable_retained", scenario, "app reads back "+want.String(), e == nil, errText(e, s.String())) {
 			if _, e = d.screenshot("app-"+a.Name+"-"+phase, f); e != nil {
-				ok = d.fail(prefix+".screenshot", scenario, e) && ok
+				ok = d.fail(prefix+".screenshot", scenario, e)
+			} else if phase == "fork" && !d.advanceDurable(ctx, v, s, prefix, "app-"+a.Name+"-advanced") {
+				ok = false
 			}
 		} else {
 			ok = false
@@ -265,7 +288,7 @@ func (d *Driver) verifyDurable(ctx context.Context, machine, phase string) bool 
 // the probe shows next on two consecutive frames. It returns the settled
 // screen and the receive time of the first frame of the matching run, and it
 // samples the interval between consecutive frame reads.
-func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next string, last *time.Time) (ProbeScreen, time.Time, error) {
+func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button string, last *time.Time) (ProbeScreen, time.Time, error) {
 	end := d.Now().Add(d.Config.UITimeout)
 	var first time.Time
 	var got ProbeScreen
@@ -281,9 +304,9 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next string, last 
 		*last = f.ReceivedAt
 		s, le := LocateProbe(f)
 		switch {
-		case le == nil && s.Swipe == next && matched > 0 && s.ButtonSHA256 == got.ButtonSHA256:
+		case le == nil && s.Swipe == next && s.ButtonSHA256 == button && matched > 0:
 			return s, first, nil
-		case le == nil && s.Swipe == next:
+		case le == nil && s.Swipe == next && s.ButtonSHA256 == button:
 			got, first, matched = s, f.ReceivedAt, 1
 		default:
 			matched = 0
@@ -327,15 +350,15 @@ func (d *Driver) stepGraphicsProfile(ctx context.Context) error {
 		t := d.Now()
 		var seen time.Time
 		if e = v.Swipe(ctx, x1, mid, x2, mid); e == nil {
-			got, seen, e = d.graphicsSwipe(ctx, v, next, &last)
+			got, seen, e = d.graphicsSwipe(ctx, v, next, want.ButtonSHA256, &last)
 		}
 		if e != nil {
-			d.check("M6-04.graphics_script", "M6-04 graphics profile", fmt.Sprintf("%d alternating swipes each visible within %s", n, d.Config.UITimeout), false, fmt.Sprintf("swipe %d: %v", i, e))
+			d.check("M6-04.graphics_script", "M6-04 graphics profile", fmt.Sprintf("%d alternating swipes each visible with unchanged tap count within %s", n, d.Config.UITimeout), false, fmt.Sprintf("swipe %d: %v", i, e))
 			return errStop
 		}
 		d.r.sample("graphics_swipe_to_frame", seen.Sub(t).Seconds())
 	}
-	d.check("M6-04.graphics_script", "M6-04 graphics profile", fmt.Sprintf("%d alternating swipes each visible within %s", n, d.Config.UITimeout), true, fmt.Sprintf("%d swipes, final %s", n, got.Swipe))
+	d.check("M6-04.graphics_script", "M6-04 graphics profile", fmt.Sprintf("%d alternating swipes each visible with unchanged tap count within %s", n, d.Config.UITimeout), true, fmt.Sprintf("%d swipes, final %s", n, got.Swipe))
 	d.expected = got
 	after, e := d.Observer.CPU(ctx, refOf(d.source))
 	if cpuErr == nil {
@@ -385,8 +408,8 @@ func (d *Driver) stepConcurrentViewers(ctx context.Context) error {
 	}
 	var got ProbeScreen
 	for i, v := range open {
-		s, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == next })
-		if !d.check("M6-04.concurrent_input_visible", fmt.Sprintf("M6-04 concurrent viewer %d of %d", i+1, n), "a swipe through viewer 1 is visible on every viewer", e == nil, errText(e, "swipe "+s.Swipe)) {
+		s, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == next && s.ButtonSHA256 == want.ButtonSHA256 })
+		if !d.check("M6-04.concurrent_input_visible", fmt.Sprintf("M6-04 concurrent viewer %d of %d", i+1, n), "a swipe through viewer 1 is visible on every viewer with unchanged tap count", e == nil, errText(e, "swipe "+s.Swipe)) {
 			return errStop
 		}
 		got = s

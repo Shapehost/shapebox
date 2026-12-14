@@ -6,8 +6,8 @@ implemented in [#964](https://github.com/Shapehost/shapebox/pull/964) (§10.2); 
 [#982](https://github.com/Shapehost/shapebox/pull/982) (§10.3, merged); S5 split, its first part S5a (host
 recognition of a settled abort) implemented in [#986](https://github.com/Shapehost/shapebox/pull/986) (§10.4), its second part S5b (the
 platform operator's R4 residue disposal, delete only afterwards) in §10.5. S4 (the control-plane abort)
-implemented in §10.6, **disabled by default** behind `checkpoint_suspend_abort` until the S0(a)
-real-Firecracker evidence has run in a lab window.** S6 is not implemented.
+implemented in §10.6, **disabled by default** behind `checkpoint_suspend_abort` pending installed
+recovery qualification.** S6 is not implemented.
 #791 was design only.
 The owner accepted option B carried out as A, with D as the fallback (§4), and answered Q1–Q6
 (§8). Sections that said **HUMAN** now cite the decision. §7 is adjusted to the answers. §10
@@ -460,7 +460,7 @@ suspending ──(node reports a typed failure: suspend_failure)──► suspen
 - **Node to CP:** `POST /v1/nodes/checkpoints/suspend-recovery-probe` with `{checkpoint_id,
   command_sha256}`. The CP issues a challenge `SuspendRecoveryProbe{version, challenge_id,
   suspend: SuspendCommand, issued_at, expires_at (+30 s)}` and a grant with scope
-  `linux_checkpoint_suspend_recovery_probe`. The pattern is `checkpoint_recovery.go:47-105`.
+  `linux_checkpoint_suspend_recovery_probe`. The pattern is `internal/machines/checkpoint_recovery.go:47-108`.
 - **Node to helper:** `checkpoints/suspend-recovery-probe`. Under the fleet's checkpoint-activity
   gate and the manager lock, the helper runs `classifySuspendResidue`. It returns
   `SuspendRecoveryObservation{probe, class, runtime: RuntimeIdentity, vm_state, residue: [{name,
@@ -469,6 +469,11 @@ suspending ──(node reports a typed failure: suspend_failure)──► suspen
 - **Node to CP:** `suspend-recovery-observed` records the observation once and idempotently. An
   R2/R3/R4/unclassifiable class moves the checkpoint to `suspend_recovery_required` and the machine
   to `recovery_required`. R0/R1 leave the checkpoint `suspending`, now ready to be aborted.
+- The store returns a probe and grant or an observation only after PostgreSQL confirms the
+  transaction. If confirmation is lost, retry the same request or observation. The
+  [suspend](../reports/s27-suspend-recovery-commit-2026-12-14.md) and
+  [resume](../reports/s27-resume-recovery-commit-2026-12-14.md) fixtures exercise both
+  rollback and a committed transaction whose reply was lost.
 
 ### 4.3 Abort
 
@@ -782,8 +787,8 @@ The questions as they were asked:
 - `testdata/firecracker-api-serialization.json`, which pins S0(a) to v1.16.0 and the lab
   binary digest. Every Firecracker version the helper accepts must equal the pin, or a
   source-scan test fails.
-- A real-Firecracker test of S0(a) and S0(b). It skips without KVM and the artifacts, so it has
-  not run yet. S0(c) needs Q3.
+- The real-Firecracker test [passed S0(a) and S0(b) on lab02](../reports/firecracker-cut-2026-12-14.md).
+  A skip gives no credit. S0(c) still needs the Q3 fault method.
 
 **S1:**
 
@@ -941,7 +946,7 @@ slice changes no running system.
   (they know neither record name), so S5's inventory acceptance must land before or with S4. Before
   S4 no record can exist. An older helper refuses the names the same way (§4.6 downgrade row).
 - **Firecracker serialization.** The abort relies on S0(a) as the probe does; S0's real-Firecracker
-  test still has not run. The S4 lab window must run it before the abort is enabled.
+  test passed in isolation. Repeat it in the S4 window before enabling a lab abort.
 - **No migration.** The CP's states and columns are S4's; the next free number is not used here.
 - **Lab evidence:** none (§7: it comes with S4).
 
@@ -1141,11 +1146,11 @@ suspend (Q5).
 **Disabled by default.** The helper's abort (S3) relies on S0(a): that Firecracker v1.16.0 serves
 one API request at a time, so an answered `Inspect` proves a cut `CreateFullSnapshot` has
 finished and cannot re-create its outputs after the abort removed them. S0's real-Firecracker test
-has not run (§10.1). So the control plane admits no abort, signs no abort grant and hands out no
+passed in isolation (§10.1). The control plane admits no abort, signs no abort grant and hands out no
 admitted abort unless its configuration sets `"checkpoint_suspend_abort": true`
 (`internal/config/config.go`; `Store.SetCheckpointSuspendAbort`). The operator guide
 ([failed suspend abort](../operator/checkpoint-suspend-abort.md)) says to keep it off outside a lab
-until the S0(a) evidence exists, and again after any Firecracker upgrade until it is re-pinned.
+pending installed recovery evidence. Re-pin after every Firecracker upgrade.
 The tests enable it. An abort admitted while it was on stays `suspend_aborting`, with every hold,
 if it is turned off; a receipt or refusal the node already holds is still accepted.
 
@@ -1251,6 +1256,6 @@ acknowledgement replayed, undecided retried, every grant mismatch, journal valid
 authorization matrices: the tenant route, and the three node routes in the cross-node matrix.
 SEC-15: the abort scope was added to the matrices by S3; S4 adds no scope.
 
-**Lab evidence:** none. The S4 window of §7 (fault, probe R1, abort, continuity, the tenant's new
+**Installed S4 evidence:** none. The S4 window of §7 (fault, probe R1, abort, continuity, the tenant's new
 suspend) must also run S0's real-Firecracker test first, and only then may an installation turn
 `checkpoint_suspend_abort` on.

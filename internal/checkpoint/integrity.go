@@ -126,6 +126,9 @@ func samePublicationDirectory(a, b collectionInode) bool {
 func inspectDiskRecoveryLocked(ctx context.Context, root int, id, pin string) (Manifest, DiskRecoveryEvidence, error) {
 	var z Manifest
 	var ev DiskRecoveryEvidence
+	if err := requireNoExportHold(root, id); err != nil {
+		return z, ev, err
+	}
 	p, ok, e := readProvenance(root, id, pin)
 	if e != nil {
 		return z, ev, e
@@ -386,15 +389,21 @@ func validateDamagedCollection(root int, in collectionIntent) error {
 	return nil
 }
 func verifyDamagedSurvivor(ctx context.Context, f *os.File, name string, in collectionIntent) error {
-	if in.Integrity == nil {
+	if in.Integrity == nil && in.Version != 4 {
 		return nil
 	}
 	var expected string
 	switch name {
 	case MemoryFileName:
-		expected = in.Integrity.Memory.ObservedSHA256
+		expected = in.Manifest.Artifacts.Memory.SHA256
+		if in.Integrity != nil {
+			expected = in.Integrity.Memory.ObservedSHA256
+		}
 	case StateFileName:
-		expected = in.Integrity.State.ObservedSHA256
+		expected = in.Manifest.Artifacts.State.SHA256
+		if in.Integrity != nil {
+			expected = in.Integrity.State.ObservedSHA256
+		}
 	case RootFileName:
 		expected = in.Manifest.Artifacts.Root.SHA256
 	case DataFileName:

@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/qualificationtest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +31,14 @@ func onCheckpointBoot(t *testing.T, ctx context.Context, db *sql.DB, node string
 
 func TestCheckpointColdRecoveryAuthorityAndHolds(t *testing.T) { testCheckpointColdRecovery(t, false) }
 func TestCheckpointColdOwnerLifecycle(t *testing.T)            { testCheckpointColdRecovery(t, true) }
+func TestCheckpointColdRecoveryCommitFailure(t *testing.T) {
+	testColdRecoveryTransactions(t, false, false, true)
+}
 func testCheckpointColdRecovery(t *testing.T, lifecycle bool, integrity ...bool) {
+	t.Helper()
+	testColdRecoveryTransactions(t, lifecycle, len(integrity) > 0 && integrity[0], false)
+}
+func testColdRecoveryTransactions(t *testing.T, lifecycle, integrity, inject bool) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, launched := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
 	q, _, e := s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256())
@@ -43,7 +52,7 @@ func testCheckpointColdRecovery(t *testing.T, lifecycle bool, integrity ...bool)
 	compat := q.Resume.CurrentCompatibility
 	compat.CPUFingerprintSHA256 = strings.Repeat("f", 64)
 	refused := hostruntime.CheckpointResumeRefusalResult{Version: 1, Probe: q, RequestSHA256: q.SHA256(), CurrentCompatibility: compat, SourceExit: r.SuspendReceipt.SourceExit, OwnershipRevision: 1, ObservedAt: q.IssuedAt, Classification: hostruntime.CheckpointResumeRefusalClassification}
-	if len(integrity) > 0 && integrity[0] {
+	if integrity {
 		refused.CurrentCompatibility = q.Resume.CurrentCompatibility
 		refused.Classification = hostruntime.CheckpointIntegrityRefusalClassification
 		proof := checkpointIntegrityEvidence(q.Resume.Manifest)
@@ -99,9 +108,49 @@ func testCheckpointColdRecovery(t *testing.T, lifecycle bool, integrity ...bool)
 	if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, current.NodeID, newGeneration); e != nil {
 		t.Fatal(e)
 	}
-	cold, replayed, e := s.ColdRecoverCheckpoint(ctx, "operator", execProject, current.MachineID, "cold", true)
-	if e != nil || replayed {
-		t.Fatal("admit", e)
+	admit := func(store *Store) (CheckpointColdOperation, bool, error) {
+		return store.ColdRecoverCheckpoint(ctx, "operator", execProject, current.MachineID, "cold", true)
+	}
+	initial := auditCount(t, ctx, db)
+	var operation string
+	check := func(admitted, running bool) {
+		t.Helper()
+		var count int
+		var id, state string
+		var generation, debt int64
+		var compute, disk, checkpointHeld bool
+		err := db.QueryRowContext(ctx, `SELECT m.current_operation_id,m.observed_state,m.generation,r.compute_released_at IS NULL,r.disk_released_at IS NULL AND r.released_at IS NULL,
+ (SELECT count(*) FROM machine_checkpoint_cold_recoveries WHERE machine_id=m.id),
+ COALESCE((SELECT source_disk_mib FROM machine_checkpoint_cold_recoveries WHERE operation_id=m.current_operation_id AND source_disk_released_at IS NULL),0),
+ EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id=$2 AND released_at IS NULL)
+ FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1`, current.MachineID, q.Resume.Manifest.CheckpointID).Scan(&id, &state, &generation, &compute, &disk, &count, &debt, &checkpointHeld)
+		want, delta, wantDebt := "resume_refused", 0, int64(0)
+		if admitted {
+			want, delta, wantDebt = "pending", 1, current.ReservedDiskMiB
+		}
+		if running {
+			want = "running"
+		}
+		if err != nil || state != want || count != delta || generation != current.Generation+int64(delta) || compute != admitted || !disk || !checkpointHeld || debt != wantDebt || auditCount(t, ctx, db) != initial+delta || (!admitted && id != current.OperationID) || (operation != "" && operation != id) {
+			t.Fatalf("state=%s count=%d generation=%d compute=%v disk=%v checkpoint=%v source=%d err=%v", state, count, generation, compute, disk, checkpointHeld, debt, err)
+		}
+		if admitted {
+			operation = id
+		}
+	}
+	if inject {
+		check(false, false)
+		for _, commit := range []bool{false, true, true} {
+			got, replay, err := admit(unconfirmedRelease(t, ctx, s, commit))
+			if !errors.Is(err, errReleaseCommit) || replay || !reflect.ValueOf(got).IsZero() {
+				t.Errorf("commit=%v cold admission replay=%v err=%v", commit, replay, err)
+			}
+			check(commit, false)
+		}
+	}
+	cold, replayed, e := admit(s)
+	if e != nil || replayed != inject || (inject && cold.OperationID != operation) {
+		t.Fatal("admit", replayed, e)
 	}
 	if cold.Command.NodeGeneration != newGeneration || cold.Command.CheckpointColdRecovery.Abort.Command.Resume.Identity.NodeGenerationSHA256 != current.NodeGeneration {
 		t.Fatal("current/source node generations conflated")
@@ -121,8 +170,34 @@ func testCheckpointColdRecovery(t *testing.T, lifecycle bool, integrity ...bool)
 	if e != nil || next != nil {
 		t.Fatal("generic launch", e)
 	}
-	if _, e = s.AuthorizeCheckpointCold(ctx, cert, cold.OperationID, cold.Command.SHA256()); e != nil {
+	if inject {
+		for _, commit := range []bool{false, true, true} {
+			fault := unconfirmedRelease(t, ctx, s, commit)
+			if view, err := fault.GetCheckpointColdRecovery(ctx, "operator", execProject, current.MachineID); !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(view).IsZero() {
+				t.Errorf("commit=%v unconfirmed read: %v", commit, err)
+			}
+			if cmd, err := fault.NextCheckpointCold(ctx, cert); !errors.Is(err, errReleaseCommit) || cmd != nil {
+				t.Errorf("commit=%v unconfirmed selection: %v", commit, err)
+			}
+			if grant, err := fault.AuthorizeCheckpointCold(ctx, cert, cold.OperationID, cold.Command.SHA256()); !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(grant).IsZero() {
+				t.Errorf("commit=%v unconfirmed grant: %v", commit, err)
+			}
+			var n int
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM machine_command_receipts WHERE operation_id=$1 AND assignment_id=$2 AND command_sha256=$3 AND node_id=$4`, operation, cold.Command.AssignmentID, cold.Command.SHA256(), cold.NodeID).Scan(&n); err != nil || n > 1 || (n == 1) != commit {
+				t.Fatal("command receipts", n, err)
+			}
+			check(true, false)
+		}
+		if selected, err := s.NextCheckpointCold(ctx, cert); err != nil || selected == nil || selected.Command.SHA256() != cold.Command.SHA256() {
+			t.Fatal("selection retry", err)
+		}
+	}
+	grant, e := s.AuthorizeCheckpointCold(ctx, cert, cold.OperationID, cold.Command.SHA256())
+	if e != nil {
 		t.Fatal("authorize", e)
+	}
+	if e = executiongrant.VerifyCheckpointFor(s.signer.PublicKey(), grant, executiongrant.CheckpointColdRecoveryScope, cold.Command.SHA256(), cold.NodeID, newGeneration, cold.OperationID, time.Now()); e != nil {
+		t.Fatal(e)
 	}
 	var debt int64
 	if e = db.QueryRowContext(ctx, `SELECT source_disk_mib FROM machine_checkpoint_cold_recoveries WHERE operation_id=$1 AND source_disk_released_at IS NULL`, cold.OperationID).Scan(&debt); e != nil || debt != current.ReservedDiskMiB {
@@ -149,8 +224,34 @@ func testCheckpointColdRecovery(t *testing.T, lifecycle bool, integrity ...bool)
 	if _, _, e = s.CompleteCheckpointCold(ctx, cert, bad); e == nil {
 		t.Fatal("warm boot accepted")
 	}
-	if _, _, e = s.CompleteCheckpointCold(ctx, cert, done); e != nil {
+	if inject {
+		for _, commit := range []bool{false, true, true} {
+			got, replay, err := unconfirmedRelease(t, ctx, s, commit).CompleteCheckpointCold(ctx, cert, done)
+			if !errors.Is(err, errReleaseCommit) || replay || !reflect.ValueOf(got).IsZero() {
+				t.Errorf("commit=%v completion replay=%v err=%v", commit, replay, err)
+			}
+			check(true, commit)
+			var obs, events, intervals int
+			err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_runtime_observations WHERE operation_id=$1),
+ (SELECT count(*) FROM outbox_events WHERE operation_id=$1 AND event_type='operation.transitioned'),
+ (SELECT count(*) FROM machine_running_intervals WHERE machine_id=$2 AND generation=$3)`, operation, current.MachineID, cold.Command.Generation).Scan(&obs, &events, &intervals)
+			if err != nil || events > 1 || obs != events || intervals != events || (events == 1) != commit {
+				t.Fatal("completion effects", obs, events, intervals, err)
+			}
+		}
+	}
+	completed, replayed, e := s.CompleteCheckpointCold(ctx, cert, done)
+	if e != nil || replayed != inject || !sameCheckpointJSON(completed.Receipt, done) {
 		t.Fatal("complete", e)
+	}
+	if inject {
+		if view, err := s.GetCheckpointColdRecovery(ctx, "operator", execProject, current.MachineID); err != nil || !sameCheckpointJSON(view.Receipt, done) {
+			t.Fatal("completion retry", err)
+		}
+		if selected, err := s.NextCheckpointCold(ctx, cert); err != nil || selected != nil {
+			t.Fatal("completed command redelivered", err)
+		}
+		check(true, true)
 	}
 	if _, replayed, e = s.CompleteCheckpointCold(ctx, cert, done); e != nil || !replayed {
 		t.Fatal("result replay", e)

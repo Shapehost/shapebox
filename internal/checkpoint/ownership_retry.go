@@ -59,6 +59,14 @@ func resumeValidAfterRetirements(r ResumeIdentity, m Manifest, history []Unlaunc
 	return true
 }
 
+// A retry cannot exit before the retirement that authorized its claim.
+// Check this before projecting the retry onto the v1 phase rules, which
+// only know about the source exit.
+func (o Ownership) exitPredatesRetirement(at time.Time) bool {
+	n := len(o.RetiredAttempts)
+	return n > 0 && at.Before(o.RetiredAttempts[n-1].RetiredAt)
+}
+
 func (o Ownership) validRetryOwnership(m Manifest) bool {
 	if o.Version != 2 || o.CheckpointID != m.CheckpointID || o.ManifestSHA256 != m.SHA256() || len(o.RetiredAttempts) == 0 || len(o.RetiredAttempts) > MaxRetiredResumeAttempts || !exitValid(o.SourceExit, m, m.Source.StartOperationID, m.Source.StartCommandSHA256) {
 		return false
@@ -76,6 +84,9 @@ func (o Ownership) validRetryOwnership(m Manifest) bool {
 		return ((o.Phase == "resume_retryable" && o.Revision == base) || (o.Phase == "retired" && o.Revision == base+1)) && o.Runtime == nil && o.ResumeExit == nil
 	}
 	if !resumeValidAfterRetirements(*o.Resume, m, o.RetiredAttempts) {
+		return false
+	}
+	if o.ResumeExit != nil && o.exitPredatesRetirement(o.ResumeExit.ExitedAt) {
 		return false
 	}
 	// Validate the current phase with unchanged v1 phase rules, then apply the

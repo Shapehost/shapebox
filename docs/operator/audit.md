@@ -99,7 +99,7 @@ With the split, two PostgreSQL roles share the control plane's database:
 | Role | Logs in from | Owns | May do |
 | --- | --- | --- | --- |
 | owner (migration) role, for example `shapebox_owner` | `migration_database_url_file`, read only by `shapebox db migrate` and `control-plane-recovery restore` | the database, its schema, every table, trigger and function | everything; applies the migrations |
-| runtime role, for example `shapebox_cp` | `database_url_file`, the control plane | nothing | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on every other table and view; `SELECT, INSERT` on `audit_events`; `SELECT, UPDATE` on `audit_chain_head` (its trigger lets the head only move forward); `SELECT` on `schema_migrations` and `release_security_floor`; `USAGE` on the schema |
+| runtime role, for example `shapebox_cp` | `database_url_file`, the control plane | nothing | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on ordinary tables and views. `SELECT, INSERT` on `node_service_upgrades` and `audit_events`. `SELECT, INSERT, UPDATE` on `node_upgrade_heads` and `node_upgrade_outcomes`; `SELECT, UPDATE` on `audit_chain_head` (its trigger lets the head only move forward); `SELECT` on `schema_migrations` and `release_security_floor`; `USAGE` on the schema |
 
 The runtime role holds no `TRUNCATE`, `REFERENCES` or `TRIGGER` on any table, no `CREATE`
 on the schema, and no `TEMPORARY` on the database: it cannot create a temporary table, so no
@@ -241,3 +241,34 @@ how long an audited action waits for the chain head. On timeout the action fails
 retryable `503 temporarily_unavailable` and changes nothing. When it is unset, the wait is
 bounded only by the request deadline. The design proposes 2,000 ms, but the value is part of
 the open fail-closed question (design Q11).
+
+## Checking a saved receipt offline
+
+A reviewer can compare the original one-line output of `shapebox audit verify`
+with a separately retained `receipt_sha256` without receiving a database
+URL or event rows. Use the digest saved at verification time. Taking it
+from the same file under review cannot detect a replacement of both the
+receipt and its digest.
+
+```sh
+shapebox audit verify-receipt --receipt /absolute/path/audit.json \
+  --sha256 "$EXPECTED_RECEIPT_SHA256"
+```
+
+Supply the original JSON line in a regular file owned by the reviewer,
+with a single link, no group or other write permission and at most
+8,192 bytes. Leave the field order and spacing unchanged. The final
+newline is optional. The digest covers the nested receipt, so hashing
+the entire file produces a different value.
+
+| Exit | Reviewer action |
+| --- | --- |
+| 0 | Read the matching `pass_unanchored_tail` receipt. Check the range, event count, writer role and limitations. Zero events means no rows were checked. |
+| 4 | Preserve the matching failure receipt and follow the [failed verification procedure](#verifying-the-chain). |
+| 1 | No receipt was printed. Check the supplied digest, file permissions and original format before relying on the evidence. |
+
+This compares a saved summary. The digest cannot identify the database,
+its contents or the person who ran the command. Different chains can
+produce identical summary fields. For current chain verification, run
+[`audit verify`](#verifying-the-chain) against the database. The
+[existing limits](#what-it-cannot-detect-yet) still apply.

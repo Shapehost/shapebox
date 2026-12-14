@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,14 +20,20 @@ import (
 )
 
 func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
-	ca, key, err := nodepki.GenerateCA()
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer, err := nodepki.LoadIssuer(ca, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	original := newTrustCA(t)
+	testRotationRetries(t, original, original)
+}
+
+// A node that missed local staging cannot learn the successor from a
+// rotation reply. Once staged locally, the same pending rotation can finish.
+func TestNodeTrustRotationAcrossIssuers(t *testing.T) {
+	testRotationRetries(t, newTrustCA(t), newTrustCA(t))
+}
+
+func testRotationRetries(t *testing.T, initial, target trustCA) {
+	t.Helper()
+	crossCA := initial.id != target.id
+	var err error
 	const node = "0123456789abcdef0123456789abcdef"
 	var mu sync.Mutex
 	var oldCert, newCert, seenCSR []byte
@@ -41,7 +48,7 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 			http.Error(w, "bad", 400)
 			return
 		}
-		issue := func(csrBytes []byte) []byte {
+		issue := func(issuer *nodepki.Issuer, csrBytes []byte) []byte {
 			csr, e := nodepki.ParseCSR(csrBytes)
 			if e != nil {
 				t.Error(e)
@@ -54,7 +61,7 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 			}
 			return cert
 		}
-		reply := func(cert []byte) {
+		reply := func(cert, ca []byte) {
 			json.NewEncoder(w).Encode(map[string]string{"node_id": node, "certificate_pem": string(cert), "ca_pem": string(ca)})
 		}
 		drop := func() {
@@ -68,10 +75,12 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/node-enrollments/redeem":
 			enrollmentRequests++
-			oldCert = issue([]byte(input["csr_pem"]))
-			reply(oldCert)
+			oldCert = issue(initial.issuer, []byte(input["csr_pem"]))
+			reply(oldCert, initial.pem)
 		case "/v1/nodes/rotate":
-			if len(r.TLS.VerifiedChains) == 0 {
+			b, _ := pem.Decode(oldCert)
+			if len(r.TLS.VerifiedChains) == 0 || b == nil || !bytes.Equal(r.TLS.PeerCertificates[0].Raw, b.Bytes) {
+				t.Error("rotation not authenticated by original identity")
 				http.Error(w, "unauthorized", 401)
 				return
 			}
@@ -79,7 +88,7 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 			if rotationRequests == 1 {
 				seenCSR = []byte(input["csr_pem"])
 				rotationKey = input["rotation_key"]
-				newCert = issue(seenCSR)
+				newCert = issue(target.issuer, seenCSR)
 				drop()
 				return
 			}
@@ -96,11 +105,14 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 				fmt.Fprint(w, `{"error":"temporarily_unavailable"}`)
 				return
 			}
-			reply(newCert)
+			reply(newCert, target.pem)
 		case "/v1/nodes/rotate/ack":
 			ackRequests++
+			if rotationKey == "" || input["rotation_key"] != rotationKey {
+				t.Error("ack changed rotation key")
+			}
 			b, _ := pem.Decode(newCert)
-			if len(r.TLS.VerifiedChains) == 0 || !bytes.Equal(r.TLS.PeerCertificates[0].Raw, b.Bytes) {
+			if len(r.TLS.VerifiedChains) == 0 || b == nil || !bytes.Equal(r.TLS.PeerCertificates[0].Raw, b.Bytes) {
 				t.Error("ack not authenticated by new identity")
 				http.Error(w, "unauthorized", 403)
 				return
@@ -123,7 +135,8 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 	})
 	server := httptest.NewUnstartedServer(handler)
 	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM(ca)
+	roots.AppendCertsFromPEM(initial.pem)
+	roots.AppendCertsFromPEM(target.pem)
 	server.TLS = &tls.Config{ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: roots, MinVersion: tls.VersionTLS13}
 	server.StartTLS()
 	defer server.Close()
@@ -135,15 +148,9 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 		}
 		return p
 	}
-	cfg := Config{ServerURL: server.URL, ServerCAFile: write("server.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})), NodeCAFile: write("node.pem", ca), TicketFile: write("ticket", []byte("test-ticket")), StateDirectory: filepath.Join(dir, "state")}
-	open := func() *Client {
-		c, e := Open(cfg)
-		if e != nil {
-			t.Fatal(e)
-		}
-		return c
-	}
-	c := open()
+	cfg := Config{ServerURL: server.URL, ServerCAFile: write("server.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})), NodeCAFile: write("node.pem", initial.pem), TicketFile: write("ticket", []byte("test-ticket")), StateDirectory: filepath.Join(dir, "state")}
+	n := trustNode{cfg: cfg, dir: dir}
+	c := n.open(t)
 	defer func() { c.Close() }()
 	if err = c.EnsureEnrolled(context.Background()); err != nil {
 		t.Fatal(err)
@@ -152,6 +159,7 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := append([]byte(nil), c.state.KeyPEM...)
+	originalLeaf := bytes.Clone(c.state.CertificatePEM)
 	c.state.Sequence = 12
 	if err = c.save(); err != nil {
 		t.Fatal(err)
@@ -164,7 +172,7 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 	}
 	staged := append([]byte(nil), c.state.Pending.KeyPEM...)
 	c.Close()
-	c = open()
+	c = n.open(t)
 	if !bytes.Equal(c.state.Pending.KeyPEM, staged) {
 		t.Fatal("staged key changed after restart")
 	}
@@ -174,6 +182,24 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 	if c.state.Pending == nil || c.state.Pending.Installed || !bytes.Equal(c.state.Pending.KeyPEM, staged) {
 		t.Fatal("pending request not retained after 503")
 	}
+	wantRotations := 3
+	if crossCA {
+		if err = c.Rotate(context.Background()); err == nil || err.Error() != "issuer pin mismatch" {
+			t.Fatalf("unstaged successor: %v", err)
+		}
+		wantRotations++
+		if c.state.Pending == nil || c.state.Pending.Installed || !bytes.Equal(c.state.KeyPEM, original) ||
+			!bytes.Equal(c.state.CertificatePEM, originalLeaf) || !bytes.Equal(readFile(t, cfg.NodeCAFile), initial.pem) {
+			t.Fatal("unstaged reply changed identity, trust or pending rotation")
+		}
+		c.Close()
+		n.apply(t, stageRequest(n, target))
+		c = n.open(t)
+		report := c.nodeCATrustReport(c.state.CertificatePEM)
+		if !report.Trusts(initial.id) || !report.Trusts(target.id) || report.InstalledIssuerSPKISHA256 != initial.spki() {
+			t.Fatal("expected original identity and both issuers after local staging")
+		}
+	}
 	if err = c.Rotate(context.Background()); !Retryable(err) {
 		t.Fatalf("want retryable lost ack: %v", err)
 	}
@@ -181,12 +207,34 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 		t.Fatal("new identity not installed before acknowledgement")
 	}
 	c.Close()
-	c = open()
+	c = n.open(t)
 	if err = c.Rotate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if c.state.Pending != nil || c.state.Sequence != 12 || c.state.NodeID != node || !bytes.Equal(c.state.KeyPEM, staged) {
 		t.Fatal("rotation lost durable identity state")
+	}
+	if crossCA {
+		c.Close()
+		if _, err = TrustStagePlanFor(n.request(nodepki.NodeTrustStepUnstage)); !errors.Is(err, nodepki.ErrTrustInstalledIssuer) {
+			t.Fatalf("unstage installed successor: %v", err)
+		}
+		for _, step := range []string{nodepki.NodeTrustStepDemote, nodepki.NodeTrustStepDrop} {
+			n.apply(t, memberRequest(n, step, initial))
+			c = n.open(t)
+			report := c.nodeCATrustReport(c.state.CertificatePEM)
+			if report.Trusts(initial.id) || !report.Trusts(target.id) || report.InstalledIssuerSPKISHA256 != target.spki() {
+				t.Fatalf("unexpected issuer after %s", step)
+			}
+			if err = c.EnsureEnrolled(context.Background()); err != nil {
+				t.Fatalf("rotated identity after %s: %v", step, err)
+			}
+			c.Close()
+		}
+		if _, err = TrustStagePlanFor(stageRequest(n, initial)); !errors.Is(err, nodepki.ErrTrustMemberReused) {
+			t.Fatalf("restaging retired issuer: %v", err)
+		}
+		c = n.open(t)
 	}
 	c.state.CertificatePEM = nil
 	if err = c.EnsureEnrolled(context.Background()); err == nil {
@@ -197,7 +245,7 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 	if enrollmentRequests != 1 {
 		t.Fatal("ensure enrollment issued duplicate identity")
 	}
-	if rotationRequests != 3 || ackRequests != 2 {
+	if rotationRequests != wantRotations || ackRequests != 2 {
 		t.Fatalf("unexpected retries %d %d", rotationRequests, ackRequests)
 	}
 }

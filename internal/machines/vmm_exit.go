@@ -116,7 +116,7 @@ func (s *Store) RecordVMMExit(ctx context.Context, leaf *x509.Certificate, input
 	var old string
 	e = tx.QueryRowContext(ctx, `SELECT class FROM machine_vmm_exits WHERE operation_id=$1 FOR UPDATE`, c.OperationID).Scan(&old)
 	if e == nil && old == input.Class {
-		return true, tx.Commit()
+		return confirmedResult(true, tx.Commit())
 	}
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return false, e

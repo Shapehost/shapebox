@@ -146,7 +146,7 @@ func CheckpointCommandHash(kind string, raw []byte) (CommandHash, error) {
 }
 
 // decodeAdmission accepts exactly {"<field>": {...}} with an optional boolean
-// "replayed", as the CP writes admission and status responses.
+// "replayed". A machine restore may also include the additive fork disclosure.
 func decodeAdmission(raw []byte, field string, value any) error {
 	if len(raw) == 0 || len(raw) > maxDocument+1 {
 		return errors.New("admission response must be 1..2097153 bytes")
@@ -168,8 +168,11 @@ func decodeAdmission(raw []byte, field string, value any) error {
 		return errors.New("admission response lacks its " + field)
 	}
 	for k, v := range envelope {
-		var replayed bool
-		if k != field && (k != "replayed" || json.Unmarshal(v, &replayed) != nil) {
+		if field == "machine" && k == "fork_disclosure" {
+			continue
+		}
+		var replayed *bool
+		if k != field && (k != "replayed" || json.Unmarshal(v, &replayed) != nil || replayed == nil) {
 			return errors.New("unexpected admission response field")
 		}
 	}
@@ -186,6 +189,12 @@ func decodeAdmission(raw []byte, field string, value any) error {
 // under Unicode simple folding (so "operation_id", "OPERATION_ID" and a Kelvin
 // sign for "K" all collide). Malformed input is left to the decoder.
 func uniqueKeys(raw []byte) bool {
+	return uniqueObjectKeys(raw, true)
+}
+
+// Fold the outer struct's field names. Callers with opaque JSON values
+// can instead compare nested map keys exactly as decoded.
+func uniqueObjectKeys(raw []byte, foldNested bool) bool {
 	type frame struct {
 		keys    map[string]bool // nil for an array
 		wantKey bool
@@ -212,11 +221,13 @@ func uniqueKeys(raw []byte) bool {
 				}
 				continue
 			}
-			folded := foldKey(k)
-			if top.keys[folded] {
+			if foldNested || len(stack) == 1 {
+				k = foldKey(k)
+			}
+			if top.keys[k] {
 				return false
 			}
-			top.keys[folded] = true
+			top.keys[k] = true
 			top.wantKey = false
 			continue
 		}

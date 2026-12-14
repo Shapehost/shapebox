@@ -1,7 +1,6 @@
 # LW8 disk half: Linux 100-cycle managed checkpoint run for release N
 
-Status: **NOT DRILLED.** Docs only. Nothing here has run, and this page credits no
-register row. It is the disk half of LW8 in the
+**100/100 verified with cleanup on 13 December 2026.** The [disk report](../reports/release-n-lw8-disk-2026-12-13.md) preserves both the failed first run and the independent pass. See the [installation and pins](../plans/completion/execution.md#installed-disk-diagnostic). A diagnostic grants no register credit. It is the disk half of LW8 in the
 [lab evidence plan](../lab-evidence-plan.md#group-a-release-n-on-lab02). The
 network half (CKP-34, with deny probes and the external witness) needs H-WIT and
 stays with the [network witness controller](network-checkpoint-witness-controller.md);
@@ -43,13 +42,11 @@ The plan places LW8 on install A. **The existing harness refuses to run beside
 any installation.** It creates its own disposable installation (its own CP
 process, schema, service plan and apply) and refuses before any change when:
 
-- any of `/opt/agents-cloud-services`, `/etc/agents-cloud-services`,
-  `/var/lib/agents-cloud/service-agent`, `/var/lib/agents-cloud/service-install`,
-  `/var/lib/agents-cloud-node` or the node unit file exists
-  (`scripts/lab/service_split_smoke.py:560-563`);
-- the node unit is loaded (`scripts/lab/service_split_smoke.py:564-566`);
-- the `agents-cloud` account or UID/GID 61002 exists
-  (`scripts/lab/service_split_smoke.py:577-581`).
+- a current or legacy installation path, runtime socket directory, forwarding journal or systemd unit is present, including an override or dangling link
+- a node, helper or network unit is loaded under either product name
+- the service account or group under either name, UID 61002 or GID 61002 already exists
+
+See `require_empty_installation` in the [split-service fixture](../../scripts/lab/service_split_smoke.py). The current installation uses `/opt/shapebox-services`, `/etc/shapebox-services` and `/var/lib/shapebox-node`. The lab retains its private `/var/lib/agents-cloud` storage root.
 
 Install A has all of these from LW1 E. So the disk run needs a lab02 with no
 installation. Running the harness's checks away or adapting it to drive install
@@ -87,10 +84,10 @@ it. Never run both against one release-N window without a new decision.
 | P-SLOT | H-SLOT = S0 (approved, see above): no install A yet (LW1 A.4's pre-D pass) | answered |
 | P-DB | the disposable test database: `/opt/agents-cloud-lab/secrets/postgres-test.env` on lab02, naming a localhost database `agents_cloud_test` (the harness refuses any other: `scripts/lab/service_split_smoke.py:557-559`) | pre-check C.1; the network launcher reads the same file (`scripts/lab/checkpoint_network_two_cycle_launcher.py:107`) |
 | P-DISK | ≥ 64 GiB free on `/var/lib/agents-cloud` before the install (`scripts/lab/managed_checkpoint_fixture.py:23`, `:25-27`) | pre-check C.1 |
-| **G-L1** | **A disk-only launcher.** The only launcher is the network one: it always passes `--checkpoint-network --checkpoint-network-config` (`scripts/lab/checkpoint_network_two_cycle_launcher.py:69-70`) and takes `--cycles` 2 or 100 (`:140`). A reviewed `checkpoint_disk_cycle_launcher.py` derived from it: same source-manifest verification of the bundle, same `lab.BIN=root/'bin'`, same refusal to relay fixture output, same post-run re-hash of the bundle; argv without the two network flags; the result check requires `managed_checkpoint.completed: true` and 100 cycles (the network check's first half, `scripts/lab/checkpoint_network_cycle_count.py:5-9`), `passed`, `cleanup_verified` and `reservations_released` | **gap** |
-| **G-L2** | **A read-only progress payload** for E.2: reads `checkpoint-io-progress.json` under the run's work directory and counts `request-*` files in the harness's CLI state directory, with no guest exec | **gap** (the 15 November count was a coordinator's ad hoc read) |
-| G-L3 | Pins PR for G-L1, G-L2 and the bundle's `source-sha256.json` | gap |
-| H-WIN | window approval in the brief (the "a failure blocks LW1 D" acceptance is part of the H-SLOT decision above) | coordinator |
+| G-L1 | [Disk-only launcher](../../scripts/lab/checkpoint_disk_cycle_launcher.py) with a fresh state directory, guest lock, pinned inputs, post-run rehash and terminal writer validation | Diagnostic launched |
+| G-L2 | [Read-only observer](../../scripts/lab/checkpoint_disk_progress.py) for progress, request counts and terminal evidence | Live progress observed |
+| G-L3 | Record the harness commit separately from the binary release and pin each fresh source inventory independently | Diagnostic recorded locally. Publish reviewed pins before general reuse. |
+| H-WIN | Reserve the Linux window including cleanup and stop before its deadline | Approved through 15 December 2026 at 16:36 UTC for this campaign only |
 
 No other human input. H-WIT is only for the network half.
 
@@ -107,11 +104,10 @@ handle that the launcher observes, as the 17 November network run did).
 
 1. Bundle directory `/opt/agents-cloud-lab/disk-cycles-$REV8-$DAY/` (root,
    `0700`; every parent root-owned and not group- or other-writable, as the
-   launcher checks), with `bin/` holding release N's `control-plane`, `vmctl`
+   launcher checks), with `bin/` holding release N's `control-plane`, `shapebox`, `guest-agent`
    and `node-agent` **copied from LW1 B.2's verified `extracted/bin/`**, and
-   `scripts/lab/` from `REV_N`. Never rebuild these binaries for the run.
-2. `source-sha256.json` covering every file of the bundle (the launcher's
-   inventory form). Its own SHA-256 is `MANIFEST_SHA`.
+   the required Python modules under `scripts/lab/` from the reviewed harness revision. Never rebuild these binaries for the run.
+2. Copy the authenticated raw format-4 manifest to `release-manifest.json`. Write `candidate-sha256.json` from the independent candidate verification, mapping exactly `build-manifest.json` and `SHA256SUMS` to their lowercase SHA-256 values. Build `source-sha256.json` on the coordinator from the expected inputs. Map every regular file except the inventory itself, including the initrd, to its SHA-256 by relative path. Its own SHA-256 is `MANIFEST_SHA`. Use private root-owned directories, single-link regular files and mode `0755` for binaries. Exclude bytecode and symlinks.
 3. Snapshot initrd: `build-guest-initramfs.py <guest-bootstrap> <output>` from
    LW1 B.1's `guest-bootstrap` (`scripts/lab/build-guest-initramfs.py:1-5`), into a
    new root-owned file under the bundle. Record its SHA-256.
@@ -125,7 +121,7 @@ records them in its result (`scripts/lab/service_split_smoke.py:607-608`).
 ### C.1 Host checks
 
 `observe-state.sh` and the parent baseline. Pass: boot `BOOT_A`; no installation
-path of the list above; no `agents-cloud` account or UID 61002; no node or helper
+path of the list above; no `shapebox` or `agents-cloud` account or UID 61002; no node or helper
 unit loaded; `/var/lib/agents-cloud` free ≥ 64 GiB; the PostgreSQL unit active;
 `postgres-test.env` present, root `0600`; no other lab harness running and no
 `checkpoint-cycles.lock` or `boot-smoke.lock` held.
@@ -151,7 +147,7 @@ python3 "$K/scripts/lab/checkpoint_disk_cycle_launcher.py" \
   --state-directory "$E/launch-state" --cycles 100
 ```
 
-This command is G-L1 (a gap): the flags mirror the network launcher's
+The disk launcher uses the network launcher's flags
 (`scripts/lab/checkpoint_network_two_cycle_launcher.py:138-140`) minus
 `--network-config`. Inside lab02 it runs the harness as:
 
@@ -173,13 +169,12 @@ Run rules:
   expiry, identity or database row to keep it going
   (`docs/checkpoint-io-reliability.md:31`).
 - The harness generates its own execution signing key in its work directory
-  (`scripts/lab/service_split_smoke.py:323-331`) and removes it with the
+  (`scripts/lab/service_split_smoke.py:332-340`) and removes it with the
   installation. It is not H-KEY.
 
 ### E.1 Before the managed loop
 
-The harness's exec budget check (`checkpoint_exec_budget.py`, limit 1,024 per
-owner: `scripts/lab/checkpoint_exec_budget.py:10`) reserves `8 × cycles + 32`
+After the [13 December failure](../reports/release-n-lw8-disk-2026-12-13.md), fresh bundles require [receipt-based accounting](../../scripts/lab/checkpoint_exec_retirement_budget.py). Each new exec must add exactly one to live plus retired intents. Retirement can reduce the live count. The observer retains support for older evidence. Never combine versions within a history. The harness limits live intents to 1,024 per owner and reserves `8 × cycles + 32`
 primary and `4 × cycles + 32` peer intents and refuses the run if the initial
 count plus that reservation exceeds 1,024 (`docs/checkpoint-io-reliability.md:53-58`).
 A refusal here is a stop with nothing to settle beyond the harness's own
@@ -187,7 +182,9 @@ cleanup.
 
 ### E.2 Progress observation (read-only)
 
-Every 4–6 h, with G-L2: the progress file's cycle count and stage,
+Run `python3 -IB "$BUNDLE/scripts/lab/checkpoint_disk_progress.py" "$RUN"` on lab02 after checking the observer digest. Save successful JSON observations on the coordinator. Append a final observation with `--terminal` after the launcher succeeds. Run the same script with `--history` on the saved JSON lines through stdin. Keep failed observations separately. Samples cannot establish a continuous maximum.
+
+Record every 4–6 hours the progress file's cycle count and stage,
 `helper_exec_budget` (last observed counts and remaining capacity), and the CLI
 state directory's `request-*` count. The CLI refuses a new request at 1,024 such
 files (`internal/userclient/storage.go:169-191`); that refusal ended the 77/100 run.
@@ -212,7 +209,7 @@ The launcher returns when the QGA handle exits. Pass, all of:
 - `binary_sha256` equal to release N's manifest values;
 - the bundle re-hashed unchanged after the run (the launcher does this);
 - `observe-state.sh` after: no installation path, no account, forwarding `0`,
-  no `agents-cloud` namespaces; parent comparison equal.
+  no residual runtime namespaces; parent comparison equal.
 
 ## Stop and settlement
 
@@ -276,5 +273,4 @@ Checked without lab access: every `path:line` citation was read in the tree at
 `996f27c4` and checked with the `internal/docscheck` citation logic; the
 harness flags and refusals were read in the source. The independent review of
 #766 re-read them at `41da46d4` (27 November) and re-ran the citation check in
-a `golang:1.27.3` container. The launcher command in D and the progress
-payload are gaps, named as such. Not drilled.
+a `golang:1.27.3` container. The December diagnostic supersedes the earlier launcher and observation gaps. Full acceptance still requires the separate 100-cycle result.

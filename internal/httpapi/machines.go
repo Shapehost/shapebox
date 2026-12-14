@@ -247,6 +247,8 @@ func machineError(w http.ResponseWriter, err error) {
 		failure(w, 409, "conflict")
 	case errors.Is(err, machines.ErrQuotaExceeded):
 		failure(w, 409, "quota_exceeded")
+	case errors.Is(err, machines.ErrSnapshotInitramfsRequired):
+		writeJSON(w, 409, map[string]string{"error": "no_capacity", "reason": "snapshot_initramfs_required"})
 	case errors.Is(err, machines.ErrNoCapacity):
 		failure(w, 409, "no_capacity")
 	default:

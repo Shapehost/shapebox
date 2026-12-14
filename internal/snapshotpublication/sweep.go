@@ -96,13 +96,20 @@ func (e *Engine) sweep(ctx context.Context, remover Remover, plan CollectionPlan
 	if len(listed) > MaxSweepManifests {
 		return report, errors.Join(ErrRetained, ErrConflict)
 	}
-	if !report.ManifestAbsentBefore && !present[plan.Target.ID] {
+	// A listed target that read as absent is just as uncertain as an
+	// unlisted target that read successfully. Neither permits deletion.
+	if present[plan.Target.ID] == report.ManifestAbsentBefore {
 		return report, errors.Join(ErrRetained, ErrConflict)
 	}
 	for _, p := range plan.Protectors {
 		if !present[p.ID] {
 			if p.ManifestSHA256 != "" {
 				return report, errors.Join(ErrRetained, ErrNotFound)
+			}
+			// A dispatched upload may have raced cancellation. Require the
+			// exact key to agree with LIST before treating its chunks as free.
+			if err := e.requireManifestAbsent(ctx, project, p.ID); err != nil {
+				return report, errors.Join(ErrRetained, err)
 			}
 			report.ProtectorsAbsent++
 		}
@@ -147,7 +154,7 @@ func (e *Engine) sweep(ctx context.Context, remover Remover, plan CollectionPlan
 	}
 	// A fresh sweep reads every protector at least once, even with no chunk
 	// keys to judge, so an unreadable manifest always retains.
-	verifyAll := fresh
+	checkedPlan := false
 	for {
 		var keys []string
 		replaced := ""
@@ -192,24 +199,19 @@ func (e *Engine) sweep(ctx context.Context, remover Remover, plan CollectionPlan
 		}
 		w := state.Window
 		marks, ok := decodeMarks(*w)
-		if !ok || w.ManifestsApplied > len(protectors) {
+		if !ok || w.ManifestsApplied > len(protectors) || (w.MarksComplete && w.ManifestsApplied != len(protectors)) {
 			return report, errors.Join(ErrRetained, ErrConflict)
 		}
-		index := map[string]bool{}
-		for _, key := range keys {
+		saved := w.ManifestsApplied
+		position := map[string]int{}
+		for i, key := range keys {
 			if sweepChunkName.MatchString(strings.TrimPrefix(key, chunkPrefix(project))) && strings.HasPrefix(key, chunkPrefix(project)) {
-				index[key] = true
+				position[key] = i
 			}
 		}
-		position := map[string]int{}
 		// Mark: no deletion in this window until every manifest is applied.
 		if !w.MarksComplete {
-			if len(index) > 0 || verifyAll {
-				for i, key := range keys {
-					if index[key] {
-						position[key] = i
-					}
-				}
+			if len(position) > 0 || (fresh && !checkedPlan) {
 				read := 0
 				for i := w.ManifestsApplied; i < len(protectors); i++ {
 					if err := ctx.Err(); err != nil {
@@ -241,14 +243,40 @@ func (e *Engine) sweep(ctx context.Context, remover Remover, plan CollectionPlan
 						}
 					}
 				}
+				checkedPlan = true
 			}
-			verifyAll = false
 			w.ManifestsApplied, w.MarksComplete = len(protectors), true
 			w.Marked = base64.StdEncoding.EncodeToString(marks)
 			pending = true
 			if err := checkpoint(); err != nil {
 				return report, err
 			}
+		}
+		// The listing digest covers names only. Before deleting from a
+		// resumed window, recheck previously applied plan protectors against
+		// their pins and verify the saved marks still cover their references.
+		// Keep foreign-manifest marking resumable across bounded runs.
+		for _, protector := range protectors[:saved] {
+			if protector.planned == nil {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return stop(err)
+			}
+			refs, err := e.sweepProtectorKeys(ctx, project, protector)
+			if err != nil {
+				return retain(err)
+			}
+			for _, key := range refs {
+				if at, ok := position[key]; ok && !marked(marks, at) {
+					return report, errors.Join(ErrRetained, ErrConflict)
+				}
+			}
+		}
+		// An owned key required either fresh marking or a recheck of all
+		// saved plan protectors for this window.
+		if len(position) > 0 {
+			checkedPlan = true
 		}
 		// Delete. Each checkpoint folds the processed keys into the cumulative
 		// counts, advances the cursor past them, and rebases the window on its
@@ -281,7 +309,8 @@ func (e *Engine) sweep(ctx context.Context, remover Remover, plan CollectionPlan
 			pending = true
 		}
 		for i, key := range keys {
-			if index[key] && !marked(marks, i) {
+			_, owned := position[key]
+			if owned && !marked(marks, i) {
 				if err := ctx.Err(); err != nil {
 					fold(i)
 					return stop(err)
@@ -293,7 +322,7 @@ func (e *Engine) sweep(ctx context.Context, remover Remover, plan CollectionPlan
 				deleted++
 				batch++
 			}
-			if index[key] {
+			if owned {
 				chunks++
 			}
 			if batch >= run.deletesPerCheckpoint() && i+1 < len(keys) {
@@ -309,9 +338,14 @@ func (e *Engine) sweep(ctx context.Context, remover Remover, plan CollectionPlan
 			return report, err
 		}
 	}
-	if verifyAll {
-		// No chunk key at all: still prove every listed manifest is readable.
+	if !checkedPlan {
+		// Fresh empty sweep: prove every listed manifest is readable.
+		// Resume after the final window: the listing only binds names.
+		// Recheck planned protectors before deleting the target manifest.
 		for _, p := range protectors {
+			if !fresh && p.planned == nil {
+				continue
+			}
 			if _, err := e.sweepProtectorKeys(ctx, project, p); err != nil {
 				return report, errors.Join(ErrRetained, err)
 			}

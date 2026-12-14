@@ -926,31 +926,70 @@ def upgrade_check_argv():
     return [str(CP_BIN / 'control-plane-recovery'), 'upgrade-check', '--config', str(CP_CONFIG), '--timeout', '30s']
 
 
+def fresh_slow_migrations(pending):
+    # The QGA payload runs alone. Keep this inventory in lockstep with
+    # release_n_migrations.check_report on the build host (LW1 D.3b).
+    registry = [
+        (80, 'operation_scan_indexes', 'control-plane',
+         [('operations', 2_000_000), ('operation_transitions', 10_000_000)],
+         ('operations_action_status', 'operations_created', 'operation_transitions_created')),
+        (101, 'outbox_runtime_age', 'runtime-event-age-index-0101',
+         [('outbox_events', 1_000_000)], ('outbox_runtime_age',)),
+    ]
+    expected = []
+    for version, migration, anchor, tables, indexes in registry:
+        if version > MIGRATION_COUNT:
+            continue
+        if version > len(pending) or pending[version-1]['name'] != migration:
+            return None
+        expected.append(dict(
+            version=version, name=migration, prebuild_recommended=False,
+            doc=f'docs/operator/upgrade.md#{anchor} (migration {version:04d})',
+            advice=f'tables are below the threshold; migration {version:04d} is expected to fit its transaction ceiling',
+            tables=[dict(name=name, estimated_rows=0, row_threshold=n, over_threshold=False) for name, n in tables],
+            indexes=[dict(name=name, state='absent') for name in indexes]))
+    return expected
+
+
+def unique_object(pairs):
+    value = {}
+    for key, item in pairs:
+        require(key not in value, 'duplicate JSON member')
+        value[key] = item
+    return value
+
+
 def check_upgrade_report(report, phase):
     """D.3b (before-start) and D.3d (after-start) pass conditions; returns the differences."""
     wrong = []
     expect = lambda ok, name: ok or wrong.append(name)
     if not isinstance(report, dict):
         return ['report']
+    expect(phase in ('before-start', 'after-start'), 'phase')
+    expect(set(report) == {'schema', 'applied_version', 'embedded_version', 'pending_migrations',
+                           'slow_migrations', 'prebuild_recommended'}
+           and isinstance(report['schema'], str) and report['schema'], 'report fields')
     pending = report.get('pending_migrations')
     slow = report.get('slow_migrations')
-    expect(report.get('embedded_version') == MIGRATION_COUNT, 'embedded_version')
+    expect(type(report.get('embedded_version')) is int and report['embedded_version'] == MIGRATION_COUNT, 'embedded_version')
+    expect(type(report.get('applied_version')) is int, 'applied_version')
     expect(report.get('prebuild_recommended') is False, 'prebuild_recommended')
     expect(isinstance(pending, list) and isinstance(slow, list), 'lists')
     if wrong:
         return wrong
-    versions = [p.get('version') if isinstance(p, dict) else None for p in pending]
-    expect(len(set(versions)) == len(versions), 'pending_migrations duplicate numbers')
     if phase == 'before-start':
-        expect(report.get('applied_version') == 0, 'applied_version')
+        expect(report['applied_version'] == 0, 'applied_version')
+        if not all(isinstance(p, dict) and set(p) == {'version', 'name', 'sha256'} and type(p['version']) is int
+                   and isinstance(p['name'], str) and re.fullmatch(r'[a-z0-9_]+', p['name'])
+                   and isinstance(p['sha256'], str) and SHA.fullmatch(p['sha256']) for p in pending):
+            return wrong + ['pending_migrations entries']
+        versions = [p['version'] for p in pending]
+        expect(len(set(versions)) == len(versions), 'pending_migrations duplicate numbers')
         expect(versions == list(range(1, MIGRATION_COUNT + 1)), 'pending_migrations versions')
-        try:
-            expect(migration_list_sha256(pending) == MIGRATION_LIST_SHA256, 'pending_migrations list_sha256')
-        except (KeyError, TypeError):
-            wrong.append('pending_migrations entries')
-        expect(all(isinstance(m, dict) and m.get('prebuild_recommended') is False
-                   and all(t.get('estimated_rows') == 0 for t in m.get('tables') or [])
-                   and all(i.get('state') == 'absent' for i in m.get('indexes') or []) for m in slow), 'slow_migrations fresh')
+        expect(migration_list_sha256(pending) == MIGRATION_LIST_SHA256, 'pending_migrations list_sha256')
+        # JSON preserves the distinctions False != 0 and 101.0 != 101.
+        expect(json.dumps(slow, sort_keys=True) == json.dumps(fresh_slow_migrations(pending), sort_keys=True),
+               'slow_migrations fresh')
     else:
         expect(report.get('applied_version') == MIGRATION_COUNT, 'applied_version')
         expect(pending == [] and slow == [], 'pending or slow migrations remain')
@@ -971,8 +1010,8 @@ def upgrade_check(_args):
     result = run(*upgrade_check_argv(), user=CP_USER, check=False, timeout=90)
     require(result.returncode == 0, 'upgrade-check refused (%s): stop' % (result.stderr.strip().splitlines() or ['no reason'])[-1][:200])
     try:
-        report = json.loads(result.stdout)
-    except ValueError:
+        report = json.loads(result.stdout, object_pairs_hook=unique_object)
+    except (ValueError, RecursionError):
         raise Refused('upgrade-check output is not JSON')
     wrong = check_upgrade_report(report, phase)
     out = {'phase': phase, 'user': CP_USER, 'argv': upgrade_check_argv(), 'report': report,

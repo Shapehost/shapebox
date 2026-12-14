@@ -4,11 +4,13 @@ package machines
 
 import (
 	"encoding/json"
-	"github.com/shapehost/shapebox/internal/checkpoint"
-	"github.com/shapehost/shapebox/internal/hostruntime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func TestTransitionCollectionPreservesSuccessorAllocations(t *testing.T) {
@@ -19,7 +21,19 @@ func TestTransitionCollectionPreservesSuccessorAllocations(t *testing.T) {
 	// admissible and is still the release the plan offers (#649 review).
 	t.Run("suspended observed", func(t *testing.T) { testTransitionCollection(t, false, true) })
 }
+func TestTransitionCollectionCommitFailure(t *testing.T) {
+	runTransitionCollection(t, false, false, "collect")
+}
+
+func TestTransitionCleanupCommitFailure(t *testing.T) {
+	runTransitionCollection(t, false, false, "cleanup")
+}
+
 func testTransitionCollection(t *testing.T, running, observed bool) {
+	runTransitionCollection(t, running, observed, "")
+}
+
+func runTransitionCollection(t *testing.T, running, observed bool, fault string) {
 	s, db, ctx, cert, r := terminalTransitionFixture(t, false, true, true)
 	c := r.Command
 	var retirementID string
@@ -197,9 +211,19 @@ func testTransitionCollection(t *testing.T, running, observed bool) {
 		currentOperation = current.OperationID
 		expectTransitionPlan(t, s, ctx, c.NodeID, c.MachineID, r.CheckpointID, TransitionExitSuccessorSuspend, false, true, []string{ChoiceTransitionCollect, ChoiceWait})
 	}
+	if fault == "collect" {
+		transitionAdmissionConfirmation(t, ctx, db, s, func(store *Store) (TransitionCollectOperation, bool, error) {
+			return store.requestTransitionCollect(ctx, "admin", execProject, r.CheckpointID, "collect")
+		})
+	}
 	collect, _, err := s.requestTransitionCollect(ctx, "admin", execProject, r.CheckpointID, "collect")
 	if err != nil {
 		t.Fatal("collection admission", err)
+	}
+	if fault == "collect" {
+		transitionDeliveryConfirmation(t, ctx, s, func(store *Store) (hostruntime.TransitionCollectExecution, executiongrant.Grant, error) {
+			return store.authorizeTransitionCollect(ctx, cert, collect.Command.OperationID, collect.Command.SHA256())
+		})
 	}
 	execution, _, err := s.authorizeTransitionCollect(ctx, cert, collect.Command.OperationID, collect.Command.SHA256())
 	if err != nil {
@@ -219,8 +243,11 @@ func testTransitionCollection(t *testing.T, running, observed bool) {
 	if _, _, err = s.completeTransitionCollect(ctx, cert, badCollection); err == nil {
 		t.Fatal("collection credited missing physical backing removal")
 	}
-	if _, _, err = s.completeTransitionCollect(ctx, cert, result); err != nil {
-		t.Fatal("collection completion", err)
+	confirmed := checkpointReleaseCommit(t, ctx, s, fault == "collect", result.Command.OperationID, func(store *Store) (TransitionCollectOperation, bool, error) {
+		return store.CompleteCheckpointTransitionCollect(ctx, cert, result)
+	})
+	if !sameCheckpointJSON(confirmed.Result, result) {
+		t.Fatal("collection receipt changed")
 	}
 	if _, replay, err := s.completeTransitionCollect(ctx, cert, result); err != nil || !replay {
 		t.Fatal("collection replay", err)
@@ -256,7 +283,7 @@ func testTransitionCollection(t *testing.T, running, observed bool) {
 			t.Fatal("successor stop receipt", err)
 		}
 	}
-	completeTransitionCleanupTest(t, s, db, ctx, cert, r)
+	runTransitionCleanup(t, s, db, ctx, cert, r, fault == "cleanup")
 	// The K.3 end state of the M5 success path passes teardown r4's
 	// unconditional settled/cancellation checks (PR #516).
 	assertR4SettledEndState(t, ctx, db)

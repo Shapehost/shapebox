@@ -87,7 +87,7 @@ run all pass.
 half was fixed in November. The deadlock half has the same mechanism as #349: the terminal attach
 handler's deferred release can still hold row locks when the test drops its schema. #349 named
 this test, `TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata`
-(`internal/httpapi/terminal_relay_integration_test.go:494`), as the flake. Its regression test
+(`internal/httpapi/terminal_relay_integration_test.go:500`), as the flake. Its regression test
 `TestHTTPTestSchemaDropTerminatesStragglingPoolTransactions` (`server_integration_test.go:107`)
 reproduces the mechanism. Both pass 50 of 50 under `-race` with no deadlock. The original
 `drained-test-initial-failure.log` is not in the repository, so the match is by mechanism and

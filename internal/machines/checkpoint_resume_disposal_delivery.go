@@ -71,23 +71,26 @@ func (s *Store) PrepareCheckpointResumeDisposal(ctx context.Context, leaf *x509.
 		return q, g, e
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &q) != nil {
-		return q, g, ErrConflict
+		return hostruntime.CheckpointResumeDisposalPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 	}
 	if !q.ValidAt(now) {
 		q = hostruntime.CheckpointResumeDisposalPreparationRequest{Version: 1, Command: r.Command, IssuedAt: now, ExpiresAt: now.Add(executiongrant.CheckpointResumeDisposalPrepareMaxLifetime)}
 		if !q.Valid() {
-			return q, g, ErrConflict
+			return hostruntime.CheckpointResumeDisposalPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 		}
 		body, _ := json.Marshal(q)
 		if _, e = tx.ExecContext(ctx, `UPDATE checkpoint_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, operation, string(body)); e != nil {
-			return q, g, e
+			return hostruntime.CheckpointResumeDisposalPreparationRequest{}, executiongrant.Grant{}, e
 		}
 	}
 	g, e = s.signer.SignCheckpoint(executiongrant.CheckpointResumeDisposalPrepareScope, q.SHA256(), cp.NodeID, r.Command.Retirement.Command.Resume.Identity.NodeGenerationSHA256, operation, now, q.ExpiresAt)
 	if e != nil {
-		return q, g, e
+		return hostruntime.CheckpointResumeDisposalPreparationRequest{}, executiongrant.Grant{}, e
 	}
-	return q, g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return hostruntime.CheckpointResumeDisposalPreparationRequest{}, executiongrant.Grant{}, e
+	}
+	return q, g, nil
 }
 func (s *Store) AuthorizeCheckpointResumeDisposal(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointResumeDisposalExecution) (executiongrant.Grant, error) {
 	var g executiongrant.Grant
@@ -146,7 +149,7 @@ func (s *Store) AuthorizeCheckpointResumeDisposal(ctx context.Context, leaf *x50
 	}
 	g, e = s.signer.SignCheckpoint(executiongrant.CheckpointResumeDisposalScope, input.SHA256(), cp.NodeID, r.Command.Retirement.Command.Resume.Identity.NodeGenerationSHA256, r.OperationID, now, until)
 	if e != nil {
-		return g, e
+		return executiongrant.Grant{}, e
 	}
-	return g, tx.Commit()
+	return confirmedResult(g, tx.Commit())
 }

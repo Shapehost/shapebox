@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"github.com/shapehost/shapebox/internal/fsidentity"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"sort"
@@ -30,6 +31,8 @@ type recoveryInventoryFile struct {
 	used bool
 }
 type recoveryInventorySnapshot struct {
+	teardown                bool
+	previewForkRestarts     bool
 	liveDevice              uint64
 	liveStamp               fsidentity.Stamp
 	directoryStats          map[string]unix.Stat_t
@@ -209,9 +212,45 @@ func inspectRecoveryInventoryHeld(ctx context.Context, q RecoveryInventoryReques
 }
 
 func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequest, complete func(RecoveryGraph, func() error) error) (RecoveryGraph, error) {
-	return inspectRecoveryInventoryWithStamp(ctx, q, fsidentity.ObserveFD, complete)
+	return inspectRecoveryInventoryWithStamp(ctx, q, fsidentity.ObserveFD, complete, nil)
 }
-func inspectRecoveryInventoryWithStamp(ctx context.Context, q RecoveryInventoryRequest, observe func(int, uint64) (fsidentity.Stamp, error), complete func(RecoveryGraph, func() error) error) (RecoveryGraph, error) {
+
+// InspectTeardownInventory accepts additional terminal evidence for read-only
+// attribution of a retained workspace. It cannot issue recovery authority.
+// Registration, reboot and collection always use the stricter recovery reader.
+func InspectTeardownInventory(ctx context.Context, q RecoveryInventoryRequest) (RecoveryGraph, error) {
+	return inspectRecoveryInventoryWithStamp(ctx, q, fsidentity.ObserveFD, nil, &teardownInspection{})
+}
+
+type teardownInspection struct {
+	previewForkRestarts bool
+	data                *os.File
+}
+
+// InspectTeardownInventoryLocked borrows the installer's exclusive DATA lock.
+// An independent open and shared flock of the same inode would conflict with
+// the caller. Never downgrade or close the caller's file description.
+func InspectTeardownInventoryLocked(ctx context.Context, q RecoveryInventoryRequest, data *os.File) (RecoveryGraph, error) {
+	return inspectTeardownLocked(ctx, q, data, false)
+}
+
+// InspectTeardownPreviewLocked is reserved for offline comparison. It also
+// validates restarted local forks, which the plan and apply reader refuses.
+func InspectTeardownPreviewLocked(ctx context.Context, q RecoveryInventoryRequest, data *os.File) (RecoveryGraph, error) {
+	return inspectTeardownLocked(ctx, q, data, true)
+}
+
+func inspectTeardownLocked(ctx context.Context, q RecoveryInventoryRequest, data *os.File, preview bool) (RecoveryGraph, error) {
+	if err := q.v3Refusal(); err != nil {
+		return RecoveryGraph{}, err
+	}
+	if data == nil || data.Name() != q.Root.AllowedParent.Path {
+		return RecoveryGraph{}, ErrInvalid
+	}
+	return inspectRecoveryInventoryWithStamp(ctx, q, fsidentity.ObserveFD, nil, &teardownInspection{data: data, previewForkRestarts: preview})
+}
+
+func inspectRecoveryInventoryWithStamp(ctx context.Context, q RecoveryInventoryRequest, observe func(int, uint64) (fsidentity.Stamp, error), complete func(RecoveryGraph, func() error) error, teardown *teardownInspection) (RecoveryGraph, error) {
 	var empty RecoveryGraph
 	// Step 2 gate (design §7): no version 3 inventory before any root access.
 	if e := q.v3Refusal(); e != nil {
@@ -224,10 +263,14 @@ func inspectRecoveryInventoryWithStamp(ctx context.Context, q RecoveryInventoryR
 	if q.FleetProfile.Workspace != root.Path || (!q.qualifiedLane() && (profileHash(q.FleetProfile) != q.OldGeneration.ProfileSHA256 || root.Identity.Inode != q.OldGeneration.WorkspaceInode)) || q.Root.FilesystemType != q.OldGeneration.FilesystemType {
 		return empty, ErrInvalid
 	}
-	snapshot := recoveryInventorySnapshot{directoryStats: map[string]unix.Stat_t{}, root: root.Path, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
+	snapshot := recoveryInventorySnapshot{
+		teardown: teardown != nil, previewForkRestarts: teardown != nil && teardown.previewForkRestarts,
+		directoryStats: map[string]unix.Stat_t{}, root: root.Path,
+		files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{},
+	}
 	defer snapshot.close()
 	components := append([]RecoveryRootComponent{q.Root.AllowedParent}, q.Root.Components...)
-	for _, component := range components {
+	for i, component := range components {
 		fd, e := openOwnershipPath(component.Path, unix.O_RDONLY|unix.O_DIRECTORY)
 		if e != nil {
 			return empty, e
@@ -239,6 +282,17 @@ func inspectRecoveryInventoryWithStamp(ctx context.Context, q RecoveryInventoryR
 			return empty, inventoryFailure("registered ancestor changed")
 		}
 		snapshot.directoryStats[component.Path] = st
+		if i == 0 && teardown != nil && teardown.data != nil {
+			parentFD := int(teardown.data.Fd())
+			parent, _, err := ownershipObjectFD(parentFD)
+			if err != nil || parent != identity {
+				return empty, inventoryFailure("installer lock identity")
+			}
+			if unix.Flock(parentFD, unix.LOCK_EX|unix.LOCK_NB) != nil {
+				return empty, ErrBusy
+			}
+			continue
+		}
 		if e = unix.Flock(fd, unix.LOCK_SH|unix.LOCK_NB); e != nil {
 			return empty, ErrBusy
 		}
@@ -255,6 +309,9 @@ func inspectRecoveryInventoryWithStamp(ctx context.Context, q RecoveryInventoryR
 	// records in the old boot's coordinates without rewriting signed bytes.
 	snapshot.projectDevice(q.OldGeneration.WorkspaceDevice)
 	if e := snapshot.refuseTransitionHistory(); e != nil {
+		return empty, e
+	}
+	if e := snapshot.refuseRelinquishedHistory(); e != nil {
 		return empty, e
 	}
 	if e := snapshot.refuseColdRecoveryHistory(); e != nil {
@@ -339,6 +396,11 @@ func inspectRecoveryInventoryWithStamp(ctx context.Context, q RecoveryInventoryR
 		}
 		graph.Owners = append(graph.Owners, owner)
 		if e := snapshot.validateOwner(ctx, q, owner, routes); e != nil {
+			return empty, e
+		}
+	}
+	if snapshot.teardown {
+		if e := snapshot.inspectTeardownCaptures(q, routes); e != nil {
 			return empty, e
 		}
 	}
@@ -472,6 +534,16 @@ func inventoryPathRefusal(name string) error {
 		ownerOrRoute := strings.TrimSuffix(parts[1], ".json")
 		if !operationPattern.MatchString(ownerOrRoute) {
 			return inventoryFailure("unknown fleet path")
+		}
+	}
+	// Refuse by exact store location before opening even a malformed
+	// record. The teardown planner shares this check with both walks.
+	if len(parts) >= 4 && parts[0] == "fleet" && operationPattern.MatchString(parts[1]) && parts[2] == "checkpoint-artifacts" {
+		if len(parts) == 4 && inventoryPhaseID(parts[3], ".export-hold.json") {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointExportHistory, Path: name}
+		}
+		if len(parts) == 5 && operationPattern.MatchString(parts[3]) && parts[4] == "import.json" {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointImportHistory, Path: name}
 		}
 	}
 	if parts[0] == "persistent-network" && len(parts) > 2 {
@@ -637,11 +709,21 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			default:
 				return inventoryFailure("restart phase")
 			}
+			// TrimPrefix also returns a bare suffix unchanged. A second,
+			// unprefixed file must never overwrite a phase in the preview.
+			if s.previewForkRestarts && routes[owner.OwnerOperationID].RestoreManifestSHA256 != "" &&
+				(leaf == suffix || s.files[name].node.ContentSHA256 != snapshotHash(value)) {
+				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalRestoreRecord, Path: name}
+			}
 			if restarts[value.Spec.OperationID] == nil {
 				restarts[value.Spec.OperationID] = map[string]restartRecord{}
 			}
 			restarts[value.Spec.OperationID][suffix] = value
 		case "persistent-checkpoints":
+			if s.teardownStopPhase(leaf) {
+				// Consumed only after the checkpoint deletion has been bound.
+				continue
+			}
 			if handled, e := suspendAborts.parse(name, leaf, owner, parse); handled {
 				if e != nil {
 					return e
@@ -745,6 +827,11 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	// an unfinished restore refuses with its typed reason.
 	if e := s.inspectRestore(q, owner, routes, prepared); e != nil {
 		return e
+	}
+	if s.teardown && deleted != nil && routes[owner.OwnerOperationID].RestoreManifestSHA256 != "" {
+		if e := s.inspectDeletedFork(q, owner, deleted, routes, prepared, launched, stops, restarts); e != nil {
+			return e
+		}
 	}
 	cleaned, e := s.parseOrdinaryCleanup(owner, routes)
 	if e != nil {
@@ -1221,6 +1308,10 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 	}
+	warmStop, e := s.teardownWarmStop(owner, checkpointDeleted, resumed, exited)
+	if e != nil {
+		return e
+	}
 	for id, exit := range exited {
 		result, ok := resumed[id]
 		if !ok || exit.Runtime != result.Runtime || exit.ExitedAt.Before(result.CompletedAt) {
@@ -1236,11 +1327,22 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				s.edge("command_parent", base+"persistent-checkpoints/"+id+".resume-exited.json", base+"persistent-checkpoints/"+sid+".suspended.json")
 			}
 		}
+		if warmStop != nil && warmStop.OperationID == id {
+			successors++
+		}
 		if successors != 1 {
 			return inventoryFailure("resume exit missing exact successor")
 		}
 	}
-	if e := s.inspectShutdownHistory(owner, stops); e != nil {
+	shutdownStops := stops
+	if warmStop != nil {
+		shutdownStops = maps.Clone(stops)
+		if _, duplicate := stops[warmStop.OperationID]; duplicate {
+			return inventoryFailure("ambiguous warm stop")
+		}
+		shutdownStops[warmStop.OperationID] = *warmStop
+	}
+	if e := s.inspectShutdownHistory(owner, shutdownStops); e != nil {
 		return e
 	}
 	if e := s.inspectPersistentRecovery(owner, routes, intents, starts, stops, prepared, launched); e != nil {

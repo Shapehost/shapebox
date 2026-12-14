@@ -157,7 +157,28 @@ func TestStoreMutationReprovesOwnerLock(t *testing.T) {
 	if _, e = s.RecordSourceExit(ctx, m.CheckpointID, pin, sourceProof(m)); e != nil {
 		t.Fatal(e)
 	}
+	h := fixtureExportHold(m)
+	if err := s.BeginExportHold(ctx, h); err != nil {
+		t.Fatal(err)
+	}
 	flock(t, f, unix.LOCK_UN)
+	if err := s.ReleaseExportHold(ctx, h); !errors.Is(err, ErrOwnerLock) {
+		t.Fatal("release without lock", err)
+	}
+	if _, err := s.Verify(ctx, m.CheckpointID, pin); !errors.Is(err, ErrBusy) {
+		t.Fatal("lost hold", err)
+	}
+	flock(t, f, unix.LOCK_EX)
+	if err := s.ReleaseExportHold(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	flock(t, f, unix.LOCK_UN)
+	if _, err := s.Relinquish(ctx, relinquishRequest(m)); !errors.Is(err, ErrOwnerLock) {
+		t.Fatal("relinquish without lock", err)
+	}
+	if err := s.BeginExportHold(ctx, h); !errors.Is(err, ErrOwnerLock) {
+		t.Fatal("begin without lock", err)
+	}
 	before, e := s.Ownership(ctx, m.CheckpointID, pin)
 	if e != nil {
 		t.Fatal("reads need no owner lock", e)

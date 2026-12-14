@@ -70,7 +70,7 @@ func TestLostMutationReplyReusesDurableBodyAfterRestart(t *testing.T) {
 			conn.Close()
 			return
 		}
-		w.Write([]byte(`{"machine":{"id":"machine1","operation_id":"op1"}}`))
+		w.Write([]byte(`{"machine":{"id":"machine1","project_id":"project1","template_id":"template1","operation_id":"op1","current_operation_id":"op1"}}`))
 	}))
 	defer server.Close()
 	origin = server.URL
@@ -219,7 +219,7 @@ func TestOperationTerminalAndCanceledWatch(t *testing.T) {
 			loginResponse(w)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]string{"Status": state})
+		json.NewEncoder(w).Encode(map[string]string{"ProjectID": "p1", "ID": "op1", "Status": state})
 	}))
 	defer server.Close()
 	c := openTest(t, server.URL, privateDir(t))
@@ -319,7 +319,7 @@ func TestSessionRedactionExpiryAndCompletedReplayAuthorization(t *testing.T) {
 		case "/v1/projects/p1/machine-templates":
 			json.NewEncoder(w).Encode(map[string]bool{"can_manage": allow})
 		default:
-			w.Write([]byte(`{"machine":{"id":"m1"}}`))
+			w.Write([]byte(`{"machine":{"id":"m1","project_id":"p1","template_id":"t1","operation_id":"create","current_operation_id":"create"}}`))
 		}
 	}))
 	defer server.Close()

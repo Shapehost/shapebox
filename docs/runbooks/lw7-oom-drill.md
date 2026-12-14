@@ -425,7 +425,7 @@ it is sent or run.
 | `scripts/lab/lw_lab02/lw7-memory-max.sh` (mutating; lab fault injection) | `de6ad48cecfd1e9efae209a0bc09bd3f888d21977b7cbbb97aff202ddb05cb24` |
 | `scripts/lab/lw_lab02/lw7-cp-vmm-exit.sh` (read-only SQL) | `30813ccfa9a8ef131ef04199fecfcc3e6180e2f42e44e1904cc26adb0ed83adb` |
 | `scripts/lab/lw_lab02/lw7_guest_fill.py` (Mac-side exec-job generator) | `66037b01af5cb1c4216a7d8f681c88895eedce19d40c4c6ad58bd0673a03d8fc` |
-| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `818e4ec539fcc8467bb0cf7548413f21e79202f2368c87cfc0cfc9cde32f89e3` |
+| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `d2510431cc9c25d189baee4e3cf29d7f3306b80b2efd93e763a348e4327aed26` |
 
 ## Validation of this page
 

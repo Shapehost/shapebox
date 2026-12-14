@@ -48,11 +48,33 @@ test('the expected dashboard text, spec and selectors are the shipped ones',()=>
  assert.deepEqual({...DASHBOARD_SPEC},{rows:24,cols:80,idle_timeout_ms:60000,max_lifetime_ms:3600000});
  const page=literal('page');for(const id of ['project-select','machine-list','terminal-new','terminal-reconnect','terminal-status'])assert(page.includes(`id="${id}"`),id);
  assert(assets.includes("const terminal=textNode('button','Terminal')")&&assets.includes("['Generation',m.generation]"));
- // A closed terminal leaves Reconnect disabled and New shell enabled.
- const ui=read('../../internal/httpapi/terminal_ui.js');
- assert(ui.includes("this.el('terminal-new').disabled=this.hasSession&&info.status!=='closed';")&&ui.includes("this.el('terminal-reconnect').disabled=!this.hasSession||!['disconnected','uncertain','error'].includes(info.status);"));
- // Only attachment_busy is retried automatically.
- assert(/if \(reason === "attachment_busy" && this\.busyRetries < BUSY_RETRIES/.test(controller));
+ // Exercise the shipped state handler without depending on expression spelling.
+ const window={}, elements=new Map();
+ vm.runInNewContext(read('../../internal/httpapi/terminal_ui.js'),{window});
+ const el=id=>{if(!elements.has(id))elements.set(id,{});return elements.get(id);};
+ const ui=Object.assign(Object.create(window.AgentsTerminalUI.prototype),{el,term:{options:{}},hasSession:false});
+ for(const [status,terminalID,newDisabled,reconnectDisabled] of [
+  ['disconnected',null,false,true],
+  ['connecting',null,true,true],
+  ['disconnected','t',true,false],
+  ['uncertain','t',true,false],
+  ['error','t',true,false],
+  ['connecting','t',true,true],
+  ['draining','t',true,true],
+  ['closed','t',false,true],
+ ]){
+  ui.state({status,terminalID});
+  assert.equal(el('terminal-new').disabled,newDisabled,'New shell during '+status);
+  assert.equal(el('terminal-reconnect').disabled,reconnectDisabled,'Reconnect during '+status);
+ }
+ // Run the shipped close handler against every typed gateway close.
+ vm.runInNewContext(controller,{window});
+ for(const [code,reason] of CLOSE_CONTRACT){
+  const delays=[];
+  const c=new window.AgentsTerminalController({render:{state(){}},timers:{setTimeout(_,delay){delays.push(delay);return 1;},clearTimeout(){}}});
+  c.closed({code,reason});
+  assert.deepEqual(delays,reason==='attachment_busy'?[3000]:[],reason);
+ }
 });
 
 const env0=()=>({RUN:'lw2-20261201-t2a',PROJECT:'a'.repeat(32),MACHINE:'b'.repeat(32),GENERATION:'2',ORIGIN:'https://127.0.0.1:18443',CA_FILE:'/p/ca.pem',STATE_DIR:'/p/operator',RECEIPT_DIR:'/p/T2',LAB_CONFIRM:'--lab-confirm=T2:'+'b'.repeat(32)+':lw2-20261201-t2a'});
@@ -149,7 +171,7 @@ function fakeControlPlane(dir,{lifetimeMs=3000,closeWith=[4000,'session_ended']}
   if(path==='/v1/projects')return json(res,200,{projects:[{id:P,name:'Fixture',role:'operator'}]});
   const base='/v1/projects/'+P;
   if(path===base+'/machine-templates')return json(res,200,{can_manage:true,templates:[]});
-  if(path===base+'/machines')return json(res,200,{machines:[{id:M,desired_state:'running',observed_state:'running',runtime_current:true,generation:2,observed_at:new Date().toISOString(),template_id:'t',node_id:'n'}]});
+  if(path===base+'/machines')return json(res,200,{machines:[{id:M,project_id:P,desired_state:'running',observed_state:'running',runtime_current:true,generation:2,observed_at:new Date().toISOString(),template_id:'t',node_id:'n'}]});
   if(path===base+'/snapshot-recovery')return json(res,200,{snapshots:[],publications:[],restores:[],observed_at:new Date().toISOString()});
   const mb=base+'/machines/'+M;
   if(path===mb+'/idle-policy'){seen.idle++;return json(res,200,{policy:{version:1,idle_seconds:0,max_runtime_seconds:0},leases:[]});}

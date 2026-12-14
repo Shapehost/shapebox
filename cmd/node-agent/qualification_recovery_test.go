@@ -60,6 +60,7 @@ type renewalAgentCP struct {
 
 func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 	t.Helper()
+	requireAgentJournal(t)
 	ca, key, e := nodepki.GenerateCA()
 	if e != nil {
 		t.Fatal(e)

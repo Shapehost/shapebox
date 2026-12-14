@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"strconv"
 	"sync"
@@ -63,7 +64,43 @@ func CollectArtifacts(ctx context.Context, tx *sql.Tx, schema string) (ArtifactS
 }
 
 func collectArtifacts(ctx context.Context, tx *sql.Tx, schema string) (ArtifactSet, error) {
-	set := ArtifactSet{Version: 1, References: []ArtifactReference{}, Excluded: map[string]int{}}
+	set := ArtifactSet{Version: 1, References: []ArtifactReference{}}
+	excluded, err := walkArtifacts(ctx, tx, schema, func(r ArtifactReference) error {
+		set.References = append(set.References, r)
+		return nil
+	})
+	set.Excluded = excluded
+	return set, err
+}
+
+// Reconcile the verified file with publications in the same transaction as
+// the restored inventory. Index the existing references so a large restore
+// never needs a second in-memory artifact manifest or matching row order.
+func checkRestoredArtifacts(ctx context.Context, tx *sql.Tx, v VerifiedBackup) error {
+	want := make(map[string]*ArtifactReference, len(v.Artifacts.References))
+	for i := range v.Artifacts.References {
+		r := &v.Artifacts.References[i]
+		want[r.PublicationID] = r
+	}
+	mismatch := errors.New("restored artifact references differ from the backup")
+	excluded, err := walkArtifacts(ctx, tx, v.Manifest.Source.Schema, func(r ArtifactReference) error {
+		if ref := want[r.PublicationID]; ref == nil || *ref != r {
+			return mismatch
+		}
+		delete(want, r.PublicationID)
+		return nil
+	})
+	if err != nil && err != mismatch {
+		return errors.New("restored artifact references unavailable")
+	}
+	if err != nil || len(want) != 0 || !maps.Equal(excluded, v.Artifacts.Excluded) || !maps.Equal(excluded, v.Manifest.Artifacts.Excluded) {
+		return mismatch
+	}
+	return nil
+}
+
+func walkArtifacts(ctx context.Context, tx *sql.Tx, schema string, visit func(ArtifactReference) error) (map[string]int, error) {
+	var count int
 	q := func(t string) string { return pgx.Identifier{schema, t}.Sanitize() }
 	rows, err := tx.QueryContext(ctx, `SELECT p.id,p.project_id,p.snapshot_id,p.state,p.backend_id,p.backend_config_sha256,p.backend_scope,p.manifest_version,p.manifest_format,p.source_spec::text,coalesce(d.result->>'manifest_sha256','')
  FROM `+q("snapshot_publications")+` p JOIN `+q("snapshot_publication_dispatch")+` d ON d.publication_id=p.id
@@ -73,30 +110,33 @@ func collectArtifacts(ctx context.Context, tx *sql.Tx, schema string) (ArtifactS
  AND NOT EXISTS(SELECT 1 FROM `+q("snapshot_publication_tombstones")+` t WHERE t.publication_id=p.id AND t.revoked_at IS NULL)
  ORDER BY p.id`)
 	if err != nil {
-		return set, err
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var r ArtifactReference
 		var source string
 		if err = rows.Scan(&r.PublicationID, &r.ProjectID, &r.SnapshotID, &r.State, &r.BackendID, &r.BackendConfigSHA256, &r.BackendScope, &r.ManifestVersion, &r.ManifestFormat, &source, &r.ManifestSHA256); err != nil {
-			return set, err
+			return nil, err
 		}
 		d := json.NewDecoder(bytes.NewReader([]byte(source)))
 		d.DisallowUnknownFields()
 		if err = d.Decode(&r.Source); err != nil {
-			return set, errors.New("publication source binding is malformed")
+			return nil, errors.New("publication source binding is malformed")
 		}
 		if err = r.validate(); err != nil {
-			return set, err
+			return nil, err
 		}
-		set.References = append(set.References, r)
-		if len(set.References) > maxArtifactReferences {
-			return set, errors.New("artifact reference count exceeds bound")
+		count++
+		if count > maxArtifactReferences {
+			return nil, errors.New("artifact reference count exceeds bound")
+		}
+		if err = visit(r); err != nil {
+			return nil, err
 		}
 	}
 	if err = rows.Err(); err != nil {
-		return set, err
+		return nil, err
 	}
 	rows.Close()
 	states, err := tx.QueryContext(ctx, `SELECT CASE WHEN EXISTS(SELECT 1 FROM `+q("snapshot_publication_tombstones")+` t WHERE t.publication_id=p.id AND t.revoked_at IS NULL) THEN 'tombstoned' ELSE p.state END AS excluded,count(*) FROM `+q("snapshot_publications")+` p WHERE NOT (p.state IN ('verified','released')
@@ -105,18 +145,19 @@ func collectArtifacts(ctx context.Context, tx *sql.Tx, schema string) (ArtifactS
  AND NOT EXISTS(SELECT 1 FROM `+q("snapshot_publication_cancellations")+` c WHERE c.publication_id=p.id)
  AND NOT EXISTS(SELECT 1 FROM `+q("snapshot_publication_tombstones")+` t WHERE t.publication_id=p.id AND t.revoked_at IS NULL)) GROUP BY excluded`)
 	if err != nil {
-		return set, err
+		return nil, err
 	}
 	defer states.Close()
+	excluded := map[string]int{}
 	for states.Next() {
 		var state string
 		var n int
 		if err = states.Scan(&state, &n); err != nil {
-			return set, err
+			return nil, err
 		}
-		set.Excluded[state] = n
+		excluded[state] = n
 	}
-	return set, states.Err()
+	return excluded, states.Err()
 }
 
 func (r ArtifactReference) validate() error {

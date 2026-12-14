@@ -12,11 +12,18 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 // Synthetic signed capture and claimed-resume metadata, real protected files and
 // actual /proc/self/exe inode. No test here claims a real guest or installed run.
 func currentRetirementFixture(t *testing.T) (*PersistentFleet, CheckpointResumeRetirementCommand, *currentRetirementAuthority) {
+	t.Helper()
+	f, c, a, _ := currentRetirementSignedFixture(t)
+	return f, c, a
+}
+
+func currentRetirementSignedFixture(t *testing.T) (*PersistentFleet, CheckpointResumeRetirementCommand, *currentRetirementAuthority, *executiongrant.Signer) {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("root protected fixture")
@@ -30,7 +37,7 @@ func currentRetirementFixture(t *testing.T) (*PersistentFleet, CheckpointResumeR
 		t.Fatal(err)
 	}
 	hash := generationDigest(raw)
-	f, transition, public, _ := transitionProtectedPreparationDecoratedFixture(t, func(e *CheckpointTransitionEvidence) {
+	f, transition, public, _, signer := transitionProtectedPreparationSignedFixture(t, func(e *CheckpointTransitionEvidence) {
 		for _, g := range []*HostGeneration{&e.Source.Root, &e.Source.Qualification} {
 			g.HelperSHA256 = hash
 			g.Artifacts.Helper = hash
@@ -79,7 +86,7 @@ func currentRetirementFixture(t *testing.T) (*PersistentFleet, CheckpointResumeR
 	if !c.Valid() {
 		t.Fatal("current retirement command invalid")
 	}
-	return f, c, authority
+	return f, c, authority, signer
 }
 
 func prepareCurrentFixture(t *testing.T, f *PersistentFleet, c CheckpointResumeRetirementCommand, a *currentRetirementAuthority) (CheckpointResumeRetirementExecution, error) {

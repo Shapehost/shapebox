@@ -117,7 +117,7 @@ the selected profile. Keep the pool consistent with enrollment. The example
 resource shape is the previously bounded desktop shape, not a host-capacity
 promise: 2 vCPU, 2048 MiB guest RAM, 512 MiB overhead, 6144 MiB disk, 6144 MiB
 snapshot budget and 256 VMM tasks. Qualification and host/system headroom are
-separate resource reservations and must fit the observed host.
+separate resource reservations and must fit the observed host. See the [desktop sizing evidence](../reports/s16-desktop-sizing-2026-12-14.md).
 
 ```bash
 shapebox user artifact-policy-register "${connection[@]}" --request desktop-policy-v1 \

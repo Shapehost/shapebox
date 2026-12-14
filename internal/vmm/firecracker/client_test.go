@@ -492,3 +492,41 @@ func TestSnapshotCreateNoRedirect(t *testing.T) {
 		})
 	}
 }
+
+// A lost response after the server consumed the full PUT leaves the result
+// unknown. The client must surface the failure without replaying the mutation
+// and release its single connection slot for the caller's next inspection.
+func TestSnapshotCreateLostResponseDoesNotReplay(t *testing.T) {
+	var requests atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		step := requests.Add(1)
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Errorf("read request %d: %v", step, err)
+			return
+		}
+		switch {
+		case step == 1 && r.Method == http.MethodPatch && r.URL.Path == "/vm":
+			w.WriteHeader(http.StatusNoContent)
+		case step == 2 && r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
+			panic(http.ErrAbortHandler)
+		case step == 3 && r.Method == http.MethodGet && r.URL.Path == "/":
+			fmt.Fprint(w, `{"app_name":"Firecracker","id":"vm","state":"Paused","vmm_version":"1.16.0"}`)
+		default:
+			t.Errorf("unexpected request %d: %s %s", step, r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}, 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Pause(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err := c.CreateFullSnapshot(ctx, SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a dropped response, got %v", err)
+	}
+	info, err := c.Inspect(ctx)
+	if err != nil || info.State != "Paused" || requests.Load() != 3 {
+		t.Fatalf("inspect after lost response: %+v, %v, requests=%d", info, err, requests.Load())
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"io"
 	"reflect"
 )
@@ -34,7 +35,7 @@ func ReadMetadata(r io.Reader, value any) error {
 		return ErrInvalid
 	}
 	b := make([]byte, int(size))
-	if _, err := io.ReadFull(r, b); err != nil {
+	if err := readFrameBody(r, b); err != nil {
 		return err
 	}
 	if len(bytes.TrimSpace(b)) == 0 || bytes.TrimSpace(b)[0] != '{' {
@@ -45,9 +46,9 @@ func ReadMetadata(r io.Reader, value any) error {
 		return ErrInvalid
 	}
 	fresh := reflect.New(destination.Elem().Type())
-	decoder := json.NewDecoder(bytes.NewReader(b))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(fresh.Interface()) != nil || decoder.Decode(new(any)) != io.EOF {
+	// Match field names exactly, including nested commands and receipts.
+	// v2 also rejects duplicate names and invalid UTF-8 before dispatch.
+	if jsonv2.Unmarshal(b, fresh.Interface(), jsonv2.RejectUnknownMembers(true)) != nil {
 		return ErrInvalid
 	}
 	// Optional fields omitted by the sender must not retain a previous frame's
@@ -55,6 +56,17 @@ func ReadMetadata(r io.Reader, value any) error {
 	destination.Elem().Set(fresh.Elem())
 	return nil
 }
+
+// Once a nonempty frame has been declared, even a disconnect before
+// its first body byte is truncation. io.Pipe treats io.EOF as success.
+func readFrameBody(r io.Reader, body []byte) error {
+	_, err := io.ReadFull(r, body)
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return err
+}
+
 func writeAll(w io.Writer, b []byte) error {
 	for len(b) > 0 {
 		n, err := w.Write(b)
@@ -72,6 +84,33 @@ func writeAll(w io.Writer, b []byte) error {
 	return nil
 }
 
+// readSource fills one chunk without losing an interruption returned with
+// its final bytes (io.ReadFull discards that error). Allow temporary empty
+// reads but bound a stalled source, including the final one-byte EOF probe.
+func readSource(source io.Reader, dst []byte) (int, error) {
+	const maxEmptyReads = 100
+	filled, empty := 0, 0
+	for filled < len(dst) {
+		n, err := source.Read(dst[filled:])
+		if n < 0 || n > len(dst)-filled {
+			return filled, ErrInvalid
+		}
+		filled += n
+		if err != nil {
+			return filled, err
+		}
+		if n > 0 {
+			empty = 0
+			continue
+		}
+		empty++
+		if empty >= maxEmptyReads {
+			return filled, io.ErrNoProgress
+		}
+	}
+	return filled, nil
+}
+
 // SendPayload emits ordered offset/length frames and an explicit zero-length
 // terminal frame only after checking the complete descriptor. It uses one fixed
 // buffer. Source must terminate at descriptor.Size; extra bytes are an error.
@@ -86,8 +125,12 @@ func SendPayload(w io.Writer, source io.Reader, descriptor Descriptor) error {
 	var offset int64
 	for offset < descriptor.Size {
 		want := min(int64(len(buffer)), descriptor.Size-offset)
-		n, err := io.ReadFull(source, buffer[:int(want)])
-		if err != nil {
+		n, err := readSource(source, buffer[:int(want)])
+		if err == io.EOF {
+			if int64(n) != descriptor.Size-offset {
+				return io.ErrUnexpectedEOF
+			}
+		} else if err != nil {
 			return err
 		}
 		hash.Write(buffer[:n])
@@ -97,7 +140,10 @@ func SendPayload(w io.Writer, source io.Reader, descriptor Descriptor) error {
 		offset += int64(n)
 	}
 	var extra [1]byte
-	n, err := io.ReadFull(source, extra[:])
+	n, err := readSource(source, extra[:])
+	if err != nil && err != io.EOF {
+		return err
+	}
 	if n != 0 || err != io.EOF {
 		return ErrInvalid
 	}
@@ -148,7 +194,7 @@ func ReceivePayload(destination io.Writer, r io.Reader, descriptor Descriptor) e
 			}
 			return nil
 		}
-		if _, err := io.ReadFull(r, buffer[:int(size)]); err != nil {
+		if err := readFrameBody(r, buffer[:int(size)]); err != nil {
 			return err
 		}
 		hash.Write(buffer[:int(size)])

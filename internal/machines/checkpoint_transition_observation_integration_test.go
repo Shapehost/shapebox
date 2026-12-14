@@ -6,8 +6,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +55,13 @@ func transitionOwnershipObservationThenCleanup(t *testing.T, beforeCleanup func(
 		t.Fatal(err)
 	}
 
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		request, grant, err := fault.AuthorizeCheckpointTransitionOwnershipObservation(ctx, cert, observedRequest.ChallengeID, observedRequest.SHA256())
+		if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(request).IsZero() || !reflect.ValueOf(grant).IsZero() {
+			t.Errorf("commit=%v unconfirmed observation: %v", commit, err)
+		}
+	}
 	delivered, deliveryGrant, deliveryErr := s.AuthorizeCheckpointTransitionOwnershipObservation(ctx, cert, observedRequest.ChallengeID, observedRequest.SHA256())
 	if deliveryErr != nil || !sameCheckpointJSON(delivered, observedRequest) || deliveryGrant.Signature != originalObservationGrant.Signature {
 		t.Fatal("exact observation delivery changed challenge or lifetime", deliveryErr)
@@ -113,6 +122,12 @@ func transitionOwnershipObservationThenCleanup(t *testing.T, beforeCleanup func(
 	}
 	if replay, err := s.completeTransitionOwnershipObservation(ctx, cert, result); err != nil || replay {
 		t.Fatal("complete", err)
+	}
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		if replay, err := fault.completeTransitionOwnershipObservation(ctx, cert, result); !errors.Is(err, errReleaseCommit) || replay {
+			t.Errorf("commit=%v unconfirmed observation replay: %v", commit, err)
+		}
 	}
 	if replay, err := s.completeTransitionOwnershipObservation(ctx, cert, result); err != nil || !replay {
 		t.Fatal("replay", err)

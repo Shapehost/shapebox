@@ -1,14 +1,17 @@
 # LW1: release N on lab02, fresh install and passive checks
 
-Status: **NOT DRILLED.** Docs only. Nothing here has run, and this page credits no
-register row. It is the LW1 procedure of the
-[lab evidence plan](../lab-evidence-plan.md#group-a-release-n-on-lab02). It turns
-"one new signed lab release, built from one reviewed commit of
-`codex/network-retention-integration`" into an ordered procedure for a lab-operator
-delegate. It reuses, unchanged, the conventions and payloads of the
-[M3 fresh cycle](m3-lab02-fresh-cycle.md) (§A, §C, §D) and the
-[M5 runbook](m5-lab02-installed-transition.md) (§A, §A.G, §B, §D). It does not
-edit either of them.
+**LW1 remains on hold as of 13 December 2026.** This is the historical
+27 November procedure. Do not execute its old commands against a current
+release. The [format 4 checks](release-n-format4.md) support offline
+review. The [capacity review](../reports/release-n-capacity-2026-12-13.md)
+and [profile sequence](../reports/release-n-profile-sequence-2026-12-13.md)
+supersede the assumption in C.1 that a single node can qualify both
+images. A reviewed live installer, a feasible sequence and new pins are
+still required. The separate disk campaign and image builds do not close LW1.
+
+The original [lab evidence plan](../lab-evidence-plan.md#group-a-release-n-on-lab02)
+used the M3 and M5 procedures on `codex/network-retention-integration`.
+Preserve those pins for historical comparison only.
 
 It covers:
 
@@ -93,7 +96,13 @@ means it must be added by a reviewed PR before the step that needs it.
 | **G-N1** | **Release-N install tool**: the G3 tool is pinned to release A2 of `REV_S2` (`scripts/lab/m5_lab02_install.py:154-175`) and refuses anything else, and it does not install `control-plane-recovery` (`scripts/lab/m5_lab02_install.py:781-782`) | **gap**: the [C pin PR](#c2-the-release-n-install-tool-pin-pr) |
 | **G-N2** | Its tests and pin rows | **gap**: same PR, then a pins PR (as P-7 and G11b did) |
 
-The migrations on this base are 0001–0080; the last five are 0076–0080:
+The [December rehearsal](../reports/local-storage-recovery-2026-12-13.md#managed-roles-and-migrations)
+at `7ef4b789f` verified 0001–0098. Publication credential holders,
+retained history truncate guards and the release security floor landed
+as 0081, 0082 and 0083 respectively. Recompute the full list at each
+candidate. The following tables describe the historical base only.
+
+The migrations on the November base were 0001–0080; the last five are 0076–0080:
 
 | Migration | What it adds | Source |
 | --- | --- | --- |
@@ -103,7 +112,7 @@ The migrations on this base are 0001–0080; the last five are 0076–0080:
 | 0079 | node CA rotation state (OPS-05 K2b) | `migrations/0079_node_ca_rotation.sql:1-6` |
 | 0080 | operation scan indexes (OPS-14/OPS-17), the one registered slow migration | `migrations/0080_operation_scan_indexes.sql:1-6`; `migrations/upgrade_check.go:39-50` |
 
-**No 0081 is in this tree.** On 27 November three unmerged branches each carry
+On 27 November three unmerged branches each carried
 a **different** 0081:
 
 | Branch | PR | Head | File |
@@ -401,11 +410,15 @@ after `cp-prepare` and before `cp-start`. Expected JSON on a fresh database:
   equal to B.1's `Version` and to the number of lines in `$R/migrations.txt`;
 - `pending_migrations` lists every migration in order, names and SHA-256s; the
   last entries are 0076–0080, then every later migration B.1 listed, and nothing else;
-- `slow_migrations` holds exactly one entry, version 80, with
-  `operations` and `operation_transitions` at `estimated_rows: 0` (a table that
-  does not exist yet is empty: `migrations/upgrade_check.go:189-190`), every index
-  `absent`, `prebuild_recommended: false` and the advice "tables are below the
-  threshold" (`migrations/upgrade_check.go:247`);
+- `slow_migrations` contains migration 80, then migration 101 if present
+  in B.1. Migration 80 covers `operations` and `operation_transitions`
+  with thresholds of 2,000,000 and 10,000,000 rows and three absent indexes.
+  Migration 101 covers `outbox_events` with a threshold of 1,000,000 rows
+  and an absent `outbox_runtime_age` index. Each estimate must be zero,
+  each threshold flag and prebuild recommendation false, and each
+  [registry entry](../../migrations/upgrade_check.go) must carry the
+  reviewed document reference and below-threshold advice. Refuse missing,
+  reordered or extra entries and any repair statements.
 - top-level `prebuild_recommended: false`.
 
 **Upgrade-check after the first start (D.3d).** Expected: `applied_version` =

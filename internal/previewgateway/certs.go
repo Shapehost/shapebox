@@ -206,12 +206,11 @@ func (c *Certificates) Reload() (bool, error) {
 		return false, nil
 	}
 	key := "sum:" + hex.EncodeToString(sum[:])
-	now := c.now()
 	var p *served
 	if c.refused == key {
 		// The same refused files; the checks are deterministic, except the
 		// validity period of a pair that passed every other check.
-		if c.waiting == nil || validAt(c.waiting, now) != nil {
+		if c.waiting == nil {
 			return false, errRefusedAgain
 		}
 		p = c.waiting
@@ -221,21 +220,21 @@ func (c *Certificates) Reload() (bool, error) {
 			c.refuse(key, err)
 			return false, err
 		}
-		// Reload only: startup serves an expired pair and warns, as before
-		// reload existed, but a reload must not replace the served pair
-		// with one browsers refuse.
-		if err := validAt(p, now); err != nil {
-			c.refuse(key, err)
-			if now.Before(p.cert.Leaf.NotBefore) {
-				// Held only while these exact files stay on disk (the
-				// refused key is their digest, and any other content or a
-				// read error drops it); every check but the clock has
-				// passed and is deterministic in the bytes, which are read
-				// again, through the file checks, before it is served.
-				c.waiting = p
-			}
-			return false, err
+	}
+	// Check the clock after validation. A check can finish after the
+	// replacement expires. Startup retains its separate warn-only policy.
+	now := c.now()
+	if err := validAt(p, now); err != nil {
+		if c.refused == key {
+			return false, errRefusedAgain
 		}
+		c.refuse(key, err)
+		if now.Before(p.cert.Leaf.NotBefore) {
+			// Retain only while these exact files stay on disk. A change
+			// or read error drops the checked pair and its private key.
+			c.waiting = p
+		}
+		return false, err
 	}
 	c.pair.Store(p)
 	c.refused, c.waiting = "", nil

@@ -17,3 +17,26 @@ test('ambiguous creation offers explicit same-request retry without automatic ac
 
 test('connected transition sends fitted geometry once and reconnect sends latest size',()=>{const f=fixture();f.ui.fit.fit=()=>{f.term.rows=22;f.term.cols=91;f.term.resize({rows:22,cols:91})};f.render.state({status:'connected',terminalID:'t'});assert.deepEqual(f.calls,[['resize',22,91]]);assert.equal(f.term.focusCount,1);f.render.state({status:'connected',terminalID:'t',message:'Queue full'});assert.equal(f.calls.length,1);assert.equal(f.term.focusCount,1);f.render.state({status:'disconnected',terminalID:'t'});f.ui.fit.fit=()=>{f.term.rows=18;f.term.cols=44;f.term.resize({rows:18,cols:44})};f.ui.fitNow();assert.equal(f.calls.length,1);f.render.state({status:'connected',terminalID:'t'});assert.deepEqual(f.calls,[['resize',22,91],['resize',18,44]]);assert.equal(f.term.focusCount,2)});
 test('confirmed ended proof disables input and requires explicit new shell action',()=>{const f=fixture();f.render.state({status:'closed',terminalID:'t',message:'Terminal exited with status 9. Start a new shell explicitly if needed.'});assert.equal(f.term.options.disableStdin,true);assert.equal(f.el('terminal-new').disabled,false);assert.equal(f.el('terminal-reconnect').disabled,true);assert.match(f.el('terminal-status').textContent,/status 9/);assert.equal(f.calls.length,0);f.term.data('ignored');assert.equal(f.calls.length,0);});
+
+test('final output disables input and close but still permits disconnect',()=>{
+ const f=fixture();
+ f.render.state({status:'draining',terminalID:'t',message:'Reading final output.'});
+ f.term.data('ignored');f.term.resize({rows:40,cols:100});
+ assert.equal(f.term.options.disableStdin,true);
+ for(const id of ['terminal-new','terminal-reconnect','terminal-close'])assert.equal(f.el(id).disabled,true);
+ assert.equal(f.el('terminal-disconnect').disabled,false);
+ assert.deepEqual(f.calls,[]);
+ f.el('terminal-disconnect').handlers.click();
+ assert.deepEqual(f.calls,[['disconnect']]);
+});
+
+test('pending create disables retry until disconnect or failure',()=>{
+ const f=fixture(),create=f.el('terminal-new');
+ f.render.state({status:'connecting',creationPending:true});
+ assert.equal(create.disabled,true);
+ assert.equal(f.el('terminal-disconnect').disabled,false);
+ create.handlers.click();assert.deepEqual(f.calls,[]);
+ f.render.state({status:'disconnected',creationPending:true});
+ assert.equal(create.disabled,false);assert.equal(create.textContent,'Retry same request');
+ create.handlers.click();assert.equal(f.calls.length,1);assert.equal(f.calls[0][0],'connect');
+});

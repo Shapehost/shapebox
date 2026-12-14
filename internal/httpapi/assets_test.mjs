@@ -11,11 +11,11 @@ class Element {
  replaceChildren(...children){this.children=children;}
  setAttribute(){} focus(){} addEventListener(name,fn){this.listeners[name]=fn;}
 }
-function app(withEvents=false,pathname='/login'){
- const elements=new Map(),calls=[],responses=[],streams=[],timers=[];let now=0;class ClockDate extends Date{static now(){return now;}}
+function app(withEvents=false,pathname='/login',initialResponses=[]){
+ const elements=new Map(),calls=[],responses=[...initialResponses],streams=[],timers=[];let now=0;class ClockDate extends Date{static now(){return now;}}
  class FakeEventSource{constructor(url){this.url=url;this.handlers={};this.readyState=1;this.closed=false;streams.push(this);}addEventListener(name,fn){this.handlers[name]=fn;}close(){this.closed=true;this.readyState=2;}}
  const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
- const context=vm.createContext({AbortController,Date:ClockDate,btoa:value=>Buffer.from(value).toString('base64'),...(withEvents?{EventSource:FakeEventSource}:{}),document:{getElementById:get,createElement:()=>new Element()},location:{pathname,assign(){}},history:{replaceState(){}},window:{addEventListener(){},confirm:()=>true},setTimeout:(fn,ms)=>{timers.push({fn,ms,due:now+ms,active:true});return timers.length;},clearTimeout(id){if(timers[id-1])timers[id-1].active=false;},crypto:{randomUUID:()=> 'stable-key'},fetch:async(path,options)=>{if(path.endsWith('/snapshot-recovery'))return {status:200,ok:true,json:async()=>({snapshots:[],publications:[],restores:[]})};calls.push({path,options});return responses.shift()||{status:401,ok:false,json:async()=>({error:'unauthorized'})};}});
+ const context=vm.createContext({AbortController,Date:ClockDate,btoa:value=>Buffer.from(value).toString('base64'),...(withEvents?{EventSource:FakeEventSource}:{}),document:{getElementById:get,createElement:()=>new Element()},location:{pathname,assign(){}},history:{replaceState(){}},window:{addEventListener(){},confirm:()=>true},setTimeout:(fn,ms)=>{timers.push({fn,ms,due:now+ms,active:true});return timers.length;},clearTimeout(id){if(timers[id-1])timers[id-1].active=false;},crypto:{randomUUID:()=> 'stable-key'},fetch:async(path,options)=>{if(path.endsWith('/snapshot-recovery'))return {status:200,ok:true,json:async()=>({project_id:path.split('/')[3],snapshots:[],publications:[],restores:[]})};calls.push({path,options});return responses.shift()||{status:401,ok:false,json:async()=>({error:'unauthorized'})};}});
  vm.runInContext(source,context);
  return {get,calls,responses,streams,timers,setClock:value=>{now=value;},run:code=>vm.runInContext(code,context)};
 }
@@ -90,17 +90,64 @@ test('host inventory follows the page cursor and stops on a non-advancing cursor
  b.responses.push(ok({nodes:[node('a1')],next_after:'a1'}),ok({nodes:[node('a1')],next_after:'a1'}));
  await b.run('refreshNodes()');
  assert.equal(b.calls.filter(c=>c.path.startsWith('/v1/nodes')).length,2);
+ assert.equal(b.get('nodes').children.length,0);
+ assert.match(b.get('nodes-message').textContent,/unavailable/i);
+});
+
+test('host refresh retires old data and pending confirmation even if the second page fails',async()=>{
+ const a=app();await settle();a.run('admin=true');
+ a.responses.push(ok({nodes:[{id:'a',state:'Ready',pool:'lab'}]}));
+ await a.run('refreshNodes()');
+ a.get('nodes').children[0].children[3].listeners.click();
+ let release;const pending=new Promise(resolve=>{release=resolve;});
+ a.responses.push(ok({nodes:[{id:'b'}],next_after:'b'}),pending);
+ const refreshing=a.run('refreshNodes()');await settle();
+ assert.equal(a.get('nodes').children.length,0);
+ assert.equal(a.get('revoke-confirmation').hidden,true);
+ assert.match(a.get('nodes-message').textContent,/refreshing/i);
+ release({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});
+ await refreshing;
+ assert.equal(a.get('nodes').children.length,0);
+ assert.match(a.get('nodes-message').textContent,/unavailable/i);
+ assert.equal(a.get('refresh-nodes').disabled,false);
+ a.responses.push(ok({nodes:[]}));await a.run('refreshNodes()');
+ assert.equal(a.get('nodes-message').textContent,'No hosts have enrolled.');
+});
+
+test('host inventory rejects malformed pages and an unfinished 200th page',async()=>{
+ const a=app();await settle();a.run('admin=true');
+ for(const part of [{},{nodes:null},{nodes:[],next_after:'a'},{nodes:[{id:'a'}],next_after:'b'},{nodes:[{id:'a'}],next_after:1}]){
+  a.responses.push(ok(part));await a.run('refreshNodes()');
+  assert.match(a.get('nodes-message').textContent,/unavailable/i);
+  assert.equal(a.get('nodes').children.length,0);
+ }
+ const before=a.calls.length;
+ for(let i=100;i<300;i++)a.responses.push(ok({nodes:[{id:String(i)}],next_after:String(i)}));
+ await a.run('refreshNodes()');
+ assert.equal(a.calls.length-before,200);
+ assert.equal(a.get('nodes').children.length,0);
+ assert.match(a.get('nodes-message').textContent,/unavailable/i);
+});
+
+test('late host pages cannot replace a newer completed refresh',async()=>{
+ const a=app();await settle();a.run('admin=true');
+ let release;const pending=new Promise(resolve=>{release=resolve;});
+ a.responses.push(pending,ok({nodes:[{id:'current'}]}));
+ const old=a.run('refreshNodes()');await settle();await a.run('refreshNodes()');
+ release(ok({nodes:[{id:'old'}]}));await old;
+ assert.equal(a.get('nodes').children[0].children[0].textContent,'current');
+ assert.equal(a.get('nodes-message').textContent,'Inventory refreshed.');
 });
 
 const template={id:'t1',spec:{name:'Linux',vcpus:1,memory_mib:128,network_mode:'restricted_ipv4_egress',overhead_mib:64,disk_mib:256}};
-const machine={id:'m1',template_id:'t1',generation:2,desired_state:'running',observed_state:'stopped',runtime_current:false};
-async function machineApp(manage=true){const a=app();await settle();a.responses.push(ok({templates:[template],can_manage:manage}),ok({machines:[machine]}));await a.run("selectProject('p1')");return a;}
+const machine={id:'m1',project_id:'p1',template_id:'t1',generation:2,desired_state:'running',observed_state:'stopped',runtime_current:false};
+async function machineApp(manage=true){const a=app();await settle();a.responses.push(ok({templates:[template],can_manage:manage}),ok({machines:[{...machine}]}));await a.run("selectProject('p1')");return a;}
 const allText=element=>[element.textContent,...element.children.map(allText)].join(' ');
 test('machine lost POST reply locks selectors and retries exact body and key',async()=>{
  const a=await machineApp();a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run("beginMachine('create')");
  const original=a.calls.at(-1);assert.equal(a.get('project-select').disabled,true);assert.equal(a.get('machine-template').disabled,true);
  a.get('machine-template').value='other-template';a.get('project-select').value='p2';a.get('project-select').listeners.change();assert.equal(a.run('projectID'),'p1');
- a.responses.push(ok({machine:{operation_id:'op1'}}),ok({templates:[template],can_manage:true}),ok({machines:[machine]}),ok({Status:'pending',ObservedState:{}}));await a.run('sendMachine()');
+ a.responses.push(ok({machine:{...machine,operation_id:'op1',current_operation_id:'op1'}}),ok({templates:[template],can_manage:true}),ok({machines:[{...machine,lifecycle_operation_id:'op1'}]}),ok({ProjectID:'p1',ID:'op1',Status:'pending',ObservedState:{}}));await a.run('sendMachine()');
  const posts=a.calls.filter(c=>c.options.method==='POST');assert.equal(posts.length,2);assert.equal(posts[1].path,original.path);assert.equal(posts[1].options.body,original.options.body);assert.equal(a.get('project-select').disabled,false);assert.match(a.get('machine-operation').textContent,/pending/);assert.match(allText(a.get('machine-list')),/Not current/);
 });
 test('viewer and refreshed access disable mutations and denial clears project data',async()=>{
@@ -116,7 +163,7 @@ test('logout fences late machine POST and clears rendered state',async()=>{
  const a=await machineApp();let release;a.responses.push({status:200,ok:true,json:()=>new Promise(r=>release=r)});const pending=a.run("beginMachine('create')");await settle();a.responses.push(ok({}));await a.get('logout').listeners.click();release({stop:{operation_id:'late'}});await pending;assert.equal(a.get('machine-area').hidden,true);assert.equal(a.get('machine-operation').textContent,'');assert.equal(a.run('machineRequest'),null);
 });
 test('hostile machine fields remain text and failed operation is visible',async()=>{
- const a=await machineApp();const hostile='<img src=x onerror=alert(1)>';a.run("operationID='op1'");a.responses.push(ok({templates:[{...template,spec:{...template.spec,name:hostile}}],can_manage:true}),ok({machines:[{...machine,id:hostile}]}),ok({Status:'failed',ObservedState:{error:hostile}}));await a.run('refreshMachines()');assert.equal(a.get('machine-list').children[0].children[0].textContent,hostile);assert.match(a.get('machine-operation').textContent,/failed/);assert.match(a.get('machine-operation').textContent,/<img/);assert.equal(a.run('operationDone'),true);
+ const a=await machineApp();const hostile='<img src=x onerror=alert(1)>';a.run("operationID='op1'");a.responses.push(ok({templates:[{...template,spec:{...template.spec,name:hostile}}],can_manage:true}),ok({machines:[{...machine,id:hostile}]}),ok({ProjectID:'p1',ID:'op1',Status:'failed',ObservedState:{error:hostile}}));await a.run('refreshMachines()');assert.equal(a.get('machine-list').children[0].children[0].textContent,hostile);assert.match(a.get('machine-operation').textContent,/failed/);assert.match(a.get('machine-operation').textContent,/<img/);assert.equal(a.run('operationDone'),true);
 });
 test('definitive rejection is shown without issuing a new mutation',async()=>{
  const a=await machineApp();a.responses.push({status:409,ok:false,json:async()=>({error:'no_capacity'})});await a.run("beginMachine('create')");assert.match(a.get('machine-message').textContent,/no_capacity/);assert.equal(a.run('machineRequest'),null);assert.equal(a.get('project-select').disabled,false);
@@ -142,22 +189,91 @@ test('project denial clears project data without claiming lost administrator acc
 });
 test('list after reload exposes the lifecycle operation rather than historic create',async()=>{
  const a=await machineApp();const listed={...machine,lifecycle_operation_id:'stop-op',current_operation_id:'create-op'};a.responses.push(ok({templates:[template],can_manage:false}),ok({machines:[listed]}));await a.run('refreshMachines()');const view=a.get('machine-list').children[0].children.find(c=>c.textContent==='View operation');assert.ok(view);assert.equal(view.disabled,false);
- a.responses.push(ok({templates:[template],can_manage:false}),ok({machines:[listed]}),ok({Status:'failed',ObservedState:{error:'stop failed'}}));await view.listeners.click();assert.match(a.get('machine-operation').textContent,/Lifecycle operation stop-op: failed/);assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/stop-op');assert.doesNotMatch(a.get('machine-operation').textContent,/create-op/);
+ a.responses.push(ok({templates:[template],can_manage:false}),ok({machines:[listed]}),ok({ProjectID:'p1',ID:'stop-op',Status:'failed',ObservedState:{error:'stop failed'}}));await view.listeners.click();assert.match(a.get('machine-operation').textContent,/Lifecycle operation stop-op: failed/);assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/stop-op');assert.doesNotMatch(a.get('machine-operation').textContent,/create-op/);
 });
 test('new incarnation replaces selected operation and fences its late response',async()=>{
- const a=await machineApp();const old={...machine,generation:1,lifecycle_operation_id:'old-op'};a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[old]}));await a.run('refreshMachines()');let release;a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[old]}),{status:200,ok:true,json:()=>new Promise(r=>release=r)});const pending=a.run("viewMachineOperation('m1','old-op')");await settle();const current={...machine,generation:2,lifecycle_operation_id:'new-op'};a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[current]}),ok({Status:'pending',ObservedState:{}}));await a.run('refreshMachines()');release({Status:'succeeded',ObservedState:{}});await pending;assert.match(a.get('machine-operation').textContent,/new-op: pending/);assert.doesNotMatch(a.get('machine-operation').textContent,/succeeded/);assert.equal(a.run('selectedMachineID'),'m1');assert.equal(a.run('selectedGeneration'),2);
+ const a=await machineApp();const old={...machine,generation:1,lifecycle_operation_id:'old-op'};a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[old]}));await a.run('refreshMachines()');let release;a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[old]}),{status:200,ok:true,json:()=>new Promise(r=>release=r)});const pending=a.run("viewMachineOperation('m1','old-op')");await settle();const current={...machine,generation:2,lifecycle_operation_id:'new-op'};a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[current]}),ok({ProjectID:'p1',ID:'new-op',Status:'pending',ObservedState:{}}));await a.run('refreshMachines()');release({Status:'succeeded',ObservedState:{}});await pending;assert.match(a.get('machine-operation').textContent,/new-op: pending/);assert.doesNotMatch(a.get('machine-operation').textContent,/succeeded/);assert.equal(a.run('selectedMachineID'),'m1');assert.equal(a.run('selectedGeneration'),2);
 });
+
+for(const action of ['create','start']){
+ test(action+' checks the project and requested target before following the new incarnation',async()=>{
+  const a=await machineApp();
+  a.run("machines[0].desired_state='stopped';machines[0].runtime_stopped_at='2026-11-11T10:00:00Z';renderMachines()");
+  const m={...machine,operation_id:action==='start'?'original':'new',current_operation_id:'new',lifecycle_operation_id:'new'};
+  a.responses.push(ok({machine:{...m,project_id:'foreign'}}));
+  await a.run("beginMachine('"+action+"','m1')");
+  const first=a.calls.at(-1);
+  assert.equal(first.options.method,'POST');
+  for(const bad of [{...m,id:'other',template_id:'wrong'},{...m,current_operation_id:'original'},{...m,current_operation_id:null}]){
+   assert.equal(a.run('operationID'),'');
+   a.responses.push(ok({machine:bad}));await a.run('sendMachine()');
+   assert.equal(a.calls.at(-1).options.body,first.options.body);
+   assert.match(a.get('machine-message').textContent,/Retry/);
+  }
+  a.responses.push(ok({machine:m,replayed:true}),ok({templates:[template],can_manage:true}),ok({machines:[]}),ok({ProjectID:'p1',ID:'new',Status:'pending'}));
+  await a.run('sendMachine()');
+  assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/new');
+  assert.equal(a.run('machineRequest'),null);
+ });
+}
+
+for(const action of ['stop','delete']){
+ test(action+' only follows a verified admission and retries the original key',async()=>{
+  const a=await machineApp();
+  a.run("machines[0].runtime_stopped_at='2026-11-11T10:00:00Z';renderMachines()");
+  const field=action==='stop'?'stop':'deletion',op=action+'-op';
+  const accepted={machine_id:'m1',operation_id:op,create_operation_id:'create'};
+  const before=a.calls.length;
+  a.responses.push(ok({[field]:{...accepted,machine_id:'foreign'}}));
+  await a.run("beginMachine('"+action+"','m1')");
+  const first=a.calls.at(-1);
+  assert.equal(first.path,'/v1/projects/p1/machines/m1/'+action);
+  assert.match(a.get('machine-message').textContent,/Retry the same request/);
+  const retry=a.get('retry-machine').listeners.click;
+  const failures=[
+   ok({[field]:accepted,replayed:null}),
+   ok({[field]:{...accepted,operation_id:'create'}}),
+   ok({[field]:{...accepted,operation_id:'bad/id'}}),
+   ok({[field]:{...accepted,create_operation_id:null}}),
+   ok({[field]:accepted,machine:{id:'foreign',operation_id:'foreign'}}),
+   ok({[action==='stop'?'deletion':'stop']:accepted}),
+   {status:408,ok:false,json:async()=>({error:'timeout'})},
+   {status:429,ok:false,json:async()=>({error:'try_later'})}
+  ];
+  for(const reply of failures){
+   assert.equal(a.get('retry-machine').disabled,false);
+   a.responses.push(reply);await retry();
+   assert.equal(a.run('operationID'),'');
+   assert.equal(a.get('project-select').disabled,true);
+   assert.doesNotMatch(a.get('machine-operation').textContent,/accepted|foreign/);
+  }
+  const rows=action==='delete'?[]:[{...machine,desired_state:'stopped',lifecycle_operation_id:op}];
+  a.responses.push(ok({[field]:accepted,replayed:true}),ok({templates:[template],can_manage:true}),ok({machines:rows}),ok({ProjectID:'p1',ID:op,Status:'succeeded'}));
+  await retry();
+  const posts=a.calls.slice(before,-3);
+  assert.equal(posts.length,failures.length+2);
+  for(const post of posts){
+   assert.equal(post.options.method,'POST');
+   assert.equal(post.path,first.path);
+   assert.equal(post.options.body,first.options.body);
+  }
+  assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/'+op);
+  assert.equal(a.get('project-select').disabled,false);
+  assert.equal(a.run('machineRequest'),null);
+  assert.match(a.get('machine-operation').textContent,new RegExp(op+': succeeded'));
+ });
+}
 
 test('confirmed stopped runtime can reconcile desired running through Stop before cold Start',async()=>{
  const a=await machineApp();const stopped={...machine,desired_state:'running',observed_state:'stopped',runtime_current:false,runtime_stopped_at:'2026-11-11T10:00:00Z'};
  a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[stopped]}));await a.run('refreshMachines()');
  const buttons=a.get('machine-list').children[0].children;assert.equal(buttons.find(c=>c.textContent==='Stop machine').disabled,false);assert.equal(buttons.find(c=>c.textContent==='Start machine').disabled,true);
- a.responses.push(ok({stop:{machine_id:'m1',operation_id:'recovery-stop'}}),ok({templates:[template],can_manage:true}),ok({machines:[{...stopped,desired_state:'stopped',lifecycle_operation_id:'recovery-stop'}]}),ok({Status:'succeeded',ObservedState:{}}));await a.run("beginMachine('stop','m1')");
+ a.responses.push(ok({stop:{machine_id:'m1',operation_id:'recovery-stop',create_operation_id:'create'}}),ok({templates:[template],can_manage:true}),ok({machines:[{...stopped,desired_state:'stopped',lifecycle_operation_id:'recovery-stop'}]}),ok({ProjectID:'p1',ID:'recovery-stop',Status:'succeeded',ObservedState:{}}));await a.run("beginMachine('stop','m1')");
  const request=a.calls.find(c=>c.options.method==='POST');assert.equal(request.path,'/v1/projects/p1/machines/m1/stop');assert.equal(a.get('machine-list').children[0].children.find(c=>c.textContent==='Start machine').disabled,false);
 });
 
-async function watchedApp(){const a=app(true);await settle();const m={...machine,desired_state:'running',observed_state:'running',runtime_current:true,lifecycle_operation_id:'op1'};a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}));await a.run("selectProject('p1')");queueWatch(a,m);await a.run("viewMachineOperation('m1','op1')");return {a,m};}
-function queueWatch(a,m,status='running'){a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}),ok({Status:status,ObservedState:{}}));}
+async function watchedApp(initial='running'){const a=app(true);await settle();const m={...machine,desired_state:'running',observed_state:'running',runtime_current:true,lifecycle_operation_id:'op1'};a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}));await a.run("selectProject('p1')");queueWatch(a,m,initial);await a.run("viewMachineOperation('m1','op1')");return {a,m};}
+function queueWatch(a,m,status='running'){a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}),ok({ProjectID:'p1',ID:m.lifecycle_operation_id,Status:status,ObservedState:{}}));}
 function notify(stream,revision=0,operation='op1'){stream.handlers.operation({data:JSON.stringify({operation_id:operation,type:revision?'operation.transitioned':'operation.requested',revision,created_at:'2026-11-11T12:00:00Z'}),lastEventId:'v1:'+Buffer.from('p1').toString('base64url')+':'+Buffer.from(operation).toString('base64url')+':'+revision});}
 test('SSE refreshes snapshots without replacing stream or looping on duplicate replay',async()=>{const {a,m}=await watchedApp();const stream=a.streams[0];assert.equal(a.streams.length,1);queueWatch(a,m);notify(stream);await settle();assert.equal(a.streams.length,1);const calls=a.calls.length;notify(stream);await settle();assert.equal(a.calls.length,calls);assert.match(a.get('machine-operation').textContent,/running/);queueWatch(a,m,'succeeded');notify(stream,1);await settle();assert.equal(stream.closed,true);assert.match(a.get('machine-operation').textContent,/succeeded/);});
 test('SSE callbacks are fenced after view change and logout',async()=>{const {a,m}=await watchedApp();const old=a.streams[0];a.responses.push(ok({templates:[],can_manage:false}),ok({machines:[]}));await a.run("selectProject('p2')");const count=a.calls.length;notify(old);old.onerror();await settle();assert.equal(a.calls.length,count);assert.equal(old.closed,true);assert.equal(a.get('machine-operation').textContent,'');a.run('clearMachines()');});
@@ -320,4 +436,399 @@ test('machine inventory separates deleted history, pages by cursor and resets fo
  a.responses.push(ok({templates:[],can_manage:false}),ok({machines:[]}));await a.run("selectProject('p2')");
  assert.equal(a.calls.at(-1).path,'/v1/projects/p2/machines?view=active&limit=100');
  assert.equal(a.get('machine-previous').disabled,true);
+});
+
+test('machine inventory refuses a mixed project, wrong view or repeated page without exposing rows',async()=>{
+ for(const bad of [
+  {machines:[machine,{...machine,id:'m2',project_id:'other',node_id:'unrelated-host'}]},
+  {machines:[{...machine,observed_state:'deleted'}]},
+  {machines:[machine,machine]},
+  {machines:[machine],next_after:'other'}
+ ]){
+  const a=await machineApp();
+  a.responses.push(ok({templates:[template],can_manage:true}),ok(bad));
+  await a.run('refreshMachines()');
+  assert.match(a.get('machine-message').textContent,/invalid machine page/);
+  assert.equal(a.run('machines.length'),0);
+  assert.equal(a.get('machine-next').disabled,true);
+  assert.equal(a.get('create-machine').disabled,true);
+  assert.doesNotMatch(allText(a.get('machine-list')),/unrelated-host/);
+ }
+});
+
+test('pending deletion retains reservation visibility and SSE follows the operation after the active row disappears',async()=>{
+ const {a,m}=await watchedApp();
+ const prior=a.streams[0];
+ const deleting={...m,desired_state:'deleted',runtime_current:false,checkpoint_held:true,cold_source_held:true,lifecycle_operation_id:'delete-op'};
+ queueWatch(a,deleting,'pending');
+ await a.run('refreshMachines()');
+ assert.equal(prior.closed,true);
+ const text=allText(a.get('machine-list'));
+ assert.match(text,/Checkpoint reservation Held/);
+ assert.match(text,/Cold recovery source disk Held/);
+ assert.match(text,/Not current/);
+ const stream=a.streams[1];
+ a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[]}),ok({ProjectID:'p1',ID:'delete-op',Status:'succeeded'}));
+ notify(stream,0,'delete-op');
+ await settle();
+ assert.equal(stream.closed,true);
+ assert.match(a.get('machine-operation').textContent,/delete-op: succeeded/);
+ assert.equal(a.run('machines.length'),0);
+ const count=a.calls.length;
+ notify(prior,0);
+ notify(stream,1,'delete-op');
+ await settle();
+ assert.equal(a.calls.length,count);
+});
+
+test('foreign operation snapshots cannot complete an SSE watch or display unrelated status',async()=>{
+ for(const wrong of [{ProjectID:'other',ID:'op1'},{ProjectID:'p1',ID:'other'}]){
+  const {a,m}=await watchedApp();
+  a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}),ok({...wrong,Status:'succeeded',ObservedState:{marker:'unrelated'}}));
+  notify(a.streams[0]);
+  await settle();
+  assert.equal(a.streams[0].closed,true);
+  assert.equal(a.run('operationDone'),false);
+  assert.match(a.get('machine-operation').textContent,/could not be verified/);
+  assert.doesNotMatch(a.get('machine-operation').textContent,/unrelated|succeeded/);
+ }
+});
+test('a damaged snapshot keeps its holds visible without disabling its healthy neighbor',async()=>{
+ const a=app();await settle();
+ a.run(`canManage=true;projectID='p1';
+ const blocked={eligible:false,reason:'The snapshot manifest failed validation.'};
+ const pair={local_reserved_mib:256,restore_references:1,transfer_references:1};
+ recoveryData={snapshots:[
+  {...pair,snapshot:{id:'damaged',state:'ready'},manifest_invalid:true,consistency:'unknown',durability:'unknown',local_available:false,actions:{restore:blocked,delete:blocked,publish:blocked}},
+  {...pair,snapshot:{id:'healthy',state:'ready'},local_available:true,consistency:'offline',durability:'local_ready',actions:{restore:{eligible:true}}}
+ ],publications:[],restores:[]};renderRecovery()`);
+ const [damaged,healthy]=a.get('recovery-list').children;
+ assert.match(allText(damaged),/manifest failed validation/);
+ assert.match(allText(damaged),/Current local reservation 256 MiB/);
+ assert.match(allText(damaged),/Restore references 1 Transfer references 1/);
+ const buttons=row=>row.children.filter(c=>c.listeners?.click);
+ assert.deepEqual(buttons(damaged).map(button=>button.disabled),[true,true,true]);
+ assert.equal(buttons(healthy)[0].disabled,false);
+ const before=a.calls.length;
+ for(const button of buttons(damaged))await button.listeners.click();
+ assert.equal(a.calls.length,before);
+});
+
+
+test('standalone setup and local sign-in use separate forms without organization sign-in',async()=>{
+ assert.match(page,/id="oidc-login"[^>]* hidden>/);
+ for(const setup of [true,false]){
+  const a=app(false,setup?'/setup':'/login',setup?[]:[ok({enabled:false})]);
+  await settle();
+  assert.equal(a.calls.filter(c=>c.path==='/v1/oidc/config').length,setup?0:1);
+  if(setup){
+   assert.equal(a.get('token').required,true);
+   assert.equal(a.get('project').required,true);
+   assert.equal(a.get('submit').textContent,'Create workspace');
+  }else{
+   assert.equal(a.get('oidc-login').hidden,true);
+  }
+  const input={email:'admin@example.test',password:'synthetic test input'};
+  if(setup)Object.assign(input,{token:'setup fixture',project:'First project'});
+  for(const [field,value] of Object.entries(input))a.get(field).value=value;
+  await a.get('auth-form').listeners.submit({preventDefault(){}});
+  const sent=a.calls.at(-1);
+  assert.equal(sent.path,setup?'/v1/bootstrap':'/v1/login');
+  assert.equal(sent.options.method,'POST');
+  assert.deepEqual(JSON.parse(sent.options.body),input);
+ }
+});
+
+test('a stream interruption cannot replace newer operation evidence with stale success',async()=>{
+ for(const stale of [{Revision:1},{Revision:2},{},{Revision:-1}]){
+  const {a,m}=await watchedApp(),stream=a.streams[0];
+  const queue=change=>a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}),ok({ProjectID:'p1',ID:'op1',Status:'running',Revision:2,...change}));
+  queue({});notify(stream);await settle();
+  queue({Status:'succeeded',Revision:undefined,...stale});stream.onerror();await settle();
+  assert.equal(a.run('operationDone'),false);
+  assert.match(a.get('machine-operation').textContent,/could not be verified/);
+  assert.equal(stream.closed,true);
+  queue({Status:'succeeded',Revision:3});await a.run('refreshMachines()');
+  assert.match(a.get('machine-operation').textContent,/op1: succeeded/);
+  assert.equal(a.run('operationDone'),true);
+ }
+});
+
+test('snapshot revisions survive replay and restart at zero for a different operation',async()=>{
+ const {a,m}=await watchedApp(),stream=a.streams[0];
+ function snapshot(machine,Revision,Status){
+  a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[machine]}),ok({ProjectID:'p1',ID:machine.lifecycle_operation_id,Revision,Status}));
+ }
+ snapshot(m,1,'running');await a.run('refreshMachines()');
+ snapshot(m,1,'running');notify(stream,0);await settle();
+ assert.equal(stream.closed,false);
+ assert.match(a.get('machine-operation').textContent,/op1: running/);
+ snapshot({...m,generation:2,lifecycle_operation_id:'op2'},0,'pending');await a.run('refreshMachines()');
+ assert.equal(stream.closed,true);
+ assert.match(a.get('machine-operation').textContent,/op2: pending/);
+});
+
+test('after setup the same page can sign in again without a bootstrap token',async()=>{
+ for(const exit of ['password-change','projects-expired','existing-workspace']){
+  const session={user:{platform_admin:true,email:'admin@example.test'}};
+  const existing=exit==='existing-workspace';
+  const after=[ok({enabled:false})];
+  if(exit==='projects-expired')after.push({status:401,ok:false,json:async()=>({error:'unauthorized'})});
+  else after.push(ok({projects:[]}),ok({nodes:[]}));
+  const a=app(false,'/setup',existing?[ok(session),...after]:[]);
+  if(exit==='password-change')a.run(readFileSync(new URL('./account_ui.js',import.meta.url),'utf8').replace('export class','class'));
+  await settle();
+  if(!existing){
+   a.get('email').value=session.user.email;
+   a.get('project').value='First project';
+   a.get('token').value='setup fixture';
+   a.get('password').value='initial synthetic input';
+   a.responses.push(ok(session),...after);
+   await a.get('auth-form').listeners.submit({preventDefault(){}});
+   await settle();
+  }
+  if(exit==='password-change'){
+   a.get('account-current').value='initial synthetic input';
+   a.get('account-new').value=a.get('account-confirm').value='new synthetic input';
+   a.responses.push(ok({}));
+   await a.run('accountPassword.change()');
+   assert.equal(a.calls.at(-1).path,'/v1/account/password');
+   assert.match(a.get('message').textContent,/Sign in with your new password/);
+  }else if(existing)a.run("accountSignOut('Sign in again.')");
+  assert.equal(a.get('auth-form').hidden,false);
+  assert.equal(a.get('workspace').hidden,true);
+  assert.equal(a.get('title').textContent,'Sign in to your workspace');
+  assert.equal(a.get('submit').textContent,'Sign in');
+  assert.equal(a.get('password').autocomplete,'current-password');
+  assert.equal(a.get('password').value,'');
+  for(const name of ['token','project']){
+   assert.equal(a.get(name+'-field').hidden,true);
+   assert.equal(a.get(name).required,false);
+   assert.equal(a.get(name).value,'');
+  }
+  assert.equal(a.get('oidc-login').hidden,true);
+  assert.equal(a.calls.filter(c=>c.path==='/v1/oidc/config').length,1);
+  a.get('email').value=session.user.email;a.get('password').value='new synthetic input';
+  assert.equal(a.responses.length,0);
+  a.responses.push(ok(session),ok({projects:[]}),ok({nodes:[]}));
+  const next=a.calls.length;
+  await a.get('auth-form').listeners.submit({preventDefault(){}});
+  assert.equal(a.get('workspace').hidden,false);
+  const sent=a.calls[next];
+  assert.equal(sent.path,'/v1/login');
+  assert.deepEqual(JSON.parse(sent.options.body),{email:session.user.email,password:'new synthetic input'});
+  assert.equal(a.calls.filter(c=>c.path==='/v1/bootstrap').length,existing?0:1);
+ }
+});
+
+test('refused setup keeps the first workspace form available for correction',async()=>{
+ const a=app(false,'/setup');await settle();
+ a.responses.push({status:400,ok:false,json:async()=>({error:'invalid_request'})});
+ await a.get('auth-form').listeners.submit({preventDefault(){}});
+ assert.equal(a.get('submit').textContent,'Create workspace');
+ assert.equal(a.get('token').required,true);
+ assert.equal(a.get('project').required,true);
+ assert.equal(a.get('password').autocomplete,'new-password');
+ assert.equal(a.calls.filter(c=>c.path==='/v1/oidc/config').length,0);
+});
+
+test('SSE reconnect ignores the current cursor but closes and resyncs on an earlier one',async()=>{
+ const {a,m}=await watchedApp(),stream=a.streams[0];
+ for(const revision of [0,1]){
+  queueWatch(a,m);notify(stream,revision);await settle();
+ }
+ queueWatch(a,m);stream.onerror();await settle();
+ const before=a.calls.length;
+ notify(stream,1);await settle();
+ assert.equal(a.calls.length,before);
+ assert.equal(stream.closed,false);
+ queueWatch(a,m,'succeeded');notify(stream,0);await settle();
+ assert.equal(stream.closed,true);
+ assert.match(a.get('machine-message').textContent,/history could not be verified/);
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/op1');
+ assert.match(a.get('machine-operation').textContent,/succeeded/);
+ assert.equal(a.streams.length,1);
+});
+
+test('SSE validates the original four fields before deduplicating a notification',async()=>{
+ const good=String.raw`{ "created_at" : "2026-11-11T12:00:00.123456+01:00", "type":"operation.requested", "\u0072evision":0, "operation_id":"op\u0031" }`;
+ const event=data=>({data,lastEventId:'v1:cDE:b3Ax:0'});
+ for(const extra of [
+  '"revision":1',String.raw`"\u0072evision":0`,'"operation_id":"other"',
+  '"created_at":null','"type":"operation.transitioned"',
+  String.raw`"type":{"hidden":"escaped \" : \""}`,
+ ]){
+  const {a,m}=await watchedApp(),stream=a.streams[0];
+  queueWatch(a,m);stream.handlers.operation(event(good));await settle();
+  assert.equal(stream.closed,false);
+  assert.equal(a.run('operationEvents.revision'),0);
+  const calls=a.calls.length;
+  stream.handlers.operation(event(good));await settle();
+  assert.equal(a.calls.length,calls);
+  queueWatch(a,m);
+  const malformed=good.replace('{','{'+extra+',');
+  assert.deepEqual(JSON.parse(malformed),JSON.parse(good),'duplicate must collapse to a plausible notification');
+  stream.handlers.operation(event(malformed));await settle();
+  assert.equal(stream.closed,true,extra);
+  assert.match(a.get('machine-message').textContent,/history could not be verified/);
+  assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/op1');
+  assert.equal(a.run('operationDone'),false);
+  queueWatch(a,m);a.get('refresh-machines').listeners.click();await settle();
+  assert.equal(a.streams.length,2);
+  queueWatch(a,m,'succeeded');notify(a.streams[1]);await settle();
+  assert.equal(a.run('operationDone'),true);
+  assert.match(a.get('machine-operation').textContent,/succeeded/);
+ }
+});
+
+test('operation notification shape check counts only unquoted separators within the payload bound',async()=>{
+ const a=app();await settle();
+ const parse=raw=>a.run('parseOperationNotification('+JSON.stringify(raw)+')');
+ const event={operation_id:'op1',type:'operation.requested',revision:0,created_at:'2026-11-11T12:00:00Z'};
+ const raw=JSON.stringify(event);
+ assert.equal(parse(raw.padEnd(2048)).revision,0);
+ for(const invalid of [null,'null','[]',raw.slice(0,-1),raw.padEnd(2049),JSON.stringify({...event,extra:1})])
+  assert.throws(()=>parse(invalid));
+ // This helper checks shape only. The watch separately checks the actual operation ID.
+ for(const value of ['one:two','a"b:c','a\\":b','x\\\\:y'])
+  assert.equal(parse(JSON.stringify({...event,operation_id:value})).operation_id,value);
+});
+
+test('a numbered operation reply cannot fall behind a delivered event after disconnect',async()=>{
+ const {a,m}=await watchedApp(),stream=a.streams[0];
+ function queue(Revision,Status){
+  a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}),ok({ProjectID:'p1',ID:'op1',Revision,Status}));
+ }
+ queue(0,'pending');notify(stream,0);await settle();
+ queue(0,'pending');stream.onerror();await settle();
+ queue(0,'pending');notify(stream,1);await settle();
+ assert.equal(stream.closed,true);
+ assert.match(a.get('machine-operation').textContent,/could not be verified/);
+ queue(0,'pending');a.get('refresh-machines').listeners.click();await settle();
+ assert.match(a.get('machine-operation').textContent,/could not be verified/);
+ assert.equal(a.streams.length,1);
+ queue(2,'succeeded');await a.run('refreshMachines()');
+ assert.match(a.get('machine-operation').textContent,/op1: succeeded/);
+});
+
+test('a newer event during an in-flight status read prevents stale completion and drains the queued read',async()=>{
+ const {a,m}=await watchedApp(),stream=a.streams[0];
+ const row=()=>a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}));
+ let release;
+ row();a.responses.push(new Promise(resolve=>{release=resolve;}));
+ notify(stream,0);await settle();
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/op1');
+ notify(stream,1);notify(stream,2);
+ row();a.responses.push(ok({ProjectID:'p1',ID:'op1',Status:'failed',Revision:2}));
+ const count=a.calls.length;
+ release(ok({ProjectID:'p1',ID:'op1',Status:'succeeded',Revision:1}));
+ await settle();
+ assert.equal(a.calls.length,count+3);
+ assert.match(a.get('machine-operation').textContent,/op1: failed/);
+ assert.equal(a.run('operationDone'),true);
+ assert.equal(stream.closed,true);
+});
+
+test('fresh stream replay keeps the highest notification for this selection only',async()=>{
+ const {a,m}=await watchedApp(),first=a.streams[0];
+ for(const r of [0,1,2]){queueWatch(a,m);notify(first,r);await settle();}
+ queueWatch(a,m);a.get('refresh-machines').listeners.click();await settle();
+ assert.equal(first.closed,true);
+ const second=a.streams[1];
+ a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}),ok({ProjectID:'p1',ID:'op1',Status:'succeeded',Revision:1}));
+ notify(second,0);await settle();
+ assert.equal(second.closed,true);
+ assert.match(a.get('machine-operation').textContent,/could not be verified/);
+ const replacement={...m,lifecycle_operation_id:'op2',generation:2};
+ a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[replacement]}),ok({ProjectID:'p1',ID:'op2',Status:'pending',Revision:0}));
+ await a.run('refreshMachines()');
+ assert.match(a.get('machine-operation').textContent,/op2: pending/);
+ assert.equal(a.streams.length,3);
+});
+
+test('deletion can empty a continuation without emptying the project or losing previous-page holds',async()=>{
+ const a=await machineApp();
+ const prior={...machine,desired_state:'deleted',observed_state:'stopped',runtime_current:true,checkpoint_held:true,cold_source_held:true};
+ const catalog=ok({templates:[template],can_manage:true});
+ a.responses.push(catalog,ok({machines:[prior],next_after:prior.id}));
+ await a.run('refreshMachines()');
+ let settlePage;
+ a.responses.push(catalog,{status:200,ok:true,json:()=>new Promise(resolve=>settlePage=resolve)});
+ const next=a.get('machine-next').listeners.click();
+ await settle();
+ assert.match(allText(a.get('machine-list')),/Loading/);
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p1/machines?view=active&limit=100&after=m1');
+ settlePage({machines:[]});
+ await next;
+ assert.match(allText(a.get('machine-list')),/No machines on this page.*Previous page/);
+ assert.equal(a.get('machine-previous').disabled,false);
+ assert.equal(a.get('machine-next').disabled,true);
+ a.responses.push(catalog,ok({machines:[prior]}));
+ await a.get('machine-previous').listeners.click();
+ assert.match(allText(a.get('machine-list')),/Observed stopped.*Runtime evidence Current.*Checkpoint reservation Held.*Cold recovery source disk Held/);
+ a.get('machine-view').value='history';
+ a.responses.push(catalog,ok({machines:[{...machine,id:'m2',desired_state:'deleted',observed_state:'deleted',runtime_current:true}]}));
+ await a.get('machine-view').listeners.change();
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p1/machines?view=history&limit=100');
+ assert.match(allText(a.get('machine-list')),/m2/);
+ assert.doesNotMatch(allText(a.get('machine-list')),/m1|Held/);
+});
+
+test('inventory distinguishes empty views from unavailable reads and discards stale current rows',async()=>{
+ const a=await machineApp();
+ const catalog=ok({templates:[template],can_manage:true});
+ for(const [view,label] of [['history','No deleted machines'],['active','No active or pending machines']]){
+  a.get('machine-view').value=view;
+  a.responses.push(catalog,ok({machines:[]}));
+  await a.get('machine-view').listeners.change();
+  assert.ok(allText(a.get('machine-list')).includes(label));
+ }
+ for(const prefix of [[],[catalog]]){
+  a.responses.push(catalog,ok({machines:[{...machine,observed_state:'running',runtime_current:true}],next_after:machine.id}));
+  await a.run('refreshMachines()');
+  assert.match(allText(a.get('machine-list')),/Runtime evidence Current/);
+  a.responses.push(...prefix,{status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});
+  await a.run('refreshMachines()');
+  assert.match(allText(a.get('machine-list')),/Inventory unavailable/);
+  assert.doesNotMatch(allText(a.get('machine-list')),/m1|Current|No machines/);
+  assert.equal(a.get('machine-next').disabled,true);
+ }
+});
+
+test('operation lookup failure retains verified stale observations and reservation labels',async()=>{
+ const a=await machineApp();
+ const stale={...machine,observed_state:'running',runtime_current:false,checkpoint_held:true,lifecycle_operation_id:'op1'};
+ a.run("operationID='op1'");
+ a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[stale]}),
+  {status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});
+ await a.run('refreshMachines()');
+ assert.match(allText(a.get('machine-list')),/Observed running.*Not current.*Checkpoint reservation Held/);
+ assert.match(a.get('machine-message').textContent,/Unable to refresh/);
+ assert.equal(a.get('create-machine').disabled,true);
+});
+
+test('a canceled operation after reconnect ends the watch only after the terminal GET',async()=>{
+ const {a,m}=await watchedApp('pending'),stream=a.streams[0];
+ function queuePending(){
+  a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}),ok({ProjectID:'p1',ID:'op1',Status:'pending',Revision:0}));
+ }
+ queuePending();notify(stream,0);await settle();
+ stream.readyState=0;
+ queuePending();stream.onerror();await settle();
+ stream.readyState=1;
+ let release;
+ a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}),new Promise(resolve=>{release=resolve;}));
+ notify(stream,1);await settle();
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/op1');
+ assert.match(a.get('machine-operation').textContent,/op1: pending/);
+ assert.equal(stream.closed,false);
+ release(ok({ProjectID:'p1',ID:'op1',Status:'canceled',Revision:1}));
+ await settle();
+ assert.match(a.get('machine-operation').textContent,/op1: canceled/);
+ assert.equal(a.run('operationDone'),true);
+ assert.equal(stream.closed,true);
+ const calls=a.calls.length;
+ notify(stream,1);stream.onerror();await settle();
+ assert.equal(a.calls.length,calls);
+ assert.equal(a.streams.length,1);
 });

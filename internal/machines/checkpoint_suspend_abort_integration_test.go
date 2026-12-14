@@ -82,6 +82,14 @@ func operationRow(t *testing.T, db *sql.DB, ctx context.Context, id string) (sta
 // reservation stays. A different receipt conflicts. The tenant view drops
 // the command and receipt. The settled columns are immutable.
 func TestCheckpointSuspendAbortEndToEnd(t *testing.T) {
+	testCheckpointSuspendAbort(t, false)
+}
+
+func TestCheckpointSuspendAbortCommitFailure(t *testing.T) {
+	testCheckpointSuspendAbort(t, true)
+}
+
+func testCheckpointSuspendAbort(t *testing.T, inject bool) {
 	s, db, ctx, cert, r, o := observedFailedSuspend(t, hostruntime.SuspendResiduePausedUnpublished)
 	other := crossNodeCert(t, db, ctx)
 	src := r.SuspendCommand.Source
@@ -193,9 +201,11 @@ func TestCheckpointSuspendAbortEndToEnd(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT desired_revision,observed_revision FROM machines WHERE id=$1`, r.MachineID).Scan(&revisions[0], &revisions[1]); e != nil {
 		t.Fatal(e)
 	}
-	done, replay, e := s.CompleteCheckpointSuspendAbort(ctx, cert, receipt)
-	if e != nil || replay || done.State != "suspend_aborted" || done.SuspendAbort == nil || done.SuspendAbort.Outcome != "aborted" || done.SuspendAbort.Reason == nil {
-		t.Fatal("completion", replay, e)
+	done := checkpointReleaseCommit(t, ctx, s, inject, receipt.Command.OperationID, func(store *Store) (CheckpointOperation, bool, error) {
+		return store.CompleteCheckpointSuspendAbort(ctx, cert, receipt)
+	})
+	if !sameCheckpointJSON(done.SuspendAbortReceipt, receipt) || done.State != "suspend_aborted" || done.SuspendAbort == nil || done.SuspendAbort.Outcome != "aborted" || done.SuspendAbort.Reason == nil {
+		t.Fatal("unexpected suspend abort result")
 	}
 	var desired, observed string
 	var dRev, oRev int64

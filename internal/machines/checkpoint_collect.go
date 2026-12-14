@@ -51,7 +51,7 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -142,7 +142,7 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 	}
 	r.State = "collecting"
 	r.CollectCommand = &command
-	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.dispose", "machine.checkpoint.collect", project, machine, operation))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.dispose", "machine.checkpoint.collect", project, machine, operation)))
 }
 
 func (s *Store) AuthorizeCheckpointCollect(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
@@ -172,7 +172,10 @@ func (s *Store) AuthorizeCheckpointCollect(ctx context.Context, leaf *x509.Certi
 	if e != nil {
 		return empty, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, e
+	}
+	return g, nil
 }
 
 func (s *Store) CompleteCheckpointCollect(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointCollectResult) (CheckpointOperation, bool, error) {
@@ -197,7 +200,7 @@ func (s *Store) CompleteCheckpointCollect(ctx context.Context, leaf *x509.Certif
 		if !sameCheckpointJSON(r.CollectReceipt, input) {
 			return empty, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if r.State != "collecting" {
 		return empty, false, ErrConflict
@@ -225,7 +228,7 @@ func (s *Store) CompleteCheckpointCollect(ctx context.Context, leaf *x509.Certif
 	}
 	r.State = "retired"
 	r.CollectReceipt = &input
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 
 func checkpointCollectionPending(ctx context.Context, tx *sql.Tx, machine string) error {

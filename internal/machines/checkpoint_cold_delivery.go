@@ -42,7 +42,7 @@ func (s *Store) NextCheckpointCold(ctx context.Context, leaf *x509.Certificate) 
 	if e != nil {
 		return nil, e
 	}
-	return &r, tx.Commit()
+	return confirmedResult(&r, tx.Commit())
 }
 func (s *Store) AuthorizeCheckpointCold(ctx context.Context, leaf *x509.Certificate, operation, hash string) (executiongrant.Grant, error) {
 	var empty executiongrant.Grant
@@ -86,7 +86,7 @@ func (s *Store) AuthorizeCheckpointCold(ctx context.Context, leaf *x509.Certific
 	if e != nil {
 		return empty, e
 	}
-	return g, tx.Commit()
+	return confirmedResult(g, tx.Commit())
 }
 func (s *Store) CompleteCheckpointCold(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointColdRecoveryResult) (CheckpointColdOperation, bool, error) {
 	var empty CheckpointColdOperation
@@ -109,7 +109,7 @@ func (s *Store) CompleteCheckpointCold(ctx context.Context, leaf *x509.Certifica
 		if !sameCheckpointJSON(r.Receipt, input) {
 			return empty, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	var current, desired string
 	if e = tx.QueryRowContext(ctx, `SELECT current_operation_id,desired_state FROM machines WHERE id=$1`, r.MachineID).Scan(&current, &desired); e != nil {
@@ -187,5 +187,5 @@ func (s *Store) CompleteCheckpointCold(ctx context.Context, leaf *x509.Certifica
 		return empty, false, e
 	}
 	r.Receipt = &input
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }

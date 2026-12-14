@@ -4,18 +4,23 @@ import json
 import hashlib
 import os
 import stat
+import sys
+import subprocess
+import io
 from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
-from checkpoint_network_two_cycle_launcher import GUEST,PARENT,guest_command,observe
+from checkpoint_network_two_cycle_launcher import GUEST,PARENT,guest_command,observe,network_inputs,require
+from release_n_stage import stage, Refused
 
 class LauncherTests(unittest.TestCase):
     def test_exact_two_cycles_and_explicit_paths(self):
         value=guest_command('/opt/new-bundle','/var/new-candidate','/opt/private/config.json','/opt/initrd','a'*64,'b'*40)
         self.assertEqual(value['execute'],'guest-exec')
         self.assertTrue(value['arguments']['arg'][1].endswith(' 2'))
+        self.assertIn('exec /usr/bin/python3 -I -B -c ', value['arguments']['arg'][1])
         self.assertNotIn('agents-cloud-io-reliability-state',value['arguments']['arg'][1])
         ast.parse(GUEST);ast.parse(PARENT)
         with self.assertRaises(ValueError):guest_command('/opt/../old','/var/new','/opt/config','/opt/initrd','a'*64,'b'*40)
@@ -52,7 +57,7 @@ class SourceInventoryDigestTests(unittest.TestCase):
         tree = ast.parse(GUEST)
         function = next(node for node in ast.walk(tree)
                         if isinstance(node, ast.FunctionDef) and node.name == 'digest')
-        namespace = dict(os=os, stat=stat, hashlib=hashlib, parents=lambda path: None)
+        namespace = dict(os=os, stat=stat, hashlib=hashlib, Path=Path, require=require, parents=lambda path: None)
         exec(compile(ast.Module(body=[function], type_ignores=[]), '<guest-digest>', 'exec'), namespace)
         digest = namespace['digest']
         original_fstat = os.fstat
@@ -62,7 +67,7 @@ class SourceInventoryDigestTests(unittest.TestCase):
             # permissions, size and timestamps for the digest under test.
             observed = original_fstat(fd)
             fields = {name: getattr(observed, name) for name in
-                      ('st_mode', 'st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')}
+                      ('st_mode', 'st_dev', 'st_ino', 'st_nlink', 'st_size', 'st_mtime_ns', 'st_ctime_ns')}
             return SimpleNamespace(st_uid=0, **fields)
         with tempfile.TemporaryDirectory() as directory:
             empty = Path(directory) / 'empty-source.log'
@@ -70,21 +75,176 @@ class SourceInventoryDigestTests(unittest.TestCase):
             empty.write_bytes(b'')
             nonempty.write_bytes(b'pinned nonempty input')
             with patch.object(os, 'fstat', side_effect=owned_stat):
-                with self.assertRaises(AssertionError): digest(empty)
-                with self.assertRaises(AssertionError): digest(empty, allow_empty=False)
+                with self.assertRaises(ValueError): digest(empty)
+                with self.assertRaises(ValueError): digest(empty, allow_empty=False)
                 self.assertEqual(digest(empty, allow_empty=True), hashlib.sha256(b'').hexdigest())
                 for allow in (False, True):
                     self.assertEqual(digest(nonempty, allow_empty=allow), hashlib.sha256(nonempty.read_bytes()).hexdigest())
-                    with self.assertRaises(AssertionError): digest(nonempty, bound=1, allow_empty=allow)
+                    with self.assertRaises(ValueError): digest(nonempty, bound=1, allow_empty=allow)
 
-    def test_empty_optin_is_limited_to_both_inventory_passes(self):
-        calls = [node for node in ast.walk(ast.parse(GUEST))
-                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                 and node.func.id == 'digest']
-        opted = [call for call in calls if any(k.arg == 'allow_empty' for k in call.keywords)]
-        self.assertEqual(len(opted), 2)
-        for call in opted:
-            self.assertEqual(ast.dump(call.args[0]), ast.dump(ast.parse('root/name', mode='eval').body))
-            self.assertTrue(next(k.value.value for k in call.keywords if k.arg == 'allow_empty'))
-        strict = [call for call in calls if call not in opted]
-        self.assertEqual(len(strict), 5)  # manifest/config before and after; binaries
+    def test_required_sources_exist_in_current_checkout(self):
+        root = Path(__file__).resolve().parents[2]
+        for name in network_inputs():
+            if name.startswith('scripts/'):
+                self.assertGreater((root / name).stat().st_size, 0)
+
+
+@unittest.skipUnless(sys.platform == 'linux' and os.geteuid() == 0, 'root-owned Linux bundle required')
+class NetworkBundleTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir='/root')
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.marker = self.base / 'imported'
+        self.payload = b'fixture' * (1 << 19)
+        self.commit = 'b' * 40
+        self.run_id = 'service-split-' + 'a' * 12
+        self.reports = self.base / 'reports'
+        report = self.reports / self.run_id
+        report.mkdir(parents=True)
+        from test_checkpoint_network_witness_controller import fixture
+        result = json.loads(fixture()['report_raw'])
+        result['id'] = self.run_id
+        (report / 'result.json').write_text(json.dumps(result))
+        self.credential = self.base / 'synthetic'
+        self.credential.write_bytes(b'0' * 64)
+        self.credential.chmod(0o600)
+        self.config = self.base / 'config'
+        self.initrd = self.base / 'initrd'
+        self.initrd.write_bytes(b'fixture')
+        self.candidate = self.base / 'candidate'
+        self.candidate.mkdir()
+
+    def prepare(self, attempt, *, interrupt=False, drift=False):
+        root = self.base / attempt
+        root.mkdir(mode=0o700)
+        bindir = root / 'bin'
+        bindir.mkdir(mode=0o700)
+        checkout = Path(__file__).resolve().parents[2]
+        for name in network_inputs():
+            path = root / name
+            if name.startswith('scripts/'):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((checkout / name).read_bytes())
+            elif name != 'bin/shapebox':
+                path.write_bytes(path.name.encode())
+                path.chmod(0o755)
+        # Importing this synthetic entrypoint is the launch boundary. Keep
+        # the real checked-in config and cycle validators in the bundle.
+        smoke = root / 'scripts/lab/service_split_smoke.py'
+        smoke.write_text(f"""from pathlib import Path
+import json
+Path({str(self.marker)!r}).touch()
+def main():
+    if {drift!r}:
+        (BIN / 'stale').touch()
+    print(json.dumps(dict(id={self.run_id!r}, passed=True, cleanup_verified=True)))
+""")
+        (root / 'empty-source.log').touch()
+        files = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+                 for p in root.rglob('*') if p.is_file()}
+        pin = files['bin/shapebox'] = hashlib.sha256(self.payload).hexdigest()
+        self.write_manifest(root, files)
+        data = io.BytesIO(self.payload[:-1] if interrupt else self.payload)
+        if interrupt:
+            with self.assertRaises(Refused):
+                stage(data, str(bindir), 'shapebox', len(self.payload), pin)
+            self.assertFalse((bindir / 'shapebox').exists())
+        else:
+            stage(data, str(bindir), 'shapebox', len(self.payload), pin)
+            (bindir / 'shapebox').chmod(0o755)
+        self.config.write_text(json.dumps(dict(
+            version=1, endpoint='https://invalid.example', run_id='a' * 32,
+            credential_file=str(self.credential), source_commit=self.commit,
+            qualification_observer=dict(path=str(bindir / 'qualification-provenance-observer'),
+                                        binary_sha256=files['bin/qualification-provenance-observer']),
+            closed_gate=dict(symbol_resolver=str(bindir / 'shapebox'), binary_sha256=pin),
+            binary_sha256={k[4:]: v for k, v in files.items() if k.startswith('bin/')
+                           and k != 'bin/qualification-provenance-observer'})))
+        self.config.chmod(0o600)
+        return root
+
+    def write_manifest(self, root, files):
+        raw = json.dumps(files, sort_keys=True).encode()
+        (root / 'source-sha256.json').write_bytes(raw)
+        self.pin = hashlib.sha256(raw).hexdigest()
+
+    def launch(self, root, *, success=False, imported=False):
+        guest = GUEST.replace('/var/lib/agents-cloud/reports', str(self.reports))
+        proc = subprocess.run([sys.executable, '-I', '-B', '-c', guest, str(root), str(self.candidate),
+                               str(self.config), str(self.initrd), self.pin, self.commit, '2'],
+                              capture_output=True, timeout=15, env={})
+        self.assertEqual(self.marker.exists(), imported, proc.stderr)
+        if success:
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)['checkpoint_network_cycles'], 2)
+        else:
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertEqual(proc.stdout, b'')
+
+    def test_current_source_bundle_reaches_real_entrypoint_without_running_it(self):
+        # Use the builder's path-to-digest mapping and include the reviewed
+        # lab source modules, without relying on the fixture's import path.
+        root = self.prepare('current')
+        for path in Path(__file__).parent.glob('*.py'):
+            (root / 'scripts/lab' / path.name).write_bytes(path.read_bytes())
+        self.write_manifest(root, {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+                                   for p in root.rglob('*') if p.is_file() and p.name != 'source-sha256.json'})
+        before, boundary, _ = GUEST.partition(' with tempfile.TemporaryFile(')
+        self.assertTrue(boundary)
+        code = before + ' assert callable(lab.main)\nexcept BaseException:\n raise\n'
+        subprocess.run([sys.executable, '-I', '-B', '-c', code, str(root), str(self.candidate),
+                        str(self.config), str(self.initrd), self.pin, self.commit, '2'],
+                       check=True, timeout=15, env={})
+
+    def test_interrupted_delivery_refuses_before_import_then_fresh_retry(self):
+        self.launch(self.prepare('partial', interrupt=True))
+        self.launch(self.prepare('complete'), success=True, imported=True)
+
+    def test_post_launch_inventory_drift_denies_credit(self):
+        self.launch(self.prepare('changed', drift=True), imported=True)
+
+    def test_incomplete_or_stale_harness_never_imported(self):
+        for fault in ('old harness', 'unpinned harness', 'missing helper', 'binary omitted',
+                      'extra module', 'bytecode', 'hardlink', 'symlink', 'duplicate', 'alias',
+                      'empty helper', 'wrong pin', 'shadow package'):
+            with self.subTest(fault=fault):
+                root = self.prepare(fault)
+                manifest = root / 'source-sha256.json'
+                files = json.loads(manifest.read_bytes())
+                lab = root / 'scripts/lab'
+                if fault == 'old harness':
+                    with (lab / 'service_split_smoke.py').open('a') as old:
+                        old.write('# previous edition')
+                elif fault == 'unpinned harness':
+                    del files['scripts/lab/service_split_smoke.py']
+                elif fault == 'missing helper':
+                    (lab / 'managed_forwarding_reboot.py').unlink()
+                elif fault == 'binary omitted':
+                    del files['bin/node-agent']
+                elif fault == 'extra module':
+                    (lab / 'stale.py').touch()
+                elif fault == 'bytecode':
+                    (lab / 'stale.pyc').touch()
+                    files['scripts/lab/stale.pyc'] = hashlib.sha256(b'').hexdigest()
+                elif fault == 'hardlink':
+                    os.link(lab / 'managed_forwarding_reboot.py', self.base / 'linked')
+                elif fault == 'symlink':
+                    (root / 'alias').symlink_to(lab, target_is_directory=True)
+                elif fault == 'alias':
+                    files['./empty-source.log'] = files.pop('empty-source.log')
+                elif fault == 'empty helper':
+                    (lab / 'managed_forwarding_reboot.py').write_bytes(b'')
+                    files['scripts/lab/managed_forwarding_reboot.py'] = hashlib.sha256(b'').hexdigest()
+                elif fault == 'shadow package':
+                    (lab / 'service_split_smoke').mkdir()
+                    (lab / 'service_split_smoke/__init__.py').touch()
+                    files['scripts/lab/service_split_smoke/__init__.py'] = hashlib.sha256(b'').hexdigest()
+                self.write_manifest(root, files)
+                if fault == 'duplicate':
+                    raw = b'{"empty-source.log":"ignored",' + manifest.read_bytes()[1:]
+                    manifest.write_bytes(raw)
+                    self.pin = hashlib.sha256(raw).hexdigest()
+                if fault == 'wrong pin':
+                    self.pin = 'c' * 64
+                self.launch(root)

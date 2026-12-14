@@ -160,7 +160,7 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -214,7 +214,7 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 	if e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 func randomPreviewID() (string, error) { return id() }
 func (s *Store) GetPreview(ctx context.Context, p auth.Principal, project, machine, id string) (PreviewRoute, error) {
@@ -225,9 +225,9 @@ func (s *Store) GetPreview(ctx context.Context, p auth.Principal, project, machi
 	defer tx.Rollback()
 	r, e := previewLoad(ctx, tx, p, project, machine, id, true)
 	if e != nil {
-		return r, e
+		return PreviewRoute{}, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 
 // CompletePreviewDiscovery is callable only with a transport-verified node certificate.
@@ -275,14 +275,14 @@ func (s *Store) CompletePreviewDiscovery(ctx context.Context, leaf *x509.Certifi
 		if *r.Result != result {
 			return empty, ErrConflict
 		}
-		return r, tx.Commit()
+		return confirmedResult(r, tx.Commit())
 	}
 	raw, _ := json.Marshal(result)
 	r, e = scanPreview(tx.QueryRowContext(ctx, `UPDATE preview_routes SET discovery_result=$2,phase='ready' WHERE id=$1 RETURNING `+previewColumns, r.ID, string(raw)))
 	if e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 func (s *Store) RevokePreview(ctx context.Context, p auth.Principal, project, machine, id string) (PreviewRoute, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -292,16 +292,16 @@ func (s *Store) RevokePreview(ctx context.Context, p auth.Principal, project, ma
 	defer tx.Rollback()
 	r, e := previewLoad(ctx, tx, p, project, machine, id, false)
 	if e != nil {
-		return r, e
+		return PreviewRoute{}, e
 	}
 	if r.RevokedAt == nil {
 		r, e = scanPreview(tx.QueryRowContext(ctx, `UPDATE preview_routes SET phase='revoked',revoked_at=clock_timestamp() WHERE id=$1 RETURNING `+previewColumns, id))
 		if e != nil {
-			return r, e
+			return PreviewRoute{}, e
 		}
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE preview_attachments SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE preview_id=$1`, id); e != nil {
-		return r, e
+		return PreviewRoute{}, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }

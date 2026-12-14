@@ -7,14 +7,237 @@ from test_checkpoint_network_witness_controller import fixture
 
 class CycleCountTests(unittest.TestCase):
     def test_exact_100_proof_and_requested_launcher_count(self):
-        values=fixture();report=json.loads(values['report_raw'])
-        for name in ('managed_checkpoint','checkpoint_network'):
-            report['linux_product_candidate'][name]['cycles'] += [{} for _ in range(98)]
-        values['report_raw']=json.dumps(report).encode();values['summary']['checkpoint_network_cycles']=100
+        values=fixture(100)
         proof=validate_acceptance(**values,expected_cycles=100)
         self.assertEqual((proof['requested_cycles'],proof['observed_cycles']),(100,100))
         payload=guest_command('/opt/bundle','/var/candidate','/opt/config','/opt/initrd','a'*64,'b'*40,100)
         self.assertTrue(payload['arguments']['arg'][1].endswith(' 100'))
+
+    def test_both_report_copies_and_joint_budget_are_required(self):
+        values = fixture()
+        raw = values['report_raw']
+        for fault in ('missing', 'copy', 'type', 'probe', 'available', 'devices', 'cap', 'fallback',
+                      'bytes', 'verified', 'requested', 'activity', 'claims', 'replay', 'ledger', 'origin'):
+            report = json.loads(raw)
+            product = report['linux_product_candidate']
+            disk = product['checkpoint_io_reliability']
+            net = product['checkpoint_network']
+            capacity = net['joint_capacity']
+            net['disk_workload'] = disk
+            if fault == 'missing':
+                del product['checkpoint_io_reliability']
+            elif fault == 'copy':
+                del net['disk_workload']
+            elif fault == 'type':
+                net['disk_workload'] = dict(disk, completed=1)
+            elif fault == 'probe':
+                del capacity['before']
+            elif fault == 'available':
+                capacity['after']['data']['available_bytes'] -= 4096 * 10
+            elif fault == 'devices':
+                disk['filesystem_devices']['data'] += 1
+            elif fault == 'cap':
+                capacity['max_records'] += 1
+            elif fault == 'fallback':
+                disk['max_records'] = 262144
+            elif fault == 'bytes':
+                disk['max_bytes_per_disk'] -= 1
+            elif fault == 'verified':
+                disk['verified_cycles'] = 2.0
+            elif fault == 'requested':
+                disk['requested_cycles'] = 100
+            elif fault == 'activity':
+                disk['disk_activity'] = 1
+            elif fault == 'claims':
+                disk['acknowledged_prefixes_verified'] = False
+            elif fault == 'replay':
+                disk['cycles'].pop()
+            elif fault == 'origin':
+                product['first_generation'] += 1
+            elif fault == 'ledger':
+                net['ledger_disk_preflight']['root_available_bytes'] -= 4096
+            values['report_raw'] = json.dumps(report).encode()
+            with self.subTest(fault=fault):
+                with self.assertRaises(ValueError):
+                    validate_cycle_count(report, 2)
+                with self.assertRaises(ValueError):
+                    validate_acceptance(**values)
+
+    def test_all_disk_observations_prove_the_capped_writer(self):
+        raw = fixture(100)['report_raw']
+        for fault in ('ordinal', 'generation', 'pid', 'ticks', 'boot', 'digest', 'root', 'bytes',
+                      'ack', 'repeat', 'boolean', 'cap', 'script', 'missing', 'clock', 'last'):
+            report = json.loads(raw)
+            product = report['linux_product_candidate']
+            disk = product['checkpoint_io_reliability']
+            product['checkpoint_network']['disk_workload'] = disk
+            row = disk['cycles'][49]
+            sample = row['before']
+            if fault == 'ordinal':
+                row['cycle'] = 49
+            elif fault == 'generation':
+                row['machine_generation'] += 1
+            elif fault == 'pid':
+                sample['pid'] += 1
+            elif fault == 'ticks':
+                sample['start_ticks'] += 1
+            elif fault == 'boot':
+                sample['boot_id'] = '00112233-0000-0000-1111-0123456789ab'
+            elif fault == 'digest':
+                sample.update(root_sha256='0'*64, data_sha256='0'*64)
+            elif fault == 'root':
+                sample['root_sha256'] = '0'*64
+            elif fault == 'bytes':
+                sample['acknowledged_bytes_per_disk'] += 1
+            elif fault == 'ack':
+                sample['ack'] = disk['max_records']
+            elif fault == 'repeat':
+                row['before'] = disk['cycles'][48]['after']
+            elif fault == 'boolean':
+                disk['cycles'][0]['before']['ack'] = True
+            elif fault == 'cap':
+                sample['max_records'] += 1
+            elif fault == 'script':
+                sample['writer_script_sha256'] = '0'*64
+            elif fault == 'missing':
+                del sample['data_sha256']
+            elif fault == 'clock':
+                sample['unix_time'] += 10
+            elif fault == 'last':
+                disk['cycles'][-1]['after']['data_sha256'] = '0'*64
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                validate_cycle_count(report, 100)
+
+    def test_writer_needs_a_prior_ack_even_with_a_valid_first_digest(self):
+        from checkpoint_io_reliability_fixture import RECORD_BYTES, expected_digest
+        report = json.loads(fixture()['report_raw'])
+        product = report['linux_product_candidate']
+        disk = product['checkpoint_io_reliability']
+        product['checkpoint_network']['disk_workload'] = disk
+        first = disk['cycles'][0]['before']
+        first.update(ack=1, acknowledged_bytes_per_disk=RECORD_BYTES,
+                     root_sha256=expected_digest(1), data_sha256=expected_digest(1))
+        with self.assertRaises(ValueError):
+            validate_cycle_count(report, 2)
+
+    def test_writer_acknowledgement_cannot_reach_the_stop_limit(self):
+        from checkpoint_io_reliability_fixture import RECORD_BYTES, expected_digest
+        from checkpoint_joint_capacity import joint_limit, RESERVE
+        report = json.loads(fixture()['report_raw'])
+        product = report['linux_product_candidate']
+        disk = product['checkpoint_io_reliability']
+        net = product['checkpoint_network']
+        net['disk_workload'] = disk
+        cap = net['joint_capacity']
+        for limit in (6, 5):
+            # Leave room for both uploads, the ledger, reserve and only
+            # enough rounded blocks for the indicated number of records.
+            cap['after']['data']['available_bytes'] = (
+                MAX_NETWORK_LEDGER_BYTES + RESERVE + cap['client_bytes'] + 4096 + (limit+1)*4096)
+            self.assertEqual(limit, joint_limit(cap['before'], cap['after'], cap['client_bytes']))
+            cap['max_records'] = limit
+            disk.update(max_records=limit, max_bytes_per_disk=limit * RECORD_BYTES)
+            disk['before']['max_records'] = limit
+            for row in disk['cycles']:
+                for phase in ('before', 'after'):
+                    row[phase]['max_records'] = limit
+            if limit == 6:
+                self.assertEqual(validate_cycle_count(report, 2), 2)
+                # Reaching the limit exits the writer even if the last ACK
+                # is internally consistent and all prefixes are intact.
+                row = disk['cycles'][-1]
+                prior = row['after']
+                row['after'] = dict(prior, ack=limit, acknowledged_bytes_per_disk=limit * RECORD_BYTES,
+                                    root_sha256=expected_digest(limit), data_sha256=expected_digest(limit))
+                with self.assertRaises(ValueError):
+                    validate_cycle_count(report, 2)
+                row['after'] = prior
+            else:
+                with self.assertRaises(ValueError):
+                    validate_cycle_count(report, 2)
+
+    def test_padding_cannot_supply_a_hundred_cycles(self):
+        values = fixture()
+        report = json.loads(values['report_raw'])
+        for name in ('managed_checkpoint', 'checkpoint_network'):
+            report['linux_product_candidate'][name]['cycles'][1:1] = [{} for _ in range(98)]
+        report['linux_product_candidate']['checkpoint_network']['verified_cycles'] = 100
+        values['report_raw'] = json.dumps(report).encode()
+        values['summary']['checkpoint_network_cycles'] = 100
+        with self.assertRaises(ValueError):
+            validate_cycle_count(report, 100)
+        with self.assertRaises(ValueError):
+            validate_acceptance(**values, expected_cycles=100)
+
+    def test_incomplete_middle_fails_before_acceptance(self):
+        values = fixture(100)
+        raw = values['report_raw']
+        for flaw in ('verified', 'ordinal', 'missing', 'generation', 'duplicate', 'receipt', 'rebind', 'runtime'):
+            report = json.loads(raw)
+            product = report['linux_product_candidate']
+            network = product['checkpoint_network']
+            row = network['cycles'][49]
+            managed = product['managed_checkpoint']['cycles']
+            if flaw == 'verified':
+                network['verified_cycles'] = 99
+            elif flaw == 'ordinal':
+                row['cycle'] = 49
+            elif flaw == 'missing':
+                del row['after']
+            elif flaw == 'generation':
+                row['machine_generation'] += 1
+            elif flaw == 'duplicate':
+                managed[49]['checkpoint_id'] = managed[48]['checkpoint_id']
+            elif flaw == 'receipt':
+                row['after']['receipt']['run_id'] = 'f' * 32
+            elif flaw == 'rebind':
+                row['network_restore']['acknowledgement']['generation'] += 1
+            elif flaw == 'runtime':
+                managed[49]['source_exit']['runtime']['pid'] += 1
+            values['report_raw'] = json.dumps(report).encode()
+            with self.subTest(flaw=flaw), self.assertRaises(ValueError):
+                validate_acceptance(**values, expected_cycles=100)
+
+    def test_managed_counter_must_continue_through_every_resume(self):
+        values = fixture(100)
+        raw = values['report_raw']
+        for fault in ('missing', 'pid', 'ticks', 'boot', 'stalled', 'boolean', 'clock', 'bracket',
+                      'reversed', 'infinite', 'gap', 'process', 'peer'):
+            report = json.loads(raw)
+            managed = report['linux_product_candidate']['managed_checkpoint']
+            cycle = managed['cycles'][49]
+            before, after = cycle['before'], cycle['after']
+            if fault == 'missing':
+                del cycle['before']
+            elif fault == 'pid':
+                after['pid'] += 1
+            elif fault == 'ticks':
+                after['start_ticks'] += 1
+            elif fault == 'boot':
+                after['boot_id'] = '12345678-1234-1234-1234-123456789abc'
+            elif fault == 'stalled':
+                after['value'] = before['value']
+            elif fault == 'boolean':
+                managed['cycles'][0]['before']['value'] = True
+            elif fault == 'clock':
+                # Still inside its own observation bracket, but before the last guest time.
+                after.update(unix_time=before['unix_time']-1, host_before=before['host_before'],
+                             host_after=before['host_after'])
+            elif fault == 'bracket':
+                after['unix_time'] += 4
+            elif fault == 'reversed':
+                after['host_before'], after['host_after'] = after['host_after'], after['host_before']
+            elif fault == 'infinite':
+                after['host_after'] = float('inf')
+            elif fault == 'gap':
+                before['host_before'] -= 0.5
+            elif fault == 'process':
+                managed['same_ram_process_all_resumes'] = False
+            else:
+                managed['peer_preserved'] = 1
+            values['report_raw'] = json.dumps(report).encode()
+            with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, 'managed'):
+                validate_acceptance(**values, expected_cycles=100)
 
     def test_two_cannot_satisfy_100_and_counts_cannot_disagree(self):
         with self.assertRaises(ValueError):validate_acceptance(**fixture(),expected_cycles=100)

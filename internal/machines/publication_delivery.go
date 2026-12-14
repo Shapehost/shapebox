@@ -161,6 +161,9 @@ func publicationFresh(ctx context.Context, tx *sql.Tx, p SnapshotPublication, ba
 	if source.State != "ready" || source.ManifestSHA256 != p.SourceManifestSHA256 {
 		return ErrConflict
 	}
+	if e = requireSnapshotBacking(ctx, tx, source); e != nil {
+		return e
+	}
 	command, e := loadCommand(ctx, tx, p.NodeID, source.Command.SourceStartOperationID)
 	if e != nil {
 		return e
@@ -178,6 +181,10 @@ func loadPublicationCommand(ctx context.Context, tx *sql.Tx, p SnapshotPublicati
 	if e != nil {
 		return c, e
 	}
+	return decodePublicationCommand(p, raw, hash)
+}
+func decodePublicationCommand(p SnapshotPublication, raw []byte, hash string) (hostruntime.ExportCommand, error) {
+	var c hostruntime.ExportCommand
 	if len(raw) > 65536 || json.Unmarshal(raw, &c) != nil || !c.Valid() || c.SHA256() != hash || c.PublicationID != p.ID || c.OperationID != p.OperationID || c.ProjectID != p.ProjectID || c.NodeID != p.NodeID || c.SnapshotID != p.SnapshotID || c.Source != p.Source || c.SnapshotManifestSHA256 != p.SourceManifestSHA256 || !samePublicationFormat(c.PublicationFormat, p.PublicationFormat) || c.BackendID != p.Backend.ID || c.BackendConfigSHA256 != p.Backend.ConfigSHA256 || c.BackendScope != p.Backend.Scope || c.StagingMiB != p.StagingMiB || c.RemoteMiB != p.RemoteMiB {
 		return hostruntime.ExportCommand{}, ErrConflict
 	}
@@ -290,7 +297,7 @@ func (s *Store) dispatchPublication(ctx context.Context, leaf *x509.Certificate,
 		if e != nil {
 			return z, e
 		}
-		return c, tx.Commit()
+		return confirmedResult(c, tx.Commit())
 	}
 	if !fresh {
 		return z, ErrConflict
@@ -303,7 +310,7 @@ func (s *Store) dispatchPublication(ctx context.Context, leaf *x509.Certificate,
 		if e != nil {
 			return z, e
 		}
-		return c, tx.Commit()
+		return confirmedResult(c, tx.Commit())
 	}
 	c, e := publicationCommand(ctx, tx, p)
 	if e != nil {
@@ -319,7 +326,7 @@ func (s *Store) dispatchPublication(ctx context.Context, leaf *x509.Certificate,
 	if e = publicationTransition(ctx, tx, p.OperationID, "running", 0, raw); e != nil {
 		return z, e
 	}
-	return c, tx.Commit()
+	return confirmedResult(c, tx.Commit())
 }
 func (s *Store) AuthorizePublication(ctx context.Context, leaf *x509.Certificate, id, hash, scope string, backend PublicationBackend) (PublicationAuthorization, error) {
 	var z PublicationAuthorization
@@ -377,7 +384,7 @@ func (s *Store) AuthorizePublication(ctx context.Context, leaf *x509.Certificate
 	if e != nil {
 		return z, e
 	}
-	return PublicationAuthorization{Grant: g}, tx.Commit()
+	return confirmedResult(PublicationAuthorization{Grant: g}, tx.Commit())
 }
 func loadPublicationCompletion(ctx context.Context, tx *sql.Tx, p SnapshotPublication, c hostruntime.ExportCommand, released bool) (PublicationCompletion, error) {
 	var v PublicationCompletion
@@ -389,6 +396,10 @@ func loadPublicationCompletion(ctx context.Context, tx *sql.Tx, p SnapshotPublic
 	if e := tx.QueryRowContext(ctx, `SELECT `+column+` FROM snapshot_publication_dispatch WHERE publication_id=$1`, p.ID).Scan(&raw); e != nil {
 		return v, e
 	}
+	return decodePublicationCompletion(c, raw, released)
+}
+func decodePublicationCompletion(c hostruntime.ExportCommand, raw []byte, released bool) (PublicationCompletion, error) {
+	var v PublicationCompletion
 	if len(raw) > 65536 || json.Unmarshal(raw, &v) != nil || !v.ValidFor(c) || (released && v.State != "released") || (!released && v.State != "verified") {
 		return PublicationCompletion{}, ErrConflict
 	}
@@ -429,7 +440,7 @@ func (s *Store) CompletePublication(ctx context.Context, leaf *x509.Certificate,
 		if e != nil {
 			return z, false, e
 		}
-		return v, true, tx.Commit()
+		return confirmedRelease(v, true, tx.Commit())
 	}
 	if p.State != "pending" || p.DispatchStartedAt == nil {
 		return z, false, ErrConflict
@@ -449,7 +460,7 @@ func (s *Store) CompletePublication(ctx context.Context, leaf *x509.Certificate,
 	if e = publicationTransition(ctx, tx, p.OperationID, "succeeded", 1, completion); e != nil {
 		return z, false, e
 	}
-	return v, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, p.NodeID, "publication.create", p.ProjectID, p.ID, p.OperationID, hash[:]))
+	return confirmedRelease(v, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, p.NodeID, "publication.create", p.ProjectID, p.ID, p.OperationID, hash[:])))
 }
 func (s *Store) CompletePublicationRelease(ctx context.Context, leaf *x509.Certificate, status hostruntime.ExportStatus) (PublicationCompletion, bool, error) {
 	var z PublicationCompletion
@@ -494,7 +505,7 @@ func (s *Store) CompletePublicationRelease(ctx context.Context, leaf *x509.Certi
 		if e != nil {
 			return z, false, e
 		}
-		return v, true, tx.Commit()
+		return confirmedRelease(v, true, tx.Commit())
 	}
 	if p.State != "verified" {
 		return z, false, ErrConflict
@@ -526,5 +537,5 @@ func (s *Store) CompletePublicationRelease(ctx context.Context, leaf *x509.Certi
 	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publications SET state='released' WHERE id=$1`, p.ID); e != nil {
 		return z, false, e
 	}
-	return v, false, tx.Commit()
+	return confirmedRelease(v, false, tx.Commit())
 }

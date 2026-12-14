@@ -106,7 +106,7 @@ func (s *Store) RetirePublicationJournal(ctx context.Context, leaf *x509.Certifi
 		}
 		old.ReceiptSHA256 = hex.EncodeToString(oldReceipt)
 		old.RetiredAt = old.RetiredAt.UTC()
-		return old, true, tx.Commit()
+		return confirmedRelease(old, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return z, false, e
@@ -140,7 +140,7 @@ func (s *Store) RetirePublicationJournal(ctx context.Context, leaf *x509.Certifi
 		return z, false, e
 	}
 	v.RetiredAt = v.RetiredAt.UTC()
-	return v, false, tx.Commit()
+	return confirmedRelease(v, false, tx.Commit())
 }
 
 // PublicationCancellationRefusalReasons is the closed set of typed reasons a
@@ -220,7 +220,7 @@ func (s *Store) RefusePublicationCancellation(ctx context.Context, leaf *x509.Ce
 		return z, e
 	}
 	v.FirstRefusedAt, v.LastRefusedAt = v.FirstRefusedAt.UTC(), v.LastRefusedAt.UTC()
-	return v, tx.Commit()
+	return confirmedResult(v, tx.Commit())
 }
 
 // publicationCancellationRefusal returns the current refusal: the publication

@@ -31,18 +31,22 @@ type Driver struct {
 	// Evidence stores a sanitized artifact (screenshots); nil discards them.
 	Evidence func(name string, data []byte) error
 
-	r          *Report
-	start      time.Time
-	source     machines.Machine
-	binding    androidops.Binding
-	display    string
-	expected   ProbeScreen
-	operations []string
-	checkpoint string
-	cycle      int
-	admitted   time.Time
-	forkID     string
-	snapshotID string
+	r                      *Report
+	start                  time.Time
+	source                 machines.Machine
+	binding                androidops.Binding
+	display                string
+	expected               ProbeScreen
+	operations             []string
+	checkpoint             hostruntime.CheckpointPin
+	cycle                  int
+	admitted               time.Time
+	forkAdmission          machines.Machine
+	forkUnverified         bool
+	snapshotManifestSHA256 string
+	snapshotID             string
+	snapshotCommandSHA256  string
+	snapshotUnverified     bool
 	// written holds the durable generation each M6-04 app wrote.
 	written map[string]int
 }
@@ -216,6 +220,9 @@ func (d *Driver) awaitReady(ctx context.Context, phase, id string, since time.Ti
 		if m, e = d.API.Machine(ctx, id); e != nil {
 			return false, "", e
 		}
+		if phase == "fork" && !sameFork(d.forkAdmission, m) {
+			return false, "", errors.New("fork inventory identity changed")
+		}
 		d.trackMachine(m)
 		if slices.Contains(terminalMachine, m.ObservedState) {
 			return false, m.ObservedState, errors.New("machine reached terminal state " + m.ObservedState)
@@ -264,12 +271,16 @@ func refusedOutcome(o AndroidOutcome, e error) bool {
 	return e == nil && o.Refused && o.Result == nil
 }
 
+func readyDisplay(res *androidops.Result, orientation string) bool {
+	return res != nil && res.Display != nil && res.Display.Valid() && res.Display.Ready && res.Display.Orientation == orientation
+}
+
 func (d *Driver) describe(ctx context.Context, id string) (*androidops.Result, error) {
 	res, _, e := d.android(ctx, id, AndroidRequest{Action: "describe"})
 	if e != nil {
 		return nil, e
 	}
-	if res.Display == nil || !res.Display.Ready || res.Display.Width != 720 || res.Display.Height != 1280 {
+	if !readyDisplay(res, "portrait") {
 		return res, errors.New("describe display is not a ready 720x1280 portrait display")
 	}
 	return res, nil
@@ -304,6 +315,7 @@ func (d *Driver) waitScreen(ctx context.Context, v Viewer, want func(ProbeScreen
 		}
 		located, le := LocateProbe(f)
 		if le != nil {
+			previous = ""
 			return false, le.Error(), nil
 		}
 		// Require two consecutive identical observations so a pressed or
@@ -641,7 +653,7 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	d.check("M6-02.text_no_focus_refused", "typed text", "text with no focused editable field is definitely refused (not delivered, not unknown)", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	initial := d.display
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "landscape", DisplayEpoch: initial})
-	if !d.check("M6-02.orientation_landscape", "signed orientation", "ready 1280x720 landscape with a new display epoch", e == nil && res != nil && res.Display != nil && res.Display.Width == 1280 && res.Display.Height == 720 && res.Display.Epoch != initial, errText(e, displayText(res))) {
+	if !d.check("M6-02.orientation_landscape", "signed orientation", "ready 1280x720 landscape with a new display epoch", e == nil && readyDisplay(res, "landscape") && res.Display.Epoch != initial, errText(e, displayText(res))) {
 		return errStop
 	}
 	landscape := res.Display.Epoch
@@ -651,7 +663,8 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	o, e = d.API.Android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: initial})
 	d.check("M6-02.orientation_stale_epoch_refused", "signed orientation", "rotation with a stale display epoch is definitely refused", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: landscape})
-	if !d.check("M6-02.orientation_portrait", "signed orientation", "ready 720x1280 portrait with a new display epoch", e == nil && res != nil && res.Display != nil && res.Display.Width == 720 && res.Display.Height == 1280 && res.Display.Epoch != landscape, errText(e, displayText(res))) {
+	// Returning to the original geometry must not revive its stale display epoch.
+	if !d.check("M6-02.orientation_portrait", "signed orientation", "ready 720x1280 portrait with an epoch distinct from both previous displays", e == nil && readyDisplay(res, "portrait") && res.Display.Epoch != landscape && res.Display.Epoch != initial, errText(e, displayText(res))) {
 		return errStop
 	}
 	d.display = res.Display.Epoch
@@ -695,6 +708,9 @@ func (d *Driver) privilege(ctx context.Context, m machines.Machine, id string) b
 		return d.fail(id, "privilege boundary", e)
 	}
 	bad := PrivilegeVerdict(x)
+	if x.GuestContainerID != d.binding.ContainerID {
+		bad = append(bad, "privilege observation names a different Android container")
+	}
 	return d.check(id, "privilege boundary", "VMM jailed as per-VM UID/GID with seccomp 2 and no capabilities, alone in its helper cgroup, no NIC; no host container runtime or host process for the Android container; guest reports the privileged container", len(bad) == 0, strings.Join(bad, "; "))
 }
 
@@ -744,6 +760,8 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 	sourceIdentity, e := d.Observer.Identity(ctx, refOf(d.source))
 	if e != nil {
 		d.fail("M6-03.source_identity", "fork identifiers", e)
+	} else if sourceIdentity.ContainerID != d.binding.ContainerID {
+		d.fail("M6-03.source_identity", "fork identifiers", errors.New("source observation names another container"))
 	}
 	if e = d.API.Lifecycle(ctx, d.name("stop-1"), "stop", d.source.ID); e != nil {
 		d.fail("M6-01.stop", "clean stop", e)
@@ -755,9 +773,13 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 	}
 	d.source = m
 	d.fork(ctx, sourceIdentity)
+	// Do not consume a second runtime or extra disk while cleanup is pending.
+	if d.snapshotUnverified || d.forkUnverified || d.forkAdmission.ID != "" || d.snapshotID != "" {
+		return errStop
+	}
 	started := d.Now()
-	if e = d.API.Lifecycle(ctx, d.name("start-1"), "start", d.source.ID); e != nil {
-		d.fail("M6-01.start", "cold restart", e)
+	e = d.API.Lifecycle(ctx, d.name("start-1"), "start", d.source.ID)
+	if !d.check("M6-01.start", "cold restart", "source start admitted after fork and snapshot cleanup", e == nil, errText(e, "admitted")) {
 		return errStop
 	}
 	m, r, t, e := d.awaitReady(ctx, "cold_restart", d.source.ID, started)
@@ -796,26 +818,54 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 	if !d.establishState(ctx, v, "M0-10.cold") {
 		return errStop
 	}
-	// Fork findings are recorded; only resources left behind block the cycles,
-	// which need the capacity the fork held.
-	if d.forkID != "" || d.snapshotID != "" {
-		return errStop
-	}
 	return nil
+}
+
+// Pin the capture before polling. The source can restart before teardown,
+// so later reads must match the admitted command, not the new assignment.
+func (d *Driver) snapshotMatches(s machines.Snapshot) bool {
+	if d.snapshotManifestSHA256 != "" && (s.Manifest == nil || !s.Manifest.Valid() ||
+		s.ManifestSHA256 != d.snapshotManifestSHA256 || s.Manifest.SHA256() != d.snapshotManifestSHA256) {
+		return false
+	}
+	c := s.Command
+	return c.Valid() && c.Action == "create" && s.ID == d.snapshotID && c.SnapshotID == s.ID &&
+		s.SourceMachineID == d.source.ID && c.SourceMachineID == s.SourceMachineID &&
+		s.ProjectID == d.Config.Project && c.ProjectID == s.ProjectID &&
+		s.NodeID == c.SourceNodeID && s.CreateOperationID == c.OperationID &&
+		s.TemplateID == d.source.TemplateID && s.TemplateID == d.Config.TemplateID && c.SHA256() == d.snapshotCommandSHA256
 }
 
 func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 	snap, e := d.API.CreateSnapshot(ctx, d.name("snapshot"), d.source.ID)
 	if e != nil {
+		d.snapshotUnverified = true
 		d.fail("M6-03.snapshot", "snapshot", e)
 		return
 	}
+	c := snap.Command
+	d.snapshotID, d.snapshotCommandSHA256 = snap.ID, c.SHA256()
+	m := d.source
+	if !d.snapshotMatches(snap) || c.SourceNodeID != m.NodeID || c.SourceNodeGenerationSHA256 != m.NodeGenerationSHA256 ||
+		c.SourceGeneration != m.Generation || c.SourceAssignmentID != m.AssignmentID || c.SourceAssignmentEpoch != m.AssignmentEpoch ||
+		c.SourceStartOperationID != m.CurrentOperationID || c.StopOperationID != m.LifecycleOperationID ||
+		c.DiskOwnerOperationID != m.OperationID || m.OperationID != m.CurrentOperationID {
+		d.snapshotID = ""
+		d.snapshotUnverified = true
+		d.fail("M6-03.snapshot", "snapshot", errors.New("capture does not match stopped machine"))
+		return
+	}
 	d.r.Identity["snapshot_id"] = snap.ID
-	d.snapshotID = snap.ID
 	_, e = d.wait(ctx, d.Config.LifecycleTimeout, func() (bool, string, error) {
 		s, e := d.API.Snapshot(ctx, snap.ID)
 		if e != nil {
 			return false, "", e
+		}
+		if !d.snapshotMatches(s) {
+			return false, "", errors.New("snapshot does not match admitted capture")
+		}
+		if s.State == "ready" && (s.Manifest == nil || !s.Manifest.Valid() || s.Manifest.SHA256() != s.ManifestSHA256 || s.Manifest.Command.SHA256() != d.snapshotCommandSHA256) {
+			return false, "", errors.New("snapshot disk manifest does not match capture")
 		}
 		if s.State == "deleted" || s.State == "deleting" {
 			return false, s.State, errors.New("snapshot " + s.State)
@@ -827,22 +877,26 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		d.deleteSnapshot(ctx, snap.ID, "snapshot-delete", "M6-03.snapshot_delete")
 		return
 	}
+	d.snapshotManifestSHA256 = snap.ManifestSHA256
 	admitted := d.Now()
 	f, e := d.API.RestoreSnapshot(ctx, d.name("restore"), snap.ID)
+	if e == nil {
+		e = d.verifyFork(ctx, f, snap)
+	}
 	if e != nil {
+		d.forkUnverified = true
 		d.fail("M6-03.restore", "fork", e)
-		d.deleteSnapshot(ctx, snap.ID, "snapshot-delete", "M6-03.snapshot_delete")
 		return
 	}
 	d.trackMachine(f.Machine)
-	d.forkID = f.Machine.ID
+	d.forkAdmission = f.Machine
 	d.r.Identity["fork_machine_id"] = f.Machine.ID
 	d.check("M6-03.fork_disclosure", "fork disclosure", "restore response carries the fixed Android fork disclosure", f.Disclosure != nil && reflect.DeepEqual(*f.Disclosure, androidruntime.AndroidForkDisclosure()), fmt.Sprintf("%v", f.Disclosure != nil))
 	fm, r, _, e := d.awaitReady(ctx, "fork", f.Machine.ID, admitted)
 	if d.check("M6-03.fork_readiness", "fork", "fork reaches staged readiness 'ready'", e == nil && r.Stage == "ready", errText(e, "stage "+r.Stage)) {
 		d.r.sample("fork_restore_running", d.Now().Sub(admitted).Seconds())
 		res, e := d.describe(ctx, fm.ID)
-		if d.check("M6-03.fork_describe", "fork", "typed describe on the fork", e == nil, errText(e, "")) {
+		if d.check("M6-03.fork_describe", "fork", "typed describe matches the observed fork boot and container", e == nil && res.Binding.GuestBootID == r.GuestBootID && res.Binding.ContainerID == r.ContainerID, errText(e, "stage "+r.Stage)) {
 			saved := d.binding
 			d.binding = res.Binding
 			d.packagePresent(ctx, fm.ID, "M6-03.fork_app_copied", "fork app persistence")
@@ -856,10 +910,15 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		fi, e := d.Observer.Identity(ctx, refOf(fm))
 		if e != nil {
 			d.fail("M6-03.fork_identity", "fork identifiers", e)
+		} else if fi.ContainerID != r.ContainerID {
+			d.fail("M6-03.fork_identity", "fork identifiers", errors.New("fork observation names another container"))
 		} else {
-			// SSH host keys are compared only when the image has them.
-			ssh := fi.SSHHostKeys != sourceIdentity.SSHHostKeys || (fi.SSHHostKeys == "" && sourceIdentity.SSHHostKeys == "")
-			d.check("M6-03.platform_identity_reset", "fork identifiers", "OS machine-id and hostname (and SSH host keys, when present) differ from the source", fi.OSMachineID != "" && fi.OSMachineID != sourceIdentity.OSMachineID && fi.Hostname != sourceIdentity.Hostname && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", fi.OSMachineID != sourceIdentity.OSMachineID, fi.Hostname != sourceIdentity.Hostname, fi.SSHHostKeys != ""))
+			// A missing identifier on either side cannot prove regeneration.
+			machineReset := sourceIdentity.OSMachineID != "" && fi.OSMachineID != "" && fi.OSMachineID != sourceIdentity.OSMachineID
+			hostReset := sourceIdentity.Hostname != "" && fi.Hostname != "" && fi.Hostname != sourceIdentity.Hostname
+			ssh := (fi.SSHHostKeys == "" && sourceIdentity.SSHHostKeys == "") ||
+				(fi.SSHHostKeys != "" && sourceIdentity.SSHHostKeys != "" && fi.SSHHostKeys != sourceIdentity.SSHHostKeys)
+			d.check("M6-03.platform_identity_reset", "fork identifiers", "OS machine-id and hostname (and SSH host keys, when present) differ from the source", machineReset && hostReset && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", machineReset, hostReset, fi.SSHHostKeys != ""))
 			// ADB keys may be absent on both sides; the observation says so
 			// rather than reporting absent keys as copied.
 			d.check("M6-03.android_identifiers_copied", "fork identifiers", "ANDROID_ID copied as disclosed; ADB keys equal (copied, or absent on both)", fi.AndroidID != "" && fi.AndroidID == sourceIdentity.AndroidID && fi.ADBKeys == sourceIdentity.ADBKeys, fmt.Sprintf("android_id_copied=%t adb_keys_equal=%t adb_keys_present=%t", fi.AndroidID == sourceIdentity.AndroidID, fi.ADBKeys == sourceIdentity.ADBKeys, fi.ADBKeys != ""))
@@ -869,15 +928,55 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 	d.deleteSnapshot(ctx, snap.ID, "snapshot-delete", "M6-03.snapshot_delete")
 }
 
+// Inventory independently associates the restore operation with a machine.
+// A response naming another machine must never become a deletion target.
+func (d *Driver) verifyFork(ctx context.Context, f ForkResult, snap machines.Snapshot) error {
+	m, op := f.Machine, f.Operation
+	if m.ID == "" || m.ID == d.source.ID || m.ProjectID != snap.ProjectID || m.TemplateID != snap.TemplateID ||
+		m.NodeID != snap.NodeID || m.NodeGenerationSHA256 == "" || m.AssignmentID == "" || m.AssignmentID == d.source.AssignmentID ||
+		m.Generation != 1 || m.AssignmentEpoch != 1 || m.OperationID == "" || m.OperationID == d.source.OperationID ||
+		m.CurrentOperationID != m.OperationID || op.ID != m.OperationID || op.ProjectID != m.ProjectID ||
+		op.Action != "machine.restore" || op.DesiredState.Target != snap.ID {
+		return errors.New("restore does not match the admitted snapshot")
+	}
+	current, err := d.API.Machine(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	if !sameFork(m, current) {
+		return errors.New("restore does not match machine inventory")
+	}
+	return nil
+}
+
+func sameFork(m, current machines.Machine) bool {
+	return current.ID == m.ID && current.ProjectID == m.ProjectID && current.TemplateID == m.TemplateID &&
+		current.NodeID == m.NodeID && current.NodeGenerationSHA256 == m.NodeGenerationSHA256 &&
+		current.Generation == m.Generation && current.AssignmentID == m.AssignmentID && current.AssignmentEpoch == m.AssignmentEpoch &&
+		current.OperationID == m.OperationID && current.CurrentOperationID == m.CurrentOperationID
+}
+
 func (d *Driver) deleteFork(ctx context.Context, label, check string) {
-	id := d.forkID
+	id := d.forkAdmission.ID
+	current, err := d.API.Machine(ctx, id)
+	if err != nil || !sameFork(d.forkAdmission, current) {
+		d.fail(check, "fork cleanup", errors.New("cannot verify original fork in inventory"))
+		return
+	}
+	if current.ObservedState == "deleted" && current.DesiredState == "deleted" {
+		d.forkAdmission = machines.Machine{}
+		return
+	}
 	if e := d.API.Lifecycle(ctx, d.name(label), "delete", id); e != nil {
 		d.fail(check, "fork cleanup", e)
 		return
 	}
-	_, e := d.waitMachine(ctx, id, "deleted", d.Config.LifecycleTimeout)
+	deleted, e := d.waitMachine(ctx, id, "deleted", d.Config.LifecycleTimeout)
+	if e == nil && (!sameFork(d.forkAdmission, deleted) || deleted.DesiredState != "deleted") {
+		e = errors.New("deleted machine does not match the fork")
+	}
 	if d.check(check, "fork cleanup", "fork machine deleted", e == nil, errText(e, "deleted")) {
-		d.forkID = ""
+		d.forkAdmission = machines.Machine{}
 	}
 }
 
@@ -891,6 +990,9 @@ func (d *Driver) deleteSnapshot(ctx context.Context, id, label, check string) {
 		if e != nil {
 			return false, "", e
 		}
+		if !d.snapshotMatches(s) {
+			return false, "", errors.New("snapshot cleanup does not match capture")
+		}
 		return s.State == "deleted", s.State, nil
 	})
 	if d.check(check, "snapshot cleanup", "snapshot deleted", e == nil, errText(e, "deleted")) {
@@ -900,24 +1002,23 @@ func (d *Driver) deleteSnapshot(ctx context.Context, id, label, check string) {
 
 func (d *Driver) stepCycles(ctx context.Context) error {
 	defer func() { d.cycle = 0 }()
-	previous := ""
 	for i := 1; i <= d.Config.Cycles; i++ {
 		d.cycle = i
 		mark := len(d.r.Failures)
 		c := Cycle{Cycle: i}
-		e := d.runCycle(ctx, &c, previous)
+		e := d.runCycle(ctx, &c)
 		c.Failures = append([]string(nil), d.r.Failures[mark:]...)
 		c.Passed = e == nil && len(c.Failures) == 0
 		d.r.Cycles = append(d.r.Cycles, c)
 		if !c.Passed {
 			return errStop
 		}
-		previous = c.CheckpointID
 	}
 	return nil
 }
 
-func (d *Driver) runCycle(ctx context.Context, c *Cycle, previous string) error {
+func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
+	previous := d.checkpoint
 	before := d.binding
 	t := d.Now()
 	cp, e := d.API.CheckpointAction(ctx, d.name(fmt.Sprintf("suspend-%d", c.Cycle)), "suspend", d.source.ID)
@@ -925,14 +1026,18 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle, previous string) error 
 		d.fail("M0-10.suspend", "checkpoint", e)
 		return errStop
 	}
-	c.CheckpointID, d.checkpoint = cp.ID, cp.ID
+	admitted := cp
+	c.CheckpointID = cp.ID
+	d.checkpoint = hostruntime.CheckpointPin{CheckpointID: cp.ID}
+	var suspended machines.Machine
 	cp, e = d.waitCheckpoint(ctx, cp.ID, "suspended")
 	if e == nil {
-		_, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout)
+		suspended, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout)
 	}
-	if !d.check("M0-10.suspend", "checkpoint", "checkpoint and machine suspended with a suspend receipt", e == nil && cp.SuspendReceipt != nil, errText(e, cp.State)) {
+	if !d.check("M0-10.suspend", "checkpoint", "checkpoint and machine suspended with a matching source-exit receipt", e == nil && cp.ID != previous.CheckpointID && d.suspendedCheckpoint(admitted, cp, suspended), errText(e, cp.State)) {
 		return errStop
 	}
+	d.checkpoint.ManifestSHA256 = cp.SuspendReceipt.Manifest.SHA256()
 	c.SuspendSeconds = d.Now().Sub(t).Seconds()
 	d.r.sample("checkpoint_suspend", c.SuspendSeconds)
 	if e = d.Sleep(ctx, d.Config.SuspendDwell); e != nil {
@@ -943,22 +1048,24 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle, previous string) error 
 		d.fail("M0-10.resume", "restore", e)
 		return errStop
 	}
-	cp, e = d.waitCheckpoint(ctx, cp.ID, "running")
+	admitted = cp
+	cp, e = d.waitCheckpoint(ctx, c.CheckpointID, "running")
 	var m machines.Machine
 	if e == nil {
 		m, e = d.waitMachine(ctx, d.source.ID, "running", d.Config.CheckpointTimeout)
 	}
 	// The resume must restore this cycle's checkpoint, not another one.
-	warm := cp.ID == c.CheckpointID && cp.ResumeCommand != nil && cp.ResumeCommand.Version == 5 && cp.ResumeCommand.Action == "machine.resume"
-	if !d.check("M0-10.resume", "restore", "warm RAM resume (command v5 machine.resume) of this cycle's checkpoint reaches running", e == nil && warm, errText(e, fmt.Sprintf("%s warm=%t", cp.State, warm))) {
+	warm := d.resumedCheckpoint(admitted, cp, m)
+	if !d.check("M0-10.resume", "restore", "warm RAM resume (command v5 machine.resume) of this cycle's manifest reaches running with a matching runtime receipt", e == nil && warm, errText(e, fmt.Sprintf("%s warm=%t", cp.State, warm))) {
 		return errStop
 	}
 	d.source = m
+	c.ResumeOperationID = m.CurrentOperationID
 	c.ResumeSeconds = d.Now().Sub(t).Seconds()
 	d.r.sample("checkpoint_resume", c.ResumeSeconds)
 	verify := d.Now()
 	r, e := d.Observer.Readiness(ctx, refOf(m))
-	d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot", e == nil && r.Stage == "ready" && r.GuestBootID == before.GuestBootID, errText(e, r.Stage+" "+r.GuestBootID))
+	d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot and container", e == nil && r.Stage == "ready" && r.MachineID == m.ID && r.GuestBootID == before.GuestBootID && r.ContainerID == before.ContainerID, errText(e, r.Stage+" "+r.GuestBootID))
 	res, e := d.describe(ctx, d.source.ID)
 	if !d.check("M0-10.same_incarnation", "RAM restore", "same guest boot, container and container epoch after resume", e == nil && res.Binding.GuestBootID == before.GuestBootID && res.Binding.ContainerID == before.ContainerID && res.Binding.ContainerEpoch == before.ContainerEpoch, errText(e, func() string {
 		if res == nil {
@@ -972,12 +1079,15 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle, previous string) error 
 	d.exposure(ctx, m, "M0-10.adb_loopback_only")
 	if s, e := d.Observer.Clock(ctx, refOf(m)); e != nil {
 		d.fail("M0-10.clock", "clock", e)
+	} else if !s.validFor(m.ID) {
+		d.fail("M0-10.clock", "clock", errors.New("invalid resume clock sample"))
 	} else {
 		guest := s.GuestUnixS * 1000
 		tol := d.Config.ClockTolerance.Milliseconds()
-		skew := guest - (s.HostBeforeUnixM+s.HostAfterUnixM)/2
+		midpoint := s.HostBeforeUnixM + (s.HostAfterUnixM-s.HostBeforeUnixM)/2
+		skew := guest - midpoint
 		c.ClockSkewMS = &skew
-		d.check("M0-10.clock", "clock", fmt.Sprintf("guest realtime within %dms of host after resume", tol), guest >= s.HostBeforeUnixM-tol && guest <= s.HostAfterUnixM+tol, fmt.Sprintf("skew %dms", skew))
+		d.check("M0-10.clock", "clock", fmt.Sprintf("guest realtime within %dms of host after resume", tol), s.HostBeforeUnixM-guest <= tol && guest-s.HostAfterUnixM <= tol, fmt.Sprintf("skew %dms", skew))
 	}
 	v, _, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M0-10.display", "display")
 	if !ok {
@@ -999,19 +1109,20 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle, previous string) error 
 	if e = v.Swipe(ctx, x1, mid, x2, mid); e == nil {
 		got, _, e = d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == next })
 	}
-	if !d.check("M0-10.input_after_resume", "input", "swipe after resume turns the area '"+next+"'", e == nil, errText(e, got.Swipe)) {
+	// Never carry an accidental tap forward as the next cycle's baseline.
+	if !d.check("M0-10.input_after_resume", "input", "swipe after resume turns the area '"+next+"' without changing the tap count", e == nil && got.ButtonSHA256 == want.ButtonSHA256, errText(e, "swipe "+got.Swipe+" button "+got.ButtonSHA256)) {
 		return errStop
 	}
 	d.expected = got
 	c.VerifySeconds = d.Now().Sub(verify).Seconds()
-	if previous != "" {
+	if previous.CheckpointID != "" {
 		t = d.Now()
-		if _, e = d.API.Collect(ctx, d.name(fmt.Sprintf("collect-%d", c.Cycle)), previous); e != nil {
+		if admitted, e = d.API.Collect(ctx, d.name(fmt.Sprintf("collect-%d", c.Cycle)), previous.CheckpointID); e != nil {
 			d.fail("M0-10.collect", "checkpoint collection", e)
 			return errStop
 		}
-		old, e := d.waitCheckpoint(ctx, previous, "retired")
-		ok := e == nil && old.CollectReceipt != nil && old.CollectReceipt.ArtifactsRemoved && old.CollectReceipt.BackingRemoved
+		old, e := d.waitCheckpoint(ctx, previous.CheckpointID, "retired")
+		ok := e == nil && d.collectedCheckpoint(admitted, old, previous)
 		if !d.check("M0-10.collect", "checkpoint collection", "previous checkpoint retired with artifacts and backing removed", ok, errText(e, old.State)) {
 			return errStop
 		}
@@ -1027,13 +1138,19 @@ func (d *Driver) teardown(ctx context.Context) {
 	mark := len(d.r.Failures)
 	d.r.Teardown["attempted"] = true
 	// An interrupted fork step leaves its fork or snapshot for teardown.
-	if d.forkID != "" {
-		if f, e := d.API.Machine(ctx, d.forkID); e != nil || f.ObservedState != "deleted" {
-			d.deleteFork(ctx, "teardown-fork-delete", "teardown.fork_delete")
-		}
+	if d.forkUnverified {
+		d.fail("teardown.fork_delete", "fork cleanup", errors.New("unverified restore requires reconciliation"))
 	}
-	if d.snapshotID != "" {
-		if s, e := d.API.Snapshot(ctx, d.snapshotID); e != nil || s.State != "deleted" {
+	if d.forkAdmission.ID != "" {
+		d.deleteFork(ctx, "teardown-fork-delete", "teardown.fork_delete")
+	}
+	if d.snapshotUnverified {
+		d.fail("teardown.snapshot_delete", "snapshot cleanup", errors.New("unverified capture requires reconciliation"))
+	}
+	if d.snapshotID != "" && !d.forkUnverified {
+		if s, e := d.API.Snapshot(ctx, d.snapshotID); e != nil || !d.snapshotMatches(s) {
+			d.fail("teardown.snapshot_delete", "snapshot cleanup", errors.New("snapshot identity changed"))
+		} else if s.State != "deleted" {
 			d.deleteSnapshot(ctx, d.snapshotID, "teardown-snapshot-delete", "teardown.snapshot_delete")
 		}
 	}
@@ -1041,19 +1158,27 @@ func (d *Driver) teardown(ctx context.Context) {
 	if e != nil {
 		d.fail("teardown.read", "teardown", e)
 	}
-	if e == nil && m.ObservedState != "deleted" {
+	if e == nil && m.ObservedState == "deleted" && d.checkpoint.CheckpointID != "" {
+		// Deletion may have completed elsewhere. Inspect the retained receipt
+		// without issuing another stop or delete.
+		cp, err := d.API.Checkpoint(ctx, d.checkpoint.CheckpointID)
+		ok := err == nil && m.DesiredState == "deleted" && m.ID == d.source.ID && m.ProjectID == d.Config.Project && m.NodeID == d.source.NodeID && d.cleanedCheckpoint(cp, m.LifecycleOperationID)
+		d.check("teardown.checkpoint_delete", "teardown", "existing deletion has a matching checkpoint cleanup receipt", ok, errText(err, cp.State))
+	} else if e == nil && m.ObservedState != "deleted" {
 		if m.ObservedState == "running" || m.DesiredState == "running" {
 			if e = d.API.Lifecycle(ctx, d.name("teardown-stop"), "stop", m.ID); e == nil {
 				m, e = d.waitMachine(ctx, m.ID, "stopped", d.Config.LifecycleTimeout)
 			}
 			d.check("teardown.stop", "teardown", "machine stopped", e == nil, errText(e, m.ObservedState))
 		}
-		if e == nil && d.checkpoint != "" {
-			if _, e = d.API.CheckpointAction(ctx, d.name("teardown-checkpoint-delete"), "checkpoint-delete", m.ID); e == nil {
+		if e == nil && d.checkpoint.CheckpointID != "" {
+			var admitted machines.CheckpointOperation
+			if admitted, e = d.API.CheckpointAction(ctx, d.name("teardown-checkpoint-delete"), "checkpoint-delete", m.ID); e == nil {
 				var c machines.CheckpointOperation
-				c, e = d.waitCheckpoint(ctx, d.checkpoint, "retired")
-				if e == nil && (c.CleanupReceipt == nil || !c.CleanupReceipt.ArtifactsRemoved) {
-					e = errors.New("checkpoint cleanup lacks artifact removal proof")
+				c, e = d.waitCheckpoint(ctx, d.checkpoint.CheckpointID, "retired")
+				if e == nil && (!d.ownsCheckpoint(admitted, d.checkpoint.CheckpointID) || admitted.CleanupCommand == nil ||
+					!d.cleanedCheckpoint(c, admitted.CleanupCommand.OperationID) || admitted.CleanupCommand.SHA256() != c.CleanupCommand.SHA256()) {
+					e = errors.New("checkpoint cleanup lacks removal proof matching the original suspend manifest")
 				}
 			}
 			d.check("teardown.checkpoint_delete", "teardown", "retained checkpoint retired with artifacts removed", e == nil, errText(e, "retired"))
@@ -1066,11 +1191,11 @@ func (d *Driver) teardown(ctx context.Context) {
 			d.check("teardown.deleted", "teardown", "machine observed deleted", e == nil, errText(e, "deleted"))
 		}
 	}
-	leaks, e := d.Observer.Leaks(ctx, d.operations)
+	leaks, e := d.Observer.Leaks(ctx, slices.Clone(d.operations))
 	if e != nil {
 		d.fail("teardown.leaks", "leak check", e)
 	} else {
-		d.check("teardown.leaks", "leak check", "no live process, work path, cgroup, namespace or host ADB listener for any run operation", leaks.Empty(), fmt.Sprintf("%+v", leaks))
+		d.check("teardown.leaks", "leak check", "no live process, work path, cgroup, namespace or host ADB listener for any run operation", leaks.matches(d.operations) && leaks.Empty(), fmt.Sprintf("%+v", leaks))
 	}
 	d.r.Teardown["operations"] = d.operations
 	d.r.Teardown["passed"] = len(d.r.Failures) == mark

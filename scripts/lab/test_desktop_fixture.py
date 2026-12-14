@@ -46,8 +46,8 @@ class DesktopFixtureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'loopback'):fixture.browser_hold(Path(temporary),'https://public.example:443','private','a'*32,'b'*32,'initial',{},time.monotonic()+1)
     def test_desktop_mode_only_reaches_fixed_host_guard(self):
         import service_split_smoke as harness
-        with mock.patch('sys.argv',['fixture','--desktop-candidate','/candidate','--runtime-install-policy']),mock.patch.object(harness.os,'geteuid',return_value=1):
-            with self.assertRaisesRegex(RuntimeError,'Wrong host or user'):harness.main()
+        with mock.patch('sys.argv',['fixture','--desktop-candidate','/candidate','--runtime-install-policy']),mock.patch.object(harness.os,'geteuid',return_value=1),mock.patch('lab_identity.Path.read_text',return_value='not-the-lab-uuid'):
+            with self.assertRaisesRegex(RuntimeError,'exact pinned isolated lab hostname/SMBIOS UUID'):harness.main()
 
 class DesktopRelayTests(unittest.TestCase):
     def test_single_relay_spans_both_phases_and_closes_on_failure(self):

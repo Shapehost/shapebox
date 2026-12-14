@@ -436,6 +436,7 @@ func TestRebootDeletedOwnerClosureProgress(t *testing.T) {
 // retired from a fresh registration.
 func TestRebootDeletedOwnerCollectionReleasesNothing(t *testing.T) {
 	f := newRebootDeletedCP(t, true, nil)
+	addStorageOnlyViewer(t, f.rebootCollectionCP)
 	s, ctx, cert := f.s, f.ctx, f.cert
 	f.input = f.reg(t, strings.Repeat("b", 32), f.graph)
 	f.register(t, f.input)
@@ -462,6 +463,8 @@ func TestRebootDeletedOwnerCollectionReleasesNothing(t *testing.T) {
 	if e != nil {
 		t.Fatal("deleted collection admission", e)
 	}
+	checkStatus := storageOnlyStatusCheck(t, f.rebootCollectionCP, f.machine, f.peer.MachineID, f.deletion.OperationID, command.OperationID)
+	checkStatus("running")
 	if command.Version != 2 || command.DeletedOwner == nil || *command.DeletedOwner != f.binding() || command.CleanedOwner != nil || command.RetirementOperationID != "" || command.Reservations.MachineDiskMiB != 0 || len(command.Reservations.Checkpoints) != 0 || len(command.Reservations.ResumeCopies) != 0 || len(command.SelectedOwnerIDs) != 1 || command.SelectedOwnerIDs[0] != f.owner.OwnerOperationID || len(command.SelectedOperationIDs) != 2 {
 		t.Fatal("deleted collection does not bind the completed deletion alone", command)
 	}
@@ -523,9 +526,11 @@ func TestRebootDeletedOwnerCollectionReleasesNothing(t *testing.T) {
 		t.Fatal("completion accepted for a machine no longer deleted", e)
 	}
 	f.tamper(t, `UPDATE machines SET desired_state='deleted' WHERE id='`+machine+`'`)
+	checkStatus("running")
 	if e = s.CompleteRebootCollection(ctx, cert, command.OperationID, receipt); e != nil {
 		t.Fatal("deleted collection completion", e)
 	}
+	checkStatus("succeeded")
 	if e = s.CompleteRebootCollection(ctx, cert, command.OperationID, receipt); e != nil {
 		t.Fatal("exact replay", e)
 	}
@@ -534,6 +539,7 @@ func TestRebootDeletedOwnerCollectionReleasesNothing(t *testing.T) {
 	if e = s.CompleteRebootCollection(ctx, cert, command.OperationID, later); !errors.Is(e, ErrConflict) {
 		t.Fatal("second receipt accepted", e)
 	}
+	checkStatus("succeeded")
 	if after := projectUsage(t, f.rebootCollectionCP); after != before {
 		t.Fatal("deleted collection changed accounting", before, after)
 	}

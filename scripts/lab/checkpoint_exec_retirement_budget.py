@@ -47,9 +47,11 @@ def read_state(owner,uid):
         for entry in entries:
             names.append(entry.name)
             if len(names)>2 or entry.is_symlink():raise RuntimeError('Unsafe retirement state inventory')
-    if set(names)-{'state.json','state.pending.json'} or not names:
-        raise RuntimeError('Missing or foreign retirement state')
-    if 'state.pending.json' in names:return 'pending'
+    if set(names)-{'state.json','state.pending.json'}:
+        raise RuntimeError('Foreign retirement state')
+    # The first publication creates and syncs the directory before writing
+    # state.pending.json. An empty directory still requires a completed proof.
+    if not names or 'state.pending.json' in names:return 'pending'
     fd=os.open(directory/'state.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     try:
         meta=os.fstat(fd)
@@ -89,22 +91,31 @@ def owner_snapshot(owner,*,uid=0,deadline=None):
     owner=Path(owner)
     for path in (owner.parent,owner):protected_directory(path,uid)
     deadline=time.monotonic()+5 if deadline is None else deadline
+    seen_directory = False
     while True:
         first=read_state(owner,uid)
+        if first is None and seen_directory:
+            raise RuntimeError('Missing retirement state after publication began')
+        seen_directory = first is not None
         if first!='pending':
             failure=None
             try:live=count_intents(owner/'guest-exec',uid=uid)
             except (RuntimeError,OSError) as error:
                 failure=error # Retry only with a changed/pending retirement proof.
             second=read_state(owner,uid)
+            if second is None and seen_directory:
+                raise RuntimeError('Missing retirement state during inventory')
+            seen_directory = second is not None
             if first==second and second!='pending':
                 if failure is not None:raise failure
                 evidence=validate_state(second,owner.name)
                 if live+evidence['retired_count']>MAX_COUNT:raise RuntimeError('Cumulative owner counter exceeds bound')
                 evidence.update(live_intents=live,cumulative_intents=live+evidence['retired_count'])
                 return evidence
-        if time.monotonic()>=deadline:raise RuntimeError('Retirement evidence did not stabilize before deadline')
-        time.sleep(0.02)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:raise RuntimeError('Retirement evidence did not stabilize before deadline')
+        time.sleep(min(0.02, remaining))
+        if time.monotonic() >= deadline:raise RuntimeError('Retirement evidence did not stabilize before deadline')
 
 class RetiringHelperExecBudget:
     """One sequential fixture executor per owner; every successful call adds one.
@@ -118,7 +129,7 @@ class RetiringHelperExecBudget:
             identifier,owner=machine['id'],machine['operation_id']
             if not hex_value(identifier,32) or not hex_value(owner,32) or identifier in self.owners:raise RuntimeError('Invalid stable owner mapping')
             path=Path(roots)/owner;sample=owner_snapshot(path,uid=uid,deadline=min(deadline,time.monotonic()+5))
-            self.owners[identifier]=dict(owner=owner,path=path,initial=sample['cumulative_intents'],last=sample,issued=0,wait_seconds=0)
+            self.owners[identifier]=dict(owner=owner,path=path,initial=sample['cumulative_intents'],initial_live=sample['live_intents'],last=sample,issued=0,wait_seconds=0)
         if len({row['owner'] for row in self.owners.values()})!=2:raise RuntimeError('Distinct helper owners required')
         progress.update(scope='receipt_bound_stable_owner',limit_per_owner=LIMIT,owner_identity='original_fleet_operation_id',owners={});self.publish()
     def publish(self):
@@ -126,7 +137,11 @@ class RetiringHelperExecBudget:
     def observe(self,machine):
         if machine not in self.owners:raise RuntimeError('Unbudgeted helper owner')
         row=self.owners[machine];sample=owner_snapshot(row['path'],uid=self.uid,deadline=min(self.deadline,time.monotonic()+5));old=row['last']
-        if sample['retired_count']<old['retired_count'] or sample['sequence']<old['sequence'] or (sample['sequence']==old['sequence'] and sample['command_sha256']!=old['command_sha256']):raise RuntimeError('Retirement proof regressed or changed')
+        if sample['retired_count'] < old['retired_count'] or sample['sequence'] < old['sequence']:
+            raise RuntimeError('Retirement proof regressed')
+        if sample['sequence'] == old['sequence'] and any(
+                sample[key] != old[key] for key in ('command_sha256', 'receipt_sha256')):
+            raise RuntimeError('Retirement proof changed at the same sequence')
         delta=sample['sequence']-old['sequence'];retired=sample['retired_count']-old['retired_count']
         if not delta<=retired<=64*delta:raise RuntimeError('Impossible retirement count progression')
         row['last']=sample;return row,sample
@@ -146,3 +161,41 @@ class RetiringHelperExecBudget:
         row,sample=self.observe(machine)
         if before!=row['initial']+row['issued'] or sample['cumulative_intents']!=before+1:raise RuntimeError('Exec did not add exactly one cumulative owner intent')
         row['issued']+=1;self.publish()
+
+
+class DiskHelperExecBudget(RetiringHelperExecBudget):
+    """Reserve every disk probe up front. Retirement frees live slots only."""
+
+    def __init__(self, roots, primary, peer, cycles, progress, *, deadline, uid=0):
+        if type(cycles) is not int or not 2 <= cycles <= 100:
+            raise RuntimeError('Invalid disk reliability cycle budget')
+        self.cycles = cycles
+        self.reserved = {primary['id']: 8 * cycles + 32, peer['id']: 4 * cycles + 32}
+        super().__init__(roots, primary, peer, progress, deadline=deadline, uid=uid)
+
+    def publish(self):
+        for machine, row in self.owners.items():
+            if row['initial_live'] + self.reserved[machine] > LIMIT:
+                raise RuntimeError('Insufficient helper exec owner capacity for all requested cycles')
+        super().publish()
+        self.progress.update(scope='disk_reliability_receipt_v2', cycles=self.cycles)
+        for machine, sample in self.progress['owners'].items():
+            reserved = self.reserved[machine]
+            sample.update(initial_live=self.owners[machine]['initial_live'],
+                          reserved_additional=reserved,
+                          remaining_reserved=reserved - sample['issued_requests'],
+                          remaining_helper=LIMIT - sample['live_intents'])
+
+    def check_reservation(self, machine):
+        if machine not in self.owners:
+            raise RuntimeError('Unbudgeted helper owner')
+        if self.owners[machine]['issued'] >= self.reserved[machine]:
+            raise RuntimeError('Reserved helper exec owner budget exhausted')
+
+    def before(self, machine):
+        self.check_reservation(machine)
+        return super().before(machine)
+
+    def after(self, machine, before):
+        self.check_reservation(machine)
+        super().after(machine, before)
