@@ -1,0 +1,54 @@
+# M0-11 interaction timing boundaries, 14 December 2026
+
+The [interaction client](../../scripts/lab/interaction-latency-client/main.go)
+previously counted an echo after 5,000,000,001 ns even though the sample
+budget was five seconds. It also accepted a late empty read as a quiet
+terminal and treated rectangles with zero width or height as pointer
+updates. Local tests reproduced these cases before the fix.
+
+The terminal now shares one timeout across the input acknowledgement and
+all echo polls. A drain has a separate timeout shared by its reads. The
+desktop now bounds the pointer write, requires a nonempty rectangle
+intersecting a square extending 32 pixels in each direction from the
+pointer and checks the timestamps of the matching update even if the event wins a race
+against the timer. The measured latency still ends at the update header.
+The complete pixel payload must arrive within the same sample window.
+
+The [tests](../../scripts/lab/interaction-latency-client/main_test.go)
+accepted simulated terminal echoes and complete desktop updates at the
+deadline. With one extra nanosecond, neither supplied a successful sample.
+The terminal case retained the preceding warmup and the summary count
+remained zero. A blocked pointer write timed out on a local pipe.
+
+## Initial display and quiet time
+
+The client previously accepted a quiet interval extending past the
+30 second settle budget. It could also start measuring before any
+initial pixels arrived. A synthetic server that waited for the first
+measured pointer move produced a successful sample on the previous code.
+
+Setup now requires coverage of the entire initial screen and a full
+150 ms quiet interval within the settle budget. The tests confirmed
+that repeated and overlapping tiles with one pixel missing failed,
+and that the last pixel in a separate update completed coverage.
+Setup pointer and full-frame request writes share a five second window.
+Incremental request writes during settling are bounded by five seconds
+and the remaining settle budget. Earlier parent deadlines take precedence.
+Tests blocked each of these three writes on a pipe with a 50 ms parent
+deadline. All three expired before the one second safety close.
+
+Go 1.27.3 on macOS ARM64 passed vet and all 19 tests three times under
+the race detector without skips. The suite includes loopback receipts
+for both modes. The desktop case received a 1280 × 800 initial screen
+at 32 bits per pixel over messages of at most 64 KiB, measured four
+pointer movements and confirmed session revocation.
+
+```sh
+go vet ./scripts/lab/interaction-latency-client
+go test -count=3 -race -shuffle=1797267941507357000 ./scripts/lab/interaction-latency-client
+```
+
+These synthetic clocks, pipes and loopback sessions verify the measurement
+code. The [installed measurements](../runbooks/m0-baseline-measurement-tools.md#interaction-latency-interaction-latency-client)
+still need a qualified guest and a recorded client path. No hardware
+latency or SLO follows from this test.
