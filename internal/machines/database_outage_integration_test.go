@@ -99,17 +99,26 @@ func TestDatabaseOutageFailsClosedAndRetriesExactlyOnce(t *testing.T) {
 	for _, mode := range []faultnet.Mode{faultnet.Refuse, faultnet.Blackhole} {
 		proxy.Set(mode)
 		key := fmt.Sprintf("during-outage-%d", mode)
+		// Give each path a fresh deadline. A blackholed connection can
+		// otherwise exhaust the budget before the next request starts.
 		call, cancel := context.WithTimeout(ctx, 3*time.Second)
-		if _, _, e := s.Create(call, "operator", "project", key, template.ID); e == nil || typedDomainError(e) {
-			t.Fatal("mutation during outage", mode, e)
-		}
-		if _, e := s.NextCommand(call, cert); e == nil || typedDomainError(e) {
-			t.Fatal("node command delivery during outage", mode, e)
-		}
-		if _, e := nodes.Heartbeat(call, cert, 3, caps); e == nil || errors.Is(e, enrollment.ErrStaleSequence) || errors.Is(e, enrollment.ErrUnauthorized) {
-			t.Fatal("heartbeat during outage", mode, e)
-		}
+		_, _, err := s.Create(call, "operator", "project", key, template.ID)
 		cancel()
+		if err == nil || typedDomainError(err) {
+			t.Fatal("mutation during outage", mode, err)
+		}
+		call, cancel = context.WithTimeout(ctx, 3*time.Second)
+		_, err = s.NextCommand(call, cert)
+		cancel()
+		if err == nil || typedDomainError(err) {
+			t.Fatal("node command delivery during outage", mode, err)
+		}
+		call, cancel = context.WithTimeout(ctx, 3*time.Second)
+		_, err = nodes.Heartbeat(call, cert, 3, caps)
+		cancel()
+		if err == nil || errors.Is(err, enrollment.ErrStaleSequence) || errors.Is(err, enrollment.ErrUnauthorized) {
+			t.Fatal("heartbeat during outage", mode, err)
+		}
 		if n := operationCount(t, ctx, db, key); n != 0 {
 			t.Fatal("operation committed during outage", mode, n)
 		}

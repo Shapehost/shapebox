@@ -101,7 +101,7 @@ REL-08,low,open,S07,L01,G7,../../security/findings-register.md#rel-08,fixed with
 REL-09,low,open,S07,L16,G7,../../security/findings-register.md#rel-09,Reviewed inventory marker check passed synthetically. Original workaround remains unqualified.,../../runbooks/lw18-preinstall-inventory.md#review-the-historical-boot-workaround
 REL-10,low,fixed,G7,,G7,../../security/findings-register.md#rel-10,verify on impact,
 REL-11,low,open,S09,,G7,../../security/findings-register.md#rel-11,Signed binary SBOM ambiguity refused - guest and kernel coverage open,../../signed-release-archives.md#sboms-and-third-party-notices
-REL-12,low,open,S09,,G7,../../security/findings-register.md#rel-12,Unsigned guest inventories and disk and runtime companion verified. Production signing and installed checks pending.,../../reports/rel12-minimal-2026-12-14.md#retained-package-records
+REL-12,low,open,S09,,G7,../../security/findings-register.md#rel-12,Four local runtime files matched unsigned inventories. Production signing and installed checks pending.,../../reports/rel12-guest-inventory-2026-12-14.md#local-runtime-comparison
 REL-13,low,accepted-risk,S43,,G7,../../security/findings-register.md#rel-13,check scope,
 REL-14,high,fixed,G7,,G7,../../security/findings-register.md#rel-14,verify on impact,
 REL-15,medium,fixed,G7,,G7,../../security/findings-register.md#rel-15,verify on impact,
@@ -465,7 +465,7 @@ OPS-16,low,fixed,G7,,G7,../../security/findings-register.md#ops-16,verify on imp
 OPS-17,low,open,S36,L11,G7,../../security/findings-register.md#ops-17,Sampler now uses both index bounds. Unbounded history still needs a retention decision.,../../reports/operation-step-cutoff-2026-12-14.md
 OPS-18,medium,open,S32,L12,G7,../../security/findings-register.md#ops-18,Non-superuser restore and scaled local history passed - scheduled verification policy open,../../reports/s32-sealed-history-2026-12-14.md
 OPS-19,blocker,needs-lab-evidence,S32,L12,G7,../../security/findings-register.md#ops-19,pending,
-OPS-20,high,needs-lab-evidence,S35,L10 L12,G7,../../security/findings-register.md#ops-20,pending,
+OPS-20,high,needs-lab-evidence,S35,L10 L12,G7,../../security/findings-register.md#ops-20,Local PostgreSQL refusal and blackhole tested with queued creates. Installed drills pending.,../../reports/database-outage-queue-2026-12-14.md
 OPS-21,medium,needs-lab-evidence,S33,L10,G7,../../security/findings-register.md#ops-21,pending,
 OPS-22,medium,accepted-risk,S43,,G7,../../security/findings-register.md#ops-22,check scope,
 OPS-23,low,accepted-risk,S43,,G7,../../security/findings-register.md#ops-23,check scope,

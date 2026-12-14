@@ -104,3 +104,34 @@ on Python 3.9, 3.11, 3.12 and 3.13, including refusal of each changed
 input with empty stdout. The earlier guest and development PostgreSQL
 documents still reproduce byte for byte. No installed disk was read
 and no signing key was used. REL-12 remains open.
+
+## Local runtime comparison
+
+At `efd1a501fd571dbeb0f05b46c88217038046e072`, Go 1.27.3 rebuilt the
+Linux AMD64 guest agent. Its 7,952,160 bytes hashed to
+`7d3f8e199ec88a0e4747c773a1ff62269bfc0c35c0fd8ee10ecf21c3ed3580e2`,
+matching both December image inventories. Each inventory's root hash
+matched the corresponding paired build records. The cached kernel
+(44,279,576 bytes), Firecracker (3,527,104 bytes) and jailer (2,181,256
+bytes) matched the November runtime hashes.
+
+Build the agent in the checkout above. Set OUT to an empty temporary
+directory and set RUNTIME to the directory containing the three
+cached files named `vmlinux`, `firecracker` and `jailer`. Run the comparison
+from the checkout containing the [four-package SPDX document](evidence/rel12-runtime-2026-12-14.spdx.json).
+
+```sh
+GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 go build -mod=readonly \
+  -trimpath -buildvcs=false -ldflags=-buildid= -o "$OUT/guest-agent" ./cmd/guest-agent
+python3 -IB scripts/release/guest_spdx.py --companion docs/reports/evidence \
+  --check-runtime "$RUNTIME" "$OUT/guest-agent" |
+  cmp - docs/reports/evidence/rel12-runtime-2026-12-14.spdx.json
+```
+
+Python 3.9, 3.11, 3.12 and 3.13 produced identical output with SHA-256
+`9f6f11df3fe52e89397f8942480594c64991eb93c4932b8f47e3ee55da360697`.
+All 28 inventory tests passed on each version. The automated runtime
+test uses synthetic files. The local comparison used actual binaries. The document passed
+SPDX 2.3 schema validation. No disk bytes were read. The second Paris
+drill used a different minimal root despite the matching guest agent.
+This unsigned comparison leaves installed verification and signing open.

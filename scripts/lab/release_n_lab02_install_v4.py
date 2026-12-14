@@ -207,6 +207,26 @@ def verified_agent_size(cfg, record):
     return size
 
 
+def staged_binaries(directory, cfg, record, agent_size):
+    """Check optional release copies accepted by release_n_stage.py."""
+    companion = cfg.release / 'build-a' / (cfg.base + build.SUFFIXES['companion'])
+    bootstrap = cfg.release / 'guest-bootstrap'
+    pins = {}
+    for name, pin, size in (
+            ('node-agent', record['manifest_files']['bin/node-agent'], agent_size),
+            ('shapebox', record['hashes']['companion'], companion.stat().st_size),
+            ('guest-bootstrap', record['guest_bootstrap_sha256'], bootstrap.stat().st_size)):
+        path = directory / name
+        try:
+            info = private(path)
+        except FileNotFoundError:
+            continue
+        require(info.st_size == size and build.sha_file(path) == pin,
+                'staged binary differs from verified release: ' + name)
+        pins[name] = pin
+    return pins
+
+
 def check_snapshot(directory, approval, observed, plan, agent_size):
     """Match the complete node install --preflight output to a pinned lab review."""
     policy = approval['preflight']
@@ -462,6 +482,11 @@ def check_service_plan(directory, policy, verifier, inputs, config, snapshot, re
 def review(args, runner):
     directory = args.fixture
     private(directory, directory=True)
+    # A stopped macOS receiver can leave a private temporary name even
+    # before linking a destination. Preserve the stage for inspection.
+    with os.scandir(directory) as entries:
+        require(not any(entry.name.startswith('.incoming-') for entry in entries),
+                'incomplete staging, preserve the directory and retry in a fresh one')
     approval = document(directory / 'approval.json', args.approval_sha256)
     require(isinstance(approval, dict), 'invalid approval')
     if 'data_dir' in approval:
@@ -480,8 +505,11 @@ def review(args, runner):
     # installer.hashArtifact bounds the node agent independently of whether
     # this review already includes a preflight observation.
     agent_size = verified_agent_size(cfg, record)
+    copies = staged_binaries(directory, cfg, record, agent_size)
     check_artifacts(directory, approval, cfg, record)
     plan = layout(record, approval, observed)
+    if copies:
+        plan['staged_binaries_sha256'] = copies
     if 'recovery' in approval:
         require('service_plan' in approval, 'recovery requires a reviewed service plan')
         recovery = approval['recovery']

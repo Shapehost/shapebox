@@ -110,7 +110,7 @@ Out-of-band power control for A (BMC/PDU, or hypervisor destroy for a nested lab
 
 **Cleanup.** Restart PostgreSQL, verify that migration checksums are unchanged, and tear down the fixtures.
 
-**Local coverage.** `TestDatabaseOutageFailsClosedAndRetriesExactlyOnce` (machines, PostgreSQL through faultnet), `TestReadyzTracksDatabaseOutageAndRecovery` (httpapi, PostgreSQL through faultnet), `TestReadyzFailsClosedWhileDatabaseUnreachable`, `TestReadinessCacheIsBoundedAndSingleFlight`, `TestReceiveCommandPersistsBeforeAckAndRetriesAcrossRestart`.
+**Local coverage.** `TestDatabaseOutageFailsClosedAndRetriesExactlyOnce` and [`TestDatabaseOutageWithQueuedAdmissions`](../reports/database-outage-queue-2026-12-14.md) (machines, PostgreSQL through faultnet), `TestReadyzTracksDatabaseOutageAndRecovery` (httpapi, PostgreSQL through faultnet), `TestReadyzFailsClosedWhileDatabaseUnreachable`, `TestReadinessCacheIsBoundedAndSingleFlight`, `TestReceiveCommandPersistsBeforeAckAndRetriesAcrossRestart`.
 
 **Installed run needed for.** Behaviour of the service manager and connection pool, and the real node-agent backoff, under a multi-minute outage.
 

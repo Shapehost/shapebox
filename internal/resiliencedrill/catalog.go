@@ -171,6 +171,7 @@ func Catalog() []Drill {
 			},
 			LocalCoverage: []TestRef{
 				dbRef("internal/machines", "TestDatabaseOutageFailsClosedAndRetriesExactlyOnce"),
+				dbRef("internal/machines", "TestDatabaseOutageWithQueuedAdmissions"),
 				dbRef("internal/httpapi", "TestReadyzTracksDatabaseOutageAndRecovery"),
 				testRef("internal/httpapi", "TestReadyzFailsClosedWhileDatabaseUnreachable"),
 				testRef("internal/httpapi", "TestReadinessCacheIsBoundedAndSingleFlight"),
