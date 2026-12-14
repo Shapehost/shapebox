@@ -203,17 +203,12 @@ func (f operatorRecoveryFunc) RecoverStopped(ctx context.Context, q hostruntime.
 	return f(ctx, q)
 }
 
-// knownUngranted is the one runtime-socket route that reaches a mutating call
-// without a grant: the operator `node-agent runtime-stop` path stops a runtime
-// by operation ID alone (SEC-76, found by this target; open).
-var knownUngranted = map[string]string{"/v1/linux-runtime/stop": "Stop"}
-
-// designUngranted are the mutating calls that take no grant by design: the
-// qualification smoke and its fence run only the root-controlled smoke
-// profile, with the caller supplying an operation ID alone
-// (docs/architecture/helper-linux-smoke.md), and operator recovery is served
-// on the separate root-only operator socket.
+// A2 (SEC-76) accepts plain Stop as a local helper-socket capability.
+// Keep the route and method paired. The controller's authorized-stop
+// still requires a grant. Qualification uses the root-controlled profile,
+// and recovery and file repair use the separate root-only operator socket.
 var designUngranted = map[string]string{
+	"/v1/linux-runtime/stop":       "Stop",
 	"/v1/linux-smoke":              "RunQualification",
 	"/v1/linux-smoke/fence":        "FenceQualification",
 	"/v1/operator/runtime-recover": "RecoverStopped",
@@ -222,10 +217,28 @@ var designUngranted = map[string]string{
 
 // ungrantedCall lists the manager methods a route may reach without a valid
 // execution grant: read-only lookups and inspections, the transition evidence
-// assembly, which only reads host state for the CP to sign, knownUngranted and
-// designUngranted.
+// assembly, which only reads host state for the CP to sign, and the exact pairs in designUngranted.
 func ungrantedCall(path, name string) bool {
-	return knownUngranted[path] == name || designUngranted[path] == name || strings.HasPrefix(name, "Lookup") || strings.HasPrefix(name, "Inspect") || name == "AssembleTransitionEvidence"
+	allowed, ok := designUngranted[path]
+	return (ok && allowed == name) || strings.HasPrefix(name, "Lookup") || strings.HasPrefix(name, "Inspect") || name == "AssembleTransitionEvidence"
+}
+
+func TestOperatorStopGrantBoundary(t *testing.T) {
+	const plain = "/v1/linux-runtime/stop"
+	if !ungrantedCall(plain, "Stop") {
+		t.Fatal("missing local operator capability")
+	}
+	for _, pair := range [][2]string{
+		{plain, "StopAuthorized"},
+		{"/v1/linux-runtime/authorized-stop", "Stop"},
+		{"/v1/linux-runtime/authorized-stop", "StopAuthorized"},
+		{plain, "Start"},
+		{"/unlisted", ""},
+	} {
+		if ungrantedCall(pair[0], pair[1]) {
+			t.Errorf("unexpected grant exemption for %v", pair)
+		}
+	}
 }
 
 // endlessSpaces makes a body longer than any bound: a valid JSON value
@@ -488,7 +501,7 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 				}
 			}
 			for _, name := range got.calls {
-				if knownUngranted[rt.path] == name || designUngranted[rt.path] == name {
+				if allowed, ok := designUngranted[rt.path]; ok && allowed == name {
 					exercised[rt.path] = true
 				}
 			}
@@ -496,11 +509,9 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 	}
 	// Each ungranted exception is reached by a seed, so the list cannot go
 	// stale or hide a route whose call stopped being recorded.
-	for _, list := range []map[string]string{knownUngranted, designUngranted} {
-		for path, name := range list {
-			if !exercised[path] {
-				t.Errorf("%s: no seed reaches its ungranted %s", path, name)
-			}
+	for path, name := range designUngranted {
+		if !exercised[path] {
+			t.Errorf("%s: no seed reaches its ungranted %s", path, name)
 		}
 	}
 	// Every route has a seed the handler decodes (an answer other than its

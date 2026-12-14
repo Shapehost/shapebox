@@ -82,12 +82,15 @@ first input.
   signed with. So no input carries a valid grant, and the target checks that
   no route answers 2xx or calls a manager method other than a lookup or
   inspection (and the transition evidence assembly, which only reads host
-  state). The one exception is the plain stop route
-  ([SEC-76](../security/findings-register.md#sec-76), found by this target).
-  Three more take no grant by design and are listed in `designUngranted`: the
-  qualification smoke and its fence (root-controlled smoke profile, operation
-  ID only; [helper Linux smoke](../architecture/helper-linux-smoke.md)) and
-  operator recovery (root-only operator socket). Their stubs record the call,
+  state). The five permitted route and method pairs in
+  `designUngranted` cover qualification smoke and its fence
+  ([root-controlled profile](../architecture/helper-linux-smoke.md)),
+  operator recovery and file stream repair on the root-only operator
+  socket, and plain Stop on the runtime helper socket. The owner accepted
+  the availability risk of plain Stop under [A2](../decisions-brief.md)
+  ([SEC-76](../security/findings-register.md#sec-76)).
+  `TestOperatorStopGrantBoundary` keeps the controller's authorized stop
+  outside that permission. Their stubs record the call,
   and `TestHelperRouteBodyBounds` requires a seed to reach every exception. A
   body that the route's own request type refuses must never reach the
   manager. `TestHelperRouteBodyBounds` pins the table to the handlers: an

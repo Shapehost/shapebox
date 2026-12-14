@@ -83,7 +83,7 @@ SEC-73,medium,fixed,G7,,G7,../../security/findings-register.md#sec-73,verify on 
 SEC-74,medium,fixed,G7,,G7,../../security/findings-register.md#sec-74,verify on impact,
 SEC-75,medium,open,S15,L06,G7,../../security/findings-register.md#sec-75,pending,
 SEC-14,medium,fixed,G7,,G7,../../security/findings-register.md#sec-14,verify on impact,
-SEC-76,low,open,S37,,G7,../../security/findings-register.md#sec-76,pending,
+SEC-76,low,open,S37,,G7,../../security/findings-register.md#sec-76,A2 accepted local operator stop availability risk. Route boundary covered. Human review pending.,../../architecture/persistent-linux-runtime.md
 SEC-77,low,fixed,G7,,G7,../../security/findings-register.md#sec-77,verify on impact,
 SEC-78,low,fixed,G7,,G7,../../security/findings-register.md#sec-78,verify on impact,
 SEC-83,low,fixed,G7,,G7,../../security/findings-register.md#sec-83,verify on impact,
