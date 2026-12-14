@@ -119,6 +119,23 @@ func TestPublicationMultipartSkipsUnchangedRange(t *testing.T) {
 	if err := c.sweepPublicationMultipart(t.Context(), settings); err == nil || listed.Load() != 10 || aborted.Load() != 0 {
 		t.Fatal(err, listed.Load(), aborted.Load())
 	}
+	replacement := &Client{}
+	for _, reset := range []func() error{
+		func() error { return replacement.SetPublicationCredentialRole(machines.PublicationRolePublisher) },
+		func() error {
+			return replacement.SetPublicationBackend(machines.PublicationBackend{ID: "new", Scope: "local", ConfigSHA256: fmt.Sprintf("%064x", 1)}, settings.Open)
+		},
+	} {
+		replacement.publicationMultipartCursor = c.publicationMultipartCursor
+		saved := c.publicationMultipartCursor
+		if saved == (snapshotstore.MultipartCursor{}) {
+			t.Fatal("missing cursor")
+		}
+		if err := reset(); err != nil || replacement.publicationMultipartCursor != (snapshotstore.MultipartCursor{}) {
+			t.Fatal("cursor survived replacement", err)
+		}
+
+	}
 	c.publicationMultipartSweep = time.Now().Add(-publicationMultipartInterval)
 	if err := c.sweepPublicationMultipart(t.Context(), settings); err != nil || listed.Load() != 11 || aborted.Load() != 1 || c.publicationMultipartCursor != (snapshotstore.MultipartCursor{}) {
 		t.Fatal(err, listed.Load(), aborted.Load())

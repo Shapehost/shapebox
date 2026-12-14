@@ -700,6 +700,12 @@ func TestMultipartCursorAdvancesAcrossSkippedPages(t *testing.T) {
 				}
 			}
 			saved := cursor
+			failed := cursor
+			f.failList = true
+			if _, err := s.SweepMultipart(t.Context(), 24*time.Hour, &failed); err == nil || failed != (MultipartCursor{}) {
+				t.Fatal("failed listing retained a marker", err)
+			}
+			f.failList = false
 			r, err := s.SweepMultipart(t.Context(), 24*time.Hour, &cursor)
 			if err != nil || r.Truncated || r.Aborted != 1 || len(f.aborted) != 1 || f.aborted[0] != owned || cursor != (MultipartCursor{}) {
 				t.Fatal(r, err)
