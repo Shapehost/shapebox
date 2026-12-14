@@ -59,8 +59,12 @@ class DiskProgressTests(unittest.TestCase):
         strategy = CheckpointIOCycles(cycles=n, execute=None, progress=workload)
         workload.update(helper_exec_budget=budget, filesystem_devices=dict(root=10, data=11))
         rows, pins = [], []
+        previous = dict(operation_id='c'*32, command_sha256='0'*64, pid=200, start_ticks=20,
+                        cgroup_device=2, cgroup_inode=30, host_boot_id='12345678-4321-1234-1234-123456789ab0')
         for i in range(1, n+1):
-            machine = dict(id=PRIMARY, assignment_id=f'{i + 100:032x}', generation=i+1)
+            machine = dict(id=PRIMARY, assignment_id=f'{i + 100:032x}', generation=i+1,
+                           operation_id='c'*32, current_operation_id=f'{i+200:032x}', node_id='lab',
+                           node_generation_sha256='e'*64, observed_state='running')
             strategy.before = sample(2*i-1, True)
             strategy.observe = lambda: sample(2*i, True)
             strategy.after_resume(i-1, machine)
@@ -68,7 +72,11 @@ class DiskProgressTests(unittest.TestCase):
             timing = dict(suspend=2, resume=1, ready_and_verified=4)
             row = dict(machine=machine, checkpoint_id=cid, before=sample(i, False), after=sample(i+1, False),
                        timing_seconds=timing, free_bytes_before_collection=10, free_bytes_after_collection=20)
-            runtime = dict(pid=200+i, start_ticks=20, cgroup_device=2, cgroup_inode=30+i)
+            runtime = dict(pid=200+i, start_ticks=20, cgroup_device=2, cgroup_inode=30+i,
+                           host_boot_id=previous['host_boot_id'], operation_id=machine['current_operation_id'],
+                           command_sha256=f'{i:064x}')
+            row['source_exit'] = dict(runtime=previous.copy(), receipt_sha256=f'{i+300:064x}')
+            previous = runtime
             file = dict(device=3, inode=200+i, bytes=42, mode=0o444)
             row.update(resume_runtime=runtime, runtime_memory=runtime | {'memory.current': 3, 'memory.peak': 4},
                        current_backing={'checkpoint-memory.bin': file, 'checkpoint-state.bin': file | {'inode': 400+i}},
@@ -166,6 +174,44 @@ class DiskProgressTests(unittest.TestCase):
                     workload['helper_exec_budget']['owners'][PRIMARY]['remaining_helper'] -= 1
                 with self.assertRaises(observer.Gap):
                     self.read(True)
+
+    def test_disk_resume_chain_across_one_hundred_cycles(self):
+        for kind in ('source_pid', 'source_ticks', 'source_command', 'source_owner', 'resume_operation',
+                     'runtime_reused', 'process_reused', 'wrong_boot', 'wrong_node', 'wrong_generation', 'not_running'):
+            with self.subTest(kind=kind):
+                self.fixture(100)
+                cycles = self.managed['cycles']
+                row = cycles[49]
+                source = row['source_exit']['runtime']
+                machine, resumed = row['machine'], row['resume_runtime']
+                if kind == 'source_pid':
+                    source['pid'] += 1
+                elif kind == 'source_ticks':
+                    source['start_ticks'] = float(source['start_ticks'])
+                elif kind == 'source_command':
+                    source['command_sha256'] = 'f' * 64
+                elif kind == 'source_owner':
+                    cycles[0]['source_exit']['runtime']['operation_id'] = 'd' * 32
+                elif kind == 'resume_operation':
+                    machine['current_operation_id'] = 'f' * 32
+                elif kind == 'runtime_reused':
+                    old = cycles[0]['resume_runtime']['operation_id']
+                    machine['current_operation_id'] = resumed['operation_id'] = old
+                    cycles[50]['source_exit']['runtime']['operation_id'] = old
+                elif kind == 'process_reused':
+                    for sample_row in (resumed, row['runtime_memory'], cycles[50]['source_exit']['runtime']):
+                        sample_row['pid'] = cycles[0]['resume_runtime']['pid']
+                elif kind == 'wrong_boot':
+                    resumed['host_boot_id'] = cycles[50]['source_exit']['runtime']['host_boot_id'] = row['after']['boot_id']
+                elif kind == 'wrong_node':
+                    machine['node_id'] = 'elsewhere'
+                elif kind == 'wrong_generation':
+                    machine['node_generation_sha256'] = 'f' * 64
+                elif kind == 'not_running':
+                    machine['observed_state'] = 'stopped'
+                for terminal in (False, True):
+                    with self.assertRaises(observer.Gap):
+                        self.read(terminal)
 
     def test_cleanup_refusals(self):
         for kind in ('passed', 'retained_for_recovery', 'cleanup_verified', 'reservations_released',
