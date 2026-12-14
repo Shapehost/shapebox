@@ -9,14 +9,11 @@ on release N, install A ([LW1](release-n-lab02-install.md)). It adapts the
 (`m1_live.py`, `m1-restart-cp.sh`, `m1-restart-node.sh`, `observe-revoked.sh`,
 `node_revoke.py`). Those files stay pinned history and are not sent again.
 
-**14 December 2026 · offline format-4 adaptation.** Keep P-PINS closed.
-The payloads use the [current layout](release-n-format4.md), including
-`/root/service-plan.json` and the Shapebox service units. The lab02
-hostname, approved data mount and lab-only action records are unchanged.
-The Mac CLI and the installed Linux CLI require their own platform-specific
-hashes. The [historical hashes](#unpublished-candidate-hashes) cannot
-authorize this revision. Review the merged source and fill all five
-publication rows in a separate PR before any live use.
+**Format-4 follow-on tooling.** The payloads use the
+[current layout](release-n-format4.md). The lab02 hostname, approved
+data mount and lab-only action records are unchanged. Verify the Mac
+and Linux CLI digests separately. P-PINS requires the merged publication
+table below. The other prerequisites still apply.
 
 | Run | Audit gap | What it shows | When |
 | --- | --- | --- | --- |
@@ -339,18 +336,17 @@ Private files (sessions, CA, passwords, tickets, shapebox state) stay in
 
 ## Pins of the M1 follow-on files
 
-Each row is the SHA-256 of the committed file. The rows are filled by the pins
-PR after this page's PR merges, and checked by
-`scripts/lab/test_m1_followon_pins.py`. Until then they read
-`<pinned at merge>`, and nothing here may be sent.
+Source merge for #1073 was `505382c842d1145806ae4014d957c1502d368ff2`.
+Verify these hashes with `python3 -IB scripts/lab/test_m1_followon_pins.py`
+and confirm that the pins PR has merged before any use.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `<pinned at merge>` |
-| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `8c2bad5dc7ec853e807612b8b2e188eb211447665ce10c0430f18974473d2b01` |
+| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `8b693dfb0956450b9edff1e96572e9986a569ad9282770a47c2760e0d819ffcf` |
+| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `96d03b2e3b93d2eee8c8d8640c2593e825addc17799b455a12cff50b82442f18` |
+| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `01079087a577a735ced0eaee1a5193fe2c3f4ea54ea89e12c17ea04bb688c474` |
+| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `543e6620243e3cebe0846e60dbe9cdbc9ca44f75366fb4c798f445f1f09fda93` |
 
 ## Validation of this page
 
