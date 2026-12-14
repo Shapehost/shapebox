@@ -280,3 +280,49 @@ in place of `0` is rejected. The appendix checks the raw
 `steady_seconds` against the regenerated report, as it does for ranks.
 The round-trip control covers signed zero, finite extremes and the
 recorder's transitions between decimal and exponent forms.
+
+## Control-plane admissions and interrupted cleanup
+
+The [lifecycle test](../../internal/httpapi/soak_lifecycle_integration_test.go)
+used the production soak client and HTTP handler with PostgreSQL 16.16.
+It admitted a second machine and checked desired and observed state
+through create, stop, restart and suspend admission. The fixture supplied
+the node acknowledgements, running observations and stop receipt. It
+verified that stopping released compute while retaining disk reservations.
+No guest memory was captured or uploaded.
+
+The [snapshot test](../../internal/httpapi/soak_snapshot_integration_test.go)
+polled four seeded snapshots over loopback TLS and compared them with a
+separate recovery catalog client. A transfer hold refused deletion. An
+eligible deletion entered `deleting` with its 256 MiB reservation intact.
+Before the fix, the soak client discarded both the suspend and snapshot
+deletion operation IDs. Both now match the committed database rows.
+A separate decoding test distinguishes the resume command from the
+earlier suspend operation in the same response.
+
+The connection-loss test discarded an HTTP 202 response after a real
+create committed. PostgreSQL held one additional machine. The runner
+and regenerated report both failed `drain_complete` with one unresolved
+admission. The test removes the disposable schema after checking the row.
+The [interrupted admission fixtures](../../internal/soak/runner_admission_test.go)
+also cover lost snapshot capture and restore responses in memory.
+
+A [separate HTTP fixture](../../internal/soak/api_rotation_test.go) drove
+1,025 synthetic creations through three client directories with 400,
+400 and 225 retained request files. A failed replacement login formerly
+left the inventory reader without a client. The prior client now survives
+the failed rotation. A login failure before submission incurs no unresolved
+charge and the next attempt submits once.
+
+Run with a dedicated disposable PostgreSQL test database configured
+through `SHAPEBOX_TEST_DATABASE_URL`.
+
+```sh
+go test -race -count=3 -tags integration -run '^TestSoak' ./internal/httpapi
+go test -race -count=1 ./internal/soak ./cmd/soak-harness ./scripts/lab/capacity-latency
+```
+
+All three HTTP tests passed three times with race detection. No test
+schemas remained. The local metrics fixture supplies no capacity or
+latency baseline. Installed storage pressure, concurrent snapshots and
+the uninterrupted 72-hour workload remain open.

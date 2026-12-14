@@ -2,8 +2,12 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/shapehost/shapebox/internal/guestprotocol"
+	"net"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -88,6 +92,94 @@ func TestCheckpointClockReadyAcceptsBoundRealReadinessMetadata(t *testing.T) {
 		mutate(&r)
 		if checkpointClockReady(r, "ready", boot) {
 			t.Fatal("inconsistent or mixed readiness accepted")
+		}
+	}
+}
+
+func TestCheckpointClockReadyChecksOptionalCapabilities(t *testing.T) {
+	const boot = "12345678-1234-1234-1234-123456789abc"
+	base := guestprotocol.Response{
+		Version: 1, ID: "ready",
+		Capabilities:  []string{"ready", "exec-v1", "clock-sync-v1", "pty-v1", guestprotocol.NetworkRebindCapability, guestprotocol.AndroidCapability},
+		PTYAgentEpoch: strings.Repeat("a", 32), NetworkBootID: boot,
+		AndroidBootID: boot, AndroidProfileSHA256: strings.Repeat("b", 64),
+	}
+	if !checkpointClockReady(base, "ready", boot) {
+		t.Fatal("valid network and Android readiness refused")
+	}
+	for name, mutate := range map[string]func(*guestprotocol.Response){
+		"missing_exec":         func(r *guestprotocol.Response) { r.Capabilities = slices.Delete(r.Capabilities, 1, 2) },
+		"missing_network":      func(r *guestprotocol.Response) { r.Capabilities = slices.Delete(r.Capabilities, 4, 5) },
+		"missing_android":      func(r *guestprotocol.Response) { r.Capabilities = r.Capabilities[:5] },
+		"missing_network_boot": func(r *guestprotocol.Response) { r.NetworkBootID = "" },
+		"wrong_network_boot":   func(r *guestprotocol.Response) { r.NetworkBootID = "12345678-1234-1234-1234-123456789abd" },
+		"wrong_android_boot":   func(r *guestprotocol.Response) { r.AndroidBootID = "12345678-1234-1234-1234-123456789abd" },
+		"missing_android_boot": func(r *guestprotocol.Response) { r.AndroidBootID = "" },
+		"invalid_profile":      func(r *guestprotocol.Response) { r.AndroidProfileSHA256 = "bad" },
+		"network_state":        func(r *guestprotocol.Response) { r.NetworkState = &guestprotocol.NetworkState{} },
+		"network":              func(r *guestprotocol.Response) { r.Network = &guestprotocol.NetworkRebindResult{} },
+		"android":              func(r *guestprotocol.Response) { r.Android = &guestprotocol.AndroidReadiness{} },
+		"job":                  func(r *guestprotocol.Response) { r.ExecJob = &guestprotocol.ExecJobStatus{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := base
+			r.Capabilities = slices.Clone(base.Capabilities)
+			mutate(&r)
+			if checkpointClockReady(r, "ready", boot) {
+				t.Fatal("inconsistent readiness accepted")
+			}
+		})
+	}
+}
+
+func TestCheckpointClockSyncFramedResponses(t *testing.T) {
+	now := time.Unix(1794700000, 0)
+	for name, add := range map[string]func(*guestprotocol.Response){
+		"valid":           nil,
+		"network_state":   func(r *guestprotocol.Response) { r.NetworkState = &guestprotocol.NetworkState{} },
+		"network":         func(r *guestprotocol.Response) { r.Network = &guestprotocol.NetworkRebindResult{} },
+		"network_boot":    func(r *guestprotocol.Response) { r.NetworkBootID = "12345678-1234-1234-1234-123456789abc" },
+		"android":         func(r *guestprotocol.Response) { r.Android = &guestprotocol.AndroidReadiness{} },
+		"android_boot":    func(r *guestprotocol.Response) { r.AndroidBootID = "12345678-1234-1234-1234-123456789abc" },
+		"android_profile": func(r *guestprotocol.Response) { r.AndroidProfileSHA256 = strings.Repeat("b", 64) },
+		"job":             func(r *guestprotocol.Response) { r.ExecJob = &guestprotocol.ExecJobStatus{} },
+	} {
+		for _, stage := range []string{"clock_sync", "exec"} {
+			t.Run(stage+"/"+name, func(t *testing.T) {
+				calls := 0
+				err := checkpointSyncClock(context.Background(), func(ctx context.Context, request guestprotocol.Request) (guestprotocol.Response, error) {
+					calls++
+					path := fakeGuest(t, "OK 12345\n", func(conn net.Conn) {
+						var q guestprotocol.Request
+						if err := guestprotocol.ReadFrame(conn, &q); err != nil {
+							t.Error(err)
+							return
+						}
+						r := guestprotocol.Response{Version: 1, ID: q.ID, Clock: q.Clock}
+						if q.Op == "exec" {
+							r.Exec = &guestprotocol.ExecResult{Stdout: []byte("1794700000\n")}
+						}
+						if q.Op == stage && add != nil {
+							add(&r)
+						}
+						if err := guestprotocol.WriteFrame(conn, r); err != nil {
+							t.Error(err)
+						}
+					})
+					return guestRequest(ctx, path, request)
+				}, func() time.Time { return now })
+				wantCalls := 2
+				var wantErr error
+				if add != nil {
+					wantErr = ErrRecoveryRequired
+					if stage == "clock_sync" {
+						wantCalls = 1
+					}
+				}
+				if !errors.Is(err, wantErr) || calls != wantCalls {
+					t.Fatalf("got %v in %d calls, want %v in %d", err, calls, wantErr, wantCalls)
+				}
+			})
 		}
 	}
 }

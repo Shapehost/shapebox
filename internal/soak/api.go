@@ -84,8 +84,9 @@ func errorCategory(err error) string {
 }
 
 var (
-	errBadState   = errors.New("machine entered a non-recoverable state")
-	errExecFailed = errors.New("exec returned non-zero")
+	errBeforeMutation = errors.New("client rotation failed before submission")
+	errBadState       = errors.New("machine entered a non-recoverable state")
+	errExecFailed     = errors.New("exec returned non-zero")
 )
 
 // UserAPI implements API with internal/userclient. Calls are serialized
@@ -131,17 +132,6 @@ func NewUserAPI(ctx context.Context, cfg Config, runID string) (*UserAPI, error)
 }
 
 func (a *UserAPI) rotateLocked(ctx context.Context) error {
-	if a.client != nil {
-		if a.pins[a.client] > 0 {
-			if a.retired == nil {
-				a.retired = map[*userclient.Client]bool{}
-			}
-			a.retired[a.client] = true
-		} else {
-			a.client.Close()
-		}
-		a.client = nil
-	}
 	a.rotation++
 	dir := filepath.Join(a.cfg.StateDirectory, fmt.Sprintf("%s-%04d", a.runID, a.rotation))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -154,6 +144,18 @@ func (a *UserAPI) rotateLocked(ctx context.Context) error {
 	if err = c.Login(ctx, a.cfg.Email, a.password); err != nil {
 		c.Close()
 		return err
+	}
+	// Keep the current client and request budget until replacement succeeds.
+	// A failed rotation must not leave the next inventory poll without a client.
+	if a.client != nil {
+		if a.pins[a.client] > 0 {
+			if a.retired == nil {
+				a.retired = map[*userclient.Client]bool{}
+			}
+			a.retired[a.client] = true
+		} else {
+			a.client.Close()
+		}
 	}
 	a.client, a.requests = c, 0
 	return nil
@@ -179,16 +181,16 @@ func (a *UserAPI) mutate(ctx context.Context, fn func(c *userclient.Client, name
 	defer a.mu.Unlock()
 	if a.requests >= requestsPerState {
 		if err := a.rotateLocked(ctx); err != nil {
-			return nil, err
+			return nil, errors.Join(errBeforeMutation, err)
 		}
 	}
 	a.requests++
 	a.seq++
 	name := fmt.Sprintf("soak-%s-%d", a.runID, a.seq)
 	data, err := fn(a.client, name)
-	if err != nil && strings.Contains(err.Error(), "login required") {
+	if err != nil && err.Error() == "login required" {
 		if rerr := a.rotateLocked(ctx); rerr != nil {
-			return nil, rerr
+			return nil, errors.Join(errBeforeMutation, rerr)
 		}
 		a.requests++
 		data, err = fn(a.client, name+"-r")
@@ -237,21 +239,53 @@ func (a *UserAPI) Act(ctx context.Context, action, machine string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	return actionOperation(action, data)
+}
+
+// Decode only the operation handles used for correlation. A resume reply
+// also carries the original suspend operation in its discovery record.
+func actionOperation(action string, data json.RawMessage) (string, error) {
+	type handle struct {
+		Operation string `json:"operation_id"`
+	}
 	var r struct {
-		Machine  *machines.Machine  `json:"machine"`
-		Stop     *machines.Deletion `json:"stop"`
-		Deletion *machines.Deletion `json:"deletion"`
+		Machine struct {
+			Current string `json:"current_operation_id"`
+		} `json:"machine"`
+		Stop       handle `json:"stop"`
+		Deletion   handle `json:"deletion"`
+		Operation  handle `json:"operation"`
+		Checkpoint struct {
+			Discovery struct {
+				Source struct {
+					Suspend string `json:"suspend_operation_id"`
+				} `json:"source"`
+			} `json:"discovery"`
+			Resume handle `json:"resume_command"`
+		} `json:"checkpoint"`
 	}
-	json.Unmarshal(data, &r)
-	switch {
-	case r.Machine != nil:
-		return r.Machine.CurrentOperationID, nil
-	case r.Stop != nil:
-		return r.Stop.OperationID, nil
-	case r.Deletion != nil:
-		return r.Deletion.OperationID, nil
+	if json.Unmarshal(data, &r) != nil {
+		return "", errors.New("invalid action response")
 	}
-	return "", nil
+	var id string
+	switch action {
+	case "start":
+		id = r.Machine.Current
+	case "stop":
+		id = r.Stop.Operation
+	case "delete":
+		id = r.Deletion.Operation
+	case "suspend":
+		id = r.Checkpoint.Discovery.Source.Suspend
+	case "resume":
+		id = r.Checkpoint.Resume.Operation
+	case "snapshot-delete":
+		id = r.Operation.Operation
+	}
+	if id == "" {
+		return "", errors.New("missing action operation")
+	}
+	return id, nil
 }
 
 func (a *UserAPI) CreateSnapshot(ctx context.Context, machine string) (string, string, error) {
@@ -271,10 +305,13 @@ func (a *UserAPI) CreateSnapshot(ctx context.Context, machine string) (string, s
 }
 
 func (a *UserAPI) DeleteSnapshot(ctx context.Context, snapshot string) (string, error) {
-	_, err := a.mutate(ctx, func(c *userclient.Client, name string) (json.RawMessage, error) {
+	data, err := a.mutate(ctx, func(c *userclient.Client, name string) (json.RawMessage, error) {
 		return c.Mutate(ctx, name, a.cfg.Project, "snapshot-delete", snapshot)
 	})
-	return "", err
+	if err != nil {
+		return "", err
+	}
+	return actionOperation("snapshot-delete", data)
 }
 
 func (a *UserAPI) RestoreSnapshot(ctx context.Context, snapshot string) (string, string, error) {

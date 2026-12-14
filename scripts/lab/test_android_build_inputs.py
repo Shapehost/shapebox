@@ -63,11 +63,54 @@ class BuildInputs(unittest.TestCase):
             code, result = self.invoke(*args)
             self.assertEqual(code, 0)
             self.assertTrue(result['all_matched'])
+            pins = json.loads(inputs.SAMPLE_SET.read_text())
+            for name in inputs.SAMPLES:
+                (self.root / (name + '.apk')).write_bytes(self.binary.read_bytes())
+                pins['apks'][name]['apk_sha256'] = self.pin
+            index = self.root / 'reviewed.json'
+            index.write_text(json.dumps(pins))
+            with patch.object(inputs, 'SAMPLE_SET', index):
+                complete = args + ['--sample-dir', self.root]
+                code, result = self.invoke(*complete)
+                self.assertEqual(code, 0)
+                self.assertTrue(result['all_matched'])
+                (self.root / 'jni-durable.apk').write_bytes(b'resigned')
+                code, result = self.invoke(*complete)
+                self.assertEqual(code, 1)
+                self.assertFalse(result['all_matched'])
+                self.assertEqual(result['inputs']['sample_jni-durable'], 'hash_mismatch')
             self.binary.write_bytes(b'changed')
             code, result = self.invoke(*args)
             self.assertEqual(code, 1)
             self.assertEqual(result['inputs']['kernel'], 'hash_mismatch')
             self.assertEqual(result['inputs']['guest_agent'], 'matched')
+
+    def test_optional_sample_set_uses_reviewed_signed_apks(self):
+        pins = json.loads(inputs.SAMPLE_SET.read_text())
+        for name in inputs.SAMPLES:
+            apk = self.root / (name + '.apk')
+            apk.write_bytes(name.encode())
+            pins['apks'][name]['apk_sha256'] = inputs.sha_file(apk)
+        index = self.root / 'reviewed.json'
+        index.write_text(json.dumps(pins))
+        with patch.object(inputs, 'SAMPLE_SET', index):
+            self.assertEqual(inputs.sample_apks(self.root),
+                             {'sample_' + name: 'matched' for name in inputs.SAMPLES})
+            (self.root / 'jni-durable.apk').write_bytes(b'resigned')
+            (self.root / 'arm-only.apk').unlink()
+            pins['apks']['jni-durable']['apk_sha256'] = inputs.sha_file(self.root / 'jni-durable.apk')
+            (self.root / 'sample-set.json').write_text(json.dumps(pins))
+            code, result = self.invoke('--sample-dir', self.root)
+            self.assertEqual(code, 1)
+            self.assertEqual(result['inputs']['sample_jni-durable'], 'hash_mismatch')
+            self.assertEqual(result['inputs']['sample_arm-only'], 'missing_or_not_regular')
+            self.assertEqual(result['inputs']['sample_kotlin-durable'], 'matched')
+            for version in (True, 1.0, '1'):
+                index.write_text(json.dumps(dict(pins, version=version)))
+                self.assertEqual(inputs.sample_apks(self.root), {'sample_set': 'invalid_pin'})
+            del pins['apks']['arm-only']
+            index.write_text(json.dumps(pins))
+            self.assertEqual(inputs.sample_apks(self.root), {'sample_set': 'invalid_pin'})
 
     def test_directory_and_symlink_refused(self):
         link = self.root / 'link'

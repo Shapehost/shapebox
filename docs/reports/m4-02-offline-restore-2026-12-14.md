@@ -30,6 +30,44 @@ M4-02 still needs installed recovery on an independent host with the
 source unavailable, independent storage and guest verification. The
 same-host beta scope is unchanged.
 
+## Recovery across two MinIO processes
+
+At `a227caf26` the [two-store test](../testing/s3-contract-suite.md#paired-disk-recovery-from-a-second-store)
+passed three race-enabled repetitions for each manifest version on macOS
+ARM64 with Go 1.27.3. The two MinIO processes used separate temporary
+data directories and loopback ports. Neither endpoint listed the other
+endpoint's objects under its test prefix.
+
+Each publication recovered from cancellation after each object write.
+The fixture removed the synthetic disk files, copied the two chunks to
+the second store and retained the verified manifest in memory. It purged
+the original prefix before checking that the second store still reported
+the publication missing. After the manifest write, a fresh client restored
+both disks to their original sizes and SHA-256 digests. The destination
+had three objects and the source prefix remained empty. Both processes
+were removed after the test.
+
+The [SDK response-loss test](../../internal/snapshotstore/publication_test.go)
+also closed the HTTP connection after storing the manifest. Exact readback
+returned the committed pin. HTTP 503 or corrupt readback withheld the pin.
+Conditional replay recovered the same pin and both disks without another
+chunk upload for either version.
+
+## Multipart sweep limits
+
+The [collector test](../../internal/nodeclient/publication_multipart_retry_test.go)
+used eleven stale uploads on eleven simulated pages. The node had reported
+success after ten pages. It now reports an incomplete sweep and releases
+the transfer slot. An immediate call leaves the store closed. Moving the
+recorded sweep time back by the normal interval allowed the next listing
+to remove the eleventh upload. The [operator guide](../operator/bucket-protection.md)
+describes the remaining risk from repeatedly skipped entries.
+
+The storage suite passed under the race detector. The node multipart tests
+passed five race-enabled runs. These results cover local process separation
+and injected responses. Installed collection, provider replication, a second
+physical host and guest boot remain unverified.
+
 ## S3 client recovery after a full store
 
 The [SDK test](../../internal/snapshotstore/publication_test.go) uses the
@@ -63,3 +101,31 @@ go test -count=1 -race ./internal/snapshotstore
 The HTTP 507 response was injected. Both endpoints ran in one process.
 A real provider at capacity and a restore on independent hardware remain
 separate acceptance checks.
+
+## Linux helper retry on the same pair
+
+At `5098a01db`, a [writer subprocess](../../internal/hostruntime/publication_import_retry_linux_test.go)
+used the fleet import method to sync the 4 KiB root and the first 8 MiB
+of data. It exited with status 74 before the last 4 KiB. A fresh fleet
+object reopened the receiving operation. Repeating Begin preserved the
+root, the data prefix and the unwritten zero tail.
+
+Seal returned `ErrRecoveryRequired` for the incomplete pair and again
+after a full-length write of incorrect tail bytes. Lookup still reported
+`receiving` after each failure. Replaying all three writes with the right
+bytes sealed the pair. Another reopen found `prepared`, the original
+disk ownership record was byte-identical and a late write failed.
+
+On Linux ARM64 with Go 1.27.3, the following selection passed three times
+in an offline container with a private root-owned tmpfs. The standalone
+subprocess entry point `TestPublicationImportCrashChild` skipped on each
+pass as expected. All 17 other top-level tests passed each time.
+
+```sh
+go test -count=3 -v -run '^Test(PublicationImport|PublicationPreparedSeal|CheckpointClock)' ./internal/hostruntime
+```
+
+Use the [Linux hostruntime environment](../testing/hostruntime-test-environment.md).
+The test seeds the allocation and fleet route. It exercises process exit
+between writes with synthetic bytes. It does not involve a running helper
+service, physical power loss, a second host or a guest boot.

@@ -61,13 +61,16 @@ Neither tool produces a capacity figure or an SLO (D-06 stays open).
      `marks_seconds[name]`, measured from just before launch. Once the ready
      mark is seen, `fincore` runs again on the kernel, initrd and `shared-ro`
      drives (`resident_after_ready`) before teardown starts.
-   - *Ready* is the last mark. A missing earlier mark, a VMM exit, more than
-     2 MiB of serial output or the profile deadline fails the sample. Marks
+   - *Ready* is the last mark. The deadline runs from just before launch.
+     A timeout or a late mark fails the sample. Missing earlier marks,
+     VMM exit before ready, serial capture errors and output over 2 MiB
+     also fail it. Check the console through EOF after shutdown. Marks
      seen out of order complete the sample but make it invalid.
    - *Teardown* (`teardown_seconds`): SIGTERM, then a 10 s wait, then SIGKILL.
      Remove the namespace, the cgroup leaf and the run files. If the cgroup
      still lists a process, everything is kept and `cleanup_verified` is
-     false.
+     false. If cleanup cannot be verified, the run stops immediately.
+     Retain the receipt and investigate before starting any further samples.
 4. A failed sample ends the run. The receipt is still written, with that
    sample's error. Exit status: 0 when every sample is valid, 1 when the run
    finished but a sample is invalid or failed, 2 on a refusal.
@@ -117,7 +120,10 @@ and printed on stdout. Each sample's console log sits beside it as
 - **Run:** `run_id`, `passed`, `tool_sha256`, `started_at`, `finished_at`.
 - **Host:** hostname, SMBIOS UUID, kernel, the first CPU's vendor, family,
   model, stepping and microcode, `hypervisor_flag`, `MemTotal`, `nested`.
-  `parent_cache_controlled` is `false` on a nested lab.
+  The two original lab VMs remain nested even if the CPU flags omit
+  the hypervisor bit. The tool records `parent_cache_controlled=false`
+  because it controls only this node's cache. Use the independent
+  [host inventory](lw18-preinstall-inventory.md) to classify hardware.
 - **Inputs:** the runtime pins, and the profile (path, SHA-256 and every
   input digest).
 - **`samples[]`:** `kind`, `prepare_seconds`, `drop_seconds`, `residency[]`,
@@ -177,7 +183,9 @@ these keys are accepted. The origin must be `https://host[:port]`, and TLS
 control ticket. It attaches with `shapebox-terminal-v1`, clears the line
 (Ctrl-U), and then for each sample sends one printable byte (`a`–`z`, in
 turn) as an `input` frame. It then polls `read` frames back to back until
-that byte comes back. Fields:
+that byte comes back. The input acknowledgement and echo polls share
+a five-second deadline. A separate drain has five seconds to confirm
+quiet output. The receipt includes these fields.
 
 - `latency_ns`: from just before the input frame to the read response that
   holds the echo;
@@ -192,9 +200,15 @@ end. The shell must echo input.
 **Desktop.** The client creates a `control` desktop session, takes a ticket
 and attaches with `shapebox-desktop-v1`. It completes RFB 3.8 (None
 security inside the authenticated stream, shared ClientInit, Raw encoding
-only) without client-side pacing. Each sample moves the pointer between two
+only) without client-side pacing. Before sampling, the initial updates must
+cover the entire screen and the stream must then stay quiet for 150 ms.
+Both steps share a 30-second settling window. Overlapping rectangles count
+each pixel only once. Each sample moves the pointer between two
 points 240 px apart on the centre line. One incremental update request is
-always outstanding. Fields:
+always outstanding. A sample requires a nonempty rectangle and complete
+pixel data within five seconds of starting the pointer write. The
+[deadline tests](../reports/m0-interaction-deadlines-2026-12-14.md)
+cover late updates. The receipt includes these fields.
 
 - `latency_ns`: from just before the PointerEvent to the header of the first
   FramebufferUpdate that has a rectangle within 32 px of the new position;

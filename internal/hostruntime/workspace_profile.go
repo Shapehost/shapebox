@@ -23,10 +23,16 @@ func bindFleetWorkspace(p Profile) error {
 		return e
 	}
 	defer lock.Close()
-	raw, e := readJournalAt(lock, "runtime-base-profile.json", true)
+	return checkFleetBinding(lock, p, true)
+}
+
+func checkFleetBinding(lock *os.File, p Profile, bind bool) error {
+	raw, e := readJournalAt(lock, "runtime-base-profile.json", bind)
 	if e == nil {
-		if e = syncJournalDir(lock); e != nil {
-			return e
+		if bind {
+			if e = syncJournalDir(lock); e != nil {
+				return e
+			}
 		}
 		var b workspaceProfileBinding
 		if decode(raw, &b) != nil || b.Version != 1 || b.ProfileSHA256 != profileHash(p) {
@@ -58,8 +64,50 @@ func bindFleetWorkspace(p Profile) error {
 			return ErrRecoveryRequired
 		}
 	}
+	if !bind {
+		return nil
+	}
 	return writeExclusiveAt(lock, "runtime-base-profile.json", workspaceProfileBinding{1, profileHash(p)})
 }
 func (p Profile) supportsRuntimeProfile(shape *runtimeprofile.Shape) bool {
 	return validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) && effectiveRuntimeProfile(shape) == p.RuntimeShape() && (p.RuntimeProfile == nil || shape != nil)
+}
+
+// VerifyFleetWorkspace checks the selected workspace before a split service
+// installation. Terminal routes still bind the base and UID/GID allocation.
+// Use the startup route reader (including its durability barriers), without
+// creating a fleet or claiming an unbound workspace. Startup checks again.
+func VerifyFleetWorkspace(p Profile, limits FleetLimits) error {
+	p = copyPreviewPolicy(p)
+	if !limits.Valid() {
+		return ErrInvalid
+	}
+	if e := validateInspectionProfile(p); e != nil {
+		return e
+	}
+	// A configured qualification lane holds the workspace lease even
+	// when idle. Pin the directory for inspection without taking that lease.
+	root, e := pinPersistentWorkspace(nil, p.Workspace)
+	if e != nil {
+		return e
+	}
+	defer root.Close()
+	if e = checkFleetBinding(root, p, false); e != nil {
+		return e
+	}
+	fleet, e := openJournalBeneath(root, "fleet")
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	defer fleet.Close()
+	st, e := fleet.Stat()
+	if e != nil || st.Mode().Perm() != 0700 || checkFleetPin(fleet) != nil {
+		return ErrRecoveryRequired
+	}
+	f := PersistentFleet{p: p, limits: limits}
+	_, e = f.entriesAt(fleet)
+	return e
 }

@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
@@ -39,5 +40,13 @@ func upgradePreflight(ctx context.Context, p Plan) error {
 	if e != nil {
 		return e
 	}
-	return runtimeUpgradePreflight(ctx, profile.Workspace)
+	if e = runtimeUpgradePreflight(ctx, profile.Workspace); e != nil {
+		return e
+	}
+	if p.Config.Runtime != nil {
+		if e = hostruntime.VerifyFleetWorkspace(profile, p.Config.Runtime.Capacity); e != nil {
+			return fmt.Errorf("installation refused: selected workspace cannot reopen with this fleet profile and capacity: %w", e)
+		}
+	}
+	return nil
 }

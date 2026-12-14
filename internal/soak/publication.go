@@ -100,15 +100,7 @@ func (r *Runner) publicationRestore(ctx context.Context, w int) bool {
 		if errors.Is(err, errPublicationUnconfirmed) {
 			// Keep the slot charged. There is no confirmed ID to delete.
 			// Stop new work and let the drain handle known machines.
-			r.fleet.mu.Lock()
-			r.fleet.pending--
-			r.fleet.unconfirmed++
-			r.fleet.mu.Unlock()
-			r.keepMu.Lock()
-			if r.stopSteady != nil {
-				r.stopSteady()
-			}
-			r.keepMu.Unlock()
+			r.unconfirmedAdmission(true)
 		} else {
 			r.fleet.cancelCreate()
 		}
