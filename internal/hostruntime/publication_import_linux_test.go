@@ -22,7 +22,13 @@ func importTestPair(t *testing.T) (*PersistentFleet, *PersistentManager, Publica
 	s.Source.Snapshot.Data.SHA256 = hash(b)
 	s.Restore.ManifestSHA256 = s.Source.Snapshot.SHA256()
 	p := Profile{Workspace: root}
-	dir := filepath.Join(root, "fleet")
+	f, m := allocatedImport(t, p, s)
+	return f, m, s, a, b
+}
+
+func allocatedImport(t *testing.T, p Profile, s PublicationRestoreSpec) (*PersistentFleet, *PersistentManager) {
+	t.Helper()
+	dir := filepath.Join(p.Workspace, "fleet")
 	if e := os.Mkdir(dir, 0700); e != nil {
 		t.Fatal(e)
 	}
@@ -48,8 +54,9 @@ func importTestPair(t *testing.T) (*PersistentFleet, *PersistentManager, Publica
 	if e := allocatePublicationPair(context.Background(), mp, s); e != nil {
 		t.Fatal(e)
 	}
-	return f, m, s, a, b
+	return f, m
 }
+
 func TestPublicationImportWritesSealIntegrityAndLateWriteFence(t *testing.T) {
 	f, _, s, a, b := importTestPair(t)
 	ctx := context.Background()
