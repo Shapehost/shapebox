@@ -257,7 +257,7 @@ func (c *Client) sweepPublicationMultipart(ctx context.Context, settings publica
 	if !ok {
 		return nil
 	}
-	if _, e = janitor.AbortStaleMultipartUploads(ctx, publicationMultipartMinAge); e != nil {
+	if sweep, err := janitor.AbortStaleMultipartUploads(ctx, publicationMultipartMinAge); err != nil || sweep.Truncated {
 		return errors.New("publication multipart sweep incomplete")
 	}
 	return nil
