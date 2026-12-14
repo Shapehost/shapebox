@@ -545,8 +545,8 @@ ps -o user= -o group= -p "$(systemctl show -p MainPID --value shapebox-node.serv
 
 Expected:
 
-- the three units are `active` and `enabled`, each with a `Description=Shapebox …`
-  line (`shapebox-network.service` exists only with managed forwarding);
+- the helper and node units are `active` and `enabled`. With managed forwarding,
+  `shapebox-network.service` is `active` and [`static`](../../internal/serviceinstall/forwarding.go#L111). Each description starts with `Shapebox`;
 - `ControlGroup=/system.slice/shapebox-helper.service`, whose directory holds
   `supervisor`, `smoke` and `persistent`;
 - the helper socket and the node's credentials directory exist;
