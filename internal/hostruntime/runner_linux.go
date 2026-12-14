@@ -113,44 +113,40 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 			clean = false
 		}
 		if clean {
-			cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
-			defer stop()
-			if poolNetwork != nil {
-				if e := poolNetwork.Close(cleanupCtx); e != nil {
-					clean = false
-				}
-			}
-			if network != nil {
-				if e := network.cleanup(cleanupCtx); e != nil {
-					clean = false
-				}
-			}
-			if netCreated && clean {
-				if e := fixedCommand(cleanupCtx, "netns", "delete", namespace); e != nil {
-					clean = false
-				}
-			}
-			if poolNetwork != nil && clean {
-				if e := poolNetwork.VerifyGone(cleanupCtx); e != nil {
-					clean = false
-				}
-			}
-			if cgOwned {
-				if e := os.Remove(cg); e != nil && !os.IsNotExist(e) {
-					clean = false
-				}
-			} else if _, e := os.Lstat(cg); !os.IsNotExist(e) {
-				clean = false
-			}
-			if clean && evidence.Storage != nil && evidence.Storage.RootImageCloned && evidence.Storage.DataImageCloned {
-				unchanged := true
-				for _, artifact := range []Artifact{p.RootFS, p.DataDisk} {
-					if e := verifyArtifact(cleanupCtx, artifact, artifactLimit(p, artifact)); e != nil {
-						unchanged = false
-						runErr = errors.Join(runErr, errors.New("source image changed or could not be verified"))
+			var checkErr error
+			clean, checkErr = finishSmokeChecks(ctx, p, evidence.Storage, func(cleanupCtx context.Context) bool {
+				clean := true
+				if poolNetwork != nil {
+					if e := poolNetwork.Close(cleanupCtx); e != nil {
+						clean = false
 					}
 				}
-				evidence.Storage.SourceImagesUnchanged = unchanged
+				if network != nil {
+					if e := network.cleanup(cleanupCtx); e != nil {
+						clean = false
+					}
+				}
+				if netCreated && clean {
+					if e := fixedCommand(cleanupCtx, "netns", "delete", namespace); e != nil {
+						clean = false
+					}
+				}
+				if poolNetwork != nil && clean {
+					if e := poolNetwork.VerifyGone(cleanupCtx); e != nil {
+						clean = false
+					}
+				}
+				if cgOwned {
+					if e := os.Remove(cg); e != nil && !os.IsNotExist(e) {
+						clean = false
+					}
+				} else if _, e := os.Lstat(cg); !os.IsNotExist(e) {
+					clean = false
+				}
+				return clean
+			})
+			if checkErr != nil {
+				runErr = errors.Join(runErr, checkErr)
 			}
 			if clean {
 				if e := os.RemoveAll(work); e != nil {
@@ -350,4 +346,26 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		return evidence, errors.New("serial limit exceeded")
 	}
 	return evidence, nil
+}
+
+// finishSmokeChecks keeps teardown independent of request cancellation. Hashing
+// both source disks is part of qualification and uses the remaining run budget,
+// even when teardown consumed its entire allowance. A failed hash must fail the
+// smoke without preventing removal of the disposable workspace.
+func finishSmokeChecks(ctx context.Context, p Profile, storage *StorageEvidence, teardown func(context.Context) bool) (clean bool, checkErr error) {
+	cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+	defer stop()
+	if !teardown(cleanupCtx) {
+		return false, nil
+	}
+	if storage == nil || !storage.RootImageCloned || !storage.DataImageCloned {
+		return true, nil
+	}
+	for _, artifact := range []Artifact{p.RootFS, p.DataDisk} {
+		if err := verifyArtifact(ctx, artifact, artifactLimit(p, artifact)); err != nil {
+			checkErr = errors.New("source image changed or could not be verified")
+		}
+	}
+	storage.SourceImagesUnchanged = checkErr == nil
+	return true, checkErr
 }
