@@ -158,7 +158,7 @@ func run(args []string) error {
 		}
 		return string(response.Snapshot.Status), nil
 	})
-	client.SetQualificationHelpers(localhelper.Generation, func(ctx context.Context, path, id string) (hostruntime.Receipt, error) {
+	client.SetQualificationHelpers(localhelper.GenerationForHeartbeat, func(ctx context.Context, path, id string) (hostruntime.Receipt, error) {
 		r, e := localhelper.Smoke(ctx, path, id)
 		return r.Receipt, e
 	})

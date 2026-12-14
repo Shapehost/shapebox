@@ -4,9 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/shapehost/shapebox/internal/hostruntime"
 	"net/http"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+)
+
+// The GET budget includes time queued behind an existing validation.
+// Only the heartbeat client waits the full budget plus transport margin.
+const (
+	generationGETTimeout       = 45 * time.Second
+	heartbeatGenerationTimeout = generationGETTimeout + 5*time.Second
+	generationTimeout          = 35 * time.Second
 )
 
 type generationOperation func(context.Context) (hostruntime.GenerationObservation, error)
@@ -20,19 +29,30 @@ func serveGeneration(w http.ResponseWriter, r *http.Request, observe generationO
 		http.Error(w, "smoke profile disabled", 404)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), generationGETTimeout)
 	defer cancel()
 	g, e := observe(ctx)
-	if e != nil || !g.Valid() {
+	if e != nil || ctx.Err() != nil || !g.Valid() {
 		http.Error(w, "generation unavailable", 503)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(g)
 }
+
+// Generation retains the existing client deadline for operator and reboot requests.
 func Generation(ctx context.Context, path string) (hostruntime.GenerationObservation, error) {
+	return requestGeneration(ctx, path, generationTimeout)
+}
+
+// GenerationForHeartbeat allows a slower fresh observation on the monitoring path.
+func GenerationForHeartbeat(ctx context.Context, path string) (hostruntime.GenerationObservation, error) {
+	return requestGeneration(ctx, path, heartbeatGenerationTimeout)
+}
+
+func requestGeneration(ctx context.Context, path string, timeout time.Duration) (hostruntime.GenerationObservation, error) {
 	var g hostruntime.GenerationObservation
-	if e := helperRequest(ctx, path, 0, 35*time.Second, http.MethodGet, "/v1/linux-smoke/generation", nil, &g); e != nil {
+	if e := helperRequest(ctx, path, 0, timeout, http.MethodGet, "/v1/linux-smoke/generation", nil, &g); e != nil {
 		return g, e
 	}
 	if !g.Valid() {
