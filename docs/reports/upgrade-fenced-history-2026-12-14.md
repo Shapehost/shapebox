@@ -1,0 +1,69 @@
+# Signed upgrade histories across fenced restores, 14 December 2026
+
+**Both restored databases matched their own backup and journal evidence.
+Both refused a newer issuer head retained outside the backups.** A completion
+changed the reported outcome without changing the signed issuer history.
+A matching head alone cannot establish completion.
+
+## Procedure
+
+At `fb31bf437`, the [fenced backup test](../../internal/machines/upgrade_restore_history_integration_test.go)
+used two disposable PostgreSQL 16.16 clusters with distinct system
+identifiers on one Mac. Each used a private Unix socket with TCP disabled.
+The source had a fresh migrated schema, synthetic administrator, qualified
+node fixture, maintenance setting and target policy. The fixture generated
+a disposable CA and execution signing key.
+
+1. Sign a grant, append it using the maintenance and policy locks, and
+   compute the expected issuer head from the returned envelope. Keep that
+   head and a synthetic node journal attempt in test memory outside the
+   database and backup directories.
+2. Run `cprecovery.Backup` and `VerifyBackup`. Record a synthetic completion
+   directly in the outcome table and repeat the backup and verification.
+   Keep the two distinct manifest digests.
+3. Append a second signed grant to the source and retain its newer head.
+4. Restore each backup into a separate empty target database using
+   `cprecovery.Restore` in fenced mode. Require a fresh target signer,
+   retain the source public key for verification and check that the
+   restored node owning the history was revoked. Reconcile against the
+   actual protected receipt and keys written by the restore.
+
+| Restored snapshot | Reported | Unreported | Of those, consumed |
+| --- | ---: | ---: | ---: |
+| Before the completion | 0 | 1 | 1 |
+| After the completion | 1 | 0 | 0 |
+
+Neither snapshot had a recorded void or expiry. Each comparison rejected
+the other manifest digest, the second grant's head and an unresolved
+journal, returning a conflict and zero counts. The completed case also
+rejected a substituted terminal digest in an otherwise consistent journal.
+Repeating the matching comparison returned the original counts with
+no additional audit events.
+
+## Verification
+
+Use disposable PostgreSQL 16 servers only. Set `SHAPEBOX_TEST_DATABASE_URL`
+for the source, `SHAPEBOX_TEST_RESTORE_DATABASE_URL` for the separate
+target server with database creation rights, and `SHAPEBOX_TEST_POSTGRES_BIN`
+to a trusted directory of matching PostgreSQL tools. Check for skips.
+
+```sh
+go test -p 1 -race -v -count=3 -run '^TestUpgradeReconcile' -tags integration -timeout=5m ./internal/machines
+go vet -tags integration ./internal/machines
+```
+
+Go 1.27.3 on Darwin ARM64 passed all nine top-level tests three times
+with zero skips in 27.514 seconds. The new case performed six fenced
+restores in those runs. Vet passed. Both clusters stopped and their
+temporary directories were removed.
+
+## Limits
+
+The [issuer comparison](../design/upgrade-issuer-storage.md#restore-inventory-verification)
+remains a read-only diagnostic. This test used real PostgreSQL dumps,
+restores and issued signatures. The retained values shared the test
+process and hardware. No independent witness service, authenticated
+completion, locked installed node journal, production key custody,
+takeover, service upgrade or rollback was exercised. The source continued
+issuing after the backups. Neither restored database can use this result
+as permission to resume issuance. S08 and L10 remain open.

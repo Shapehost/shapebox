@@ -231,6 +231,13 @@ These fixtures construct records locally. The earlier [restore rehearsal](../rep
 was a separate exercise. Neither proves an installed recovery workflow
 with independently retained inventory.
 
+The [fenced history rehearsal](../reports/upgrade-fenced-history-2026-12-14.md)
+at `fb31bf437` compared two real restores using signed histories, actual
+protected target receipts and a synthetic node journal. The restored
+outcomes differed under the same issuer head. Both refused a later head.
+This test also requires `SHAPEBOX_TEST_POSTGRES_BIN` and a separate
+`SHAPEBOX_TEST_RESTORE_DATABASE_URL`. Without them the case skips.
+
 ## Remaining deployment work
 
 A production caller still needs authenticated administrator transport,
