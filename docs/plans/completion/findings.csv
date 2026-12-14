@@ -487,7 +487,7 @@ OPS-38,high,fixed,G7,,G7,../../security/findings-register.md#ops-38,verify on im
 OPS-39,low,fixed,G7,,G7,../../security/findings-register.md#ops-39,verify on impact,
 OPS-40,high,fixed,G7,,G7,../../security/findings-register.md#ops-40,verify on impact,
 LAB-01,medium,open,S17,L02,G0,../../security/findings-register.md#lab-01,pending,
-LAB-02,medium,open,S39,,G0,../../security/findings-register.md#lab-02,pending,
+LAB-02,medium,open,S39,,G0,../../security/findings-register.md#lab-02,946cd290a separates operator session and node recovery. Expired self-pinned server TLS remains unresolved.,../../runbooks/historical-recovery-server.md#identity-and-expiry-checks
 LAB-03,medium,open,S29,,G0,../../security/findings-register.md#lab-03,installation archived - runtime and accounting unresolved,../../retained-e604-archive-recovery.md#actual-lab-recovery
 LAB-04,medium,open,S29,,G0,../../security/findings-register.md#lab-04,network recovery command identified - original refusal and safe automatic cleanup open,execution.md#remote-delivery-cleanup-and-ci-evidence
 LAB-05,medium,open,S29,,G0,../../security/findings-register.md#lab-05,Interrupted progress diagnosis only - cause open,../../reports/s29-interrupted-progress-2026-12-14.md
