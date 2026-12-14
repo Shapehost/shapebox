@@ -710,7 +710,12 @@ measurement that did not establish denial (`unverified`). Neither value
 establishes the cause. Absence leaves the distinction unknown. Older
 strict readers reject receipts containing this field. Use the summary
 tool built from the same revision as the producer.
-Other nonempty stages become `other`.
+A failure at `ipv6-config` reports that stage alone. Before the single
+denial attempt, setup checks that the guest route to `2001:db8::1`
+selects `2001:db8::2` on eth0. Address assignment can return while the
+address is tentative. Only route reads repeat, with up to 22 waits of
+100 ms within the guest execution timeout. A configuration failure
+provides no denial evidence. Other nonempty stages become `other`.
 The summary omits identifiers, arbitrary strings and counter names.
 It cannot prove origin, explain the failure or authorize teardown.
 If the input is missing, ambiguous or refused, record that finding and

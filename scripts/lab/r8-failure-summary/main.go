@@ -66,7 +66,9 @@ func collect(src io.Reader, dst io.Writer) bool {
 	}
 	if n := e.Network; n != nil && n.FailedStage != "" {
 		out.FailedStage = "other"
-		if n.FailedStage == "ipv6-deny" {
+		if n.FailedStage == "ipv6-config" {
+			out.FailedStage = "ipv6-config"
+		} else if n.FailedStage == "ipv6-deny" {
 			out.FailedStage = "ipv6-deny"
 			out.IPv6Denied = &n.IPv6Denied
 			if drops, ok := n.Counters["ipv6_drops"]; ok {

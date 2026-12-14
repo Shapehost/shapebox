@@ -396,7 +396,7 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (result *Network
 		return result, e
 	}
 	result.SpoofedIPDenied = true
-	if e := call("ipv6-config", "ip", "-6", "addr", "add", "2001:db8::2/64", "dev", "eth0"); e != nil {
+	if e := call("ipv6-config", "sh", "-c", ipv6ProbeConfiguration); e != nil {
 		return result, e
 	}
 	if e := negative("ipv6-deny", "ipv6_drops", "ping6", "-I", "eth0", "-c", "1", "-W", "1", "2001:db8::1"); e != nil {
