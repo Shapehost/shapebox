@@ -98,3 +98,36 @@ At suspend the CP books 3 × 4,160. The helper adds two units and then one at re
 3. Recheck the empty installation and storage after staging and again between attempts. Budget transfer archive and extraction separately on the OS disk. The [launcher](../../scripts/lab/checkpoint_network_two_cycle_launcher.py#L91) limits the manifest to 1 MiB and 10,000 entries, with [512 MiB total file content](../../scripts/lab/checkpoint_network_two_cycle_launcher.py#L110). On the controller allow up to 384 MiB for three [sample files](../../scripts/lab/checkpoint_network_witness_controller.py#L271) plus reports, clocks and logs. Preserve all failed material. Require typed settlement and fresh capacity readings before L01.
 
 Before C, obtain reviewed profile and slot decisions, the unresolved workload bounds above and a fresh post-S0 inventory. Recheck CPU visibility, usable RAM, ancestor and swap limits, XFS mount, free bytes and inodes, project quotas, remaining reservations, protected archives, OS disk and parent growth. Recompute the table against that evidence. Under C.1, a need to free space, add storage or change parent or peer resources goes to the owner. No such change is assumed.
+
+## Soak allocation preflight on 14 December
+
+On the four-vCPU guest the current [load ladder](../runbooks/lab-load-test.md#load-ladder)
+cannot yield an automatic LW11 allocation. The one-vCPU Linux fixture
+allows at most three active machines after the matching qualification
+reserve. The desktop ceiling is one. Memory, disk or policy may reduce
+these further.
+
+For one isolated node with no unrelated guests, cap the running peak by
+both the available slots and the sum of tenant limits. The
+[report](../../internal/soak/report.go) measures the shared running count.
+The [proposal](../../scripts/lab/capacity_proposal.py) uses the largest
+observed peak, multiplies by 0.75 and rounds down. Do not add peaks
+from different scrapes. For three available slots the upper bounds are
+
+| Step | Tenants | Requested maximum per tenant | Peak at most | Proposed machines at most |
+| --- | ---: | ---: | ---: | ---: |
+| L0 or L1 | 1 | 1 | 1 | 0 |
+| L2 | 2 | 1 | 2 | 1 |
+| L3 | 4 | 1 | 3 | 2 |
+| L4 if eligible | 4 | 2 | 3 | 2 |
+
+Every proposal is smaller than the tenant count. Even a passing ladder
+cannot assign one machine to each tenant under these limits. For two
+tenants the observed peak must reach three. For four it must reach six.
+The L2 limits first permit three at five available slots. L4 needs at
+least six slots and an eligible L3. These are necessary conditions only.
+Allow the matching reserve in addition to those slots and check all other
+resources independently. Use a larger qualified installation or obtain a
+reviewed smaller configuration before scheduling the 72-hour run. The
+[installed disk percentiles](m0-baseline-2026-12-14.md#installed-checkpoint-baseline)
+cannot supply a load ladder or set an SLO.

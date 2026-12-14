@@ -316,7 +316,7 @@ SNP-52,low,fixed,G4,,G4,../../security/findings-register.md#snp-52,verify on imp
 SNP-53,low,fixed,G4,,G4,../../security/findings-register.md#snp-53,verify on impact,
 SNP-54,low,fixed,G4,,G4,../../security/findings-register.md#snp-54,verify on impact,
 SNP-55,low,fixed,G4,,G4,../../security/findings-register.md#snp-55,verify on impact,
-CKP-01,high,open,S29,L08D,G5,../../security/findings-register.md#ckp-01,pending,
+CKP-01,high,open,S29,L08D L08N,G5,../../security/findings-register.md#ckp-01,Disk rerun passed. Witness archived after 12/100. Resume 13 cause and fresh network campaign remain open.,execution.md#checkpoint-hardware-and-rehearsal-evidence
 CKP-02,high,open,S01,L14,G5,../../security/findings-register.md#ckp-02,pending,
 CKP-03,high,open,S25,L05 L13,G5,../../security/findings-register.md#ckp-03,Local retry injection and process death passed - installed faults pending,../../reports/ckp03-retry-faults-2026-12-14.md
 CKP-04,high,open,S29,L08D L08N,G5,../../security/findings-register.md#ckp-04,Installed disk 100/100 and cleanup passed. Network continuity and the resume 13 cause remain open.,execution.md#checkpoint-hardware-and-rehearsal-evidence
