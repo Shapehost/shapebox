@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""M1 follow-on on release N (R2 and the R4 revoke), Mac side, through vmctl.
+"""M1 follow-on on release N (R2 and the R4 revoke), Mac side, through shapebox.
 
 usage: /usr/bin/python3 -I m1f_live.py <config> <step> [options]
 
-docs/runbooks/m1-follow-on-release-n.md. Every product call is `vmctl user` with
+docs/runbooks/m1-follow-on-release-n.md. Every product call is `shapebox user` with
 the configured origin, CA and state directory; nothing else is reachable. Each
 step writes one record, <LOG_DIR>/m1f/<step>.json, exactly once (O_EXCL), with
 its own `outcome` (pass or fail), so every outcome is kept. Steps:
 
-  precheck                  vmctl is the pinned binary; NODE is ready (the
+  precheck                  shapebox is the pinned binary; NODE is ready (the
                             inventory view), its maintenance plan is empty,
                             drained and has no retained disk; PROJECT has no
-                            live machine; TEMPLATE is manageable there; vmctl
+                            live machine; TEMPLATE is manageable there; shapebox
                             holds no request record for RUN's create or delete.
                             A failed precheck refuses (exit 2) and records nothing.
   create                    the one R2 machine (request <RUN>-create).
@@ -38,9 +38,9 @@ its own `outcome` (pass or fail), so every outcome is kept. Steps:
                             required step passed (and helper, if recorded).
   revoke --node N --confirm N --acknowledge-irreversible
                             R4, IRREVERSIBLE, once: NODE ready, its plan settled,
-                            PROJECT without a live machine; then `vmctl user
+                            PROJECT without a live machine; then `shapebox user
                             node-revoke --reason decommission`; pass needs the
-                            answer {"node_id": NODE, "revoked": true}. A vmctl
+                            answer {"node_id": NODE, "revoked": true}. A shapebox
                             error or another answer is recorded as `uncertain`;
                             it is never retried. LOG_DIR/m1f/revoke.sent is
                             written (O_EXCL) just before the send: a rerun after
@@ -52,9 +52,9 @@ its own `outcome` (pass or fail), so every outcome is kept. Steps:
   status                    prints each record's outcome (read-only).
 
 Config: one owner-only file of KEY=VALUE lines (no shell; every key exactly once):
-  VMCTL VMCTL_SHA ORIGIN CA_FILE ADMIN_STATE USER_STATE PROJECT TEMPLATE NODE RUN LOG_DIR
+  SHAPEBOX_CLI SHAPEBOX_CLI_SHA ORIGIN CA_FILE ADMIN_STATE USER_STATE PROJECT TEMPLATE NODE RUN LOG_DIR
 
-Exit 0 = the step passed, 1 = it failed (recorded) or vmctl failed (not
+Exit 0 = the step passed, 1 = it failed (recorded) or shapebox failed (not
 recorded), 2 = refused before acting.
 """
 import argparse
@@ -68,7 +68,7 @@ import subprocess
 import sys
 import time
 
-KEYS = ('VMCTL', 'VMCTL_SHA', 'ORIGIN', 'CA_FILE', 'ADMIN_STATE', 'USER_STATE', 'PROJECT', 'TEMPLATE', 'NODE', 'RUN', 'LOG_DIR')
+KEYS = ('SHAPEBOX_CLI', 'SHAPEBOX_CLI_SHA', 'ORIGIN', 'CA_FILE', 'ADMIN_STATE', 'USER_STATE', 'PROJECT', 'TEMPLATE', 'NODE', 'RUN', 'LOG_DIR')
 HEX = re.compile(r'[0-9a-f]{32}')
 STEPS = ('precheck', 'create', 'running', 'rediscovered-cp', 'rediscovered-node', 'delete', 'settled')
 OPTIONAL = ('rediscovered-helper',)
@@ -77,7 +77,7 @@ IDENTITY = ('id', 'project_id', 'template_id', 'node_id', 'generation', 'assignm
 SNAPSHOT = IDENTITY + ('desired_state', 'observed_state', 'runtime_current', 'observed_at', 'observed_revision',
                        'current_operation_id')
 POLL_S = 5
-VMCTL_TIMEOUT_S = 300
+SHAPEBOX_CLI_TIMEOUT_S = 300
 
 
 class Refused(Exception):
@@ -150,11 +150,11 @@ def load_config(path):
         c[key] = value
     missing = [k for k in KEYS if k not in c]
     require(not missing, 'missing config keys: %s' % ','.join(missing))
-    for key in ('VMCTL', 'CA_FILE', 'ADMIN_STATE', 'USER_STATE', 'LOG_DIR'):
+    for key in ('SHAPEBOX_CLI', 'CA_FILE', 'ADMIN_STATE', 'USER_STATE', 'LOG_DIR'):
         v = c[key]
         require(os.path.isabs(v) and os.path.normpath(v) == v and re.fullmatch(r'[A-Za-z0-9_./-]+', v) is not None,
                 '%s must be a clean absolute path' % key)
-    require(re.fullmatch(r'[0-9a-f]{64}', c['VMCTL_SHA']) is not None, 'VMCTL_SHA must be 64 lowercase hex digits')
+    require(re.fullmatch(r'[0-9a-f]{64}', c['SHAPEBOX_CLI_SHA']) is not None, 'SHAPEBOX_CLI_SHA must be 64 lowercase hex digits')
     require(re.fullmatch(r'https://127\.0\.0\.1:[1-9][0-9]{3,4}', c['ORIGIN']) is not None,
             'ORIGIN must be https://127.0.0.1:<port> (the tunnel)')
     for key in ('PROJECT', 'TEMPLATE', 'NODE'):
@@ -169,11 +169,11 @@ def load_config(path):
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0,
                 '%s is not a private directory of this user' % key)
     try:
-        info = os.lstat(c['VMCTL'])
+        info = os.lstat(c['SHAPEBOX_CLI'])
     except FileNotFoundError:
-        raise Refused('VMCTL does not exist')
-    require(stat.S_ISREG(info.st_mode) and info.st_mode & 0o022 == 0, 'VMCTL is not a regular file writable only by its owner')
-    require(sha256(c['VMCTL']) == c['VMCTL_SHA'], 'VMCTL differs from VMCTL_SHA')
+        raise Refused('SHAPEBOX_CLI does not exist')
+    require(stat.S_ISREG(info.st_mode) and info.st_mode & 0o022 == 0, 'SHAPEBOX_CLI is not a regular file writable only by its owner')
+    require(sha256(c['SHAPEBOX_CLI']) == c['SHAPEBOX_CLI_SHA'], 'SHAPEBOX_CLI differs from SHAPEBOX_CLI_SHA')
     return c
 
 
@@ -182,15 +182,15 @@ class Session:
         self.c = c
         self.dir = c['LOG_DIR'] + '/m1f'
 
-    # --- product reads and writes, all through vmctl ---------------------------
+    # --- product reads and writes, all through shapebox ---------------------------
     def vm(self, role, action, *flags):
         state = self.c['ADMIN_STATE'] if role == 'admin' else self.c['USER_STATE']
-        argv = [self.c['VMCTL'], 'user', action, '--origin', self.c['ORIGIN'], '--ca-file', self.c['CA_FILE'],
+        argv = [self.c['SHAPEBOX_CLI'], 'user', action, '--origin', self.c['ORIGIN'], '--ca-file', self.c['CA_FILE'],
                 '--state-dir', state] + list(flags)
         try:
-            result = subprocess.run(argv, capture_output=True, text=True, timeout=VMCTL_TIMEOUT_S)
+            result = subprocess.run(argv, capture_output=True, text=True, timeout=SHAPEBOX_CLI_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            raise VmError('%s %s timed out after %d s' % (role, action, VMCTL_TIMEOUT_S))
+            raise VmError('%s %s timed out after %d s' % (role, action, SHAPEBOX_CLI_TIMEOUT_S))
         if result.returncode != 0:
             raise VmError('%s %s exited %d: %s' % (role, action, result.returncode, result.stderr.strip()[-400:]))
         try:
@@ -337,7 +337,7 @@ def step_precheck(s):
     require(not os.path.lexists(s.dir), 'LOG_DIR/m1f already exists; a follow-on runs once per RUN')
     names = tuple('request-%s-%s.json' % (c['RUN'], kind) for kind in ('create', 'delete'))
     used = sorted(n for n in os.listdir(c['USER_STATE']) if n.startswith(names))
-    require(not used, 'vmctl already holds request records for RUN (%s); use a new RUN' % ','.join(used)[:200])
+    require(not used, 'shapebox already holds request records for RUN (%s); use a new RUN' % ','.join(used)[:200])
     try:
         rows = s.machines()
         node = s.node()
@@ -354,7 +354,7 @@ def step_precheck(s):
             'TEMPLATE is not manageable in PROJECT')
     os.mkdir(s.dir, 0o700)
     os.chmod(s.dir, 0o700)
-    return s.write('precheck', {'outcome': 'pass', 'vmctl_sha256': c['VMCTL_SHA'], 'project_machines': len(rows),
+    return s.write('precheck', {'outcome': 'pass', 'shapebox_sha256': c['SHAPEBOX_CLI_SHA'], 'project_machines': len(rows),
                                 'node': node_view(node), 'plan': plan_view(plan)})
 
 
@@ -621,13 +621,13 @@ def step_revoke(s, node_arg, confirm, acknowledged):
     record = {'requested_at': requested, 'node_before': node_view(node), 'plan_before': plan_view(plan)}
     if error is not None:
         record.update(outcome='uncertain', error=error,
-                      reason='vmctl did not confirm; never retried: run `revoked` to learn the state')
+                      reason='shapebox did not confirm; never retried: run `revoked` to learn the state')
         s.write('revoke', record)
         return 1
     ok = out.get('node_id') == c['NODE'] and out.get('revoked') is True
     record.update(outcome='pass' if ok else 'uncertain', response={k: out.get(k) for k in ('node_id', 'revoked', 'reason')})
     if not ok:
-        record['reason'] = 'vmctl answered without revoked: true for NODE; never retried: run `revoked` to learn the state'
+        record['reason'] = 'shapebox answered without revoked: true for NODE; never retried: run `revoked` to learn the state'
     return s.write('revoke', record)
 
 

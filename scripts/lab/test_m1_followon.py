@@ -8,9 +8,9 @@ The payloads need root on lab02. These tests check that a missing or malformed
 prepended value, a wrong host, boot or confirmation is refused before anything
 runs, and then run each payload past the host check on a relocated temporary
 root ("fake tree") with fakes for id, systemctl, journalctl, curl, lsblk and
-vmctl, a fake /proc and a fake helper cgroup: the JSON each prints, its
+shapebox, a fake /proc and a fake helper cgroup: the JSON each prints, its
 verdicts, its one-time receipts and what it never prints. The Mac tool
-m1f_live.py runs against a fake vmctl. The pin rows are checked by
+m1f_live.py runs against a fake shapebox. The pin rows are checked by
 test_m1_followon_pins.py, a separate file, so that filling them changes no
 pinned file.
 """
@@ -36,7 +36,7 @@ BOOT = 'd7a1d856-0f6c-4926-9782-064907e41b68'
 NODE = '0eabb6ed' + '1' * 24
 OTHER = 'f' * 32
 RUN = 'm1f-20261202-a1'
-PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run)(?=/)')
+PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run|root)(?=/)')
 SECRET = 'SECRET-CERT-HASH-DO-NOT-PRINT'
 FAST = (("WAIT_S = {'cp': 60, 'node': 120, 'helper': 180}[side]", "WAIT_S = {'cp': 8, 'node': 8, 'helper': 8}[side]"),
         ('SETTLE_S = 30\n', 'SETTLE_S = 4\n'), ('START_WAIT_S = 30\n', 'START_WAIT_S = 8\n'),
@@ -109,7 +109,7 @@ if a[0] == 'show':
         print('%s=%s' % (p, st.get(p, '0' if p.endswith(('PID', 'Monotonic', 'Status', 'Code', 'NRestarts')) else '')))
     # Advance only after reporting the current sample. A slow interpreter
     # startup must not skip the running or exited state of the fake unit.
-    if u == 'agents-cloud-node.service' and beh.get('watch_steps'):
+    if u == 'shapebox-node.service' and beh.get('watch_steps'):
         step = beh['watch_steps'].pop(0)
         if 'replace' in step:
             units[u] = step['replace']
@@ -126,28 +126,28 @@ if a[0] == 'restart':
     if beh.get('restart_rc'):
         sys.exit(beh['restart_rc'])
     pid = bump(u)
-    if u == 'agents-cloud-helper.service':
-        node_pid = units['agents-cloud-node.service']['MainPID'] if beh.get('helper_only') else bump('agents-cloud-node.service')
+    if u == 'shapebox-helper.service':
+        node_pid = units['shapebox-node.service']['MainPID'] if beh.get('helper_only') else bump('shapebox-node.service')
         if beh.get('heartbeat', True):
             journal('node-agent[%s]' % node_pid, 'Heartbeat accepted', time.time() + 1.5)
-    elif u == 'agents-cloud-node.service':
+    elif u == 'shapebox-node.service':
         if beh.get('heartbeat', True):
             journal('node-agent[%s]' % (pid if not beh.get('heartbeat_other_pid') else '1'), 'Heartbeat accepted', time.time() + 1.5)
         if beh.get('nrestarts'):
             units[u]['NRestarts'] = '1'
     else:
         if beh.get('heartbeat', True):
-            journal('node-agent[%s]' % units['agents-cloud-node.service']['MainPID'], 'Heartbeat accepted', time.time() + 1.5)
+            journal('node-agent[%s]' % units['shapebox-node.service']['MainPID'], 'Heartbeat accepted', time.time() + 1.5)
     if beh.get('smoke_vmm'):
         r = os.environ['FAKE_ROOT']
         os.makedirs(os.path.join(r, 'proc/5555'), exist_ok=True)
         open(os.path.join(r, 'proc/5555/comm'), 'w').write('firecracker\n')
         open(os.path.join(r, 'proc/5555/stat'), 'w').write('5555 (firecracker) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 999 0 0\n')
-        open(os.path.join(r, 'proc/5555/cgroup'), 'w').write('0::/system.slice/agents-cloud-helper.service/smoke\n')
+        open(os.path.join(r, 'proc/5555/cgroup'), 'w').write('0::/system.slice/shapebox-helper.service/smoke\n')
     if beh.get('bump_other'):
         bump(beh['bump_other'])
     if beh.get('agent_failed'):
-        journal('node-agent[%s]' % units['agents-cloud-node.service']['MainPID'], 'node agent failed: boom', time.time() + 1.2)
+        journal('node-agent[%s]' % units['shapebox-node.service']['MainPID'], 'node agent failed: boom', time.time() + 1.2)
     if beh.get('kill_vmm'):
         import shutil
         shutil.rmtree(os.path.join(os.environ['FAKE_ROOT'], 'proc', '4242'), True)
@@ -176,21 +176,21 @@ if a[0] == 'start':
         st.update(ActiveState='inactive', SubState='dead', Result='success', ExecMainCode='1', ExecMainStatus='77', NRestarts='0',
                   ExecMainExitTimestampMonotonic=str(int((now + beh.get('run_s', 0.4)) * 1e6)))
         journal('node-agent[%s]' % pid, 'node revoked by control plane; stopping', now + 0.2)
-        journal('systemd[1]', 'agents-cloud-node.service: Main process exited, code=exited, status=77/n/a', now + 0.3)
-        journal('systemd[1]', 'agents-cloud-node.service: Deactivated successfully.', now + 0.35)
+        journal('systemd[1]', 'shapebox-node.service: Main process exited, code=exited, status=77/n/a', now + 0.3)
+        journal('systemd[1]', 'shapebox-node.service: Deactivated successfully.', now + 0.35)
     elif mode == 'noisy':
         st.update(ActiveState='inactive', SubState='dead', Result='success', ExecMainCode='1', ExecMainStatus='77', NRestarts='0',
                   ExecMainExitTimestampMonotonic=str(int((now + 0.4) * 1e6)))
         journal('node-agent[%s]' % pid, 'Heartbeat accepted', now + 0.1)
         journal('node-agent[%s]' % pid, 'node revoked by control plane; stopping', now + 0.2)
-        journal('systemd[1]', 'agents-cloud-node.service: Main process exited, code=exited, status=77/n/a', now + 0.3)
-        journal('systemd[1]', 'agents-cloud-node.service: Main process exited, code=exited, status=77/n/a', now + 0.31)
+        journal('systemd[1]', 'shapebox-node.service: Main process exited, code=exited, status=77/n/a', now + 0.3)
+        journal('systemd[1]', 'shapebox-node.service: Main process exited, code=exited, status=77/n/a', now + 0.31)
     elif mode == 'loop':
         st.update(ActiveState='activating', SubState='auto-restart', Result='exit-code', ExecMainCode='1', ExecMainStatus='1',
                   NRestarts='1', ExecMainExitTimestampMonotonic=str(int((now + 0.3) * 1e6)))
         journal('node-agent[%s]' % pid, 'node agent failed: control-plane request failed', now + 0.2)
-        journal('systemd[1]', 'agents-cloud-node.service: Main process exited, code=exited, status=1/FAILURE', now + 0.3)
-        journal('systemd[1]', 'agents-cloud-node.service: Scheduled restart job, restart counter is at 1.', now + 0.4)
+        journal('systemd[1]', 'shapebox-node.service: Main process exited, code=exited, status=1/FAILURE', now + 0.3)
+        journal('systemd[1]', 'shapebox-node.service: Scheduled restart job, restart counter is at 1.', now + 0.4)
     elif mode == 'heartbeat':
         st.update(ActiveState='active', SubState='running', MainPID=pid, ExecMainExitTimestampMonotonic='0')
         journal('node-agent[%s]' % pid, 'Heartbeat accepted', now + 0.2)
@@ -228,13 +228,13 @@ echo "lsblk $*" >> "$FAKE/calls.log"
 cat "$FAKE/lsblk.json"
 '''
 
-FAKE_VMCTL = r'''#!PYTHON
+FAKE_SHAPEBOX_CLI = r'''#!PYTHON
 import hashlib, json, os, sys
 fake = os.environ['FAKE']
 root = os.environ['FAKE_ROOT']
 beh = json.load(open(os.path.join(fake, 'behaviour.json')))
 with open(os.path.join(fake, 'calls.log'), 'a') as f:
-    f.write('vmctl ' + ' '.join(sys.argv[1:]) + '\n')
+    f.write('shapebox ' + ' '.join(sys.argv[1:]) + '\n')
 a = sys.argv[1:]
 if a[:2] == ['node', 'service-apply']:
     plan = json.load(open(a[a.index('--plan') + 1]))
@@ -286,12 +286,12 @@ class Fixture:
         self.data = self.root / 'var/lib/agents-cloud'
         plan = {'version': 1, 'created_at': '2026-12-01T10:00:00.123456789Z',
                 'config': {'installer': {'data_dir': str(self.data), 'artifacts': []}}, 'plan_sha256': 'a' * 64}
-        write(self.root / 'etc/agents-cloud-input/service-plan.json', json.dumps(plan, indent=2) + '\n', 0o600)
-        write(self.root / 'etc/agents-cloud-input/preflight.json', json.dumps({'data_dir': str(self.data),
+        write(self.root / 'root/service-plan.json', json.dumps(plan, indent=2) + '\n', 0o600)
+        write(self.root / 'etc/shapebox-input/preflight.json', json.dumps({'data_dir': str(self.data),
                                                                                  'min_memory_bytes': 1, 'min_disk_bytes': 1,
                                                                                  'artifacts': []}), 0o600)
         write(self.data / 'service-agent/identity.json', json.dumps({'node_id': NODE, 'private_key': SECRET}), 0o600)
-        cg = self.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service'
+        cg = self.root / 'sys/fs/cgroup/system.slice/shapebox-helper.service'
         (cg / 'persistent').mkdir(parents=True)
         (cg / 'smoke').mkdir(parents=True)
         write(cg / 'smoke/cgroup.procs', '')
@@ -301,13 +301,13 @@ class Fixture:
         write(self.bin / 'curl', FAKE_CURL, 0o755)
         write(self.bin / 'lsblk', FAKE_LSBLK, 0o755)
         write(self.fake / 'lsblk.json', '{"blockdevices":[{"name":"vda"},{"name":"vdb"}]}\n')
-        write(self.root / 'opt/agents-cloud/bin/vmctl', FAKE_VMCTL.replace('#!PYTHON', '#!' + PY), 0o755)
+        write(self.root / 'opt/shapebox/bin/shapebox', FAKE_SHAPEBOX_CLI.replace('#!PYTHON', '#!' + PY), 0o755)
         base = {'LoadState': 'loaded', 'ActiveState': 'active', 'SubState': 'running', 'Result': 'success', 'NRestarts': '0'}
         self.units = units or {
-            'agents-cloud-control-plane.service': dict(base, MainPID='100', ExecMainPID='100', InvocationID='c' * 32),
-            'agents-cloud-node.service': dict(base, MainPID='200', ExecMainPID='200', InvocationID='d' * 32),
-            'agents-cloud-helper.service': dict(base, MainPID='300', ExecMainPID='300', InvocationID='e' * 32),
-            'agents-cloud-network.service': dict(base, SubState='exited', MainPID='0', InvocationID='f' * 32)}
+            'shapebox-control-plane.service': dict(base, MainPID='100', ExecMainPID='100', InvocationID='c' * 32),
+            'shapebox-node.service': dict(base, MainPID='200', ExecMainPID='200', InvocationID='d' * 32),
+            'shapebox-helper.service': dict(base, MainPID='300', ExecMainPID='300', InvocationID='e' * 32),
+            'shapebox-network.service': dict(base, SubState='exited', MainPID='0', InvocationID='f' * 32)}
         self.save_units()
         self.behave({})
         write(self.fake / 'journal.txt', '')
@@ -330,10 +330,10 @@ class Fixture:
     def vmm(self, pid=4242, leaf='9' * 32, cls='persistent'):
         write(self.root / ('proc/%d/comm' % pid), 'firecracker\n')
         write(self.root / ('proc/%d/stat' % pid), '%d (firecracker) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 777 0 0\n' % pid)
-        write(self.root / ('proc/%d/cgroup' % pid), '0::/system.slice/agents-cloud-helper.service/%s\n' % (cls + '/' + leaf if cls == 'persistent' else cls))
+        write(self.root / ('proc/%d/cgroup' % pid), '0::/system.slice/shapebox-helper.service/%s\n' % (cls + '/' + leaf if cls == 'persistent' else cls))
         if cls != 'persistent':
             return
-        (self.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent' / leaf).mkdir(parents=True, exist_ok=True)
+        (self.root / 'sys/fs/cgroup/system.slice/shapebox-helper.service/persistent' / leaf).mkdir(parents=True, exist_ok=True)
 
     def compose(self, name, values):
         t = PATH_RE.sub(lambda m: str(self.root) + m.group(0), text(name))
@@ -402,7 +402,7 @@ class PayloadText(unittest.TestCase):
         self.assertNotIn('node-revoke', v)
         n = python_body('m1f-installer-negative.sh')
         self.assertEqual(re.findall(r"\['systemctl', '([a-z-]+)'", n), ['show'])
-        self.assertEqual(sorted(set(re.findall(r"vmctl\(\['node', '([a-z-]+)'", n))), ['install', 'service-apply'])
+        self.assertEqual(sorted(set(re.findall(r"shapebox\(\['node', '([a-z-]+)'", n))), ['install', 'service-apply'])
         for word in ('mkfs', 'mount ', 'wipefs', 'parted', 'sgdisk', 'umount'):
             self.assertNotIn(word, n)
 
@@ -446,9 +446,9 @@ class Refusals(unittest.TestCase):
                 self.assertEqual(r.stdout.strip(), 'refused: run as root', v)
 
     def test_negative_values(self):
-        good = {'BOOT_ID': BOOT, 'RUN': RUN, 'CASE': 'apply-digest', 'VMCTL_SHA': 'a' * 64, 'PLAN_SHA': 'b' * 64,
+        good = {'BOOT_ID': BOOT, 'RUN': RUN, 'CASE': 'apply-digest', 'SHAPEBOX_CLI_SHA': 'a' * 64, 'PLAN_SHA': 'b' * 64,
                 'LAB_CONFIRM': '--lab-confirm=apply-digest:%s' % RUN}
-        for key, bad in (('CASE', 'apply'), ('VMCTL_SHA', 'A' * 64), ('PLAN_SHA', 'b' * 63),
+        for key, bad in (('CASE', 'apply'), ('SHAPEBOX_CLI_SHA', 'A' * 64), ('PLAN_SHA', 'b' * 63),
                          ('LAB_CONFIRM', '--lab-confirm=preflight-unmounted:%s' % RUN), ('RUN', RUN + '!')):
             r = plain('m1f-installer-negative.sh', dict(good, **{key: bad}))
             self.assertEqual(r.returncode, 2, (key, r.stdout))
@@ -461,7 +461,7 @@ class Refusals(unittest.TestCase):
                                             'LAB_CONFIRM': '--lab-confirm=restart:node:%s:%s' % (NODE, RUN)}),
                         ('m1f-revoked.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'NODE': NODE, 'MODE': 'start',
                                             'LAB_CONFIRM': '--lab-confirm=start-revoked:%s:%s' % (NODE, RUN + 'x')}),
-                        ('m1f-installer-negative.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'CASE': 'apply-digest', 'VMCTL_SHA': 'a' * 64,
+                        ('m1f-installer-negative.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'CASE': 'apply-digest', 'SHAPEBOX_CLI_SHA': 'a' * 64,
                                                        'PLAN_SHA': 'b' * 64, 'LAB_CONFIRM': '--lab-confirm=apply-digest:x'})):
             r = f.run(name, v)
             self.assertEqual(r.returncode, 2, name)
@@ -503,9 +503,9 @@ class Restart(unittest.TestCase):
         self.assertRegex(d['restart_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         self.assertEqual(d['vmm_before'], d['vmm_after'])
         after = f.load_units()
-        self.assertNotEqual(after['agents-cloud-control-plane.service']['MainPID'], before['agents-cloud-control-plane.service']['MainPID'])
-        self.assertEqual(after['agents-cloud-node.service'], before['agents-cloud-node.service'])
-        self.assertEqual([c for c in f.calls() if c.startswith('systemctl restart')], ['systemctl restart agents-cloud-control-plane.service'])
+        self.assertNotEqual(after['shapebox-control-plane.service']['MainPID'], before['shapebox-control-plane.service']['MainPID'])
+        self.assertEqual(after['shapebox-node.service'], before['shapebox-node.service'])
+        self.assertEqual([c for c in f.calls() if c.startswith('systemctl restart')], ['systemctl restart shapebox-control-plane.service'])
         self.assertTrue(f.state(RUN, 'restart-cp.json').exists())
         self.assertEqual(json.loads(f.state(RUN, 'restart-cp.result.json').read_text())['verdict'], 'pass')
         self.assertEqual(oct(f.state(RUN).stat().st_mode & 0o777), '0o700')
@@ -515,8 +515,8 @@ class Restart(unittest.TestCase):
         r = f.run('m1f-restart.sh', self.values('node'))
         d = doc(r)
         self.assertEqual((r.returncode, d['verdict']), (0, 'pass'), d)
-        self.assertEqual([c for c in f.calls() if c.startswith('systemctl restart')][-1], 'systemctl restart agents-cloud-node.service')
-        self.assertEqual(f.load_units()['agents-cloud-helper.service'], before['agents-cloud-helper.service'])
+        self.assertEqual([c for c in f.calls() if c.startswith('systemctl restart')][-1], 'systemctl restart shapebox-node.service')
+        self.assertEqual(f.load_units()['shapebox-helper.service'], before['shapebox-helper.service'])
         self.assertNotIn(SECRET, r.stdout)
 
     def test_a_smoke_vmm_is_not_a_machine(self):
@@ -524,7 +524,7 @@ class Restart(unittest.TestCase):
         f.vmm(pid=77, cls='smoke')
         r = f.run('m1f-restart.sh', self.values('cp'))
         self.assertIn('no live machine', doc(r)['refused'])
-        (f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent' / ('9' * 32)).mkdir()
+        (f.root / 'sys/fs/cgroup/system.slice/shapebox-helper.service/persistent' / ('9' * 32)).mkdir()
         r = f.run('m1f-restart.sh', self.values('cp'))
         self.assertIn('no live machine', doc(r)['refused'])
         self.assertFalse(any(c.startswith('systemctl restart') for c in f.calls()))
@@ -545,13 +545,13 @@ class Restart(unittest.TestCase):
         self.assertEqual(d['verdict'], 'fail', d)
         self.assertFalse(d['checks']['restarted_running_new_pid'])
         self.assertFalse(d['checks']['observed'])
-        self.assertEqual(d['restarted_main_pid_new'], {'agents-cloud-helper.service': True, 'agents-cloud-node.service': False})
+        self.assertEqual(d['restarted_main_pid_new'], {'shapebox-helper.service': True, 'shapebox-node.service': False})
 
     def test_helper_fails_with_a_machine_after(self):
         f = Fixture(self)
         orig = (f.bin / 'systemctl').read_text()
-        write(f.bin / 'systemctl', orig.replace("    if beh.get('smoke_vmm'):", "    if a[1] == 'agents-cloud-helper.service':\n"
-              "        os.makedirs(os.path.join(os.environ['FAKE_ROOT'], 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent/' + '1' * 32))\n"
+        write(f.bin / 'systemctl', orig.replace("    if beh.get('smoke_vmm'):", "    if a[1] == 'shapebox-helper.service':\n"
+              "        os.makedirs(os.path.join(os.environ['FAKE_ROOT'], 'sys/fs/cgroup/system.slice/shapebox-helper.service/persistent/' + '1' * 32))\n"
               "    if beh.get('smoke_vmm'):"), 0o755)
         d = doc(f.run('m1f-restart.sh', self.values('helper')))
         self.assertEqual(d['verdict'], 'fail')
@@ -595,12 +595,12 @@ class Restart(unittest.TestCase):
             self.assertEqual(r.returncode, 2)
             self.assertIn('no live machine', doc(r)['refused'])
         f.vmm()
-        shutil.rmtree(str(f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent' / ('9' * 32)))
+        shutil.rmtree(str(f.root / 'sys/fs/cgroup/system.slice/shapebox-helper.service/persistent' / ('9' * 32)))
         self.assertIn('no live machine', doc(f.run('m1f-restart.sh', self.values('cp')))['refused'])
         self.assertFalse(any(c.startswith('systemctl restart') for c in f.calls()))
 
     def test_helper_refused_with_any_vmm_leaf_or_smoke(self):
-        cg = 'sys/fs/cgroup/system.slice/agents-cloud-helper.service'
+        cg = 'sys/fs/cgroup/system.slice/shapebox-helper.service'
         for setup in ('vmm', 'leaf', 'smoke', 'smoke-leaf', 'smoke-leaf-proc'):
             f = Fixture(self)
             if setup == 'vmm':
@@ -626,15 +626,15 @@ class Restart(unittest.TestCase):
         d = doc(r)
         self.assertEqual((r.returncode, d['verdict']), (0, 'pass'), d)
         after = f.load_units()
-        for u in ('agents-cloud-helper.service', 'agents-cloud-node.service'):
+        for u in ('shapebox-helper.service', 'shapebox-node.service'):
             self.assertNotEqual(after[u]['MainPID'], before[u]['MainPID'])
-        self.assertEqual(after['agents-cloud-control-plane.service'], before['agents-cloud-control-plane.service'])
+        self.assertEqual(after['shapebox-control-plane.service'], before['shapebox-control-plane.service'])
         self.assertTrue(d['checks']['no_machine_after'])
 
     def test_failures(self):
         cases = (({'heartbeat': False}, 'cp', 'observed'), ({'agent_failed': True}, 'cp', 'no_failure_lines'),
                  ({'kill_vmm': True}, 'cp', 'vmm_kept'), ({'change_identity': True}, 'cp', 'identity_unchanged'),
-                 ({'restart_rc': 1}, 'cp', 'restart_rc_0'), ({'bump_other': 'agents-cloud-node.service'}, 'cp', 'others_kept'))
+                 ({'restart_rc': 1}, 'cp', 'restart_rc_0'), ({'bump_other': 'shapebox-node.service'}, 'cp', 'others_kept'))
         for beh, side, check in cases:
             f = self.live()
             f.behave(beh)
@@ -670,13 +670,13 @@ class Restart(unittest.TestCase):
         r = f.run('m1f-restart.sh', self.values('cp', node=OTHER))
         self.assertIn('identity does not name NODE', doc(r)['refused'])
         units = f.load_units()
-        units['agents-cloud-node.service']['ActiveState'] = 'failed'
+        units['shapebox-node.service']['ActiveState'] = 'failed'
         f.save_units(units)
         r = f.run('m1f-restart.sh', self.values('cp'))
-        self.assertIn('agents-cloud-node.service is not loaded', doc(r)['refused'])
-        (f.root / 'etc/agents-cloud-input/service-plan.json').unlink()
+        self.assertIn('shapebox-node.service is not loaded', doc(r)['refused'])
+        (f.root / 'root/service-plan.json').unlink()
         self.assertIn('service plan', doc(f.run('m1f-restart.sh', self.values('cp')))['refused'])
-        write(f.root / 'etc/agents-cloud-input/service-plan.json', json.dumps({'config': {'installer': {'data_dir': '/var/lib/../etc'}}}), 0o600)
+        write(f.root / 'root/service-plan.json', json.dumps({'config': {'installer': {'data_dir': '/var/lib/../etc'}}}), 0o600)
         self.assertIn('clean absolute', doc(f.run('m1f-restart.sh', self.values('cp')))['refused'])
         self.assertFalse(any(c.startswith('systemctl restart') for c in f.calls()))
 
@@ -699,7 +699,7 @@ class Revoked(unittest.TestCase):
     def fixture(self, marker=True, uid=None, mode=0o600, node=NODE):
         f = Fixture(self)
         units = f.load_units()
-        units['agents-cloud-node.service'] = dict(REVOKED_NODE)
+        units['shapebox-node.service'] = dict(REVOKED_NODE)
         f.save_units(units)
         if marker:
             write(f.data / 'service-agent/revoked.json', json.dumps({'version': 1, 'node_id': node, 'certificate_sha256': SECRET,
@@ -727,8 +727,8 @@ class Revoked(unittest.TestCase):
     CLEAN = {'ActiveState': 'inactive', 'SubState': 'dead', 'Result': 'success', 'MainPID': '0', 'ExecMainCode': '1',
              'ExecMainStatus': '77', 'ExecMainExitTimestampMonotonic': '5000'}
     LINES = (('node-agent[200]', 'node revoked by control plane; stopping'),
-             ('systemd[1]', 'agents-cloud-node.service: Main process exited, code=exited, status=77/n/a'),
-             ('systemd[1]', 'agents-cloud-node.service: Deactivated successfully.'))
+             ('systemd[1]', 'shapebox-node.service: Main process exited, code=exited, status=77/n/a'),
+             ('systemd[1]', 'shapebox-node.service: Deactivated successfully.'))
 
     def test_watch_catches_the_exit_before_collection(self):
         f = self.fixture()
@@ -777,7 +777,7 @@ class Revoked(unittest.TestCase):
     def test_watch_already_in_restart_loop_fails(self):
         f = self.fixture()
         units = f.load_units()
-        units['agents-cloud-node.service'].update(self.LOOP)
+        units['shapebox-node.service'].update(self.LOOP)
         f.save_units(units)
         r = self.watch(f)
         d = doc(r)
@@ -790,7 +790,7 @@ class Revoked(unittest.TestCase):
     def test_watch_restart_loop_fails(self):
         f = self.fixture()
         lines = (('node-agent[200]', 'node agent failed: control-plane request failed'),
-                 ('systemd[1]', 'agents-cloud-node.service: Scheduled restart job, restart counter is at 1.'))
+                 ('systemd[1]', 'shapebox-node.service: Scheduled restart job, restart counter is at 1.'))
         self.stop_after_first_sample(f, self.LOOP, lines)
         d = doc(self.watch(f))
         self.assertEqual(d['initial_sample']['MainPID'], '200')
@@ -810,8 +810,8 @@ class Revoked(unittest.TestCase):
             self.assertEqual(d['verdict'], 'fail', bad)
 
     def test_watch_restart_counter_or_start_limit_line_fails(self):
-        for line in ('agents-cloud-node.service: Scheduled restart job, restart counter is at 1.',
-                     'agents-cloud-node.service: Start request repeated too quickly.'):
+        for line in ('shapebox-node.service: Scheduled restart job, restart counter is at 1.',
+                     'shapebox-node.service: Start request repeated too quickly.'):
             f = self.fixture()
             self.stop_after_first_sample(f, self.CLEAN, self.LINES + (('systemd[1]', line),))
             d = doc(self.watch(f))
@@ -877,12 +877,12 @@ class Revoked(unittest.TestCase):
     def test_watch_already_stopped(self):
         f = self.fixture()
         u = f.load_units()
-        u['agents-cloud-node.service'].update(self.CLEAN)
+        u['shapebox-node.service'].update(self.CLEAN)
         f.save_units(u)
         d = doc(self.watch(f))
         self.assertEqual((d['initial'], d['show']), ('already_stopped', 'retained'))
         self.assertTrue(d['checks']['exit_sample'])
-        u['agents-cloud-node.service'] = {'LoadState': 'not-found', 'ActiveState': 'inactive', 'SubState': 'dead'}
+        u['shapebox-node.service'] = {'LoadState': 'not-found', 'ActiveState': 'inactive', 'SubState': 'dead'}
         f.save_units(u)
         f2 = self.fixture()
         f2.save_units(u)
@@ -900,7 +900,7 @@ class Revoked(unittest.TestCase):
 
     def stopped(self, f):
         u = f.load_units()
-        u['agents-cloud-node.service'].update(self.CLEAN)
+        u['shapebox-node.service'].update(self.CLEAN)
         f.save_units(u)
 
     def test_start_once_exit_77(self):
@@ -913,7 +913,7 @@ class Revoked(unittest.TestCase):
             self.assertTrue(checks[k], (k, d))
         self.assertTrue(checks['marker'])
         self.assertEqual((r.returncode, d['verdict']), (0, 'pass'))
-        self.assertEqual([c for c in f.calls() if c.startswith('systemctl start')], ['systemctl start agents-cloud-node.service'])
+        self.assertEqual([c for c in f.calls() if c.startswith('systemctl start')], ['systemctl start shapebox-node.service'])
         self.assertTrue(f.state(RUN, 'start-revoked.json').exists())
         self.assertNotIn(SECRET, r.stdout)
         r = self.start(f)
@@ -975,7 +975,7 @@ class Revoked(unittest.TestCase):
         f = self.fixture()
         self.stopped(f)
         u = f.load_units()
-        u['agents-cloud-helper.service']['ActiveState'] = 'inactive'
+        u['shapebox-helper.service']['ActiveState'] = 'inactive'
         f.save_units(u)
         self.assertIn('helper unit is not active', doc(self.start(f))['refused'])
         self.assertFalse(any(c.startswith('systemctl start') for c in f.calls()))
@@ -1019,21 +1019,21 @@ class InstallerNegative(unittest.TestCase):
     def fixture(self, digest_ok=True):
         f = Fixture(self)
         ns = load_digest_helpers()
-        p = f.root / 'etc/agents-cloud-input/service-plan.json'
+        p = f.root / 'root/service-plan.json'
         plan = ns['go_load'](p.read_bytes())
         plan['plan_sha256'] = ns['plan_digest'](plan) if digest_ok else 'c' * 64
         write(p, ns['go_compact'](plan) + '\n', 0o600)
         write(f.data / 'service-install/intent.json', json.dumps({'version': 1, 'plan_sha256': plan['plan_sha256']}), 0o600)
         write(f.data / 'service-install/complete.json', json.dumps({'version': 1, 'plan_sha256': plan['plan_sha256']}), 0o600)
-        write(f.root / 'etc/agents-cloud-services/helper.json', '{"x": 1}', 0o600)
-        write(f.root / 'etc/systemd/system/agents-cloud-node.service', '[Unit]\n')
+        write(f.root / 'etc/shapebox-services/helper.json', '{"x": 1}', 0o600)
+        write(f.root / 'etc/systemd/system/shapebox-node.service', '[Unit]\n')
         self.plan = plan
         return f
 
     def values(self, f, case='apply-digest', **over):
         v = {'BOOT_ID': BOOT, 'RUN': RUN, 'CASE': case,
-             'VMCTL_SHA': hashlib.sha256((f.root / 'opt/agents-cloud/bin/vmctl').read_bytes()).hexdigest(),
-             'PLAN_SHA': hashlib.sha256((f.root / 'etc/agents-cloud-input/service-plan.json').read_bytes()).hexdigest(),
+             'SHAPEBOX_CLI_SHA': hashlib.sha256((f.root / 'opt/shapebox/bin/shapebox').read_bytes()).hexdigest(),
+             'PLAN_SHA': hashlib.sha256((f.root / 'root/service-plan.json').read_bytes()).hexdigest(),
              'LAB_CONFIRM': '--lab-confirm=%s:%s' % (case, RUN)}
         v.update(over)
         return v
@@ -1046,10 +1046,10 @@ class InstallerNegative(unittest.TestCase):
         self.assertTrue(all(d['checks'].values()))
         self.assertNotEqual(d['plan']['changed_digest'], d['plan']['recorded_digest'])
         self.assertEqual(d['plan']['changed_created_at'], '2026-12-01T10:00:01.123456789Z')
-        applies = [c for c in f.calls() if c.startswith('vmctl node service-apply')]
+        applies = [c for c in f.calls() if c.startswith('shapebox node service-apply')]
         self.assertEqual(len(applies), 2)
         self.assertTrue(applies[0].endswith('/service-plan-changed.json'))
-        self.assertTrue(applies[1].endswith('/etc/agents-cloud-input/service-plan.json'))
+        self.assertTrue(applies[1].endswith('/root/service-plan.json'))
         self.assertFalse(f.state(RUN, 'service-plan-changed.json').exists())
         self.assertGreater(d['compare']['files_compared'], 5)
         r = f.run('m1f-installer-negative.sh', self.values(f))
@@ -1076,9 +1076,9 @@ class InstallerNegative(unittest.TestCase):
         # A unit that changes between the two snapshots (counts the show calls).
         write(f.bin / 'systemctl', orig.replace("if a[0] == 'show':", "if a[0] == 'show':\n"
               "    n = len([l for l in open(os.path.join(fake, 'calls.log')) if 'show' in l])\n"
-              "    if n > 4: units['agents-cloud-node.service']['MainPID'] = '999'"), 0o755)
+              "    if n > 4: units['shapebox-node.service']['MainPID'] = '999'"), 0o755)
         d = doc(f.run('m1f-installer-negative.sh', self.values(f)))
-        self.assertEqual(d['compare']['units_changed'], ['agents-cloud-node.service'])
+        self.assertEqual(d['compare']['units_changed'], ['shapebox-node.service'])
         self.assertEqual(d['verdict'], 'fail')
 
     def test_apply_digest_refusals(self):
@@ -1089,25 +1089,25 @@ class InstallerNegative(unittest.TestCase):
         write(f.data / 'service-install/complete.json', json.dumps({'version': 1, 'plan_sha256': 'd' * 64}), 0o600)
         self.assertIn('does not record this plan digest', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
         f = self.fixture()
-        self.assertIn('differs from VMCTL_SHA', doc(f.run('m1f-installer-negative.sh', self.values(f, VMCTL_SHA='0' * 64)))['refused'])
-        self.assertIn('differs from VMCTL_SHA', doc(f.run('m1f-installer-negative.sh', self.values(f, PLAN_SHA='0' * 64)))['refused'])
+        self.assertIn('differs from SHAPEBOX_CLI_SHA', doc(f.run('m1f-installer-negative.sh', self.values(f, SHAPEBOX_CLI_SHA='0' * 64)))['refused'])
+        self.assertIn('differs from SHAPEBOX_CLI_SHA', doc(f.run('m1f-installer-negative.sh', self.values(f, PLAN_SHA='0' * 64)))['refused'])
         f.vmm()
         self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
         f = self.fixture()
-        (f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent' / ('1' * 32)).mkdir()
+        (f.root / 'sys/fs/cgroup/system.slice/shapebox-helper.service/persistent' / ('1' * 32)).mkdir()
         self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
         f = self.fixture()
-        write(f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/smoke/cgroup.procs', '12\n')
+        write(f.root / 'sys/fs/cgroup/system.slice/shapebox-helper.service/smoke/cgroup.procs', '12\n')
         self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
-        self.assertFalse(any(c.startswith('vmctl') for c in f.calls()))
+        self.assertFalse(any(c.startswith('shapebox') for c in f.calls()))
         f = self.fixture()
-        (f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/smoke' / ('2' * 32)).mkdir()
+        (f.root / 'sys/fs/cgroup/system.slice/shapebox-helper.service/smoke' / ('2' * 32)).mkdir()
         self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
-        self.assertFalse(any(c.startswith('vmctl') for c in f.calls()))
+        self.assertFalse(any(c.startswith('shapebox') for c in f.calls()))
         f = self.fixture()
-        write(f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/smoke' / ('2' * 32) / 'cgroup.procs', '13\n')
+        write(f.root / 'sys/fs/cgroup/system.slice/shapebox-helper.service/smoke' / ('2' * 32) / 'cgroup.procs', '13\n')
         self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
-        self.assertFalse(any(c.startswith('vmctl') for c in f.calls()))
+        self.assertFalse(any(c.startswith('shapebox') for c in f.calls()))
 
     def test_preflight_unmounted_pass(self):
         f = self.fixture()
@@ -1119,7 +1119,7 @@ class InstallerNegative(unittest.TestCase):
         self.assertFalse(f.state(RUN, 'unmounted-data').exists())
         self.assertFalse(f.state(RUN, 'preflight-unmounted-config.json').exists())
         self.assertTrue(f.state(RUN, 'preflight-unmounted.json').exists())
-        self.assertEqual([c.split()[:3] for c in f.calls() if c.startswith('vmctl')], [['vmctl', 'node', 'install']])
+        self.assertEqual([c.split()[:3] for c in f.calls() if c.startswith('shapebox')], [['shapebox', 'node', 'install']])
 
     def test_preflight_failures(self):
         for beh, verdict, check in (({'preflight_mounts': True}, 'fail', 'mounts_unchanged'),
@@ -1134,7 +1134,7 @@ class InstallerNegative(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- Mac tool -----
-FAKE_USER_VMCTL = r'''#!PYTHON
+FAKE_USER_SHAPEBOX_CLI = r'''#!PYTHON
 import json, os, sys, time
 st_path = os.environ['FAKE_VM_STATE']
 s = json.load(open(st_path))
@@ -1198,8 +1198,8 @@ class MacTool(unittest.TestCase):
         for d in ('admin', 'user', 'log'):
             (self.dir / d).mkdir(mode=0o700)
             os.chmod(str(self.dir / d), 0o700)
-        self.vmctl = self.dir / 'vmctl'
-        write(self.vmctl, FAKE_USER_VMCTL.replace('#!PYTHON', '#!' + PY), 0o755)
+        self.shapebox = self.dir / 'shapebox'
+        write(self.shapebox, FAKE_USER_SHAPEBOX_CLI.replace('#!PYTHON', '#!' + PY), 0o755)
         write(self.dir / 'ca.pem', 'x')
         self.project, self.template = '3' * 32, '4' * 32
         self.state = self.dir / 'vm.json'
@@ -1209,7 +1209,7 @@ class MacTool(unittest.TestCase):
         self.config(self.conf())
 
     def conf(self, **over):
-        c = {'VMCTL': str(self.vmctl), 'VMCTL_SHA': hashlib.sha256(self.vmctl.read_bytes()).hexdigest(),
+        c = {'SHAPEBOX_CLI': str(self.shapebox), 'SHAPEBOX_CLI_SHA': hashlib.sha256(self.shapebox.read_bytes()).hexdigest(),
              'ORIGIN': 'https://127.0.0.1:18443', 'CA_FILE': str(self.dir / 'ca.pem'), 'ADMIN_STATE': str(self.dir / 'admin'),
              'USER_STATE': str(self.dir / 'user'), 'PROJECT': self.project, 'TEMPLATE': self.template, 'NODE': NODE,
              'RUN': RUN, 'LOG_DIR': str(self.dir / 'log')}
@@ -1350,7 +1350,7 @@ class MacTool(unittest.TestCase):
         good = self.conf()
         self.assertEqual(self.tool('precheck').returncode, 0)
         for over, word in (({'ORIGIN': 'https://lab02:18443'}, 'ORIGIN'), ({'ORIGIN': 'http://127.0.0.1:18443'}, 'ORIGIN'),
-                           ({'NODE': NODE[:-1]}, 'NODE'), ({'RUN': 'm1-20261202-a'}, 'RUN'), ({'VMCTL_SHA': '0' * 64}, 'VMCTL_SHA'),
+                           ({'NODE': NODE[:-1]}, 'NODE'), ({'RUN': 'm1-20261202-a'}, 'RUN'), ({'SHAPEBOX_CLI_SHA': '0' * 64}, 'SHAPEBOX_CLI_SHA'),
                            ({'LOG_DIR': 'log'}, 'LOG_DIR'), ({'USER_STATE': str(self.dir / 'admin')}, 'USER_STATE'),
                            ({'CA_FILE': str(self.dir / '../x/ca.pem')}, 'CA_FILE')):
             self.config(dict(good, **over))

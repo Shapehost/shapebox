@@ -9,11 +9,14 @@ on release N, install A ([LW1](release-n-lab02-install.md)). It adapts the
 (`m1_live.py`, `m1-restart-cp.sh`, `m1-restart-node.sh`, `observe-revoked.sh`,
 `node_revoke.py`). Those files stay pinned history and are not sent again.
 
-**13 December 2026 · offline candidate only.** The [candidate hashes](#unpublished-candidate-hashes)
-identify the files tested locally. Keep P-PINS closed. These procedures still
-target the older CLI, service units and installer paths. The current
-[format-4 layout](release-n-format4.md) requires a separately reviewed
-adaptation and another pin check before any live use.
+**14 December 2026 · offline format-4 adaptation.** Keep P-PINS closed.
+The payloads use the [current layout](release-n-format4.md), including
+`/root/service-plan.json` and the Shapebox service units. The lab02
+hostname, approved data mount and lab-only action records are unchanged.
+The Mac CLI and the installed Linux CLI require their own platform-specific
+hashes. The [historical hashes](#unpublished-candidate-hashes) cannot
+authorize this revision. Review the merged source and fill all five
+publication rows in a separate PR before any live use.
 
 | Run | Audit gap | What it shows | When |
 | --- | --- | --- | --- |
@@ -69,12 +72,12 @@ L() { /usr/bin/python3 -I "$M/m1f_live.py" "$CFG" "$@"; echo "m1f_exit=$?"; }
 refuses any unknown, missing or duplicate key):
 
 ```text
-VMCTL=<release N's Mac vmctl, $R/tools/vmctl-darwin>
-VMCTL_SHA=<its SHA-256 from the B.1 report>
+SHAPEBOX_CLI=<release N's Mac shapebox, $R/tools/shapebox-darwin>
+SHAPEBOX_CLI_SHA=<its SHA-256 from the B.1 report>
 ORIGIN=https://127.0.0.1:18443
 CA_FILE=<$P/server-ca.pem>
 ADMIN_STATE=<$P/state-admin>
-USER_STATE=<$P/state-operator, the M1 role's private vmctl state>
+USER_STATE=<$P/state-operator, the M1 role's private shapebox state>
 PROJECT=<the M1 role's project>
 TEMPLATE=<a Linux template the role may manage>
 NODE=<install A's node ID>
@@ -100,9 +103,9 @@ files hold no secret.)
 Tunnel open (LW1 F conventions), `m1f.conf` written. Each restart payload is
 sent once.
 
-1. `L precheck`. Pass: exit 0. It refuses unless `vmctl` is the pinned binary,
+1. `L precheck`. Pass: exit 0. It refuses unless `shapebox` is the pinned binary,
    NODE is Ready, its maintenance plan is empty, drained and without retained
-   disks, PROJECT has no live machine, TEMPLATE is manageable, and vmctl holds
+   disks, PROJECT has no live machine, TEMPLATE is manageable, and shapebox holds
    no request record for `$RUN-create` or `$RUN-delete`.
 2. `L create`, then `L running --wait 600`. Pass: the create operation
    `succeeded`, and the machine is `running`/`running` with `runtime_current:
@@ -116,7 +119,7 @@ sent once.
    ```
 
    Pass: `"verdict":"pass"`. That means: one `systemctl restart` of
-   `agents-cloud-control-plane.service`; `/healthz` 200; a new CP main PID;
+   `shapebox-control-plane.service`; `/healthz` 200; a new CP main PID;
    `NRestarts=0`; node and helper kept their main PID and invocation; the same
    machine VMM processes (PID and start time, in the helper's `persistent`
    cgroup; a qualification smoke microVM may come and go); a node heartbeat line after the restart;
@@ -146,14 +149,14 @@ sent once.
 ## R3. Installer negatives (G2, G5)
 
 After R2 step 7 (the payload refuses while any VMM, persistent leaf or smoke
-process exists). `VMCTL_SHA` is release N's `bin/vmctl`, and `PLAN_SHA` is the
-service-plan hash reviewed in LW1 D.
+process exists). `SHAPEBOX_CLI_SHA` is release N's `bin/shapebox`, and `PLAN_SHA` is the
+SHA-256 of the exact bytes of `/root/service-plan.json` reviewed in LW1 D.
 
 1. **Changed plan digest.**
 
    ```bash
    compose "$E/neg-apply.sh" "$M/m1f-installer-negative.sh" BOOT_ID=$BOOT_A RUN=$RUN CASE=apply-digest \
-     VMCTL_SHA=<…> PLAN_SHA=<…> "LAB_CONFIRM=--lab-confirm=apply-digest:$RUN"
+     SHAPEBOX_CLI_SHA=<…> PLAN_SHA=<…> "LAB_CONFIRM=--lab-confirm=apply-digest:$RUN"
    send "$E/neg-apply" "$E/neg-apply.sh"
    ```
 
@@ -183,7 +186,7 @@ service-plan hash reviewed in LW1 D.
    `CASE=preflight-unmounted` and `LAB_CONFIRM=--lab-confirm=preflight-unmounted:$RUN`.
    The payload copies the installed preflight configuration. It points
    `data_dir` at a new empty directory under `/run/agents-cloud-lab/m1f/<RUN>/`
-   (tmpfs, no XFS mount) and runs `vmctl node install --preflight` once. Pass:
+   (tmpfs, no XFS mount) and runs `shapebox node install --preflight` once. Pass:
    - a non-zero exit with the finding `storage.filesystem` `Blocked` ("no
      format or mount attempted");
    - `lsblk` and the mount table unchanged;
@@ -208,7 +211,7 @@ Never re-enroll the same identity.
 
    Wait until `systemctl show` polling has begun (10 s), then:
 3. `L revoke --node $NODE --confirm $NODE --acknowledge-irreversible`. This
-   runs `vmctl user node-revoke --reason decommission` once. Pass needs the
+   runs `shapebox user node-revoke --reason decommission` once. Pass needs the
    answer `{"node_id": NODE, "revoked": true}`. An error or any other answer
    is recorded as `uncertain` and is **never** retried. The tool writes
    `m1f/revoke.sent` before the send, so if a run dies mid-call, a rerun
@@ -265,16 +268,16 @@ token, password or session). Record the CP binary SHA-256 (release N's
 
 | # | Check (the 6 November [node overview report](../reports/m1-node-overview-2026-11-06.md) cases) | Pass |
 | --- | --- | --- |
-| U1 | Hosts section (`Hosts`, `#admin-nodes`) as administrator | NODE listed with pool `lab`, state `Ready — Linux microVM checks passed`, last heartbeat, sequence and certificate expiry. The expiry is not marked `(expired)`, and the heartbeat is within 2 minutes of the CP's `vmctl user nodes` |
+| U1 | Hosts section (`Hosts`, `#admin-nodes`) as administrator | NODE listed with pool `lab`, state `Ready — Linux microVM checks passed`, last heartbeat, sequence and certificate expiry. The expiry is not marked `(expired)`, and the heartbeat is within 2 minutes of the CP's `shapebox user nodes` |
 | U2 | `Refresh hosts` twice, about 60 s apart | `Inventory refreshed.`, and the last heartbeat and sequence advance. Nothing else changes |
 | U3 | `Agent-reported capabilities (not verified)` | expands to JSON as text, labelled as unverified |
-| U4 | Enrollment ticket: create one (pool `lab`, lifetime 60 s), then `Dismiss ticket`, then reload | the token is shown once in `One-time enrollment token`, never in the URL or browser storage; after dismiss and reload it is gone. Then cancel it: `vmctl user enrollment-ticket-cancel --ticket <id> --reason withdrawn`. No screenshot shows the token |
-| U5 | `Revoke host access` on NODE, then **Cancel** | `Revoke host access?` names NODE and pool `lab`. Cancel sends no request: `vmctl user nodes` still shows NODE Ready. **Never press confirm here**: revocation is R4, once, at the end of install A |
+| U4 | Enrollment ticket: create one (pool `lab`, lifetime 60 s), then `Dismiss ticket`, then reload | the token is shown once in `One-time enrollment token`, never in the URL or browser storage; after dismiss and reload it is gone. Then cancel it: `shapebox user enrollment-ticket-cancel --ticket <id> --reason withdrawn`. No screenshot shows the token |
+| U5 | `Revoke host access` on NODE, then **Cancel** | `Revoke host access?` names NODE and pool `lab`. Cancel sends no request: `shapebox user nodes` still shows NODE Ready. **Never press confirm here**: revocation is R4, once, at the end of install A |
 | U6 | Viewer account | no Hosts controls; `GET /v1/nodes`, the ticket issue and the revoke API each return 403 |
 | U7 | Desktop width and a 390×844 viewport | no horizontal overflow; screenshots of both |
 
 Pass: U1–U7 all pass. U5's confirm is not exercised here. The 6 November run
-showed it on a test VM, and R4 shows its effect on install A (through `vmctl`,
+showed it on a test VM, and R4 shows its effect on install A (through `shapebox`,
 the same API). The report says so.
 
 ## Stop table
@@ -312,7 +315,7 @@ integration, with:
 - R5: U1–U7 with the screenshots (sanitized) and the CP binary hash;
 - what it does not show (above), and that it updates no tracker or register row.
 
-Private files (sessions, CA, passwords, tickets, vmctl state) stay in
+Private files (sessions, CA, passwords, tickets, shapebox state) stay in
 `$TOOLS/…/private/` and are never committed or quoted.
 
 ## Pins of the M1 follow-on files
@@ -327,7 +330,7 @@ PR after this page's PR merges, and checked by
 | `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `<pinned at merge>` |
 | `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `<pinned at merge>` |
 | `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f_live.py` (Mac, vmctl) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `<pinned at merge>` |
 | `scripts/lab/test_m1_followon.py` (fake-tree tests) | `<pinned at merge>` |
 
 ## Validation of this page
@@ -336,6 +339,13 @@ Checked without lab access. Each payload and the Mac tool ran on a fake tree
 (`scripts/lab/test_m1_followon.py`). The R3 digest code was checked against
 Go's `planHash` (`internal/serviceinstall/m1f_plan_digest_test.go`). The tools
 were mutation-tested (see the PR). Not drilled.
+
+On 14 December the format-4 adaptation passed 69 simulated cases and
+the Go digest comparison. All 36 [offline installer tests](../../scripts/lab/test_release_n_lab02_install_v4.py)
+passed under Python 3.12. They compare the service plan path, CLI,
+preflight input, units, helper cgroup and bind target against the review
+output. Four pin tests passed in placeholder mode. Live R2–R5 remain
+unverified.
 
 ## Unpublished candidate hashes
 
