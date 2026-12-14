@@ -57,11 +57,14 @@ uses the exported development certificate, and sends secrets through protected f
 than command arguments. The initializer and bootstrap generate new credentials;
 no existing account is used. No private TLS key is exported.
 
-The driver checks the native Docker host architecture and extracts all three
-executables to verify actual ELF64 architecture and hashes. An image revision
-label remains a declared value, not signed source provenance. The image ID and
-executable hashes are recorded independently. Cross-compiled/emulated binaries
-cannot receive a native result just because the image architecture label matches.
+The driver uses the Docker engine's reported architecture for both
+`DOCKER_DEFAULT_PLATFORM` and `SHAPEBOX_PLATFORM`. It discards the caller's
+default platform before checking local image metadata. The full run extracts
+the three Shapebox executables and verifies their ELF64 architectures. It
+compares Docker's actual image IDs for the inspection container, control
+plane and PostgreSQL with the inspected image IDs. It repeats the service
+checks after recreation. The revision label is operator supplied. The
+recorded image ID and executable hashes do not establish signed provenance.
 
 The executable sequence initializes new volumes, requires initializer replay to
 refuse existing state, starts PostgreSQL/control plane, performs HTTPS bootstrap
@@ -141,3 +144,31 @@ certificate reload and session and project persistence. The initializer
 refused a second run on populated volumes. Final teardown removed all
 three project volumes. The separate R8 Compose sweep used the same
 images in a fresh project.
+
+## Native results and the historical emulation failures
+
+[INS-12](security/findings-register.md#ins-12) remains open. On the
+[November ARM64 host](reports/m1-control-plane-compose-2026-11-14.md#historical-emulated-amd64-http2-failure-and-target-retry),
+an AMD64 control plane crashed during HTTP/2 requests. Another build with
+an ARM64 label contained AMD64 code and failed during a login probe.
+The Dockerfile correction explains the mislabeled build. Neither the
+correction nor the subsequent native passes establish the cause of the
+crashes.
+
+The [beta policy](supported-versions.md#beta-release-policy) covers the
+signed Linux AMD64 archive and one qualified Linux distribution and kernel
+pair. Compose is a development workflow. The native tests do not select a
+beta host pair or establish support for emulation. Docker reports the
+architecture of its engine, which may itself run in a virtual machine.
+Record the physical host and guest architectures independently before
+claiming native results.
+
+The platform override and container image ID checks were added after the
+December native runs. Local fixtures cover an inherited AMD64 default on
+an ARM64 engine, a mismatched executable in each of the three positions on
+both targets, and a different image in each container role. The earlier
+receipts do not exercise these new checks. For a future comparison, record
+the engine and emulator versions, image and executable identities,
+negotiated HTTP version, exit status, OOM status and sanitized crash
+signature for each attempt. Keep the two crashes distinct from the earlier
+memory-limit exit.

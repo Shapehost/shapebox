@@ -40,7 +40,9 @@ class AcceptanceTests(unittest.TestCase):
     def test_preflight_has_no_state_or_resource_creation_and_cannot_accept(self):
         args = self.args("unused")
         args.state_dir = None
-        run = c.Acceptance(args)
+        with patch.dict(os.environ, DOCKER_DEFAULT_PLATFORM="linux/amd64"):
+            run = c.Acceptance(args)
+        self.assertNotIn("DOCKER_DEFAULT_PLATFORM", run.env)
         replies = [
             b"unix:///local.sock", b"aarch64",
             json.dumps([{"Os": "linux", "Architecture": "arm64", "Id": "pg-id",
@@ -59,6 +61,8 @@ class AcceptanceTests(unittest.TestCase):
             ("compose", "--project-name", run.project, "--file", str(run.file), "--profile", "tools", "config", "--quiet"),
         ])
         self.assertIsNone(run.state)
+        self.assertEqual(run.env["DOCKER_DEFAULT_PLATFORM"], "linux/arm64")
+        self.assertEqual(run.env["SHAPEBOX_PLATFORM"], "linux/arm64")
         self.assertEqual(run.env["SHAPEBOX_CONTROL_PLANE_IMAGE"], "cp-id")
         self.assertEqual(run.env["SHAPEBOX_POSTGRES_IMAGE"], "pg-id")
         self.assertTrue(run.report["preflight_passed"])
@@ -170,6 +174,65 @@ class AcceptanceTests(unittest.TestCase):
         for value in (b"", b"#!shell", bytes(data[:18]), b"\x7fELF\x01\x01" + bytes(14)):
             with self.assertRaises(c.Refused):
                 c.elf_arch(value)
+
+    def test_all_three_executables_must_match_the_inspected_native_image(self):
+        names = ("control-plane", "shapebox", "dev-compose-init")
+        for arch, native, other in (("arm64", 183, 62), ("amd64", 62, 183)):
+            for fault in (None, *names, "wrong-image"):
+                with self.subTest(arch=arch, fault=fault), tempfile.TemporaryDirectory() as tmp:
+                    run = c.Acceptance(self.args(tmp))
+
+                    def docker(action, *args):
+                        if action == "create":
+                            self.assertEqual(args[-1], "reviewed-image")
+                            return subprocess.CompletedProcess([], 0, b"inspection")
+                        if action == "cp":
+                            path = Path(args[1])
+                            self.assertEqual(args[0], "inspection:/usr/local/bin/" + path.stem)
+                            data = bytearray(64)
+                            data[:6] = b"\x7fELF\x02\x01"
+                            struct.pack_into("<H", data, 18, other if path.stem == fault else native)
+                            path.write_bytes(data)
+                        elif action == "inspect":
+                            labels = {"agents-cloud.acceptance": run.project}
+                            image = "different" if fault == "wrong-image" else "reviewed-image"
+                            item = {"Config": {"Labels": labels}, "Image": image}
+                            return subprocess.CompletedProcess([], 0, json.dumps([item]).encode())
+                        else:
+                            self.assertEqual((action, *args), ("rm", "inspection"))
+
+                    with patch.object(run, "docker", side_effect=docker) as calls:
+                        if fault:
+                            reason = "different image" if fault == "wrong-image" else "not native"
+                            with self.assertRaisesRegex(c.Refused, reason):
+                                run.verify_executables("reviewed-image", arch)
+                        else:
+                            proof = run.verify_executables("reviewed-image", arch)
+                            self.assertEqual(set(proof), set(names))
+                            self.assertEqual({row["architecture"] for row in proof.values()}, {arch})
+                        self.assertEqual(calls.call_args.args, ("rm", "inspection"))
+
+    def test_service_inventory_requires_inspected_image_ids_for_both_roles(self):
+        run = c.Acceptance(self.args("unused"))
+        run.report.update(control_plane_image="cp-id", postgres_image="pg-id")
+        inventory = {"containers": [], "volumes": [], "networks": []}
+        for role, image in (("control-plane", "cp-id"), ("postgres", "pg-id")):
+            labels = {"com.docker.compose.project": run.project, "com.docker.compose.service": role,
+                      "com.docker.compose.project.config_files": str(run.file),
+                      "com.docker.compose.oneoff": "false"}
+            inventory["containers"].append({"Id": role, "Image": image, "Config": {"Labels": labels}})
+        self.assertEqual(run.service_ids(inventory), {"control-plane", "postgres"})
+        for index in range(2):
+            bad = copy.deepcopy(inventory)
+            bad["containers"][index]["Image"] = bad["containers"][1-index]["Image"]
+            with self.assertRaisesRegex(c.Refused, "service image"):
+                run.service_ids(bad)
+            del bad["containers"][index]["Image"]
+            with self.assertRaisesRegex(c.Refused, "service image"):
+                run.service_ids(bad)
+            del bad["containers"][index]
+            with self.assertRaisesRegex(c.Refused, "both service containers"):
+                run.service_ids(bad)
 
     def test_refuses_foreign_or_ambiguous_cleanup_resources(self):
         project, file = "ac-accept-test", Path("/trusted/compose.yaml")

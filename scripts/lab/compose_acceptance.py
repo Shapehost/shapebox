@@ -79,7 +79,7 @@ class Acceptance:
         self.env = os.environ.copy()
         # Ambient Compose overrides must never select additional services/files.
         for key in list(self.env):
-            if key.startswith("COMPOSE_"):
+            if key.startswith("COMPOSE_") or key == "DOCKER_DEFAULT_PLATFORM":
                 del self.env[key]
         self.env.update(COMPOSE_PROJECT_NAME=self.project, SHAPEBOX_HTTPS_PORT=str(args.port))
         self.report = {"version": 1, "project": self.project, "accepted": False,
@@ -119,8 +119,17 @@ class Acceptance:
             result[kind] = json.loads(self.docker(noun, "inspect", *[x.decode() for x in ids]).stdout) if ids else []
         return result
 
-    def container_ids(self):
-        return {x["Id"] for x in self.inventory()["containers"]}
+    def service_ids(self, inventory):
+        """Check what Docker actually started against the inspected native images."""
+        assert_owned(inventory, self.project, self.file)
+        images = {"control-plane": self.report["control_plane_image"], "postgres": self.report["postgres_image"]}
+        ids = set()
+        for item in inventory["containers"]:
+            role = item["Config"]["Labels"]["com.docker.compose.service"]
+            require(item.get("Image") == images[role], "service image differs from inspected image")
+            ids.add(item["Id"])
+        require(len(ids) == len(images), "expected both service containers")
+        return ids
 
     def running_baseline(self):
         return set(self.docker("ps", "--format", "{{.ID}} {{.Names}}").stdout.decode().splitlines())
@@ -149,6 +158,7 @@ class Acceptance:
             item = json.loads(self.docker("inspect", container).stdout)[0]
             require(item["Config"]["Labels"].get("agents-cloud.acceptance") == self.project, "inspection container identity changed")
             self.docker("rm", container)
+            require(item.get("Image") == image, "executable inspection used a different image")
 
     def api(self, path, body=None, *, timeout=25):
         self.serial += 1
@@ -274,7 +284,9 @@ class Acceptance:
         cp = self.inspect_image(self.args.image, arch, "control-plane")
         require((cp["Config"].get("Labels") or {}).get("org.opencontainers.image.revision") == self.args.revision, "image revision label mismatch")
         self.report.update(architecture=arch, declared_image_revision=self.args.revision, control_plane_image=cp["Id"], postgres_image=pg["Id"], compose_sha256=self.compose_sha)
-        self.env.update(SHAPEBOX_PLATFORM="linux/" + arch, SHAPEBOX_CONTROL_PLANE_IMAGE=cp["Id"], SHAPEBOX_POSTGRES_IMAGE=pg["Id"])
+        # PostgreSQL inherits the Docker platform, unlike the explicit application platform.
+        self.env.update(DOCKER_DEFAULT_PLATFORM="linux/" + arch, SHAPEBOX_PLATFORM="linux/" + arch,
+                        SHAPEBOX_CONTROL_PLANE_IMAGE=cp["Id"], SHAPEBOX_POSTGRES_IMAGE=pg["Id"])
 
     def preflight(self):
         require_tls13()
@@ -313,6 +325,7 @@ class Acceptance:
             self.report["initializer_replay_refused"] = True
             self.stage("start_and_bootstrap")
             self.compose("up", "--pull", "never", "-d", "postgres", "control-plane")
+            first = self.service_ids(self.inventory())
             self.compose("cp", "control-plane:/run/shapebox/tls.crt", str(self.state / "tls.crt"))
             self.ready()
             self.report["initial_readiness_passed"] = True
@@ -336,12 +349,10 @@ class Acceptance:
             require(code == 200 and len(projects["projects"]) == 1 and projects["projects"][0]["name"] == self.project, "project state mismatch")
             self.projects = projects
             self.report["bootstrap_login_project_passed"] = True
-            first = self.container_ids()
             owned = self.inventory()
-            assert_owned(owned, self.project, self.file)
+            require(self.service_ids(owned) == first, "container identity changed during setup")
             volume_pins = owned["volumes"]
             require(len(volume_pins) == 3, "expected three owned volumes")
-            require(len(first) == 2, "expected two service containers")
             for item in owned["containers"]:
                 cfg = item["HostConfig"]
                 require(cfg["Memory"] == 512 * 1024 * 1024 and cfg["NanoCpus"] == 1000000000, "service limits mismatch")
@@ -364,6 +375,8 @@ class Acceptance:
             self.compose("down")
             require(sorted(self.inventory()["volumes"], key=lambda x: x["Name"]) == sorted(volume_pins, key=lambda x: x["Name"]), "retained volume identity changed")
             self.compose("up", "--pull", "never", "-d", "postgres", "control-plane")
+            second = self.service_ids(self.inventory())
+            require(first.isdisjoint(second), "service containers were not recreated")
             self.ready()
             self.report["restart_readiness_passed"] = True
             self.verify_served_leaf()
@@ -371,14 +384,11 @@ class Acceptance:
             code, session = self.api("/v1/session")
             require(code == 200 and session["user"]["id"] == self.user, "session did not survive restart")
             require(self.api("/v1/projects") == (200, self.projects), "project did not survive restart")
-            second = self.container_ids()
-            require(len(second) == 2 and first.isdisjoint(second), "service containers were not recreated")
             self.report["session_project_restart_passed"] = True
             self.stage("scoped_stop")
             final_owned = self.inventory()
-            assert_owned(final_owned, self.project, self.file)
             require(sorted(final_owned["volumes"], key=lambda x: x["Name"]) == sorted(volume_pins, key=lambda x: x["Name"]), "volume identity changed before cleanup")
-            require({x["Id"] for x in final_owned["containers"]} == second, "container identity changed before cleanup")
+            require(self.service_ids(final_owned) == second, "container identity changed before cleanup")
             self.compose("down", *(["--volumes"] if self.args.destroy_on_success else []))
             final = self.inventory()
             require(not final["containers"] and not final["networks"], "project services remain")
