@@ -86,7 +86,7 @@ must ship in the same release (§3).
 ### What happens at the cap (today, and at `REV_S3`)
 
 1. Renewal 1,025: `prepareQualificationLocked` archives progress 1,024
-   (`nodeclient/qualification.go:722`, `accepted_renewal`), makes a new key
+   (`nodeclient/qualification.go:732`, `accepted_renewal`), makes a new key
    and posts the challenge. The CP answers 409.
 2. `qualificationRefusal` (`:157-167`) maps a non-retryable 4xx to
    `qualificationRefused`. `qualificationHeartbeatError` (`:395-400`) wraps it
@@ -112,8 +112,8 @@ must ship in the same release (§3).
 ## 2. Renewal cadence and days to the cap
 
 - The acceptance is valid for 15 min (`internal/enrollment/qualification.go:190`).
-- The agent renews when `now + 1 min ≥ ValidUntil`
-  (`nodeclient/qualification.go:719`). It checks once per loop iteration.
+- The agent uses a [bounded lead based on the previous smoke duration](operator/nodes.md#qualification-renewal-timing)
+  (`nodeclient/qualification.go:729`). It checks once per loop iteration.
   The [current schedule](generation-measurement.md#heartbeat-timing)
   targets 30 seconds between attempt starts. Long operations can delay renewal.
 - In the historical short-iteration model the next challenge comes
@@ -127,7 +127,15 @@ must ship in the same release (§3).
 - **1,024 rows × 867.5 s = 10.28 days.** The bounds are 856 s (10.15 d) and
   890 s (10.55 d).
 
-Every renewal is one row: each accepted renewal makes a new key (`internal/nodeclient/qualification.go:722-730`),
+The control plane accepts at most 120 seconds of smoke duration.
+Adding the 45-second scheduling margin gives at most 165 seconds of
+lead for these receipts. Even ignoring execution time this leaves
+735 seconds between ordinary successful renewals, about 118 per day
+at the fastest steady rate. Count additional challenges due to failed
+attempts or generation changes separately against the 256 per 24 hours
+limit. The historical estimate above uses the earlier fixed lead.
+
+Every renewal is one row: each accepted renewal makes a new key (`internal/nodeclient/qualification.go:732-740`),
 and each new key is one `INSERT`. A replayed key inserts nothing.
 
 These make the cap come sooner:
@@ -137,7 +145,7 @@ These make the cap come sooner:
 - each failed or expired renewal (a new key once the old progress is
   resolved);
 - a heartbeat that answers `linux_smoke_current=false` while an acceptance
-  is still valid. The agent then renews on every iteration (`internal/nodeclient/qualification.go:719`), and a
+  is still valid. The agent then renews on every iteration (`internal/nodeclient/qualification.go:729`), and a
   sustained mismatch would fill the table in hours.
 
 The count is **per node ID, for the node's whole life**. It is not per boot,

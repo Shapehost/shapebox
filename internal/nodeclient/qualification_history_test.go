@@ -557,12 +557,22 @@ func TestREVS3FullHistoryUpgradeRecovers(t *testing.T) {
 // plus the keep window, and every record under 24 h old or among the 16
 // newest is still there.
 func TestQualificationHistoryLongRun(t *testing.T) {
+	checkQualificationHistoryCadence(t, 867500*time.Millisecond, 120)
+}
+
+// A 120s accepted smoke can advance the next renewal by 165s. Assume
+// instantaneous completion to stress the fastest steady archive rate.
+func TestQualificationHistoryEarlyRenewal(t *testing.T) {
+	checkQualificationHistoryCadence(t, 735*time.Second, 138)
+}
+
+func checkQualificationHistoryCadence(t *testing.T, cycle time.Duration, limit int) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("long run")
 	}
 	f := newHistoryFixture(t)
 	dir := historyDir(f.cfg)
-	cycle := 867500 * time.Millisecond
 	g2 := otherQualificationObservation()
 	// archived maps each record to the simulated time it was written.
 	archived := map[string]time.Duration{}
@@ -615,8 +625,8 @@ func TestQualificationHistoryLongRun(t *testing.T) {
 		}
 	}
 	files := historyFiles(t, dir)
-	// About 99.6 renewals a day, plus the 16 newest and the batch slack.
-	if max > 120 || len(files) > 120 || len(archived) < renewals-10 {
+	// Allow for the 16 newest records and batch slack at each cadence.
+	if max > limit || len(files) > limit || len(archived) < renewals-10 {
 		t.Fatal("history not bounded", max, len(files), len(archived))
 	}
 	var keys []string

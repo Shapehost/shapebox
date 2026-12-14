@@ -73,7 +73,7 @@ lasts a few seconds becomes an operator page and a readiness outage.
 | **One operation, one receipt.** The intent is written before the run, and the receipt with `writeExclusive` after it. A replay of the same operation ID returns the stored receipt. An intent without a receipt blocks the lane (`scanJournal`) | `internal/hostruntime/journal.go:94-131`, `internal/hostruntime/operations_journal.go:201-205` |
 | The CP binds the receipt to the challenge: `operation_id` is the challenge ID; the challenge expires 5 min after issue; `completed_at − started_at ≤ 2 min`; the digest is `sha256(json.Marshal(receipt))`; the same digest is idempotent, a different one is `conflict` | `enrollment/qualification.go:136-196` |
 | A new request key gets no challenge while another unaccepted, unretired and unexpired challenge exists for the epoch. **The count of live rows is capped at 1,024 per node.** At `0996befc` every challenge was a permanent row and no code deleted `node_qualifications` rows; since #632 each `Challenge` first moves old rows into tombstones (§8) | `enrollment/qualification.go:91-96` at `0996befc`; `internal/enrollment/qualification.go:105,117-119`, `internal/enrollment/qualification_retention.go:113` |
-| Renewal starts at the first accepted heartbeat with `valid_until − now ≤ 60 s`. The measured build paused 30 s **after** each iteration, and an iteration also spends time on the heartbeat, the helper generation probe and lifecycle reconciliation. So a renewal starts with at most 60 s and **more than (30 s − the previous iteration's own duration)** of validity left: about 30 s only while iterations are short. lab02's last one had 49 s | `nodeclient/qualification.go:719`, `cmd/node-agent/main.go:30,595-723` |
+| The original build started renewal at the first accepted heartbeat with `valid_until − now ≤ 60 s`. The measured build paused 30 s **after** each iteration, and an iteration also spends time on the heartbeat, the helper generation probe and lifecycle reconciliation. So a renewal starts with at most 60 s and **more than (30 s − the previous iteration's own duration)** of validity left: about 30 s only while iterations are short. lab02's last one had 49 s | `nodeclient/qualification.go:729`, `cmd/node-agent/main.go:30,595-723` |
 | **Strict decoding everywhere.** Every reader of a receipt uses `DisallowUnknownFields`: the node for the helper's smoke, lookup and provenance replies (one decoder, `localhelper/client.go:132`); the CP for the result request (`httpapi/server.go:439-452`, 16 KiB body) and for the provenance authorization, whose `QualificationProvenance` embeds the receipt (`httpapi/qualification_provenance.go:26`, `internal/httpapi/checkpoint_transition.go:92-100`, 1 MiB); the CP's restart path, which re-reads the stored receipt JSONB (`machines/restart_generation.go:53-60`, 64 KiB). The node's `identity.json` (`nodeclient/client.go:421`), the helper journal (`hostruntime/profile.go:20-30`, used by `scanJournal`), the helper's provenance sidecars (which embed the receipt) and the smoke profile (`LoadProfile`) are strict too. Durable helper records embed the `Profile` as well (`hostruntime/reboot_retirement.go:227`, `fleet_profile`) | as listed |
 
 ## 3. Options
@@ -103,7 +103,7 @@ considered further.
 
 ### (d) Renew earlier (complement only)
 
-Raise the 60 s renewal lead (`internal/nodeclient/qualification.go:719`), for example to 120 s.
+The original proposal would raise the 60 s renewal lead (`internal/nodeclient/qualification.go:729`), for example to 120 s.
 This buys time for (a) or (b). It also adds about 7 % more renewals, and so
 more rows against the CP's 1,024 cap. On its own it does not fix anything,
 and it is not needed for (a) (section 5.3).
@@ -510,8 +510,11 @@ change is visible in the receipt, as the #596 review asked, not silent.
 - **1 s fixed pause.** This was the #596 author's suggestion. The pause is
   long enough for a resolver retransmit or a NAT or path flap to clear. With
   one retry, jitter and exponential backoff have nothing to spread.
-- **No change to the renewal lead.** (d) is not needed: the bound fits the
-  current 60 s lead.
+- **Original retry scope.** The retry fit the original 60 s lead.
+  The [fourth Paris rehearsal](reports/r8-fresh-install-drill-2026-12-14-fourth.md)
+  later measured successful smoke durations above 82 seconds. The
+  [current scheduler](operator/nodes.md#qualification-renewal-timing)
+  adapts to the last accepted duration independently of the retry policy.
 
 ### 5.4 Rollout and version skew
 
