@@ -26,8 +26,15 @@ import (
 	"time"
 )
 
-// heartbeatInterval is the pause after an accepted heartbeat in `run`.
+// heartbeatInterval is the target spacing between accepted heartbeat attempts in `run`.
 var heartbeatInterval = 30 * time.Second
+
+// Count the entire serialized attempt, including qualification and
+// reconciliation. After an overrun, skip missed ticks and leave at least
+// the initial retry delay before probing again. Tests use shorter intervals.
+func acceptedHeartbeatDelay(interval, elapsed time.Duration) time.Duration {
+	return max(min(time.Second, interval), interval-elapsed)
+}
 
 // overrideQualificationHelpers is nil in the product. Tests set it to replace
 // the helper probe and qualification hooks installed from localhelper, which
@@ -608,8 +615,9 @@ func run(args []string) error {
 				err = client.Rotate(ctx)
 			}
 		}
+		var heartbeatStart time.Time
 		if err == nil {
-			heartbeatStart := time.Now()
+			heartbeatStart = time.Now()
 			err = client.Heartbeat(ctx)
 			observability.heartbeat(ctx, heartbeatStart, err)
 		}
@@ -699,7 +707,7 @@ func run(args []string) error {
 		if err != nil && (args[0] != "run" || !nodeclient.Retryable(err)) {
 			return err
 		}
-		wait := heartbeatInterval
+		var wait time.Duration
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Control plane unavailable; retrying with bounded backoff")
 			wait = backoff
@@ -709,6 +717,7 @@ func run(args []string) error {
 			}
 		} else {
 			fmt.Println("Heartbeat accepted")
+			wait = acceptedHeartbeatDelay(heartbeatInterval, time.Since(heartbeatStart))
 			backoff = time.Second
 		}
 		if args[0] == "heartbeat" {
