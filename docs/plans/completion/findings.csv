@@ -338,7 +338,7 @@ CKP-19,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-19,verify on 
 CKP-20,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-20,verify on impact,
 CKP-21,medium,open,S25,,G5,../../security/findings-register.md#ckp-21,cross-generation checks passed - generic stage recovery and power loss open,../../reports/checkpoint-publication-2026-12-14.md#interrupted-local-publication-across-generations
 CKP-22,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-22,verify on impact,
-CKP-23,low,open,S25,L05,G5,../../security/findings-register.md#ckp-23,pending,
+CKP-23,low,open,S25,L05,G5,../../security/findings-register.md#ckp-23,Bounded helper export checked in three logging formats. Host journal persistence remains open.,../../runbooks/checkpoint-resume-diagnostics.md#export-a-bounded-resume-summary
 CKP-24,low,open,S25,L05,G5,../../security/findings-register.md#ckp-24,Child identity and final cancellation checked - blocked filesystem calls remain open,../../reports/checkpoint-exit-proof-2026-12-14.md
 CKP-25,low,open,S25,L05,G5,../../security/findings-register.md#ckp-25,pending,
 CKP-26,low,open,S28,,G5,../../security/findings-register.md#ckp-26,Ordinary restart ancestry accepted locally - installed mixed history pending,../../reports/s28-restart-ancestry-2026-12-14.md
