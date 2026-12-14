@@ -103,6 +103,10 @@ The checked source commit is `b99e779cbe78bcc533f0b06f13dedd2e00e112de`. The [le
 
 Base `c5297202a140194afa2a66867bea76f1374f9085`. The user renewed Linux access and allowed Scaleway deployment if needed. The six-zone hourly catalog had no available offer with two NVMe devices of at least 500 GB each and 32 GB RAM within the previous €0.667 hourly limit. Lab02 was sufficient for the image builds. Lab01 remained off.
 
+The [14 December offline integration rehearsal](../../reports/completion-integration-2026-12-14.md)
+combined 18 inputs and resolved one Android runbook conflict. The report
+separates the initial test counts from the Linux launcher rerun.
+
 ### Guest image evidence
 
 **S17**. The [desktop and minimal rebuilds](../../reports/desktop-rebuild-2026-12-13.md) used the same independently verified guest agent on four fresh builds. The [comparison](../../runbooks/desktop-comparison.md) at `3b7b48a85` distinguishes image, input and metadata differences. Nine synthetic tests passed. Real readback and byte comparisons support BRW-02 closure for these inputs. The register now has 132 open, 52 awaiting lab proof, one proposed exception, 461 fixed and 54 accepted risks. Of 185 actionable findings, nine have blocker severity, 39 high, 93 medium and 44 low. No installed workflow or gate passed on that basis.
