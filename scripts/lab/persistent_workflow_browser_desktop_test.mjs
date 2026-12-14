@@ -321,6 +321,27 @@ if(process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1')for(const engine of ['firefox','
 
 // Exercise the actual xterm input path. Chromium can drive the browser's IME
 // via CDP. Firefox gets a synthetic DOM event sequence for the same edits.
+async function compositionInput(page,input,engine){
+ const cdp=engine==='chromium'?await page.context().newCDPSession(page):null;
+ const update=async(text,first=false)=>{
+  if(cdp)return cdp.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
+  await input.evaluate((el,{text,first})=>{
+   if(first){
+    window.compositionBase=el.value;
+    el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:''}));
+   }
+   el.dispatchEvent(new CompositionEvent('compositionupdate',{bubbles:true,data:text}));
+   el.value=window.compositionBase+text;
+   el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertCompositionText',data:text,isComposing:true}));
+  },{text,first});
+ };
+ const end=async text=>{
+  if(cdp)return text?cdp.send('Input.insertText',{text}):update('');
+  await update(text);
+  await input.evaluate((el,data)=>el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data})),text);
+ };
+ return {cdp,update,end};
+}
 for(const engine of process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1'?['chromium','firefox']:['chromium']){
  test(engine+' terminal composition commits only final UTF-8 once',{timeout:60000},async t=>{
   const f=await fake({}),dir=await privateDir('terminal-composition-'),adapter=adapterFor(fast,engine);
@@ -334,24 +355,7 @@ for(const engine of process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1'?['chromium','fi
     for(const name of ['compositionstart','compositionupdate','compositionend'])
      el.addEventListener(name,e=>window.compositions.push({name,data:e.data,trusted:e.isTrusted}));
    });
-   const cdp=engine==='chromium'?await page.context().newCDPSession(page):null;
-   const update=async(text,first=false)=>{
-    if(cdp)return cdp.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
-    await input.evaluate((el,{text,first})=>{
-     if(first){
-      window.compositionBase=el.value;
-      el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:''}));
-     }
-     el.dispatchEvent(new CompositionEvent('compositionupdate',{bubbles:true,data:text}));
-     el.value=window.compositionBase+text;
-     el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertCompositionText',data:text,isComposing:true}));
-    },{text,first});
-   };
-   const end=async text=>{
-    if(cdp)return text?cdp.send('Input.insertText',{text}):update('');
-    await update(text);
-    await input.evaluate((el,data)=>el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data})),text);
-   };
+   const {cdp,update,end}=await compositionInput(page,input,engine);
    // Wait for two independent TTY reads so a queued mutation has a chance
    // to reach the peer. Neither the helper textarea nor local echo is proof.
    const check=async expected=>{
@@ -379,6 +383,73 @@ for(const engine of process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1'?['chromium','fi
    assert(events.filter(e=>e.name!=='compositionend').every(e=>e.trusted===!!cdp));
    assert.equal(adapter.failures,0);
    t.diagnostic(engine+' '+adapter.browser.version()+' composition events '+events.length+', trusted '+events.filter(e=>e.trusted).length);
+  }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
+ });
+ // Browser monotonic clock only. The output row excludes xterm's local
+ // composition overlay and textarea. There is deliberately no latency SLO.
+ test(engine+' terminal echo latency after keydown and compositionend',{timeout:60000},async t=>{
+  const f=await fake({}),dir=await privateDir('terminal-echo-'),adapter=adapterFor(fast,engine);
+  try{
+   const {q}=await request(dir,f);await adapter.setup(q);
+   const page=adapter.pages.operator;await adapter.select(page,q);await adapter.terminal(page,q);
+   const input=page.locator('#terminal-screen .xterm-helper-textarea');
+   await input.focus();
+   const {update,end}=await compositionInput(page,input,engine);
+   let line='';
+   const sample=async(text,compose,hold=false)=>{
+    if(hold)await f.command('hold-echo');
+    if(compose)await update('か',true);
+    line+=text;
+    await input.evaluate((el,{line,text,compose})=>{
+     const rows=document.querySelector('#terminal-screen .xterm-rows');
+     if(!rows||rows.textContent.includes(line))throw Error('missing rows or stale echo');
+     window.echoMs=null;
+     el.addEventListener(compose?'compositionend':'keydown',event=>{
+      const start=performance.now();
+      if((compose?event.data:event.key)!==text||rows.textContent.includes(line))throw Error('unexpected input or premature echo');
+      const observer=new MutationObserver(()=>{
+       if(!rows.textContent.includes(line))return;
+       window.echoMs=performance.now()-start;
+       observer.disconnect();
+      });
+      observer.observe(rows,{childList:true,subtree:true,characterData:true});
+     },{capture:true,once:true});
+    },{line,text,compose});
+    if(compose)await end(text);else await page.keyboard.press(text);
+    const bytes=Buffer.from(line);
+    if(hold){
+     // The peer has the committed bytes, but two further read polls must
+     // leave the measurement pending until it actually sends those bytes.
+     const until=Date.now()+5000;
+     while((await f.command('terminal-input'))[0]?.length===0){
+      assert(Date.now()<until,'peer did not receive committed bytes');await page.waitForTimeout(20);
+     }
+     assert.deepEqual(await f.command('terminal-input'),[{length:bytes.length,sha256:sha(bytes)}]);
+     const target=(await f.command('stats')).terminalReads+2;
+     while((await f.command('stats')).terminalReads<target){
+      assert(Date.now()<until,'terminal polling stopped');await page.waitForTimeout(20);
+     }
+     assert.equal(await page.evaluate(()=>window.echoMs),null);
+     await f.command('release-echo');
+    }
+    await page.waitForFunction(()=>window.echoMs!==null,null,{timeout:5000});
+    const ms=await page.evaluate(()=>window.echoMs);
+    assert(Number.isFinite(ms)&&ms>=0);
+    assert.deepEqual(await f.command('terminal-input'),[{length:bytes.length,sha256:sha(bytes)}]);
+    return ms;
+   };
+   await sample('家',true,true);
+   const keydown=[],compositionend=[];
+   for(const key of 'abcdefghijklmnopqrst'){
+    keydown.push(await sample(key,false));
+    compositionend.push(await sample('家',true));
+   }
+   for(const [event,times] of Object.entries({keydown,compositionend})){
+    assert.equal(times.length,20);
+    times.sort((a,b)=>a-b);
+    t.diagnostic(engine+' '+adapter.browser.version()+' '+event+' to echoed row ms n=20 p50='+times[9].toFixed(1)+' p95='+times[18].toFixed(1)+' max='+times[19].toFixed(1));
+   }
+   assert.equal(adapter.failures,0);
   }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
  });
 }
