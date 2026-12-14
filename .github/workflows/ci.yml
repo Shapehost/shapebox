@@ -96,8 +96,16 @@ jobs:
       # never run (it needs a loopback S3 store and a tier plan).
       - name: go vet -tags artifactscale (packages that use the tag)
         run: |
-          mapfile -t pkgs < <(grep -rlE --include='*.go' '^//go:build .*\bartifactscale\b' . | xargs -rn1 dirname | sort -u)
-          if [ "${#pkgs[@]}" -eq 0 ]; then echo "no artifactscale files"; exit 0; fi
+          # POSIX token boundaries work with both BSD and GNU regex engines.
+          # Capture discovery directly so a grep error cannot be lost in a subshell.
+          if ! files=$(git grep -lE '^//go:build[[:space:]](.*[^[:alnum:]_])?artifactscale([^[:alnum:]_]|$)' -- '*.go'); then
+            echo "::error::artifactscale discovery failed or found no tracked Go files"
+            exit 1
+          fi
+          dirs=$(printf '%s\n' "$files" | sed 's|^|./|; s|/[^/]*$||' | sort -u)
+          if [ -z "$dirs" ]; then echo "::error::no artifactscale packages"; exit 1; fi
+          pkgs=()
+          while IFS= read -r dir; do pkgs+=("$dir"); done <<< "$dirs"
           printf 'vetting %s\n' "${pkgs[@]}"
           go vet -tags artifactscale "${pkgs[@]}"
       - name: docscheck (register and document citations)

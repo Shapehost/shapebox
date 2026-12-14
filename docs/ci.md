@@ -100,7 +100,7 @@ build cache. The hosted times are wall times of the whole job on
 
 | Job | Commands | Lab (test time) | Hosted (job) |
 | --- | --- | --- | --- |
-| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of the packages with an `artifactscale` file (today `internal/cprecovery`), `go test ./internal/docscheck`, [Linux AMD64 archive test](../scripts/ci/release-roundtrip.sh) | 17 s | 2 min 52 s |
+| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of packages with a tracked `artifactscale` Go build constraint (currently `internal/cprecovery`, empty selection fails), `go test ./internal/docscheck`, [Linux AMD64 archive test](../scripts/ci/release-roundtrip.sh) | 17 s | 2 min 52 s |
 | `unit` | `go test` of every package except `internal/hostruntime`, `internal/checkpoint` and `internal/nodeclient`, with one skip (below) | 178 s | 10 min 44 s |
 | `checkpoint` | `go test ./internal/checkpoint`; its own job because it is the slowest package after hostruntime (`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` alone took 557 s) | 767 s | 24 min 27 s |
 | `nodeclient` | `go test ./internal/nodeclient`, `-timeout 110m`; its own job because the package takes about 29 minutes on the 4-CPU lab-host runner ([TST-137](security/findings-register.md#tst-137)) | 1,714 s (4 CPUs) | 4 min 50 s (test 174 s) |
@@ -108,8 +108,8 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (httpapi) | Build `cmd/shapebox` and set `SHAPEBOX_INVENTORY_CLI` for `go test -tags integration ./internal/httpapi`. This includes the [persistent workflow lifecycle contract](runbooks/linux-user-workflow.md) and inventory pagination. | 139 s | 5 min 59 s |
 | `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 2 min 25 s |
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
-| `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `SHAPEBOX_TEST_DATABASE_URL`, found at run time (the job prints the list and fails if it is empty). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |
-| `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | 2 min 15 s |
+| `postgres` (other) | `go test -tags integration` of packages found at run time by scanning `*_test.go` for the integration build tag or the literal `SHAPEBOX_TEST_DATABASE_URL`. Excludes the four named suites, `cmd/shapebox` and `internal/nodeclient`. The job prints the package list and fails on an empty selection. Even a test fixture mentioning the variable, such as `internal/docscheck`, can select a package. | 46 s | 5 min 4 s |
+| `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
 | `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
@@ -202,7 +202,7 @@ directory.
 
 ### Why `cmd/shapebox` has its own job
 
-`cmd/shapebox`'s database tests (`TestOIDCMappingCLIActualPostgreSQL`,
+Four `cmd/shapebox` database tests (`TestOIDCMappingCLIActualPostgreSQL`,
 `TestLocalRecoveryCommandPostgreSQL`, `TestDiagnosticsPostgreSQLExcludesTenantData`,
 `TestAuditVerifyCommandPostgreSQL`)
 refuse any `SHAPEBOX_TEST_DATABASE_URL` that does not name
