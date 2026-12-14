@@ -1,5 +1,13 @@
 # Installed control-plane DR drill (OPS-03, OPS-19)
 
+**The historical LW12a payloads remain on hold.** They refer to
+`agents-cloud` units, `/etc/agents-cloud` and `vmctl`. The current
+[backup schedule](control-plane-backup-schedule.md) uses Shapebox
+units and `/etc/shapebox`. Do not run these payloads on a current
+installation. A reviewed adapter, current release pins and an approved
+drill window are still required. Offline evaluator results do not qualify
+an installation.
+
 This is the procedure for a disaster-recovery drill on an **installed**
 control plane with at least one enrolled node, using a backup the
 [scheduled job](control-plane-backup-schedule.md) produced. It is the
@@ -270,7 +278,9 @@ the newest, older, newest sequence. The evaluator checks the minimum run
 and backup counts and leaves that ordering to the operator.
 
 Automatic scoring requires one daily UTC trigger with a valid clock
-time and a readable `RandomizedDelayUSec` time span. Local clock times
+time and a readable `RandomizedDelayUSec` time span. The observer
+records repeated or overlong calendar and delay properties as `null`.
+Earlier observations cannot establish that a second calendar was absent. Local clock times
 can skip a day at a daylight saving transition. For other calendars or
 unreadable delays the estimate is `null` and cannot meet an objective.
 Record a separate estimate by hand in those cases. The calculation
@@ -336,12 +346,12 @@ it is sent or run.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/lw12_dr/lw12-dr-observe.sh` (read-only) | `0e9f5540b28f925286680912d26daa83b6d15cf77bf5468516af5d78aa505b8c` |
+| `scripts/lab/lw12_dr/lw12-dr-observe.sh` (read-only) | `a39baa8cee6f026085eab2d9a49a43e721e4d3a6c105f4643acb7c51b47c98d8` |
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `3981e42bb95018a786e9509aa74ece527ac58f257a138fa38dcbddeb24e235ff` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
 | `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `1155dedfaa6c4f75ee59bd81773e10061681aaf99e4d18640c31a5c5cad845bb` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `70fd055022b291262e01e3b6806ee3c26bbdbb8a11412094f5556daee2378744` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `c926b9ea17dbd55f3c5e16ed2c638483e1f8356a88e120c8bfdd4e25bc2249ed` |
 
 ## Disposable local comparison
 

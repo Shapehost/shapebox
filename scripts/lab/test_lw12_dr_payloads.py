@@ -1066,6 +1066,24 @@ class Observe(unittest.TestCase):
         self.assertIn('scratch.url', d['drill_state'])
         self.assertNotIn('postgres://', json.dumps(d))
 
+    def test_ambiguous_timer_properties_do_not_supply_a_schedule(self):
+        f = Fixture(self)
+        f.install()
+        for prop, extra in (('TimersCalendar', '{ OnCalendar=weekly }'),
+                            ('RandomizedDelayUSec', '1h'),
+                            ('TimersCalendar', 'x' * 201)):
+            with self.subTest(prop=prop, extra=extra):
+                script = FAKE_SYSTEMCTL.replace('#!PY', '#!' + PY)
+                if len(extra) > 200:
+                    script = script.replace('next_elapse=Tue', 'next_elapse=' + extra)
+                else:
+                    script = script.replace('TimersCalendar=', prop + '=' + extra + r'\nTimersCalendar=')
+                write(f.bin / 'systemctl', script, 0o755)
+                r = f.run('lw12-dr-observe.sh', {'RUN': RUN})
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                timer = doc_of(r.stdout)['units']['agents-cloud-control-plane-backup.timer']
+                self.assertIsNone(timer[prop])
+
     def test_an_entry_without_a_record_is_not_verified(self):
         f = Fixture(self)
         broot = f.install()
