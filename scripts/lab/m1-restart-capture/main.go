@@ -1,4 +1,4 @@
-// Command m1-restart-capture reads one private, same-boot R2 snapshot.
+// Command m1-restart-capture reads a private R2 snapshot or R4 metadata.
 // No service control, network calls or reads of the agent's identity file.
 package main
 
@@ -31,7 +31,7 @@ const nodeConfig = "/run/credentials/shapebox-node.service/node.json"
 const helperConfig = "/etc/shapebox-services/helper.json"
 const bound = "/var/lib/shapebox-node"
 
-var refused = errors.New("incomplete R2 observation")
+var refused = errors.New("incomplete service observation")
 var digest = regexp.MustCompile("^[0-9a-f]{64}$")
 var id = regexp.MustCompile("^[0-9a-f]{32}$")
 
@@ -133,11 +133,15 @@ func smallFile(path string) ([]byte, error) {
 	return b, nil
 }
 
+func systemShow(ctx context.Context, name, properties string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "--all", "--no-pager", "--property="+properties, name)
+	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/bin:/bin"}
+	return cmd.Output()
+}
+
 func unit(ctx context.Context, name string) (m1review.Unit, m1review.RunningUnit, error) {
 	var u m1review.Unit
-	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "--all", "--no-pager", "--property="+m1review.RunningProperties, name)
-	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/bin:/bin"}
-	raw, err := cmd.Output()
+	raw, err := systemShow(ctx, name, m1review.RunningProperties)
 	if err != nil {
 		return u, m1review.RunningUnit{}, refused
 	}
@@ -223,7 +227,7 @@ func withRecovery(o observation, data string, uid, stateGID, parentGID uint32) (
 	return o, nil
 }
 
-func readHost(ctx context.Context, data, agent string, recovery bool) (observation, error) {
+func hostIdentity(ctx context.Context, data, agent string, recovery, r4 bool) (observation, error) {
 	var o observation
 	if (data != "/var/lib/shapebox" && data != "/var/lib/agents-cloud") || !digest.MatchString(agent) {
 		return o, refused
@@ -239,6 +243,9 @@ func readHost(ctx context.Context, data, agent string, recovery bool) (observati
 	t.AgentSHA256 = s.Artifacts[0].SHA256
 	t.MachineIDHash, t.BootID, t.FilesystemUUID, t.MountID = s.MachineIDHash, s.BootID, s.FilesystemUUID, s.MountID
 	t.DataDevice, t.DataInode = s.DataDevice, s.DataInode
+	if r4 && installer.ValidateRuntimeWorkspace(s, data+"/service-agent") != nil {
+		return observation{}, refused
+	}
 	if recovery {
 		o, err = withRecovery(o, data, 0, 61002, 0)
 		if err != nil || installer.ValidateRuntimeWorkspace(s, data+"/recovery-registry") != nil ||
@@ -247,6 +254,15 @@ func readHost(ctx context.Context, data, agent string, recovery bool) (observati
 			return observation{}, refused
 		}
 	}
+	return o, nil
+}
+
+func readHost(ctx context.Context, data, agent string, recovery bool) (observation, error) {
+	o, err := hostIdentity(ctx, data, agent, recovery, false)
+	if err != nil {
+		return observation{}, refused
+	}
+	t := &o.target
 	o.cpUnit, o.cp, err = unit(ctx, "shapebox-control-plane.service")
 	if err != nil {
 		return o, refused
@@ -331,12 +347,29 @@ func hostView(proc string) bool {
 }
 
 func run(args []string, w io.Writer) error {
+	r4 := len(args) > 0 && args[0] == "--r4-metadata"
+	if r4 {
+		args = args[1:]
+	}
 	recovery := len(args) == 3 && args[2] == "--recovery"
 	if (len(args) != 2 && !recovery) || !digest.MatchString(args[1]) || (args[0] != "/var/lib/shapebox" && args[0] != "/var/lib/agents-cloud") || os.Geteuid() != 0 || !hostView("/proc") {
 		return refused
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if r4 {
+		o, err := hostIdentity(ctx, args[0], args[1], recovery, true)
+		if err != nil {
+			return refused
+		}
+		receipt, err := r4Metadata(o, "", args[0], func(name, properties string) ([]byte, error) {
+			return systemShow(ctx, name, properties)
+		}, readMarker, monotonic)
+		if err != nil || ctx.Err() != nil {
+			return refused
+		}
+		return json.NewEncoder(w).Encode(receipt)
+	}
 	snapshot, err := capture(
 		func() (observation, error) { return readHost(ctx, args[0], args[1], recovery) },
 		func() ([]m1review.VMM, error) { return m1review.PersistentCensus(os.DirFS("/proc")) },
@@ -350,7 +383,7 @@ func run(args []string, w io.Writer) error {
 
 func main() {
 	if run(os.Args[1:], os.Stdout) != nil {
-		fmt.Fprintln(os.Stderr, "R2 snapshot refused")
+		fmt.Fprintln(os.Stderr, "service observation refused")
 		os.Exit(1)
 	}
 }

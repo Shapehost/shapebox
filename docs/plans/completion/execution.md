@@ -1920,8 +1920,11 @@ Keep L01 held. The [Paris qualification failure](../../reports/r8-fresh-install-
 still needs investigation on a new authorized installation. Preserve the
 retained lab02 archives. Require the complete passive LW1 observation
 before any R2 workload. The [R4 recovery reviewer](../../reports/m1-format4-2026-12-13.md#recovery-observations-for-r4)
-passed synthetic tests. A complete installed watch and one-shot receipt
-are still outstanding.
+and [private polling workflow](../../reports/m1-format4-2026-12-13.md#private-r4-collection-and-review)
+passed synthetic tests for both profiles. The reviewer refused changed
+boots, conflicting process records, stale journal events, failed reads
+and incomplete settlement. A complete installed watch, independent
+action receipts and teardown are still outstanding.
 
 ## Next dispatch
 
