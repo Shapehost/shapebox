@@ -73,6 +73,11 @@ steps are:
    `/var/lib/agents-cloud-m305/<RUN>` on the root disk, and refuses if either
    directory exists. The guest's SHA-256 of each file is the expected value.
    The marker holds a random nonce that only the driver knows.
+   Before writing, the driver uses GNU `stat` to check that `/` and `/data`
+   use distinct whole devices `/dev/vda` and `/dev/vdb` respectively.
+   It verifies each directory and file against the expected device before
+   hashing. This catches a missing data mount even if all files survive
+   on the root disk.
 2. **Stop.** `vmctl user stop`, then the driver waits for observed
    `stopped` on the same node, in the same project and generation.
 3. **Snapshot.** `vmctl user snapshot-create`, then the driver waits for
@@ -84,7 +89,7 @@ steps are:
    (`internal/machines/snapshot_restore.go:17`). The driver waits until it
    runs and checks placement in the original project on the source node.
 5. **Read back.** One exec on the fork prints every hash, both markers and
-   the fork's boot ID.
+   the fork's boot ID. It repeats the same device checks on that boot.
 6. **Record.** `receipt.json` holds every expected and fork hash with
    `equal`, the snapshot and manifest digests, the stop operation, the fork
    ID, the two guest boot IDs and the source's state afterwards.
@@ -123,6 +128,9 @@ mkdir -m 700 "$E/m305"
 
 - exit 0 with `readback_equal`;
 - every one of the eight comparisons is `equal`;
+- `source_devices` and `fork_devices` each record two distinct nonzero
+  device numbers for `root` and `data`. The numbers may change across boots.
+  Earlier December receipts predate these checks.
 - `fork_boot_differs` is true;
 - `source_after.observed_state` is `stopped` and `source_after.same_identity` is true;
 - the manifest reads `offline` / `local_ready`.
@@ -135,7 +143,7 @@ Wait for `deleted`, then run `observe-settled.sh`.
 
 ## Pins
 
-Source merge: `fec02d80751941f5ba0ff022734545b9dc7211bc`.
+Awaiting source merge. Do not send this driver to a host until both pins are refreshed.
 
 The earlier
 [December receipts](../reports/s22-snapshot-browser-2026-12-14.md#historical-durability-and-local-availability)
@@ -146,8 +154,8 @@ rule as the [P1/S1/V1/N1 pins](m3-fault-drivers-p1-s1-v1-n1.md#pins).
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m3_05_snapshot_readback.py` (M3-05) | `fad4564d032abec3567ccf526c037fa81414d68679636dc58da31a1fa8640d4d` |
-| `scripts/lab/test_m3_05_snapshot_readback.py` (tests) | `fb5e3d97b73bc63a11d138de4fb72f95449c641bdbd9c693703d88185c3d01c7` |
+| `scripts/lab/m3_05_snapshot_readback.py` (M3-05) | `<pinned at merge>` |
+| `scripts/lab/test_m3_05_snapshot_readback.py` (tests) | `<pinned at merge>` |
 
 ## What this page does not establish
 

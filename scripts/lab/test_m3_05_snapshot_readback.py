@@ -93,6 +93,11 @@ elif action == 'exec':
                 lines.append('%s  %s/%s' % (m['files'][d + '/' + f], d, f))
         for d in dirs:
             lines.append(m['markers'][d])
+    source = flags['machine'] == '2' * 32
+    devices = 'devices 65024 65040' if source else 'devices 64768 64784'
+    if ('source_same' if source else 'fork_same') in flaws:
+        devices = 'devices 65024 65024'
+    lines.insert(6, devices)
     lines.append('not-a-boot-id' if 'bad_boot' in flaws else boot(m['boot']))
     if 'readback_short' in flaws and not ('durable.bin' in script and 'urandom' in script):
         del lines[-2]  # one marker line missing
@@ -221,6 +226,8 @@ class Driver(unittest.TestCase):
             'source_node_id': r['source_node'], 'snapshot_id': r['snapshot'], 'stop_operation_id': r['stop_operation']})
         self.assertEqual((r['snapshot'], r['fork_machine']), ('3' * 32, '4' * 32))
         self.assertTrue(r['fork_boot_differs'])
+        self.assertEqual(r['source_devices'], {'root': 65024, 'data': 65040})
+        self.assertEqual(r['fork_devices'], {'root': 64768, 'data': 64784})
         calls = fx.install()['calls']
         self.assertEqual([c for c in calls if c not in ('machines', 'snapshot')], ['exec', 'stop', 'snapshot-create', 'snapshot-restore', 'exec'])
         self.assertEqual(stat.S_IMODE((fx.work / 'receipt.json').stat().st_mode), 0o600)
@@ -228,6 +235,16 @@ class Driver(unittest.TestCase):
         self.assertNotIn('session', text)
         # The paths are the guest's root and data disks.
         self.assertEqual(r['guest_dirs'], ['/data/m305-' + RUN, '/var/lib/agents-cloud-m305/' + RUN])
+
+    def test_reject_one_disk_even_when_all_hashes_match(self):
+        for flaw, stage in (('source_same', 'write'), ('fork_same', 'readback')):
+            with self.subTest(flaw=flaw):
+                fx = Fixture(self, [flaw])
+                self.assertEqual(run(fx), 4)
+                self.assertEqual(fx.receipt()['stage'], stage)
+                self.assertEqual(fx.receipt()['failed'], 'missing or invalid guest disk identities')
+                if stage == 'write':
+                    self.assertNotIn('stop', fx.install()['calls'])
 
     def test_lost_content_is_reported(self):
         for flaw, path in (('lose_unsynced', 'visible.bin'), ('lose_synced', 'durable.bin')):
@@ -405,11 +422,29 @@ class Driver(unittest.TestCase):
         env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'M305_MARKER': 'm305-marker-1'}
         boot = base / 'boot_id'
         boot.write_text(BOOT + '\n')
-        write_script, read_script = (s.replace('/proc/sys/kernel/random/boot_id', str(boot)) for s in (m305.WRITE, m305.READ))
+        # Model the two virtio devices without mounting anything on the test host.
+        devices = r'''stat() {
+  case "$1 $2 $3" in
+    "-c %r /dev/vda"|"-c %d /") echo 65024 ;;
+    "-c %r /dev/vdb") echo 65040 ;;
+    "-c %d /data") echo "${MOUNT:-65040}" ;;
+    "-c %d "*/data/*/visible.bin) echo "${VISIBLE:-65040}" ;;
+    "-c %d "*/data/*) echo 65040 ;;
+    "-c %d "*/root/*) echo 65024 ;;
+    *) return 1 ;;
+  esac
+}
+'''
+        write_script, read_script = (devices + s.replace('/proc/sys/kernel/random/boot_id', str(boot)) for s in (m305.WRITE, m305.READ))
         self.assertNotEqual(write_script, m305.WRITE)
+        bad = subprocess.run(['/bin/sh', '-c', write_script, 'm305'] + dirs, capture_output=True,
+                             env=dict(env, MOUNT='65024'))
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertFalse(any(Path(d).exists() for d in dirs))
         w = subprocess.run(['/bin/sh', '-c', write_script, 'm305'] + dirs, capture_output=True, text=True, env=env)
         self.assertEqual(w.returncode, 0, w.stderr)
-        expected, rest = m305.parse_hashes(w.stdout, dirs)
+        expected, source, rest = m305.parse_hashes(w.stdout, dirs)
+        self.assertEqual(source, {'root': 65024, 'data': 65040})
         self.assertEqual(rest, [BOOT])
         for d in dirs:
             self.assertEqual(os.path.getsize(d + '/durable.bin'), m305.DURABLE_BYTES)
@@ -420,7 +455,11 @@ class Driver(unittest.TestCase):
                 self.assertEqual(expected[d + '/' + f], hashlib.sha256(Path(d + '/' + f).read_bytes()).hexdigest())
         r = subprocess.run(['/bin/sh', '-c', read_script, 'm305'] + dirs, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        got, rest = m305.parse_hashes(r.stdout, dirs)
+        got, fork, rest = m305.parse_hashes(r.stdout, dirs)
+        self.assertEqual(source, fork)
+        bad = subprocess.run(['/bin/sh', '-c', read_script, 'm305'] + dirs, capture_output=True,
+                             env=dict(env, VISIBLE='65024'))
+        self.assertNotEqual(bad.returncode, 0)
         self.assertEqual((got, rest), (expected, ['m305-marker-1'] * 2 + [BOOT]))
         # A second write into the same directories refuses (never overwrites).
         again = subprocess.run(['/bin/sh', '-c', write_script, 'm305'] + dirs, capture_output=True, text=True, env=env)
@@ -429,10 +468,11 @@ class Driver(unittest.TestCase):
 
     def test_hash_lines_must_name_each_path_in_order(self):
         dirs = ['/data/x', '/var/lib/y']
-        good = ''.join('%s  %s/%s\n' % ('a' * 64, d, f) for d in dirs for f in m305.FILES) + 'tail\n'
-        got, rest = m305.parse_hashes(good, dirs)
+        good = ''.join('%s  %s/%s\n' % ('a' * 64, d, f) for d in dirs for f in m305.FILES) + 'devices 1 2\ntail\n'
+        got, _, rest = m305.parse_hashes(good, dirs)
         self.assertEqual((len(got), rest), (6, ['tail']))
-        for bad in (good.replace('/data/x/marker', '/data/z/marker'), good.replace('a' * 64, 'A' * 64, 1),
+        for bad in (good.replace('devices 1 2\n', ''), good.replace('devices 1 2', 'devices 0 2'),
+                    good.replace('/data/x/marker', '/data/z/marker'), good.replace('a' * 64, 'A' * 64, 1),
                     good.replace('  ', ' ', 1), ''.join(good.splitlines(True)[:5])):
             with self.assertRaises(m305.Failed):
                 m305.parse_hashes(bad, dirs)
