@@ -147,7 +147,9 @@ would yield this **blocked** `teardown` object.
 
 The observer returns 0 only for zero anchors and no journal. Any matching
 name requires 1. The three system directories each allow up to 65,536
-entries. DATA has the same limit and the journal consumes one entry there.
+entries. The DATA mount point consumes one slot under `/var/lib`, so at
+most 196,607 system entries can be anchors. DATA has the same per-directory
+limit and the journal consumes one entry there.
 The checker rejects inconsistent counts and exit codes.
 
 Run the following command on the review machine, with `BASELINE` naming

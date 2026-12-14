@@ -12,7 +12,8 @@ ENOENT. protected_data_reports_runs means root:root 0700 DATA, reports and
 runs with root:root non-writable-by-others directory ancestors. Check full NSS
 records match by name and number before sanitizing them for this input.
 verification is the output of teardown-verify for that exact receipt, or null
-for a clean baseline with no prior archive or journal. Never supply secrets.
+if unavailable. Any retained marker still blocks the baseline, even with
+a verified report. Never supply secrets.
 
 matches_preprovisioned covers account shape only. T3 retains this account and
 the installer verifies it. The fresh lab harness requires absence and creates
@@ -99,7 +100,8 @@ def marker_flags(prior, version):
     data = markers['data_anchors']
     journal = markers['teardown_journal_present']
     require(type(journal) is bool)
-    require(type(system) is int and 0 <= system <= 3 * MAX_LISTING)
+    # The required DATA mount point occupies one non-anchor slot under /var/lib.
+    require(type(system) is int and 0 <= system < 3 * MAX_LISTING)
     # The journal also consumes one entry from DATA's directory listing.
     require(type(data) is int and 0 <= data <= MAX_LISTING - int(journal))
     anchors = system > 0 or data > 0

@@ -60,7 +60,7 @@ class MarkerTests(unittest.TestCase):
     def test_any_marker_blocks_including_observed_lab02_counts(self):
         self.assertEqual(assess(baseline_v2()), assess(baseline()))
         for counts in [(24, 8, False), (1, 0, False), (0, 1, False), (0, 0, True),
-                       (196608, 65536, False), (196608, 65535, True)]:
+                       (196607, 65536, False), (196607, 65535, True)]:
             with self.subTest(counts=counts):
                 result = assess(baseline_v2(*counts, rc=1))
                 self.assertIn('previous_teardown_requires_review', result['blockers'])
@@ -80,7 +80,7 @@ class MarkerTests(unittest.TestCase):
     def test_invalid_or_inconsistent_marker_evidence_refused(self):
         for bad in (baseline_v2(rc=1), baseline_v2(rc=2), baseline_v2(rc=False), baseline_v2(rc=0.0),
                     baseline_v2(1), baseline_v2(data=1), baseline_v2(journal=True), baseline_v2(1, rc=2),
-                    baseline_v2(196609, rc=1), baseline_v2(0, 65537, rc=1), baseline_v2(0, 65536, True, 1),
+                    baseline_v2(196608, rc=1), baseline_v2(0, 65537, rc=1), baseline_v2(0, 65536, True, 1),
                     baseline_v2(journal=0), dict(baseline(), version=2), dict(baseline_v2(), version=1)):
             with self.subTest(teardown=bad['teardown']), self.assertRaises(ValueError):
                 assess(bad)
