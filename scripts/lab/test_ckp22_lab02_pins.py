@@ -24,7 +24,7 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 RUNBOOK = ROOT / 'docs/runbooks/ckp22-host-stack-drill.md'
 HEADING = '## Pins of the CKP-22 payloads'
-AWAITING = True
+AWAITING = False
 PLACEHOLDER = '<pinned at merge>'
 PINNED = ('scripts/lab/ckp22_lab02/ckp22-observe.sh', 'scripts/lab/test_ckp22_lab02_observe.py')
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`[^|]*\| `([^`]+)` \|$')
@@ -89,13 +89,17 @@ class CKP22Pins(unittest.TestCase):
                          {p for p in PINNED if p.startswith('scripts/lab/ckp22_lab02/')})
 
     def test_a_filled_row_while_awaiting_or_a_changed_byte_fails(self):
-        if AWAITING:
-            for path in PINNED:
-                line = next(l for l in section(self.text).splitlines() if l.startswith('| `%s`' % path))
-                bad = self.text.replace(line, line.replace('`%s`' % PLACEHOLDER, '`%s`' % ('a' * 64)))
-                self.assertNotEqual(bad, self.text)
-                with self.assertRaises(AssertionError, msg=path):
-                    check(bad, ROOT)
+        # Exercise placeholder mode independently of the current runbook state.
+        placeholders = self.text
+        for path, value in rows(self.text).items():
+            line = next(l for l in section(self.text).splitlines() if l.startswith('| `%s`' % path))
+            placeholders = placeholders.replace(line, line.replace(value, PLACEHOLDER))
+        check(placeholders, ROOT, awaiting=True)
+        for path in PINNED:
+            line = next(l for l in section(placeholders).splitlines() if l.startswith('| `%s`' % path))
+            bad = placeholders.replace(line, line.replace(PLACEHOLDER, 'a' * 64))
+            with self.assertRaises(AssertionError, msg=path):
+                check(bad, ROOT, awaiting=True)
         # The pinned form: rows filled from the files pass with AWAITING false,
         # and a changed byte, a placeholder or a malformed pin then fails.
         with tempfile.TemporaryDirectory() as d:
@@ -108,7 +112,7 @@ class CKP22Pins(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 check(pinned, tmp, awaiting=True)
             with self.assertRaises(AssertionError):
-                check(self.text, tmp, awaiting=False)
+                check(placeholders, tmp, awaiting=False)
             for p in PINNED:
                 b = (tmp / p).read_bytes()
                 (tmp / p).write_bytes(b + b'\n')

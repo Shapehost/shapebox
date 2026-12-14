@@ -66,7 +66,7 @@ records the CP's refusal and then the one typed route that remains, deletion
 | P-1 | LW1 passed: release N on lab02, node Ready, automatic qualification | delegate | release N must contain #664 (`ba12c58f`). `REV_S4` (`1931f0d5`) does not, so the step-5 installation cannot run this drill |
 | P-2 | The protected concrete plan install A was applied from, with its path and SHA-256 from the LW1 D receipt | delegate | `host-stack-sanction --plan` takes "the same protected plan as service-apply" (`cmd/shapebox/host_stack.go`) |
 | P-3 | Only fixture machines exist on lab02 for the whole drill | delegate | F makes the node unverified for every machine; K reboots lab02 |
-| P-4 | **Gap G1 closed**: the observer is pinned ([pins](#pins-of-the-ckp-22-payloads)) | delegate drafts, independent review | committed with this page; its rows stay `<pinned at merge>` until its pins PR |
+| P-4 | **Gap G1 closed**: the observer is pinned ([pins](#pins-of-the-ckp-22-payloads)) | delegate drafts, independent review | require a merged pins PR and matching observer and test hashes |
 | P-5 | **Gaps G2 and G3 closed** ([Gaps](#gaps-before-this-drill-can-run)) | delegate drafts, independent review | MISSING |
 | P-6 | **H-C22**: the variant(s), the staged replacement file (F) and the second kernel (K) | human | see [Human inputs](#human-inputs) |
 | P-7 | Variant K only: install A's reboot behaviour is known. LW13 passed, or the H-N2 answers (1) to (3) of the [release-N install](release-n-lab02-install.md#c1-install-shape-decisions-h-n2) are recorded and the coordinator accepts a guest reboot | coordinator | with `ENABLE_SERVICE = false` the units stay down after the reboot, and the drill would measure the operator's start |
@@ -345,9 +345,9 @@ parent comparison before and after.
 
 - **G1: read-only observer.** Committed with this page:
   [`scripts/lab/ckp22_lab02/ckp22-observe.sh`](../../scripts/lab/ckp22_lab02/README.md)
-  and `scripts/lab/test_ckp22_lab02_observe.py`. Its rows below are
-  `<pinned at merge>`, with `AWAITING = True` in
-  `scripts/lab/test_ckp22_lab02_pins.py`, until its pins PR fills them.
+  and `scripts/lab/test_ckp22_lab02_observe.py`. The pins below take effect
+  only after independent review and merge of the pins PR. G2 and G3 still
+  block the drill.
 - **G2: sanction payload. MISSING.** One pinned, labelled payload that runs
   `shapebox node host-stack-sanction --plan PLAN [--disarm]` once, refuses
   unless a `LAB_CONFIRM` names the mode, `NODE` and the run, checks `PLAN`'s
@@ -361,16 +361,15 @@ parent comparison before and after.
 
 ## Pins of the CKP-22 payloads
 
-Checked by `scripts/lab/test_ckp22_lab02_pins.py`. While `AWAITING` is true
-every row must be `<pinned at merge>`, so nothing here is sent. The pins PR
-after this page's merge fills each row with the SHA-256 of the merged file and
-sets `AWAITING` to false; from then on each row must equal the file in the
-checkout. A changed file needs review and a new row before it is sent.
+The hashes below come from merge `fec02d80751941f5ba0ff022734545b9dc7211bc`.
+Run `python3 -I scripts/lab/test_ckp22_lab02_pins.py` on the merged checkout
+and verify `AWAITING = False`. Placeholder mode also passes the test.
+A changed file needs review and a new pin before it is sent.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/ckp22_lab02/ckp22-observe.sh` (read-only) | `<pinned at merge>` |
-| `scripts/lab/test_ckp22_lab02_observe.py` (tests) | `<pinned at merge>` |
+| `scripts/lab/ckp22_lab02/ckp22-observe.sh` (read-only) | `9f970fdcecac21efe84e0118aa3f208c886b8be792ae34187be7253ebb422de0` |
+| `scripts/lab/test_ckp22_lab02_observe.py` (tests) | `def37458fa860def093a6c49140de8169d7e1230bdf23d3a7a6986aca4b1837d` |
 
 ## Validation of this page
 
