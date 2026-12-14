@@ -662,7 +662,8 @@ integer on every successful scrape. Zero means the control plane has
 never completed a database snapshot. Check the
 [database freshness alert](alerts.md#shapeboxdatabasesnapshotstale)
 separately. A positive timestamp alone does not establish freshness.
-See [accounting evidence](#accounting-evidence) for hold gauges, malformed scrapes and older recordings.
+See [accounting evidence](#accounting-evidence) for hold gauges,
+malformed scrapes and older recordings.
 
 | Check | Metric | Fails when |
 | --- | --- | --- |
@@ -705,9 +706,8 @@ The report also contains:
 - **Server-side latency** uses histogram bucket deltas between the first
   successful baseline and the last successful scrape. This covers operation
   steps, HTTP route classes, helper calls and VM readiness stages. A result
-  at the last finite bucket can also indicate overflow. Use the
-  [private latency check](lab-load-test.md#private-latency-check) for HTTP
-  upper bounds and explicit overflow reporting.
+  at the last finite bucket can indicate overflow. The [private latency check](lab-load-test.md#private-latency-check)
+  reports HTTP upper bounds and overflows.
 - **Capacity** includes peak reserved machines and both reserved and
   allocatable resources from that same scrape. Missing values stay absent.
   The report also includes peak running machines, holds and sessions,
