@@ -376,7 +376,8 @@ Inspect the private `result.json` for the following evidence.
   `install ok installed` and the requested `package_version`. A package
   removed with configuration files left behind may still have the same version.
 
-The installed drill requires a reviewed runner pin from the merged revision.
+For an installed drill, verify the [runner and fixture pins](m3-loopback-origin.md#current-runner-pins)
+against the reviewed checkout before staging.
 Historical receipts cannot establish the added checks.
 
 A local contract test replays the CLI responses for all four operations through

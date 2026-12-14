@@ -21,7 +21,7 @@ from pathlib import Path
 
 LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
-AWAITING = {'docs/runbooks/m3-05-offline-snapshot-readback.md'}
+AWAITING = set()
 PLACEHOLDER = '<pinned at merge>'
 SECTIONS = {
     'docs/runbooks/m3-fault-drivers-p1-s1-v1-n1.md': ('## Pins', (
