@@ -183,7 +183,9 @@ these keys are accepted. The origin must be `https://host[:port]`, and TLS
 control ticket. It attaches with `shapebox-terminal-v1`, clears the line
 (Ctrl-U), and then for each sample sends one printable byte (`a`–`z`, in
 turn) as an `input` frame. It then polls `read` frames back to back until
-that byte comes back. Fields:
+that byte comes back. The input acknowledgement and echo polls share
+a five-second deadline. A separate drain has five seconds to confirm
+quiet output. The receipt includes these fields.
 
 - `latency_ns`: from just before the input frame to the read response that
   holds the echo;
@@ -200,7 +202,10 @@ and attaches with `shapebox-desktop-v1`. It completes RFB 3.8 (None
 security inside the authenticated stream, shared ClientInit, Raw encoding
 only) without client-side pacing. Each sample moves the pointer between two
 points 240 px apart on the centre line. One incremental update request is
-always outstanding. Fields:
+always outstanding. A sample requires a nonempty rectangle and complete
+pixel data within five seconds of starting the pointer write. The
+[deadline tests](../reports/m0-interaction-deadlines-2026-12-14.md)
+cover late updates. The receipt includes these fields.
 
 - `latency_ns`: from just before the PointerEvent to the header of the first
   FramebufferUpdate that has a rectangle within 32 px of the new position;
