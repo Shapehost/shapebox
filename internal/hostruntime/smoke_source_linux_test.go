@@ -60,7 +60,11 @@ func TestSmokeSourceRunDeadlineDoesNotCancelCleanup(t *testing.T) {
 				run, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 				defer cancel()
 				if expired {
-					time.Sleep(90 * time.Second)
+					// A sleep ending at the deadline can race the timer callback.
+					<-run.Done()
+					if run.Err() != context.DeadlineExceeded {
+						t.Fatalf("expected deadline expiration, got %v", run.Err())
+					}
 				} else {
 					cancel()
 				}
