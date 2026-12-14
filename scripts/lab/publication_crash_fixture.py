@@ -10,7 +10,11 @@ import stat
 import subprocess
 import time
 
-UNIT = 'agents-cloud-node.service'
+UNIT = 'shapebox-node.service'
+HELPER_UNIT = 'shapebox-helper.service'
+CONFIG = Path('/etc/shapebox-services')
+# Host side of the lab's private /var/lib/shapebox-node bind mount.
+STATE = Path('/var/lib/agents-cloud/service-agent')
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
 
@@ -18,6 +22,11 @@ HEX64 = re.compile(r'^[0-9a-f]{64}$')
 def check(value, message):
     if not value:
         raise RuntimeError(message)
+
+
+def node_executable(digest):
+    check(isinstance(digest, str) and HEX64.fullmatch(digest), 'Invalid owned node binary digest')
+    return Path('/opt/shapebox-services/releases') / digest / 'node-agent'
 
 
 def wait_for(fn, message, seconds):
@@ -55,15 +64,15 @@ class Runtime:
         return dict(line.split(':', 1) for line in Path('/proc/'+str(pid)+'/status').read_text().splitlines() if ':' in line)
 
     def peers(self):
-        helper = int(subprocess.check_output(['systemctl', 'show', 'agents-cloud-helper.service', '--property=MainPID', '--value'], text=True, timeout=5))
+        helper = int(subprocess.check_output(['systemctl', 'show', HELPER_UNIT, '--property=MainPID', '--value'], text=True, timeout=5))
         check(helper > 0, 'Helper unavailable')
         def start(pid):
             return Path('/proc/'+str(pid)+'/stat').read_text().rsplit(')', 1)[1].split()[19]
         return (helper, start(helper), self.gateway_pid, start(self.gateway_pid))
 
     def configs(self):
-        paths = [self.work/'server.json', Path('/etc/agents-cloud-services/node.json'), Path('/etc/systemd/system')/UNIT,
-                 self.work/'publication-backend.json', Path('/var/lib/agents-cloud/service-agent/publication-backend.json')]
+        paths = [self.work/'server.json', CONFIG/'node.json', Path('/etc/systemd/system')/UNIT,
+                 self.work/'publication-backend.json', STATE/'publication-backend.json']
         return [hashlib.sha256(path.read_bytes()).hexdigest() for path in paths]
 
     def observe(self, publication):
@@ -124,7 +133,7 @@ class Runtime:
         return observed
 
     def journal(self, publication):
-        path = Path('/var/lib/agents-cloud/service-agent/publications')/(publication['id']+'.json')
+        path = STATE/'publications'/(publication['id']+'.json')
         return json.loads(path.read_text())
 
     def open_pid(self, pid):
@@ -158,8 +167,7 @@ class Runtime:
 def make_interrupt_callback(*, work, workspace, gateway_pid, observer_binary, request, sql,
                             expected_node_exe=None, expected_node_sha256=None, progress=None, runtime=None):
     if expected_node_exe is None:
-        check(HEX64.fullmatch(expected_node_sha256 or ''), 'Invalid owned node binary digest')
-        expected_node_exe = Path('/opt/agents-cloud-services/releases')/expected_node_sha256/'node-agent'
+        expected_node_exe = node_executable(expected_node_sha256)
     progress = {} if progress is None else progress
     runtime = runtime or Runtime(work, workspace, expected_node_exe, gateway_pid, observer_binary)
 

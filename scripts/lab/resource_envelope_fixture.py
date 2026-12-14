@@ -127,7 +127,7 @@ class LabRuntime:
         script = '''import socket,http.client,json
 class UnixHTTP(http.client.HTTPConnection):
  def connect(self):
-  self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);self.sock.settimeout(35);self.sock.connect('/run/agents-cloud-helper/helper.sock')
+  self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);self.sock.settimeout(35);self.sock.connect('/run/shapebox-helper/helper.sock')
 c=UnixHTTP('localhost',timeout=35);c.request('GET','/v1/linux-smoke/generation');r=c.getresponse();b=r.read(65537)
 if len(b)>65536: raise RuntimeError('oversize')
 print(json.dumps({'status':r.status,'body':b.decode()}))
@@ -179,7 +179,7 @@ print(json.dumps({'status':r.status,'body':b.decode()}))
         identity_path = Path('/var/lib/agents-cloud/service-agent/identity.json')
         identity = json.loads(identity_path.read_text())
         check(self.runtime.node() == old, 'Node changed before ordinary restart')
-        subprocess.run(['systemctl', 'restart', 'agents-cloud-node.service'], check=True,
+        subprocess.run(['systemctl', 'restart', 'shapebox-node.service'], check=True,
                        capture_output=True, timeout=45)
         new = wait_for(lambda: replacement_candidate(self.runtime, old),
                        'Exact replacement node did not become ready', 45)

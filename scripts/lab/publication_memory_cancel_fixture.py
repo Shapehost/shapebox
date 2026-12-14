@@ -1,11 +1,10 @@
 """Cancel and drain an upload after exact frozen-node memcg OOM; lab only."""
-from pathlib import Path
 from datetime import datetime
 import json
 import os
 import re
 import signal
-from publication_crash_fixture import HEX32,HEX64,check,wait_for
+from publication_crash_fixture import HEX32,HEX64,check,node_executable,wait_for
 from publication_cancel_fixture import Runtime as CancelRuntime
 from publication_memory_fixture import PublicationRuntime
 
@@ -30,15 +29,15 @@ class Runtime(CancelRuntime):
 
 def make_callback(*, work, workspace, gateway_pid, observer_binary, request, sql, wait,
                   expected_node_sha256, progress=None, runtime=None, recover_node=None):
-    check(HEX64.fullmatch(expected_node_sha256 or ''), 'Invalid owned node digest')
+    executable = node_executable(expected_node_sha256)
     progress = {} if progress is None else progress
-    runtime = runtime or Runtime(work, workspace, Path('/opt/agents-cloud-services/releases')/expected_node_sha256/'node-agent', gateway_pid, observer_binary)
+    runtime = runtime or Runtime(work, workspace, executable, gateway_pid, observer_binary)
 
     if recover_node is None:
         from node_memory_recovery import recover
         from node_memory_pressure import induce_node_oom
         def recover_node(expected,attempt):
-            return recover(work=work,expected_node_exe=Path('/opt/agents-cloud-services/releases')/expected_node_sha256/'node-agent',gateway_pid=gateway_pid,progress=attempt,induce=lambda exe,directory:induce_node_oom(exe,directory,expected_identity=expected))
+            return recover(work=work,expected_node_exe=executable,gateway_pid=gateway_pid,progress=attempt,induce=lambda exe,directory:induce_node_oom(exe,directory,expected_identity=expected))
 
     def cancel(publication):
         check(all(HEX32.fullmatch(publication.get(k,'')) for k in ('id','snapshot_id','operation_id')) and publication.get('state') == 'pending' and publication.get('publication_format') is None, 'Invalid cancellation source')
