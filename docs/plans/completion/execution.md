@@ -1927,6 +1927,15 @@ Missing transcripts from earlier drills remain missing.
 - **S07** found neither approved offer available in either Paris zone
   at 09:44 UTC. Both server lists were empty. No allocation was made.
 
+### Linux and recovery measurements on 14 December
+
+- [XFS replay](../../reports/release-n-lw8-disk-2026-12-13.md#independent-replay-of-the-offline-xfs-measurement) at `3ca404a80` reproduced 16 clone digests and checked all 22 samples after removal. The dedicated-volume test remains open.
+- [Interaction measurements](../../runbooks/m0-baseline-measurement-tools.md) at `428a192ba` report full pixel completion separately from header latency. Three local race runs passed with simulated endpoints. Published hardware percentiles still require a dedicated pair.
+- [Terminal resize](../../reports/m3-terminal-desktop-review-2026-12-14.md) at `1c2a2af85` preserves resize order across queued input. Native Linux AMD64 passed five additional race runs of `TestPTYResizeReattachAndExit` with a real shell. The browser test used a simulated gateway.
+- [Application queue](../../reports/m4-fork-queue-2026-12-14.md) at `f353b65b0` verified a root index and data upload across ext4 image copies. Managed restore on an independent host remains open.
+- [Scheduled recovery](../../reports/scheduled-copy-2026-12-14.md#scheduled-takeover-after-a-signing-key-rotation) at `dcc088bff` restored 127 tables on a second disposable PostgreSQL cluster after source removal. Both clusters ran on one computer.
+- The [Linux release round trip](../../../scripts/ci/release-roundtrip.sh) from [PR #1122](https://github.com/Shapehost/shapebox/pull/1122) at `9cdfaaaa5` passed on native AMD64 in an offline Go 1.27.3 container. Both receipts and all 17 files matched. The disposable CI archive had SHA-256 `030f5106af32c59f4168f106637f678ba53fb5f44acce7e85a34b9167ec196d5`. The test removed the signing key, scratch directory and container. No distribution or installation followed.
+
 ### Format-4 recovery and restart evidence on 14 December
 
 The [optional XFS recovery review](../../runbooks/release-n-format4.md#optional-xfs-recovery-layout)
