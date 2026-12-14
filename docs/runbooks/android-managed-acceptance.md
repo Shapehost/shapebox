@@ -315,10 +315,29 @@ stage, i.e. `sys.boot_completed`), `android_ready`, `android_api_describe`,
 `android_first_frame` (time to first frame), `android_cold_restart_ready`,
 `checkpoint_suspend`, `checkpoint_resume`, `checkpoint_resume_to_frame`,
 `checkpoint_collect`, `fork_restore_running`, and with `m6_04` also
-`graphics_swipe_to_frame`, `graphics_frame_interval` and
-`graphics_node_cpu_cores`. Each has min/median/max. p95 is
+`graphics_swipe_to_frame`, `graphics_frame_interval`,
+`graphics_node_cpu_cores` and `concurrent_swipe_to_all_confirmed`.
+Each has min/median/max. p95 is
 given only with at least 20 samples. All values come from a single run on a
 single host, and the report must say so.
+
+### Reading the M6-04 measurements
+
+- Swipe latency starts before the paced drag and ends at the first of two
+  matching frames. Frame intervals cover only consecutive reads after the
+  same drag. They describe the viewer path. Application FPS remains unknown.
+- The CPU window opens after the initial probe state settles and closes
+  after the final swipe. The node observer samples the runtime cgroup on
+  either side of the script, so observer communication can add overhead.
+- With all configured viewers open, the driver swipes through viewer 1.
+  It reads each viewer in order, without poll sleeps, until two consecutive
+  frames show the expected colour and unchanged tap count. Each viewer
+  gets its own UI timeout. The single elapsed sample includes the drag
+  and all sequential reads. Record the viewer count with it. An incomplete
+  confirmation fails the step and produces no sample.
+
+Keep [older measurement windows](../reports/s31-android-graphics-2026-12-14.md)
+separate when comparing results. No performance threshold has been set.
 
 ## Failure handling and cleanup
 
