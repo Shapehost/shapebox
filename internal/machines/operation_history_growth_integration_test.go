@@ -52,7 +52,7 @@ func TestStepSamplesSkipUnsettledBurst(t *testing.T) {
 	bounded := false
 	var visit func(plan)
 	visit = func(p plan) {
-		if p.Index == "operation_transitions_created" && strings.Contains(p.Condition, "<=") && strings.Contains(p.Condition, ">") {
+		if p.Index == "operation_transitions_created" && strings.Contains(p.Condition, " <= ") && strings.Contains(p.Condition, " > ") {
 			bounded = true
 		}
 		if p.Alias == "t" {
