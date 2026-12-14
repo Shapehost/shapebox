@@ -42,7 +42,9 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 			}
 			return r
 		}
-		if json.Unmarshal(out.Bytes(), &r) != nil || strings.Contains(out.String(), "fixture-private") || r.Chain != audit.ResultPassUnanchoredTail || r.CheckedAt.IsZero() || !r.Cutoff.Equal(r.CheckedAt.Add(-400*24*time.Hour)) {
+		decoder := json.NewDecoder(bytes.NewReader(out.Bytes()))
+		decoder.DisallowUnknownFields()
+		if strings.Contains(out.String(), "fixture-private") || decoder.Decode(&r) != nil || r.Chain != audit.ResultPassUnanchoredTail || r.CheckedAt.IsZero() || !r.Cutoff.Equal(r.CheckedAt.Add(-400*24*time.Hour)) {
 			t.Fatal("invalid retention report")
 		}
 		if r.HoldStatus != "unknown" || !strings.Contains(out.String(), `"deletion_authorized":false`) ||
@@ -51,8 +53,40 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 		}
 		return r
 	}
+	candidate := func(code int, report bool, want *audit.CheckpointCandidate) {
+		t.Helper()
+		var out bytes.Buffer
+		err := run([]string{"audit", "check-retention", "--database-url-file", file, "--checkpoint-candidate"}, &out)
+		if (code == 0 && err != nil) || (code != 0 && (err == nil || commandFailure(err, io.Discard) != code)) {
+			t.Fatal("unexpected candidate exit", code, err)
+		}
+		if !report {
+			if out.Len() != 0 {
+				t.Fatal("unexpected candidate output")
+			}
+			return
+		}
+		var review audit.RetentionReview
+		raw := out.String()
+		decoder := json.NewDecoder(bytes.NewReader(out.Bytes()))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&review) != nil || strings.Contains(raw, "fixture-private") ||
+			review.HoldStatus != "unknown" || !strings.Contains(raw, `"deletion_authorized":false`) ||
+			review.Chain != audit.ResultPassUnanchoredTail {
+			t.Fatal("invalid review output")
+		}
+		if want == nil {
+			if strings.Contains(raw, "checkpoint_candidate") {
+				t.Fatal("invented a boundary")
+			}
+		} else if review.Candidate == nil || *review.Candidate != *want ||
+			review.ExpiredPrefix != want.Seq || strings.Contains(raw, "first_retained_seq") != (want.FirstRetainedSeq != 0) {
+			t.Fatal("incorrect checkpoint boundary")
+		}
+	}
 	// No writer override. Turn the disposable runtime role into an audit reader.
 	check(1, false)
+	candidate(1, false, nil)
 	for _, s := range []string{"REVOKE INSERT ON audit_events FROM ", "REVOKE UPDATE ON audit_chain_head FROM "} {
 		if _, err := f.Owner.ExecContext(ctx, s+f.RuntimeRole); err != nil {
 			t.Fatal(err)
@@ -62,12 +96,14 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 		t.Fatal(r)
 	}
 
+	candidate(0, true, nil)
 	// End the first page with a fresh event. The older event on the
 	// next page must still count as blocked, even across a page break.
 	var now time.Time
 	if err := f.Owner.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 		t.Fatal(err)
 	}
+	var boundary audit.CheckpointCandidate
 	prev := make([]byte, 32)
 	ages := make([]int, audit.PageSize-1)
 	for i := range ages {
@@ -92,20 +128,28 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 		}
 		prev = hash
 		switch i + 1 - audit.PageSize {
+		case -1:
+			boundary = audit.CheckpointCandidate{Seq: row.Seq, RowHash: fmt.Sprintf("%x", hash)}
+			candidate(1, true, &boundary)
 		case 0:
+			boundary.FirstRetainedSeq = row.Seq
+			candidate(1, true, &boundary)
 			if r := check(1, true); r.Events != audit.PageSize || r.ExpiredPrefix != audit.PageSize-1 || r.BlockedExpired != 0 || r.Future != 0 {
 				t.Fatal(r)
 			}
 		case 1:
+			candidate(1, true, &boundary)
 			if r := check(1, true); r.Events != audit.PageSize+1 || r.Expired != audit.PageSize || r.BlockedExpired != 1 || r.Future != 0 {
 				t.Fatal(r)
 			}
 		case 2:
+			candidate(1, true, &boundary)
 			if r := check(1, true); r.Events != audit.PageSize+2 || r.Expired != audit.PageSize || r.BlockedExpired != 1 || r.Future != 1 {
 				t.Fatal(r)
 			}
 		case 3:
 			check(4, false)
+			candidate(4, false, nil)
 		}
 	}
 }
