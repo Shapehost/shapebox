@@ -93,3 +93,56 @@ The broker crash overlapped the write. It did not cause the timeout.
 BRW-25 still needs the [installed drill](../runbooks/m3-installed-fault-matrix.md)
 with an identified service, real guest PTY, pending-write proof, close
 code, reattachment and guest continuity.
+
+## Resize ordering across input and reconnect
+
+At `32b1d1427` a delayed terminal read exposed an ordering error in the
+[dashboard controller](../../internal/httpapi/terminal_controller.js).
+When a user resized the terminal, typed a key and resized again, the second
+resize discarded the first one. Chromium sent the keystroke as sequence 2
+where the first resize belonged. The two new
+[controller cases](../../internal/httpapi/terminal_controller_test.mjs)
+and the [Chromium case](../../scripts/lab/terminal_resize_browser_test.mjs)
+all failed before the fix.
+
+At `1c2a2af85` the controller combines only consecutive unsent resizes.
+A full 128-frame queue still allows replacement of a trailing resize.
+If the tail contains input, another resize is refused visibly without
+dropping previously accepted frames.
+
+The 47 controller cases and one Chromium case passed on macOS ARM64 with
+Node 22.22.3, Playwright 1.62.1 and Chromium 151.0.7922.34. The Chromium
+case also passed five consecutive runs. It exercised the shipped xterm
+UI with keyboard and layout events, a simulated gateway and a lost resize
+acknowledgement. Reconnect replayed the pending resize at the same sequence
+before sending the latest fitted geometry. xterm displayed the final four
+bytes and the dashboard showed exit status 17.
+
+Separately, [the Linux PTY tests](../../internal/guestprotocol/pty_linux_test.go)
+used a real interactive shell and the test manager without a systemd scope.
+After reopening the same session, an exact resize retry returned the
+original result. A changed retry at that sequence was refused. The shell
+retained its variable and reported 31 rows by 91 columns and then 42 by
+112 through `stty size`. A further open after exit returned status 17 and
+no writer lease. All four selected tests passed five times normally and
+three times with the race detector in non-root Linux ARM64 containers
+with networking disabled and Go 1.27.3. The Linux AMD64 test binary
+cross-compiled. The installed browser-to-guest path, session expiry and
+systemd cleanup still need separate evidence.
+
+With the locked Playwright dependency and Chromium installed, run the
+browser checks from the repository root. Require the browser case to run
+without skipping.
+
+```sh
+SHAPEBOX_PLAYWRIGHT_MODULE="$PWD/scripts/lab/node_modules/playwright/index.mjs" \
+  node --test internal/httpapi/terminal_controller_test.mjs scripts/lab/terminal_resize_browser_test.mjs
+```
+
+On Linux, run the shell tests in a disposable environment.
+
+```sh
+go test -race -v -count=3 \
+  -run '^TestPTY(ResizeReattachAndExit|ResizeAndSessionIsolation|ReconnectRetainsCwdAndInputRetryHasOneSideEffect|ExitedLeaderIsReapedWithoutRecreation)$' \
+  ./internal/guestprotocol
+```
