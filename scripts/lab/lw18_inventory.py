@@ -283,8 +283,30 @@ def reviewed_inputs(inventory, inventory_sha256, pins, pins_sha256, directory):
     return pinned(inventory, inventory_sha256), pinned(pins, pins_sha256), Path(directory)
 
 
+def topology_counts(text):
+    # lscpu can group fields under sections. Compare only reported counts,
+    # never frequency counters or a product inferred from online CPUs.
+    labels = {'Socket(s)': 'sockets', 'Core(s) per socket': 'cores_per_socket',
+              'Thread(s) per core': 'threads_per_core', 'NUMA node(s)': 'numa_nodes'}
+    pending = decode(text)['lscpu']
+    counts = {}
+    while pending:
+        row = pending.pop()
+        children = row.get('children', [])
+        check(isinstance(children, list), 'ambiguous topology section')
+        pending.extend(children)
+        key = labels.get(row['field'].strip().removesuffix(':'))
+        if key is not None:
+            value = row.get('data')
+            check(key not in counts and type(value) in (str, int) and re.fullmatch(r'[1-9][0-9]*', str(value)),
+                  'ambiguous topology count')
+            counts[key] = int(value)
+    check(len(counts) == len(labels), 'missing topology count')
+    return counts
+
+
 def comparison_fields(document, pins, directory):
-    verify(document, pins, directory)
+    summary = verify(document, pins, directory)
     raw = document['raw']
     # Compare stable fields with flags attached to their own processor.
     # Ignore the enumeration order and changing counters such as CPU MHz.
@@ -294,7 +316,9 @@ def comparison_fields(document, pins, directory):
               'bios_vendor', 'bios_version', 'bios_date', 'model', 'firmware_rev', 'pci_vendor', 'sectors')}
     totals = re.findall(r'^MemTotal:\s+([1-9][0-9]*) kB$', raw['memory'], re.M)
     check(len(totals) == 1, 'ambiguous memory inventory')
-    fields.update(processors=cpus, memory_kib=int(totals[0]), microcode=int(raw['microcode'], 16),
+    fields.update(topology_counts(raw['topology']))
+    fields.update(packages_sha256=summary['packages_sha256'], processors=cpus, memory_kib=int(totals[0]),
+                  microcode=int(raw['microcode'], 16),
                   os_image=pins['artifacts']['os.img'], bios_image=pins['artifacts']['bios.bin'])
     for name, metadata in pins['packages'].items():
         label = ('kernel_image' if name.startswith('linux-image-') else
