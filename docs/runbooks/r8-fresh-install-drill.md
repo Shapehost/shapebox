@@ -877,7 +877,14 @@ Expected: no `ac-persistent-` namespace, `0`, and no output from `find`.
 
 ### 8. Node reboot (10 min)
 
+After step 7 drains the workload, record the boot ID and the installed node's
+ID, sequence and last heartbeat immediately before reboot. Use the
+administrator session for the node query and the guest root session for
+the boot ID and reboot.
+
 ```sh
+cat /proc/sys/kernel/random/boot_id
+shapebox user nodes "${connection[@]}"
 systemctl reboot
 ```
 
@@ -897,6 +904,56 @@ cgroup, socket and credentials are recreated under the same names; the node
 heartbeats again and is `Ready`; every sweep count is 0. `/run` and
 `/sys/fs/cgroup` are rebuilt at boot, so this is where a name that only the first
 install created would go missing.
+
+For [LAB-09](../security/findings-register.md#lab-09), distinguish a fresh
+heartbeat from an old Ready row. Require a changed boot ID, the same node ID,
+a higher sequence and a heartbeat after this boot less than two minutes old.
+Check current Linux smoke and approved artifact policy. Record whether qualification
+ran this boot. The current smoke flag alone cannot establish when it ran.
+
+On the managed-forwarding install, collect these read-only observations as
+root before any manual intervention. Keep the journal and identifiers private.
+
+```sh
+cat /proc/sys/kernel/random/boot_id
+TZ=UTC uptime -s
+systemctl show -p After -p Requires shapebox-helper.service
+journalctl -b --utc --no-pager -u shapebox-network -u shapebox-helper -u shapebox-node
+cat /proc/sys/net/ipv4/ip_forward
+sha256sum /etc/shapebox-services/network.json
+python3 - <<'PYTHON'
+import os, stat
+try:
+    mode = os.lstat('/run/netns').st_mode
+except FileNotFoundError:
+    print('namespace directory absent')
+else:
+    if not stat.S_ISDIR(mode):
+        raise SystemExit('unexpected /run/netns type')
+    print('namespace directory present')
+PYTHON
+ip -j netns list
+```
+
+- Verify that the helper requires and follows the network unit, which
+  succeeded this boot. Under the installed `network.json` value of `data_dir`,
+  inspect `service-network/<current-boot-id>/`. Expect only `intent.json` and
+  `complete.json`. Both `config_sha256` values must match the installed file.
+  Match `before.boot_id` and `after.boot_id` to this boot. Record
+  `before.values.ip_forward`, `after.values.ip_forward` and the live value.
+  Only `0 → 1 → 1` demonstrates restoration. `1 → 1 → 1` shows preservation.
+- An absent `/run/netns` can be normal before the first namespace creation.
+  Record an explicit missing path separately from an empty directory.
+  On a drained node require a successful empty namespace listing (zero
+  bytes or `[]`). A later empty directory cannot prove earlier absence.
+  If there is no observation of absence before automatic qualification,
+  leave that case unverified.
+
+On unexpected entries, read errors other than the missing namespace directory,
+or inconsistent evidence, stop and preserve the results for
+[forwarding review](../operator/uninstall.md#forwarding-recovery-after-a-reboot).
+Do not create the directory, toggle forwarding or restart services to pass
+the check.
 
 The reboot gives the data mount a new mount ID (the first drill saw `59`, then
 `48`). With #1040 that no longer blocks step 10: the planner compares the mount
