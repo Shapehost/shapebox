@@ -280,8 +280,8 @@ and backup counts and leaves that ordering to the operator.
 Automatic scoring requires one daily UTC trigger with a valid clock
 time and a readable `RandomizedDelayUSec` time span. The observer
 records repeated or overlong calendar and delay properties as `null`.
-Earlier observations cannot establish that a second calendar was absent. Local clock times
-can skip a day at a daylight saving transition. For other calendars or
+Earlier observations cannot establish that a second calendar was absent.
+Local clock times can skip a day at a daylight saving transition. For other calendars or
 unreadable delays the estimate is `null` and cannot meet an objective.
 Record a separate estimate by hand in those cases. The calculation
 preserves microseconds when comparing the delay against the objective.
@@ -351,7 +351,7 @@ it is sent or run.
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `3981e42bb95018a786e9509aa74ece527ac58f257a138fa38dcbddeb24e235ff` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
 | `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `1155dedfaa6c4f75ee59bd81773e10061681aaf99e4d18640c31a5c5cad845bb` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `c926b9ea17dbd55f3c5e16ed2c638483e1f8356a88e120c8bfdd4e25bc2249ed` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `242297ab19a1c3a07474eead5bf9b4a842ca845adb5b608f99543b5bbcde6282` |
 
 ## Disposable local comparison
 

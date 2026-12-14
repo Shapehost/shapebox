@@ -1006,9 +1006,15 @@ class Cleanup(unittest.TestCase):
         (run_dir / 'r1/target').mkdir(parents=True)
         cfg = str(run_dir / 'r1/target/server.json')
         cp = str(f.root / 'opt/agents-cloud/bin/control-plane')
-        sleeper = subprocess.Popen(['sleep', '300'])
-        other = subprocess.Popen(['sleep', '300'])
-        self.addCleanup(lambda: [p.kill() for p in (sleeper, other)])
+        def dummy_process():
+            process = subprocess.Popen(['sleep', '300'])
+            # Cleanups run in reverse order. Reap each child even if setup fails.
+            self.addCleanup(process.wait, timeout=10)
+            self.addCleanup(process.kill)
+            return process
+
+        sleeper = dummy_process()
+        other = dummy_process()
         write(f.root / 'proc' / str(sleeper.pid) / 'cmdline', '\0'.join(['runuser', '-u', ME, '--', cp, '--config', cfg]) + '\0')
         write(f.root / 'proc' / str(other.pid) / 'cmdline', '\0'.join([cp, '--config', '/etc/agents-cloud/control-plane.json']) + '\0')
         r, c = f.cleanup('1')
