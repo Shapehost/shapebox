@@ -374,12 +374,78 @@ class ReviewTests(unittest.TestCase):
             self.assertFalse(plan['applicable'])
             self.assertEqual(self.review(*args, '--replay-sha256', plan['review_sha256']), plan)
             payload = json.loads(run.call_args.kwargs['input'])
+            self.assertNotIn('recovery', payload)
+            self.assertNotIn('recovery', plan)
             self.assertEqual(base64.b64decode(payload['plan']), b'plan')
             self.assertEqual(payload['config'], json.loads((self.directory / 'services.json').read_bytes()))
             self.assertEqual(payload['snapshot'], json.loads((self.directory / 'preflight-snapshot.json').read_bytes()))
             self.assertEqual(payload['pins']['smoke_profile_sha256'], plan['service_inputs']['smoke_profile_sha256'])
             self.assertNotIn('server-ca.pem', json.dumps(plan))
             self.assertEqual(run.call_args.kwargs['env'], {})
+
+    def test_recovery_requires_independent_directory_identities(self):
+        valid = dict(state_inode=129, parent_inode=130)
+        self.approval['recovery'] = valid
+        self.approve()
+        self.review(refused='requires a reviewed service plan')
+        self.approval['service_plan'] = {}
+        self.approve()
+        self.review(refused='requires reviewed services')
+        for bad in (None, {}, dict(state_inode=129), dict(valid, other=123)):
+            self.approval['recovery'] = bad
+            self.approve()
+            self.review(refused='fields for recovery')
+        for field in valid:
+            for n in (False, True, 0, -1, 1.0, '1', 2**64, 128, 130 if field == 'state_inode' else 129):
+                with self.subTest(field=field, inode=n):
+                    self.approval['recovery'] = valid | {field: n}
+                    self.approve()
+                    self.review(refused='recovery inodes')
+
+    def test_recovery_binds_workspace_plan_and_replay(self):
+        verifier = self.cfg.tools / 'test-verifier'
+        pins = dict(file_sha256=write(self.directory / 'service-plan.json', b'plan'), plan_sha256='1' * 64,
+                    server_ca_sha256='2' * 64, node_ca_sha256='3' * 64, verifier_sha256=write(verifier, b'fixture'))
+        verifier.chmod(0o700)
+        args = ('--plan-verifier', str(verifier))
+        self.approval['service_plan'] = pins
+        for data in ('/var/lib/shapebox', '/var/lib/agents-cloud'):
+            self.approval['data_dir'] = self.observed['data_dir'] = data
+            self.observe()
+            smoke = self.smoke_profile()
+            config = json.loads((self.directory / 'services.json').read_bytes())
+            parent = data + '/release-n-runtime'
+            recovery = dict(state_directory=data + '/recovery-registry', allowed_parents=[parent])
+            inodes = dict(state_inode=2**64 - 1, parent_inode=130)
+            with self.subTest(data=data), patch.object(tool.subprocess, 'run') as run:
+                self.pin_services(json.dumps(dict(config, reboot_recovery=recovery)).encode())
+                self.review(*args, refused='fields for services')
+                self.approval['recovery'] = inodes
+                self.pin_services(json.dumps(config).encode())
+                self.review(*args, refused='recovery directories')
+                for bad in (None, dict(recovery, state_directory=parent), dict(recovery, allowed_parents=[data]),
+                            dict(recovery, allowed_parents=[parent, data]), dict(recovery, extra=False)):
+                    self.pin_services(json.dumps(dict(config, reboot_recovery=bad)).encode())
+                    self.review(*args, refused='recovery directories')
+                self.pin_services(json.dumps(dict(config, reboot_recovery=recovery)).encode())
+                self.review(*args, refused='requires reviewed services')
+                self.pin_smoke(json.dumps(smoke).encode())
+                self.review(*args, refused='smoke profile differs')
+                self.pin_smoke(json.dumps(dict(smoke, workspace=parent + '/workspace')).encode())
+                run.assert_not_called()
+                run.return_value.returncode = 0
+                run.return_value.stdout = (pins['plan_sha256'] + '\n').encode()
+                plan = self.review(*args)
+                self.assertEqual(plan['recovery'], inodes)
+                self.assertFalse(plan['applicable'])
+                payload = json.loads(run.call_args.kwargs['input'])
+                self.assertEqual(payload['recovery'], inodes)
+                self.assertEqual(payload['config']['reboot_recovery'], recovery)
+                self.approval['recovery'] = dict(inodes, parent_inode=131)
+                self.approve()
+                self.review(*args, '--replay-sha256', plan['review_sha256'], refused='changed on replay')
+            del self.approval['recovery']
+            (self.directory / 'smoke-profile.json').unlink()
 
     def test_services_replay_and_optional_controls(self):
         config = self.services()

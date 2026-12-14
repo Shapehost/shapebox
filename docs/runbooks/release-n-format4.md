@@ -202,8 +202,8 @@ refused without the pin. This check covers a narrow subset of the
   [version 2 retirement policy](service-install.md) in
   `resume_retirement_policy` requires the envelope. That policy must bind
   the reviewed agent digest and installed path with empty historical
-  provenance. Publication and reboot recovery configurations are outside
-  this profile.
+  provenance. Publication stays excluded. Recovery requires the separate
+  [opt-in review](#optional-xfs-recovery-layout) below.
 
 ### Optional restricted smoke profile
 
@@ -214,13 +214,50 @@ leaves the services check limited to the profile path.
 
 The reviewer accepts the desktop template's runtime shape and Go shape
 digest, profile version 1, `restricted_network: true`, UID and GID 61001,
-`DATA/workspace` on the selected mount and the delegated cgroup root
+the selected workspace (normally `DATA/workspace`) and the delegated cgroup root
 `/sys/fs/cgroup/system.slice/shapebox-helper.service`. The optional
 `qualification_allow_probe_retry` must be a boolean. Each artifact's path
 must be `DATA/inputs/<role>` and its digest must match the independently
 reviewed fixture bytes. Include `initrd` exactly when `restore` is true.
 The combined logical size of `rootfs` and `data_disk` must fit 6144 MiB.
 Firecracker, jailer, kernel and any initrd are each limited to 512 MiB.
+
+### Optional XFS recovery layout
+
+For a fresh desktop rehearsal requiring reboot recovery, use the following
+layout under the approved XFS data mount. This is an offline review option.
+It does not authorize applying a plan, adopting an existing registry or
+rebooting a guest. Without this option, omit `reboot_recovery` and keep
+`DATA/workspace`. The R8 commands for that workspace apply only to the
+original layout.
+
+| Path | Owner and mode | Independent evidence |
+| --- | --- | --- |
+| `DATA/recovery-registry` | `0:61002`, `0700` | Empty at fresh planning, inode recorded as `state_inode` |
+| `DATA/release-n-runtime` | `0:0`, `0700` | Sole allowed parent, inode recorded as `parent_inode` |
+| `DATA/release-n-runtime/workspace` | `0:0`, `0700` | Protected workspace in the pinned smoke profile |
+
+Use absolute paths with the actual mount substituted for `DATA`. Confirm
+that no nested mount changes the backing filesystem. Record the first two
+inodes independently of the plan in a top-level `recovery` object in
+`approval.json`. Use positive unsigned 64-bit JSON integers, distinct
+from each other and the data root inode. Require the complete preflight,
+services, smoke profile and generated plan comparisons. In `services.json`
+set `reboot_recovery.state_directory` to the registry and
+`reboot_recovery.allowed_parents` to the one-element parent array.
+
+The [directory checks](../../scripts/lab/internal/recoveryreview/lab_recovery_layout.go)
+bind both records to the approved device, filesystem UUID and boot.
+An older external registry on the root filesystem cannot satisfy the
+[current installer](../../internal/serviceinstall/plan.go). Keep existing
+registries intact. Verify emptiness for fresh planning and inspect actual
+directory permissions separately. Neither follows from a sealed plan.
+
+The [protocol test](../../scripts/lab/release-plan-review/integration_test.go)
+uses a synthetic sealed plan and the compiled verifier. It covers both
+inode substitutions. It does not exercise a live installer. Rebuild and
+repin the verifier and all changed inputs. Retain the protected review
+files separately from the staging allowlist.
 
 ### Optional comparison with the generated service plan
 
