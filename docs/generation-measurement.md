@@ -39,7 +39,8 @@ lease/drain ordering or validation result.
 The [fourth Paris rehearsal](reports/r8-fresh-install-drill-2026-12-14-fourth.md)
 recorded seven deadlines in nine generation observations. The generation
 GET now allows 45 seconds including queue time. The heartbeat client allows
-50 seconds including transport. Other generation clients retain 35 seconds.
+50 seconds including transport for this GET alone. The helper preflight,
+control-plane heartbeat and qualification have separate deadlines. Other generation clients retain 35 seconds.
 An earlier caller deadline still wins. A canceled or incomplete observation
 cannot supply a generation digest.
 
