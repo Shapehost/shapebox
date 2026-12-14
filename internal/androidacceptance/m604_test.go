@@ -183,6 +183,7 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 	for _, id := range []string{"M6-04.app.kotlin-durable.durable_write", "M6-04.app.jni-durable.fresh_record", "M6-04.app.arm-only.abi_refused", "M6-04.app.arm-only.not_installed",
 		"M6-04.fork.kotlin-durable.durable_retained", "M6-04.fork.jni-durable.durable_retained",
 		"M6-04.fork.kotlin-durable.durable_write", "M6-04.fork.jni-durable.durable_write", "M6-04.cold.kotlin-durable.durable_retained", "M6-04.cold.jni-durable.durable_retained",
+		"M6-04.resumed.kotlin-durable.durable_retained", "M6-04.resumed.jni-durable.durable_retained",
 		"M6-04.graphics_script", "M6-04.graphics_cpu", "M6-04.concurrent_limit_refused", "M0-10.cold.swipe_right"} {
 		if passed[id] != 1 {
 			t.Errorf("assertion %s passed %d times", id, passed[id])
@@ -209,21 +210,29 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 	if swipe.Samples != m604Swipes || swipe.Max != frameRead.Seconds() || interval.Samples != 2*m604Swipes || interval.Max != frameRead.Seconds() || metrics["graphics_node_cpu_cores"].Samples != 1 || metrics["graphics_node_cpu_cores"].Max != 0.25 {
 		t.Fatalf("graphics metrics %+v", metrics)
 	}
-	for _, shot := range []string{"app-kotlin-durable-fresh", "app-kotlin-durable-written", "app-jni-durable-fork", "app-jni-durable-cold", "app-jni-durable-advanced", "app-kotlin-durable-advanced"} {
+	for _, shot := range []string{"app-kotlin-durable-fresh", "app-kotlin-durable-written", "app-jni-durable-fork", "app-jni-durable-cold", "app-jni-durable-advanced", "app-kotlin-durable-advanced", "app-kotlin-durable-resumed", "app-jni-durable-resumed"} {
 		if r.Screenshots[shot] == "" || w.evidence["screenshots/"+shot+".png"] == nil {
 			t.Errorf("screenshot %s missing", shot)
 		}
 	}
 	// The ARM-only package never reached the device; durable data was
-	// written once on the source and survived the cold boundary.
+	// written once on the source and survived both cold and warm restarts.
 	for _, f := range w.machines {
 		if f.packages["com.agentscloud.armonly"] {
 			t.Fatal("ARM-only package installed")
 		}
+		if f.resumes > 0 {
+			for _, app := range m604APKs[:2] {
+				if f.data[app.pkg] != 1 {
+					t.Errorf("%s: final readback changed source generation to %d", app.name, f.data[app.pkg])
+				}
+			}
+		}
 	}
 	for _, app := range m604APKs[:2] {
 		label := "app-" + app.name
-		if r.Screenshots[label+"-written"] != r.Screenshots[label+"-cold"] || r.Screenshots[label+"-written"] != r.Screenshots[label+"-fork"] || r.Screenshots[label+"-written"] == r.Screenshots[label+"-advanced"] {
+		if r.Screenshots[label+"-written"] != r.Screenshots[label+"-resumed"] ||
+			r.Screenshots[label+"-written"] != r.Screenshots[label+"-cold"] || r.Screenshots[label+"-written"] != r.Screenshots[label+"-fork"] || r.Screenshots[label+"-written"] == r.Screenshots[label+"-advanced"] {
 			t.Errorf("%s: expected a distinct fork write and unchanged source record", app.name)
 		}
 	}
@@ -303,6 +312,14 @@ func m604FailureCases() []struct {
 			c{"M6-04.fork." + a.name + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-advanced.png": -1}},
 			c{"M6-04.cold." + a.name + ".durable_retained", map[string]int{"fork_data_shared": -1}},
 		)
+		resumed := "M6-04.resumed." + a.name
+		cases = append(cases,
+			c{resumed + ".launch", map[string]int{"launch_at:" + a.pkg + ":resume": -1}},
+			c{resumed + ".viewer", map[string]int{"viewer_at:" + a.pkg + ":resume": 1}},
+			c{resumed + ".durable_retained", map[string]int{"resume_data_lost:" + a.pkg: 2}},
+			c{resumed + ".durable_retained", map[string]int{"resume_data_changed:" + a.pkg: 2}},
+			c{resumed + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-resumed.png": -1}},
+		)
 		for _, phase := range []struct{ name, machine, lost string }{{"fork", "fork", "fork_data_lost"}, {"cold", "restart", "cold_data_lost"}} {
 			q := "M6-04." + phase.name + "." + a.name
 			cases = append(cases,
@@ -325,6 +342,11 @@ func TestM604EveryAssertionFailsClosed(t *testing.T) {
 			}
 			if !failedIDs(r)[c.id] || !strings.Contains(strings.Join(r.Failures, "\n"), c.id) {
 				t.Fatalf("assertion %s not failed; failures: %v", c.id, r.Failures)
+			}
+			if strings.HasPrefix(c.id, "M6-04.resumed.") {
+				if len(r.Cycles) != 2 || !r.Cycles[0].Passed || !r.Cycles[1].Passed || w.openViewers != 0 {
+					t.Fatalf("readback failure disrupted cycle evidence or viewer cleanup: %+v, viewers=%d", r.Cycles, w.openViewers)
+				}
 			}
 			if r.Teardown["passed"] != true {
 				t.Fatalf("teardown after %s: %v failures=%v", c.id, r.Teardown, r.Failures)
@@ -366,7 +388,7 @@ func TestM604IndependentFindingsDoNotSkipLaterSteps(t *testing.T) {
 		r, _ := runM604(t, map[string]int{fault: -1}, 2)
 		if fault == "concurrent_frozen" {
 			// A viewer that does not show input stops the run: device state is unknown.
-			if len(r.Cycles) != 0 || len(r.Skipped) != 1 || !strings.HasPrefix(r.Skipped[0], "checkpoint_cycles") {
+			if len(r.Cycles) != 0 || len(r.Skipped) != 2 || !strings.HasPrefix(r.Skipped[0], "checkpoint_cycles") || !strings.HasPrefix(r.Skipped[1], "resumed_app_data") {
 				t.Fatalf("%s: cycles ran or wrong skip: %v", fault, r.Skipped)
 			}
 			continue
@@ -377,8 +399,21 @@ func TestM604IndependentFindingsDoNotSkipLaterSteps(t *testing.T) {
 	}
 	// A durable app that cannot be written stops before stop/fork/start.
 	r, _ := runM604(t, map[string]int{"durable_write_lost": -1}, 2)
-	if len(r.Skipped) != 4 || !strings.HasPrefix(r.Skipped[0], "stop_fork_start") {
+	if len(r.Skipped) != 5 || !strings.HasPrefix(r.Skipped[0], "stop_fork_start") {
 		t.Fatalf("skipped %v", r.Skipped)
+	}
+}
+
+func TestM604FailedCycleSkipsFinalReadback(t *testing.T) {
+	r, w := runM604(t, map[string]int{"resume_reset_app": 2}, 2)
+	if r.Passed || !failedIDs(r)["M0-10.app_state"] || r.Teardown["passed"] != true || w.openViewers != 0 ||
+		len(r.Skipped) != 1 || !strings.HasPrefix(r.Skipped[0], "resumed_app_data") {
+		t.Fatalf("failed cycle: %v skipped=%v teardown=%v viewers=%d", r.Failures, r.Skipped, r.Teardown, w.openViewers)
+	}
+	for _, a := range r.Assertions {
+		if strings.HasPrefix(a.ID, "M6-04.resumed.") {
+			t.Fatalf("unexpected readback %s", a.ID)
+		}
 	}
 }
 

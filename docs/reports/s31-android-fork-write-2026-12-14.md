@@ -21,6 +21,32 @@ missing writes and shared data for both packages, including teardown.
 They also cover a lost screenshot of each fork write. The ARM-only fixture
 continues to require a typed refusal and absence from the package list.
 
+## Final source readback
+
+Four simulated two-cycle runs passed incorrectly before this change.
+During the second resume the fake guest either lost the source record or
+advanced it to generation 2 for one of the two proposed durable apps.
+The Java probe retained its activity state in all four cases.
+
+The [driver](../../internal/androidacceptance/driver.go) now runs
+`resumed_app_data` once after all requested cycles pass, with `m6_04`
+enabled. It closes the final probe viewer before launching each durable
+app on the source. It sends no additional tap. Two consecutive readings
+from the portrait viewer must agree with the original source record.
+
+| Required assertion for the proposed set | Expected reading | Screenshot under `screenshots/` |
+| --- | --- | --- |
+| `M6-04.resumed.kotlin-durable.durable_retained` | `com.agentscloud.kotlindurable state=ok generation=1 check=32` | `app-kotlin-durable-resumed.png` |
+| `M6-04.resumed.jni-durable.durable_retained` | `com.agentscloud.jnidurable state=ok generation=1 check=220` | `app-jni-durable-resumed.png` |
+
+The four cases now fail the appropriate assertion. Separate tests for
+each app cover launch, viewer and screenshot failures. Both simulated
+cycles retain their passing results in these ten cases, the run fails,
+all viewers close and teardown deletes the machines. A lost probe state
+on the second resume instead fails `M0-10.app_state`, skips the final
+readback and proceeds to cleanup. This measures the record after the
+sequence. Only the Java probe checks RAM on every cycle.
+
 ## Capacity after a cleanup failure
 
 Separate simulated fork and snapshot deletion failures let the source

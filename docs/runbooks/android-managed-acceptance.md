@@ -68,9 +68,9 @@ Known limits of the evidence. Record these in the report; do not paper over them
   negative step. It shows where the privileged container runs; it is not a VMM
   escape test, and a host container runtime used for an unrelated purpose fails it
   by design: the managed node runs Docker only inside guests.
-- The probe's state is activity-local: it proves RAM continuity across warm
-  resume, not durable app data. Durable state is proved by the installed package
-  surviving cold restart and fork.
+- The Java probe checks activity RAM on every warm resume and package
+  retention across cold restart and fork. To check durable app records,
+  include the optional `m6_04` block.
 
 ## M6-04 steps (optional `m6_04` block)
 
@@ -94,6 +94,7 @@ set (absolute paths, SHA-256 pins). The supported set is an owner decision; see
 | Cold restart (after `M0-10.cold_package_retained`) | For each durable app: `M6-04.cold.NAME.launch`, `.viewer`, `.durable_retained` (the original source still shows generation 1 after the fork wrote generation 2 and the source cold booted), `.screenshot`. Then the probe is relaunched as before. |
 | Graphics profile (after stop/fork/start) | `M6-04.graphics_viewer`, `M6-04.graphics_probe_visible`, `M6-04.graphics_script` (`graphics_swipes` alternating swipes on the probe, each visible within the UI timeout with the original tap count), `M6-04.graphics_cpu` (runtime helper cgroup `cpu.stat` read before and after, on the same cgroup). Measurements: `graphics_swipe_to_frame`, `graphics_frame_interval`, `graphics_node_cpu_cores`. **There is no pass line.** These values describe software rendering on this host; the reviewer reads them, and the driver judges nothing from them. |
 | Concurrent viewers (before the cycles) | `M6-04.concurrent_open` and `M6-04.concurrent_same_state`, once per viewer (`concurrent_viewers` control viewers open at once, all showing the same probe state). `M6-04.concurrent_input_visible`, once per viewer (a swipe through viewer 1 shows on every viewer without changing the tap count). `M6-04.concurrent_limit_refused`: one more viewer is refused with a typed 429. This is recorded without stopping the run. |
+| Source readback (after every requested cycle has passed, before teardown) | Once per durable app, require `M6-04.resumed.NAME.launch`, `.viewer` and `.durable_retained`. Save `screenshots/app-NAME-resumed.png`. A capture error fails `.screenshot`. |
 
 Choose `concurrent_viewers` as the installed **per-user** desktop stream limit:
 the desktop pool of 8 times `stream_shares.user_percent` (default 25 %, so 2).
@@ -131,10 +132,21 @@ stopped until the normal fork and snapshot cleanup steps have completed.
 Pending deletion blocks source restart and checkpoint cycles. Review the
 teardown assertions even if the second cleanup attempt succeeds.
 
+Leave the probe in the foreground through the final swipe. After its viewer
+closes, `resumed_app_data` launches each durable app on the source without
+another tap. The driver opens a 720×1280 portrait viewer and waits for two
+consecutive matching readings using the UI timeout (30 seconds by default).
+Compare the decoded package, state, generation and check byte with the
+[expected readings](../reports/s31-android-fork-write-2026-12-14.md#final-source-readback).
+A failed cycle skips this step. If a final readback fails, the overall run
+fails even when every checkpoint cycle passed. Check the teardown result
+separately.
+
 Known limits of the M6-04 evidence:
 
-- The durable checks cover a clean stop/start and a fork from a stopped
-  source. They do not cover crash or power loss.
+- The durable checks cover a fork from a stopped source, a clean stop/start
+  and one readback after the full resume sequence. They cannot establish
+  the record at intermediate resumes or survival after a crash or power loss.
 - `M6-04.app.*.abi_refused` needs the typed pre-install ABI refusal (audit
   slice M6-S1). Without it the assertion fails, and that failure is correct.
 - The graphics profile is one script on one host. Repeat it before comparing
@@ -290,7 +302,8 @@ and the same files. The output directory contains:
   is left as **not assessed** for the reviewer.
 - `screenshots/*.png`: native frames of the probe (cold first frame, before and
   after input). With `m6_04`, also each durable app when fresh, after the
-  write, before and after the fork write and after cold restart. Their SHA-256s are in the report.
+  write, before and after the fork write, after cold restart and after the
+  final warm resume. Their SHA-256s are in the report.
 
 Measurements, which fill the M0-11 Android baseline gaps when reviewed:
 `android_boot_completed` (admission → first node observation past the `android`
