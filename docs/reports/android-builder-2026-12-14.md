@@ -32,6 +32,10 @@ receipt. The transfer digest also matched the capture receipt.
 | `android-profile.json` | `d983ed1d34365037e5f8ee959eb6bf253f4e38956e62e85bbed7047fb70f59e3` |
 | Private transfer archive | `94b2429123dd82948ea9540c7fafa5693da148f67094f252a0fa245ee3291010` |
 
+The [offline package inventory](rel12-android-2026-12-14.md) matched 136
+Ubuntu guest package records to the manifest and checked the three explicit
+Docker and containerd version pins.
+
 After confirmed shutdown, the disposable guest was removed. At 21:11 UTC
 the rented parent and temporary provider SSH key were confirmed absent.
 

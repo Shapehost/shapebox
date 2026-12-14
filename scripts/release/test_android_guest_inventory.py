@@ -1,0 +1,97 @@
+"""Offline B.3a inventory tests, synthetic transfer only."""
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_guest_inventory as reader
+
+
+class AndroidInventory(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / 'candidate.tar.gz'
+        self.rows = {name: '1.0' for name in reader.REQUESTED}
+        self.rows.update(reader.PINS)
+        self.tsv = ''.join(f'{name}\t{version}\n' for name, version in sorted(self.rows.items())).encode()
+
+    def fixture(self, *, root=reader.ROOT, data=None, symlink=False, name='packages.tsv'):
+        pins = {'root.ext4': root, 'packages.tsv': reader.sha(self.tsv)}
+        pins.update({f'file-{i}': '0' * 64 for i in range(12)})
+        manifest = ''.join(f'{digest}  {key}\n' for key, digest in pins.items()).encode()
+        with tarfile.open(self.path, mode='w:gz') as archive:
+            for label, raw in [('SHA256SUMS', manifest), ('base.tar.gz', b'x'), ('docker.asc', b'y'),
+                               ('guest-agent', b'z'), (name, data if data is not None else self.tsv)]:
+                entry = tarfile.TarInfo(label)
+                if label == name and symlink:
+                    entry.type = tarfile.SYMTYPE
+                    entry.linkname = 'private'
+                entry.size = len(raw)
+                archive.addfile(entry, io.BytesIO(raw))
+        return patch.multiple(reader, SIZE=self.path.stat().st_size, TRANSFER=reader.sha(self.path.read_bytes()),
+                              MANIFEST=reader.sha(manifest))
+
+    def test_inventory(self):
+        with self.fixture():
+            doc = reader.inventory(self.path)
+            self.assertEqual(doc, reader.inventory(self.path))
+        root, *packages = doc['packages']
+        self.assertEqual(doc['documentDescribes'], [root['SPDXID']])
+        self.assertEqual(root['checksums'][0]['checksumValue'], reader.ROOT)
+        self.assertEqual({p['name']: p['versionInfo'] for p in packages}, self.rows)
+        self.assertEqual({p['name'] for p in packages if 'explicit' in p['sourceInfo']}, set(reader.PINS))
+        self.assertEqual([r['relatedSpdxElement'] for r in doc['relationships']], [p['SPDXID'] for p in packages])
+        self.assertEqual({r['relationshipType'] for r in doc['relationships']}, {'OTHER'})
+        self.assertNotIn(str(self.path), json.dumps(doc))
+
+    def test_pins_match_published_inputs(self):
+        repo = Path(__file__).resolve().parents[2]
+        report = (repo / 'docs/reports/android-builder-2026-12-14.md').read_text()
+        for pin in (reader.TRANSFER, reader.ROOT, reader.MANIFEST, f'{reader.SIZE:,}'):
+            self.assertIn(pin, report)
+        builder = (repo / 'scripts/lab/build-android-rootfs.sh').read_text()
+        for field, name in [('docker_version', 'docker-ce'), ('containerd_version', 'containerd.io')]:
+            self.assertIn(f"{field}='{reader.PINS[name]}'", builder)
+        self.assertEqual(reader.PINS['docker-ce'], reader.PINS['docker-ce-cli'])
+
+    def test_external_pins_before_parsing(self):
+        with self.fixture(), patch.object(reader, 'table') as parse:
+            link = self.path.with_name('link')
+            link.symlink_to(self.path)
+            with self.assertRaises(OSError):
+                reader.inventory(link)
+            raw = self.path.read_bytes()
+            for changed in (raw[:-1], raw + b'x', b'x' + raw[1:]):
+                self.path.write_bytes(changed)
+                with self.assertRaises(ValueError):
+                    reader.inventory(self.path)
+            parse.assert_not_called()
+
+    def test_manifest_and_table_binding(self):
+        with self.fixture(), patch.object(reader, 'MANIFEST', 'f' * 64), self.assertRaises(ValueError):
+            reader.inventory(self.path)
+        for kwargs in [dict(root='f' * 64), dict(data=self.tsv + b'extra\t1\n'), dict(symlink=True),
+                       dict(name='../packages.tsv'), dict(name='docker.asc')]:
+            with self.subTest(kwargs=kwargs), self.fixture(**kwargs), self.assertRaises(ValueError):
+                reader.inventory(self.path)
+
+    def test_invalid_packages(self):
+        mutations = [self.tsv[:-1], self.tsv + b'adb\t2\n', self.tsv + b'invalid\t1\tamd64\tii \n',
+                     self.tsv + b'private/other\t1\n', self.tsv + b'xtra\t\xff\n', self.tsv + b'extra\t1\r\n']
+        for name, version in self.rows.items():
+            mutations.append(self.tsv.replace(f'{name}\t{version}\n'.encode(), b''))
+            if name in reader.PINS:
+                mutations.append(self.tsv.replace(f'{name}\t{version}\n'.encode(), f'{name}\t1\n'.encode()))
+        for raw in mutations:
+            with self.assertRaises(ValueError):
+                reader.versions(raw)
+
+
+if __name__ == '__main__':
+    unittest.main()

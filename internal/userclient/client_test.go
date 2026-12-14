@@ -119,19 +119,36 @@ func TestOriginAndStateSafety(t *testing.T) {
 	}
 	dir := privateDir(t)
 	target := filepath.Join(dir, "target")
-	os.WriteFile(target, []byte(`{}`), 0600)
-	os.Symlink(target, filepath.Join(dir, "session.json"))
+	if err := os.WriteFile(target, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "session.json")); err != nil {
+		t.Fatal(err)
+	}
 	if c, e := Open(Config{Origin: "https://example.test", StateDirectory: dir}); e == nil {
 		c.Close()
 		t.Fatal("symlink session accepted")
 	}
 	dir = privateDir(t)
-	os.WriteFile(filepath.Join(dir, "session.json"), []byte(`{}`), 0644)
-	if c, e := Open(Config{Origin: "https://example.test", StateDirectory: dir}); e == nil {
-		c.Close()
-		t.Fatal("public session accepted")
+	session := filepath.Join(dir, "session.json")
+	if err := os.WriteFile(session, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
 	}
-	dir = privateDir(t)
+	// A restrictive umask can turn WriteFile(..., 0644) into a valid
+	// private file. Set the exact test modes without changing process state.
+	for _, mode := range []os.FileMode{0640, 0604, 0644} {
+		if err := os.Chmod(session, mode); err != nil {
+			t.Fatal(err)
+		}
+		if c, e := Open(Config{Origin: "https://example.test", StateDirectory: dir}); e == nil {
+			c.Close()
+			t.Fatalf("session mode %04o accepted", mode)
+		}
+	}
+	// The same file must open once its permissions are corrected.
+	if err := os.Chmod(session, 0600); err != nil {
+		t.Fatal(err)
+	}
 	c, e := Open(Config{Origin: "https://example.test", StateDirectory: dir})
 	if e != nil {
 		t.Fatal(e)
