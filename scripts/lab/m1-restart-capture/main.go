@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,10 +16,12 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/release"
 	"github.com/shapehost/shapebox/scripts/lab/m1review"
 	"golang.org/x/sys/unix"
 )
@@ -32,9 +35,10 @@ var digest = regexp.MustCompile("^[0-9a-f]{64}$")
 var id = regexp.MustCompile("^[0-9a-f]{32}$")
 
 type observation struct {
-	target           m1review.Target
-	cpUnit           m1review.Unit
-	cp, node, helper m1review.RunningUnit
+	target               m1review.Target
+	cpDigest, nodeDigest string
+	cpUnit               m1review.Unit
+	cp, node, helper     m1review.RunningUnit
 }
 
 func capture(read func() (observation, error), census func() ([]m1review.VMM, error), now func() time.Duration) (m1review.RestartSnapshot, error) {
@@ -53,10 +57,60 @@ func capture(read func() (observation, error), census func() ([]m1review.VMM, er
 		return empty, refused
 	}
 	b, err := read()
-	if err != nil || a != b {
+	if err != nil || a != b || !digest.MatchString(a.cpDigest) || !digest.MatchString(a.nodeDigest) {
 		return empty, refused
 	}
-	return m1review.RestartSnapshot{Complete: true, At: at, Target: a.target, ControlPlaneUnit: a.cpUnit, ControlPlane: a.cp, Node: a.node, Helper: a.helper, Persistent: first}, nil
+	return m1review.RestartSnapshot{
+		Complete: true, At: at, Target: a.target, ControlPlaneUnit: a.cpUnit,
+		ControlPlaneSHA256: a.cpDigest, NodeConfigSHA256: a.nodeDigest,
+		ControlPlane: a.cp, Node: a.node, Helper: a.helper, Persistent: first,
+	}, nil
+}
+
+// installedFile reads the root-owned format-4 install, never a link or
+// a special file. The caller runs as root. Tests use the fixture owner.
+func installedFile(path, active string, mode os.FileMode, limit int64, dst io.Writer) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return refused
+	}
+	defer f.Close()
+	// The procfs executable link must name this open inode on both reads.
+	// The installed path itself must never be a symlink.
+	inspect := func() (os.FileInfo, error) {
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() || st.Mode() != mode || st.Size() < 1 || st.Size() > limit {
+			return nil, refused
+		}
+		owner, ok := st.Sys().(*syscall.Stat_t)
+		if !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 {
+			return nil, refused
+		}
+		named, err := os.Lstat(path)
+		if err != nil || !os.SameFile(st, named) {
+			return nil, refused
+		}
+		if active != "" {
+			running, err := os.Stat(active)
+			if err != nil || !os.SameFile(st, running) {
+				return nil, refused
+			}
+		}
+		return st, nil
+	}
+	before, err := inspect()
+	if err != nil {
+		return refused
+	}
+	n, err := io.Copy(dst, io.LimitReader(f, limit+1))
+	if err != nil || n != before.Size() {
+		return refused
+	}
+	after, err := inspect()
+	if err != nil || after.Size() != n || !before.ModTime().Equal(after.ModTime()) {
+		return refused
+	}
+	return nil
 }
 
 func smallFile(path string) ([]byte, error) {
@@ -150,8 +204,11 @@ func readHost(ctx context.Context, data, agent string) (observation, error) {
 func withBindings(o observation, root, data string) (observation, error) {
 	t := &o.target
 	process := func(pid int) string { return root + "/proc/" + strconv.Itoa(pid) }
-	if !same(process(o.cp.PID)+"/exe", root+"/opt/shapebox/bin/control-plane", false) ||
-		!same(process(o.node.PID)+"/exe", root+t.Binary, false) ||
+	cp := sha256.New()
+	if installedFile(root+"/opt/shapebox/bin/control-plane", process(o.cp.PID)+"/exe", 0755, release.MaxFileBytes, cp) != nil {
+		return observation{}, refused
+	}
+	if !same(process(o.node.PID)+"/exe", root+t.Binary, false) ||
 		!same(process(o.helper.PID)+"/exe", root+t.Binary, false) {
 		return o, refused
 	}
@@ -163,16 +220,22 @@ func withBindings(o observation, root, data string) (observation, error) {
 	}
 	// Inspect only the non-secret node configuration. Never open tickets,
 	// session state, keys or the node identity file.
-	raw, err := smallFile(root + "/etc/shapebox-services/node.json")
-	if err != nil {
-		return o, refused
+	var config bytes.Buffer
+	if installedFile(root+"/etc/shapebox-services/node.json", "", 0600, 65536, &config) != nil {
+		return observation{}, refused
 	}
+	raw := config.Bytes()
 	active, err := smallFile(process(o.node.PID) + "/root" + nodeConfig)
 	if err != nil || !slices.Equal(raw, active) {
 		return o, refused
 	}
 	t.NodeID, err = configuredNode(raw)
-	return o, err
+	if err != nil {
+		return observation{}, refused
+	}
+	o.cpDigest = fmt.Sprintf("%x", cp.Sum(nil))
+	o.nodeDigest = fmt.Sprintf("%x", sha256.Sum256(raw))
+	return o, nil
 }
 
 func monotonic() time.Duration {

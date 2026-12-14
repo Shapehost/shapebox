@@ -174,12 +174,14 @@ func TestRestartContinuity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	releasePin := strings.Repeat("d", 64)
 	cp := Unit{"shapebox-control-plane.service", fmt.Sprintf("%x", sha256.Sum256(body)), true}
 	op := strings.Repeat("c", 32)
 	a, p, o := fixture(t, "/var/lib/agents-cloud")
 	sample := func(at time.Duration) RestartSnapshot {
 		return RestartSnapshot{
 			Complete: true, At: at, Target: o.Target, ControlPlaneUnit: cp,
+			ControlPlaneSHA256: releasePin, NodeConfigSHA256: strings.Repeat("e", 64),
 			ControlPlane: RunningUnit{101, strings.Repeat("1", 32), 0},
 			Node:         RunningUnit{102, strings.Repeat("2", 32), 0},
 			Helper:       RunningUnit{103, strings.Repeat("3", 32), 0},
@@ -196,13 +198,25 @@ func TestRestartContinuity(t *testing.T) {
 		return s
 	}
 	check := func(s sequence) error {
-		return ReviewRestartContinuity(a, p, op, s[0], s[1], s[2], s[3])
+		return ReviewRestartContinuity(a, p, op, releasePin, s[0], s[1], s[2], s[3])
 	}
 	if err := check(fresh()); err != nil {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*sequence){
-		"reused old CP invocation": func(s *sequence) { s[3].Node.InvocationID = s[0].ControlPlane.InvocationID },
+		"other release throughout": func(s *sequence) {
+			for i := range s {
+				s[i].ControlPlaneSHA256 = strings.Repeat("f", 64)
+			}
+		},
+		"CP binary replaced at restart": func(s *sequence) {
+			for i := 1; i < len(s); i++ {
+				s[i].ControlPlaneSHA256 = strings.Repeat("f", 64)
+			}
+		},
+		"node config replaced at restart":  func(s *sequence) { s[3].NodeConfigSHA256 = strings.Repeat("f", 64) },
+		"node config drift before restart": func(s *sequence) { s[2].NodeConfigSHA256 = strings.Repeat("f", 64) },
+		"reused old CP invocation":         func(s *sequence) { s[3].Node.InvocationID = s[0].ControlPlane.InvocationID },
 		"missing process start": func(s *sequence) {
 			for i := range s {
 				s[i].Persistent[0].StartTicks = 0

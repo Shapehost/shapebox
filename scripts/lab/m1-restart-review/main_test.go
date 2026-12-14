@@ -63,12 +63,13 @@ func fixture(t *testing.T) request {
 	service := func(pid int) m1review.RunningUnit {
 		return m1review.RunningUnit{PID: pid, InvocationID: fmt.Sprintf("%032x", pid)}
 	}
-	r := request{Approval: a, Plan: p, Operation: op}
+	r := request{Approval: a, Plan: p, Operation: op, ControlPlaneSHA256: strings.Repeat("d", 64)}
 	for i := range 4 {
 		s := m1review.RestartSnapshot{
 			Complete: true, At: time.Duration(i+1) * time.Second, Target: target,
-			ControlPlaneUnit: unit("shapebox-control-plane.service", string(body)),
-			ControlPlane:     service(101), Node: service(102), Helper: service(103),
+			ControlPlaneUnit:   unit("shapebox-control-plane.service", string(body)),
+			ControlPlaneSHA256: r.ControlPlaneSHA256, NodeConfigSHA256: strings.Repeat("e", 64),
+			ControlPlane: service(101), Node: service(102), Helper: service(103),
 			Persistent: []m1review.VMM{{PID: 104, StartTicks: 777, Cgroup: hostruntime.DelegatedCgroupRoot + "/persistent/" + op}},
 		}
 		if i >= 1 {
@@ -124,6 +125,9 @@ func TestReviewInput(t *testing.T) {
 	check(t, append(bytes.Clone(raw), raw...), false)
 	check(t, raw[:len(raw)-1], false)
 	for name, change := range map[string][2]string{
+		"missing release pin": {`"control_plane_sha256":"` + r.ControlPlaneSHA256 + `",`, ""},
+		"missing CP digest":   {`"ControlPlaneSHA256":"` + r.ControlPlaneSHA256 + `",`, ""},
+		"missing node digest": {`"NodeConfigSHA256":"` + r.Snapshots[0].NodeConfigSHA256 + `",`, ""},
 		"duplicate operation": {`"operation":`, `"operation":"private","operation":`},
 		"escaped duplicate":   {`"Restarts":0`, `"Re\u0073tarts":1,"Restarts":0`},
 		"alias":               {`"Restarts":0`, `"restarts":0`},
@@ -146,21 +150,41 @@ func TestReviewInput(t *testing.T) {
 
 func TestReviewMismatches(t *testing.T) {
 	for name, change := range map[string]func(*request){
-		"short":             func(r *request) { r.Snapshots = r.Snapshots[:3] },
-		"extra":             func(r *request) { r.Snapshots = append(r.Snapshots, r.Snapshots[3]) },
-		"approval":          func(r *request) { r.Approval.PlanSHA256 = r.Plan.Agent.SHA256 },
-		"plan":              func(r *request) { r.Plan.HelperUnit += "private" },
-		"operation":         func(r *request) { r.Operation = strings.Repeat("d", 32) },
-		"incomplete":        func(r *request) { r.Snapshots[1].Complete = false },
-		"order":             func(r *request) { r.Snapshots[1], r.Snapshots[2] = r.Snapshots[2], r.Snapshots[1] },
-		"automatic restart": func(r *request) { r.Snapshots[3].Node.Restarts++ },
-		"pid reuse":         func(r *request) { r.Snapshots[3].Persistent[0].StartTicks++ },
+		"short":               func(r *request) { r.Snapshots = r.Snapshots[:3] },
+		"extra":               func(r *request) { r.Snapshots = append(r.Snapshots, r.Snapshots[3]) },
+		"wrong release pin":   func(r *request) { r.ControlPlaneSHA256 = r.Plan.Agent.SHA256 },
+		"changed CP binary":   func(r *request) { r.Snapshots[1].ControlPlaneSHA256 = r.Plan.Agent.SHA256 },
+		"changed node config": func(r *request) { r.Snapshots[3].NodeConfigSHA256 = r.Plan.NodeConfig.SHA256 },
+		"approval":            func(r *request) { r.Approval.PlanSHA256 = r.Plan.Agent.SHA256 },
+		"plan":                func(r *request) { r.Plan.HelperUnit += "private" },
+		"operation":           func(r *request) { r.Operation = strings.Repeat("d", 32) },
+		"incomplete":          func(r *request) { r.Snapshots[1].Complete = false },
+		"order":               func(r *request) { r.Snapshots[1], r.Snapshots[2] = r.Snapshots[2], r.Snapshots[1] },
+		"automatic restart":   func(r *request) { r.Snapshots[3].Node.Restarts++ },
+		"pid reuse":           func(r *request) { r.Snapshots[3].Persistent[0].StartTicks++ },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := fixture(t)
 			change(&r)
 			check(t, encode(t, r), false)
 		})
+	}
+}
+
+func TestMatchingMalformedDigestsRefused(t *testing.T) {
+	for _, bad := range []string{"", strings.Repeat("a", 63), strings.Repeat("b", 65), strings.Repeat("C", 64), strings.Repeat("g", 64)} {
+		r := fixture(t)
+		r.ControlPlaneSHA256 = bad
+		for i := range r.Snapshots {
+			r.Snapshots[i].ControlPlaneSHA256 = bad
+		}
+		check(t, encode(t, r), false)
+
+		r = fixture(t)
+		for i := range r.Snapshots {
+			r.Snapshots[i].NodeConfigSHA256 = bad
+		}
+		check(t, encode(t, r), false)
 	}
 }
 

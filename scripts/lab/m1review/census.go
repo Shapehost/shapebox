@@ -102,6 +102,11 @@ func readProcess(proc fs.FS, name string, pid int) (VMM, bool) {
 	}
 	switch lane {
 	case "persistent":
+		// exec preserves PID, start ticks and cgroup. A jailer still
+		// preparing the VM cannot establish continuity of a running VMM.
+		if comm != "firecracker" {
+			return VMM{}, false
+		}
 		return VMM{PID: pid, StartTicks: ticks, Cgroup: full}, true
 	case "smoke":
 		return VMM{}, true

@@ -1,6 +1,6 @@
 // Command m1-restart-review checks only R2 process continuity offline.
-// Supply one private JSON object on stdin. The approval and operation ID
-// must come from independent review. This tool cannot authenticate them.
+// Supply one private JSON object on stdin. The approval, operation ID and
+// control-plane binary digest require independent verification.
 package main
 
 import (
@@ -21,10 +21,11 @@ const maxInput = 65536
 // At is monotonic nanoseconds. Order is before/after control-plane restart,
 // then before/after node restart.
 type request struct {
-	Approval  m1review.Approval          `json:"approval"`
-	Plan      serviceinstall.Plan        `json:"plan"`
-	Operation string                     `json:"operation"`
-	Snapshots []m1review.RestartSnapshot `json:"snapshots"`
+	Approval           m1review.Approval          `json:"approval"`
+	Plan               serviceinstall.Plan        `json:"plan"`
+	Operation          string                     `json:"operation"`
+	ControlPlaneSHA256 string                     `json:"control_plane_sha256"`
+	Snapshots          []m1review.RestartSnapshot `json:"snapshots"`
 }
 
 func review(src io.Reader) bool {
@@ -48,7 +49,7 @@ func review(src io.Reader) bool {
 		return false
 	}
 	s := req.Snapshots
-	return m1review.ReviewRestartContinuity(req.Approval, req.Plan, req.Operation, s[0], s[1], s[2], s[3]) == nil
+	return m1review.ReviewRestartContinuity(req.Approval, req.Plan, req.Operation, req.ControlPlaneSHA256, s[0], s[1], s[2], s[3]) == nil
 }
 
 func run(args []string, src io.Reader, dst io.Writer) bool {

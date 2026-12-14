@@ -43,7 +43,7 @@ func TestPersistentCensus(t *testing.T) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	for i := 10; i < 80; i++ {
-		process(proc, i, "jailer", fmt.Sprintf("%s/persistent/%032x", helperPath, i))
+		process(proc, i, "firecracker", fmt.Sprintf("%s/persistent/%032x", helperPath, i))
 	}
 	got, err = PersistentCensus(proc)
 	if err != nil || len(got) != 71 || got[0] != want {
@@ -104,6 +104,13 @@ func TestCensusRequiresCompleteProcessReads(t *testing.T) {
 		process(proc, 75, comm, "/")
 		refuseCensus(t, proc)
 	}
+}
+
+func TestCensusRejectsPersistentJailer(t *testing.T) {
+	proc := procFixture()
+	// The launcher can have the same PID, start ticks and leaf as the VMM.
+	process(proc, 9, "jailer", persistentLeaf)
+	refuseCensus(t, proc)
 }
 
 func TestCensusRejectsUnknownPlacement(t *testing.T) {

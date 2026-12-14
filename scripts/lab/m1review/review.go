@@ -164,6 +164,8 @@ type RestartSnapshot struct {
 	At                         time.Duration
 	Target                     Target
 	ControlPlaneUnit           Unit
+	ControlPlaneSHA256         string
+	NodeConfigSHA256           string // installed configuration after the installer rewrites input paths
 	ControlPlane, Node, Helper RunningUnit
 	Persistent                 []VMM
 }
@@ -189,8 +191,12 @@ func id32(s string) bool {
 	return len(s) == 32 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
-func (s RestartSnapshot) valid(operation string) bool {
-	if !s.Complete || s.At <= 0 ||
+func digest64(s string) bool {
+	return len(s) == sha256.Size*2 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+func (s RestartSnapshot) valid(operation, controlPlaneSHA256 string) bool {
+	if !s.Complete || s.At <= 0 || s.ControlPlaneSHA256 != controlPlaneSHA256 || !digest64(s.NodeConfigSHA256) ||
 		s.ControlPlaneUnit != (Unit{"shapebox-control-plane.service", controlPlaneUnitSHA, true}) ||
 		len(s.Persistent) != 1 {
 		return false
@@ -214,18 +220,20 @@ func (s RestartSnapshot) valid(operation string) bool {
 
 // ReviewRestartContinuity compares the four snapshots bracketing the CP
 // and node restarts, in that order. operation is the expected persistent
-// leaf from independent runtime evidence. Only the single-VM case is in
+// leaf from independent runtime evidence. controlPlaneSHA256 must come from
+// the independently verified release manifest. Only the single-VM case is in
 // scope. Journal, health, command and control-plane evidence remain separate.
-func ReviewRestartContinuity(a Approval, p serviceinstall.Plan, operation string, beforeCP, afterCP, beforeNode, afterNode RestartSnapshot) error {
+func ReviewRestartContinuity(a Approval, p serviceinstall.Plan, operation, controlPlaneSHA256 string, beforeCP, afterCP, beforeNode, afterNode RestartSnapshot) error {
 	if err := reviewTarget(a, p, beforeCP.Target); err != nil {
 		return err
 	}
-	if !id32(operation) || !beforeCP.valid(operation) {
+	if !id32(operation) || !digest64(controlPlaneSHA256) || !beforeCP.valid(operation, controlPlaneSHA256) {
 		return errors.New("invalid restart baseline")
 	}
 	last := beforeCP.At
 	for _, s := range []RestartSnapshot{afterCP, beforeNode, afterNode} {
-		if !s.valid(operation) || s.At <= last || s.Target != beforeCP.Target ||
+		if !s.valid(operation, controlPlaneSHA256) || s.At <= last || s.Target != beforeCP.Target ||
+			s.NodeConfigSHA256 != beforeCP.NodeConfigSHA256 ||
 			s.Helper != beforeCP.Helper || s.Persistent[0] != beforeCP.Persistent[0] {
 			return errors.New("restart target or persistent process changed")
 		}

@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,11 +14,12 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/release"
 	"github.com/shapehost/shapebox/scripts/lab/m1review"
 )
 
 func TestBracketedRead(t *testing.T) {
-	for _, fault := range []string{"", "first", "last", "restart", "unit changed", "lost mount", "empty", "many", "first census", "last census", "ticks", "moved", "clock"} {
+	for _, fault := range []string{"", "first", "last", "restart", "unit changed", "cp changed", "node config changed", "missing digest", "lost mount", "empty", "many", "first census", "last census", "ticks", "moved", "clock"} {
 		t.Run("read-"+fault, func(t *testing.T) {
 			calls, scans := 0, 0
 			read := func() (observation, error) {
@@ -25,12 +29,20 @@ func TestBracketedRead(t *testing.T) {
 				}
 				o := observation{node: m1review.RunningUnit{PID: 70}, cpUnit: m1review.Unit{Name: "shapebox-control-plane.service"}}
 				o.target.MountID = "42"
+				o.cpDigest, o.nodeDigest = strings.Repeat("a", 64), strings.Repeat("b", 64)
+				if fault == "missing digest" {
+					o.cpDigest = ""
+				}
 				if calls == 2 {
 					switch fault {
 					case "restart":
 						o.node.PID++
 					case "unit changed":
 						o.cpUnit.SHA256 = "other"
+					case "cp changed":
+						o.cpDigest = strings.Repeat("c", 64)
+					case "node config changed":
+						o.nodeDigest = strings.Repeat("d", 64)
 					case "lost mount":
 						o.target.MountID = ""
 					}
@@ -71,7 +83,8 @@ func TestBracketedRead(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || calls != 2 || scans != 2 || !got.Complete || got.At != 55*time.Second || got.Node.PID != 70 || got.Target.MountID != "42" || got.Persistent[0].StartTicks != 99 {
+			if err != nil || got.ControlPlaneSHA256 != strings.Repeat("a", 64) || got.NodeConfigSHA256 != strings.Repeat("b", 64) ||
+				calls != 2 || scans != 2 || !got.Complete || got.At != 55*time.Second || got.Node.PID != 70 || got.Target.MountID != "42" || got.Persistent[0].StartTicks != 99 {
 				t.Fatal("missing snapshot evidence")
 			}
 		})
@@ -159,7 +172,12 @@ func TestInstallationBindings(t *testing.T) {
 	write("/etc/shapebox-services/node.json", raw)
 	write("/proc/21/root"+nodeConfig, raw)
 	write(helperConfig, []byte("{}"))
-	write("/opt/shapebox/bin/control-plane", []byte("cp"))
+	const binary = "/opt/shapebox/bin/control-plane"
+	cp := bytes.Repeat([]byte("cp"), 65537)
+	write(binary, cp)
+	if err := os.Chmod(root+binary, 0755); err != nil {
+		t.Fatal(err)
+	}
 	write(o.target.Binary, []byte("agent"))
 	write(data+"/service-agent/fixture", []byte("fixture"))
 	for name, target := range map[string]string{
@@ -177,8 +195,20 @@ func TestInstallationBindings(t *testing.T) {
 		}
 	}
 	got, err := withBindings(o, root, data)
-	if err != nil || got.target.NodeID != cfg.ExpectedNodeID || got.target.HostState != data+"/service-agent" {
+	if err != nil || got.cpDigest != fmt.Sprintf("%x", sha256.Sum256(cp)) || got.nodeDigest != fmt.Sprintf("%x", sha256.Sum256(raw)) ||
+		got.target.NodeID != cfg.ExpectedNodeID || got.target.HostState != data+"/service-agent" {
 		t.Fatal("valid process binding refused")
+	}
+	for name, mode := range map[string]os.FileMode{binary: 0755, "/etc/shapebox-services/node.json": 0600} {
+		if err := os.Chmod(root+name, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := withBindings(o, root, data); err == nil {
+			t.Fatalf("wrong mode accepted for %s", name)
+		}
+		if err := os.Chmod(root+name, mode); err != nil {
+			t.Fatal(err)
+		}
 	}
 	write("/proc/21/root"+nodeConfig, bytes.Replace(raw, []byte(cfg.ExpectedNodeID), []byte(strings.Repeat("b", 32)), 1))
 	if _, err := withBindings(o, root, data); err == nil {
@@ -236,5 +266,64 @@ func TestHostView(t *testing.T) {
 	write("/self/ns/pid", "namespace")
 	if hostView(proc) {
 		t.Fatal("different PID namespace accepted")
+	}
+}
+
+// Simulate a path or process changing while the binary is being read.
+type changeOnWrite func()
+
+func (change changeOnWrite) Write(p []byte) (int, error) {
+	change()
+	return len(p), nil
+}
+
+func TestInstalledFile(t *testing.T) {
+	d := t.TempDir()
+	binary, active, other := d+"/binary", d+"/exe", d+"/replacement"
+	for _, p := range []string{binary, other} {
+		if err := os.WriteFile(p, []byte("same bytes"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(binary, active); err != nil {
+		t.Fatal(err)
+	}
+	reject := func(path, process string, dst io.Writer) {
+		t.Helper()
+		if installedFile(path, process, 0755, release.MaxFileBytes, dst) != refused {
+			t.Fatal("invalid executable accepted")
+		}
+	}
+	reject(active, active, io.Discard)
+	reject(d, active, io.Discard)
+	reject(other, active, io.Discard)
+	if err := os.Link(binary, d+"/alias"); err != nil {
+		t.Fatal(err)
+	}
+	reject(binary, active, io.Discard)
+	if err := os.Remove(d + "/alias"); err != nil {
+		t.Fatal(err)
+	}
+	reject(binary, active, changeOnWrite(func() {
+		if err := os.Remove(active); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(other, active); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	reject(other, active, changeOnWrite(func() {
+		if err := os.Rename(binary, other); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	for _, size := range []int64{0, release.MaxFileBytes + 1} {
+		if err := os.Truncate(other, size); err != nil {
+			t.Fatal(err)
+		}
+		reject(other, active, changeOnWrite(func() { t.Fatal("read file with invalid size") }))
 	}
 }
