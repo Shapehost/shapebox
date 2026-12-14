@@ -1,4 +1,4 @@
-# Owner decisions brief (27 Nov 2026, updated 7 Dec; answers of 5, 6 and 7 Dec recorded)
+# Owner decisions brief (27 November 2026, updated 14 December)
 
 Status: **advice only.** This page decides nothing and changes no code. It gathers
 every owner decision that is still pending from the
@@ -108,7 +108,7 @@ Each row is the user's choice, quoted verbatim, and where it is recorded. Record
 | N3 interrupted-create rules | 2026-12-05 | "Both (a)+(b) (Recommended)": LNX-18 (a) a pinned identity before the first kernel object for new creates, and (b) by-name removal under the owner lock with the dead-helper proof and an operator evidence record for existing hosts; LNX-19: accept the candidate rule | [N3](#networking); [register](security/findings-register.md#human-only-decisions-blocking-closure) (interrupted-create row) |
 | LNX-21 recovered `stopped.json` rule (#865) | 2026-12-06 | "Accept the rule (Recommended)": a zero-length `stopped.json` left by a killed recovery may be deleted and rewritten only when a durable receipt for the same recovery fixes its exact contents; otherwise it stays refused | [register](security/findings-register.md#lnx-21) (LNX-21); [LNX-01 doc](lnx-01-interrupted-create.md#repairs-found-by-the-n3-crash-at-each-step-tests) |
 | M4 typed recovery after Pause | 2026-12-05 | "Accept design proposals (Recommended)". The option text paraphrased the design. Coordinator correction: design §8 proposes only Q1 (a project writer) and Q3 (cgroup `io.max`, fallback `-tags ckp105fault`). Q2 (a tenant-visible reason), the Q3 evidence rule (a fault build counts only for S0), Q4 (R3 roll-forward yes; R2 goes to the CKP-10 disposal), Q5 (the tenant re-issues) and Q6 (R4 disposal by the platform operator only) were the coordinator's recommendations, accepted by the user as worded; the user was told and may override | [M4](#m5-lab-track) |
-| K6, K7, K8 and U4 | 2026-12-05 | "Accept all (Recommended)", as in this brief. K8 Q3b (retention after deletion) stays a legal check for the owner | [K6–K8](#keys-and-custody), [U4](#upgrade-and-release); [register](security/findings-register.md#human-only-decisions-blocking-closure) (memory overcommit row) |
+| K6, K7, K8 and U4 | 2026-12-05 | "Accept all (Recommended)", as in this brief. K8 Q3b was reserved for legal review on 5 December. The owner confirmed approval on 14 December for pseudonymous audit events after account deletion | [K6–K8](#keys-and-custody), [U4](#upgrade-and-release); [register](security/findings-register.md#human-only-decisions-blocking-closure) (memory overcommit row) |
 | G3 security review | 2026-12-05 | "I review it myself": the owner is reviewer and signer for beta. Recorded as a limitation (a self-review, not an independent one) | [G3](#process-and-governance); [register](security/findings-register.md#human-only-decisions-blocking-closure) (security review row) |
 | N4 preview domain | 2026-12-05 | "In scope; I'll pick a domain": previews are in the beta; the owner registers the domain and starts the PSL entry, following the brief's checklist. **13 December clarification** — each deployment chooses its own dashboard and optional preview base. Verify [site separation](runbooks/preview-domain.md) per installation. | [N4](#networking); [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-04) |
 | G2 integration-branch review | 2026-12-05 | "Yes, after W6 (Recommended)": freeze a candidate SHA after W6, review it by area against the register, the owner approves the final merge to `main`; prune the stale bootstrap ref | [G2](#process-and-governance); register GOV-01 |
@@ -224,13 +224,13 @@ Have a dormant fleet-wide trust-replacement key, or visit every node as root aft
 - Q5/Q6: no node memory of CP epochs and no signed freshness statement in beta; REL-05 stays partial.
 - Reason: everything above report-only needs INS-01 U2 and the K1 key, which do not exist yet (`docs/design/release-anti-rollback.md` §6).
 
-**K8. Audit log security design** (SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12) **[SEC]**, rank 11. **Decided 2026-12-05: as recommended; Q3b stays a legal check for the owner.**
+**K8. Audit log security design** (SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12) **[SEC]**, rank 11. **K8 decided on 5 December 2026. The owner confirmed legal approval for Q3b on 14 December 2026.**
 Blocks: SEC-07 (high, conditional blocker), slices S2, S5, S6.
 - Q8, implement or accept: implement S1–S4 (S1 and the first producers are built by #715), accept as "auditable, not tamper-evident", or accept SEC-07. **Recommend implementing.** Most of the cost is already paid.
 - Q11, fail closed (built) or open. **Recommend closed.** It keeps "no action without its event" (`docs/design/audit-log.md` §8).
 - Q12, database role split. **Recommend yes.** Without it the S1 triggers stop only bugs.
 - Q2, anchor target. **Recommend a WORM bucket with a put-only credential,** decided with K3/D-05. No full sink in beta.
-- Q3: 400 days for events, 90 days for side-table values (proposed). Q3b: needs the operator's legal basis; mark it as a legal check.
+- Q3 sets 400 days for audit events and a separate 90-day policy for planned side-table values. Under [Q3b](design/audit-log.md#44-personal-data-and-gdpr-style-deletion), pseudonymous audit events may remain after account deletion until 400 days after each event occurred. Deleting the account does not restart the clock. The approval covers only those events.
 - Q5: owners and admins read their own project's events, with operator-only fields (proposed direction; slice S5).
 - Q1b: a new epoch and key after a DR restore (proposed).
 
@@ -530,7 +530,7 @@ is accepted as is (members-visible) and CKP-116 as not reachable. Each can be re
 - **A1 IdP name.** The owner confirmed on 13 December that there is no shared login provider. Choose one and verify MFA claims before requiring it.
 - **G6 Q9 name clearance: done** ([Shapebox rename](#shapebox-rename-7-dec)): the owner confirmed the checks for "Shapebox" on 2026-12-09; the repository was transferred to `Shapehost/shapebox` and made public on 2026-12-10.
 - **N4 domain name.** Each operator supplies their own domain. Verify site separation before DNS or public exposure.
-- **K8 Q3b.** The legal basis for retaining pseudonymous audit events after a deletion: a legal check for the owner.
+- **K8 Q3b resolved on 14 December 2026.** The [approved scope](#keys-and-custody) is limited to pseudonymous audit events after account deletion. [S6 enforcement](design/audit-log.md#8-implementation-status) remains open.
 - **M6 UPS.** Not decided. The lab host is dual-boot, so every long window (the 72 h soak, the U5 reboot window) needs the owner's agreement first.
 - **Soak and the DR and CA drills.** M5 W6 is done (6 Dec); they wait only for a slot the owner agrees in advance.
 - **`sudo pmset -a disablesleep 0`** on the Mac, the user's own step after the last lab window (6 Dec). The coordinator reminded the user on 2026-12-06; listed until the user confirms.

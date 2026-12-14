@@ -3,7 +3,7 @@
 **The original acquisition was on lab01.** At `572d0746b`, no copy of
 the 2,097,311,744-byte archive was found by name or size in the local
 project outputs, application data, caches or temporary worktrees checked.
-Lab01 remains off. No lab disk was accessed and no image was loaded.
+Lab01 remains off. During that search no lab disk was accessed and no image was loaded.
 
 ## Where to look in retained evidence
 
@@ -79,3 +79,9 @@ image ID describe different bytes. The M0 receipt omits the Skopeo
 version, so exact serialization from a fresh acquisition remains unproven.
 A new acquisition requires an admitted builder. No candidate pin,
 template, host approval or installed M6 result follows from this review.
+
+## Later recovery
+
+The [offline recovery](m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec)
+confirmed the complete original artifact digest. The owner authorized
+only the two build inputs. Producer metadata remains unverified.

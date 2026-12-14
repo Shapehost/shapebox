@@ -59,7 +59,7 @@ build path was `kernel-builds/candidate-2MYjkvxR/output/vmlinux`. The
 [persistent startup review](../architecture/android-persistent-startup.md)
 recorded `artifacts/vmlinux-6.1.167-android-nft-candidate` at 44,594,720
 bytes and `android-imports/redroid14-xdD3tSBc/redroid14.tar` at
-2,097,311,744 bytes. Current retention is unknown. Lab01 stayed off.
+2,097,311,744 bytes. Retention was unknown during the initial search. Lab01 stayed off.
 
 The [lab02 staging record](fresh-m0-lab-02-2026-11-16.md) identifies a
 different kernel. Both local copies found in the reviewed build outputs
@@ -71,3 +71,9 @@ On an authorized builder, retain the original outputs or create a fresh
 candidate and [compare the producer directories](../runbooks/release-n-lab02-install-tooling.md#check-the-android-kernel-and-redroid-outputs-offline).
 Only the complete artifact comparison can establish the recorded bytes.
 A different build needs review. No installation or managed cycle was run.
+
+## Later recovery
+
+The [offline recovery](m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec)
+confirmed the complete original artifact digest. The owner authorized
+only the two build inputs. Producer metadata remains unverified.
