@@ -613,6 +613,8 @@ var hjSequences = []hjSequence{
 	{"reboot-collection-deleted", hjRebootCollectionDeleted},
 	// CKP-06 D2: a deleted owner holding guest file and exec retention records.
 	{"reboot-collection-deleted-families", hjRebootCollectionDeletedFamilies},
+	// CKP-102 CD2: storage-only collection after a completed D1 integrity abort and delete.
+	{"reboot-collection-checkpoint-deleted", hjRebootCollectionCheckpointDeleted},
 	{"chain2-collect-1", hjTwoLink("collect-1")},
 	{"chain2-collect-2", hjTwoLink("collect-2")},
 	{"chain2-cleanup", hjTwoLink("cleanup")},

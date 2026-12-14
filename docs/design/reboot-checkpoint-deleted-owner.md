@@ -527,10 +527,20 @@ reason:
 - **CD2 (§5)**: the version 2 `CheckpointDeletedOwner` collection variant, the
   `checkpoint_cleanup_operation_id` authority column with the four-column one-authority
   CHECK and the `reboot_checkpoint_deleted_collection_authority` trigger, and admission,
-  grant and completion re-running the class `FOR UPDATE`. It releases nothing. The I/O
-  fault-matrix sequence of §7.3 is not added.
-- **Not done**: seam-driven crash rows of §7.2 (the unfinished shapes are covered by
-  removing or tearing the records), the lock-order test of §7.3, and docs for
-  `docs/operator/upgrade.md` (CP first, as for D1 and D2: an older CP refuses the unheld
-  owner through `rebootCleanedOwner`).
-
+  grant and completion re-running the class `FOR UPDATE`. It releases nothing.
+  The `reboot-collection-checkpoint-deleted` sequence runs the power-loss and
+  I/O matrices on a completed D1 integrity abort and checkpoint delete. See
+  the [operator upgrade order](../operator/upgrade.md) for migration 0098.
+- **Lock order (§7.3)** is exercised by
+  `TestRebootRegistrationCheckpointDeletedOwnerLockOrderWithCleanupReplay`. It
+  blocks a real cleanup replay on the anchor, observes the registration ownership
+  reader waiting on the replay's machine lock, then releases the anchor. Both must
+  finish and the reader must return the original cleanup binding.
+- **Interrupted delete (§7.2)** is covered in part by
+  `TestRebootInventoryCheckpointDeletionInterruptedCreates`. It
+  interrupts the D1 writer immediately before and after each journal file creation.
+  Inventory refuses all four states as `unfinished_checkpoint_deletion`. Exact
+  manager replay completes when creation never happened. An existing empty record
+  still requires recovery. Midpoints within pin retirement, collection and payload
+  removal, a change of boot and replay across the root fence remain unverified
+  by this test.
