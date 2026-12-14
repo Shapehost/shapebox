@@ -131,8 +131,9 @@ func auditCheckRetention(args []string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	path := flags.String("database-url-file", "", "private file holding a read-only database URL")
 	timeout := flags.Duration("timeout", 10*time.Minute, "overall time limit")
+	candidate := flags.Bool("checkpoint-candidate", false, "include the unsigned expired-prefix boundary for review")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *path == "" || *timeout <= 0 {
-		return errors.New("usage: shapebox audit check-retention --database-url-file FILE [--timeout D]")
+		return errors.New("usage: shapebox audit check-retention --database-url-file FILE [--timeout D] [--checkpoint-candidate]")
 	}
 	db, err := auditDB(*path)
 	if err != nil {
@@ -141,7 +142,7 @@ func auditCheckRetention(args []string, out io.Writer) error {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	report, err := audit.CheckRetention(ctx, db)
+	report, err := audit.ReviewRetention(ctx, db)
 	switch {
 	case errors.Is(err, audit.ErrWriterRole):
 		return errors.New("audit retention check requires a read-only audit role")
@@ -150,7 +151,11 @@ func auditCheckRetention(args []string, out io.Writer) error {
 	case err != nil:
 		return errors.New("audit retention check could not read the chain")
 	}
-	if err = json.NewEncoder(out).Encode(report); err != nil {
+	var output any = report.RetentionReport
+	if *candidate {
+		output = report
+	}
+	if err = json.NewEncoder(out).Encode(output); err != nil {
 		return err
 	}
 	if report.Expired != 0 || report.Future != 0 {

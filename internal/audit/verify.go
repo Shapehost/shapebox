@@ -210,7 +210,7 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 	return verifyDatabase(ctx, db, fromSeq, allowWriter, nil)
 }
 
-func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool, retention *RetentionReport) (Receipt, error) {
+func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool, retention *retentionScan) (Receipt, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Receipt{}, err
@@ -264,8 +264,8 @@ func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 				return Receipt{}, err
 			}
 			v.Add(r)
-			if retention != nil {
-				retention.observe(r.OccurredAt)
+			if retention != nil && !v.Failed() {
+				retention.add(r)
 			}
 			after = r.Seq
 			n++
