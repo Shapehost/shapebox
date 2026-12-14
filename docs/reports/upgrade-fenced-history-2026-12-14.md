@@ -45,7 +45,9 @@ no additional audit events.
 Use disposable PostgreSQL 16 servers only. Set `SHAPEBOX_TEST_DATABASE_URL`
 for the source, `SHAPEBOX_TEST_RESTORE_DATABASE_URL` for the separate
 target server with database creation rights, and `SHAPEBOX_TEST_POSTGRES_BIN`
-to a trusted directory of matching PostgreSQL tools. Check for skips.
+to the absolute physical directory of matching PostgreSQL tools. Resolve
+symlinks first. Use single-host PostgreSQL URLs. Both test roles need
+permission to read `pg_catalog.pg_control_system()`. Check for skips.
 
 ```sh
 go test -p 1 -race -v -count=3 -run '^TestUpgradeReconcile' -tags integration -timeout=5m ./internal/machines
@@ -56,6 +58,27 @@ Go 1.27.3 on Darwin ARM64 passed all nine top-level tests three times
 with zero skips in 27.514 seconds. The new case performed six fenced
 restores in those runs. Vet passed. Both clusters stopped and their
 temporary directories were removed.
+
+## Cluster identity check
+
+At `ab7fe203f`, the test compares PostgreSQL system identifiers after
+creating the source fixture and before signing a grant, taking a backup or
+creating a target database. A missing identifier or a matching pair fails
+the test. Different database names or URLs alone do not prove isolation.
+
+For the negative check, use a second empty database on the disposable
+source cluster as the restore URL and run only
+`TestUpgradeReconcileFencedBackups` once. The test must fail with
+`source and restore must use independent PostgreSQL clusters`. This
+check took 0.41 seconds. The source server's DDL log contained no
+`CREATE DATABASE ac_dr_` statement.
+
+With a separate restore cluster, the first attempt refused a symlinked
+PostgreSQL tool directory at backup preflight. After resolving the path,
+the full race command above passed all 27 top-level executions and six
+fenced restores in 25.807 seconds without skips. Vet passed. The two
+PostgreSQL 16.16 clusters ran on private Unix sockets on one Mac and
+were stopped and removed. This checks distinct cluster identities only.
 
 ## Limits
 
