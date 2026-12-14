@@ -293,3 +293,35 @@ charge. After committed collection with a lost acknowledgement,
 one replacement could be admitted and replayed without duplication.
 Four targeted tests passed three times under the race detector. Both
 vet modes passed and the database retained zero test schemas.
+
+## Multipart cleanup after an ambiguous abort on 14 December
+
+For [M4-04](../implementation-tracker.md), the
+[offline SDK test](../../internal/snapshotstore/multipart_retry_test.go)
+used one completed chunk and four multipart upload IDs sharing its key.
+Two uploads were stale, one was exactly an hour old and one was a second
+younger. The clock stayed fixed across all three sweeps.
+
+The loopback fixture returned HTTP 503 on the first abort. In both cases
+the client reported storage unavailable and counted zero confirmed aborts.
+A new client listed the uploads again on each subsequent sweep.
+
+| Provider state at the first 503 | Aborts on retry | Aborts on third sweep |
+| --- | ---: | ---: |
+| First abort had no effect | 2 | 0 |
+| First abort had already removed its upload | 1 | 0 |
+
+Both the normal prefix listing and the simulated MinIO fallback preserved
+the two uploads at or inside the age boundary. No completed object was
+deleted. The original chunk bytes remained intact.
+
+All four cases passed 20 times under the race detector on macOS ARM64
+with Go 1.27.3. The full snapshotstore package also passed.
+
+```sh
+go test -count=20 -race -run '^TestAbortStaleMultipartRetryAfterAmbiguousResponse$' ./internal/snapshotstore
+go test -count=1 -race ./internal/snapshotstore
+```
+
+This fixture simulates the provider responses. The installed collection,
+quota and concurrent restore checks in L09 remain open.
