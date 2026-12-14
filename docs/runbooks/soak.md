@@ -662,14 +662,18 @@ integer on every successful scrape. Zero means the control plane has
 never completed a database snapshot. Check the
 [database freshness alert](alerts.md#shapeboxdatabasesnapshotstale)
 separately. A positive timestamp alone does not establish freshness.
-Older records containing only a valid machine count can support
-machine accounting but cannot establish resource headroom.
+A target reporting any resource gauge, database snapshot timestamp or
+storage hold gauge must include both count and disk MiB for every hold
+kind on each successful scrape, including zeros. Older records containing
+only a valid machine count support machine accounting but cannot establish
+resource headroom or rule out hold leaks.
 
 | Check | Metric | Fails when |
 | --- | --- | --- |
 | `capacity_evidence` | Machine count, resource gauges and database snapshot time when exported | Missing or invalid measurements on a successful scrape, including for a tenant that finishes early |
 | `reserved_machines`, `reserved_{vcpu,memory_mib,disk_mib}` | `shapebox_capacity_reserved*` | final > baseline (reservation leak) |
-| `holds_<kind>` | `shapebox_storage_holds{kind}` | final > baseline (hold leak: snapshot, checkpoint, staging, cold source, resume copy) |
+| `hold_evidence` | `shapebox_storage_holds{kind}` and `shapebox_storage_holds_disk_mib{kind}` | Missing, unexpected or invalid series on a successful scrape, including for a tenant that finishes early |
+| `holds_<kind>`, `holds_disk_mib_<kind>` | Hold count and disk MiB by kind | Either value exceeds baseline after drain, even when total disk use falls |
 | `active_operations` | `shapebox_operations{status=pending\|running}` | final > baseline (stuck operations) |
 | `active_sessions`, `open_streams` | `shapebox_sessions_active`, `shapebox_http_streams_active` | final > baseline |
 | `open_fds`, `goroutines` | `shapebox_process_open_fds`, `shapebox_go_goroutines` | final > baseline + tolerance |
