@@ -199,6 +199,14 @@ its own node-local preflight instead: `service-plan` and the fresh `service-appl
 path refuse before any side effect when the runtime workspace is not drained
 (`ErrUpgradeRuntimeNotDrained`) or holds checkpoint history not verified as fully
 collected (`ErrUpgradeCheckpointDependency`) (`internal/serviceinstall/upgrade_preflight.go`).
+For fleet installations the same preflight then compares the selected
+workspace with the requested base profile and retained runtime identities.
+A stopped machine can still have a route tied to its original image hashes
+and runtime UID/GID allocation. For a profile change, preserve the old
+workspace, verify it independently and use a separately reviewed clean
+workspace. The [local rehearsal](../reports/m1-fleet-preflight-2026-12-14.md)
+covers the selected workspace only. An install replay uses its own checks.
+
 The plan also reports `maintenance_mode`; a `draining` node does not get
 `resume_refused_while_cordoned` and its upgrade is refused with
 `node_draining_permits_resume` until it is fully cordoned.
