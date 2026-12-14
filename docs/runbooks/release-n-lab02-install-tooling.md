@@ -289,7 +289,7 @@ Before B.3a, compare the checkout with the
 command checks the source commit, tag, base configuration, registry manifest,
 image ID and both release-N artifact hashes. The image ID must agree across
 the acquisition script, the receipt and the Android profile written by the
-rootfs builder. This command reads no build output.
+rootfs builder. It also compares the [M0 kernel build steps](../reports/android-kernel-recipe-2026-12-14.md) from the tool checks onward. This command reads no build output.
 
 ```sh
 python3 -IB scripts/lab/android_producer_check.py --pins-only
