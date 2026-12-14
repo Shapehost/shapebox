@@ -90,11 +90,14 @@ func TestSDKPublicationResumesAfterStorageFull(t *testing.T) {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			f := &fixture{objects: map[string][]byte{}}
 			var chunks, manifests atomic.Int32
+			var failedKey atomic.Pointer[string]
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPut {
 					if strings.Contains(r.URL.Path, "/publications/") {
 						manifests.Add(1)
 					} else if chunks.Add(1) == 2 {
+						path := r.URL.Path
+						failedKey.Store(&path)
 						errorXML(w, http.StatusInsufficientStorage, "InsufficientStorage")
 						return
 					}
@@ -127,17 +130,93 @@ func TestSDKPublicationResumesAfterStorageFull(t *testing.T) {
 				p, err := engine.Publish(ctx, spec, id, bytes.NewReader(root), bytes.NewReader(data))
 				return p.ManifestSHA256, err
 			}
-			if _, err := publish(); !errors.Is(err, ErrUnavailable) || manifests.Load() != 0 {
+			if pin, err := publish(); !errors.Is(err, ErrUnavailable) || !errors.Is(err, ErrStorageFull) || pin != "" || manifests.Load() != 0 {
 				t.Fatalf("failed chunk yielded %v and %d manifest PUTs", err, manifests.Load())
 			}
 			pin, err := publish()
-			if err != nil || manifests.Load() != 1 {
-				t.Fatalf("retry yielded %v and %d manifest PUTs", err, manifests.Load())
+			if err != nil || chunks.Load() != 3 || manifests.Load() != 1 {
+				t.Fatalf("retry yielded %v, %d chunk attempts and %d manifest PUTs", err, chunks.Load(), manifests.Load())
 			}
 			rootOut, dataOut := make(scratch, len(root)), make(scratch, len(data))
 			_, err = engine.RestoreVersionedPinnedToScratch(ctx, spec, id, version, pin, rootOut, dataOut)
 			if err != nil || !bytes.Equal(root, rootOut) || !bytes.Equal(data, dataOut) {
 				t.Fatal("reconstruction after retry failed", err)
+			}
+
+			// The destination gets a byte copy, never the source endpoint or disks.
+			clear(rootOut)
+			clear(dataOut)
+			server.Close()
+			clear(root)
+			clear(data)
+			if len(f.objects) != 3 || len(f.badHeaders) != 0 {
+				t.Fatal("unexpected source inventory or request headers", len(f.objects), f.badHeaders)
+			}
+			replica := make(map[string][]byte)
+			for key, raw := range f.objects {
+				replica[key] = bytes.Clone(raw)
+				clear(raw)
+			}
+			clear(f.objects)
+			key := failedKey.Load()
+			if key == nil || len(replica[*key]) == 0 {
+				t.Fatal("retry did not store the failed chunk at its original key")
+			}
+			encoding := "raw"
+			if version == snapshotexport.VersionV2 {
+				encoding = "gzip"
+			}
+			if !strings.Contains(*key, "/chunks/"+encoding+"/") {
+				t.Fatalf("expected a %s data object, got %s", encoding, *key)
+			}
+			testReplicaRestore(t, replica, *key, spec, id, version, pin)
+		})
+	}
+}
+
+func testReplicaRestore(t *testing.T, replica map[string][]byte, dataKey string, spec snapshotexport.SourceSpec, id string, version int, pin string) {
+	t.Helper()
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"missing", snapshotpublication.ErrNotFound},
+		{"corrupt", snapshotexport.ErrIntegrity},
+		{"intact", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, dest := newFixture(t)
+			for k, raw := range replica {
+				dest.objects[k] = bytes.Clone(raw)
+			}
+			switch tc.name {
+			case "missing":
+				delete(dest.objects, dataKey)
+			case "corrupt":
+				raw := dest.objects[dataKey]
+				raw[len(raw)/2] ^= 1
+			}
+			engine, err := snapshotpublication.New(store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := make(scratch, spec.Root.Bytes)
+			data := make(scratch, spec.Data.Bytes)
+			got, err := engine.RestoreVersionedPinnedToScratch(t.Context(), spec, id, version, pin, root, data)
+			if !errors.Is(err, tc.want) || hash(root) != spec.Root.SHA256 {
+				t.Fatalf("restore error %v, want %v with a complete root disk", err, tc.want)
+			}
+			if tc.want != nil {
+				if got != (snapshotpublication.VersionedPublication{}) || !bytes.Equal(data, make([]byte, len(data))) {
+					t.Fatal("accepted a partial restore or wrote unverified data")
+				}
+			} else if got.ManifestSHA256 != pin || got.ID != id || got.Version != version || hash(data) != spec.Data.SHA256 {
+				t.Fatal("restored publication or data disk differs")
+			}
+			dest.mu.Lock()
+			defer dest.mu.Unlock()
+			if dest.puts != 0 || dest.gets != 3 || len(dest.badHeaders) != 0 {
+				t.Fatalf("replica PUTs %d GETs %d bad headers %v", dest.puts, dest.gets, dest.badHeaders)
 			}
 		})
 	}
